@@ -186,7 +186,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	if target.ExecutionSlot != ownSlot {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot"}`+"\n", targetID, target.ExecutionSlot, ownSlot)))
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot","execution_slot":%d}`+"\n", targetID, target.ExecutionSlot, ownSlot, target.ExecutionSlot)))
 		return
 	}
 	intentBound, validIntent, err := s.validateGeneratorCapacityEnrollment(targetID, generatorID, r.Header.Get(generatorGatewayLaunchHeader))
@@ -213,7 +213,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		if pool, poolErr := s.store.GetFleetPool(poolID); poolErr == nil && pool != nil && pool.ExecutionSlot != ownSlot {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"fleet pool %s for execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot"}`+"\n", poolID, targetID, pool.ExecutionSlot, ownSlot)))
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"fleet pool %s for execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot","execution_slot":%d}`+"\n", poolID, targetID, pool.ExecutionSlot, ownSlot, pool.ExecutionSlot)))
 			return
 		}
 	}
@@ -253,7 +253,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		}
 	}
 	// Finish durable admission before replacing a previous live transport.
-	generation, err := s.registerReverseGenerator(targetID, generatorID, conn)
+	generation, err := s.registerReverseGeneratorForSlot(ownSlot, targetID, generatorID, conn)
 	if err != nil {
 		_ = conn.Close()
 		return
@@ -277,8 +277,27 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 // one lifecycle transition. Admission and durable writes happen before this
 // lock; waiting for the connection to close happens after it is released.
 func (s *Server) registerReverseGenerator(targetID, generatorID string, conn net.Conn) (uint64, error) {
+	return s.registerReverseGeneratorImpl(false, 0, targetID, generatorID, conn)
+}
+
+func (s *Server) registerReverseGeneratorForSlot(expectedSlot int, targetID, generatorID string, conn net.Conn) (uint64, error) {
+	return s.registerReverseGeneratorImpl(true, expectedSlot, targetID, generatorID, conn)
+}
+
+func (s *Server) registerReverseGeneratorImpl(checkSlot bool, expectedSlot int, targetID, generatorID string, conn net.Conn) (uint64, error) {
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
+	if checkSlot && (s.runner == nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != expectedSlot) {
+		return 0, errNotExecutionLeader
+	}
+	if checkSlot && s.scaleOutEnabled && targetID != "" && s.store != nil {
+		if targetStore, ok := s.store.(storage.ExecutionTargetStore); ok && targetStore != nil {
+			et, err := targetStore.GetExecutionTarget(targetID)
+			if err != nil || et == nil || strings.EqualFold(strings.TrimSpace(et.Status), "disabled") || et.ExecutionSlot != expectedSlot {
+				return 0, errNotExecutionLeader
+			}
+		}
+	}
 	generation, err := s.reverseGenerators.Register(generatorID, conn)
 	if err != nil {
 		return 0, err
@@ -297,6 +316,10 @@ func (s *Server) registerReverseGenerator(targetID, generatorID string, conn net
 func (s *Server) removeDisconnectedReverseGenerator(targetID, generatorID string) bool {
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
+	return s.removeDisconnectedReverseGeneratorLocked(targetID, generatorID)
+}
+
+func (s *Server) removeDisconnectedReverseGeneratorLocked(targetID, generatorID string) bool {
 	// The grace timer's earlier observation can already be stale. Recheck
 	// while excluding publication of a newly enrolled replacement session.
 	if s.reverseGenerators.Connected(generatorID) {
@@ -415,12 +438,15 @@ func (s *Server) reverseTargetSessionIDs(targetID string) []string {
 }
 
 func (s *Server) dropReverseTargetsForExecutionTarget(targetID string) {
-	if s == nil || s.reverseGenerators == nil || strings.TrimSpace(targetID) == "" {
+	trimmed := strings.TrimSpace(targetID)
+	if s == nil || s.reverseGenerators == nil || trimmed == "" {
 		return
 	}
-	for _, generatorID := range s.reverseTargetSessionIDs(strings.TrimSpace(targetID)) {
+	s.reverseLifecycleMu.Lock()
+	defer s.reverseLifecycleMu.Unlock()
+	for _, generatorID := range s.reverseTargetSessionIDs(trimmed) {
 		s.reverseGenerators.Disconnect(generatorID, 0)
-		s.removeDisconnectedReverseGenerator(strings.TrimSpace(targetID), generatorID)
+		s.removeDisconnectedReverseGeneratorLocked(trimmed, generatorID)
 	}
 }
 

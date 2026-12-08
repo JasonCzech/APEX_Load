@@ -40,8 +40,10 @@ func (s *Server) recoverExecutionLeadership() {
 		return
 	}
 	_, generation := leadership.executionLeaseTerm()
+	slot := runner.runnerExecutionSlot()
+	runner.syncRunAdoptionDoneSlot(slot)
 	// Gate provider launches until the post-admission sweep covers each pool owned by this slot.
-	s.capacitySweep.begin(generation)
+	s.capacitySweep.beginForSlot(slot, generation)
 	started := time.Now()
 	s.executionRecovery.begin(started)
 	step := s.executionRecoveryStep
@@ -155,6 +157,7 @@ func (r *executionRecoveryState) snapshot() (active bool, startedAt time.Time, a
 // only on its own pools instead of keeping the whole controller closed.
 type capacityTakeoverSweep struct {
 	mu         sync.Mutex
+	slot       int
 	generation uint64
 	active     bool
 	// planned is set once the first full pass has classified every pool. Pools
@@ -164,11 +167,18 @@ type capacityTakeoverSweep struct {
 	failed  map[string]string
 }
 
-// begin starts the sweep for one leadership term. Until then, and in
-// single-controller mode where no takeover sweep exists, launches are not gated.
+// begin starts the sweep for one slot-0 leadership term.
 func (c *capacityTakeoverSweep) begin(generation uint64) {
+	c.beginForSlot(0, generation)
+}
+
+// beginForSlot starts the sweep for one leadership term on slot. Until then,
+// and in single-controller mode where no takeover sweep exists, launches are
+// not gated.
+func (c *capacityTakeoverSweep) beginForSlot(slot int, generation uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.slot = slot
 	c.generation = generation
 	c.active = true
 	c.planned = false
@@ -176,14 +186,18 @@ func (c *capacityTakeoverSweep) begin(generation uint64) {
 	c.failed = make(map[string]string)
 }
 
-func (c *capacityTakeoverSweep) currentLocked(generation uint64) bool {
-	return c.active && c.generation == generation
+func (c *capacityTakeoverSweep) currentLocked(slot int, generation uint64) bool {
+	return c.active && c.slot == slot && c.generation == generation
 }
 
 func (c *capacityTakeoverSweep) markSwept(generation uint64, poolID string) {
+	c.markSweptForSlot(0, generation, poolID)
+}
+
+func (c *capacityTakeoverSweep) markSweptForSlot(slot int, generation uint64, poolID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.currentLocked(generation) {
+	if !c.currentLocked(slot, generation) {
 		return
 	}
 	c.swept[poolID] = true
@@ -192,18 +206,26 @@ func (c *capacityTakeoverSweep) markSwept(generation uint64, poolID string) {
 }
 
 func (c *capacityTakeoverSweep) markFailed(generation uint64, poolID string, err error) {
+	c.markFailedForSlot(0, generation, poolID, err)
+}
+
+func (c *capacityTakeoverSweep) markFailedForSlot(slot int, generation uint64, poolID string, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.currentLocked(generation) || c.swept[poolID] {
+	if !c.currentLocked(slot, generation) || c.swept[poolID] {
 		return
 	}
 	c.failed[poolID] = err.Error()
 }
 
 func (c *capacityTakeoverSweep) markPlanned(generation uint64) {
+	c.markPlannedForSlot(0, generation)
+}
+
+func (c *capacityTakeoverSweep) markPlannedForSlot(slot int, generation uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.currentLocked(generation) {
+	if !c.currentLocked(slot, generation) {
 		return
 	}
 	c.planned = true
@@ -219,9 +241,13 @@ func (c *capacityTakeoverSweep) completeIfDoneLocked() {
 // pending reports whether a pass is still required and, after the first full
 // pass, the pools that must be retried.
 func (c *capacityTakeoverSweep) pending(generation uint64) (required bool, planned bool, poolIDs []string) {
+	return c.pendingForSlot(0, generation)
+}
+
+func (c *capacityTakeoverSweep) pendingForSlot(slot int, generation uint64) (required bool, planned bool, poolIDs []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.currentLocked(generation) {
+	if !c.currentLocked(slot, generation) {
 		return false, false, nil
 	}
 	for poolID := range c.failed {
@@ -232,9 +258,13 @@ func (c *capacityTakeoverSweep) pending(generation uint64) (required bool, plann
 }
 
 func (c *capacityTakeoverSweep) alreadySwept(generation uint64, poolID string) bool {
+	return c.alreadySweptForSlot(0, generation, poolID)
+}
+
+func (c *capacityTakeoverSweep) alreadySweptForSlot(slot int, generation uint64, poolID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.currentLocked(generation) && c.swept[poolID]
+	return c.currentLocked(slot, generation) && c.swept[poolID]
 }
 
 // poolReady reports whether a provider launch may proceed for poolID.
@@ -293,12 +323,16 @@ func (s *Server) runCapacityTakeoverRecovery(generation uint64) {
 	if s == nil || s.leadership == nil {
 		return
 	}
+	slot := 0
+	if s.runner != nil {
+		slot = s.runner.runnerExecutionSlot()
+	}
 	delay := time.Second
 	provisioningRecovered := false
 	lastLogged := ""
 	for {
 		owner, current := s.leadership.executionLeaseTerm()
-		if owner == "" || current != generation || !s.isExecutionLeader() {
+		if owner == "" || current != generation || (s.runner != nil && s.runner.runnerExecutionSlot() != slot) || !s.isExecutionLeader() {
 			return
 		}
 		ctx, cancel := s.leadership.operationContext(context.Background())
@@ -313,7 +347,7 @@ func (s *Server) runCapacityTakeoverRecovery(generation uint64) {
 		if err := s.reconcileOrphanedCapacityForTerm(ctx, generation); err != nil {
 			errs = append(errs, err)
 		}
-		required, _, _ := s.capacitySweep.pending(generation)
+		required, _, _ := s.capacitySweep.pendingForSlot(slot, generation)
 		if provisioningRecovered && !required {
 			cancel()
 			return

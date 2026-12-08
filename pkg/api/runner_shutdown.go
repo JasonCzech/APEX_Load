@@ -21,6 +21,13 @@ var errRunnerShuttingDown = errors.New("controller is shutting down")
 // beginShutdown closes execution admission under the same lock used for every
 // start transition. An in-flight start therefore either becomes visible to the
 // subsequent active-test snapshot or observes this gate and declines to launch.
+func (tr *TestRunner) shutdownDone() <-chan struct{} {
+	if tr == nil {
+		return nil
+	}
+	return tr.shutdownCh
+}
+
 func (tr *TestRunner) beginShutdown() {
 	if tr == nil {
 		return
@@ -32,6 +39,11 @@ func (tr *TestRunner) beginShutdown() {
 		stopTelemetryCheckpointTimerLocked(test)
 	}
 	tr.mu.Unlock()
+	tr.shutdownOnce.Do(func() {
+		if tr.shutdownCh != nil {
+			close(tr.shutdownCh)
+		}
+	})
 	tr.stopRunAdoptionHoldRetries()
 	tr.stopProjectLiveTableLeadership()
 	// The archive worker's context is canceled immediately afterward by the

@@ -10,6 +10,7 @@ package api
 // so an in-flight sequence can be rehydrated after restart or HA takeover.
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -89,7 +90,47 @@ type seqPlanRunState struct {
 	recovering    bool // one recovery/resume action is currently claimed
 	// stopDetail is set once Stop plan has been asked for: no further entry
 	// starts, and the run ends halted when its running entry ends.
-	stopDetail string
+	stopDetail        string
+	pendingTransition *storage.ExecutionPlanRun
+}
+
+func sameExecutionPlanTransitionIntent(a, b *storage.ExecutionPlanRun) bool {
+	if a == nil || b == nil || a.Revision != b.Revision || a.Status != b.Status || len(a.Entries) != len(b.Entries) {
+		return false
+	}
+	aEntries, aErr := json.Marshal(a.Entries)
+	bEntries, bErr := json.Marshal(b.Entries)
+	return aErr == nil && bErr == nil && string(aEntries) == string(bEntries)
+}
+
+func cloneExecutionPlanRunForTransitionRetry(src *storage.ExecutionPlanRun) *storage.ExecutionPlanRun {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.Entries = append([]storage.ExecutionPlanRunEntry(nil), src.Entries...)
+	cp.CompletedAt = cloneTimePtr(src.CompletedAt)
+	return &cp
+}
+
+func (st *seqPlanRunState) nextTransitionStorageRun() *storage.ExecutionPlanRun {
+	next := st.toStorageRun()
+	if st.pendingTransition != nil && sameExecutionPlanTransitionIntent(st.pendingTransition, next) {
+		return cloneExecutionPlanRunForTransitionRetry(st.pendingTransition)
+	}
+	return next
+}
+
+func (st *seqPlanRunState) recordDurableOutcome(run *storage.ExecutionPlanRun, err error) {
+	if err == nil {
+		st.pendingTransition = nil
+		return
+	}
+	if errors.Is(err, errExecutionPlanRunCommitUnknown) {
+		st.pendingTransition = cloneExecutionPlanRunForTransitionRetry(run)
+		return
+	}
+	st.pendingTransition = nil
 }
 
 func (st *seqPlanRunState) toStorageRun() *storage.ExecutionPlanRun {
@@ -480,6 +521,13 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 			// destroy a transition that the database actually committed. The
 			// advancement retry launches the entry, so the run executes.
 			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(st.runID, leaseTerm)
+			return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
+		}
+		var handoffErr errExecutionPlanRunRecoveryHandoff
+		if errors.As(err, &handoffErr) {
+			// The post-claim failure discarded in-memory state and handed the
+			// durable running row off to background sequential recovery, which
+			// will resume and drive the run.
 			return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
 		}
 		if errors.Is(err, errNotExecutionLeader) {
@@ -879,7 +927,21 @@ func (tr *TestRunner) failExecutionPlanRunDurablyWithTerm(runID, detail string, 
 		tr.seqMu.Unlock()
 		return nil
 	}
-	if st.leaseTerm != leaseTerm || !tr.executionLeaseTermCurrent(leaseTerm) {
+	if st.leaseTerm != leaseTerm {
+		tr.seqMu.Unlock()
+		return errNotExecutionLeader
+	}
+	tr.seqMu.Unlock()
+	if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+		return termErr
+	}
+	tr.seqMu.Lock()
+	st = tr.seqPlanRuns[runID]
+	if st == nil {
+		tr.seqMu.Unlock()
+		return nil
+	}
+	if st.leaseTerm != leaseTerm {
 		tr.seqMu.Unlock()
 		return errNotExecutionLeader
 	}
@@ -897,8 +959,10 @@ func (tr *TestRunner) failExecutionPlanRunDurablyWithTerm(runID, detail string, 
 			delete(tr.seqPlanByTest, st.statuses[i].TestID)
 		}
 	}
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.status = previousStatus
 		st.statuses = previousEntries
 		for _, entry := range previousEntries {
@@ -907,6 +971,11 @@ func (tr *TestRunner) failExecutionPlanRunDurablyWithTerm(runID, detail string, 
 			}
 		}
 		tr.seqMu.Unlock()
+		if errors.Is(err, errExecutionPlanRunConflict) {
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: err}
+		}
 		return executionPlanPersistenceError("persist failed execution-plan run after launch transition failure", err)
 	}
 	st.revision = run.Revision
@@ -1039,7 +1108,13 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *sto
 		}
 		delay := executionPlanRetryInitialDelay
 		for allowed() {
-			time.Sleep(delay)
+			timer := time.NewTimer(delay)
+			select {
+			case <-tr.shutdownDone():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			if !allowed() {
 				return
 			}
@@ -1081,6 +1156,21 @@ func (tr *TestRunner) launchNextPlanEntry(runID string) error {
 	return tr.launchNextPlanEntryWithTerm(runID, leaseTerm)
 }
 
+type errExecutionPlanRunRecoveryHandoff struct {
+	err error
+}
+
+func (e errExecutionPlanRunRecoveryHandoff) Error() string {
+	if e.err == nil {
+		return "execution-plan run handed off to durable recovery"
+	}
+	return e.err.Error()
+}
+
+func (e errExecutionPlanRunRecoveryHandoff) Unwrap() error {
+	return e.err
+}
+
 func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm executionLeaseTerm) error {
 	for {
 		tr.seqMu.Lock()
@@ -1117,11 +1207,18 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			if st.stopDetail != "" || executionPlanRunStopped(st.statuses) {
 				st.status = "halted"
 			}
-			run := st.toStorageRun()
-			if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+			run := st.nextTransitionStorageRun()
+			err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+			st.recordDurableOutcome(run, err)
+			if err != nil {
 				st.cursor = previousCursor
 				st.status = previousStatus
 				tr.seqMu.Unlock()
+				if errors.Is(err, errExecutionPlanRunConflict) {
+					tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+					tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+					return errExecutionPlanRunRecoveryHandoff{err: err}
+				}
 				return executionPlanPersistenceError("persist completed execution-plan transition", err)
 			}
 			st.revision = run.Revision
@@ -1148,13 +1245,20 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 		// Claim this entry durably before creating its queued test. This is the
 		// side-effect fence for HA recovery: only the controller that advances the
 		// run revision from pending to running may materialize the entry.
-		claimRun := st.toStorageRun()
-		if err := tr.persistExecutionPlanRunDurableWithTerm(claimRun, st.leaseTerm); err != nil {
+		claimRun := st.nextTransitionStorageRun()
+		claimErr := tr.persistExecutionPlanRunDurableWithTerm(claimRun, st.leaseTerm)
+		st.recordDurableOutcome(claimRun, claimErr)
+		if claimErr != nil {
 			st.cursor = previousCursor
 			st.timeslotUsed = previousTimeslotUsed
 			st.statuses[idx] = previousEntry
 			tr.seqMu.Unlock()
-			return executionPlanPersistenceError("claim execution-plan entry before materialization", err)
+			if errors.Is(claimErr, errExecutionPlanRunConflict) {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: claimErr}
+			}
+			return executionPlanPersistenceError("claim execution-plan entry before materialization", claimErr)
 		}
 		st.revision = claimRun.Revision
 		entryContext := executionPlanRunEntryContext(claimRun, claimRun.Entries[idx].PlanName, idx)
@@ -1181,27 +1285,30 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			err = tr.validateExecutionPlanApprovalMaterialization(planID, runID, approval)
 		}
 		if err != nil {
-			if errors.Is(err, errNotExecutionLeader) || !tr.executionLeaseTermCurrent(leaseTerm) {
-				return errNotExecutionLeader
+			if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: err}
+			}
+			if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: errors.Join(termErr, err)}
 			}
 			if test != nil {
 				if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
-					return errors.Join(err, failErr)
+					tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+					tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+					return errExecutionPlanRunRecoveryHandoff{err: errors.Join(err, failErr)}
 				}
 			}
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
 			if recordErr != nil {
-				// Rewind only this term's own claim: state another term
-				// registered since is that term's (rehydrated from the durable
-				// row), and rewinding it would stall the run.
-				tr.seqMu.Lock()
-				if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && idx < len(current.statuses) {
-					current.cursor = previousCursor
-					current.timeslotUsed = previousTimeslotUsed
-					current.statuses[idx] = previousEntry
-				}
-				tr.seqMu.Unlock()
-				return recordErr
+				// claimRun already committed durably; hand off to authoritative
+				// rehydration recovery rather than rewinding claimed state.
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: recordErr}
 			}
 			if halted {
 				return nil
@@ -1220,27 +1327,48 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 		st, ok = tr.seqPlanRuns[runID]
 		if !ok {
 			tr.seqMu.Unlock()
-			if !tr.executionLeaseTermCurrent(leaseTerm) {
-				return errNotExecutionLeader
+			if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: termErr}
 			}
 			cleanupErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, "execution-plan run is no longer active", leaseTerm, test.MaterializationKey)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 			return errors.Join(fmt.Errorf("execution-plan run %s is no longer active", runID), cleanupErr)
 		}
-		if st.leaseTerm != leaseTerm || st.statuses[idx].TestID != test.ID || !tr.executionLeaseTermCurrent(leaseTerm) {
+		if st.leaseTerm != leaseTerm || st.statuses[idx].TestID != test.ID {
 			tr.seqMu.Unlock()
-			return errNotExecutionLeader
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: errNotExecutionLeader}
+		}
+		tr.seqMu.Unlock()
+		if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: termErr}
+		}
+		tr.seqMu.Lock()
+		st, ok = tr.seqPlanRuns[runID]
+		if !ok || st.leaseTerm != leaseTerm || st.statuses[idx].TestID != test.ID {
+			tr.seqMu.Unlock()
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: errNotExecutionLeader}
 		}
 		if st.stopDetail != "" {
 			// Stop plan arrived while this entry's run was being created: cancel
 			// it before it starts, and end the plan run.
 			stopDetail := st.stopDetail
 			tr.seqMu.Unlock()
-			cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(test.ID, stopDetail, leaseTerm, test.MaterializationKey)
-			if err := tr.skipStoppedPlanEntryWithTerm(runID, idx, leaseTerm); err != nil {
-				return errors.Join(err, cleanupErr)
+			if cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(test.ID, stopDetail, leaseTerm, test.MaterializationKey); cleanupErr != nil {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: cleanupErr}
 			}
-			if cleanupErr != nil {
-				return cleanupErr
+			if err := tr.skipStoppedPlanEntryWithTerm(runID, idx, leaseTerm); err != nil {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: err}
 			}
 			continue
 		}
@@ -1255,12 +1383,24 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 		}
 		tr.AttributeTestExecutionPlanApproval(test.ID, approval)
 
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			if errors.Is(err, errNotExecutionLeader) {
+				return errNotExecutionLeader
+			}
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: err}
 		}
 		if err := tr.startExecutionPlanTestWithTerm(test.ID, leaseTerm); err != nil {
-			if errors.Is(err, errNotExecutionLeader) || !tr.executionLeaseTermCurrent(leaseTerm) {
-				return errNotExecutionLeader
+			if errors.Is(err, errNotExecutionLeader) {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: err}
+			}
+			if errors.Is(err, errStartAdmissionEvidenceStale) && !executionPlanStartDeferred(err) {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: err}
 			}
 			if executionPlanStartDeferred(err) {
 				// Refused before admission for a passing reason (no usable
@@ -1282,16 +1422,15 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			// while the state is this term's.
 			tr.dropSequentialPlanTestMappingWithTerm(runID, test.ID, leaseTerm)
 			if failErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
-				return errors.Join(err, failErr)
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: errors.Join(err, failErr)}
 			}
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
 			if recordErr != nil {
-				tr.seqMu.Lock()
-				if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && idx < len(current.statuses) {
-					tr.seqPlanByTest[test.ID] = runID
-				}
-				tr.seqMu.Unlock()
-				return recordErr
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: recordErr}
 			}
 			if halted {
 				return nil
@@ -1332,11 +1471,18 @@ func (tr *TestRunner) recordPlanEntryFailureWithTerm(runID string, idx int, entr
 		st.status = "halted"
 		markRemainingHalted(st, idx+1)
 	}
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.status = previousStatus
 		st.statuses = previousEntries
 		tr.seqMu.Unlock()
+		if errors.Is(err, errExecutionPlanRunConflict) {
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return halted, errExecutionPlanRunRecoveryHandoff{err: err}
+		}
 		return halted, executionPlanPersistenceError("persist execution-plan entry failure", err)
 	}
 	st.revision = run.Revision
@@ -1366,13 +1512,17 @@ func (tr *TestRunner) advanceExecutionPlanForTest(test *ManagedTest, terminalSta
 	tr.seqMu.Lock()
 	runID, mapped := tr.seqPlanByTest[test.ID]
 	state := tr.seqPlanRuns[runID]
-	tr.seqMu.Unlock()
 	if !mapped || state == nil {
+		tr.seqMu.Unlock()
 		return nil
 	}
-	leaseTerm, ok := tr.executionPlanTestLeaseTerm(test.ID)
-	if !ok {
-		return errNotExecutionLeader
+	leaseTerm := state.leaseTerm
+	tr.seqMu.Unlock()
+	if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+		if errors.Is(termErr, errStartAdmissionEvidenceStale) {
+			tr.enqueueExecutionPlanTestAdvanceRetryWithTerm(test.ID, terminalStatus, leaseTerm)
+		}
+		return termErr
 	}
 	return tr.advanceExecutionPlanForTestWithTerm(test, terminalStatus, leaseTerm)
 }
@@ -1385,8 +1535,9 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 		return
 	}
 	type candidate struct {
-		testID    string
-		leaseTerm executionLeaseTerm
+		testID             string
+		materializationKey string
+		leaseTerm          executionLeaseTerm
 	}
 	tr.seqMu.Lock()
 	var candidates []candidate
@@ -1403,15 +1554,63 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 			continue
 		}
 		candidates = append(candidates, candidate{
-			testID:    testID,
-			leaseTerm: st.leaseTerm,
+			testID:             testID,
+			materializationKey: strings.TrimSpace(entry.MaterializationKey),
+			leaseTerm:          st.leaseTerm,
 		})
 	}
 	tr.seqMu.Unlock()
 	ownSlot := tr.runnerExecutionSlot()
 	for _, item := range candidates {
 		rec, err := tr.testStore.GetTest(item.testID)
-		if err != nil || rec == nil || !isTerminalTestStatus(rec.Status) {
+		if err != nil || rec == nil {
+			continue
+		}
+		recStatus := strings.ToUpper(strings.TrimSpace(rec.Status))
+		matKey := firstNonEmpty(item.materializationKey, strings.TrimSpace(rec.MaterializationKey))
+		pendingShakeoutReview := false
+		pendingReviewDetail := ""
+		if recStatus == "PENDING" && rec.StartedAt == nil {
+			tr.mu.RLock()
+			localTest := tr.tests[item.testID]
+			localPendingReason := ""
+			localAuthPendingReason := ""
+			if localTest != nil {
+				localPendingReason = localTest.PendingReason
+				if localTest.StartAuthorization != nil {
+					localAuthPendingReason = localTest.StartAuthorization.PendingReason
+				}
+			}
+			tr.mu.RUnlock()
+			pendingShakeoutReview, pendingReviewDetail = pendingReasonsRequireSequentialShakeoutManualReview(rec, localPendingReason, localAuthPendingReason)
+		}
+		if (recStatus == "SHAKEOUT_REVIEW" || pendingShakeoutReview) && rec.StartedAt == nil {
+			detail := firstNonEmpty(strings.TrimSpace(rec.Error), pendingReviewDetail, "script shakeout evidence failed; full load test has not started")
+			if failErr := tr.failExecutionPlanStagedTestWithTerm(rec.ID, detail, item.leaseTerm, matKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+				if !errors.Is(failErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW cleanup failed", "test_id", item.testID, "error", failErr)
+				}
+				continue
+			}
+			rec.Status = "FAILED"
+			rec.Error = detail
+		} else if tr.scaleOutEnabled && ownSlot == 0 && rec.ExecutionSlot >= 1 &&
+			strings.EqualFold(strings.TrimSpace(rec.PlacementState), "in_window") &&
+			(recStatus == "SHAKEOUT" || recStatus == "INITIALIZING") {
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), rec.ExecutionSlot, rec.ExecutionGeneration)
+			if leaseErr != nil || active {
+				continue
+			}
+			causeMsg := "worker controller lost slot lease during " + strings.ToLower(recStatus)
+			if failErr := tr.failExecutionPlanStagedTestWithTerm(rec.ID, causeMsg, item.leaseTerm, matKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+				if !errors.Is(failErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan orphaned worker cleanup failed", "test_id", item.testID, "error", failErr)
+				}
+				continue
+			}
+			rec.Status = "FAILED"
+			rec.Error = causeMsg
+		} else if !isTerminalTestStatus(rec.Status) {
 			continue
 		}
 		// Slot-0 runs advance synchronously via their own onTerminalTransition hook;
@@ -1427,12 +1626,14 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 		}
 		tr.refreshTestProjectionFromStore(item.testID)
 		tr.mu.RLock()
-		test := tr.tests[item.testID]
-		tr.mu.RUnlock()
-		if test == nil {
-			test = &ManagedTest{ID: rec.ID, Status: rec.Status, Error: rec.Error}
+		localTest := tr.tests[item.testID]
+		errText := rec.Error
+		if localTest != nil && strings.TrimSpace(localTest.Error) != "" {
+			errText = localTest.Error
 		}
-		if advErr := tr.advanceExecutionPlanForTestWithTerm(test, rec.Status, item.leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+		tr.mu.RUnlock()
+		testSnap := &ManagedTest{ID: rec.ID, Status: rec.Status, Error: errText}
+		if advErr := tr.advanceExecutionPlanForTestWithTerm(testSnap, rec.Status, item.leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
 			slog.Warn("sequential execution-plan cross-slot advancement failed", "test_id", item.testID, "error", advErr)
 		}
 	}
@@ -1465,7 +1666,34 @@ func (tr *TestRunner) advanceExecutionPlanForTestWithTerm(test *ManagedTest, ter
 		tr.seqMu.Unlock()
 		return nil
 	}
-	if st.leaseTerm != leaseTerm || !tr.executionLeaseTermCurrent(leaseTerm) {
+	if st.leaseTerm != leaseTerm {
+		tr.seqMu.Unlock()
+		return errNotExecutionLeader
+	}
+	tr.seqMu.Unlock()
+	if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+		if errors.Is(termErr, errStartAdmissionEvidenceStale) {
+			tr.enqueueExecutionPlanTestAdvanceRetryWithTerm(test.ID, terminalStatus, leaseTerm)
+		}
+		return termErr
+	}
+	tr.mu.RLock()
+	if live := tr.tests[test.ID]; live == test {
+		test = &ManagedTest{ID: live.ID, Status: live.Status, Error: live.Error}
+	}
+	tr.mu.RUnlock()
+	tr.seqMu.Lock()
+	runID, ok = tr.seqPlanByTest[test.ID]
+	if !ok {
+		tr.seqMu.Unlock()
+		return nil
+	}
+	st, ok = tr.seqPlanRuns[runID]
+	if !ok {
+		tr.seqMu.Unlock()
+		return nil
+	}
+	if st.leaseTerm != leaseTerm {
 		tr.seqMu.Unlock()
 		return errNotExecutionLeader
 	}
@@ -1518,11 +1746,18 @@ func (tr *TestRunner) advanceExecutionPlanForTestWithTerm(test *ManagedTest, ter
 		st.status = "halted"
 		markRemainingHalted(st, idx+1)
 	}
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.status = previousStatus
 		st.statuses = previousEntries
 		tr.seqMu.Unlock()
+		if errors.Is(err, errExecutionPlanRunConflict) {
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: err}
+		}
 		retryErr := executionPlanPersistenceError("persist execution-plan terminal entry transition", err)
 		tr.enqueueExecutionPlanTestAdvanceRetryWithTerm(test.ID, terminalStatus, leaseTerm)
 		return retryErr
@@ -1539,7 +1774,9 @@ func (tr *TestRunner) advanceExecutionPlanForTestWithTerm(test *ManagedTest, ter
 		return nil
 	}
 	if err := tr.launchNextPlanEntry(runID); err != nil {
-		tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(runID, leaseTerm)
+		if !isExecutionPlanRecoveryHandoff(err) {
+			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(runID, leaseTerm)
+		}
 		return err
 	}
 	return nil
@@ -1577,7 +1814,7 @@ func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetry(testID, terminalStatu
 }
 
 func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetryWithTerm(testID, terminalStatus string, leaseTerm executionLeaseTerm) {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr == nil || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	key := executionPlanTestAdvanceRetryKey(testID, leaseTerm)
@@ -1604,6 +1841,9 @@ func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetryWithTerm(testID, termi
 			if err := tr.advanceExecutionPlanForTestWithTerm(snap, terminalStatus, leaseTerm); err == nil {
 				return
 			} else {
+				if isExecutionPlanRecoveryHandoff(err) {
+					return
+				}
 				slog.Warn("execution-plan terminal transition retry failed", "test_id", testID, "status", terminalStatus, "error", err)
 				if !durableBackgroundRetryable(err) {
 					return
@@ -1624,8 +1864,13 @@ func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetry(runID string) {
 	tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(runID, leaseTerm)
 }
 
+func isExecutionPlanRecoveryHandoff(err error) bool {
+	var handoffErr errExecutionPlanRunRecoveryHandoff
+	return errors.As(err, &handoffErr)
+}
+
 func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, leaseTerm executionLeaseTerm) {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr == nil || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	key := executionPlanRunAdvanceRetryKey(runID, leaseTerm)
@@ -1642,6 +1887,9 @@ func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, 
 			if err := tr.launchNextPlanEntryWithTerm(runID, leaseTerm); err == nil {
 				return
 			} else {
+				if isExecutionPlanRecoveryHandoff(err) {
+					return
+				}
 				slog.Warn("execution-plan run advancement retry failed", "run_id", runID, "error", err)
 				if !durableBackgroundRetryable(err) {
 					return
@@ -1658,7 +1906,7 @@ func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, 
 // the same immutable lease term; a successor promotes them during ordinary
 // pending-test reconciliation instead of an old goroutine adopting a new term.
 func (tr *TestRunner) enqueueParallelExecutionPlanPromotionRetryWithTerm(runID string, leaseTerm executionLeaseTerm) {
-	if strings.TrimSpace(runID) == "" || !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr == nil || strings.TrimSpace(runID) == "" || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	// Keyed by term as well: a worker still draining for an earlier term (its
@@ -1730,7 +1978,7 @@ func (tr *TestRunner) executionPlanRetryAllowed(leaseTerms ...executionLeaseTerm
 	if tr == nil || !tr.isPrimaryExecutionLeader() {
 		return false
 	}
-	if len(leaseTerms) > 0 && !tr.executionLeaseTermCurrent(leaseTerms[0]) {
+	if len(leaseTerms) > 0 && tr.executionLeaseTermEnded(leaseTerms[0]) {
 		return false
 	}
 	tr.mu.RLock()
@@ -1742,7 +1990,11 @@ func (tr *TestRunner) executionPlanRetryAllowed(leaseTerms ...executionLeaseTerm
 func (tr *TestRunner) waitExecutionPlanRetry(delay time.Duration, leaseTerms ...executionLeaseTerm) bool {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	<-timer.C
+	select {
+	case <-timer.C:
+	case <-tr.shutdownDone():
+		return false
+	}
 	return tr.executionPlanRetryAllowed(leaseTerms...)
 }
 
@@ -1902,8 +2154,11 @@ func (tr *TestRunner) persistExecutionPlanRunDurableWithTerm(run *storage.Execut
 	if tr == nil || tr.execPlanRunStore == nil || run == nil {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+		if errors.Is(termErr, errNotExecutionLeader) {
+			return termErr
+		}
+		return errors.Join(errNotExecutionLeader, termErr)
 	}
 	if store, ok := tr.execPlanRunStore.(atomicExecutionPlanRunPersistence); ok && run.Revision > 0 {
 		if run.TransitionToken == "" {
@@ -1930,8 +2185,11 @@ func (tr *TestRunner) persistExecutionPlanRunDurableWithTerm(run *storage.Execut
 			return nil
 		}
 		if err == nil && !updated {
-			if !tr.executionLeaseTermCurrent(leaseTerm) {
-				return errNotExecutionLeader
+			if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+				if errors.Is(termErr, errNotExecutionLeader) {
+					return termErr
+				}
+				return errors.Join(errNotExecutionLeader, termErr)
 			}
 			// A retry can miss because its earlier, ambiguously acknowledged CAS
 			// committed after the first reconciliation read. The per-transition token
@@ -2072,8 +2330,10 @@ func (tr *TestRunner) skipStoppedPlanEntryWithTerm(runID string, idx int, leaseT
 	st.statuses[idx].Status = "skipped"
 	st.statuses[idx].Detail = st.stopDetail
 	st.statuses[idx].Stopped = true
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.statuses[idx] = previous
 		return executionPlanPersistenceError("persist an entry stopped before it started", err)
 	}

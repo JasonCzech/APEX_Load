@@ -28,7 +28,7 @@ func TestDualSlotSharedPostgresSafeguards(t *testing.T) {
 	store := openSetBasedBootPostgres(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	primaryLeadership := newExecutionLeadership(store, "controller-primary")
+	primaryLeadership := newMultiSlotExecutionLeadership(store, "controller-primary", 2)
 	primaryLeadership.tick()
 	if !primaryLeadership.IsLeader() {
 		t.Fatal("primary failed to acquire slot-0 lease")
@@ -152,7 +152,7 @@ func TestDualSlotCrossSlotReadsControlsAndSelfHealPostgres(t *testing.T) {
 	store := openSetBasedBootPostgres(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	primaryLeadership := newExecutionLeadership(store, "pg-primary")
+	primaryLeadership := newMultiSlotExecutionLeadership(store, "pg-primary", 2)
 	primaryLeadership.tick()
 	if !primaryLeadership.IsLeader() || !primaryLeadership.IsAdmitted() {
 		t.Fatal("primary failed to acquire slot 0")

@@ -58,7 +58,9 @@ func (tr *TestRunner) runTrafficProfileSchedule(ctx context.Context, testID, run
 		}
 		var err error
 		if runtimeTarget == "vusers" {
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 			err = tr.scaleVUsersNow(testID, mapping.GroupName, int(math.Round(point.Target)), true)
+			unlockRuntimeAdj()
 		} else {
 			err = tr.applyTrafficProfileTPSTarget(testID, mapping.GroupName, point.Target)
 		}
@@ -131,14 +133,23 @@ func (tr *TestRunner) waitTrafficProfileScalingReady(ctx context.Context, testID
 		// startup cannot make the profile scheduler abandon its first point.
 		tr.mu.RLock()
 		test := tr.tests[testID]
-		currentVUsers, found := testGroupVUsers(test, groupName)
+		_, found := testGroupVUsers(test, groupName)
 		_, distributed := tr.resolveBackend(test).(initialRampReadinessProbeExecutionBackend)
 		tr.mu.RUnlock()
 		if test == nil || !found || !distributed {
 			return test != nil
 		}
 		for {
-			err := tr.scaleVUsersNow(testID, groupName, currentVUsers, false)
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+			tr.mu.RLock()
+			probeTarget, probeFound := testGroupVUsers(tr.tests[testID], groupName)
+			tr.mu.RUnlock()
+			if !probeFound {
+				unlockRuntimeAdj()
+				return false
+			}
+			err := tr.scaleVUsersNow(testID, groupName, probeTarget, false)
+			unlockRuntimeAdj()
 			if err == nil {
 				return true
 			}
@@ -173,6 +184,8 @@ func (tr *TestRunner) waitTrafficProfileScalingReady(ctx context.Context, testID
 }
 
 func (tr *TestRunner) applyTrafficProfileTPSTarget(testID, groupName string, targetTPS float64) error {
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+	defer unlockRuntimeAdj()
 	if _, err := tr.updateGoalTargetTPS(testID, groupName, targetTPS, true); err != nil {
 		return err
 	}

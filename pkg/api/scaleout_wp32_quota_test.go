@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -71,6 +72,7 @@ type wp32MemorySlotStore struct {
 	quotas     map[string]*storage.TestQuotaReservation
 	pools      map[string]*storage.FleetPool
 	poolTarget map[string][]string
+	genMeta    map[string]*storage.GeneratorMetadata
 }
 
 func newWP32MemorySlotStore(base *multiSlotMemoryLeaseStore) *wp32MemorySlotStore {
@@ -79,6 +81,7 @@ func newWP32MemorySlotStore(base *multiSlotMemoryLeaseStore) *wp32MemorySlotStor
 		quotas:                    make(map[string]*storage.TestQuotaReservation),
 		pools:                     make(map[string]*storage.FleetPool),
 		poolTarget:                make(map[string][]string),
+		genMeta:                   make(map[string]*storage.GeneratorMetadata),
 	}
 }
 
@@ -163,11 +166,52 @@ func (s *wp32MemorySlotStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.
 	return true, &out, nil
 }
 
+func (s *wp32MemorySlotStore) ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, newReservedVUsers int, newWindowEndAt *time.Time) (bool, *storage.TestQuotaReservation, error) {
+	if workerSlot < 1 || workerGeneration == 0 {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(workerSlot)
+	if err != nil {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	wState, wFound, wErr := s.SchedulerLeaseStateContext(ctx, leaseName)
+	if wErr != nil || !wFound || wState.Expired || wState.Generation != workerGeneration {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	s.qmu.Lock()
+	res, ok := s.quotas[testID]
+	currentSlot := 0
+	if ok && res != nil {
+		currentSlot = res.ExecutionSlot
+	}
+	s.qmu.Unlock()
+	if ok && currentSlot != workerSlot {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	return s.ResizeTestQuotaReservationIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, newReservedVUsers, newWindowEndAt)
+}
+
+func (s *wp32MemorySlotStore) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *storage.TestQuotaReservation, error) {
+	if workerSlot < 1 || workerGeneration == 0 {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(workerSlot)
+	if err != nil {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	wState, wFound, wErr := s.SchedulerLeaseStateContext(ctx, leaseName)
+	if wErr != nil || !wFound || wState.Expired || wState.Generation != workerGeneration {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	return s.ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
+}
+
 func (s *wp32MemorySlotStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *storage.TestQuotaReservation, error) {
 	state, found, err := s.SchedulerLeaseStateContext(ctx, storage.ExecutionLeaseName)
 	if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(primaryOwnerID) || state.Generation != primaryGeneration {
 		return false, nil, nil
 	}
+	rec, _ := s.SQLiteStore.GetTest(testID)
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	res, exists := s.quotas[testID]
@@ -178,6 +222,12 @@ func (s *wp32MemorySlotStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx co
 	res.ReservedVUsers = effective
 	if updateWindowEnd {
 		res.WindowEndAt = cloneTimePtr(restoredWindowEndAt)
+		if rec != nil && rec.CapacityWindowEndAt != nil && !rec.CapacityWindowEndAt.IsZero() {
+			persistedEnd := rec.CapacityWindowEndAt.UTC()
+			if res.WindowEndAt == nil || persistedEnd.After(*res.WindowEndAt) {
+				res.WindowEndAt = &persistedEnd
+			}
+		}
 	}
 	res.UpdatedAt = time.Now().UTC()
 	out := *res
@@ -206,6 +256,59 @@ func (s *wp32MemorySlotStore) GetFleetPool(id string) (*storage.FleetPool, error
 	}
 	s.qmu.Unlock()
 	return s.SQLiteStore.GetFleetPool(id)
+}
+
+func (s *wp32MemorySlotStore) GetGeneratorMetadata(generatorID string) (*storage.GeneratorMetadata, error) {
+	s.qmu.Lock()
+	if gm, ok := s.genMeta[generatorID]; ok && gm != nil {
+		clone := *gm
+		s.qmu.Unlock()
+		return &clone, nil
+	}
+	s.qmu.Unlock()
+	return s.SQLiteStore.GetGeneratorMetadata(generatorID)
+}
+
+func (s *wp32MemorySlotStore) PatchGeneratorMetadata(generatorID string, patch storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error) {
+	if patch.FleetPoolID != nil {
+		s.qmu.Lock()
+		_, inMem := s.pools[strings.TrimSpace(*patch.FleetPoolID)]
+		if inMem {
+			existing := s.genMeta[generatorID]
+			if existing == nil {
+				existing = &storage.GeneratorMetadata{GeneratorID: generatorID}
+			}
+			clone := *existing
+			if patch.Target != nil {
+				clone.Target = strings.TrimSpace(*patch.Target)
+			}
+			poolID := strings.TrimSpace(*patch.FleetPoolID)
+			clone.FleetPoolID = &poolID
+			if patch.Cordoned != nil {
+				clone.Cordoned = *patch.Cordoned
+			}
+			clone.UpdatedAt = time.Now().UTC()
+			s.genMeta[generatorID] = &clone
+			ret := clone
+			s.qmu.Unlock()
+			return &ret, nil
+		}
+		s.qmu.Unlock()
+	}
+	return s.SQLiteStore.PatchGeneratorMetadata(generatorID, patch)
+}
+
+func (s *wp32MemorySlotStore) PatchGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string, patch storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error) {
+	state, found, err := s.SchedulerLeaseStateContext(ctx, leaseName)
+	if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(ownerID) || state.Generation != generation {
+		return false, nil, err
+	}
+	meta, err := s.PatchGeneratorMetadata(generatorID, patch)
+	if err != nil {
+		return true, nil, err
+	}
+	_ = sql.ErrNoRows
+	return true, meta, nil
 }
 
 func (s *wp32MemorySlotStore) ListFleetPools(limit, offset int) ([]*storage.FleetPool, error) {

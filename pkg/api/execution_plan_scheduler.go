@@ -1367,7 +1367,7 @@ func executionPlanScheduleOccurrenceOutcome(occurrence *storage.ExecutionPlanSch
 }
 
 func (tr *TestRunner) enqueueExecutionPlanScheduleOccurrenceFinalizeRetry(occurrence *storage.ExecutionPlanScheduleOccurrence, expectedRevision int64, now time.Time, lastErr string, leaseTerm executionLeaseTerm) {
-	if tr == nil || occurrence == nil || tr.execPlanScheduleStore == nil {
+	if tr == nil || occurrence == nil || tr.execPlanScheduleStore == nil || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	snapshot := *occurrence

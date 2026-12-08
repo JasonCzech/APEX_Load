@@ -43,7 +43,7 @@ func (tr *TestRunner) recoverQueuedCIRuns() error {
 			continue
 		}
 		ps := managedTestEffectivePlacementState(test)
-		if (ps != "unbound" && ps != "bound_idle") || !queuedCIStartupRecoveryEligible(test) {
+		if (ps != "unbound" && ps != "bound_idle" && !remoteWorkerInWindowShakeout(test)) || !queuedCIStartupRecoveryEligible(test) {
 			continue
 		}
 		if _, err := decodeCIRunMetadata(test.MaterializationKey); err == nil {
@@ -77,8 +77,8 @@ func (tr *TestRunner) recoverQueuedCIRuns() error {
 	}
 	var recoveryErr error
 	for _, candidate := range scheduled {
-		if !tr.executionLeaseTermCurrent(term) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+			return err
 		}
 		occurrence, err := occurrenceStore.GetScenarioScheduleOccurrenceByTestID(candidate.id)
 		if err != nil {
@@ -106,8 +106,11 @@ func (tr *TestRunner) recoverQueuedCIRun(id string) error {
 }
 
 func (tr *TestRunner) recoverQueuedCIRunWithTerm(id string, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -120,13 +123,19 @@ func (tr *TestRunner) recoverQueuedCIRunWithTerm(id string, term executionLeaseT
 }
 
 func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity queuedStartRecoveryIdentity, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		if errors.Is(err, errStartAdmissionEvidenceStale) {
+			tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
+		}
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	test := tr.tests[id]
-	if !identity.matches(test) || !queuedCIStartupRecoveryEligible(test) {
+	if !identity.matches(test) || !tr.queuedCIStartupRecoveryEligibleLocked(test) {
 		tr.mu.RUnlock()
 		return nil
 	}
@@ -134,9 +143,47 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 	hasPendingShakeoutOutcome := test.pendingScriptShakeoutOutcome != nil
 	shakeoutReview := strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
 	shakeoutReviewSummary := strings.TrimSpace(test.Error)
+	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if err != nil {
 		return nil //nolint:nilerr // a test whose CI metadata does not decode is not a queued CI run this recovery resumes
+	}
+	if remoteShakeout && !hasPendingShakeoutOutcome {
+		tr.refreshTestProjectionFromStore(id)
+		tr.mu.RLock()
+		test = tr.tests[id]
+		if !identity.matches(test) || !tr.queuedCIStartupRecoveryEligibleLocked(test) {
+			tr.mu.RUnlock()
+			return nil
+		}
+		hasPendingShakeoutOutcome = test.pendingScriptShakeoutOutcome != nil
+		shakeoutReview = strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
+		shakeoutReviewSummary = strings.TrimSpace(test.Error)
+		execSlot := test.executionSlot
+		execGen := effectiveRemoteWorkerExecutionGeneration(test)
+		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
+		tr.mu.RUnlock()
+		if remoteShakeout && !hasPendingShakeoutOutcome {
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, execGen)
+			if leaseErr != nil || active {
+				tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
+				return errStartAdmissionEvidenceStale
+			}
+			failErr := tr.failCIRunBeforeExecutionForIdentityWithTerm(id, "controller recovered a queued CI script shakeout orphaned after worker controller lost slot lease", true, &term, &identity)
+			if failErr != nil {
+				return failErr
+			}
+			tr.refreshTestProjectionFromStore(id)
+			tr.mu.RLock()
+			cur := tr.tests[id]
+			stillNonTerminal := cur != nil && identity.matches(cur) && !isTerminalTestStatus(cur.Status)
+			tr.mu.RUnlock()
+			if stillNonTerminal {
+				tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
+				return errStartAdmissionEvidenceStale
+			}
+			return nil
+		}
 	}
 	if shakeoutReview {
 		message := "controller recovered a queued CI script shakeout requiring operator review"
@@ -269,7 +316,7 @@ func (identity queuedStartRecoveryIdentity) matches(test *ManagedTest) bool {
 // single term-bound coordinator so a shared outage cannot create one goroutine,
 // timer, and synchronized provider call per accepted row.
 func (tr *TestRunner) enqueueQueuedCIRecoveryRetryWithTerm(id string, term executionLeaseTerm) {
-	if tr == nil || strings.TrimSpace(id) == "" || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || strings.TrimSpace(id) == "" || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -280,7 +327,7 @@ func (tr *TestRunner) enqueueQueuedCIRecoveryRetryWithTerm(id string, term execu
 }
 
 func (tr *TestRunner) enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id string, identity queuedStartRecoveryIdentity, term executionLeaseTerm) {
-	if tr == nil || strings.TrimSpace(id) == "" || !identity.valid || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || strings.TrimSpace(id) == "" || !identity.valid || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -294,7 +341,7 @@ func (tr *TestRunner) enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id string,
 }
 
 func (tr *TestRunner) enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test *ManagedTest, term executionLeaseTerm) {
-	if tr == nil || test == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || test == nil || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -382,7 +429,7 @@ func (tr *TestRunner) runQueuedCIRecoveryCoordinator(term executionLeaseTerm, wa
 	}()
 
 	for {
-		if !tr.executionLeaseTermCurrent(term) {
+		if tr.executionLeaseTermEnded(term) {
 			return
 		}
 		tr.mu.Lock()
@@ -395,7 +442,7 @@ func (tr *TestRunner) runQueuedCIRecoveryCoordinator(term executionLeaseTerm, wa
 		var nextIdentity queuedStartRecoveryIdentity
 		var nextAt time.Time
 		for id, state := range tr.ciRecoveryRetrying {
-			if state.term != term || !state.identity.matches(tr.tests[id]) || !queuedStartRecoveryCoordinatorEligible(tr.tests[id]) {
+			if state.term != term || !state.identity.matches(tr.tests[id]) || !tr.queuedStartRecoveryCoordinatorEligibleLocked(tr.tests[id]) {
 				delete(tr.ciRecoveryRetrying, id)
 				continue
 			}
@@ -438,7 +485,7 @@ func (tr *TestRunner) runQueuedCIRecoveryCoordinator(term executionLeaseTerm, wa
 		tr.mu.Lock()
 		state, exists := tr.ciRecoveryRetrying[nextID]
 		if exists && state.term == term && state.identity == nextIdentity {
-			if err != nil && errors.Is(err, errStartAdmissionEvidenceStale) && nextIdentity.matches(tr.tests[nextID]) && queuedStartRecoveryCoordinatorEligible(tr.tests[nextID]) {
+			if err != nil && errors.Is(err, errStartAdmissionEvidenceStale) && nextIdentity.matches(tr.tests[nextID]) && tr.queuedStartRecoveryCoordinatorEligibleLocked(tr.tests[nextID]) {
 				state.backoff = min(state.backoff*2, queuedCIRecoveryMaxBackoff)
 				state.nextAttempt = time.Now().Add(state.backoff + queuedCIRecoveryRetryJitter(nextID, state.backoff))
 				tr.ciRecoveryRetrying[nextID] = state
@@ -457,8 +504,11 @@ func (tr *TestRunner) runQueuedCIRecoveryCoordinator(term executionLeaseTerm, wa
 // startup scan remains CI-only—so an unrelated manually queued row is never
 // started implicitly.
 func (tr *TestRunner) recoverQueuedStartWithTerm(id string, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -471,23 +521,69 @@ func (tr *TestRunner) recoverQueuedStartWithTerm(id string, term executionLeaseT
 }
 
 func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity queuedStartRecoveryIdentity, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	test := tr.tests[id]
 	shakeoutReview := test != nil && test.StartedAt == nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
-	if !identity.matches(test) || (!queuedCIRecoveryEligible(test) && !shakeoutReview) {
+	if !identity.matches(test) || (!tr.queuedCIRecoveryEligibleLocked(test) && !shakeoutReview) {
 		tr.mu.RUnlock()
 		return nil
 	}
 	_, ciMetadataErr := decodeCIRunMetadata(test.MaterializationKey)
 	hasPendingShakeoutOutcome := test.pendingScriptShakeoutOutcome != nil
 	shakeoutReviewSummary := test.Error
+	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if ciMetadataErr == nil {
 		return tr.recoverQueuedCIRunForIdentityWithTerm(id, identity, term)
+	}
+	if remoteShakeout && !hasPendingShakeoutOutcome {
+		tr.refreshTestProjectionFromStore(id)
+		tr.mu.RLock()
+		test = tr.tests[id]
+		shakeoutReview = test != nil && test.StartedAt == nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
+		if !identity.matches(test) || (!tr.queuedCIRecoveryEligibleLocked(test) && !shakeoutReview) {
+			tr.mu.RUnlock()
+			return nil
+		}
+		hasPendingShakeoutOutcome = test.pendingScriptShakeoutOutcome != nil
+		shakeoutReviewSummary = test.Error
+		execSlot := test.executionSlot
+		execGen := effectiveRemoteWorkerExecutionGeneration(test)
+		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
+		tr.mu.RUnlock()
+		if remoteShakeout && !hasPendingShakeoutOutcome {
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, execGen)
+			if leaseErr != nil || active {
+				return errStartAdmissionEvidenceStale
+			}
+			causeMsg := "worker controller lost slot lease during script shakeout"
+			if correlated, terminalErr := tr.failRecoveredScenarioScheduleStartForIdentityWithTerm(id, errors.New(causeMsg), &identity, term); correlated {
+				return terminalErr
+			}
+			now := time.Now().UTC()
+			tr.mu.Lock()
+			cur := tr.tests[id]
+			if cur != nil && identity.matches(cur) && cur.StartedAt == nil && strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT") {
+				failed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, now, causeMsg, "SHAKEOUT", &term)
+				tr.mu.Unlock()
+				if failErr != nil {
+					return failErr
+				}
+				if failed {
+					return nil
+				}
+				return errStartAdmissionEvidenceStale
+			}
+			tr.mu.Unlock()
+			return nil
+		}
 	}
 	if shakeoutReview {
 		return tr.reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm(id, shakeoutReviewSummary, &identity, term)
@@ -554,6 +650,31 @@ func queuedCIStartupRecoveryEligible(test *ManagedTest) bool {
 		return true
 	}
 	return test != nil && test.StartedAt == nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
+}
+
+func remoteWorkerInWindowShakeout(test *ManagedTest) bool {
+	return test != nil && test.StartedAt == nil &&
+		strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+		managedTestEffectivePlacementState(test) == "in_window" &&
+		test.executionSlot >= 1
+}
+
+func (tr *TestRunner) queuedCIRecoveryEligibleLocked(test *ManagedTest) bool {
+	if queuedCIRecoveryEligible(test) {
+		return true
+	}
+	return tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
+}
+
+func (tr *TestRunner) queuedCIStartupRecoveryEligibleLocked(test *ManagedTest) bool {
+	if queuedCIStartupRecoveryEligible(test) {
+		return true
+	}
+	return tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
+}
+
+func (tr *TestRunner) queuedStartRecoveryCoordinatorEligibleLocked(test *ManagedTest) bool {
+	return tr.queuedCIStartupRecoveryEligibleLocked(test)
 }
 
 func queuedStartRecoveryCoordinatorEligible(test *ManagedTest) bool {
@@ -685,6 +806,8 @@ func ciRunAwaitingExecution(test *ManagedTest) bool {
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {
 	case "QUEUED", "SCHEDULED", "PENDING", "RESERVED", "SHAKEOUT_REVIEW":
 		return true
+	case "SHAKEOUT":
+		return remoteWorkerInWindowShakeout(test)
 	default:
 		return false
 	}

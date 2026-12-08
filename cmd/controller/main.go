@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +75,13 @@ func runController() (runErr error) {
 		if err := api.ValidateRemoteCacheStartupFromEnv(); err != nil {
 			return err
 		}
+	}
+	tlsCertFile, tlsKeyFile, err := loadControllerTLSConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := resolveControllerScaleOutPeerScheme(&scaleOutConfig, tlsCertFile, os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); err != nil {
+		return err
 	}
 	if applied, value, err := applyTLSCompatibilityDefaults(os.Getenv, os.Setenv); err != nil {
 		slog.Warn("failed to apply TLS compatibility defaults", "err", err)
@@ -165,16 +174,20 @@ func runController() (runErr error) {
 		AllowForce:           k8sRestartConfig.AllowForce,
 	}
 	var restarter api.KubeRestarter
-	if k8sRestartConfig.Enabled {
+	if k8sRestartConfig.Enabled || (scaleOutConfig.Enabled && scaleOutConfig.Autoscaling) {
 		client, err := kubeops.NewInClusterClient(kubeops.Config{
 			Namespace:         k8sRestartConfig.Namespace,
 			GeneratorSelector: k8sRestartConfig.GeneratorSelector,
 		})
 		if err != nil {
-			slog.Warn("Kubernetes restart controls requested but unavailable", "err", err)
+			slog.Warn("Kubernetes controller pod client requested but unavailable", "err", err)
 		} else {
 			restarter = kubeRestarterAdapter{client: client}
-			slog.Info("Kubernetes restart controls enabled", "namespace", k8sRestartConfig.Namespace, "generator_selector", k8sRestartConfig.GeneratorSelector)
+			if k8sRestartConfig.Enabled {
+				slog.Info("Kubernetes restart controls enabled", "namespace", k8sRestartConfig.Namespace, "generator_selector", k8sRestartConfig.GeneratorSelector)
+			} else {
+				slog.Info("Kubernetes Q2 scale-out pod inspection enabled", "namespace", k8sRestartConfig.Namespace)
+			}
 		}
 	}
 	haLeaderElection := envIsTruthy(os.Getenv("APEXLOAD_CONTROLLER_HA"))
@@ -221,6 +234,9 @@ func runController() (runErr error) {
 		ScaleOutPeerKeyFile:            scaleOutConfig.PeerKeyFile,
 		ScaleOutPeerScheme:             scaleOutConfig.PeerScheme,
 		ScaleOutPeerCAFile:             scaleOutConfig.PeerCAFile,
+		ScaleOutPeerTLSServerName:      scaleOutConfig.PeerTLSServerName,
+		TLSCertFile:                    tlsCertFile,
+		TLSKeyFile:                     tlsKeyFile,
 		ActiveEndpointPublisher:        activeEndpointPublisher,
 		ActiveEndpointPublisherFactory: activeEndpointPublisherFactory,
 		TracingStatus:                  tracingRuntime.Status(),
@@ -484,6 +500,13 @@ func validateScaleOutDisabledOnStore(ctx context.Context, scaleOutEnabled bool, 
 	if blockers.Any() {
 		return fmt.Errorf("cannot disable APEXLOAD_CONTROLLER_SCALE_OUT while worker-slot state remains active: %s", blockers.Summary())
 	}
+	if resetter, ok := store.(interface {
+		ResetUnboundIntendedSlotsContext(context.Context) error
+	}); ok {
+		if err := resetter.ResetUnboundIntendedSlotsContext(checkCtx); err != nil {
+			return fmt.Errorf("reset advisory unbound slot hints: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -638,9 +661,13 @@ func brunoArtifactDirFromEnv() string {
 func importAssetDirFromEnv() (string, error) {
 	dir := strings.TrimSpace(os.Getenv("APEXLOAD_IMPORT_ASSET_DIR"))
 	if dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
 		return dir, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("APEXLOAD_ENV")), "production") {
+	appEnv := strings.ToLower(strings.TrimSpace(os.Getenv("APEXLOAD_ENV")))
+	if appEnv == "production" || appEnv == "prod" {
 		switch strings.ToLower(strings.TrimSpace(os.Getenv("APEXLOAD_ARCHIVE_BACKEND"))) {
 		case "s3", "azure_blob", "gcs":
 			// Import assets share the configured object backend and retain their
@@ -743,6 +770,36 @@ func controllerEndpointPort(bindAddr string) (int32, error) {
 		return 0, fmt.Errorf("controller bind address %q has an invalid port", bindAddr)
 	}
 	return int32(port), nil
+}
+
+func resolveControllerScaleOutPeerScheme(cfg *config.ControllerScaleOutConfig, tlsCertFile string, internalAddr string) error {
+	if cfg == nil || !cfg.Enabled || strings.TrimSpace(tlsCertFile) == "" || strings.TrimSpace(internalAddr) != "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.PeerScheme)) {
+	case "http":
+		return fmt.Errorf("APEXLOAD_CONTROLLER_PEER_SCHEME=http conflicts with APEXLOAD_CONTROLLER_TLS_CERT_FILE when peers connect to the TLS listener")
+	case "":
+		cfg.PeerScheme = "https"
+	}
+	return nil
+}
+
+func loadControllerTLSConfig(getenv func(string) string) (string, string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	certFile := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_TLS_CERT_FILE"))
+	keyFile := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_TLS_KEY_FILE"))
+	if (certFile == "") != (keyFile == "") {
+		return "", "", fmt.Errorf("APEXLOAD_CONTROLLER_TLS_CERT_FILE and APEXLOAD_CONTROLLER_TLS_KEY_FILE must both be set")
+	}
+	if certFile != "" {
+		if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+			return "", "", fmt.Errorf("invalid controller TLS certificate/key pair: %w", err)
+		}
+	}
+	return certFile, keyFile, nil
 }
 
 type kubeRestarterAdapter struct {

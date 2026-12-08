@@ -229,6 +229,7 @@ const (
 type interruptedRunResolutionLoop struct {
 	mu         sync.Mutex
 	running    bool
+	slot       int
 	generation uint64
 	rescan     bool
 	// id names the running loop, so a loop that returns after a newer one
@@ -244,18 +245,22 @@ func (s *Server) startInterruptedRunResolution(generation uint64) {
 	if s == nil || generation == 0 {
 		return
 	}
+	slot := 0
+	if s.runner != nil {
+		slot = s.runner.runnerExecutionSlot()
+	}
 	loop := &s.interruptedRunResolution
 	loop.mu.Lock()
-	if loop.running && loop.generation == generation {
+	if loop.running && loop.slot == slot && loop.generation == generation {
 		loop.rescan = true
 		loop.mu.Unlock()
 		return
 	}
 	loop.id++
-	loop.running, loop.generation, loop.rescan = true, generation, false
+	loop.running, loop.slot, loop.generation, loop.rescan = true, slot, generation, false
 	id := loop.id
 	loop.mu.Unlock()
-	if !s.launchBackground(func() { s.runInterruptedRunResolution(generation, id) }) {
+	if !s.launchBackground(func() { s.runInterruptedRunResolution(slot, generation, id) }) {
 		loop.stopped(id)
 	}
 }
@@ -302,7 +307,7 @@ func (l *interruptedRunResolutionLoop) idle(id uint64) bool {
 // after it failed to adopt them. It runs after admission for as long as this
 // term leads and a run is pending, retrying with backoff while proof is
 // missing; start it with startInterruptedRunResolution.
-func (s *Server) runInterruptedRunResolution(generation, id uint64) {
+func (s *Server) runInterruptedRunResolution(slot int, generation, id uint64) {
 	if s == nil {
 		return
 	}
@@ -329,7 +334,7 @@ func (s *Server) runInterruptedRunResolution(generation, id uint64) {
 		case <-timer.C:
 		}
 		owner, current := s.leadership.executionLeaseTerm()
-		if owner == "" || current != generation || !s.isExecutionLeader() {
+		if owner == "" || current != generation || s.runner.runnerExecutionSlot() != slot || !s.isExecutionLeader() {
 			cancel()
 			return
 		}
@@ -719,7 +724,7 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("attestation must be %q: confirm every generator process that could run this test is stopped or fenced", interruptedRunResolutionAttestation))
 		return
 	}
-	id := r.PathValue("id")
+	id := s.runner.refreshForeignSlotProjectionIfNeeded(r.PathValue("id"))
 	slot := s.runner.runnerExecutionSlot()
 	s.runner.mu.RLock()
 	id = s.runner.resolveRefKeyLocked(id)
@@ -730,16 +735,20 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 	eligible := evacuation || interruptedDistributedRunLocked(test)
 	projectID := ""
 	testStatus := ""
+	effPS := ""
+	testExecSlot := 0
 	if test != nil {
 		projectID = test.ProjectID
 		testStatus = test.Status
+		effPS = managedTestEffectivePlacementState(test)
+		testExecSlot = test.executionSlot
 	}
 	s.runner.mu.RUnlock()
 	if test == nil {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	if wrongSlot {
+	if wrongSlot && !(slot == 0 && isTerminalTestStatus(testStatus) && (effPS != "in_window" || !s.slotHasLiveHolderFresh(testExecSlot))) {
 		if slotMismatchShouldStampHeader(s.runner, testStatus) {
 			writeOwnerSlotMismatchConflict(w, "test belongs to another controller execution slot")
 		} else {

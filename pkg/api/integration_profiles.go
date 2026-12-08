@@ -62,7 +62,7 @@ type ReportProfilesResponse struct {
 }
 
 func (s *Server) handleListAPMIntegrationProfiles(w http.ResponseWriter, r *http.Request) {
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	profiles := buildAPMIntegrationProfiles(settings, s.tracing)
 	configured := 0
 	for _, profile := range profiles {

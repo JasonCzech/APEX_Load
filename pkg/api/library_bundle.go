@@ -120,7 +120,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 	}
 	s.runner.mu.RUnlock()
 	scripts, scenarios = s.runner.filterPublishedLibraryAssets(scripts, scenarios, projectID, nil)
-	s.runner.refreshTestsForHARead()
+	s.runner.refreshTestsForHAReadMode(kind == "" || kind == "result")
 	s.runner.refreshReadMetadataForTestList()
 
 	selected, total := func() ([]libraryCatalogCandidate, int) {
@@ -154,7 +154,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 			}
 			retain(libraryCatalogCandidate{item: LibraryCatalogItem{
 				Kind: "script", ID: script.ID, Name: script.Name, ProjectID: script.ProjectID,
-				Protocol: script.Protocol, Version: script.Version, SourceInstanceID: s.controllerID,
+				Protocol: script.Protocol, Version: script.Version, SourceInstanceID: s.librarySourceInstanceID(),
 				SourceItemID: script.ID, UpdatedAt: script.CreatedAt,
 			}, script: script})
 		}
@@ -164,7 +164,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 			}
 			retain(libraryCatalogCandidate{item: LibraryCatalogItem{
 				Kind: "scenario", ID: scenario.ID, Name: scenario.Name, ProjectID: scenario.ProjectID,
-				SourceInstanceID: s.controllerID, SourceItemID: scenario.ID, UpdatedAt: scenario.UpdatedAt,
+				SourceInstanceID: s.librarySourceInstanceID(), SourceItemID: scenario.ID, UpdatedAt: scenario.UpdatedAt,
 			}, scenario: scenario})
 		}
 		if kind == "" || kind == "result" {
@@ -179,7 +179,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 				retain(libraryCatalogCandidate{item: LibraryCatalogItem{
 					Kind: "result", ID: test.ID, Name: test.Name, ProjectID: test.ProjectID,
 					ApplicationID: test.ApplicationID, ReleaseID: test.ReleaseID, ReleaseName: releaseRef.Name, Status: test.Status,
-					SourceInstanceID: s.controllerID, SourceItemID: test.ID,
+					SourceInstanceID: s.librarySourceInstanceID(), SourceItemID: test.ID,
 					ExecutionRunDate: managedTestExecutionRunDate(test), UpdatedAt: managedTestCompletedAt(test),
 					HasArchive: test.Archive != nil,
 				}, result: test})
@@ -264,7 +264,7 @@ func (s *Server) buildLibraryBundle(kind string, id string, projectID string, in
 		}
 		added[key] = struct{}{}
 		if item.SourceInstanceID == "" {
-			item.SourceInstanceID = s.controllerID
+			item.SourceInstanceID = s.librarySourceInstanceID()
 		}
 		bundle.Items = append(bundle.Items, item)
 		return nil
@@ -414,7 +414,7 @@ func (s *Server) libraryScriptBundleItem(id string) (LibraryBundleItem, error) {
 	script := withoutImportLinkWrite(stored.Script)
 	return LibraryBundleItem{
 		Kind:               "script",
-		SourceInstanceID:   s.controllerID,
+		SourceInstanceID:   s.librarySourceInstanceID(),
 		SourceItemID:       stored.ID,
 		ProjectID:          stored.ProjectID,
 		Name:               disclosureSafeScriptName(stored.Name, stored.Script),
@@ -445,7 +445,7 @@ func (s *Server) libraryScenarioBundleItem(id string) (LibraryBundleItem, error)
 	req := portableScenarioRequestFromStored(maskStoredScenarioPortable(scenario))
 	return LibraryBundleItem{
 		Kind:             "scenario",
-		SourceInstanceID: s.controllerID,
+		SourceInstanceID: s.librarySourceInstanceID(),
 		SourceItemID:     scenario.ID,
 		ProjectID:        scenario.ProjectID,
 		Name:             scenario.Name,
@@ -493,7 +493,7 @@ func (s *Server) libraryResultBundleItem(id string) (LibraryBundleItem, error) {
 	}
 	return LibraryBundleItem{
 		Kind:               "result",
-		SourceInstanceID:   s.controllerID,
+		SourceInstanceID:   s.librarySourceInstanceID(),
 		SourceItemID:       test.ID,
 		ProjectID:          test.ProjectID,
 		Name:               test.Name,

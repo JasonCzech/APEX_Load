@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -83,6 +85,18 @@ func (p RetryPolicy) Delay(attempt int, failure Failure) time.Duration {
 	return delay
 }
 
+func isHTTPClientTimeoutError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Timeout() {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 func Wait(ctx context.Context, delay time.Duration) error {
 	if delay <= 0 {
 		return ctx.Err()
@@ -130,7 +144,8 @@ func (c *Coordinator[T]) Request(ctx context.Context, operation func() (T, error
 			}
 		}
 		failure := c.failure(lastErr)
-		if !Retryable(lastErr, failure) || attempt == attempts-1 {
+		retryClientTimeout := ctx.Err() == nil && isHTTPClientTimeoutError(lastErr)
+		if (!Retryable(lastErr, failure) && !retryClientTimeout) || attempt == attempts-1 {
 			return zero, classified()
 		}
 		delay := c.Retry.Delay(attempt, failure)

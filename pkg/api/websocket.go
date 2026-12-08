@@ -27,33 +27,35 @@ type hubTestDropCounters struct {
 }
 
 type Hub struct {
-	clients            map[*Client]bool
-	clientsMu          sync.RWMutex
-	broadcast          chan hubBroadcast
-	register           chan *Client
-	unregister         chan *Client
-	done               chan struct{}
-	stopOnce           sync.Once
-	clientSlots        chan struct{}
-	droppedBroadcasts  atomic.Int64
-	droppedClientMsgs  atomic.Int64
-	rejectedClients    atomic.Int64
-	testDropsMu        sync.RWMutex
-	testDrops          map[string]*hubTestDropCounters
-	fanoutMu           sync.RWMutex
-	fanout             FanoutBus
-	fanoutChannel      string
-	fanoutOrigin       string
-	fanoutCtx          context.Context
-	fanoutCancel       context.CancelFunc
-	fanoutLifecycleMu  sync.Mutex
-	fanoutStopping     bool
-	fanoutWG           sync.WaitGroup
-	fanoutSlots        chan struct{}
-	droppedFanout      atomic.Int64
-	allowedOriginsMu   sync.RWMutex
-	allowedOrigins     []string
-	originAuthProvider func(context.Context) AuthSettings
+	clients                map[*Client]bool
+	clientsMu              sync.RWMutex
+	broadcast              chan hubBroadcast
+	register               chan *Client
+	unregister             chan *Client
+	done                   chan struct{}
+	stopOnce               sync.Once
+	clientSlots            chan struct{}
+	droppedBroadcasts      atomic.Int64
+	droppedClientMsgs      atomic.Int64
+	rejectedClients        atomic.Int64
+	testDropsMu            sync.RWMutex
+	testDrops              map[string]*hubTestDropCounters
+	fanoutMu               sync.RWMutex
+	fanout                 FanoutBus
+	fanoutChannel          string
+	fanoutOrigin           string
+	fanoutCtx              context.Context
+	fanoutCancel           context.CancelFunc
+	fanoutLifecycleMu      sync.Mutex
+	fanoutStopping         bool
+	fanoutRemoteConfigured bool
+	fanoutActive           bool
+	fanoutWG               sync.WaitGroup
+	fanoutSlots            chan struct{}
+	droppedFanout          atomic.Int64
+	allowedOriginsMu       sync.RWMutex
+	allowedOrigins         []string
+	originAuthProvider     func(context.Context) AuthSettings
 }
 
 func (h *Hub) SetOriginAuthProvider(provider func(context.Context) AuthSettings) {
@@ -118,6 +120,9 @@ type Client struct {
 	// testProjectID is the project a test stream was authorized for. An event
 	// that names another project is a different run reusing the ID.
 	testProjectID   string
+	fanoutBacked    bool
+	fanoutNeeded    func() bool
+	registered      chan bool
 	authorized      func() bool
 	debugAuthorized func(context.Context, string) bool
 	deliveryAuth    func(context.Context) bool
@@ -183,6 +188,48 @@ func (h *Hub) SetFanout(bus FanoutBus, origin string, channel string) {
 	h.fanoutChannel = channel
 }
 
+func (h *Hub) ConfigureRemoteFanout(enabled bool) {
+	if h == nil {
+		return
+	}
+	h.clientsMu.Lock()
+	h.fanoutRemoteConfigured = enabled
+	if !enabled {
+		h.fanoutActive = false
+	}
+	h.clientsMu.Unlock()
+}
+
+func (h *Hub) SetFanoutActive(active bool) {
+	if h == nil {
+		return
+	}
+	h.clientsMu.Lock()
+	h.fanoutActive = active
+	h.clientsMu.Unlock()
+	if !active {
+		h.CloseFanoutBackedClients()
+	}
+}
+
+var wsCloseAsyncSem = make(chan struct{}, 32)
+
+func closeWebSocketConnAsync(conn *websocket.Conn, reason string) {
+	if conn == nil {
+		return
+	}
+	select {
+	case wsCloseAsyncSem <- struct{}{}:
+		go func() {
+			defer func() { <-wsCloseAsyncSem }()
+			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, reason), time.Now().Add(time.Second))
+			_ = conn.Close()
+		}()
+	default:
+		_ = conn.Close()
+	}
+}
+
 func (h *Hub) Run() {
 	for {
 		select {
@@ -198,9 +245,36 @@ func (h *Hub) Run() {
 
 		case client := <-h.register:
 			h.clientsMu.Lock()
+			if client.fanoutBacked && h.fanoutRemoteConfigured && !h.fanoutActive {
+				h.clientsMu.Unlock()
+				if client.authCancel != nil {
+					client.authCancel()
+				}
+				closeWebSocketConnAsync(client.conn, "live fanout disconnected; reconnect")
+				close(client.send)
+				client.releaseSlot()
+				if client.registered != nil {
+					select {
+					case client.registered <- false:
+					default:
+					}
+				}
+				slog.Info("rejected fanout-backed websocket client during fanout disconnect", "test_filter", client.testID, "project_filter", client.projectID)
+				continue
+			}
 			h.clients[client] = true
+			reconcileFanout := h.fanoutRemoteConfigured && !h.fanoutActive && client.fanoutNeeded != nil
 			clientCount := len(h.clients)
 			h.clientsMu.Unlock()
+			if client.registered != nil {
+				select {
+				case client.registered <- true:
+				default:
+				}
+			}
+			if reconcileFanout {
+				go h.ReconcileFanoutBackedClients()
+			}
 			slog.Info("websocket client connected", "test_filter", client.testID, "project_filter", client.projectID, "clients", clientCount)
 
 		case client := <-h.unregister:
@@ -259,6 +333,55 @@ func (h *Hub) Stop() {
 		close(h.done)
 		h.fanoutWG.Wait()
 	})
+}
+
+func (c *Client) isFanoutBacked() bool {
+	return c != nil && (c.fanoutBacked || (c.fanoutNeeded != nil && c.fanoutNeeded()))
+}
+
+// ReconcileFanoutBackedClients disconnects active fanout-dependent clients
+// whenever remote fanout is configured and currently disconnected, covering
+// slot transitions and registration/disconnect races without running dynamic
+// callbacks inside Hub.Run().
+func (h *Hub) ReconcileFanoutBackedClients() int {
+	if h == nil {
+		return 0
+	}
+	h.clientsMu.RLock()
+	shouldClose := h.fanoutRemoteConfigured && !h.fanoutActive && len(h.clients) > 0
+	h.clientsMu.RUnlock()
+	if !shouldClose {
+		return 0
+	}
+	return h.CloseFanoutBackedClients()
+}
+
+// CloseFanoutBackedClients closes WebSocket connections served via remote
+// fanout (non-owner direct fanout streams) when live fanout subscription drops
+// so clients immediately reconnect and route to the owner controller.
+func (h *Hub) CloseFanoutBackedClients() int {
+	if h == nil {
+		return 0
+	}
+	h.clientsMu.RLock()
+	clients := make([]*Client, 0, len(h.clients))
+	for c := range h.clients {
+		if c != nil {
+			clients = append(clients, c)
+		}
+	}
+	h.clientsMu.RUnlock()
+	targets := make([]*Client, 0)
+	for _, c := range clients {
+		if c.isFanoutBacked() {
+			targets = append(targets, c)
+		}
+	}
+	for _, c := range targets {
+		c.authCancel()
+		closeWebSocketConnAsync(c.conn, "live fanout disconnected; reconnect")
+	}
+	return len(targets)
 }
 
 func (h *Hub) Broadcast(msg []byte) {
@@ -525,19 +648,35 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request, testID string, pro
 }
 
 func (h *Hub) serveProjectWS(w http.ResponseWriter, r *http.Request, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, "", projectID, "", "", debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", false, nil, debugAuthorized, deliveryAuth, authorized)
+}
+
+func (h *Hub) serveProjectWSWithFanout(w http.ResponseWriter, r *http.Request, projectID string, fanoutBacked bool, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", fanoutBacked, nil, debugAuthorized, deliveryAuth, authorized)
 }
 
 // serveTestWS binds a test stream to the project it was authorized for.
 func (h *Hub) serveTestWS(w http.ResponseWriter, r *http.Request, testID, testProjectID string, authorized func() bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, testID, "", testProjectID, "", nil, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", false, nil, nil, deliveryAuth, authorized)
+}
+
+func (h *Hub) serveTestWSWithFanout(w http.ResponseWriter, r *http.Request, testID, testProjectID string, fanoutBacked bool, authorized func() bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", fanoutBacked, nil, nil, deliveryAuth, authorized)
+}
+
+func (h *Hub) serveTestWSWithDynamicFanout(w http.ResponseWriter, r *http.Request, testID, testProjectID string, fanoutBacked bool, fanoutNeeded func() bool, authorized func() bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", fanoutBacked, fanoutNeeded, nil, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveDebugSessionWS(w http.ResponseWriter, r *http.Request, debugSessionID, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), false, nil, debugAuthorized, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
+	h.serveScopedWSWithOptions(w, r, testID, projectID, testProjectID, debugSessionID, false, nil, debugAuthorized, deliveryAuth, authorized...)
+}
+
+func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, fanoutBacked bool, fanoutNeeded func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
 	select {
 	case <-h.done:
 		http.Error(w, "websocket hub is shutting down", http.StatusServiceUnavailable)
@@ -568,6 +707,9 @@ func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, proj
 		debugSessionID:  strings.TrimSpace(debugSessionID),
 		projectID:       projectID,
 		testProjectID:   strings.TrimSpace(testProjectID),
+		fanoutBacked:    fanoutBacked,
+		fanoutNeeded:    fanoutNeeded,
+		registered:      make(chan bool, 1),
 		debugAuthorized: debugAuthorized,
 		deliveryAuth:    deliveryAuth,
 		authContext:     authContext,
@@ -576,6 +718,9 @@ func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, proj
 	}
 	if len(authorized) > 0 {
 		client.authorized = authorized[0]
+	}
+	if !client.fanoutBacked && client.fanoutNeeded != nil && client.fanoutNeeded() {
+		client.fanoutBacked = true
 	}
 
 	select {
@@ -589,6 +734,19 @@ func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, proj
 	case <-r.Context().Done():
 		authCancel()
 		client.releaseSlot()
+		_ = conn.Close()
+		return
+	}
+
+	select {
+	case accepted := <-client.registered:
+		if !accepted {
+			return
+		}
+	case <-h.done:
+		authCancel()
+		client.releaseSlot()
+		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "server shutting down"), time.Now().Add(time.Second))
 		_ = conn.Close()
 		return
 	}

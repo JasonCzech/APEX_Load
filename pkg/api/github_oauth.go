@@ -29,7 +29,7 @@ func githubCookieSecret() string {
 }
 
 func (s *Server) currentGitHubSettings() GitHubSettings {
-	return normalizeGitHubSettings(s.runner.GetSystemSettings().GitHub)
+	return normalizeGitHubSettings(s.runner.GetSystemSettingsDurable().GitHub)
 }
 
 func (s *Server) githubConnectionStore() (storage.GitHubConnectionStore, bool) {

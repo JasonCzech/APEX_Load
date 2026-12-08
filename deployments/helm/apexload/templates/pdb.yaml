@@ -33,4 +33,27 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: apexload-generator
+{{- if $scaleOut.enabled }}
+{{- range $slot := until (int $scaleOut.maxSlots) }}
+{{- if gt $slot 0 }}
+{{- $genName := printf "apexload-generator-slot-%d" $slot }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $genName }}
+  namespace: {{ include "apexload.namespace" $ }}
+  labels:
+    app.kubernetes.io/name: {{ $genName }}
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: {{ $slot | quote }}
+{{ include "apexload.labels" $ | indent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $genName }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

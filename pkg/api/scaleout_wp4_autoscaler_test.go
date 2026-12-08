@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -123,13 +125,19 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 	t.Setenv("APEXLOAD_POD_NAME", "apexload-controller-retire-xyz")
 
 	srv.controllerID = "standby-retire"
+	srv.leadership = newExecutionLeadership(nil, "standby-retire")
 	srv.setCachedScaleOutState(storage.ControllerScaleState{
 		DesiredSlots:       1,
 		RetiringInstanceID: "standby-retire",
 	})
 	if !srv.isRetiringController() {
-		t.Fatal("expected controller to report retiring")
+		t.Fatal("expected standby controller (IsLeader=false, slot=0) to report retiring")
 	}
+	srv.leadership.leader.Store(true)
+	if srv.isRetiringController() {
+		t.Fatal("active slot holder must not report retiring even if controllerID matches")
+	}
+	srv.leadership.leader.Store(false)
 	if srv.isControllerSlotContentionAllowed(0) || srv.isControllerSlotContentionAllowed(1) {
 		t.Fatal("retiring controller must not contend for any execution slot")
 	}
@@ -149,7 +157,7 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 		t.Fatalf("unexpected readiness response: %+v", resp)
 	}
 
-	// Annotation patch sets pod-deletion-cost = -1000 when retiring, then clears when un-retired.
+	// Annotation patch sets pod-deletion-cost = -2147483647 when retiring, then clears when un-retired.
 	srv.reconcileRetiringPodDeletionCost(context.Background(), true)
 	srv.setCachedScaleOutState(storage.ControllerScaleState{DesiredSlots: 2})
 	srv.reconcileRetiringPodDeletionCost(context.Background(), false)
@@ -792,5 +800,185 @@ func TestWP4AdminSlotDrainResumeAndTestOwnerProjection(t *testing.T) {
 	}
 	if gotTest.ExecutionSlot == nil || *gotTest.ExecutionSlot != 1 || gotTest.OwnerControllerID != "ctrl-1" {
 		t.Fatalf("unexpected slot/owner projection: %+v", gotTest)
+	}
+}
+
+func TestWP4ManualDrainRetiresInFixedAndAutoscalingModes(t *testing.T) {
+	baseStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "wp4-manual-drain.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer baseStore.Close()
+
+	now := time.Now().UTC()
+	slot0, slot1 := 0, 1
+	// Case A: Fixed mode (ScaleOutAutoscaling=false) manual drain -> holds while busy, retires once empty, worker releases lease, resume clears.
+	fakeFixed := &wp4ScaleOutFakeStore{
+		SQLiteStore: baseStore,
+		scaleState:  storage.DefaultControllerScaleState(),
+		slotEmptiness: map[int]storage.WorkerSlotEmptiness{
+			1: {Slot: 1, ActiveTests: 1, LiveLease: true},
+		},
+		liveControllers: []storage.ControllerInstanceRecord{
+			{ID: "ctrl-0", ExecutionSlot: &slot0, State: "accepting", LoadScoreMilli: 100, StartedAt: now},
+			{ID: "ctrl-1", ExecutionSlot: &slot1, State: "accepting", LoadScoreMilli: 100, StartedAt: now.Add(time.Second)},
+		},
+	}
+	primaryFixed := NewServer(ServerConfig{
+		Addr:                  "127.0.0.1:0",
+		Store:                 fakeFixed,
+		HAExecutionLeadership: false,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   false,
+		ScaleOutMaxSlots:      2,
+	})
+	primaryFixed.controllerID = "ctrl-0"
+
+	recDrain := httptest.NewRecorder()
+	primaryFixed.mux.ServeHTTP(recDrain, httptest.NewRequest(http.MethodPost, "/api/v1/system/controllers/slots/1/drain", nil))
+	if recDrain.Code != http.StatusOK {
+		t.Fatalf("fixed drain slot 1 status = %d body=%s", recDrain.Code, recDrain.Body.String())
+	}
+	st, err := primaryFixed.evaluateScaleOutOnce(context.Background(), now)
+	if err != nil || slices.Contains(st.RetiredSlots, 1) || !slices.Contains(st.ManualDrainSlots, 1) {
+		t.Fatalf("busy fixed slot 1 must remain in ManualDrainSlots and not retire yet: %+v err=%v", st, err)
+	}
+
+	fakeFixed.mu.Lock()
+	fakeFixed.slotEmptiness[1] = storage.WorkerSlotEmptiness{Slot: 1, ActiveTests: 0, LiveLease: true}
+	fakeFixed.mu.Unlock()
+	st, err = primaryFixed.evaluateScaleOutOnce(context.Background(), now.Add(5*time.Second))
+	if err != nil || !slices.Contains(st.RetiredSlots, 1) || !slices.Contains(st.ManualDrainSlots, 1) {
+		t.Fatalf("empty fixed slot 1 must advance to RetiredSlots while preserving ManualDrainSlots: %+v err=%v", st, err)
+	}
+
+	// Verify worker sees RetiredSlots=[1] via sync and releases slot 1 once local work is empty.
+	workerLeader := newExecutionLeadership(baseStore, "ctrl-1")
+	workerLeader.mu.Lock()
+	workerLeader.setTargetSlotLocked(1)
+	workerLeader.leader.Store(true)
+	workerLeader.durableGeneration = 1
+	workerLeader.leaseOwnerID = "ctrl-1/nonce/1"
+	workerLeader.localLeaseDeadline = time.Now().Add(20 * time.Second)
+	workerLeader.mu.Unlock()
+	workerSrv := NewServer(ServerConfig{
+		Addr:                  "127.0.0.1:0",
+		Store:                 fakeFixed,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   false,
+		ScaleOutMaxSlots:      2,
+	})
+	workerSrv.controllerID = "ctrl-1"
+	workerSrv.leadership = workerLeader
+	workerSrv.runner.leadership = workerLeader
+	syncBody, _ := json.Marshal(map[string]any{"scale_state": st})
+	recSync := httptest.NewRecorder()
+	workerSrv.handleInternalSyncScaleState(recSync, httptest.NewRequest(http.MethodPost, "/internal/v1/commands/sync-scale-state", bytes.NewReader(syncBody)))
+	if recSync.Code != http.StatusOK {
+		t.Fatalf("worker sync-scale-state status = %d", recSync.Code)
+	}
+	if workerLeader.IsLeader() {
+		t.Fatal("expected worker on retired slot 1 to release its lease once empty")
+	}
+
+	// Resume slot 1 in fixed mode clears both ManualDrainSlots and RetiredSlots.
+	recResume := httptest.NewRecorder()
+	primaryFixed.mux.ServeHTTP(recResume, httptest.NewRequest(http.MethodPost, "/api/v1/system/controllers/slots/1/resume", nil))
+	if recResume.Code != http.StatusOK {
+		t.Fatalf("fixed resume slot 1 status = %d body=%s", recResume.Code, recResume.Body.String())
+	}
+	if len(fakeFixed.scaleState.ManualDrainSlots) != 0 || len(fakeFixed.scaleState.RetiredSlots) != 0 {
+		t.Fatalf("expected fixed resume to clear ManualDrainSlots and RetiredSlots, got %+v", fakeFixed.scaleState)
+	}
+
+	// Case B: Autoscaling mode (ScaleOutAutoscaling=true) manual drain on DesiredSlots=2:
+	// holds standby while ActiveTests > 0, then retires slot 1, pops DesiredSlots 2->1, sets RetiringInstanceID,
+	// and preserves ManualDrainSlots=[1] until admin calls /resume.
+	fakeAuto := &wp4ScaleOutFakeStore{
+		SQLiteStore: baseStore,
+		scaleState:  storage.ControllerScaleState{DesiredSlots: 2},
+		slotEmptiness: map[int]storage.WorkerSlotEmptiness{
+			1: {Slot: 1, ActiveTests: 1, LiveLease: true},
+		},
+		liveControllers: []storage.ControllerInstanceRecord{
+			{ID: "ctrl-0", ExecutionSlot: &slot0, State: "accepting", LoadScoreMilli: 900, StartedAt: now},
+			{ID: "ctrl-1", ExecutionSlot: &slot1, State: "accepting", LoadScoreMilli: 100, StartedAt: now.Add(time.Second)},
+			{ID: "ctrl-sb", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(2 * time.Second)},
+		},
+	}
+	primaryAuto := NewServer(ServerConfig{
+		Addr:                  "127.0.0.1:0",
+		Store:                 fakeAuto,
+		HAExecutionLeadership: false,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   true,
+		ScaleOutMaxSlots:      2,
+		ScaleOutStandbys:      1,
+	})
+	primaryAuto.controllerID = "ctrl-0"
+	cs := primaryAuto.runner.GetSystemSettings()
+	cs.ControllerScaling.ScaleOutCooldownSeconds = 0
+	cs.ControllerScaling.ScaleInCooldownSeconds = 0
+	if _, err := primaryAuto.runner.UpdateSystemSettings(cs); err != nil {
+		t.Fatalf("UpdateSystemSettings: %v", err)
+	}
+	recAutoDrain := httptest.NewRecorder()
+	primaryAuto.mux.ServeHTTP(recAutoDrain, httptest.NewRequest(http.MethodPost, "/api/v1/system/controllers/slots/1/drain", nil))
+	if recAutoDrain.Code != http.StatusOK {
+		t.Fatalf("auto drain slot 1 status = %d", recAutoDrain.Code)
+	}
+	stAuto, err := primaryAuto.evaluateScaleOutOnce(context.Background(), now)
+	if err != nil || stAuto.DesiredSlots != 2 || stAuto.RetiringInstanceID != "" {
+		t.Fatalf("manual drain while active must hold DesiredSlots=2 and retire no standby: %+v err=%v", stAuto, err)
+	}
+
+	fakeAuto.mu.Lock()
+	fakeAuto.slotEmptiness[1] = storage.WorkerSlotEmptiness{Slot: 1, ActiveTests: 0, LiveLease: false}
+	fakeAuto.liveControllers = []storage.ControllerInstanceRecord{
+		{ID: "ctrl-0", ExecutionSlot: &slot0, State: "accepting", LoadScoreMilli: 900, StartedAt: now},
+		{ID: "ctrl-1", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(time.Second)},
+		{ID: "ctrl-sb", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(2 * time.Second)},
+	}
+	fakeAuto.mu.Unlock()
+	stAuto, err = primaryAuto.evaluateScaleOutOnce(context.Background(), now.Add(5*time.Second))
+	if err != nil || stAuto.DesiredSlots != 1 || !slices.Contains(stAuto.ManualDrainSlots, 1) || stAuto.RetiringInstanceID == "" {
+		t.Fatalf("empty manual drain in autoscaling mode must pop DesiredSlots=1, keep ManualDrainSlots=[1], and set RetiringInstanceID, got %+v err=%v", stAuto, err)
+	}
+	// Even with high load on slot 0, slot 1 stays blocked by ManualDrainSlots until /resume!
+	stAuto2, err := primaryAuto.evaluateScaleOutOnce(context.Background(), now.Add(10*time.Second))
+	if err != nil || stAuto2.DesiredSlots != 1 {
+		t.Fatalf("autoscaler must not reopen manually drained slot 1 before resume: %+v err=%v", stAuto2, err)
+	}
+}
+
+func TestWP4HasPendingControllerCapacityTestDetectsPinnedAndUnbound(t *testing.T) {
+	baseStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "wp4-pending-wake.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer baseStore.Close()
+
+	srv := NewServer(ServerConfig{Addr: "127.0.0.1:0", Store: baseStore, ScaleOutEnabled: true})
+	srv.runner.mu.Lock()
+	srv.runner.tests["proj-only"] = &ManagedTest{ID: "proj-only", Status: "PENDING", PendingReason: "waiting for project test slot"}
+	srv.runner.mu.Unlock()
+	if srv.hasPendingControllerCapacityTest() {
+		t.Fatal("project test slot wait must not match hasPendingControllerCapacityTest")
+	}
+
+	srv.runner.mu.Lock()
+	srv.runner.tests["pinned-cap"] = &ManagedTest{ID: "pinned-cap", Status: "PENDING", PendingReason: "waiting for controller capacity", executionSlot: 1, grantSlot: 1, placementState: "bound"}
+	srv.runner.mu.Unlock()
+	if !srv.hasPendingControllerCapacityTest() {
+		t.Fatal("pinned slot PENDING wait must match hasPendingControllerCapacityTest")
+	}
+
+	srv.runner.mu.Lock()
+	delete(srv.runner.tests, "pinned-cap")
+	srv.runner.tests["unbound-cap"] = &ManagedTest{ID: "unbound-cap", Status: "PENDING", PendingReason: "waiting for controller capacity", executionSlot: 0}
+	srv.runner.mu.Unlock()
+	if !srv.hasPendingControllerCapacityTest() {
+		t.Fatal("unbound PENDING wait must match hasPendingControllerCapacityTest")
 	}
 }

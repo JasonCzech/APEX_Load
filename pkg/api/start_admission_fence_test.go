@@ -913,7 +913,10 @@ func TestCancelledPassiveTerminalCommitReleasesLocalClaimForReload(t *testing.T)
 		t.Fatalf("completeTestRunWithPendingPromotion: %v", err)
 	}
 	runner.mu.RLock()
-	retainedToken := runner.tests[test.ID].passiveOperationToken
+	retainedToken := current.passiveOperationToken
+	if retainedEntry := runner.tests[test.ID]; retainedEntry != nil && retainedEntry.passiveOperationToken != "" {
+		retainedToken = retainedEntry.passiveOperationToken
+	}
 	runner.mu.RUnlock()
 	if retainedToken != "" {
 		t.Fatalf("cancelled terminal commit retained process-local token %q", retainedToken)

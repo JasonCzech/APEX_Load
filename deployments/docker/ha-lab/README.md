@@ -45,13 +45,19 @@ more than a second late. A shorter freeze does not invalidate and changes no
 verdict. When the load-continuity check fails and some of its low seconds lie
 within 2 s of such a freeze, the failure stands and its text says so: run the
 repetition again before holding the dip against the product.
-`check_invariants.py` (`environment_health`, `check`) has the exact rules.
+
+| Suite | Coverage |
+|---|---|
+| Generator-side HA | `H1`–`H3` (direct) + reverse generator reconnection / crash during run |
+| Multi-controller scale-out | `S01`–`S24` (`S1`–`S10`: slot lease monotonicity, immutable slot affinity, generator slot lineage, quota reservations, slot-fenced isolation, failure isolation, Q2/Q7 safe scale-in, 1-hop peer forwarding/auth, disable gate, mixed-version DB trigger guard) |
+
+Note `scripts/ha-lab/observer.py` also tracks per-slot leases and `controller_instances` when `HALAB_SCALE_OUT=true` is enabled.
 
 ## What is in the stack
 
 | Service | Purpose |
 |---|---|
-| `controller-1..3` | `Dockerfile.controller` image, `APEXLOAD_CONTROLLER_HA=true`, PostgreSQL store, Redis cache, one shared wrapping key, static generator fleet. Each is on its own private network and reaches PostgreSQL, Redis and the generators only through its own toxiproxy. |
+| `controller-1..4` | `Dockerfile.controller` image, `APEXLOAD_CONTROLLER_HA=true`, PostgreSQL store, Redis cache, one shared wrapping key, static generator fleet (or per-slot `slot-{slot}-*` targets and `APEXLOAD_CONTROLLER_SCALE_OUT=true` in scale-out scenarios `S01`–`S24`, with `HALAB_SCALE_OUT`, `HALAB_AUTOSCALING`, `HALAB_MAX_SLOTS`, and `HALAB_STANDBYS`). Each is on its own private network and reaches PostgreSQL, Redis, peers (`peer-1..4`), and generators only through its own toxiproxy. |
 | `toxiproxy-1..3` | One per controller. On that controller's network it answers to `pg`, `cache` and `gen-1`..`gen-4`, so every controller uses the same addresses while its links can be cut, delayed or throttled independently. |
 | `generator-1..4` | `Dockerfile` image, each with its own state and archive volume and a fixed address. |
 | `postgres`, `redis` | PostgreSQL 16 with `max_connections` set explicitly; Redis 7 with a password and AOF. |

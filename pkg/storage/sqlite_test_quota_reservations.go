@@ -567,6 +567,18 @@ func (s *SQLiteStore) VoidTestStartGrantIfLeaseHeld(ctx context.Context, primary
 // ResizeTestQuotaReservationIfLeaseHeld atomically raises (or extends the
 // window of) a test's quota reservation under Primary leadership (slot 0).
 func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, newReservedVUsers int, newWindowEndAt *time.Time) (bool, *TestQuotaReservation, error) {
+	return s.resizeTestQuotaReservationIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, 0, 0, false, newReservedVUsers, newWindowEndAt)
+}
+
+// ResizeTestQuotaReservationForWorkerTermIfLeaseHeld is like
+// ResizeTestQuotaReservationIfLeaseHeld, additionally fencing against stale
+// worker execution slots/generations so delayed resize RPCs from a deposed
+// worker term cannot inflate reserved_vusers or extend window_end_at on a live run.
+func (s *SQLiteStore) ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, newReservedVUsers int, newWindowEndAt *time.Time) (bool, *TestQuotaReservation, error) {
+	return s.resizeTestQuotaReservationIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, workerSlot, workerGeneration, true, newReservedVUsers, newWindowEndAt)
+}
+
+func (s *SQLiteStore) resizeTestQuotaReservationIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, requireWorkerFence bool, newReservedVUsers int, newWindowEndAt *time.Time) (bool, *TestQuotaReservation, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -609,14 +621,18 @@ func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 		return true, nil, err
 	}
 
-	testQuery := `SELECT COALESCE(placement_state, 'unbound'), COALESCE(execution_plan_approval_json, '') FROM tests WHERE id = ?`
+	testQuery := `SELECT COALESCE(placement_state, 'unbound'), COALESCE(execution_plan_approval_json, ''), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0) FROM tests WHERE id = ?`
 	resQuery := testQuotaReservationSelect + ` WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 		resQuery += ` FOR UPDATE`
 	}
-	var placementState, approvalJSON string
-	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState, &approvalJSON); err != nil {
+	var (
+		placementState, approvalJSON string
+		currentSlot                  int
+		currentGeneration            int64
+	)
+	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState, &approvalJSON, &currentSlot, &currentGeneration); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil, fmt.Errorf("%w: test %q", ErrTestQuotaReservationNotFound, testID)
 		}
@@ -624,6 +640,14 @@ func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 	}
 	if placementState != "granted" && placementState != "in_window" {
 		return true, nil, fmt.Errorf("%w: test %q has placement_state %q", ErrTestQuotaReservationConflict, testID, placementState)
+	}
+	if requireWorkerFence {
+		if workerSlot < 1 || workerGeneration == 0 {
+			return true, nil, fmt.Errorf("%w: worker_slot >= 1 and execution_generation are required", ErrTestQuotaReservationConflict)
+		}
+		if currentSlot != workerSlot || currentGeneration <= 0 || uint64(currentGeneration) != workerGeneration {
+			return true, nil, fmt.Errorf("%w: test %q execution slot/generation (%d/%d) does not match caller (%d/%d)", ErrTestQuotaReservationConflict, testID, currentSlot, currentGeneration, workerSlot, workerGeneration)
+		}
 	}
 	res, err := scanTestQuotaReservation(tx.QueryRowContext(ctx, resQuery, testID))
 	if err != nil {
@@ -670,6 +694,18 @@ func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 // quota overhead down to max(targetReservedVUsers, floorVUsers) without ever
 // dropping below an active/ramping ceiling or increasing an existing ceiling.
 func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
+	return s.releaseTestQuotaReservationFloorIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, 0, 0, false, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
+}
+
+// ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld is like
+// ReleaseTestQuotaReservationFloorIfLeaseHeld, additionally fencing against stale
+// worker execution generations/slots so delayed worker release/rollback RPCs
+// cannot clobber a successor term's reserved_vusers or window_end_at.
+func (s *SQLiteStore) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
+	return s.releaseTestQuotaReservationFloorIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, workerSlot, workerGeneration, true, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
+}
+
+func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, requireWorkerFence bool, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -698,14 +734,17 @@ func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 		return true, nil, err
 	}
 
-	testQuery := `SELECT COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	testQuery := `SELECT COALESCE(placement_state, 'unbound'), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0), capacity_window_end_at FROM tests WHERE id = ?`
 	resQuery := testQuotaReservationSelect + ` WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 		resQuery += ` FOR UPDATE`
 	}
 	var placementState string
-	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState); err != nil {
+	var currentSlot int
+	var currentGeneration int64
+	var testCapacityWindowEnd sql.NullTime
+	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState, &currentSlot, &currentGeneration, &testCapacityWindowEnd); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil, fmt.Errorf("%w: test %q", ErrTestQuotaReservationNotFound, testID)
 		}
@@ -721,6 +760,14 @@ func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 	if placementState != "granted" && placementState != "in_window" {
 		return true, nil, fmt.Errorf("%w: test %q has placement_state %q", ErrTestQuotaReservationConflict, testID, placementState)
 	}
+	if requireWorkerFence {
+		if workerGeneration == 0 {
+			return true, nil, fmt.Errorf("%w: execution_generation is required", ErrTestQuotaReservationConflict)
+		}
+		if currentSlot != workerSlot || currentGeneration <= 0 || uint64(currentGeneration) != workerGeneration {
+			return true, nil, fmt.Errorf("%w: test %q execution slot/generation (%d/%d) does not match caller (%d/%d)", ErrTestQuotaReservationConflict, testID, currentSlot, currentGeneration, workerSlot, workerGeneration)
+		}
+	}
 
 	effective := min(res.ReservedVUsers, max(0, max(targetReservedVUsers, floorVUsers)))
 	targetWindowEnd := res.WindowEndAt
@@ -730,6 +777,14 @@ func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 			targetWindowEnd = &t
 		} else {
 			targetWindowEnd = nil
+		}
+		// Never let an out-of-order window rollback move window_end_at behind
+		// the test's already-committed capacity_window_end_at.
+		if testCapacityWindowEnd.Valid && !testCapacityWindowEnd.Time.IsZero() {
+			persistedEnd := testCapacityWindowEnd.Time.UTC()
+			if targetWindowEnd == nil || persistedEnd.After(*targetWindowEnd) {
+				targetWindowEnd = &persistedEnd
+			}
 		}
 	}
 

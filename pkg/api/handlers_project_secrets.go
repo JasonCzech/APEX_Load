@@ -139,7 +139,7 @@ func (s *Server) projectSecretCapabilities(_ string) map[string]any {
 	boundValuesSupported := s != nil && supportsSecretBoundValues(s.projectSecretStore)
 	allowMigration := false
 	if s != nil && s.runner != nil {
-		allowMigration = s.runner.GetSystemSettings().ScriptImports.AllowSourceSecretMigration
+		allowMigration = s.runner.GetSystemSettingsDurable().ScriptImports.AllowSourceSecretMigration
 	}
 	return map[string]any{
 		"provider":                               provider,
@@ -569,6 +569,9 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleScriptSecretStatus(w http.ResponseWriter, r *http.Request) {
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(r.PathValue("id"))
 	if !ok || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -632,6 +635,9 @@ func (s *Server) handleScriptSecretStatus(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleCloneScriptDraft(w http.ResponseWriter, r *http.Request) {
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(r.PathValue("id"))
 	if !ok || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -1679,7 +1685,7 @@ func (s *Server) sourceSecretMigrationAuthorized(r *http.Request, projectID stri
 // credentials into project secrets, or an empty reason when it can. The
 // explanation names only the deployment policy and the caller's own role.
 func (s *Server) sourceSecretMigrationDenial(r *http.Request, projectID string) (string, string) {
-	if s == nil || s.runner == nil || !s.runner.GetSystemSettings().ScriptImports.AllowSourceSecretMigration {
+	if s == nil || s.runner == nil || !s.runner.GetSystemSettingsDurable().ScriptImports.AllowSourceSecretMigration {
 		return "policy_disabled", "source secret migration is not allowed: a system administrator must turn on " +
 			"Settings > Import credential policy > Allow source secret migration (script_imports.allow_source_secret_migration)"
 	}

@@ -120,21 +120,24 @@ type leadershipCallbackEvent struct {
 // test default, so behavior is unchanged unless HA election is explicitly
 // enabled.
 type executionLeadership struct {
-	store          executionLeaseStore
-	leaseName      string
-	leaseNameValue atomic.Value
-	targetSlot     atomic.Int32
-	maxSlots       int
-	ownerID        string
-	ttl            time.Duration
-	renew          time.Duration
+	store           executionLeaseStore
+	leaseName       string
+	leaseNameValue  atomic.Value
+	targetSlot      atomic.Int32
+	maxSlots        int
+	scaleOutEnabled bool
+	ownerID         string
+	ttl             time.Duration
+	renew           time.Duration
 	// now must keep Go's monotonic clock reading (do not call UTC/In/Round on
 	// its results): every local lease deadline is compared on the monotonic
 	// clock, so a wall-clock step can neither extend nor shorten a lease.
 	now func() time.Time
 
-	leader      atomic.Bool
-	reconciling atomic.Bool
+	leader              atomic.Bool
+	reconciling         atomic.Bool
+	slotStepDownPending atomic.Bool
+	stepDownMu          sync.Mutex
 
 	// callbackMu guards the ordered leadership-transition callback worker.
 	// Loss cleanup and acquire-time reconciliation share this queue so a loss
@@ -484,6 +487,7 @@ func newSlotRangeExecutionLeadership(store executionLeaseStore, ownerID string, 
 		store:           store,
 		leaseName:       leaseName,
 		maxSlots:        maxSlots,
+		scaleOutEnabled: initialSlot > 0 || maxSlots > 1,
 		ownerID:         ownerID,
 		ttl:             defaultExecutionLeaseTTL,
 		renew:           defaultExecutionLeaseRenew,
@@ -806,7 +810,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 				return false
 			}
 		}
-		_, _, retry := l.tickSlot(currentSlot, wasLeader, requestStartedAt)
+		_, _, retry := l.tickSlot(currentSlot, requestStartedAt)
 		return retry
 	}
 	l.mu.Lock()
@@ -816,7 +820,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		if allowedFn != nil && !allowedFn(candidateSlot) {
 			continue
 		}
-		acquired, stopScan, retry := l.tickSlot(candidateSlot, false, requestStartedAt)
+		acquired, stopScan, retry := l.tickSlot(candidateSlot, requestStartedAt)
 		if acquired || stopScan {
 			return retry
 		}
@@ -848,11 +852,8 @@ func (l *executionLeadership) mayContinueContendScan(now time.Time) bool {
 	return true
 }
 
-func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestStartedAt time.Time) (termAcquired, stopScan, retrySoon bool) {
+func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Time) (termAcquired, stopScan, retrySoon bool) {
 	l.mu.Lock()
-	if !wasLeader && l.maxSlots > 1 && l.pendingLoss == 0 && l.pendingReleases == 0 {
-		l.setTargetSlotLocked(targetSlot)
-	}
 	// bootstrapToken: a token minted while leading, which continues no term
 	// of its own (renewalFollowsAnotherTermLocked does not apply).
 	bootstrapToken := false
@@ -864,10 +865,18 @@ func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestSt
 		l.nextLeaseOwnerIDLocked()
 		bootstrapToken = true
 	}
+	wasLeader := l.leader.Load()
 	leaseName := l.effectiveLeaseNameLocked()
+	if !wasLeader {
+		var err error
+		leaseName, err = storage.ExecutionLeaseNameForSlot(targetSlot)
+		if err != nil {
+			leaseName = executionLeaseName
+			targetSlot = 0
+		}
+	}
 	leaseOwnerID := l.leaseOwnerID
 	transitionGeneration := l.generation
-	wasLeader = l.leader.Load()
 	callTimeout := l.leaseCallTimeoutLocked(wasLeader, requestStartedAt)
 	connectTimeout := l.leaseConnectTimeoutLocked(wasLeader)
 	l.mu.Unlock()
@@ -899,7 +908,10 @@ func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestSt
 		// it tries within the call (an address black-holed after a failover
 		// takes its whole bound), so it fails with an error of its own rather
 		// than running out the call.
-		connectCtx := storage.WithSchedulerLeaseConnectTimeout(context.Background(), connectTimeout)
+		connectCtx := storage.WithSlotAwareLease(
+			storage.WithSchedulerLeaseConnectTimeout(context.Background(), connectTimeout),
+			l.scaleOutEnabled,
+		)
 		if !wasLeader {
 			connectCtx = storage.WithSchedulerLeaseConnectWithinDeadline(connectCtx)
 		}
@@ -1078,6 +1090,9 @@ func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestSt
 		slog.Warn("execution lease acquired while this replica may no longer contend; released it", "lease", leaseName, "owner", leaseOwnerID)
 		return false, true, false
 	}
+	if !wasLeader && l.maxSlots > 1 {
+		l.setTargetSlotLocked(targetSlot)
+	}
 	acquiredLeadership := l.installLeaseTermLocked(leaseOwnerID, leaseTerm, localLeaseDeadline)
 	l.mu.Unlock()
 	if acquiredLeadership {
@@ -1217,14 +1232,25 @@ func (l *executionLeadership) relinquish() {
 	}
 }
 
+func (l *executionLeadership) SlotStepDownPending() bool {
+	return l != nil && l.slotStepDownPending.Load()
+}
+
 // ReleaseSlotIfRetired steps down and releases the durable worker slot lease
 // when holding slot >= 1 and shouldRelease(slot) returns true.
 func (l *executionLeadership) ReleaseSlotIfRetired(shouldRelease func(slot int) bool) bool {
 	if l == nil || shouldRelease == nil {
 		return false
 	}
+	l.stepDownMu.Lock()
+	defer l.stepDownMu.Unlock()
 	slot := l.slot()
-	if slot < 1 || !l.leader.Load() || !shouldRelease(slot) {
+	if slot < 1 || !l.leader.Load() {
+		return false
+	}
+	l.slotStepDownPending.Store(true)
+	if !shouldRelease(slot) || l.slot() != slot || !l.leader.Load() {
+		l.slotStepDownPending.Store(false)
 		return false
 	}
 	l.relinquish()
@@ -1232,6 +1258,7 @@ func (l *executionLeadership) ReleaseSlotIfRetired(shouldRelease func(slot int) 
 	if !l.leader.Load() && l.pendingLoss == 0 && l.pendingReleases == 0 {
 		l.setTargetSlotLocked(0)
 	}
+	l.slotStepDownPending.Store(false)
 	l.mu.Unlock()
 	return true
 }
@@ -1435,7 +1462,7 @@ func (l *executionLeadership) releaseLeaseToken(leaseName, ownerID string) error
 		}
 		// A connection opened for it gets the connect bound the last lease
 		// call named (the store keeps it), as tick's dials do.
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(storage.WithSlotAwareLease(context.Background(), l.scaleOutEnabled), timeout)
 		defer cancel()
 		return store.ReleaseSchedulerLeaseContext(ctx, leaseName, ownerID)
 	}
@@ -1707,6 +1734,27 @@ func (l *executionLeadership) executionFenceToken() string {
 func (l *executionLeadership) executionLeaseTerm() (string, uint64) {
 	_, ownerID, gen := l.executionLeaseTermWithName()
 	return ownerID, gen
+}
+
+func (l *executionLeadership) executionLeaseSlotAndTermWithName() (int, string, string, uint64) {
+	if l == nil {
+		return 0, "", "", 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.leader.Load() || l.pendingLoss > 0 || l.leaseOwnerID == "" {
+		return 0, "", "", 0
+	}
+	if l.leaseExpiredLocked(l.clock()) {
+		l.transitionToFollowerLocked()
+		return 0, "", "", 0
+	}
+	leaseName := l.effectiveLeaseNameLocked()
+	slot, ok := storage.ExecutionSlotForLeaseName(leaseName)
+	if !ok {
+		slot = 0
+	}
+	return slot, leaseName, l.leaseOwnerID, l.durableGeneration
 }
 
 func (l *executionLeadership) executionLeaseTermWithName() (string, string, uint64) {

@@ -239,15 +239,12 @@ describe('hand-written domain types versus the generated Go contract', () => {
     // detector's first branch. Every alias in the step-1 list is written as
     // `NonNullable<JsonSuccessResponseBody<...>>`, and `NonNullable<unknown>`
     // is `{}` — not `unknown` — so a body degraded to bare `unknown` reaches
-    // the detector keyless rather than as `unknown`. That is the shape 32 of
-    // the 394 generated 200-responses already have, so pin it against a real
-    // one: PATCH /fleet/generators/{id} returns bare `unknown` today (the
-    // generator-metadata block below is built on its *request* body for
-    // exactly that reason). If the Go side ever annotates that response, this
-    // assertion fails and that block's comment needs updating with it.
+    // the detector keyless rather than as `unknown`. That is the shape
+    // unannotated 200-responses have, so pin it against a real one:
+    // POST /analysis/imports/{id}/writer-stopped returns bare `unknown`.
     expectTypeOf<
       IsUntypedJsonObject<
-        NonNullable<JsonSuccessResponseBody<'handlePatchGeneratorMetadata', '200'>>
+        NonNullable<JsonSuccessResponseBody<'handleAnalysisImportAttestWriterStopped', '200'>>
       >
     >().toEqualTypeOf<true>()
     expect(true).toBe(true)
@@ -565,10 +562,19 @@ describe('hand-written domain types versus the generated Go contract', () => {
   // `FleetGeneratorMetadata`, is the type `patchGeneratorMetadata` actually
   // serializes into this request body. Both directions have to be `never` for
   // it: a key it invents is a field the handler silently drops, and a key it
-  // omits is an edit the fleet page cannot make. Neither guard says anything
-  // about the *response* to this PATCH, or to GET /fleet/generators — both are
-  // schema-less, so `storage.GeneratorMetadata` is unreconciled here.
+  // omits is an edit the fleet page cannot make. The response to this PATCH now
+  // encodes `storage.GeneratorMetadata`, so all ten `FleetGeneratorMetadata`
+  // keys are reconciled against it below as well.
   it('keeps generator metadata aligned with the fleet generator PATCH contract', () => {
+    type PatchGeneratorMetadataResponse = NonNullable<
+      JsonSuccessResponseBody<'handlePatchGeneratorMetadata', '200'>
+    >
+    expectTypeOf<
+      Invented<FleetGeneratorMetadata, PatchGeneratorMetadataResponse>
+    >().toEqualTypeOf<never>()
+    expectTypeOf<
+      Unmodelled<FleetGeneratorMetadata, PatchGeneratorMetadataResponse>
+    >().toEqualTypeOf<never>()
     expectTypeOf<
       Unmodelled<FleetGeneratorMetadata, PatchGeneratorMetadataBody>
     >().toEqualTypeOf<never>()

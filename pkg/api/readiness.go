@@ -1309,6 +1309,9 @@ func (s *Server) generatorRPCReadinessWithBackend(ctx context.Context, backend t
 			if distBackend, ok := backend.(*distributedExecutionBackend); ok {
 				hasConfiguredTargets = distBackend.hasBoundSlotTargets(slot)
 			}
+			if !hasConfiguredTargets && s.generatorDiscovery != nil && s.generatorDiscovery.hasDiscoverySpecs() {
+				hasConfiguredTargets = true
+			}
 			zeroDiscoveryFloor := s.generatorDiscovery != nil && s.generatorDiscovery.scaledToZeroReadinessAllowed()
 			if !hasConfiguredTargets || zeroDiscoveryFloor {
 				return SystemReadinessCheck{

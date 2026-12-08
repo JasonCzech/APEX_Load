@@ -207,6 +207,27 @@ func runAdoptionBudgetsForCount(candidateCount int) (prepBudget, claimBudget, ke
 	return prepBudget, claimBudget, keeperWait
 }
 
+func (tr *TestRunner) slotAdoptionDoneGeneration(slot int) uint64 {
+	if tr == nil {
+		return 0
+	}
+	tr.runAdoptionDoneMu.Lock()
+	defer tr.runAdoptionDoneMu.Unlock()
+	if tr.runAdoptionDoneBySlot == nil {
+		return 0
+	}
+	return tr.runAdoptionDoneBySlot[slot]
+}
+
+// syncRunAdoptionDoneSlot updates the atomic runAdoptionDoneGeneration mirror
+// for the slot this controller is acquiring before recoverExecutionLeadership begins.
+func (tr *TestRunner) syncRunAdoptionDoneSlot(slot int) {
+	if tr == nil {
+		return
+	}
+	tr.runAdoptionDoneGeneration.Store(tr.slotAdoptionDoneGeneration(slot))
+}
+
 func (tr *TestRunner) awaitRunAdoptionReconcile(ctx context.Context, generation uint64) {
 	if !tr.runAdoptionEnabled() {
 		return
@@ -216,7 +237,7 @@ func (tr *TestRunner) awaitRunAdoptionReconcile(ctx context.Context, generation 
 		wait = custom
 	}
 	deadline := time.Now().Add(wait)
-	for tr.leadership.reconciling.Load() && tr.leadership.IsLeader() && tr.runAdoptionDoneGeneration.Load() < generation {
+	for tr.leadership.reconciling.Load() && tr.leadership.IsLeader() && tr.slotAdoptionDoneGeneration(tr.runnerExecutionSlot()) < generation {
 		if now := time.Now(); now.After(deadline) {
 			slog.Warn("generator epoch keeper stopped waiting for run adoption; unadopted orphans will be fenced")
 			return
@@ -233,17 +254,24 @@ func (tr *TestRunner) awaitRunAdoptionReconcile(ctx context.Context, generation 
 }
 
 // markRunAdoptionDone records that acquire-time adoption finished for
-// generation, releasing that term's generator epoch keeper.
+// generation on the runner's active execution slot, releasing that term's
+// generator epoch keeper.
 func (tr *TestRunner) markRunAdoptionDone(generation uint64) {
 	if tr == nil || generation == 0 {
 		return
 	}
-	for {
-		current := tr.runAdoptionDoneGeneration.Load()
-		if current >= generation || tr.runAdoptionDoneGeneration.CompareAndSwap(current, generation) {
-			return
-		}
+	slot := tr.runnerExecutionSlot()
+	tr.runAdoptionDoneMu.Lock()
+	if tr.runAdoptionDoneBySlot == nil {
+		tr.runAdoptionDoneBySlot = make(map[int]uint64)
 	}
+	current := tr.runAdoptionDoneBySlot[slot]
+	if generation > current {
+		tr.runAdoptionDoneBySlot[slot] = generation
+		current = generation
+	}
+	tr.runAdoptionDoneGeneration.Store(current)
+	tr.runAdoptionDoneMu.Unlock()
 }
 
 // runAdoptionStatus is the set of stored statuses a successor adopts. A
@@ -2147,6 +2175,12 @@ func (tr *TestRunner) failResumedAdoptedRunWithStopProof(b *distributedExecution
 	}
 	why := errors.New("force-stop proof is pending after " + failure.finishMessage)
 	finish := func() error {
+		if tr.durableExecutionFence {
+			gen, owner, _, claimErr := tr.generatorExecutionClaim()
+			if claimErr != nil || gen != resume.generation || owner != resume.ownerID {
+				return nil //nolint:nilerr // lost execution lease claim; stop retrying adoption proof
+			}
+		}
 		tr.mu.RLock()
 		current := tr.tests[test.ID] == test && runAdoptionStatus(test.Status)
 		otherStop := test.Status == "STOPPING" && !strings.HasPrefix(test.Error, "controller failover: pending FAILED cleanup proof:")
@@ -2172,7 +2206,11 @@ func (tr *TestRunner) failResumedAdoptedRunWithStopProof(b *distributedExecution
 		slog.Warn("adopted run remains STOPPING until resumed work is force-stopped", "test_id", test.ID,
 			"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), maxAdoptedRunStopErrorBytes))
 		if !errors.Is(err, errUnprovableRunAdoptionStop) {
-			tr.enqueueTerminalRetry("adoption-resume-stop:"+test.ID, "adopted run resume force-stop proof", finish)
+			var leaseTerms []executionLeaseTerm
+			if tr.durableExecutionFence {
+				leaseTerms = []executionLeaseTerm{{ownerID: resume.ownerID, generation: resume.generation}}
+			}
+			tr.enqueueTerminalRetryForTerms("adoption-resume-stop:"+test.ID, "adopted run resume force-stop proof", finish, leaseTerms)
 		}
 	}
 }
@@ -2252,6 +2290,12 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 		held := false
 		proven := make(map[string]bool)
 		finish := func() error {
+			tr.mu.RLock()
+			stillSame := tr.tests[test.ID] == test
+			tr.mu.RUnlock()
+			if !stillSame {
+				return nil
+			}
 			if held {
 				return tr.retryHeldAdoptedRunResolution(b, test, resume.generation, proven)
 			}
@@ -2293,7 +2337,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 			slog.Warn("adopted run remains STOPPING until generator cleanup is proven", "test_id", test.ID,
 				"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), maxAdoptedRunStopErrorBytes))
 			if !errors.Is(err, errUnprovableRunAdoptionStop) {
-				tr.enqueueTerminalRetry("adoption-stop:"+test.ID, "adopted run stop proof", finish)
+				tr.enqueueTermFencedRetry("adoption-stop:"+test.ID, "adopted run stop proof", finish)
 			}
 		}
 		return

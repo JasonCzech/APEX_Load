@@ -29,6 +29,9 @@ const (
 	ownerMismatchHeader = "X-APEXLoad-Owner-Mismatch"
 
 	slotPeerCacheTTL                  = time.Second
+	peerUnreachableBackoffTTL         = 15 * time.Second
+	defaultPeerDialTimeout            = 3 * time.Second
+	defaultPeerResponseHeaderTimeout  = 45 * time.Second
 	forwardedPeerWriteMinWindow       = 5*time.Minute + 15*time.Second
 	internalCommandMaxBodyBytes       = 64 << 10
 	executeStartGrantMaxResponseBytes = 4 << 20
@@ -162,12 +165,35 @@ func writeControlSlotOrLeaderErrorForTest(w http.ResponseWriter, tr *TestRunner,
 	}
 }
 
+type remoteStopUnavailableError struct {
+	err error
+}
+
+func (e *remoteStopUnavailableError) Error() string {
+	if e == nil || e.err == nil {
+		return "remote controller stop unavailable"
+	}
+	return e.err.Error()
+}
+
+func (e *remoteStopUnavailableError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
 func writeStopErrorForTest(w http.ResponseWriter, tr *TestRunner, testStatus string, err error) {
+	var stopUnavailable *remoteStopUnavailableError
 	switch {
 	case errors.Is(err, errRunAdoptionHoldStopRetry):
 		writeRunStopRecordRetry(w, "", err)
+	case errors.Is(err, errStartAdmissionEvidenceStale):
+		writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, err.Error())
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
+	case errors.As(err, &stopUnavailable):
+		writeScaleOutUnavailable(w, false, "", 0, err.Error())
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
 		if slotMismatchShouldStampHeader(tr, testStatus) {
 			writeOwnerSlotMismatchConflict(w, err.Error())
@@ -252,6 +278,14 @@ func (s *Server) controllerInstanceRole() string {
 	return "primary"
 }
 
+func (s *Server) remoteFanoutConfigured() bool {
+	if s == nil || s.cache == nil {
+		return false
+	}
+	info := s.cache.Info()
+	return cacheBackendIsRemote(info.Backend) && strings.TrimSpace(info.FanoutChannel) != ""
+}
+
 func (s *Server) isFanoutHealthy() bool {
 	return s != nil && s.fanoutSubscribed.Load()
 }
@@ -311,6 +345,136 @@ func (s *Server) evictSlotPeerIfController(slot int, controllerID string) {
 	s.invalidateExecutionLeaseForSlot(slot)
 }
 
+func parsePositiveEnvDuration(name string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func peerDialTimeoutFromEnv() time.Duration {
+	return parsePositiveEnvDuration("APEXLOAD_CONTROLLER_PEER_DIAL_TIMEOUT", defaultPeerDialTimeout)
+}
+
+func peerHeaderTimeoutFromEnv() time.Duration {
+	return parsePositiveEnvDuration("APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT", defaultPeerResponseHeaderTimeout)
+}
+
+func (s *Server) markPeerUnreachable(controllerID, peerAddr string) {
+	if s == nil {
+		return
+	}
+	controllerID = strings.TrimSpace(controllerID)
+	peerAddr = strings.TrimSpace(peerAddr)
+	if controllerID == "" && peerAddr == "" {
+		return
+	}
+	until := time.Now().Add(peerUnreachableBackoffTTL)
+	s.peerUnreachableMu.Lock()
+	if s.peerUnreachableUntil == nil {
+		s.peerUnreachableUntil = make(map[string]time.Time)
+	}
+	if controllerID != "" && peerAddr != "" {
+		s.peerUnreachableUntil[controllerID+"|"+peerAddr] = until
+	}
+	if peerAddr != "" {
+		s.peerUnreachableUntil["@"+peerAddr] = until
+	}
+	s.peerUnreachableMu.Unlock()
+}
+
+func (s *Server) clearPeerUnreachable(controllerID, peerAddr string) {
+	if s == nil {
+		return
+	}
+	controllerID = strings.TrimSpace(controllerID)
+	peerAddr = strings.TrimSpace(peerAddr)
+	if controllerID == "" && peerAddr == "" {
+		return
+	}
+	s.peerUnreachableMu.Lock()
+	if s.peerUnreachableUntil != nil {
+		if controllerID != "" && peerAddr != "" {
+			delete(s.peerUnreachableUntil, controllerID+"|"+peerAddr)
+		}
+		if peerAddr != "" {
+			delete(s.peerUnreachableUntil, "@"+peerAddr)
+			suffix := "|" + peerAddr
+			for key := range s.peerUnreachableUntil {
+				if strings.HasSuffix(key, suffix) {
+					delete(s.peerUnreachableUntil, key)
+				}
+			}
+		}
+		if controllerID != "" {
+			prefix := controllerID + "|"
+			for key := range s.peerUnreachableUntil {
+				if strings.HasPrefix(key, prefix) {
+					delete(s.peerUnreachableUntil, key)
+				}
+			}
+		}
+	}
+	s.peerUnreachableMu.Unlock()
+}
+
+func (s *Server) isPeerMarkedUnreachable(controllerID, peerAddr string, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	controllerID = strings.TrimSpace(controllerID)
+	peerAddr = strings.TrimSpace(peerAddr)
+	if controllerID == "" && peerAddr == "" {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	s.peerUnreachableMu.RLock()
+	if len(s.peerUnreachableUntil) == 0 {
+		s.peerUnreachableMu.RUnlock()
+		return false
+	}
+	expired := false
+	matched := false
+	check := func(key string) {
+		if key == "" {
+			return
+		}
+		until, ok := s.peerUnreachableUntil[key]
+		if !ok {
+			return
+		}
+		if now.Before(until) {
+			matched = true
+		} else {
+			expired = true
+		}
+	}
+	if controllerID != "" && peerAddr != "" {
+		check(controllerID + "|" + peerAddr)
+	}
+	if peerAddr != "" {
+		check("@" + peerAddr)
+	}
+	s.peerUnreachableMu.RUnlock()
+	if expired {
+		s.peerUnreachableMu.Lock()
+		for key, until := range s.peerUnreachableUntil {
+			if !now.Before(until) {
+				delete(s.peerUnreachableUntil, key)
+			}
+		}
+		s.peerUnreachableMu.Unlock()
+	}
+	return matched
+}
+
 func (s *Server) resolveSlotOwner(ctx context.Context, slot int, forceFresh bool) (slotOwnerTarget, bool) {
 	if s == nil || slot < 0 {
 		return slotOwnerTarget{}, false
@@ -327,7 +491,7 @@ func (s *Server) resolveSlotOwner(ctx context.Context, slot int, forceFresh bool
 		obs = s.observeExecutionLeaseForSlot(slot)
 	}
 	if obs == nil || obs.State != executionLeaseStateHeld {
-		return slotOwnerTarget{}, false
+		return slotOwnerTarget{Unavailable: obs != nil && obs.State == executionLeaseStateUnavailable}, false
 	}
 	holderID := strings.TrimSpace(obs.Holder)
 	if holderID == "" {
@@ -453,13 +617,13 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 	_, isPeer := verifiedPeerFromContext(r.Context())
 	switch spec.Class {
 	case routeClassPrimary:
-		return s.resolveTargetForSlot(ctx, 0, false, spec.LocalFallbackIfPrimaryAbsent, forceFresh)
+		return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 	case routeClassSessionCreate:
 		return s.pickSessionCreateTarget(ctx, isPeer, forceFresh)
 	case routeClassSessionOwner:
 		return s.resolveSessionOwnerTarget(ctx, r, spec, forceFresh)
 	case routeClassGeneratorOwner:
-		slot := s.resolveGeneratorOwnerSlot(ctx, r)
+		slot := s.resolveGeneratorOwnerSlot(ctx, r, forceFresh)
 		return s.resolveTargetForSlot(ctx, slot, false, false, forceFresh)
 	case routeClassPoolOwner:
 		slot := s.resolvePoolOwnerSlot(ctx, r)
@@ -493,6 +657,11 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, true, forceFresh)
 		case terminalTestPreferSlotFallbackPrimary:
 			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
+		case terminalTestInWindowPreferSlotFallbackPrimary:
+			if ps == "in_window" {
+				return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
+			}
+			return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 		default:
 			if ps == "in_window" {
 				return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, false, forceFresh)
@@ -571,10 +740,19 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 				}
 				sawOpenSlotInstance = true
 				target, ownerOK := s.resolveSlotOwner(ctx, slot, forceFresh)
-				if !ownerOK || target.ControllerID != inst.ID {
+				if !ownerOK {
+					if forceFresh && target.Unavailable {
+						break
+					}
+					continue
+				}
+				if target.ControllerID != inst.ID {
 					continue
 				}
 				if !target.Local && !validatePeerInternalAddr(target.PeerAddr) {
+					continue
+				}
+				if !target.Local && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, time.Now()) {
 					continue
 				}
 				if state == "accepting" && float64(inst.LoadScoreMilli)/1000.0 < placementThreshold {
@@ -625,6 +803,9 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 			continue
 		}
 		if target, ok := s.resolveSlotOwner(ctx, slot, forceFresh); ok {
+			if !target.Local && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, time.Now()) {
+				continue
+			}
 			return target
 		}
 	}
@@ -752,7 +933,11 @@ func (s *Server) handleSessionHostLost(w http.ResponseWriter, r *http.Request, m
 	}
 	switch {
 	case strings.HasPrefix(path, "/api/v1/script-debug/sessions/") || strings.HasPrefix(path, "/api/v1/replay/sessions/"):
-		h := s.specializedProjectScopedAuth("scriptDebugSessionViewAuth", lookup, "", withDebugAuthSettings(s.debugHTTPAuthSettings))(lostHandler)
+		profile := "scriptDebugSessionEditAuth"
+		if method == http.MethodGet {
+			profile = "scriptDebugSessionViewAuth"
+		}
+		h := s.specializedProjectScopedAuth(profile, lookup, "", withDebugAuthSettings(s.debugHTTPAuthSettings))(lostHandler)
 		if method == http.MethodGet && strings.HasSuffix(path, "/export") {
 			h = hideHARAccessDenials(h)
 		}
@@ -941,6 +1126,28 @@ func isWebSocketUpgradeRequest(r *http.Request) bool {
 	return r != nil && strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket")
 }
 
+func effectiveLongPeerWindow() time.Duration {
+	window := forwardedPeerWriteMinWindow
+	if uploadAndProcessWindow := largeUploadReadWindow + harImportProcessingTimeout + 15*time.Second; uploadAndProcessWindow > window {
+		window = uploadAndProcessWindow
+	}
+	if archiveWindow := configuredArchiveMaterializationTimeout() + 15*time.Second; archiveWindow > window {
+		window = archiveWindow
+	}
+	return window
+}
+
+func extendLongSyncWriteDeadline(w http.ResponseWriter, r *http.Request) {
+	if w == nil || r == nil {
+		return
+	}
+	writeDeadline := time.Now().Add(effectiveLongPeerWindow())
+	if callerDeadline, ok := r.Context().Deadline(); ok && callerDeadline.Before(writeDeadline) {
+		writeDeadline = callerDeadline
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(writeDeadline)
+}
+
 func extendForwardedPeerDeadlines(w http.ResponseWriter, r *http.Request) {
 	if w == nil || r == nil {
 		return
@@ -952,38 +1159,266 @@ func extendForwardedPeerDeadlines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grantLargeUploadWindow(w, r)
-	writeDeadline := time.Now().Add(forwardedPeerWriteMinWindow)
-	if callerDeadline, ok := r.Context().Deadline(); ok && callerDeadline.Before(writeDeadline) {
-		writeDeadline = callerDeadline
-	}
-	_ = http.NewResponseController(w).SetWriteDeadline(writeDeadline)
+	extendLongSyncWriteDeadline(w, r)
 }
 
-func (s *Server) getPeerHTTPTransport() (*http.Transport, error) {
-	s.peerTransportOnce.Do(func() {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.MaxIdleConns = 256
-		tr.MaxIdleConnsPerHost = 64
-		tr.IdleConnTimeout = 90 * time.Second
-		if caPath := strings.TrimSpace(s.scaleOutPeerCAFile); caPath != "" {
+type peerDialError struct {
+	err error
+}
+
+func (e *peerDialError) Error() string { return e.err.Error() }
+func (e *peerDialError) Unwrap() error { return e.err }
+
+func isPeerDialError(err error) bool {
+	var target *peerDialError
+	return errors.As(err, &target)
+}
+
+func isLongForwardedSyncRoute(path string) bool {
+	switch path {
+	case "/api/v1/scripts/replay",
+		"/api/v1/scripts/{id}/replay",
+		"/api/v1/scripts/import/har",
+		"/api/v1/scripts/import/salesforce",
+		"/api/v1/scripts/import/recorder/replay",
+		"/api/v1/scripts/import/enterprise-script-archive",
+		"/api/v1/scripts/import/enterprise-script-archive/save",
+		"/api/v1/scripts/import/enterprise-script-archive/validate",
+		"/api/v1/scripts/import/bruno/inspect",
+		"/api/v1/scripts/import/bruno/commit",
+		"/api/v1/scripts/import/jmeter",
+		"/api/v1/scripts/import/jmeter/validate",
+		"/api/v1/scripts/import/jmeter/save",
+		"/api/v1/scripts/{id}/diagnose-replay",
+		"/api/v1/scripts/browser-to-http/preview",
+		"/api/v1/browser-recorder/sessions",
+		"/api/v1/browser-recorder/sessions/{id}/convert",
+		"/api/v1/browser-recorder/sessions/{id}/convert/preview",
+		"/api/v1/browser-recorder/sessions/{id}/verify",
+		"/api/v1/browser-recorder/sessions/{id}/export",
+		"/api/v1/recorder/{id}/convert",
+		"/api/v1/recorder/{id}/convert/preview",
+		"/api/v1/recorder/{id}/export",
+		"/api/v1/browser-replay/sessions/{session_id}/har",
+		"/api/v1/browser-replay/sessions/{session_id}/evidence",
+		"/api/v1/scripts/authoring/sessions",
+		"/api/v1/scripts/authoring/sessions/{id}",
+		"/api/v1/tests/import",
+		"/api/v1/tests/{id}/start",
+		"/api/v1/ci/runs",
+		"/api/v1/execution-plans/{id}/runs",
+		"/api/v1/remotes/{id}/runs",
+		"/api/v1/library/import",
+		"/api/v1/library/import/archive",
+		"/api/v1/library/remotes/{id}/pull",
+		"/api/v1/library/remotes/{id}/push",
+		"/api/v1/archives/retention/apply",
+		"/api/v1/integrations/github/sync-jobs",
+		"/api/v1/scripts/{id}/github/push",
+		"/api/v1/scripts/import/{id}/assets/upload",
+		"/api/v1/scripts/import/{id}/java-classpath/upload",
+		"/api/v1/scripts/import/{id}/java-compile",
+		"/api/v1/scripts/browser-replay/sessions",
+		"/api/v1/scripts/debug/concurrency/preflight",
+		"/api/v1/scripts/debug/sessions",
+		"/api/v1/scripts/replay/sessions",
+		"/api/v1/scripts/{id}/browser-replay/sessions",
+		"/api/v1/scripts/{id}/debug/concurrency/preflight",
+		"/api/v1/scripts/{id}/debug/sessions",
+		"/api/v1/scripts/{id}/replay/sessions":
+		return true
+	}
+	if routePathTemplateMatches("/api/v1/tests/{id}/start", path) ||
+		routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert", path) ||
+		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert/preview", path) ||
+		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/verify", path) ||
+		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/export", path) ||
+		routePathTemplateMatches("/api/v1/recorder/{id}/convert", path) ||
+		routePathTemplateMatches("/api/v1/recorder/{id}/convert/preview", path) ||
+		routePathTemplateMatches("/api/v1/recorder/{id}/export", path) ||
+		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/har", path) ||
+		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) ||
+		routePathTemplateMatches("/api/v1/scripts/authoring/sessions/{id}", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/browser-replay/sessions", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/debug/concurrency/preflight", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/debug/sessions", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) ||
+		routePathTemplateMatches("/api/v1/library/remotes/{id}/pull", path) ||
+		routePathTemplateMatches("/api/v1/library/remotes/{id}/push", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/github/push", path) ||
+		routePathTemplateMatches("/api/v1/scripts/import/{id}/assets/upload", path) ||
+		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-classpath/upload", path) ||
+		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-compile", path) {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/scripts/import/") {
+		if strings.HasSuffix(path, "/support-matrix") || strings.HasSuffix(path, "/source") || strings.HasSuffix(path, "/settings/fields") {
+			return false
+		}
+		return true
+	}
+	return strings.HasPrefix(path, "/api/v1/scripts/") && (strings.HasSuffix(path, "/replay") || strings.HasSuffix(path, "/diagnose-replay"))
+}
+
+func isLongForwardedSyncRouteForMethod(method, path string) bool {
+	if path == "" {
+		return false
+	}
+	trimmedMethod := strings.TrimSpace(method)
+	if trimmedMethod != "" && !strings.EqualFold(trimmedMethod, http.MethodPost) {
+		if path == "/api/v1/execution-plans/{id}/runs" ||
+			routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
+			path == "/api/v1/remotes/{id}/runs" ||
+			routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
+			path == "/api/v1/integrations/github/sync-jobs" ||
+			path == "/api/v1/browser-recorder/sessions" ||
+			path == "/api/v1/browser-recorder/sessions/{id}/convert" ||
+			path == "/api/v1/browser-recorder/sessions/{id}/convert/preview" ||
+			path == "/api/v1/browser-recorder/sessions/{id}/verify" ||
+			path == "/api/v1/recorder/{id}/convert" ||
+			path == "/api/v1/recorder/{id}/convert/preview" ||
+			routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert", path) ||
+			routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert/preview", path) ||
+			routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/verify", path) ||
+			routePathTemplateMatches("/api/v1/recorder/{id}/convert", path) ||
+			routePathTemplateMatches("/api/v1/recorder/{id}/convert/preview", path) ||
+			path == "/api/v1/scripts/authoring/sessions" ||
+			path == "/api/v1/scripts/browser-replay/sessions" ||
+			path == "/api/v1/scripts/debug/concurrency/preflight" ||
+			path == "/api/v1/scripts/debug/sessions" ||
+			path == "/api/v1/scripts/replay/sessions" ||
+			path == "/api/v1/scripts/{id}/browser-replay/sessions" ||
+			path == "/api/v1/scripts/{id}/debug/concurrency/preflight" ||
+			path == "/api/v1/scripts/{id}/debug/sessions" ||
+			path == "/api/v1/scripts/{id}/replay/sessions" ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/browser-replay/sessions", path) ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/debug/concurrency/preflight", path) ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/debug/sessions", path) ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) ||
+			strings.HasPrefix(path, "/api/v1/scripts/import/") {
+			return false
+		}
+	}
+	if trimmedMethod != "" && !strings.EqualFold(trimmedMethod, http.MethodPut) {
+		if path == "/api/v1/scripts/authoring/sessions/{id}" ||
+			routePathTemplateMatches("/api/v1/scripts/authoring/sessions/{id}", path) {
+			return false
+		}
+	}
+	if trimmedMethod != "" && !strings.EqualFold(trimmedMethod, http.MethodGet) {
+		if path == "/api/v1/browser-recorder/sessions/{id}/export" ||
+			routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/export", path) ||
+			path == "/api/v1/recorder/{id}/export" ||
+			routePathTemplateMatches("/api/v1/recorder/{id}/export", path) ||
+			path == "/api/v1/browser-replay/sessions/{session_id}/har" ||
+			routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/har", path) ||
+			path == "/api/v1/browser-replay/sessions/{session_id}/evidence" ||
+			routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) {
+			return false
+		}
+	}
+	return isLongForwardedSyncRoute(path)
+}
+
+func isLongSyncExecutionRequest(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	path := r.URL.Path
+	if _, p, ok := splitMethodPath(r.Pattern); ok && p != "" {
+		path = p
+	}
+	return isLongForwardedSyncRouteForMethod(r.Method, path)
+}
+
+func (s *Server) buildPeerHTTPTransport(headerTimeout time.Duration) (*http.Transport, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 256
+	tr.MaxIdleConnsPerHost = 64
+	tr.IdleConnTimeout = 90 * time.Second
+	dialTimeout := peerDialTimeoutFromEnv()
+	baseDialer := (&net.Dialer{
+		Timeout:   dialTimeout,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := baseDialer(ctx, network, addr)
+		if err != nil {
+			return nil, &peerDialError{err: err}
+		}
+		return conn, nil
+	}
+	tr.TLSHandshakeTimeout = dialTimeout
+	tr.ResponseHeaderTimeout = headerTimeout
+	caPath := strings.TrimSpace(s.scaleOutPeerCAFile)
+	serverName := strings.TrimSpace(s.scaleOutPeerTLSServerName)
+	if caPath != "" || serverName != "" {
+		tlsCfg := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			ServerName: serverName,
+		}
+		if caPath != "" {
 			pemBytes, err := os.ReadFile(caPath)
 			if err != nil {
-				s.peerTransportErr = fmt.Errorf("read peer CA file %q: %w", caPath, err)
-				return
+				return nil, fmt.Errorf("read peer CA file %q: %w", caPath, err)
 			}
 			pool, err := x509.SystemCertPool()
 			if err != nil || pool == nil {
 				pool = x509.NewCertPool()
 			}
 			if !pool.AppendCertsFromPEM(pemBytes) {
-				s.peerTransportErr = fmt.Errorf("parse certificates from peer CA file %q", caPath)
-				return
+				return nil, fmt.Errorf("parse certificates from peer CA file %q", caPath)
 			}
-			tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+			tlsCfg.RootCAs = pool
 		}
-		s.peerTransport = tr
+		tr.TLSClientConfig = tlsCfg
+	}
+	return tr, nil
+}
+
+func (s *Server) getPeerHTTPTransport() (*http.Transport, error) {
+	s.peerTransportOnce.Do(func() {
+		s.peerTransport, s.peerTransportErr = s.buildPeerHTTPTransport(peerHeaderTimeoutFromEnv())
 	})
 	return s.peerTransport, s.peerTransportErr
+}
+
+func (s *Server) getPeerWSHTTPTransport() (*http.Transport, error) {
+	s.peerWSTransportOnce.Do(func() {
+		base, err := s.getPeerHTTPTransport()
+		if err != nil {
+			s.peerWSTransportErr = err
+			return
+		}
+		tr := base.Clone()
+		tr.ForceAttemptHTTP2 = false
+		tr.TLSNextProto = make(map[string]func(authority string, c *tls.Conn) http.RoundTripper)
+		if tr.TLSClientConfig != nil {
+			tlsCfg := tr.TLSClientConfig.Clone()
+			tlsCfg.NextProtos = []string{"http/1.1"}
+			tr.TLSClientConfig = tlsCfg
+		} else {
+			tr.TLSClientConfig = &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				NextProtos: []string{"http/1.1"},
+			}
+		}
+		s.peerWSTransport = tr
+	})
+	return s.peerWSTransport, s.peerWSTransportErr
+}
+
+func (s *Server) getPeerLongHTTPTransport() (*http.Transport, error) {
+	s.peerLongTransportOnce.Do(func() {
+		timeout := peerHeaderTimeoutFromEnv()
+		if window := effectiveLongPeerWindow(); window > timeout {
+			timeout = window
+		}
+		s.peerLongTransport, s.peerLongTransportErr = s.buildPeerHTTPTransport(timeout)
+	})
+	return s.peerLongTransport, s.peerLongTransportErr
 }
 
 var forwardedSingleValueResponseHeaders = []string{
@@ -1056,7 +1491,29 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 	if ringErr != nil || len(ring.Active) == 0 {
 		return false, false, fmt.Errorf("active peer key unavailable: %w", ringErr)
 	}
-	tr, trErr := s.getPeerHTTPTransport()
+	var (
+		tr    *http.Transport
+		trErr error
+	)
+	routeKey := ""
+	if r != nil {
+		if _, p, ok := splitMethodPath(r.Pattern); ok {
+			routeKey = p
+		} else if r.URL != nil {
+			routeKey = r.URL.Path
+		}
+	}
+	method := ""
+	if r != nil {
+		method = r.Method
+	}
+	if isWebSocketUpgradeRequest(r) {
+		tr, trErr = s.getPeerWSHTTPTransport()
+	} else if isLongForwardedSyncRouteForMethod(method, routeKey) {
+		tr, trErr = s.getPeerLongHTTPTransport()
+	} else {
+		tr, trErr = s.getPeerHTTPTransport()
+	}
 	if trErr != nil {
 		return false, false, trErr
 	}
@@ -1067,17 +1524,19 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 	reqID := requestIDFromContext(r.Context())
 
 	responseCommitted := false
+	signedHeaders := s.effectivePeerForwardedSignedHeaders()
 	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(targetURL)
 			pr.Out.Host = pr.In.Host
-			for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", trustedProxySecretHeader} {
+			for _, name := range signedHeaders {
 				if vals := pr.In.Header.Values(name); len(vals) > 0 {
-					copied := make([]string, len(vals))
-					copy(copied, vals)
-					pr.Out.Header[name] = copied
+					pr.Out.Header.Del(name)
+					for _, v := range vals {
+						pr.Out.Header.Add(name, v)
+					}
 				}
 			}
 			if reqID != "" {
@@ -1086,6 +1545,7 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			_ = s.signPeerRequestWithActiveKey(pr.Out, ring.Active, origRemoteAddr, origProto, time.Now().UTC())
 		},
 		ModifyResponse: func(res *http.Response) error {
+			s.clearPeerUnreachable(target.ControllerID, target.PeerAddr)
 			if res.StatusCode == http.StatusConflict && res.Header.Get(ownerMismatchHeader) == "1" {
 				_, _ = io.Copy(io.Discard, res.Body)
 				_ = res.Body.Close()
@@ -1093,6 +1553,9 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			}
 			res.Header.Del(ownerMismatchHeader)
 			deduplicatePeerResponseHeaders(w.Header(), res.Header)
+			if isLongForwardedSyncRouteForMethod(method, routeKey) {
+				extendLongSyncWriteDeadline(w, r)
+			}
 			responseCommitted = true
 			return nil
 		},
@@ -1114,7 +1577,22 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 				return
 			}
 			transportErr = err
-			s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+			var netErr net.Error
+			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
+			if req == nil || req.Context().Err() == nil {
+				if !isPostDialTimeout {
+					s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
+					s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+				} else if s.peerKeyRing != nil && strings.TrimSpace(target.PeerAddr) != "" {
+					probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+					code, pingErr := s.postInternalPeerCommandToAddr(probeCtx, target.PeerAddr, "ping", nil, nil, 4096)
+					probeCancel()
+					if pingErr != nil || code >= http.StatusInternalServerError {
+						s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
+						s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+					}
+				}
+			}
 		},
 	}
 
@@ -1387,6 +1865,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				writeScaleOutUnavailable(w, target.PrimaryScope, "controller_routing_loop", 1, "controller forwarding hop limit reached; retry request")
 				return
 			}
+			extendForwardedPeerDeadlines(w, r)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -1440,6 +1919,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if target.Local || forceLocalDirect {
+				if isLongSyncExecutionRequest(r) {
+					extendLongSyncWriteDeadline(w, r)
+				}
 				wrapped := &ownerRoutingResponseWriter{w: w, state: attemptState}
 				var capture *localOwnerMismatchCaptureBody
 				if !forceLocalDirect && r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {
@@ -1476,6 +1958,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if transportErr != nil {
+				if isPeerDialError(transportErr) {
+					return true, false
+				}
 				writeScaleOutUnavailable(w, target.PrimaryScope, "", 0, "")
 				return false, true
 			}
@@ -1483,6 +1968,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		}
 
 		target1 := s.resolveRouteOwnerTarget(r.Context(), r, spec, false)
+		if target1.Unavailable && !target1.SessionHostLost {
+			target1 = s.resolveRouteOwnerTarget(r.Context(), r, spec, true)
+		}
 		mismatch, done := resolveAndExecute(target1, false)
 		if done || !mismatch {
 			return
@@ -1499,6 +1987,14 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		}
 
 		target2 := s.resolveRouteOwnerTarget(r.Context(), r, spec, true)
+		if target2.SessionHostLost && canRetryAfterOwnerMismatch(r) {
+			if err := resetRequestBodyForRetry(r); err != nil {
+				writeScaleOutUnavailable(w, target2.PrimaryScope, "", 0, "")
+				return
+			}
+			s.handleSessionHostLost(w, r, method, path, spec, target2.SessionProjectID, next)
+			return
+		}
 		if target2.Unavailable || !ownerTargetsDiffer(target1, target2) || !canRetryAfterOwnerMismatch(r) {
 			primaryScope := target2.PrimaryScope || (target1.PrimaryScope && target2.Slot == 0)
 			if target2.Slot == 0 {
@@ -1521,14 +2017,24 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 	})
 }
 
+func internalPeerCommandMaxBodyBytes(command string) int64 {
+	switch strings.TrimSpace(command) {
+	case "attach-import-draft-attestation":
+		return 16 << 20
+	default:
+		return internalCommandMaxBodyBytes
+	}
+}
+
 func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Request) {
 	peer, verified := verifiedPeerFromContext(r.Context())
 	if s == nil || !s.scaleOutEnabled || !verified || peer.SourceController == "" {
 		writePeerAuthFailure(w)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, internalCommandMaxBodyBytes)
 	command := strings.TrimSpace(r.PathValue("command"))
+	maxBody := internalPeerCommandMaxBodyBytes(command)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	switch command {
 	case "ping":
 		hasSlot := !s.haExecution || s.leadership == nil || s.leadership.IsLeader()
@@ -1564,6 +2070,7 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 	case "stop-test":
 		s.handleInternalStopTest(w, r)
 	case "execute-start-grant":
+		extendForwardedPeerDeadlines(w, r)
 		s.handleInternalExecuteStartGrant(w, r)
 	case "grant-wake":
 		s.handleInternalGrantWake(w, r)
@@ -1581,6 +2088,20 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalReportScaleOutDemand(w, r)
 	case "sync-scale-state":
 		s.handleInternalSyncScaleState(w, r)
+	case "attach-import-draft-attestation":
+		s.handleInternalAttachImportDraftAttestation(w, r)
+	case "discard-import-draft-attestation":
+		s.handleInternalDiscardImportDraftAttestation(w, r)
+	case "list-browser-recordings":
+		s.handleInternalListBrowserRecordings(w, r)
+	case "list-browser-storage-states":
+		s.handleInternalListBrowserStorageStates(w, r)
+	case "get-browser-storage-state":
+		s.handleInternalGetBrowserStorageState(w, r)
+	case "browser-recorder-install":
+		s.handleInternalBrowserRecorderInstall(w, r)
+	case "get-browser-recorder-install":
+		s.handleInternalGetBrowserRecorderInstall(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}
@@ -1594,42 +2115,64 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 	if target.Unavailable || target.Local || strings.TrimSpace(target.PeerAddr) == "" {
 		return http.StatusServiceUnavailable, fmt.Errorf("slot %d peer unavailable", targetSlot)
 	}
-	statusCode, err := s.postInternalPeerCommandToAddr(ctx, target.PeerAddr, command, reqBody, respOut, maxRespBytes)
-	if err != nil && statusCode == http.StatusServiceUnavailable {
+	statusCode, peerUnreachable, err := s.postInternalPeerCommandToControllerAddr(ctx, target.ControllerID, target.PeerAddr, command, reqBody, respOut, maxRespBytes)
+	if err == nil {
+		return statusCode, nil
+	}
+	if statusCode == http.StatusServiceUnavailable && peerUnreachable {
 		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 	}
 	return statusCode, err
 }
 
 func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+	statusCode, _, err := s.postInternalPeerCommandToControllerAddr(ctx, "", peerAddr, command, reqBody, respOut, maxRespBytes)
+	return statusCode, err
+}
+
+func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, controllerID string, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, bool, error) {
 	if s == nil || !s.scaleOutEnabled {
-		return http.StatusServiceUnavailable, errors.New("scale-out routing unavailable")
+		return http.StatusServiceUnavailable, false, errors.New("scale-out routing unavailable")
 	}
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return http.StatusBadRequest, errors.New("internal peer command is required")
+		return http.StatusBadRequest, false, errors.New("internal peer command is required")
 	}
 	peerAddr = strings.TrimSpace(peerAddr)
 	if peerAddr == "" {
-		return http.StatusServiceUnavailable, errors.New("peer address is required")
+		return http.StatusServiceUnavailable, false, errors.New("peer address is required")
 	}
 	if s.peerKeyRing == nil {
-		return http.StatusServiceUnavailable, errors.New("peer key ring unavailable")
+		return http.StatusServiceUnavailable, false, errors.New("peer key ring unavailable")
 	}
 	ring, ringErr := s.peerKeyRing.currentRing()
 	if ringErr != nil || len(ring.Active) == 0 {
-		return http.StatusServiceUnavailable, fmt.Errorf("active peer key unavailable: %w", ringErr)
+		return http.StatusServiceUnavailable, false, fmt.Errorf("active peer key unavailable: %w", ringErr)
 	}
-	tr, trErr := s.getPeerHTTPTransport()
+	useLongTransport := command == "execute-start-grant"
+	if !useLongTransport && ctx != nil {
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) > peerHeaderTimeoutFromEnv() {
+			useLongTransport = true
+		}
+	}
+	var (
+		tr    *http.Transport
+		trErr error
+	)
+	if useLongTransport {
+		tr, trErr = s.getPeerLongHTTPTransport()
+	} else {
+		tr, trErr = s.getPeerHTTPTransport()
+	}
 	if trErr != nil {
-		return http.StatusServiceUnavailable, trErr
+		return http.StatusServiceUnavailable, false, trErr
 	}
 	var bodyBytes []byte
 	if reqBody != nil {
 		var err error
 		bodyBytes, err = json.Marshal(reqBody)
 		if err != nil {
-			return http.StatusBadRequest, fmt.Errorf("marshal internal peer command %s: %w", command, err)
+			return http.StatusBadRequest, false, fmt.Errorf("marshal internal peer command %s: %w", command, err)
 		}
 	}
 	targetURL := &url.URL{
@@ -1639,7 +2182,7 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
 	if err != nil {
-		return http.StatusInternalServerError, err
+		return http.StatusInternalServerError, false, err
 	}
 	req.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(bodyBytes)), nil
@@ -1651,12 +2194,32 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	if origRemote == "" {
 		origRemote = "127.0.0.1"
 	}
-	_ = s.signPeerRequestWithActiveKey(req, ring.Active, origRemote, s.effectivePeerScheme(), time.Now().UTC())
+	if signErr := s.signPeerRequestWithActiveKey(req, ring.Active, origRemote, s.effectivePeerScheme(), time.Now().UTC()); signErr != nil {
+		return http.StatusBadGateway, false, fmt.Errorf("sign internal peer command %s: %w", command, signErr)
+	}
 	client := &http.Client{Transport: tr}
 	res, err := client.Do(req)
 	if err != nil {
-		return http.StatusServiceUnavailable, err
+		peerUnreachable := false
+		if ctx == nil || ctx.Err() == nil {
+			var netErr net.Error
+			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
+			if !isPostDialTimeout || command == "ping" {
+				s.markPeerUnreachable(controllerID, peerAddr)
+				peerUnreachable = true
+			} else if s.peerKeyRing != nil {
+				probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				code, _, pingErr := s.postInternalPeerCommandToControllerAddr(probeCtx, controllerID, peerAddr, "ping", nil, nil, 4096)
+				probeCancel()
+				if pingErr != nil || code >= http.StatusInternalServerError {
+					s.markPeerUnreachable(controllerID, peerAddr)
+					peerUnreachable = true
+				}
+			}
+		}
+		return http.StatusServiceUnavailable, peerUnreachable, err
 	}
+	s.clearPeerUnreachable(controllerID, peerAddr)
 	defer res.Body.Close()
 	if maxRespBytes <= 0 {
 		maxRespBytes = internalCommandMaxBodyBytes
@@ -1664,15 +2227,15 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	limited := io.LimitReader(res.Body, maxRespBytes+1)
 	rawResp, readErr := io.ReadAll(limited)
 	if readErr != nil {
-		return res.StatusCode, readErr
+		return res.StatusCode, false, readErr
 	}
 	if int64(len(rawResp)) > maxRespBytes {
-		return http.StatusBadGateway, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
+		return http.StatusBadGateway, false, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
 	}
 	if respOut != nil && len(bytes.TrimSpace(rawResp)) > 0 {
 		if err := json.Unmarshal(rawResp, respOut); err != nil {
-			return res.StatusCode, fmt.Errorf("decode internal peer command %s response: %w", command, err)
+			return res.StatusCode, false, fmt.Errorf("decode internal peer command %s response: %w", command, err)
 		}
 	}
-	return res.StatusCode, nil
+	return res.StatusCode, false, nil
 }

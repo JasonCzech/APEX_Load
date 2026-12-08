@@ -18,7 +18,7 @@ func (tr *TestRunner) checkArchivedExecution(scenarioID string, scriptIDs []stri
 			return fmt.Errorf("scenario %s: %w", scenarioID, storage.ErrObjectArchived)
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("read scenario archive state: %w", err)
+			return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("read scenario archive state: %w", err))
 		}
 		if err := checkRestoredScheduleSource(tr.scenarioStore, "scenario", scenarioID, plannedAt); err != nil {
 			return err
@@ -33,7 +33,7 @@ func (tr *TestRunner) checkArchivedExecution(scenarioID string, scriptIDs []stri
 			}
 			obj, err := source.GetScript(id)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("read script archive state: %w", err)
+				return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("read script archive state: %w", err))
 			}
 			if err == nil && obj.ArchivedAt != nil {
 				return fmt.Errorf("script %s: %w", id, storage.ErrObjectArchived)
@@ -59,7 +59,7 @@ func (tr *TestRunner) checkArchivedExecutionPlan(plan *storage.ExecutionPlan, pl
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("read execution plan scenario archive state: %w", err)
+			return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("read execution plan scenario archive state: %w", err))
 		}
 		if scenario.ArchivedAt != nil {
 			return fmt.Errorf("scenario %s: %w", entry.ScenarioID, storage.ErrObjectArchived)
@@ -87,7 +87,7 @@ func checkRestoredScheduleSource(source any, kind, id string, plannedAt []time.T
 	}
 	restored, err := store.ObjectRestoredAfter(kind, id, plannedAt[0])
 	if err != nil {
-		return fmt.Errorf("read %s restoration schedule boundary: %w", kind, err)
+		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("read %s restoration schedule boundary: %w", kind, err))
 	}
 	if restored {
 		return fmt.Errorf("%s %s: missed occurrence precedes restoration and cannot be replayed: %w", kind, id, storage.ErrObjectArchived)

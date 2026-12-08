@@ -110,10 +110,11 @@ export function destinationForValidationIssue(
 export type DestinationPersistenceMode = 'immediate' | 'panel' | 'readonly' | 'shared-draft'
 
 const IMMEDIATE_DESTINATIONS = new Set(['preferences'])
-const READONLY_DESTINATIONS = new Set(['usage', 'entitlements', 'controllers', 'database', 'roles', 'audit'])
+const READONLY_DESTINATIONS = new Set(['usage', 'entitlements', 'database', 'roles', 'audit'])
 const PANEL_DESTINATIONS = new Set([
   'cloud',
   'clusters',
+  'controllers',
   'pools',
   'allocation',
   'generators',

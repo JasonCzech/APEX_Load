@@ -282,6 +282,12 @@ func managedTestCapacityVUsers(test *ManagedTest) int {
 	if peak <= 0 {
 		peak = test.TotalVUsers
 	}
+	if test.TrafficProfile == nil && test.GoalConfig != nil && test.GoalConfig.MaxVUsers != nil && *test.GoalConfig.MaxVUsers > 0 {
+		goalPeak := saturatingAddNonNegative(*test.GoalConfig.MaxVUsers, separateObserverPeakVUsers(stagePeakGroupsForPlacement(test.Groups, "vuser_driven"), test.Duration))
+		if goalPeak > peak {
+			peak = goalPeak
+		}
+	}
 	return saturatingAddNonNegative(peak, recoverySpareVUsers(test))
 }
 
@@ -573,7 +579,7 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 		warnings = append(warnings, poolWarnings...)
 	}
 
-	if conflicts := tr.launchWindowConflictsWithEvidenceLocked(preview, window, now, "", "", evidence); len(conflicts) > 0 {
+	if conflicts := tr.launchWindowConflictsWithEvidenceOptionsLocked(preview, window, now, "", "", evidence, !scheduledRequested); len(conflicts) > 0 {
 		blocking = append(blocking, conflicts...)
 	}
 
@@ -1077,6 +1083,10 @@ func maxGroupRampDown(groups []TestGroup) time.Duration {
 }
 
 func (tr *TestRunner) launchWindowConflictsWithEvidenceLocked(test *ManagedTest, window LaunchWindow, now time.Time, excludeTestID string, excludeScheduleID string, evidence launchWindowEvidence) []LaunchConflict {
+	return tr.launchWindowConflictsWithEvidenceOptionsLocked(test, window, now, excludeTestID, excludeScheduleID, evidence, true)
+}
+
+func (tr *TestRunner) launchWindowConflictsWithEvidenceOptionsLocked(test *ManagedTest, window LaunchWindow, now time.Time, excludeTestID string, excludeScheduleID string, evidence launchWindowEvidence, suppressImmediateBaseline bool) []LaunchConflict {
 	if !evidence.covers(window) {
 		return []LaunchConflict{{
 			Code:     "launch_evidence_stale",
@@ -1122,7 +1132,7 @@ func (tr *TestRunner) launchWindowConflictsWithEvidenceLocked(test *ManagedTest,
 	// over-limit run; a runtime adjustment of a started run is rejected on
 	// conflict, so it keeps the exact-projection match alone.
 	baselineByScope := map[string]LaunchConflict{}
-	if excludeScheduleID == "" && !window.StartAt.After(now.Add(time.Second)) {
+	if suppressImmediateBaseline && !window.StartAt.After(now.Add(time.Second)) {
 		launch := !launchHasStarted(test)
 		for _, conflict := range tr.launchCapacityConflictsAtWithEvidenceLocked(proposal, overlappingLaunchEvents(events, window.StartAt), window.StartAt, evidence) {
 			ignoredImmediateConflicts[launchConflictProjectionKey(conflict)] = struct{}{}
@@ -1790,6 +1800,22 @@ func (tr *TestRunner) launchStartWindowErrorLocked(test *ManagedTest, start time
 	window := launchWindowForTest(test, start.UTC())
 	evidence := tr.loadLaunchWindowEvidenceForProject(window, test.ProjectID, testAssignedPoolID(test))
 	return tr.launchStartWindowErrorWithEvidenceLocked(test, start, excludeTestID, excludeScheduleID, evidence)
+}
+
+func (tr *TestRunner) launchStartWindowErrorForSweepLocked(test *ManagedTest, start time.Time, excludeTestID string, excludeScheduleID string) error {
+	if test == nil {
+		return nil
+	}
+	window := launchWindowForTest(test, start.UTC())
+	evidence := tr.loadLaunchWindowEvidenceForProject(window, test.ProjectID, testAssignedPoolID(test))
+	if err := startLaunchEvidenceRetryError(test, start, evidence); err != nil {
+		return err
+	}
+	conflicts := tr.launchWindowConflictsWithEvidenceOptionsLocked(test, window, start.UTC(), excludeTestID, excludeScheduleID, evidence, false)
+	if len(conflicts) == 0 {
+		return nil
+	}
+	return &LaunchWindowConflictError{Conflicts: conflicts}
 }
 
 func (tr *TestRunner) launchStartWindowErrorWithEvidenceLocked(test *ManagedTest, start time.Time, excludeTestID string, excludeScheduleID string, evidence launchWindowEvidence) error {

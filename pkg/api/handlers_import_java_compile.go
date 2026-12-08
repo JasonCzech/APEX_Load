@@ -112,6 +112,7 @@ func (s *Server) handleCompileJavaSource(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "Java source compile is not enabled on this controller. An operator must set APEXLOAD_JAVA_VUSER_CLASSPATH_UPLOAD_ENABLED=true, or attach a jar of the compiled classes instead.")
 		return
 	}
+	clearArchiveWriteDeadline(w)
 	var request javaCompileRequest
 	if err := decodeRequestBody(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -194,6 +195,10 @@ func (s *Server) handleCompileJavaSource(w http.ResponseWriter, r *http.Request)
 		err = os.WriteFile(stored+javaCompileProvenanceSuffix, []byte(manifest.Digest), 0o600)
 		if err != nil {
 			_ = os.Remove(stored)
+		} else if repErr := s.replicateJavaClasspathCapabilityFile(r.Context(), projectID, stored, manifest.Digest); repErr != nil {
+			_ = os.Remove(stored)
+			_ = os.Remove(stored + javaCompileProvenanceSuffix)
+			err = repErr
 		}
 	}
 	if err != nil {

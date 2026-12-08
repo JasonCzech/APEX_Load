@@ -921,7 +921,7 @@ describe('SettingsPage', () => {
     expect(container.textContent).toContain('ctrl-1')
     expect(navEntries()).toContain('Controllers')
     expect(container.textContent).not.toContain('Return to Fleet monitoring')
-    expect(container.textContent).toContain('Read only (system admin)')
+    expect(container.textContent).toContain('Editable (system admin)')
     act(() => root.unmount())
 
     apiMock.getControllerInstances.mockClear()

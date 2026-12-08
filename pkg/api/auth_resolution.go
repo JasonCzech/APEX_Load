@@ -276,11 +276,15 @@ func applyLocalUserBindingsAtGenerationMode(ctx context.Context, upstream *Authe
 	local, err := store.GetUserBySubject(upstream.Subject)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			if !readOnly {
-				users, listErr := store.ListUsers(storage.UserFilter{Limit: 1})
-				if listErr == nil && len(users) == 0 {
-					return bootstrapFirstAdmin(ctx, upstream, store, generation)
+			users, listErr := store.ListUsers(storage.UserFilter{Limit: 1})
+			if listErr == nil && len(users) == 0 {
+				if readOnly {
+					if !productionMode() {
+						return upstream, nil
+					}
+					return nil, fmt.Errorf("user is not onboarded")
 				}
+				return bootstrapFirstAdmin(ctx, upstream, store, generation)
 			}
 			return nil, fmt.Errorf("user is not onboarded")
 		}

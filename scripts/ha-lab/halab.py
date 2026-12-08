@@ -33,9 +33,25 @@ STATE_DIR = Path(os.environ.get("HALAB_STATE_DIR", LAB_DIR / ".state"))
 ENV_FILE = STATE_DIR / "lab.env"
 
 CONTROLLERS = ("controller-1", "controller-2", "controller-3")
+ALL_CONTROLLERS = ("controller-1", "controller-2", "controller-3", "controller-4")
 GENERATORS = ("generator-1", "generator-2", "generator-3", "generator-4")
 LINKS = ("pg", "redis", "gen-1", "gen-2", "gen-3", "gen-4")
+PEER_LINKS = ("peer-1", "peer-2", "peer-3", "peer-4")
+SLOT_LINKS = ("slot-0-a", "slot-0-b", "slot-1-a", "slot-1-b", "slot-0-only", "slot-1-only", "slot-2-only", "slot-3-only")
+PROXY_PORTS = {
+    "pg": 5432, "redis": 6379,
+    "gen-1": 9091, "gen-2": 9092, "gen-3": 9093, "gen-4": 9094,
+    "peer-1": 18081, "peer-2": 18082, "peer-3": 18083, "peer-4": 18084,
+    "slot-0-a": 19001, "slot-0-b": 19002, "slot-1-a": 19011, "slot-1-b": 19012,
+    "slot-0-only": 19100, "slot-1-only": 19101, "slot-2-only": 19102, "slot-3-only": 19103,
+}
 TOOLS_IMAGE = "apexload-halab-tools:local"
+
+
+def active_controllers() -> tuple[str, ...]:
+    if os.environ.get("HALAB_CONTROLLERS", "") == "4":
+        return ALL_CONTROLLERS
+    return CONTROLLERS
 
 
 class LabError(RuntimeError):
@@ -48,11 +64,11 @@ def port(name: str) -> int:
     """Host port for a lab endpoint: a configurable two-digit prefix plus a fixed three-digit suffix."""
     offsets = {
         "edge": 80, "edge-stats": 84,
-        "controller-1": 81, "controller-2": 82, "controller-3": 83,
-        "metrics-1": 91, "metrics-2": 92, "metrics-3": 93,
+        "controller-1": 81, "controller-2": 82, "controller-3": 83, "controller-4": 85,
+        "metrics-1": 91, "metrics-2": 92, "metrics-3": 93, "metrics-4": 94,
         "target": 190, "sinks": 191,
         "generator-health-1": 291, "generator-health-2": 292, "generator-health-3": 293, "generator-health-4": 294,
-        "toxiproxy-1": 471, "toxiproxy-2": 472, "toxiproxy-3": 473,
+        "toxiproxy-1": 471, "toxiproxy-2": 472, "toxiproxy-3": 473, "toxiproxy-4": 474,
     }
     return int(f"{PORT_PREFIX}{offsets[name]:03d}")
 
@@ -62,9 +78,9 @@ def controller_url(service: str) -> str:
 
 
 def controller_index(service: str) -> int:
-    if service not in CONTROLLERS:
-        raise LabError(f"not a lab controller: {service!r} (expected one of {', '.join(CONTROLLERS)})")
-    return CONTROLLERS.index(service) + 1
+    if service not in ALL_CONTROLLERS:
+        raise LabError(f"not a lab controller: {service!r} (expected one of {', '.join(ALL_CONTROLLERS)})")
+    return ALL_CONTROLLERS.index(service) + 1
 
 
 # --- time and the event journal ------------------------------------------------
@@ -97,6 +113,11 @@ def _redact(text: str) -> str:
             key, sep, value = line.partition("=")
             if sep and len(value) >= 8 and ("PASSWORD" in key or "KEY" in key):
                 text = text.replace(value, "<redacted>")
+    peer_key = STATE_DIR / "peer.key"
+    if peer_key.exists():
+        token = peer_key.read_text(encoding="utf-8").strip()
+        if len(token) >= 8:
+            text = text.replace(token, "<redacted>")
     return text
 
 
@@ -121,6 +142,8 @@ def network(name: str) -> str:
 
 def compose(*args: str, timeout: float = 600, check: bool = True) -> subprocess.CompletedProcess:
     base = ["docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE)]
+    if os.environ.get("HALAB_CONTROLLERS", "") == "4" and "--profile" not in args:
+        base += ["--profile", "scaleout-4"]
     if ENV_FILE.exists():
         base += ["--env-file", str(ENV_FILE)]
     env = dict(os.environ, HALAB_NET=str(NET), HALAB_PORT_PREFIX=PORT_PREFIX)
@@ -227,11 +250,17 @@ def toxiproxy(controller: str, method: str, path: str, body: dict | None = None)
 
 def expand_links(link: str) -> list[str]:
     if link == "all":
+        if os.environ.get("HALAB_SCALE_OUT", "").lower() == "true":
+            return list(PROXY_PORTS)
         return list(LINKS)
     if link == "all-gen":
         return [name for name in LINKS if name.startswith("gen-")]
-    if link not in LINKS:
-        raise LabError(f"unknown link {link!r}; expected one of {', '.join(LINKS)}, all-gen, all")
+    if link == "all-slot-gen":
+        return list(SLOT_LINKS)
+    if link == "all-peer":
+        return list(PEER_LINKS)
+    if link not in PROXY_PORTS:
+        raise LabError(f"unknown link {link!r}; expected one of {', '.join(PROXY_PORTS)}, all-gen, all-slot-gen, all-peer, all")
     return [link]
 
 

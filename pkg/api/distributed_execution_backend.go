@@ -553,6 +553,21 @@ func (b *distributedExecutionBackend) SetTargets(targets []string) {
 	b.identityMu.Unlock()
 }
 
+// ActivateSlotBinding binds the controller execution slot on the backend without
+// clearing previously discovered dns:// targets; it returns true when the bound
+// slot changed (requiring an initial static seed + DNS rediscovery).
+func (b *distributedExecutionBackend) ActivateSlotBinding(slot int) bool {
+	if b == nil {
+		return false
+	}
+	b.targetsMu.Lock()
+	changed := !b.slotTargetsBound || b.boundSlot != slot
+	b.slotTargetsBound = true
+	b.boundSlot = slot
+	b.targetsMu.Unlock()
+	return changed
+}
+
 // BindSlotTargets activates and replaces the static/discovered targets for an
 // admitted controller execution slot, enabling generator epoch claims for it.
 func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string) {
@@ -566,8 +581,9 @@ func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string
 	b.SetTargets(targets)
 }
 
-// ClearSlotTargets clears static/discovered targets when stepping down to
-// standby so a non-owning instance never dials or claims any generator.
+// ClearSlotTargets clears static/discovered and enrolled reverse targets when
+// stepping down to standby so a non-owning instance never dials or claims any
+// generator across slot boundaries.
 func (b *distributedExecutionBackend) ClearSlotTargets() {
 	if b == nil {
 		return
@@ -575,8 +591,37 @@ func (b *distributedExecutionBackend) ClearSlotTargets() {
 	b.targetsMu.Lock()
 	b.slotTargetsBound = false
 	b.boundSlot = -1
+	b.enrolledTargets = make(map[string]generatorTargetSpec)
 	b.targetsMu.Unlock()
 	b.SetTargets(nil)
+}
+
+// ClearEnrolledTargets drops all reverse-enrolled generator targets without
+// disturbing static discovery targets (used on HA standby transitions when
+// multi-controller scale-out is disabled).
+func (b *distributedExecutionBackend) ClearEnrolledTargets() {
+	if b == nil {
+		return
+	}
+	b.targetsMu.Lock()
+	b.enrolledTargets = make(map[string]generatorTargetSpec)
+	b.rebuildTargetsLocked()
+	configured := make(map[string]struct{}, len(b.targets))
+	for _, spec := range b.targets {
+		configured[spec.Address] = struct{}{}
+	}
+	b.targetsMu.Unlock()
+
+	b.identityMu.Lock()
+	for target, id := range b.targetIDs {
+		if _, ok := configured[target]; !ok {
+			delete(b.targetIDs, target)
+			if b.idTargets[id] == target {
+				delete(b.idTargets, id)
+			}
+		}
+	}
+	b.identityMu.Unlock()
 }
 
 func (b *distributedExecutionBackend) hasBoundSlotTargets(slot int) bool {
@@ -585,7 +630,7 @@ func (b *distributedExecutionBackend) hasBoundSlotTargets(slot int) bool {
 	}
 	b.targetsMu.RLock()
 	defer b.targetsMu.RUnlock()
-	return len(b.targets) > 0 && (!b.slotTargetsBound || b.boundSlot == slot)
+	return len(b.targets) > 0 && b.slotTargetsBound && b.boundSlot == slot
 }
 
 func (b *distributedExecutionBackend) AddTarget(target string) {
@@ -2474,6 +2519,12 @@ func (b *distributedExecutionBackend) failClosedDistributedCommit(tr *TestRunner
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	stopAndFinalize := func() error {
+		tr.mu.RLock()
+		stillSame := tr.tests[test.ID] == test
+		tr.mu.RUnlock()
+		if !stillSame {
+			return nil
+		}
 		if err := b.StopTestContext(context.Background(), tr, test); err != nil {
 			return err
 		}
@@ -2485,7 +2536,7 @@ func (b *distributedExecutionBackend) failClosedDistributedCommit(tr *TestRunner
 		cancel()
 	}
 	if stopErr != nil {
-		tr.enqueueTerminalRetry("commit-stop:"+test.ID, "distributed startup commit teardown", stopAndFinalize)
+		tr.enqueueTermFencedRetry("commit-stop:"+test.ID, "distributed startup commit teardown", stopAndFinalize)
 	}
 	var persistWrapped error
 	if persistErr != nil {

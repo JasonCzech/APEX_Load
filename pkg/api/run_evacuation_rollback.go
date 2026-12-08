@@ -769,7 +769,7 @@ func (tr *TestRunner) retryEvacuationHold(testID string) {
 		tr.evacuationHoldsMu.Unlock()
 		if err := h.persist(); err != nil {
 			slog.Warn("interrupted evacuation hold retry failed", "test_id", testID, "error", err)
-			if !durableBackgroundRetryable(err) {
+			if !durableBackgroundRetryable(err) && !(errors.Is(err, errNotExecutionLeader) && tr.executionLeaseTermLocallyCurrent(h.term) && !tr.executionLeaseTermEnded(h.term)) {
 				h.forget()
 			}
 		}

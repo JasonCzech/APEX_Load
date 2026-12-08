@@ -113,6 +113,28 @@ func SchedulerLeaseConnectWithinDeadline(ctx context.Context) bool {
 	return within
 }
 
+type schedulerLeaseSlotAwareKey struct{}
+
+// WithSlotAwareLease returns ctx marking whether scheduler_leases writes
+// originate from a slot-aware scale-out controller configuration. Callers
+// without an explicit marker default to true for standalone storage usage.
+func WithSlotAwareLease(ctx context.Context, slotAware bool) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, schedulerLeaseSlotAwareKey{}, slotAware)
+}
+
+func slotAwareLeaseFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return true
+	}
+	if slotAware, ok := ctx.Value(schedulerLeaseSlotAwareKey{}).(bool); ok {
+		return slotAware
+	}
+	return true
+}
+
 // withSchedulerLeaseStartupConnect returns ctx for the store's startup check
 // of the lease pool: its dial gets schedulerLeaseStartupConnectTimeout per
 // address, and the pool does not keep that bound for later dials.

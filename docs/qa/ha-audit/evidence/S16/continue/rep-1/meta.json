@@ -1,0 +1,64 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": true,
+  "load": "any",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-08T03:43:46.519+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-08T03:34:30.398128176Z",
+   "id": "sha256:75dabb41d5074d1c5938b27ff9ff99d7724a2553ae7364f7b6e50f68e41a6671",
+   "tag": "apexload-halab-controller:f3add335d"
+  },
+  "generator": {
+   "created": "2026-12-08T03:37:07.87635168Z",
+   "id": "sha256:2b23aaa6f92c8a0bb698bd9d99d71c8c6b0e93af46dc6d294bb472faedd1349d",
+   "tag": "apexload-halab-generator:f3add335d"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 45,
+  "fault_at": 1,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "s16_kill1_state": "QUEUED:granted",
+  "s16_kill2_state": "INITIALIZING:in_window",
+  "s16_leaked_quota_reservations": "0",
+  "s16_phase1_final": "COMPLETE",
+  "s16_phase1_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': 'e5e4c050940144d0', 'test_id':",
+  "s16_phase2_final": "FAILED",
+  "s16_phase2_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': '8e9bdf94b6dae738', 'test_id':",
+  "s16_phase2_slot": 1
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S16",
+ "seed": 20261127,
+ "started_utc": "2026-12-08T03:41:57.316+00:00",
+ "t0": 1796701329.123327,
+ "test_id": "e7b6b1e0-60ee-4447-bf6e-026920fbf936",
+ "title": "Worker SIGKILL around start grant: single start execution, no duplicate run",
+ "tooling_commit": "f3add335d",
+ "tooling_dirty": false,
+ "tooling_sha256": "27f20bf5fca33d29"
+}

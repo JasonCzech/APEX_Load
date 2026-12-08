@@ -313,7 +313,7 @@ func (b *distributedExecutionBackend) maintainGeneratorExecutionTerm(ctx context
 		targets := b.generatorEpochKeeperTargets()
 		renewalErr := b.claimConfiguredGeneratorExecutionEpoch(ctx, clients, targets, generation, leaseOwnerID, leaseDeadline)
 		b.recordGeneratorEpochPass(generation, leaseOwnerID, targets, clients, renewalErr)
-		if renewalErr != nil && tr.recoverExpiredGeneratorEpoch(ctx, generation, leaseOwnerID, renewalErr) {
+		if renewalErr != nil && (tr.recoverExpiredGeneratorEpoch(ctx, generation, leaseOwnerID, renewalErr) || tr.recoverAheadGeneratorEpoch(ctx, generation, leaseOwnerID, renewalErr)) {
 			return
 		}
 		remaining := time.Until(leaseDeadline)

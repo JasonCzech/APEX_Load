@@ -59,6 +59,7 @@ var testStoreWriteCallSitesOffLock = map[string]string{
 var storeReadMethodPrefixes = []string{
 	"Get", "List", "Latest", "Count", "Load", "Find", "Has", "Exists",
 	"Lookup", "Read", "Fetch", "Query", "Select", "Stream", "Resolve", "ForEach",
+	"SchedulerLeaseState",
 }
 
 type testStoreWriteCallSite struct {

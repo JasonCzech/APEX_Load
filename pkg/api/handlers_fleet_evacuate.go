@@ -319,19 +319,19 @@ func (s *Server) syncGeneratorMetadataCordon(generatorID string, target string, 
 	if generatorID == "" {
 		return nil
 	}
-	patcher, ok := s.store.(interface {
-		PatchGeneratorMetadata(generatorID string, patch storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)
-	})
-	if !ok {
-		return errors.New("atomic generator metadata patches are not supported by this storage backend")
-	}
 	patch := storage.GeneratorMetadataPatch{Cordoned: &cordoned}
 	if target != "" {
 		patch.Target = &target
 	}
-	_, err := patcher.PatchGeneratorMetadata(generatorID, patch)
+	_, err := s.patchGeneratorMetadataFenced(generatorID, patch)
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, errNotExecutionLeader) {
+		return err
+	}
+	if errors.Is(err, errGeneratorMetadataPatchUnsupported) {
+		return errors.New("atomic generator metadata patches are not supported by this storage backend")
 	}
 	// A transport/store wrapper may lose the acknowledgement after the atomic
 	// upsert committed. Re-read the authoritative row before rolling back the live

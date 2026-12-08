@@ -211,7 +211,7 @@ func (s *SQLiteStore) TransitionPodCapacity(target, testID, incarnation, reserva
 	}
 	if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, testID, fencedSlot); slotErr != nil {
 		return slotErr
-	} else if (exists && !matched) || (!exists && fencedSlot != 0) {
+	} else if (exists && !matched) || (!exists && fencedSlot != 0 && state != "released") {
 		return errors.New("pod reservation execution slot fenced")
 	}
 	var raw string

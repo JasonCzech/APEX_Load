@@ -130,14 +130,14 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 	if strings.TrimSpace(refKey) != transition.RefKey || normalizeProjectID(projectID) != transition.ProjectID || !identityTime.Equal(requestedTime) {
 		return TestStatusTransitionFenced, nil
 	}
-	if leaseRequested {
-		if durableSlot != fencedSlot || (fencedSlot != 0 && placementState != "in_window") {
-			return TestStatusTransitionFenced, nil
-		}
-	}
 	status = strings.ToUpper(strings.TrimSpace(status))
+	releaseSlot := transition.ReleaseSlotPlacement && (transition.Status == "QUEUED" || transition.Status == "PENDING")
 	if status != "SHAKEOUT" {
+		placementMatches := !leaseRequested ||
+			(releaseSlot && durableSlot == 0 && placementState == "unbound") ||
+			(!releaseSlot && durableSlot == fencedSlot && ((fencedSlot == 0 && (placementState == "unbound" || placementState == "bound_idle")) || (fencedSlot >= 1 && placementState == "bound_idle")))
 		if status == transition.Status &&
+			placementMatches &&
 			shakeoutTransitionTimeEqual(durablePendingSince, transition.PendingSince, s.db.dialect) &&
 			strings.TrimSpace(durableError) == strings.TrimSpace(transition.Error) &&
 			shakeoutTransitionAuthorizationEqual(durableAuthorization, authorizationJSON) {
@@ -145,13 +145,27 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 		}
 		return TestStatusTransitionFenced, nil
 	}
+	if leaseRequested {
+		if durableSlot != fencedSlot || (fencedSlot != 0 && placementState != "in_window") {
+			return TestStatusTransitionFenced, nil
+		}
+	}
 
+	placementSQL := `CASE WHEN COALESCE(execution_generation, 0) > 0 OR execution_slot >= 1 THEN 'bound_idle' ELSE 'unbound' END`
+	slotResetSQL := ``
+	if releaseSlot {
+		placementSQL = `'unbound'`
+		slotResetSQL = `,
+			execution_slot = 0,
+			execution_generation = 0,
+			intended_slot = 0`
+	}
 	result, err := tx.Exec(`UPDATE tests
 		SET status = ?,
 			pending_since = ?,
 			error = ?,
 			start_authorization_json = ?,
-			placement_state = CASE WHEN COALESCE(execution_generation, 0) > 0 OR execution_slot >= 1 THEN 'bound_idle' ELSE 'unbound' END,
+			placement_state = `+placementSQL+slotResetSQL+`,
 			grant_slot = 0,
 			grant_owner_id = '',
 			grant_generation = 0,

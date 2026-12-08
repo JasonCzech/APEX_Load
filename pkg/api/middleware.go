@@ -1200,10 +1200,12 @@ func bodyLimitMiddleware(next http.Handler) http.Handler {
 // is authenticated and before authorization, whose project lookup may read
 // the whole body; anonymous requests keep the server's ReadTimeout.
 func grantLargeUploadWindow(w http.ResponseWriter, r *http.Request) {
-	if r.Body == nil || !isMutatingMethod(r.Method) || requestMaxBodyBytes(r) <= defaultMaxRequestBodyBytes {
-		return
+	if r.Body != nil && isMutatingMethod(r.Method) && requestMaxBodyBytes(r) > defaultMaxRequestBodyBytes {
+		extendLargeUploadDeadlines(w, r)
 	}
-	extendLargeUploadDeadlines(w, r)
+	if isLongSyncExecutionRequest(r) {
+		extendLongSyncWriteDeadline(w, r)
+	}
 }
 
 // extendLargeUploadDeadlines gives a request largeUploadReadWindow to deliver
@@ -1236,6 +1238,10 @@ func requestMaxBodyBytes(r *http.Request) int64 {
 	if r != nil && r.Method == http.MethodPost && r.URL != nil &&
 		routePathTemplateMatches("/api/v1/monitoring/collectors/{id}/heartbeat", r.URL.Path) {
 		return maxCollectorHeartbeatBytes
+	}
+	if r != nil && r.Method == http.MethodPost && r.URL != nil && strings.HasPrefix(r.URL.Path, "/internal/v1/commands/") {
+		cmd := strings.TrimPrefix(r.URL.Path, "/internal/v1/commands/")
+		return internalPeerCommandMaxBodyBytes(cmd)
 	}
 	// An explicit per-route MaxBodyBytes is authoritative — it may tighten the
 	// default (most import routes) OR raise it for a route that legitimately needs

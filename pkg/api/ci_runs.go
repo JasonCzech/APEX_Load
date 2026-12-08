@@ -481,7 +481,7 @@ func (s *Server) handleCreateCIRun(w http.ResponseWriter, r *http.Request) {
 		// require_sla when every added metric SLA is shadowed: that run could
 		// only end as an execution error, so it is refused up front (checked
 		// against today's defaults; admission freezes its own set).
-		defaults := s.runner.GetSystemSettings().MetricSLAs.Defaults
+		defaults := s.runner.GetSystemSettingsDurable().MetricSLAs.Defaults
 		if ciRequireSLAOnlyByShadowedMetricSLAs(req.Goals, defaults, script) {
 			writeError(w, 400, "goals.require_sla is true but every added metric SLA uses the id of a system default, so it is set aside and never judged; rename them or add another SLA threshold")
 			return
@@ -989,12 +989,21 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	if !ciRunTerminal(test.Status) {
 		actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 		if err := s.runner.AbortCIRunAsActor(test.ID, abortReason, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
+			var stopUnavailable *remoteStopUnavailableError
 			if errors.Is(err, errRunAdoptionHoldStopRetry) {
 				writeRunStopRecordRetry(w, "failed to abort CI run: ", err)
 				return
 			}
+			if errors.Is(err, errStartAdmissionEvidenceStale) {
+				writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, "failed to abort CI run: "+err.Error())
+				return
+			}
 			if errors.Is(err, errNotExecutionLeader) {
 				writeNotExecutionLeader(w, "", err)
+				return
+			}
+			if errors.As(err, &stopUnavailable) {
+				writeScaleOutUnavailable(w, false, "", 0, "failed to abort CI run: "+err.Error())
 				return
 			}
 			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
@@ -1026,6 +1035,9 @@ func (s *Server) resolveCIRunScript(req ciRunCreateRequest) (*dsl.Script, string
 			return nil, "", false, fmt.Errorf("invalid inline script: %w", err)
 		}
 		return script, identity, true, nil
+	}
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	stored, ok := s.runner.GetScript(strings.TrimSpace(req.ScriptID))
 	if !ok || stored == nil || stored.Script == nil {

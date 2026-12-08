@@ -5,6 +5,7 @@ kind: Service
 {{- $restartControls := include "apexload.restartControls" . | fromJson }}
 {{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson }}
 {{- $controllerAutoscaling := include "apexload.controllerAutoscaling" . | fromJson }}
+{{- $scaleOutQ2Kube := and $scaleOut.enabled $controllerAutoscaling.enabled }}
 {{- $controllerHTTPPort := regexFind "[0-9]+$" $controllerAddr }}
 {{- if not $controllerHTTPPort }}
 {{- fail "controller.addr must include a numeric port, for example :8080 or 127.0.0.1:8080" }}
@@ -190,7 +191,7 @@ metadata:
 spec:
 {{- if not $controllerAutoscaling.enabled }}
 {{- if $scaleOut.enabled }}
-  replicas: {{ max 3 (int .Values.controller.replicas) }}
+  replicas: {{ max (add (int $scaleOut.maxSlots) (int $scaleOut.standbys)) (int .Values.controller.replicas) }}
 {{- else }}
   replicas: {{ ternary 2 .Values.controller.replicas .Values.controller.ha.enabled }}
 {{- end }}
@@ -217,8 +218,8 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ .Values.controller.serviceAccountName }}
-      terminationGracePeriodSeconds: 45
-      automountServiceAccountToken: {{ $restartControls.enabled }}
+      terminationGracePeriodSeconds: 90
+      automountServiceAccountToken: {{ or $restartControls.enabled $scaleOutQ2Kube }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -256,13 +257,19 @@ spec:
               value: {{ $upgradeValues.http3.preflight | quote }}
             - name: APEXLOAD_K8S_RESTART_ENABLED
               value: {{ $restartControls.enabled | quote }}
-{{- if $restartControls.enabled }}
+{{- if or $restartControls.enabled $scaleOutQ2Kube }}
             - name: APEXLOAD_K8S_NAMESPACE
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
             - name: APEXLOAD_K8S_CONTROLLER_DEPLOYMENT
               value: {{ $restartControls.controllerDeployment | quote }}
+{{- if ne $restartControls.controllerDeployment "apexload-controller" }}
+            - name: APEXLOAD_K8S_CONTROLLER_SELECTOR
+              value: "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller"
+{{- end }}
+{{- end }}
+{{- if $restartControls.enabled }}
             - name: APEXLOAD_K8S_GENERATOR_STATEFULSET
               value: {{ $restartControls.generatorStatefulSet | quote }}
             - name: APEXLOAD_K8S_GENERATOR_SELECTOR
@@ -381,9 +388,35 @@ spec:
               value: {{ int $scaleOut.standbys | toString | quote }}
             - name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
               value: /var/run/secrets/apexload-peer/peer.key
-{{- if $scaleOut.peerScheme }}
+{{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
+{{- $peerScheme := lower (trim (default "" $scaleOut.peerScheme)) }}
+{{- if and (ne $peerTLS "") (eq $peerScheme "http") }}
+{{- fail "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerTLSSecretName is set" }}
+{{- end }}
+{{- if and (eq $peerScheme "") (ne $peerTLS "") }}
+{{- $peerScheme = "https" }}
+{{- end }}
+{{- if $peerScheme }}
             - name: APEXLOAD_CONTROLLER_PEER_SCHEME
-              value: {{ $scaleOut.peerScheme | quote }}
+              value: {{ $peerScheme | quote }}
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+            - name: APEXLOAD_CONTROLLER_PEER_CA_FILE
+              value: /var/run/secrets/apexload-peer-ca/ca.crt
+{{- end }}
+{{- $peerTLSServerName := trim (default "" $scaleOut.peerTLSServerName) }}
+{{- if and (eq $peerTLSServerName "") (ne $peerTLS "") }}
+{{- $peerTLSServerName = printf "apexload-controller.%s.svc.cluster.local" (include "apexload.namespace" .) }}
+{{- end }}
+{{- if $peerTLSServerName }}
+            - name: APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME
+              value: {{ $peerTLSServerName | quote }}
+{{- end }}
+{{- if $peerTLS }}
+            - name: APEXLOAD_CONTROLLER_TLS_CERT_FILE
+              value: /var/run/secrets/apexload-controller-tls/tls.crt
+            - name: APEXLOAD_CONTROLLER_TLS_KEY_FILE
+              value: /var/run/secrets/apexload-controller-tls/tls.key
 {{- end }}
 {{- end }}
           envFrom:
@@ -418,7 +451,18 @@ spec:
             - name: controller-peer-key
               mountPath: /var/run/secrets/apexload-peer
               readOnly: true
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+            - name: controller-peer-ca
+              mountPath: /var/run/secrets/apexload-peer-ca
+              readOnly: true
 {{- end }}
+{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+            - name: controller-tls
+              mountPath: /var/run/secrets/apexload-controller-tls
+              readOnly: true
+{{- end }}
+{{- end }}
+{{- $probeScheme := ternary "HTTPS" "" (and $scaleOut.enabled (ne (trim (default "" $scaleOut.peerTLSSecretName)) "")) }}
           {{- with .Values.controller.startupProbe }}
           {{- if .enabled }}
           # Holds liveness and readiness off until the first answer: a first
@@ -428,6 +472,9 @@ spec:
             httpGet:
               path: /api/v1/system/health
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: {{ .periodSeconds }}
             timeoutSeconds: {{ .timeoutSeconds }}
             failureThreshold: {{ .failureThreshold }}
@@ -437,6 +484,9 @@ spec:
             httpGet:
               path: /api/v1/system/readiness
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
@@ -444,6 +494,9 @@ spec:
             httpGet:
               path: /api/v1/system/health
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: 20
             timeoutSeconds: 3
           resources:
@@ -494,8 +547,23 @@ spec:
         - name: controller-peer-key
           secret:
             secretName: {{ default "apexload-controller-peer" $scaleOut.peerSecretName | quote }}
-            defaultMode: 0400
+            defaultMode: 0440
             items:
               - key: {{ default "peer.key" $scaleOut.peerSecretKey | quote }}
                 path: peer.key
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+        - name: controller-peer-ca
+          secret:
+            secretName: {{ $scaleOut.peerCASecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ default "ca.crt" $scaleOut.peerCASecretKey | quote }}
+                path: ca.crt
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+        - name: controller-tls
+          secret:
+            secretName: {{ $scaleOut.peerTLSSecretName | quote }}
+            defaultMode: 0440
+{{- end }}
 {{- end }}

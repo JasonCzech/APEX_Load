@@ -4,22 +4,36 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
+type scaleOutEnv struct {
+	Name      string `yaml:"name"`
+	Value     string `yaml:"value"`
+	ValueFrom *struct {
+		FieldRef *struct {
+			FieldPath string `yaml:"fieldPath"`
+		} `yaml:"fieldRef"`
+	} `yaml:"valueFrom"`
+}
+
 type scaleOutDoc struct {
 	Kind     string `yaml:"kind"`
 	Metadata struct {
-		Name string `yaml:"name"`
+		Name        string            `yaml:"name"`
+		Annotations map[string]string `yaml:"annotations"`
 	} `yaml:"metadata"`
 	Data  map[string]string `yaml:"data"`
 	Rules []struct {
 		Resources     []string `yaml:"resources"`
 		ResourceNames []string `yaml:"resourceNames"`
+		Verbs         []string `yaml:"verbs"`
 	} `yaml:"rules"`
 	Spec struct {
 		Replicas    *int `yaml:"replicas"`
@@ -51,12 +65,41 @@ type scaleOutDoc struct {
 				Port     int    `yaml:"port"`
 			} `yaml:"ports"`
 		} `yaml:"ingress"`
+		Egress []struct {
+			To []struct {
+				PodSelector *struct {
+					MatchLabels map[string]string `yaml:"matchLabels"`
+				} `yaml:"podSelector"`
+			} `yaml:"to"`
+			Ports []struct {
+				Protocol string `yaml:"protocol"`
+				Port     int    `yaml:"port"`
+			} `yaml:"ports"`
+		} `yaml:"egress"`
 		Template struct {
 			Spec struct {
-				Containers []struct {
+				TerminationGracePeriodSeconds *int  `yaml:"terminationGracePeriodSeconds"`
+				AutomountServiceAccountToken  *bool `yaml:"automountServiceAccountToken"`
+				Containers                    []struct {
 					Name         string        `yaml:"name"`
-					Env          []workloadEnv `yaml:"env"`
+					Image        string        `yaml:"image"`
+					Env          []scaleOutEnv `yaml:"env"`
 					EnvFrom      []any         `yaml:"envFrom"`
+					StartupProbe *struct {
+						HTTPGet *struct {
+							Scheme string `yaml:"scheme"`
+						} `yaml:"httpGet"`
+					} `yaml:"startupProbe"`
+					ReadinessProbe *struct {
+						HTTPGet *struct {
+							Scheme string `yaml:"scheme"`
+						} `yaml:"httpGet"`
+					} `yaml:"readinessProbe"`
+					LivenessProbe *struct {
+						HTTPGet *struct {
+							Scheme string `yaml:"scheme"`
+						} `yaml:"httpGet"`
+					} `yaml:"livenessProbe"`
 					VolumeMounts []struct {
 						Name      string `yaml:"name"`
 						MountPath string `yaml:"mountPath"`
@@ -96,10 +139,11 @@ func decodeScaleOutDocs(t *testing.T, data []byte) []scaleOutDoc {
 	return docs
 }
 
-func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas int, wantScheme string) {
+func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas int, wantMaxSlots int, wantWorkerSlotCount int, wantSlot1GenReplicas int, wantScheme string) {
 	t.Helper()
 	var (
 		sawController         bool
+		sawControllerPDB      bool
 		sawActiveService      bool
 		sawEndpointSlice      bool
 		sawIngress            bool
@@ -113,6 +157,9 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 	slotCtrlSlices := make(map[string]bool)
 	slotGenSvcs := make(map[string]bool)
 	slotGenSts := make(map[string]bool)
+	slotGenImages := make(map[string]string)
+	slotGenPDBs := make(map[string]bool)
+	slot0GenImage := ""
 	for _, doc := range docs {
 		switch {
 		case doc.Kind == "ConfigMap" && doc.Metadata.Name == "apexload-data-platform":
@@ -127,13 +174,16 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 				}
 			}
 			sawEndpointRole = have["apexload-controller-active"]
-			for slot := 1; slot < 8; slot++ {
+			for slot := 1; slot <= wantWorkerSlotCount; slot++ {
 				if !have[fmt.Sprintf("apexload-controller-slot-%d", slot)] {
 					sawEndpointRole = false
 				}
 			}
 		case doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller":
 			sawController = true
+			if doc.Spec.Template.Spec.TerminationGracePeriodSeconds == nil || *doc.Spec.Template.Spec.TerminationGracePeriodSeconds != 90 {
+				t.Fatalf("controller terminationGracePeriodSeconds = %v, want 90", doc.Spec.Template.Spec.TerminationGracePeriodSeconds)
+			}
 			if wantReplicas >= 0 {
 				if doc.Spec.Replicas == nil || *doc.Spec.Replicas != wantReplicas {
 					t.Fatalf("controller replicas = %v, want %d", doc.Spec.Replicas, wantReplicas)
@@ -145,7 +195,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 				t.Fatal("controller Deployment has no containers")
 			}
 			c := doc.Spec.Template.Spec.Containers[0]
-			envs := make(map[string]workloadEnv, len(c.Env))
+			envs := make(map[string]scaleOutEnv, len(c.Env))
 			for _, e := range c.Env {
 				envs[e.Name] = e
 			}
@@ -155,8 +205,8 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			if envs["APEXLOAD_CONTROLLER_SCALE_OUT"].Value != "true" {
 				t.Fatalf("APEXLOAD_CONTROLLER_SCALE_OUT = %q, want true", envs["APEXLOAD_CONTROLLER_SCALE_OUT"].Value)
 			}
-			if envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value != "8" {
-				t.Fatalf("APEXLOAD_CONTROLLER_MAX_SLOTS = %q, want 8", envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value)
+			if wantMax := fmt.Sprintf("%d", wantMaxSlots); envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value != wantMax {
+				t.Fatalf("APEXLOAD_CONTROLLER_MAX_SLOTS = %q, want %s", envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value, wantMax)
 			}
 			if envs["APEXLOAD_CONTROLLER_STANDBYS"].Value == "" {
 				t.Fatalf("APEXLOAD_CONTROLLER_STANDBYS missing or empty")
@@ -185,7 +235,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			volOK := false
 			for _, vol := range doc.Spec.Template.Spec.Volumes {
 				if vol.Name == "controller-peer-key" && vol.Secret != nil {
-					if vol.Secret.SecretName != "apexload-controller-peer" || vol.Secret.DefaultMode == nil || *vol.Secret.DefaultMode != 0o400 {
+					if vol.Secret.SecretName != "apexload-controller-peer" || vol.Secret.DefaultMode == nil || *vol.Secret.DefaultMode != 0o440 {
 						t.Fatalf("unexpected peer secret volume: %+v", vol.Secret)
 					}
 					if len(vol.Secret.Items) != 1 || vol.Secret.Items[0].Key != "peer.key" || vol.Secret.Items[0].Path != "peer.key" {
@@ -213,10 +263,26 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			slotCtrlSlices[doc.Metadata.Name] = true
 		case doc.Kind == "Service" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
 			slotGenSvcs[doc.Metadata.Name] = true
-		case doc.Kind == "StatefulSet" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
-			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != 0 {
-				t.Fatalf("worker generator %s replicas = %v, want 0", doc.Metadata.Name, doc.Spec.Replicas)
+		case doc.Kind == "PodDisruptionBudget" && doc.Metadata.Name == "apexload-controller":
+			sawControllerPDB = true
+		case doc.Kind == "PodDisruptionBudget" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
+			slotGenPDBs[doc.Metadata.Name] = true
+		case doc.Kind == "StatefulSet" && doc.Metadata.Name == "apexload-generator":
+			if len(doc.Spec.Template.Spec.Containers) > 0 {
+				slot0GenImage = strings.TrimSpace(doc.Spec.Template.Spec.Containers[0].Image)
 			}
+		case doc.Kind == "StatefulSet" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
+			wantGenReplicas := 0
+			if doc.Metadata.Name == "apexload-generator-slot-1" {
+				wantGenReplicas = wantSlot1GenReplicas
+			}
+			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != wantGenReplicas {
+				t.Fatalf("worker generator %s replicas = %v, want %d", doc.Metadata.Name, doc.Spec.Replicas, wantGenReplicas)
+			}
+			if len(doc.Spec.Template.Spec.Containers) == 0 || strings.TrimSpace(doc.Spec.Template.Spec.Containers[0].Image) == "" {
+				t.Fatalf("worker generator %s missing container image", doc.Metadata.Name)
+			}
+			slotGenImages[doc.Metadata.Name] = strings.TrimSpace(doc.Spec.Template.Spec.Containers[0].Image)
 			slotGenSts[doc.Metadata.Name] = true
 		case doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller":
 			sawIngress = true
@@ -259,7 +325,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			if !sawGeneratorGateway {
 				t.Fatal("scale-out Ingress missing /api/v1/generator-gateway route to apexload-controller-active")
 			}
-			for slot := 1; slot < 8; slot++ {
+			for slot := 1; slot <= wantWorkerSlotCount; slot++ {
 				wantPath := fmt.Sprintf("/api/v1/generator-gateway/slots/%d", slot)
 				if !sawSlotGateways[wantPath] {
 					t.Fatalf("scale-out Ingress missing %s route", wantPath)
@@ -288,11 +354,25 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 	}
 	if !sawController || !sawActiveService || !sawEndpointSlice || !sawIngress || !sawNetworkPolicy || !sawControllerPeer ||
 		!sawSlotGeneratorsNetp || !sawSlotConfigMap || !sawEndpointRole ||
-		len(slotCtrlSvcs) != 7 || len(slotCtrlSlices) != 7 || len(slotGenSvcs) != 7 || len(slotGenSts) != 7 {
-		t.Fatalf("missing expected scale-out resources: controller=%v activeSvc=%v slice=%v ingress=%v netpol=%v peerRule=%v genNetpol=%v cfg=%v role=%v ctrlSvcs=%d ctrlSlices=%d genSvcs=%d genSts=%d",
+		len(slotCtrlSvcs) != wantWorkerSlotCount || len(slotCtrlSlices) != wantWorkerSlotCount || len(slotGenSvcs) != wantWorkerSlotCount || len(slotGenSts) != wantWorkerSlotCount {
+		t.Fatalf("missing expected scale-out resources: controller=%v activeSvc=%v slice=%v ingress=%v netpol=%v peerRule=%v genNetpol=%v cfg=%v role=%v ctrlSvcs=%d ctrlSlices=%d genSvcs=%d genSts=%d (want %d)",
 			sawController, sawActiveService, sawEndpointSlice, sawIngress, sawNetworkPolicy, sawControllerPeer,
 			sawSlotGeneratorsNetp, sawSlotConfigMap, sawEndpointRole,
-			len(slotCtrlSvcs), len(slotCtrlSlices), len(slotGenSvcs), len(slotGenSts))
+			len(slotCtrlSvcs), len(slotCtrlSlices), len(slotGenSvcs), len(slotGenSts), wantWorkerSlotCount)
+	}
+	if slot0GenImage == "" {
+		t.Fatal("missing slot-0 apexload-generator image in rendered scale-out manifests")
+	}
+	for name, img := range slotGenImages {
+		if img != slot0GenImage {
+			t.Fatalf("worker generator %s image = %q, want %q (must match transformed slot-0 image)", name, img, slot0GenImage)
+		}
+		if img == "apexload-generator:0.1.0" {
+			t.Fatalf("worker generator %s image = %q kept bare unqualified default tag", name, img)
+		}
+	}
+	if sawControllerPDB && len(slotGenPDBs) != wantWorkerSlotCount {
+		t.Fatalf("missing per-slot generator PDBs: got %d (%v), want %d", len(slotGenPDBs), slotGenPDBs, wantWorkerSlotCount)
 	}
 }
 
@@ -312,7 +392,11 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 			if err != nil {
 				t.Fatalf("kubectl kustomize %s: %v\n%s", overlay, err, out)
 			}
-			assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, "")
+			wantSlot1GenReplicas := 0
+			if overlay == "onprem-scaleout" {
+				wantSlot1GenReplicas = 2
+			}
+			assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, 2, 7, wantSlot1GenReplicas, "")
 			raw := string(out)
 			if strings.Contains(raw, "minAvailable: 1") {
 				t.Fatalf("%s controller PDB must not keep minAvailable: 1", overlay)
@@ -336,6 +420,53 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 			}
 		})
 	}
+	t.Run("onprem egress-policies.example.yaml covers worker generators and controller peers", func(t *testing.T) {
+		raw, err := os.ReadFile("onprem/egress-policies.example.yaml")
+		if err != nil {
+			t.Fatalf("read onprem/egress-policies.example.yaml: %v", err)
+		}
+		var (
+			sawGenEgress     bool
+			sawCtrlToGen9090 bool
+			sawCtrlPeer8080  bool
+		)
+		for _, doc := range decodeScaleOutDocs(t, raw) {
+			if doc.Kind != "NetworkPolicy" {
+				continue
+			}
+			switch doc.Metadata.Name {
+			case "apexload-generator-egress":
+				if doc.Spec.PodSelector != nil && doc.Spec.PodSelector.MatchLabels["app.kubernetes.io/component"] == "generator" {
+					sawGenEgress = true
+				}
+			case "apexload-controller-egress":
+				for _, rule := range doc.Spec.Egress {
+					for _, to := range rule.To {
+						if to.PodSelector == nil {
+							continue
+						}
+						if to.PodSelector.MatchLabels["app.kubernetes.io/component"] == "generator" {
+							for _, p := range rule.Ports {
+								if p.Protocol == "TCP" && p.Port == 9090 {
+									sawCtrlToGen9090 = true
+								}
+							}
+						}
+						if to.PodSelector.MatchLabels["app.kubernetes.io/name"] == "apexload-controller" {
+							for _, p := range rule.Ports {
+								if p.Protocol == "TCP" && p.Port == 8080 {
+									sawCtrlPeer8080 = true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		if !sawGenEgress || !sawCtrlToGen9090 || !sawCtrlPeer8080 {
+			t.Fatalf("unexpected onprem egress policies: genEgress=%v ctrlToGen9090=%v ctrlPeer8080=%v", sawGenEgress, sawCtrlToGen9090, sawCtrlPeer8080)
+		}
+	})
 }
 
 func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
@@ -376,7 +507,91 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		if err != nil {
 			t.Fatalf("helm template: %v\n%s", err, out)
 		}
-		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, "")
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, 2, 1, 0, "")
+	})
+
+	t.Run("fixed maxSlots=4 standbys=1 sizes replicas=5 and 3 worker slots", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.maxSlots=4",
+			"--set", "controller.scaleOut.standbys=1",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 5, 4, 3, 0, "")
+	})
+
+	t.Run("peerCASecretName and peerTLSSecretName wire mounts, env, default https scheme, SAN override, backend-protocol, and HTTPS probes", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.peerCASecretName=apexload-peer-ca",
+			"--set", "controller.scaleOut.peerCASecretKey=root.crt",
+			"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		docs := decodeScaleOutDocs(t, out)
+		assertScaleOutRenderedDocs(t, docs, 3, 2, 1, 0, "https")
+		var (
+			sawCtrlTLSChecks bool
+			sawIngressHTTPS  bool
+		)
+		for _, doc := range docs {
+			if doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller" {
+				if doc.Metadata.Annotations["nginx.ingress.kubernetes.io/backend-protocol"] != "HTTPS" {
+					t.Fatalf("expected nginx.ingress.kubernetes.io/backend-protocol=HTTPS annotation, got: %+v", doc.Metadata.Annotations)
+				}
+				sawIngressHTTPS = true
+				continue
+			}
+			if doc.Kind != "Deployment" || doc.Metadata.Name != "apexload-controller" {
+				continue
+			}
+			c := doc.Spec.Template.Spec.Containers[0]
+			envs := make(map[string]scaleOutEnv, len(c.Env))
+			for _, e := range c.Env {
+				envs[e.Name] = e
+			}
+			if envs["APEXLOAD_CONTROLLER_PEER_CA_FILE"].Value != "/var/run/secrets/apexload-peer-ca/ca.crt" ||
+				envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value != "https" ||
+				envs["APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME"].Value != "apexload-controller.default.svc.cluster.local" ||
+				envs["APEXLOAD_CONTROLLER_TLS_CERT_FILE"].Value != "/var/run/secrets/apexload-controller-tls/tls.crt" ||
+				envs["APEXLOAD_CONTROLLER_TLS_KEY_FILE"].Value != "/var/run/secrets/apexload-controller-tls/tls.key" {
+				t.Fatalf("unexpected TLS/CA envs: %+v", envs)
+			}
+			if c.StartupProbe == nil || c.StartupProbe.HTTPGet == nil || c.StartupProbe.HTTPGet.Scheme != "HTTPS" ||
+				c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Scheme != "HTTPS" ||
+				c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil || c.LivenessProbe.HTTPGet.Scheme != "HTTPS" {
+				t.Fatalf("expected HTTPS probes when peerTLSSecretName set: startup=%+v readiness=%+v liveness=%+v", c.StartupProbe, c.ReadinessProbe, c.LivenessProbe)
+			}
+			mounts := make(map[string]string)
+			for _, vm := range c.VolumeMounts {
+				if vm.ReadOnly {
+					mounts[vm.Name] = vm.MountPath
+				}
+			}
+			if mounts["controller-peer-ca"] != "/var/run/secrets/apexload-peer-ca" ||
+				mounts["controller-tls"] != "/var/run/secrets/apexload-controller-tls" {
+				t.Fatalf("missing readOnly TLS/CA mounts: %+v", mounts)
+			}
+			vols := make(map[string]string)
+			for _, v := range doc.Spec.Template.Spec.Volumes {
+				if v.Secret != nil {
+					vols[v.Name] = v.Secret.SecretName
+				}
+			}
+			if vols["controller-peer-ca"] != "apexload-peer-ca" || vols["controller-tls"] != "apexload-controller-tls" {
+				t.Fatalf("missing TLS/CA secret volumes: %+v", vols)
+			}
+			sawCtrlTLSChecks = true
+		}
+		if !sawCtrlTLSChecks || !sawIngressHTTPS {
+			t.Fatalf("missing controller (%v) or HTTPS ingress annotation (%v)", sawCtrlTLSChecks, sawIngressHTTPS)
+		}
 	})
 
 	t.Run("preserves higher explicit replicas and peerScheme", func(t *testing.T) {
@@ -389,14 +604,13 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		if err != nil {
 			t.Fatalf("helm template: %v\n%s", err, out)
 		}
-		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 5, "https")
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 5, 2, 1, 0, "https")
 	})
 
 	t.Run("autoscaling enabled omits replicas and renders controller ScaledObject", func(t *testing.T) {
 		out, err := exec.Command(helm, baseArgs(
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
-			"--set", "controller.scaleOut.maxSlots=8",
 			"--set", "controller.scaleOut.standbys=2",
 			"--set", "controller.scaleOut.autoscaling.enabled=true",
 			"--set", "pdb.enabled=true",
@@ -404,7 +618,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		if err != nil {
 			t.Fatalf("helm template: %v\n%s", err, out)
 		}
-		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), -1, "")
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), -1, 8, 7, 0, "")
 		raw := string(out)
 		for _, want := range []string{
 			"name: apexload-controller",
@@ -457,6 +671,84 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		}
 	})
 
+	t.Run("autoscaling with restartControls disabled renders Q2 pod RBAC and namespace env", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.autoscaling.enabled=true",
+			"--set", "restartControls.enabled=false",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		docs := decodeScaleOutDocs(t, out)
+		var (
+			sawQ2Role    bool
+			sawQ2Binding bool
+			sawRestart   bool
+			sawCtrlOK    bool
+		)
+		for _, doc := range docs {
+			switch {
+			case doc.Kind == "Role" && doc.Metadata.Name == "apexload-restart-controls":
+				sawRestart = true
+			case doc.Kind == "Role" && doc.Metadata.Name == "apexload-scaleout-q2-pods":
+				for _, rule := range doc.Rules {
+					if slices.Contains(rule.Resources, "pods") &&
+						slices.Contains(rule.Verbs, "get") &&
+						slices.Contains(rule.Verbs, "list") &&
+						slices.Contains(rule.Verbs, "patch") {
+						sawQ2Role = true
+					}
+				}
+			case doc.Kind == "RoleBinding" && doc.Metadata.Name == "apexload-scaleout-q2-pods":
+				sawQ2Binding = true
+			case doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller":
+				if doc.Spec.Template.Spec.AutomountServiceAccountToken == nil || !*doc.Spec.Template.Spec.AutomountServiceAccountToken {
+					t.Fatal("expected controller automountServiceAccountToken=true when scaleOut.autoscaling.enabled=true")
+				}
+				c := doc.Spec.Template.Spec.Containers[0]
+				envs := make(map[string]scaleOutEnv, len(c.Env))
+				for _, e := range c.Env {
+					envs[e.Name] = e
+				}
+				nsEnv, ok := envs["APEXLOAD_K8S_NAMESPACE"]
+				if !ok || nsEnv.ValueFrom == nil || nsEnv.ValueFrom.FieldRef == nil || nsEnv.ValueFrom.FieldRef.FieldPath != "metadata.namespace" {
+					t.Fatalf("missing APEXLOAD_K8S_NAMESPACE downward API env: %+v", nsEnv)
+				}
+				sawCtrlOK = true
+			}
+		}
+		if sawRestart || !sawQ2Role || !sawQ2Binding || !sawCtrlOK {
+			t.Fatalf("unexpected Q2 RBAC render state: sawRestart=%v q2Role=%v q2Binding=%v ctrlOK=%v", sawRestart, sawQ2Role, sawQ2Binding, sawCtrlOK)
+		}
+	})
+
+	t.Run("custom controllerDeployment sets explicit APEXLOAD_K8S_CONTROLLER_SELECTOR", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.autoscaling.enabled=true",
+			"--set", "restartControls.controllerDeployment=custom-controller",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		var sawSelector bool
+		for _, doc := range decodeScaleOutDocs(t, out) {
+			if doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller" {
+				for _, e := range doc.Spec.Template.Spec.Containers[0].Env {
+					if e.Name == "APEXLOAD_K8S_CONTROLLER_SELECTOR" && e.Value == "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller" {
+						sawSelector = true
+					}
+				}
+			}
+		}
+		if !sawSelector {
+			t.Fatal("expected APEXLOAD_K8S_CONTROLLER_SELECTOR env when restartControls.controllerDeployment is overridden")
+		}
+	})
+
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -487,6 +779,26 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 				"--set", "controller.scaleOut.autoscaling.prometheusServerAddress=",
 			},
 			want: "controller.scaleOut.autoscaling.prometheusServerAddress must be set to a non-placeholder value",
+		},
+		{
+			name: "rejects peerScheme=http when peerTLSSecretName is set",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+				"--set", "controller.scaleOut.peerScheme=http",
+			},
+			want: "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerTLSSecretName is set",
+		},
+		{
+			name: "rejects ingress HTTP backend-protocol when peerTLSSecretName is set",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+				"--set", "ingress.annotations.nginx\\.ingress\\.kubernetes\\.io/backend-protocol=HTTP",
+			},
+			want: "must be HTTPS when controller.scaleOut.peerTLSSecretName is set",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

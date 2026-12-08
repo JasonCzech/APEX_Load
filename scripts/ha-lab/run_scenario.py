@@ -89,7 +89,26 @@ class Run:
 
     def followers(self, leader: str | None = None) -> list[str]:
         leader = leader or self.leader()
-        return [name for name in halab.CONTROLLERS if name != leader]
+        return [name for name in halab.active_controllers() if name != leader]
+
+    def slot_holder(self, slot: int, timeout: float = 90) -> str | None:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for row in lab.slot_leases():
+                if row["slot"] == slot and row["expires_in"] > 0 and row["holder"]:
+                    return row["holder"]
+            time.sleep(0.5)
+        return None
+
+    def wait_new_slot_holder(self, slot: int, previous: str, timeout: float = 120) -> str | None:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            holder = self.slot_holder(slot, timeout=0.5)
+            if holder and holder != previous:
+                self.mark("new_slot_holder", slot=slot, holder=holder)
+                return holder
+            time.sleep(0.5)
+        return None
 
     def wait_new_leader(self, previous: str, timeout: float = 120) -> tuple[str | None, float]:
         """Wait until a controller other than `previous` is the admitted leader."""
@@ -173,7 +192,7 @@ class Run:
 
     def status_anywhere(self, test_id: str | None = None) -> str:
         """The run's status from whichever controller answers (reads are served by every replica)."""
-        for via in ("edge", *halab.CONTROLLERS):
+        for via in ("edge", *halab.active_controllers()):
             status = self.test(test_id, via=via).get("status")
             if status:
                 return status
@@ -181,11 +200,21 @@ class Run:
 
     def generator_of(self, group: str = "g2") -> str:
         """The lab generator that carries `group` of the watched run (so a fault hits one that is sending load)."""
+        slot_target_map = {
+            "slot-0-a": "generator-1", "slot-0-b": "generator-2",
+            "slot-1-a": "generator-3", "slot-1-b": "generator-4",
+            "slot-0-only": "generator-1", "slot-1-only": "generator-2",
+            "slot-2-only": "generator-3", "slot-3-only": "generator-4",
+        }
         shards = self.test().get("generator_shards") or []
         for shard in shards:
             target = str(shard.get("target", ""))
-            if shard.get("group") == group and target.startswith("gen-"):
-                return "generator-" + target.split(":")[0].split("-")[1]
+            host = target.split(":")[0]
+            if shard.get("group") == group:
+                if host in slot_target_map:
+                    return slot_target_map[host]
+                if target.startswith("gen-"):
+                    return "generator-" + host.split("-")[1]
         raise LabError(f"cannot tell which generator carries group {group}: {shards}")
 
     def wait_terminal(self, max_wait: float, test_id: str | None = None) -> str:
@@ -231,15 +260,15 @@ class Run:
         raw = self.raw
         leaders = lab.admitted_leaders()
         via = leaders[0] if leaders else "edge"
+        bases = [halab.controller_url(via) if via != "edge" else f"http://127.0.0.1:{halab.port('edge')}"]
+        bases += [halab.controller_url(name) for name in halab.active_controllers() if halab.controller_url(name) not in bases]
         if self.test_id:
             final = self.test(via=via)
-            for other in halab.CONTROLLERS:  # reads are served by every replica; take any that answers
+            for other in halab.active_controllers():  # reads are served by every replica; take any that answers
                 if final.get("status"):
                     break
                 final = self.test(via=other)
             (raw / "final_test.json").write_text(json.dumps(final, indent=1, sort_keys=True), encoding="utf-8")
-            bases = [halab.controller_url(via) if via != "edge" else f"http://127.0.0.1:{halab.port('edge')}"]
-            bases += [halab.controller_url(name) for name in halab.CONTROLLERS if halab.controller_url(name) not in bases]
             for name, path in (("report.csv", "archive/report?profile=engineer&format=csv"), ("report.html", "report?profile=engineer")):
                 status, body = 0, b""
                 for base in bases:  # every replica reads the shared archive; take the first that has it
@@ -248,7 +277,14 @@ class Run:
                         break
                 (raw / name).write_bytes(body if status == 200 else f"HTTP {status}\n".encode() + body[:2000])
         for extra in self.extra_tests:
-            (raw / f"test-{extra}.json").write_text(json.dumps(self.test(extra, via=via), indent=1, sort_keys=True), encoding="utf-8")
+            extra_rec = self.test(extra, via=via)
+            (raw / f"test-{extra}.json").write_text(json.dumps(extra_rec, indent=1, sort_keys=True), encoding="utf-8")
+            if extra_rec.get("status") in ("COMPLETE", "COMPLETED"):
+                for base in bases:
+                    status, _, body = halab.http("GET", f"{base}/api/v1/tests/{extra}/archive/report?profile=engineer&format=csv", timeout=30 * self.profile.get("archive_patience", 1))
+                    if status == 200 and body:
+                        (raw / f"report-{extra}.csv").write_bytes(body)
+                        break
         status, body = halab.http_json("GET", f"http://127.0.0.1:{halab.port('target')}/__stats?since={int(self.t0 or time.time()) - 30}", timeout=10)
         (raw / "target.json").write_text(json.dumps(body if status == 200 else {"http": status}), encoding="utf-8")
         status, body = halab.http_json("GET", f"http://127.0.0.1:{halab.port('sinks')}/__calls", timeout=10)
@@ -258,12 +294,16 @@ class Run:
             "leases": "SELECT name, owner_id, generation, expires_at > clock_timestamp() FROM scheduler_leases ORDER BY name",
             "tests": "SELECT id, status, COALESCE(execution_generation,0), COALESCE(length(continuity_checkpoint_json),0), "
                      "translate(COALESCE(error,''), E'\\n\\r\\t', '   ') FROM tests ORDER BY id",
+            "tests_scaleout": "SELECT id, execution_slot, placement_state, grant_slot, grant_owner_id, COALESCE(grant_generation,0), intended_slot, status, COALESCE(execution_generation,0) FROM tests ORDER BY id",
             "pod_capacity_reservations": "SELECT count(*) FROM pod_capacity_reservations",
             "capacity_reservations": "SELECT count(*) FROM capacity_reservations",
-            "replay_session_leases": "SELECT count(*) FROM replay_session_leases",
+            "test_quota_reservations": "SELECT count(*) FROM test_quota_reservations",
+            "replay_session_leases": "SELECT count(*) FROM replay_session_leases WHERE state = 'active'",
             "deployment_leases": "SELECT count(*) FROM deployment_leases WHERE owner_id <> '' AND expires_at > clock_timestamp()",
             "archive_finalization_jobs": "SELECT count(*) FROM archive_finalization_jobs",
             "run_archive_collection_intents": "SELECT count(*) FROM run_archive_collection_intents",
+            "controller_scale_state": "SELECT desired_slots, draining_slots_json, manual_drain_slots_json, retired_slots_json, retiring_instance_id, held_desired_replicas FROM controller_scale_state WHERE id=1",
+            "controller_instances": "SELECT id, COALESCE(execution_slot::text,'null'), state, load_score_milli, internal_addr FROM controller_instances WHERE expires_at > clock_timestamp() ORDER BY id",
         }
         for key, sql in queries.items():
             try:
@@ -273,7 +313,7 @@ class Run:
         (raw / "database.json").write_text(json.dumps(database, indent=1), encoding="utf-8")
         logs = raw / "logs"
         logs.mkdir(exist_ok=True)
-        for service in (*halab.CONTROLLERS, *halab.GENERATORS, "postgres", "edge"):
+        for service in (*halab.active_controllers(), *halab.GENERATORS, "postgres", "edge"):
             with open(logs / f"{service}.log", "w", encoding="utf-8") as handle:
                 subprocess.run(["docker", "logs", "--timestamps", halab.container(service)], stdout=handle, stderr=subprocess.STDOUT, timeout=120, check=False)
 
@@ -359,12 +399,14 @@ def run_rep(scenario, policy: str, rep: int, seed: int, profile: str, out: Path,
         scenario.before_up(run)
         try:
             lab.down()
-            if not scenario.custom_stack:
+            if scenario.custom_up:
+                scenario.custom_up(run)
+            elif not scenario.custom_stack:
                 lab.up(wait=False)
         except LabError:
             meta["lab_error"] = True  # Docker could not bring the stack up: nothing was tested
             raise
-        if not scenario.custom_stack:
+        if not scenario.custom_stack and not scenario.custom_up:
             try:
                 leader = lab.wait_for_leader()
                 halab.record_event("lab", action="ready", leader=leader)
@@ -383,7 +425,7 @@ def run_rep(scenario, policy: str, rep: int, seed: int, profile: str, out: Path,
         if scenario.needs_run and not scenario.skip_wait:
             run.wait_terminal(scenario.max_wait(run))
         run.mark("settle_begin")
-        faults.heal("all") if not scenario.custom_stack else None
+        faults.heal("all") if not (scenario.custom_stack or scenario.custom_up) else None
         time.sleep(scenario.settle)
         try:
             lab.wait_for_leader(scenario.converge_bound)

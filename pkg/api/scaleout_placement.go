@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -23,14 +24,34 @@ type slotPlacementCandidate struct {
 const generatorWaitBackoffDuration = 3 * time.Second
 
 func (tr *TestRunner) setSlotGeneratorWaitBackoff(slot int) {
+	tr.setSlotBackoffWithKind(slot, false)
+}
+
+func (tr *TestRunner) setSlotPodCapacityWaitBackoff(slot int) {
+	tr.setSlotBackoffWithKind(slot, true)
+}
+
+func (tr *TestRunner) setSlotBackoffWithKind(slot int, podCapacityOnly bool) {
 	if tr == nil || slot < 0 {
 		return
 	}
+	now := time.Now().UTC()
 	tr.slotPlacementMu.Lock()
 	if tr.generatorWaitBackoffUntil == nil {
 		tr.generatorWaitBackoffUntil = make(map[int]time.Time)
 	}
-	tr.generatorWaitBackoffUntil[slot] = time.Now().UTC().Add(generatorWaitBackoffDuration)
+	if tr.generatorWaitBackoffCapacityOnly == nil {
+		tr.generatorWaitBackoffCapacityOnly = make(map[int]bool)
+	}
+	if prevUntil, hasPrev := tr.generatorWaitBackoffUntil[slot]; !hasPrev || !now.Before(prevUntil) {
+		delete(tr.generatorWaitBackoffCapacityOnly, slot)
+	}
+	tr.generatorWaitBackoffUntil[slot] = now.Add(generatorWaitBackoffDuration)
+	if !podCapacityOnly {
+		tr.generatorWaitBackoffCapacityOnly[slot] = false
+	} else if _, exists := tr.generatorWaitBackoffCapacityOnly[slot]; !exists {
+		tr.generatorWaitBackoffCapacityOnly[slot] = true
+	}
 	tr.slotPlacementMu.Unlock()
 }
 
@@ -41,8 +62,14 @@ func (tr *TestRunner) clearSlotGeneratorWaitBackoff(slot int) {
 	tr.slotPlacementMu.Lock()
 	if slot < 0 {
 		tr.generatorWaitBackoffUntil = make(map[int]time.Time)
-	} else if tr.generatorWaitBackoffUntil != nil {
-		delete(tr.generatorWaitBackoffUntil, slot)
+		tr.generatorWaitBackoffCapacityOnly = make(map[int]bool)
+	} else {
+		if tr.generatorWaitBackoffUntil != nil {
+			delete(tr.generatorWaitBackoffUntil, slot)
+		}
+		if tr.generatorWaitBackoffCapacityOnly != nil {
+			delete(tr.generatorWaitBackoffCapacityOnly, slot)
+		}
 	}
 	tr.slotPlacementMu.Unlock()
 }
@@ -62,12 +89,78 @@ func (tr *TestRunner) isSlotInGeneratorWaitBackoff(slot int, now time.Time) bool
 	}
 	if !now.Before(until) {
 		delete(tr.generatorWaitBackoffUntil, slot)
+		if tr.generatorWaitBackoffCapacityOnly != nil {
+			delete(tr.generatorWaitBackoffCapacityOnly, slot)
+		}
 		return false
 	}
 	return true
 }
 
+func (tr *TestRunner) isSlotPodCapacityBackoff(slot int, now time.Time) bool {
+	if !tr.isSlotInGeneratorWaitBackoff(slot, now) {
+		return false
+	}
+	tr.slotPlacementMu.Lock()
+	defer tr.slotPlacementMu.Unlock()
+	return tr.generatorWaitBackoffCapacityOnly != nil && tr.generatorWaitBackoffCapacityOnly[slot]
+}
+
+func (tr *TestRunner) slotGeneratorBackoffKind(slot int, now time.Time) (active bool, podCapacityOnly bool) {
+	if tr == nil || slot < 0 {
+		return false, false
+	}
+	tr.slotPlacementMu.Lock()
+	defer tr.slotPlacementMu.Unlock()
+	if tr.generatorWaitBackoffUntil == nil {
+		return false, false
+	}
+	until, ok := tr.generatorWaitBackoffUntil[slot]
+	if !ok {
+		return false, false
+	}
+	if !now.Before(until) {
+		delete(tr.generatorWaitBackoffUntil, slot)
+		delete(tr.generatorWaitBackoffCapacityOnly, slot)
+		return false, false
+	}
+	return true, tr.generatorWaitBackoffCapacityOnly != nil && tr.generatorWaitBackoffCapacityOnly[slot]
+}
+
+func (tr *TestRunner) earliestSlotGeneratorWaitBackoffRemaining(now time.Time) (time.Duration, bool) {
+	if tr == nil {
+		return 0, false
+	}
+	tr.slotPlacementMu.Lock()
+	defer tr.slotPlacementMu.Unlock()
+	if len(tr.generatorWaitBackoffUntil) == 0 {
+		return 0, false
+	}
+	var earliest time.Duration
+	found := false
+	for slot, until := range tr.generatorWaitBackoffUntil {
+		if !now.Before(until) {
+			delete(tr.generatorWaitBackoffUntil, slot)
+			delete(tr.generatorWaitBackoffCapacityOnly, slot)
+			continue
+		}
+		if tr.generatorWaitBackoffCapacityOnly != nil && tr.generatorWaitBackoffCapacityOnly[slot] {
+			continue
+		}
+		rem := until.Sub(now)
+		if !found || rem < earliest {
+			earliest = rem
+			found = true
+		}
+	}
+	return earliest, found
+}
+
 func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlacementCandidate, int, error) {
+	return s.listSlotPlacementCandidatesForBoundSlot(ctx, -1)
+}
+
+func (s *Server) listSlotPlacementCandidatesForBoundSlot(ctx context.Context, allowDrainingBoundSlot int) ([]slotPlacementCandidate, int, error) {
 	if s == nil || s.runner == nil {
 		return nil, 0, nil
 	}
@@ -100,21 +193,28 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 	leaseStore, hasLeaseReader := s.store.(leaseReader)
 
 	for _, inst := range instances {
-		if inst.ExecutionSlot == nil || *inst.ExecutionSlot < 0 || *inst.ExecutionSlot >= maxSlots {
+		if inst.ExecutionSlot == nil || *inst.ExecutionSlot < 0 {
 			continue
 		}
 		slot := *inst.ExecutionSlot
+		allowBoundDraining := allowDrainingBoundSlot >= 1 && slot == allowDrainingBoundSlot
+		if !allowBoundDraining && slot >= maxSlots {
+			continue
+		}
 		if slot == 0 {
+			if s.runner.isPrimaryExecutionLeader() && inst.ID != s.controllerID {
+				continue
+			}
 			sawSlotZeroInstance = true
 		}
-		if slot > maxOccupiedSlot {
+		if slot < maxSlots && slot > maxOccupiedSlot {
 			maxOccupiedSlot = slot
 		}
 		state := strings.TrimSpace(inst.State)
-		if !s.isSlotOpenForPlacement(slot) {
+		if !allowBoundDraining && !s.isSlotOpenForPlacement(slot) {
 			continue
 		}
-		if state != "accepting" {
+		if state != "accepting" && (!allowBoundDraining || state != "draining") {
 			continue
 		}
 		if !instanceWrappingKeyHealthyForSessions(inst.WrappingKeyStatus) {
@@ -147,11 +247,14 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 			ownerID = leaseState.OwnerID
 			gen = leaseState.Generation
 		}
-		target, ownerOK := s.resolveSlotOwner(ctx, slot, false)
+		target, ownerOK := s.resolveSlotOwner(ctx, slot, true)
 		if !ownerOK {
 			continue
 		}
-		if slot > 0 && (target.ControllerID != inst.ID || !validatePeerInternalAddr(target.PeerAddr)) {
+		if target.ControllerID != inst.ID || (slot > 0 && !validatePeerInternalAddr(target.PeerAddr)) {
+			continue
+		}
+		if slot > 0 && s.isPeerMarkedUnreachable(inst.ID, target.PeerAddr, time.Now()) {
 			continue
 		}
 		if ownerID == "" {
@@ -193,14 +296,23 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 }
 
 type slotSelectionResult struct {
-	Candidate              *slotPlacementCandidate
-	PinnedSlot             *int
-	IntendedSlot           int
-	ControllerCapacityWait bool
-	AllCandidatesInBackoff bool
+	Candidate                       *slotPlacementCandidate
+	PinnedSlot                      *int
+	IntendedSlot                    int
+	ControllerCapacityWait          bool
+	AllCandidatesInBackoff          bool
+	AllCandidatesInGeneratorBackoff bool
 }
 
 func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool) (slotSelectionResult, error) {
+	return tr.selectEligibleSlotExcludingForTest(ctx, testID, opts, skipBackoffSlots, nil)
+}
+
+func (tr *TestRunner) selectEligibleSlotExcludingForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool, excludedSlots map[int]bool) (slotSelectionResult, error) {
+	return tr.selectEligibleSlotExcludingForTestWithOptions(ctx, testID, opts, skipBackoffSlots, excludedSlots, false)
+}
+
+func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool, excludedSlots map[int]bool, suppressDemandOnEmpty bool) (slotSelectionResult, error) {
 	if tr == nil || !tr.scaleOutEnabled {
 		c := slotPlacementCandidate{Slot: 0}
 		if term, err := tr.captureExecutionLeaseTerm(); err == nil {
@@ -209,6 +321,13 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 		}
 		return slotSelectionResult{Candidate: &c}, nil
 	}
+	boundIdleSlot := -1
+	tr.mu.RLock()
+	if cur := tr.tests[tr.resolveRefKeyLocked(testID)]; cur != nil && managedTestEffectivePlacementState(cur) == "bound_idle" && cur.executionSlot >= 1 {
+		boundIdleSlot = cur.executionSlot
+	}
+	tr.mu.RUnlock()
+
 	pinnedSlot, err := tr.resolveTestSlotConstraint(testID)
 	if err != nil {
 		return slotSelectionResult{}, err
@@ -230,6 +349,27 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 		if err != nil {
 			return slotSelectionResult{}, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list slot placement candidates: %w", err))
 		}
+		if boundIdleSlot >= 1 && !excludedSlots[boundIdleSlot] && tr.boundSlotCandidateProvider != nil {
+			hasBound := false
+			for _, cand := range candidates {
+				if cand.Slot == boundIdleSlot {
+					hasBound = true
+					break
+				}
+			}
+			if !hasBound {
+				boundCands, _, boundErr := tr.boundSlotCandidateProvider(ctx, boundIdleSlot)
+				if boundErr != nil {
+					return slotSelectionResult{}, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list bound slot %d placement candidates: %w", boundIdleSlot, boundErr))
+				}
+				for _, cand := range boundCands {
+					if cand.Slot == boundIdleSlot {
+						candidates = append(candidates, cand)
+						break
+					}
+				}
+			}
+		}
 	} else {
 		if term, termErr := tr.captureExecutionLeaseTerm(); termErr == nil {
 			candidates = []slotPlacementCandidate{{Slot: 0, OwnerID: term.ownerID, Generation: term.generation}}
@@ -239,9 +379,6 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 	maxSlots := tr.effectiveScaleOutMaxSlots()
 	if maxSlots < 1 {
 		maxSlots = 1
-	}
-	if tr.scaleOutEnabled && len(candidates) == 0 && tr.scaleOutDemandHook != nil {
-		tr.scaleOutDemandHook("test_placement")
 	}
 	defaultIntended := maxOccupiedSlot + 1
 	if defaultIntended >= maxSlots {
@@ -256,14 +393,23 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 
 	now := time.Now().UTC()
 	sawMatchingWithoutBackoff := false
+	sawGeneratorBackoff := false
 	for i := range candidates {
 		c := candidates[i]
+		if excludedSlots[c.Slot] {
+			continue
+		}
 		if pinnedSlot != nil && c.Slot != *pinnedSlot {
 			continue
 		}
 		sawMatchingWithoutBackoff = true
-		if skipBackoffSlots && tr.isSlotInGeneratorWaitBackoff(c.Slot, now) {
-			continue
+		if skipBackoffSlots {
+			if active, podCapOnly := tr.slotGeneratorBackoffKind(c.Slot, now); active {
+				if !podCapOnly {
+					sawGeneratorBackoff = true
+				}
+				continue
+			}
 		}
 		chosen := c
 		return slotSelectionResult{
@@ -274,10 +420,14 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 	}
 	if skipBackoffSlots && sawMatchingWithoutBackoff {
 		return slotSelectionResult{
-			PinnedSlot:             pinnedSlot,
-			IntendedSlot:           defaultIntended,
-			AllCandidatesInBackoff: true,
+			PinnedSlot:                      pinnedSlot,
+			IntendedSlot:                    defaultIntended,
+			AllCandidatesInBackoff:          true,
+			AllCandidatesInGeneratorBackoff: sawGeneratorBackoff,
 		}, nil
+	}
+	if !suppressDemandOnEmpty && pinnedSlot == nil && tr.scaleOutEnabled && tr.effectiveScaleOutMaxSlots() > 1 && tr.scaleOutDemandHook != nil {
+		tr.scaleOutDemandHook("test_placement")
 	}
 	return slotSelectionResult{
 		PinnedSlot:             pinnedSlot,
@@ -346,12 +496,16 @@ func (tr *TestRunner) resolveTestSlotConstraint(id string) (*int, error) {
 	if poolID != "" && tr.fleetStore != nil {
 		pool, err := tr.fleetStore.GetFleetPool(poolID)
 		if err != nil {
-			return nil, fmt.Errorf("load fleet pool %q for slot constraint: %w", poolID, err)
-		}
-		if pool != nil {
-			if err := pinTo(pool.ExecutionSlot, fmt.Sprintf("fleet pool %q is bound to slot %d", poolID, pool.ExecutionSlot)); err != nil {
-				return nil, err
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("%w: load fleet pool %q for slot constraint: %w", errSlotPlacementConflict, poolID, err)
 			}
+			return nil, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load fleet pool %q for slot constraint: %w", poolID, err))
+		}
+		if pool == nil {
+			return nil, fmt.Errorf("%w: load fleet pool %q for slot constraint: pool not found", errSlotPlacementConflict, poolID)
+		}
+		if err := pinTo(pool.ExecutionSlot, fmt.Sprintf("fleet pool %q is bound to slot %d", poolID, pool.ExecutionSlot)); err != nil {
+			return nil, err
 		}
 	}
 	if poolID == "" && len(scenarioTargets) > 0 {
@@ -403,49 +557,61 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 	}
 	targetSlotsByKey := make(map[string]int)
 	if tr.fleetStore != nil {
-		metadata, _ := tr.fleetStore.ListGeneratorMetadata(0, 0)
+		metadata, err := tr.fleetStore.ListGeneratorMetadata(0, 0)
+		if err != nil {
+			return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list generator metadata for specific_hosts slot constraint: %w", err))
+		}
 		execTargetSlot := make(map[string]int)
 		if targetLister, ok := tr.fleetStore.(interface {
 			ListExecutionTargets() ([]*storage.ExecutionTarget, error)
 		}); ok {
-			if execTargets, err := targetLister.ListExecutionTargets(); err == nil {
-				for _, et := range execTargets {
-					if et != nil && strings.TrimSpace(et.ID) != "" {
-						execTargetSlot[strings.TrimSpace(et.ID)] = et.ExecutionSlot
-						targetSlotsByKey[strings.TrimSpace(et.ID)] = et.ExecutionSlot
-						for _, addr := range parseStaticExecutionTargetAddresses(et) {
-							if trimmedAddr := strings.TrimSpace(addr); trimmedAddr != "" {
-								targetSlotsByKey[trimmedAddr] = et.ExecutionSlot
-								if key := canonicalGeneratorTargetKey(trimmedAddr); key != "" {
-									targetSlotsByKey[key] = et.ExecutionSlot
-								}
+			execTargets, err := targetLister.ListExecutionTargets()
+			if err != nil {
+				return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list execution targets for specific_hosts slot constraint: %w", err))
+			}
+			for _, et := range execTargets {
+				if et != nil && strings.TrimSpace(et.ID) != "" {
+					execTargetSlot[strings.TrimSpace(et.ID)] = et.ExecutionSlot
+					targetSlotsByKey[strings.TrimSpace(et.ID)] = et.ExecutionSlot
+					for _, addr := range parseStaticExecutionTargetAddresses(et) {
+						if trimmedAddr := strings.TrimSpace(addr); trimmedAddr != "" {
+							targetSlotsByKey[trimmedAddr] = et.ExecutionSlot
+							if key := canonicalGeneratorTargetKey(trimmedAddr); key != "" {
+								targetSlotsByKey[key] = et.ExecutionSlot
 							}
 						}
 					}
 				}
 			}
 		}
-		if pools, err := tr.fleetStore.ListFleetPools(0, 0); err == nil {
-			for _, pool := range pools {
-				if pool == nil {
+		pools, err := tr.fleetStore.ListFleetPools(0, 0)
+		if err != nil {
+			return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list fleet pools for specific_hosts slot constraint: %w", err))
+		}
+		for _, pool := range pools {
+			if pool == nil {
+				continue
+			}
+			poolCopy := *pool
+			members, mErr := tr.fleetStore.ListFleetPoolMembers(pool.ID)
+			if mErr != nil {
+				if errors.Is(mErr, sql.ErrNoRows) {
 					continue
 				}
-				poolCopy := *pool
-				if members, mErr := tr.fleetStore.ListFleetPoolMembers(pool.ID); mErr == nil {
-					poolCopy.Members = members
-				}
-				for _, target := range fleetPoolTargets(&poolCopy, metadata) {
-					if t := strings.TrimSpace(target); t != "" {
-						targetSlotsByKey[t] = pool.ExecutionSlot
-						if key := canonicalGeneratorTargetKey(t); key != "" {
-							targetSlotsByKey[key] = pool.ExecutionSlot
-						}
+				return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list fleet pool %q members for specific_hosts slot constraint: %w", pool.ID, mErr))
+			}
+			poolCopy.Members = members
+			for _, target := range fleetPoolTargets(&poolCopy, metadata) {
+				if t := strings.TrimSpace(target); t != "" {
+					targetSlotsByKey[t] = pool.ExecutionSlot
+					if key := canonicalGeneratorTargetKey(t); key != "" {
+						targetSlotsByKey[key] = pool.ExecutionSlot
 					}
 				}
-				if strings.TrimSpace(pool.ExecutionTargetID) != "" {
-					if slot, ok := execTargetSlot[strings.TrimSpace(pool.ExecutionTargetID)]; ok {
-						targetSlotsByKey[strings.TrimSpace(pool.ExecutionTargetID)] = slot
-					}
+			}
+			if strings.TrimSpace(pool.ExecutionTargetID) != "" {
+				if slot, ok := execTargetSlot[strings.TrimSpace(pool.ExecutionTargetID)]; ok {
+					targetSlotsByKey[strings.TrimSpace(pool.ExecutionTargetID)] = slot
 				}
 			}
 		}
@@ -461,6 +627,27 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 				if key := canonicalGeneratorTargetKey(addr); key != "" {
 					if _, exists := targetSlotsByKey[key]; !exists {
 						targetSlotsByKey[key] = tr.runnerExecutionSlot()
+					}
+				}
+			}
+		}
+	}
+	if tr.scaleOutEnabled && tr.rawGeneratorTargetsFn != nil {
+		if rawTargets := tr.rawGeneratorTargetsFn(); len(rawTargets) > 0 {
+			maxSlots := tr.effectiveScaleOutMaxSlots()
+			for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
+				for _, entry := range resolveGeneratorTargetsForSlot(rawTargets, candidateSlot) {
+					trimmedEntry := strings.TrimSpace(entry)
+					if trimmedEntry == "" {
+						continue
+					}
+					if _, exists := targetSlotsByKey[trimmedEntry]; !exists {
+						targetSlotsByKey[trimmedEntry] = candidateSlot
+					}
+					if key := canonicalGeneratorTargetKey(trimmedEntry); key != "" {
+						if _, exists := targetSlotsByKey[key]; !exists {
+							targetSlotsByKey[key] = candidateSlot
+						}
 					}
 				}
 			}

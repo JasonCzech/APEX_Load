@@ -271,13 +271,23 @@ func TestScaleOutWP31WP33PostgresLifecycleRoutingAndArchivePartitioning(t *testi
 		t.Fatalf("timeslot bind bound_idle = %d (%s), want 200", code, body)
 	}
 
-	// Move refused while granted (409 clean), DELETE wins atomically on primary (200 clean, clears grant+quota),
+	// Move refused while granted (409 clean), DELETE refused while granted (404 active guard),
+	// Primary pre-start Stop clears grant+quota so subsequent DELETE wins atomically on primary (200 clean),
 	// and notes allowed on primary for bound_idle/granted (201).
 	if code, hdr, body := doJSONRequest(t, http.MethodPatch, standby.http.URL+"/api/v1/tests/"+runGrantedOnly.ID+"/move", map[string]any{"folder_id": nil}); code != http.StatusConflict || hdr.Get(ownerMismatchHeader) != "" {
 		t.Fatalf("PATCH move granted = %d (%s) mismatch=%q, want 409", code, body, hdr.Get(ownerMismatchHeader))
 	}
+	if code, hdr, body := doJSONRequest(t, http.MethodDelete, standby.http.URL+"/api/v1/tests/"+runGrantedOnly.ID, nil); code != http.StatusNotFound || hdr.Get(ownerMismatchHeader) != "" {
+		t.Fatalf("DELETE while granted = %d (%s) mismatch=%q, want 404 active refusal", code, body, hdr.Get(ownerMismatchHeader))
+	}
+	if got, err := store.GetTest(runGrantedOnly.ID); err != nil || got == nil {
+		t.Fatalf("GetTest(%s) after refused granted delete = (%+v, %v), want row preserved", runGrantedOnly.ID, got, err)
+	}
+	if code, hdr, body := doJSONRequest(t, http.MethodPost, standby.http.URL+"/api/v1/tests/"+runGrantedOnly.ID+"/stop", map[string]any{}); code != http.StatusOK || hdr.Get(ownerMismatchHeader) != "" {
+		t.Fatalf("POST stop granted = %d (%s) mismatch=%q, want 200", code, body, hdr.Get(ownerMismatchHeader))
+	}
 	if code, hdr, body := doJSONRequest(t, http.MethodDelete, standby.http.URL+"/api/v1/tests/"+runGrantedOnly.ID, nil); code != http.StatusOK || hdr.Get(ownerMismatchHeader) != "" {
-		t.Fatalf("DELETE granted = %d (%s) mismatch=%q, want 200", code, body, hdr.Get(ownerMismatchHeader))
+		t.Fatalf("DELETE after granted stop = %d (%s) mismatch=%q, want 200", code, body, hdr.Get(ownerMismatchHeader))
 	}
 	if got, err := store.GetTest(runGrantedOnly.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("GetTest(%s) after granted delete = (%+v, %v), want sql.ErrNoRows", runGrantedOnly.ID, got, err)

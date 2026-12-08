@@ -70,6 +70,11 @@ type ExecutionLeaseObservation struct {
 	ownerToken string
 }
 
+type leaseObservationCall struct {
+	done chan struct{}
+	obs  ExecutionLeaseObservation
+}
+
 // executionLeaseObserver shares one bounded lease read among the callers of
 // one second, so a store outage costs every caller at most one read's
 // timeout and the store at most one read a second.
@@ -79,6 +84,8 @@ type executionLeaseObserver struct {
 	last      ExecutionLeaseObservation
 	readAt    time.Time
 	valid     bool
+	seq       uint64
+	inflight  map[string]*leaseObservationCall
 }
 
 // observeExecutionLease reports the execution lease as the lease store records
@@ -169,6 +176,7 @@ func (o *executionLeaseObserver) invalidate() {
 	}
 	o.mu.Lock()
 	o.valid = false
+	o.seq++
 	o.mu.Unlock()
 }
 
@@ -182,17 +190,40 @@ func (o *executionLeaseObserver) observeLeaseFresh(l *executionLeadership, lease
 
 func (o *executionLeaseObserver) observeLeaseWithFresh(l *executionLeadership, leaseName string, forceFresh bool) ExecutionLeaseObservation {
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	if !forceFresh && o.valid && (o.leaseName == "" || o.leaseName == leaseName) && time.Since(o.readAt) < executionLeaseObservationMaxAge {
-		return o.last
+		obs := o.last
+		o.mu.Unlock()
+		return obs
 	}
+	if o.inflight == nil {
+		o.inflight = make(map[string]*leaseObservationCall)
+	}
+	if call, ok := o.inflight[leaseName]; ok {
+		o.mu.Unlock()
+		<-call.done
+		return call.obs
+	}
+	startSeq := o.seq
+	call := &leaseObservationCall{done: make(chan struct{})}
+	o.inflight[leaseName] = call
+	o.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), executionLeaseObservationTimeout)
-	defer cancel()
-	o.last = l.observeLeaseForName(ctx, leaseName)
-	o.leaseName = leaseName
-	o.readAt = time.Now()
-	o.valid = true
-	return o.last
+	obs := l.observeLeaseForName(ctx, leaseName)
+	cancel()
+
+	o.mu.Lock()
+	call.obs = obs
+	if o.seq == startSeq {
+		o.last = obs
+		o.leaseName = leaseName
+		o.readAt = time.Now()
+		o.valid = true
+	}
+	delete(o.inflight, leaseName)
+	close(call.done)
+	o.mu.Unlock()
+	return obs
 }
 
 // observeLease reads the execution lease row, bounded by ctx. A store that

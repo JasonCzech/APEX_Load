@@ -12,6 +12,9 @@ func (s *Server) bindAIDraftProject(req *AIDraftRequest) (string, error) {
 	}
 	candidates := []string{req.ProjectID}
 	if id := strings.TrimSpace(req.ExistingScriptID); id != "" {
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		stored, ok := s.runner.GetScript(id)
 		if !ok || stored == nil || stored.Script == nil {
 			return "", fmt.Errorf("existing script not found")
@@ -36,6 +39,9 @@ func (s *Server) bindAIRepairProject(req *AIRepairRequest, resolvedScriptProject
 		candidates = append(candidates, req.Script.ProjectID)
 	}
 	if id := strings.TrimSpace(req.ScriptID); id != "" {
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		stored, ok := s.runner.GetScript(id)
 		if !ok || stored == nil || stored.Script == nil {
 			return "", fmt.Errorf("script not found")
@@ -77,12 +83,18 @@ func (s *Server) bindAIExplainProject(req *AIExplainRequest) (string, error) {
 	if targetID != "" {
 		switch normalizeAITargetType(req.TargetType) {
 		case "script":
+			if s.runner != nil {
+				s.runner.refreshScriptsForHARead(true)
+			}
 			stored, ok := s.runner.GetScript(targetID)
 			if !ok || stored == nil || stored.Script == nil {
 				return "", fmt.Errorf("script not found")
 			}
 			candidates = append(candidates, stored.ProjectID, stored.Script.ProjectID)
 		case "scenario":
+			if s.runner != nil {
+				s.runner.refreshScenariosForHARead(true)
+			}
 			scenario, ok := s.runner.GetScenario(targetID)
 			if !ok || scenario == nil {
 				return "", fmt.Errorf("scenario not found")
@@ -114,6 +126,9 @@ func (s *Server) bindAIAgentChatProject(req *AIAgentChatRequest) (string, int, e
 		candidates = append(candidates, req.Script.ProjectID)
 	}
 	if id := strings.TrimSpace(req.ScriptID); id != "" {
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		stored, ok := s.runner.GetScript(id)
 		if !ok || stored == nil || stored.Script == nil {
 			return "", http.StatusNotFound, fmt.Errorf("script not found")

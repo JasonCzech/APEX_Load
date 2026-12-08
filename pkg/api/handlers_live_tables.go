@@ -455,7 +455,7 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
 		return
 	}
-	if exemptSlotZeroTerminal && test.executionSlot > 0 && s.slotHasLiveHolder(test.executionSlot) {
+	if exemptSlotZeroTerminal && test.executionSlot > 0 && s.slotHasLiveHolderFresh(test.executionSlot) {
 		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
 		return
 	}

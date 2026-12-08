@@ -438,7 +438,7 @@ func (s *Server) handleStartScriptDebugConcurrency(
 	if !ok {
 		return
 	}
-	preparedScript.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	preparedScript.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
 	if id != "" {
 		if err := s.runner.checkArchivedExecution("", []string{id}); err != nil {
 			writeError(w, http.StatusConflict, err.Error())

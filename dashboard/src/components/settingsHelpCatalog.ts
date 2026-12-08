@@ -321,7 +321,7 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
     'controllers',
     destinationTitle('controllers'),
     'Inspect live controller instances, assigned execution slots, accepting/saturated state, wrapping-key health, and load telemetry.',
-    'Read-only and for system administrators. Reads live controller registry rows from the shared database without changing cluster state.',
+    'System administrators only. Inspect live controller instances and manage manual slot drains and controller autoscaling thresholds in the panel below.',
     false,
     destinationDocsHref('controllers'),
   ),

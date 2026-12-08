@@ -140,7 +140,7 @@ func (service *testRunnerSchedulingService) Health(now time.Time) ScenarioSchedu
 }
 
 func (service *testRunnerSchedulingService) ArchiveRetentionSettings() ArchiveRetentionSettings {
-	return service.runner.GetSystemSettings().ArchiveRetention
+	return service.runner.GetSystemSettingsDurable().ArchiveRetention
 }
 
 func (service *testRunnerSchedulingService) BuildRunCalendar(from, to time.Time, projectID string, now time.Time, inventory SystemInventoryResponse, calendarRange RunCalendarRange, limit int) RunCalendarResponse {

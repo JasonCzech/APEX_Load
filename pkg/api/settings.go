@@ -1986,6 +1986,16 @@ func (tr *TestRunner) GetSystemSettings() SystemSettings {
 	return cloneSystemSettings(tr.settings)
 }
 
+// GetSystemSettingsDurable forces a store refresh before returning settings so
+// settings reads, diagnostics, and credential operations on any HA replica do
+// not observe the 2-second auth-middleware throttle window.
+func (tr *TestRunner) GetSystemSettingsDurable() SystemSettings {
+	tr.refreshSystemSettingsFromStore(true)
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	return cloneSystemSettings(tr.settings)
+}
+
 // systemSettingsFromStoredValue decodes the durable value observed inside a
 // capacity-fenced transaction. It mirrors the HA refresh compatibility defaults
 // so the transaction evaluates exactly the settings snapshot that will govern
@@ -2115,6 +2125,8 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 
 		installed := false
 		reservationsDisabled := false
+		maxConcurrentIncreased := false
+		hasPendingTests := false
 		tr.settingsRefreshMu.Lock()
 		if err == nil && tr.settingsRevision == revision {
 			locked := true
@@ -2139,6 +2151,8 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 				// under mu and avoids cloning unbounded settings slices while writers
 				// are excluded.
 				reservationsDisabled = tr.settings.CapacityPlanning.PodReservationsEnabled && !loaded.CapacityPlanning.PodReservationsEnabled
+				maxConcurrentIncreased = loaded.General.MaxConcurrentTests > tr.settings.General.MaxConcurrentTests
+				hasPendingTests = tr.hasPendingTestsLocked()
 				tr.settings = loaded
 				tr.allowRetainedCredentialTransportEdits.Store(loaded.ScriptImports.AllowRetainedCredentialTransportEdits)
 				tr.maxTests = loaded.General.MaxConcurrentTests
@@ -2166,7 +2180,7 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 		tr.settingsRefreshMu.Unlock()
 		if installed {
 			tr.setNotificationSettings(loaded.Notifications)
-			if reservationsDisabled {
+			if hasPendingTests && (reservationsDisabled || maxConcurrentIncreased) {
 				go tr.promotePendingTests()
 			}
 		}
@@ -2313,6 +2327,9 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	if err := validateSystemSettings(normalized); err != nil {
 		return SystemSettings{}, err
 	}
+	if normalized.Auth.Mode == authModeLocal && (tr.durableExecutionFence || tr.scaleOutEnabled) {
+		return SystemSettings{}, fmt.Errorf("auth.mode %q uses single-controller test sessions and is not permitted when multi-controller HA or scale-out is enabled", authModeLocal)
+	}
 	tr.mu.RLock()
 	storedMetricSLADefaults := analysis.CloneMetricSLAs(tr.settings.MetricSLAs.Defaults)
 	tr.mu.RUnlock()
@@ -2406,6 +2423,7 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	if tr.settingsStore != nil {
 		tr.systemSettingsRaw = string(encoded)
 	}
+	hasPendingTests := false
 	tr.mu.Lock()
 	tr.settings = normalized
 	tr.allowRetainedCredentialTransportEdits.Store(normalized.ScriptImports.AllowRetainedCredentialTransportEdits)
@@ -2414,15 +2432,26 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	// configured reservations), so a settings change must invalidate the cache.
 	tr.invalidateCapacityAdvisoryCacheLocked()
 	tr.publishRuntimeReadinessLocked(time.Now().UTC())
+	hasPendingTests = tr.hasPendingTestsLocked()
 	tr.mu.Unlock()
 	tr.settingsAuthRefreshAt = time.Now()
 	tr.setNotificationSettings(normalized.Notifications)
 	tr.settingsRefreshMu.Unlock()
-	if currentFallback.CapacityPlanning.PodReservationsEnabled && !normalized.CapacityPlanning.PodReservationsEnabled {
-		// Disabling reservations invalidates queued recovery-spare admission.
-		// Wake the leader even if no capacity completion would otherwise retry it.
+	if hasPendingTests && ((currentFallback.CapacityPlanning.PodReservationsEnabled && !normalized.CapacityPlanning.PodReservationsEnabled) ||
+		normalized.General.MaxConcurrentTests > currentFallback.General.MaxConcurrentTests) {
+		// Disabling reservations or raising global concurrency lets queued runs
+		// proceed without waiting for another test completion.
 		go tr.promotePendingTests()
 	}
 
 	return normalized, nil
+}
+
+func (tr *TestRunner) hasPendingTestsLocked() bool {
+	for _, candidate := range tr.tests {
+		if candidate != nil && candidate.Status == "PENDING" {
+			return true
+		}
+	}
+	return false
 }

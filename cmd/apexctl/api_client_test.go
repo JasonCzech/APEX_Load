@@ -661,3 +661,32 @@ func TestPendingWaitIsCappedWhateverTheCallerDeadline(t *testing.T) {
 		t.Fatalf("want the capped pending error, got %v", err)
 	}
 }
+
+func TestDoLongSyncContextRaisesDefaultTimeoutAndRespectsCallerDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client := NewApiClient(server.URL)
+	if client.Client.Timeout != 30*time.Second {
+		t.Fatalf("default timeout = %s, want 30s", client.Client.Timeout)
+	}
+	resp, err := client.doLongSyncContextWithHeaders(context.Background(), http.MethodPost, "/api/v1/tests/t1/start", nil, "application/json", nil)
+	if err != nil {
+		t.Fatalf("doLongSyncContextWithHeaders = %v", err)
+	}
+	_ = resp.Body.Close()
+
+	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer slowServer.Close()
+	slowClient := NewApiClient(slowServer.URL)
+	shortCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	err = slowClient.startTestContext(shortCtx, "t1")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected caller deadline exceeded, got %v", err)
+	}
+}

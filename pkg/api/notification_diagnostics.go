@@ -55,7 +55,7 @@ func (s *Server) handleNotificationTest(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	if req.ExpectedRevision == "" || req.ExpectedRevision != systemSettingsRevision(settings) {
 		writeError(w, http.StatusConflict, "Settings changed. Reload and review the saved notification route before testing.")
 		return

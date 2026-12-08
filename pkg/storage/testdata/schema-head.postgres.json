@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 113,
-  "fingerprint": "f4d0319dbba25d6a4f4906acf9a5cd23366eda9f7c1bf008e14a1e260cb4de08",
+  "version": 114,
+  "fingerprint": "0b9f08abbce58a787f9f2b000340c2dc3e2b3ab230c46cd704fdad3bb12d4f82",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -2328,6 +2328,9 @@
         {"name":"idx_live_tables_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"live_tables_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"live_tables_test_id_run_incarnation_alias_key","columns":["test_id","run_incarnation","alias"],"unique":true,"origin":"unique_constraint","definition":"USING btree (test_id, run_incarnation, alias)"}
+      ],
+      "triggers": [
+        {"name":"apexload_live_tables_slot_guard","definition":"CREATE TRIGGER apexload_live_tables_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON live_tables FOR EACH ROW EXECUTE FUNCTION apexload_guard_live_tables_slot()"}
       ]
     },
     {

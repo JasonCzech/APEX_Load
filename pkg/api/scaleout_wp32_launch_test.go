@@ -635,7 +635,12 @@ func (s *wp32LaunchSlotStore) TransitionTestFromShakeout(transition storage.Test
 		s.qmu.Lock()
 		p := s.placements[transition.ID]
 		if transition.Status == "PENDING" || transition.Status == "QUEUED" || transition.Status == "SHAKEOUT_REVIEW" {
-			if p.ExecutionGeneration > 0 || p.ExecutionSlot >= 1 {
+			if transition.ReleaseSlotPlacement && (transition.Status == "PENDING" || transition.Status == "QUEUED") {
+				p.ExecutionSlot = 0
+				p.ExecutionGeneration = 0
+				p.IntendedSlot = 0
+				p.PlacementState = "unbound"
+			} else if p.ExecutionGeneration > 0 || p.ExecutionSlot >= 1 {
 				p.PlacementState = "bound_idle"
 			} else {
 				p.PlacementState = "unbound"
@@ -1328,4 +1333,112 @@ func TestScaleOutWP32CIRunAndScheduledRunOnWorkerSlot(t *testing.T) {
 		t.Fatalf("scheduled run did not execute on worker slot 1 (sched=%+v)", curSched)
 	}
 	close(backend.release)
+}
+
+func TestScaleOutWP32UnreachableWorkerAvoidedAndPinnedWait(t *testing.T) {
+	store, primary, worker := setupWP32LaunchCluster(t)
+	now := time.Now().UTC()
+	seedWP32ControllerInstanceLoad(t, store, primary, 0, 500)
+	seedWP32ControllerInstanceLoad(t, store, worker, 1, 50)
+
+	// Mark worker slot 1 unreachable on primary -> unbound placement avoids slot 1
+	// and falls back to reachable slot 0; a row already bound to slot 1 remains
+	// pinned (P8) and enters controller capacity wait.
+	workerAddr := strings.TrimPrefix(worker.http.URL, "http://")
+	primary.srv.markPeerUnreachable(worker.srv.controllerID, workerAddr)
+
+	unbound := &ManagedTest{
+		ID:        "wp32-unbound-avoid-unreachable",
+		ProjectID: storage.DefaultProjectID,
+		Name:      "Unbound test",
+		Status:    "QUEUED",
+		CreatedAt: now,
+	}
+	primary.srv.runner.mu.Lock()
+	primary.srv.runner.tests[unbound.ID] = unbound
+	primary.srv.runner.mu.Unlock()
+
+	sel, err := primary.srv.runner.selectEligibleSlotForTest(context.Background(), unbound.ID, StartTestOptions{}, false)
+	if err != nil {
+		t.Fatalf("selectEligibleSlotForTest(unbound): %v", err)
+	}
+	if sel.Candidate == nil || sel.Candidate.Slot != 0 {
+		t.Fatalf("unbound selection = %+v, want reachable slot 0", sel.Candidate)
+	}
+
+	pinned := &ManagedTest{
+		ID:             "wp32-pinned-unreachable",
+		ProjectID:      storage.DefaultProjectID,
+		Name:           "Pinned test",
+		Status:         "QUEUED",
+		CreatedAt:      now,
+		executionSlot:  1,
+		placementState: "bound_idle",
+	}
+	primary.srv.runner.mu.Lock()
+	primary.srv.runner.tests[pinned.ID] = pinned
+	primary.srv.runner.mu.Unlock()
+
+	pinnedSel, err := primary.srv.runner.selectEligibleSlotForTest(context.Background(), pinned.ID, StartTestOptions{}, false)
+	if err != nil {
+		t.Fatalf("selectEligibleSlotForTest(pinned): %v", err)
+	}
+	if pinnedSel.Candidate != nil || !pinnedSel.ControllerCapacityWait || pinnedSel.IntendedSlot != 1 {
+		t.Fatalf("pinned selection = %+v, want nil Candidate with ControllerCapacityWait=true and IntendedSlot=1", pinnedSel)
+	}
+}
+
+func (s *wp32LaunchSlotStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot int) (storage.WorkerSlotEmptiness, error) {
+	empty, err := s.SQLiteStore.CheckWorkerSlotEmptinessContext(ctx, slot)
+	if err != nil {
+		return empty, err
+	}
+	leaseName, lErr := storage.ExecutionLeaseNameForSlot(slot)
+	if lErr == nil {
+		if lState, found, _ := s.SchedulerLeaseStateContext(ctx, leaseName); found && !lState.Expired {
+			empty.LiveLease = true
+		}
+	}
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	for tid, p := range s.placements {
+		if p.GrantSlot == slot && p.PlacementState == "granted" {
+			empty.PendingGrants++
+		}
+		if p.ExecutionSlot == slot && (p.PlacementState == "in_window" || p.PlacementState == "bound_idle") {
+			rec, _ := s.SQLiteStore.GetTest(tid)
+			if rec == nil || !isTerminalTestStatus(rec.Status) || p.PlacementState == "in_window" {
+				empty.ActiveTests++
+			}
+		}
+	}
+	for _, q := range s.quotas {
+		if q != nil && q.ExecutionSlot == slot {
+			empty.QuotaReservations++
+		}
+	}
+	return empty, nil
+}
+
+func (s *wp32LaunchSlotStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, error) {
+	maxSlot, err := s.SQLiteStore.HighestActiveWorkerSlotContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	for _, p := range s.placements {
+		if p.GrantSlot >= 1 && p.PlacementState == "granted" && p.GrantSlot > maxSlot {
+			maxSlot = p.GrantSlot
+		}
+		if p.ExecutionSlot >= 1 && (p.PlacementState == "in_window" || p.PlacementState == "bound_idle") && p.ExecutionSlot > maxSlot {
+			maxSlot = p.ExecutionSlot
+		}
+	}
+	for _, q := range s.quotas {
+		if q != nil && q.ExecutionSlot >= 1 && q.ExecutionSlot > maxSlot {
+			maxSlot = q.ExecutionSlot
+		}
+	}
+	return maxSlot, nil
 }

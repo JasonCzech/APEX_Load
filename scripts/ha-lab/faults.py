@@ -40,8 +40,8 @@ def _done(kind: str, verified: bool, **fields) -> dict:
 
 
 def _service(name: str) -> str:
-    known = halab.CONTROLLERS + halab.GENERATORS + ("postgres", "redis", "target", "sinks", "edge",
-                                                    "toxiproxy-1", "toxiproxy-2", "toxiproxy-3")
+    known = halab.ALL_CONTROLLERS + halab.GENERATORS + ("postgres", "redis", "target", "sinks", "edge",
+                                                        "toxiproxy-1", "toxiproxy-2", "toxiproxy-3", "toxiproxy-4")
     if name not in known:
         raise LabError(f"not a lab service: {name!r}")
     return name
@@ -165,7 +165,7 @@ def slow_close(link: str, ms: int) -> dict:
 
 def heal(controller: str = "all") -> dict:
     """Remove every link fault, packet-loss rule and network isolation for one controller or all."""
-    targets = halab.CONTROLLERS if controller == "all" else (controller,)
+    targets = halab.active_controllers() if controller == "all" else (controller,)
     remaining: dict[str, dict] = {}
     for name in targets:
         halab.controller_index(name)
@@ -368,9 +368,12 @@ def probe(link: str, wait: float = 3.0) -> dict:
             command = f"pg_isready -h pg -p 5432 -t {int(wait)} >/dev/null 2>&1"
         elif proxy == "redis":
             command = f"timeout {wait} redis-cli -h cache -p 6379 ping 2>&1 | grep -Eq 'PONG|NOAUTH'"
+        elif proxy.startswith("peer-"):
+            port = halab.PROXY_PORTS[proxy]
+            command = f"curl -fsS --max-time {int(max(1, wait))} http://{proxy}:{port}/api/v1/system/health >/dev/null 2>&1"
         else:
             # A gRPC server sends its HTTP/2 SETTINGS frame as soon as a connection opens.
-            port = 9090 + int(proxy.split("-")[1])
+            port = halab.PROXY_PORTS.get(proxy) or (9090 + int(proxy.split("-")[1]))
             command = f"test \"$(timeout {wait} nc {proxy} {port} </dev/null 2>/dev/null | head -c 1 | wc -c)\" -ge 1"
         result = halab.tools(f"ctl-{index}", "sh", "-c", command, timeout=wait + 20)
         answers[proxy] = result.returncode == 0

@@ -1876,6 +1876,15 @@ func (o *sqliteStoreOverlay) CreateProvisioningRequestIfAbsent(a0 *storage.Provi
 	return o.base().CreateProvisioningRequestIfAbsent(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateProvisioningRequestIfAbsentIfLeaseTermHeld(a0 context.Context, a1 string, a2 string, a3 uint64, a4 *storage.ProvisioningRequest) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateProvisioningRequestIfAbsentIfLeaseTermHeld(context.Context, string, string, uint64, *storage.ProvisioningRequest) (bool, bool, error)
+	}); ok {
+		return fake.CreateProvisioningRequestIfAbsentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().CreateProvisioningRequestIfAbsentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) CreateRCAAnalysis(a0 string, a1 string, a2 string, a3 []byte, a4 time.Time) (*storage.RCAAnalysis, bool, error) {
 	if fake, ok := o.fake.(interface {
 		CreateRCAAnalysis(string, string, string, []byte, time.Time) (*storage.RCAAnalysis, bool, error)
@@ -2607,6 +2616,15 @@ func (o *sqliteStoreOverlay) DeleteGeneratorMetadata(a0 string) error {
 		return fake.DeleteGeneratorMetadata(a0)
 	}
 	return o.base().DeleteGeneratorMetadata(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteGeneratorMetadataIfLeaseTermHeld(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteGeneratorMetadataIfLeaseTermHeld(context.Context, string, string, uint64, string) (bool, error)
+	}); ok {
+		return fake.DeleteGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().DeleteGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) DeleteGitHubCheckIntent(a0 string) error {
@@ -4765,6 +4783,15 @@ func (o *sqliteStoreOverlay) HideEvaluationJob(a0 string, a1 string, a2 time.Tim
 	return o.base().HideEvaluationJob(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) HighestActiveWorkerSlotContext(a0 context.Context) (int, error) {
+	if fake, ok := o.fake.(interface {
+		HighestActiveWorkerSlotContext(context.Context) (int, error)
+	}); ok {
+		return fake.HighestActiveWorkerSlotContext(a0)
+	}
+	return o.base().HighestActiveWorkerSlotContext(a0)
+}
+
 func (o *sqliteStoreOverlay) HoldRunArchiveReplicaFloor(a0 string, a1 string, a2 string, a3 string, a4 string, a5 int, a6 string, a7 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		HoldRunArchiveReplicaFloor(string, string, string, string, string, int, string, string) (bool, error)
@@ -6534,6 +6561,15 @@ func (o *sqliteStoreOverlay) MarkProjectLiveTableAttachmentSettled(a0 context.Co
 	return o.base().MarkProjectLiveTableAttachmentSettled(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) MaxExecutionLeaseGenerationContext(a0 context.Context) (uint64, error) {
+	if fake, ok := o.fake.(interface {
+		MaxExecutionLeaseGenerationContext(context.Context) (uint64, error)
+	}); ok {
+		return fake.MaxExecutionLeaseGenerationContext(a0)
+	}
+	return o.base().MaxExecutionLeaseGenerationContext(a0)
+}
+
 func (o *sqliteStoreOverlay) MoveFolder(a0 string, a1 *string) error {
 	if fake, ok := o.fake.(interface{ MoveFolder(string, *string) error }); ok {
 		return fake.MoveFolder(a0, a1)
@@ -6686,6 +6722,15 @@ func (o *sqliteStoreOverlay) PatchGeneratorMetadataIfCapacityAttemptHeld(a0 stri
 		return fake.PatchGeneratorMetadataIfCapacityAttemptHeld(a0, a1, a2, a3, a4, a5, a6)
 	}
 	return o.base().PatchGeneratorMetadataIfCapacityAttemptHeld(a0, a1, a2, a3, a4, a5, a6)
+}
+
+func (o *sqliteStoreOverlay) PatchGeneratorMetadataIfLeaseTermHeld(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string, a5 storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error) {
+	if fake, ok := o.fake.(interface {
+		PatchGeneratorMetadataIfLeaseTermHeld(context.Context, string, string, uint64, string, storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error)
+	}); ok {
+		return fake.PatchGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().PatchGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4, a5)
 }
 
 func (o *sqliteStoreOverlay) PatchMonitoringCollector(a0 string, a1 string, a2 *string, a3 *string, a4 *string, a5 *[]string) (bool, error) {
@@ -7166,6 +7211,15 @@ func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseTermIfTestsIdle(a0 context.Con
 	return o.base().ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 uint64, a6 int, a7 int, a8 *time.Time, a9 bool) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(context.Context, string, uint64, string, int, uint64, int, int, *time.Time, bool) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+	}
+	return o.base().ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+}
+
 func (o *sqliteStoreOverlay) ReleaseTestQuotaReservationFloorIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 int, a6 *time.Time, a7 bool) (bool, *storage.TestQuotaReservation, error) {
 	if fake, ok := o.fake.(interface {
 		ReleaseTestQuotaReservationFloorIfLeaseHeld(context.Context, string, uint64, string, int, int, *time.Time, bool) (bool, *storage.TestQuotaReservation, error)
@@ -7430,6 +7484,15 @@ func (o *sqliteStoreOverlay) ResetUnboundIntendedSlotsContext(a0 context.Context
 	return o.base().ResetUnboundIntendedSlotsContext(a0)
 }
 
+func (o *sqliteStoreOverlay) ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 uint64, a6 int, a7 *time.Time) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(context.Context, string, uint64, string, int, uint64, int, *time.Time) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
 func (o *sqliteStoreOverlay) ResizeTestQuotaReservationIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 *time.Time) (bool, *storage.TestQuotaReservation, error) {
 	if fake, ok := o.fake.(interface {
 		ResizeTestQuotaReservationIfLeaseHeld(context.Context, string, uint64, string, int, *time.Time) (bool, *storage.TestQuotaReservation, error)
@@ -7660,6 +7723,15 @@ func (o *sqliteStoreOverlay) RotateSchedulerLeaseTerm(a0 context.Context, a1 str
 		return fake.RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
 	}
 	return o.base().RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
+}
+
+func (o *sqliteStoreOverlay) RotateSchedulerLeaseTermAtLeast(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string, a5 time.Duration, a6 []string, a7 uint64) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		RotateSchedulerLeaseTermAtLeast(context.Context, string, string, uint64, string, time.Duration, []string, uint64) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.RotateSchedulerLeaseTermAtLeast(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().RotateSchedulerLeaseTermAtLeast(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
 func (o *sqliteStoreOverlay) RotateServiceAccountKey(a0 string, a1 string, a2 time.Time) error {

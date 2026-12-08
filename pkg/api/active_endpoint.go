@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -50,6 +51,44 @@ type ExecutionReadinessResponse struct {
 // traffic, while the active EndpointSlice and operators can verify that only an
 // admitted leader is eligible for CI/execution mutations.
 func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request) {
+	wantSlot := 0
+	explicitSlot := false
+	if r != nil && r.URL != nil {
+		if rawSlot := strings.TrimSpace(r.URL.Query().Get("slot")); rawSlot != "" {
+			parsedSlot, convErr := strconv.Atoi(rawSlot)
+			if convErr != nil || parsedSlot < 0 {
+				writeError(w, http.StatusBadRequest, "invalid execution slot")
+				return
+			}
+			wantSlot = parsedSlot
+			explicitSlot = true
+		}
+	}
+	if explicitSlot && wantSlot >= 1 {
+		leader := s != nil && s.scaleOutEnabled && s.runner != nil && s.runner.isExecutionLeader() && s.runner.runnerExecutionSlot() == wantSlot
+		response := ExecutionReadinessResponse{
+			Status:          readinessStatusNotReady,
+			GeneratedAt:     time.Now().UTC(),
+			HAEnabled:       s != nil && s.haExecution,
+			ExecutionLeader: leader,
+			Message:         "controller does not hold the requested worker execution slot",
+		}
+		status := http.StatusServiceUnavailable
+		if leader {
+			response.Status = readinessStatusReady
+			response.Message = "controller is ready for the requested worker execution slot"
+			status = http.StatusOK
+		} else if s != nil && s.leadership != nil && s.scaleOutEnabled && s.leadership.slot() == wantSlot && s.leadership.IsLeader() {
+			if recovering, startedAt, attempts := s.executionRecovery.snapshot(); recovering {
+				response.Recovering = true
+				response.RecoveryStartedAt = &startedAt
+				response.RecoveryFailedAttempts = attempts
+				response.Message = "controller holds the worker execution lease but has not finished recovery"
+			}
+		}
+		writeJSON(w, status, response)
+		return
+	}
 	leader := s.isPrimaryExecutionLeader()
 	configured, published := s.activeExecutionEndpointState()
 	ready := leader && (!configured || published)
@@ -70,7 +109,7 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request
 	} else if leader && configured {
 		response.Message = "execution leader has not published its active routing endpoint"
 	}
-	if s != nil && s.leadership != nil && s.leadership.IsLeader() {
+	if s != nil && s.leadership != nil && (!s.scaleOutEnabled || s.leadership.slot() == 0) && s.leadership.IsLeader() {
 		if recovering, startedAt, attempts := s.executionRecovery.snapshot(); recovering && !leader {
 			response.Recovering = true
 			response.RecoveryStartedAt = &startedAt
@@ -121,7 +160,7 @@ func (s *Server) executionReadinessCallerAuthenticated(r *http.Request) bool {
 	if !requestCarriesCredentialMaterial(r, settings) {
 		return false
 	}
-	resolution, err := options.resolveRequestAuth(r, settings, s.store)
+	resolution, err := resolveRequestAuthPreflight(r, settings, s.store, options.localAuthGeneration())
 	return err == nil && (resolution.User != nil || resolution.ServiceAccount != nil)
 }
 

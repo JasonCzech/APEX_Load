@@ -1688,4 +1688,7 @@ type TestShakeoutTransition struct {
 	ExecutionLeaseName       string
 	ExecutionLeaseOwnerID    string
 	ExecutionLeaseGeneration uint64
+	// ReleaseSlotPlacement clears worker slot affinity back to unbound slot 0
+	// when reverting from SHAKEOUT before any generator execution began.
+	ReleaseSlotPlacement bool
 }

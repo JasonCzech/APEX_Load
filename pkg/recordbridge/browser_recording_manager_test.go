@@ -2,11 +2,14 @@ package recordbridge
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -1564,5 +1567,55 @@ func TestBrowserHTTPServiceAndConversionScrubSensitiveContract(t *testing.T) {
 		if strings.Contains(string(encodedHTTPScript), leaked) {
 			t.Fatalf("scrub_sensitive companion HTTP script leaked %q: %s", leaked, encodedHTTPScript)
 		}
+	}
+}
+
+func TestHandleExportBrowserRecordingStorageStateDeletesLocalCopyOnReplicationFailure(t *testing.T) {
+	exportDir := t.TempDir()
+	t.Setenv("APEXLOAD_EXPORT_DIR", exportDir)
+
+	m := NewBrowserRecordingManager(newTestEventSink())
+	artifact := recordedBrowserArtifact()
+	artifact.StorageState = []byte(`{"cookies":[{"name":"sid","value":"secret"}]}`)
+	fake := newFakeBrowserRecorder(artifact)
+	fake.install(m)
+
+	started, err := m.Start(BrowserRecordingStartRequest{
+		Name:      "State Export",
+		StartURL:  "https://shop.example/login",
+		ProjectID: "proj-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Stop(started.ID); !ok {
+		t.Fatal("Stop() did not find session")
+	}
+	waitForRecordingStatus(t, m, started.ID, BrowserRecordingStopped)
+
+	svc := &Service{
+		Recording: m,
+		ReplicateBrowserStorageState: func(ctx context.Context, projectDir, stateFile string, raw []byte, savedAt time.Time) (bool, error) {
+			return false, errors.New("object store down")
+		},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/browser-recorder/sessions/"+started.ID+"/storage-state?persist_only=true", nil)
+	req.SetPathValue("id", started.ID)
+	rec := httptest.NewRecorder()
+	svc.HandleExportBrowserRecordingStorageState(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("persist_only status on replication failure = %d, want 500 body=%s", rec.Code, rec.Body.String())
+	}
+
+	var leftover []string
+	storageDir := filepath.Join(exportDir, browserStorageStateDir)
+	_ = filepath.WalkDir(storageDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr == nil && d != nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".json") {
+			leftover = append(leftover, path)
+		}
+		return nil
+	})
+	if len(leftover) != 0 {
+		t.Fatalf("expected local storage state copy deleted on replication failure, found %v", leftover)
 	}
 }

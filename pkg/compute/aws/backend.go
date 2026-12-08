@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -333,6 +334,16 @@ func (b *Backend) Reconcile(ctx context.Context, request compute.CapacityRequest
 		if profile != nil && strings.TrimSpace(profile.TemplateRevision) != "" {
 			taskDefinition = strings.TrimSpace(profile.TemplateRevision)
 		}
+		envVars := []any{
+			map[string]string{"name": "APEXLOAD_GENERATOR_ID", "value": generatorID},
+			map[string]string{"name": "APEXLOAD_LAUNCH_NONCE", "value": intent.LaunchNonce},
+			map[string]string{"name": "APEXLOAD_EXECUTION_TARGET_ID", "value": request.ExecutionTargetID},
+			map[string]string{"name": "APEXLOAD_GENERATOR_LIFECYCLE", "value": "burst"},
+			map[string]string{"name": "APEXLOAD_GENERATOR_CONNECTIVITY_MODE", "value": b.Target.ConnectivityMode},
+		}
+		if b.Target.ExecutionSlot > 0 {
+			envVars = append(envVars, map[string]string{"name": "APEXLOAD_EXECUTION_SLOT", "value": strconv.Itoa(b.Target.ExecutionSlot)})
+		}
 		input := map[string]any{
 			"cluster": spec.Cluster, "taskDefinition": taskDefinition,
 			"count": 1, "clientToken": clientToken, "startedBy": boundedStartedBy(request.OperationID),
@@ -341,13 +352,7 @@ func (b *Backend) Reconcile(ctx context.Context, request compute.CapacityRequest
 				"subnets": spec.Subnets, "securityGroups": spec.SecurityGroups, "assignPublicIp": strings.ToUpper(first(spec.AssignPublicIP, "disabled")),
 			}},
 			"overrides": map[string]any{"containerOverrides": []any{map[string]any{
-				"name": first(b.ContainerName, "generator"), "environment": []any{
-					map[string]string{"name": "APEXLOAD_GENERATOR_ID", "value": generatorID},
-					map[string]string{"name": "APEXLOAD_LAUNCH_NONCE", "value": intent.LaunchNonce},
-					map[string]string{"name": "APEXLOAD_EXECUTION_TARGET_ID", "value": request.ExecutionTargetID},
-					map[string]string{"name": "APEXLOAD_GENERATOR_LIFECYCLE", "value": "burst"},
-					map[string]string{"name": "APEXLOAD_GENERATOR_CONNECTIVITY_MODE", "value": b.Target.ConnectivityMode},
-				},
+				"name": first(b.ContainerName, "generator"), "environment": envVars,
 			}}},
 			"tags": []any{
 				map[string]string{"key": "apexload.io/controller-id", "value": b.ControllerID},
