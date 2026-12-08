@@ -49,6 +49,10 @@ const (
 	// reportVerdictConflictCommentarySavedCode: the commentary was saved, but
 	// the verdict changed at the same time and was not.
 	reportVerdictConflictCommentarySavedCode = "verdict_conflict_commentary_saved"
+	// reportArchiveUnavailableCode (503): nothing was saved; the run's
+	// archive could not be read to tell generated text from the analyst's.
+	// Retryable.
+	reportArchiveUnavailableCode = "report_archive_unavailable"
 )
 
 // handleGetReportAnnotations returns the analyst commentary for a test+profile,
@@ -134,24 +138,41 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	// Text already stored stays as stored. Text new to the row that is
 	// generated text sent back unedited is stored empty, so it keeps
 	// regenerating for whichever population a page later asks for. The
-	// archive report is built only when new text needs that comparison;
-	// without it, new text is stored as sent.
+	// archive report is built only when new text needs that comparison.
+	// The text a read seeds without archive evidence is generated text too,
+	// so it is never frozen into a row that later exports show.
 	narrative := strings.TrimSpace(req.ExecutiveNarrative)
-	unchangedNarrative := previous != nil && narrative != "" && previous.ExecutiveNarrative == narrative
+	unchangedNarrative := previous != nil && narrative != "" && strings.TrimSpace(previous.ExecutiveNarrative) == narrative
 	newComment := func(id, text string) bool {
-		return strings.TrimSpace(text) != "" && (previous == nil || previous.SectionComments[id] != text)
+		text = strings.TrimSpace(text)
+		return text != "" && (previous == nil || strings.TrimSpace(previous.SectionComments[id]) != text)
 	}
 	title := strings.TrimSpace(req.Title)
-	newTitle := title != "" && (previous == nil || previous.Title != title)
+	newTitle := title != "" && (previous == nil || strings.TrimSpace(previous.Title) != title)
 	needsReport := narrative != "" && !unchangedNarrative || newTitle
 	for id, text := range req.SectionComments {
 		needsReport = needsReport || newComment(id, text)
 	}
 	var report *RunArchiveReport
-	var generated []*ReportAnnotations
+	generated := []*ReportAnnotations{defaultReportAnnotations(nil, testID, profile)}
 	if needsReport {
-		if report = s.tryBuildRunArchiveReport(r.Context(), testID); report != nil {
-			generated = generatedReportAnnotations(report, testID, profile)
+		var hasArchive bool
+		report, hasArchive = s.loadRunArchiveReport(r.Context(), testID)
+		switch {
+		case report != nil:
+			generated = append(generated, generatedReportAnnotations(report, testID, profile)...)
+		case hasArchive:
+			// The run has an archive that could not be read just now. The
+			// text sent may be its generated text, which must not be stored
+			// as the analyst's, so nothing is saved and the save can be
+			// retried. The message is fixed text (no internal detail), so it
+			// is sent as is rather than through writeError's 5xx redaction.
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error": "the run's archived report could not be read to check the commentary against its generated text; nothing was saved, try again shortly",
+				"code":  reportArchiveUnavailableCode,
+			})
+			return
 		}
 	}
 	var generatedNarrative *ReportAnnotations
@@ -222,7 +243,7 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	// verdict set from a page that resends the commentary as loaded) leaves
 	// the row and its revision alone: the revision another editor of this
 	// audience holds stays current. The revision check still applies.
-	commentaryChanged := !reportCommentaryEqual(ann, previous)
+	commentaryChanged := !reportCommentaryEqual(profile, ann, previous)
 	var updated bool
 	if commentaryChanged {
 		updated, err = saveReportAnnotationsIfUnchanged(s.store, ann, req.ExpectedUpdatedAt)
@@ -277,6 +298,14 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusInternalServerError, "report commentary was saved but the analyst verdict was not: "+err.Error())
 			return
 		}
+		if !saved && !commentaryChanged {
+			// Nothing was written: the commentary was already as sent.
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "the analyst verdict was changed from another report audience at the same time; nothing was saved, reload the latest revision before saving",
+				"code":  reportVerdictConflictCode,
+			})
+			return
+		}
 		if !saved {
 			writeJSON(w, http.StatusConflict, map[string]string{
 				"error": "report commentary was saved, but the analyst verdict changed from another report audience at the same time; reload and set the verdict again",
@@ -287,12 +316,16 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	}
 	applyRunReportVerdict(ann, currentVerdict)
 
-	projectID, _, _ := resolveTestProjectID(r, s.store)
-	s.recordAuditEvent(r, "report.annotations.update", "success", "test", testID, projectID, map[string]any{
-		"profile":            profile,
-		"verdict_changed":    verdictChanged,
-		"commentary_changed": commentaryChanged,
-	})
+	// A save that changed nothing (the editor resent what is stored) is not
+	// an update and records no event.
+	if verdictChanged || commentaryChanged {
+		projectID, _, _ := resolveTestProjectID(r, s.store)
+		s.recordAuditEvent(r, "report.annotations.update", "success", "test", testID, projectID, map[string]any{
+			"profile":            profile,
+			"verdict_changed":    verdictChanged,
+			"commentary_changed": commentaryChanged,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, reportAnnotationsResponse{
 		Annotations: ann,
@@ -304,18 +337,27 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 // archive exists and materializes, otherwise nil (commentary defaults still
 // render from generic text in that case).
 func (s *Server) tryBuildRunArchiveReport(ctx context.Context, testID string) *RunArchiveReport {
+	report, _ := s.loadRunArchiveReport(ctx, testID)
+	return report
+}
+
+// loadRunArchiveReport returns the archived report for a test (nil when it
+// cannot be built) and whether the run has an archive record that is
+// available: a nil report for such a run is a failure to build it, worth
+// retrying, not an absent archive.
+func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, bool) {
 	record, ok := s.runner.GetRunArchiveContext(ctx, testID)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return nil
+		return nil, true
 	}
 	defer lease.Release()
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
 	if err != nil {
-		return nil
+		return nil, true
 	}
-	return report
+	return report, true
 }

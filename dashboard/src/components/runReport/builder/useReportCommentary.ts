@@ -131,13 +131,15 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     const request = ++generation.current
     if (!profile) return
     setLoadError('')
-    setConflict(false)
     setError('')
     try {
       const response = await api.getTestReportAnnotations(testId, profile, { population: populationRef.current })
       if (request !== generation.current) return
       setSections(response.sections || [])
       apply(response.annotations, commentaryKey(testId, profile))
+      // The conflict holds until the latest revision is applied: a save made
+      // while a reload is in flight would still send the revision replaced.
+      setConflict(false)
     } catch (reason) {
       if (request !== generation.current) return
       forget()
@@ -146,11 +148,14 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   }, [api, apply, forget, profile, setConflict, testId])
 
   useEffect(() => {
+    // Another run or audience: its conflict does not carry over, and with
+    // nothing loaded no save is sent until it has.
     forget()
+    setConflict(false)
     setStatus('')
     void load()
     return () => { generation.current += 1 }
-  }, [forget, load])
+  }, [forget, load, setConflict])
 
   // Test notes can be inserted into the commentary by those who save it.
   useEffect(() => {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -566,21 +567,266 @@ func TestStoredGeneratedNarrativeSurvivesVerdictOnlySave(t *testing.T) {
 	}
 }
 
-// Without an archive report nothing is reclassified: new text is stored as
-// sent, even when it equals the no-evidence defaults.
+// Without an archive the no-evidence defaults a read seeds are generated
+// text: sent back, they are stored empty, never frozen into the row. Text
+// the analyst wrote is stored as sent.
 func TestSaveWithoutArchiveStoresTextAsSent(t *testing.T) {
 	server, testID := newReportAnnotationsTestServer(t)
 	defaults := defaultReportAnnotations(nil, testID, "executive")
 	risks := defaultRiskComment(nil)
-	body, _ := json.Marshal(reportAnnotationsRequest{ExecutiveNarrative: defaults.ExecutiveNarrative, NarrativePopulation: "transaction", SectionComments: map[string]string{"risks": risks}})
-	resp := httptest.NewRecorder()
-	server.mux.ServeHTTP(resp, httptest.NewRequest(http.MethodPut, "/api/v1/tests/"+testID+"/report/annotations?profile=executive", bytes.NewReader(body)))
-	if resp.Code != http.StatusOK {
-		t.Fatalf("PUT: %d %s", resp.Code, resp.Body.String())
+	shown := getReportAnnotations(t, server, testID, "executive")
+	if shown.Title != defaults.Title || shown.ExecutiveNarrative != defaults.ExecutiveNarrative {
+		t.Fatalf("no-archive read = %q / %q, want the no-evidence defaults", shown.Title, shown.ExecutiveNarrative)
+	}
+	saved := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", reportAnnotationsRequest{Title: shown.Title, ExecutiveNarrative: shown.ExecutiveNarrative, NarrativePopulation: "transaction", SectionComments: map[string]string{"risks": risks}}))
+	if saved.Title != defaults.Title || saved.ExecutiveNarrative != defaults.ExecutiveNarrative {
+		t.Fatalf("PUT response should show the text sent: %+v", saved)
 	}
 	stored, err := loadReportAnnotations(server.store, testID, "executive")
-	if err != nil || stored.ExecutiveNarrative != defaults.ExecutiveNarrative || stored.SectionComments["risks"] != risks || stored.NarrativePopulation != "transaction" {
+	if err != nil || stored.Title != "" || stored.ExecutiveNarrative != "" || stored.NarrativePopulation != "" || stored.SectionComments["risks"] != risks {
 		t.Fatalf("stored commentary %+v %v", stored, err)
+	}
+
+	own := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", reportAnnotationsRequest{ExpectedUpdatedAt: saved.UpdatedAt, Title: "Own title", ExecutiveNarrative: "Own narrative.", NarrativePopulation: "transaction", SectionComments: map[string]string{"risks": risks}}))
+	stored, err = loadReportAnnotations(server.store, testID, "executive")
+	if err != nil || own.UpdatedAt.IsZero() || stored.Title != "Own title" || stored.ExecutiveNarrative != "Own narrative." || stored.NarrativePopulation != "transaction" {
+		t.Fatalf("stored hand-written commentary %+v %v", stored, err)
+	}
+}
+
+// A verdict set on a run without an archive resends the no-evidence
+// defaults: that is no commentary change, so no row is written and the
+// revision stays where it was.
+func TestNoArchiveVerdictOnlySaveKeepsRevision(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	fresh := getReportAnnotations(t, server, testID, "engineer")
+	saved := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "engineer", resendWithVerdict(fresh, "Pass", "no archive")))
+	if !saved.UpdatedAt.IsZero() || saved.VerdictOverride != "Pass" {
+		t.Fatalf("verdict on an unsaved no-archive audience = %+v", saved)
+	}
+	if stored, err := loadReportAnnotations(server.store, testID, "engineer"); err != nil || stored != nil {
+		t.Fatalf("verdict-only save stored commentary %+v %v", stored, err)
+	}
+
+	// A saved audience whose title and narrative were cleared: the read seeds
+	// the defaults again, and a verdict resent with them keeps the row.
+	first := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "engineer", reportAnnotationsRequest{SectionComments: map[string]string{"overview": "Hand-written overview."}, VerdictOverride: "Pass", VerdictExplanation: "no archive", ExpectedVerdictUpdatedAt: saved.VerdictUpdatedAt}))
+	records, err := reportRecordStore(server.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBefore, err := records.GetRunReportAnnotations(testID, "engineer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded := getReportAnnotations(t, server, testID, "engineer")
+	if seeded.Title == "" || seeded.ExecutiveNarrative == "" {
+		t.Fatalf("read did not seed the defaults: %+v", seeded)
+	}
+	verdict := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "engineer", resendWithVerdict(seeded, "Fail", "still no archive")))
+	if !verdict.UpdatedAt.Equal(first.UpdatedAt) || verdict.VerdictOverride != "Fail" {
+		t.Fatalf("verdict over the no-evidence defaults moved the revision: %v (want %v)", verdict.UpdatedAt, first.UpdatedAt)
+	}
+	if rawAfter, err := records.GetRunReportAnnotations(testID, "engineer"); err != nil || rawAfter != rawBefore {
+		t.Fatalf("verdict-only save rewrote the row (%v):\n%s\n%s", err, rawBefore, rawAfter)
+	}
+}
+
+// hideRunArchive makes a run's archive absent (no record the runner serves)
+// until the returned function restores it.
+func hideRunArchive(t *testing.T, server *Server, testID string) func() {
+	t.Helper()
+	server.runner.mu.Lock()
+	record := server.runner.archives[testID]
+	delete(server.runner.archives, testID)
+	server.runner.mu.Unlock()
+	hidden := record.ManifestPath + ".hidden"
+	if err := os.Rename(record.ManifestPath, hidden); err != nil {
+		t.Fatal(err)
+	}
+	server.archiveReadCaches().reports.deleteTest(testID)
+	return func() {
+		t.Helper()
+		if err := os.Rename(hidden, record.ManifestPath); err != nil {
+			t.Fatal(err)
+		}
+		server.runner.mu.Lock()
+		server.runner.archives[testID] = record
+		server.runner.mu.Unlock()
+	}
+}
+
+// The no-evidence defaults saved while the archive was absent are stored
+// empty, so once the archive is readable the page and exports show its
+// generated text, not "No archived run evidence".
+func TestNoArchiveDefaultsRegenerateOnceArchiveReadable(t *testing.T) {
+	server, report := narrativeRouteServer(t)
+	restore := hideRunArchive(t, server, "narrative-run")
+	_, shown, _ := getNarrative(t, server, "profile=engineer")
+	noEvidence := defaultReportAnnotations(nil, "narrative-run", "engineer")
+	if shown.ExecutiveNarrative != noEvidence.ExecutiveNarrative || shown.Title != noEvidence.Title {
+		t.Fatalf("hidden archive read = %q / %q", shown.Title, shown.ExecutiveNarrative)
+	}
+	sent := resendWithVerdict(shown, "Pass", "without evidence")
+	sent.SectionComments = map[string]string{"overview": "Hand-written overview."}
+	saveNarrative(t, server, "engineer", sent)
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored == nil || stored.Title != "" || stored.ExecutiveNarrative != "" || stored.SectionComments["overview"] != "Hand-written overview." {
+		t.Fatalf("stored commentary %+v %v", stored, err)
+	}
+
+	restore()
+	want := defaultReportAnnotations(report, "narrative-run", "engineer")
+	_, ann, _ := getNarrative(t, server, "profile=engineer")
+	if ann.ExecutiveNarrative != want.ExecutiveNarrative || ann.Title != want.Title || ann.SectionComments["overview"] != "Hand-written overview." {
+		t.Fatalf("readable archive read = %q / %q / %q, want the generated text", ann.Title, ann.ExecutiveNarrative, ann.SectionComments["overview"])
+	}
+}
+
+// A run whose archive exists but cannot be read during the save: new text
+// cannot be checked against the generated text, so the save is refused as
+// retryable rather than storing generated text as the analyst's. A save
+// with no new text does not need the archive and goes through.
+func TestSaveWithUnreadableArchiveIsRetryable(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	_, shown, _ := getNarrative(t, server, "profile=engineer")
+	server.runner.mu.Lock()
+	record := server.runner.archives["narrative-run"]
+	server.runner.mu.Unlock()
+	hidden := record.ManifestPath + ".hidden"
+	if err := os.Rename(record.ManifestPath, hidden); err != nil {
+		t.Fatal(err)
+	}
+	server.archiveReadCaches().reports.deleteTest("narrative-run")
+
+	resp := putReportAnnotations(t, server, "narrative-run", "engineer", resendWithVerdict(shown, "Pass", "unreadable"))
+	if resp.Code != http.StatusServiceUnavailable || reportAnnotationsErrorBody(t, resp)["code"] != reportArchiveUnavailableCode || !strings.Contains(resp.Body.String(), "try again") || resp.Header().Get("Retry-After") == "" {
+		t.Fatalf("PUT with an unreadable archive = %d %s, want 503", resp.Code, resp.Body.String())
+	}
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
+		t.Fatalf("refused save stored commentary %+v %v", stored, err)
+	}
+	if got := getReportAnnotations(t, server, "narrative-run", "engineer"); got.VerdictOverride != "" {
+		t.Fatalf("refused save stored the verdict %q", got.VerdictOverride)
+	}
+	if ok := putReportAnnotations(t, server, "narrative-run", "engineer", reportAnnotationsRequest{VerdictOverride: "Pass", VerdictExplanation: "no new text"}); ok.Code != http.StatusOK {
+		t.Fatalf("PUT without new text = %d %s", ok.Code, ok.Body.String())
+	}
+
+	if err := os.Rename(hidden, record.ManifestPath); err != nil {
+		t.Fatal(err)
+	}
+	retried := resendWithVerdict(shown, "Pass", "no new text")
+	retried.ExpectedVerdictUpdatedAt = nil
+	saveNarrative(t, server, "engineer", retried)
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
+		t.Fatalf("retried save of generated text stored commentary %+v %v", stored, err)
+	}
+}
+
+// Rows saved by older code differ from what a save stores only in ways a
+// read does not show ("Not provided" comments, untrimmed text, findings not
+// yet normalized, a population on the audit narrative): a verdict-only save
+// keeps them and their revision.
+func TestVerdictOnlySaveKeepsLegacyRows(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	savedAt := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	rows := map[string]*ReportAnnotations{
+		"engineer": {
+			TestID: testID, Profile: "engineer", Title: "  Hand title ", PreparedBy: " Ana ", ExecutiveNarrative: "  Hand narrative.  ",
+			SectionComments: map[string]string{"overview": "Not provided", "performance": " Hand performance. ", "errors": "  "},
+			Findings:        []ReportFinding{{Title: " Slow login ", Severity: "warning"}},
+			UpdatedAt:       savedAt, UpdatedBy: "old",
+		},
+		"audit": {
+			TestID: testID, Profile: "audit", ExecutiveNarrative: "Audit notes.", NarrativePopulation: "action", NarrativePopulationVersion: 2,
+			SectionComments: map[string]string{"approvals": " Not provided "}, UpdatedAt: savedAt, UpdatedBy: "old",
+		},
+	}
+	records, err := reportRecordStore(server.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for profile, row := range rows {
+		if err := saveReportAnnotations(server.store, row); err != nil {
+			t.Fatal(err)
+		}
+		rawBefore, err := records.GetRunReportAnnotations(testID, profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded := getReportAnnotations(t, server, testID, profile)
+		saved := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, profile, resendWithVerdict(loaded, "Pass", "legacy "+profile)))
+		if !saved.UpdatedAt.Equal(savedAt) {
+			t.Fatalf("%s verdict-only save moved the revision to %v", profile, saved.UpdatedAt)
+		}
+		if rawAfter, err := records.GetRunReportAnnotations(testID, profile); err != nil || rawAfter != rawBefore {
+			t.Fatalf("%s verdict-only save rewrote the legacy row (%v):\n%s\n%s", profile, err, rawBefore, rawAfter)
+		}
+	}
+	// A real edit still writes.
+	loaded := getReportAnnotations(t, server, testID, "engineer")
+	edit := resendWithVerdict(loaded, loaded.VerdictOverride, loaded.VerdictExplanation)
+	edit.Title = "Hand title, revised"
+	if saved := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "engineer", edit)); !saved.UpdatedAt.After(savedAt) {
+		t.Fatalf("an edit kept the legacy revision %v", saved.UpdatedAt)
+	}
+}
+
+// A save whose commentary is already stored and whose verdict lost its race
+// wrote nothing: it says so (verdict_conflict), not that the commentary was
+// saved.
+func TestUnchangedCommentaryVerdictRaceSavesNothing(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	raceID := "report-annotations-verdict-race-unchanged"
+	if err := store.SaveTest(&storage.TestRecord{ID: raceID, ProjectID: storage.DefaultProjectID, Name: "Race Run", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	raceServer := NewServer(ServerConfig{Store: verdictRaceStore{store}})
+	raceServer.runner.mu.Lock()
+	raceServer.runner.tests[raceID] = &ManagedTest{ID: raceID, Name: "Race Run", Status: "COMPLETE"}
+	raceServer.runner.mu.Unlock()
+	loaded := getReportAnnotations(t, raceServer, raceID, "executive")
+	resp := putReportAnnotations(t, raceServer, raceID, "executive", resendWithVerdict(loaded, "Fail", "raced"))
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("raced verdict-only PUT = %d, want 409 (%s)", resp.Code, resp.Body.String())
+	}
+	if body := reportAnnotationsErrorBody(t, resp); body["code"] != reportVerdictConflictCode || strings.Contains(body["error"], "commentary was saved") {
+		t.Fatalf("raced verdict-only body = %#v, want code %q and no saved claim", body, reportVerdictConflictCode)
+	}
+	if stored, err := loadReportAnnotations(store, raceID, "executive"); err != nil || stored != nil {
+		t.Fatalf("raced verdict-only save stored commentary %+v %v", stored, err)
+	}
+}
+
+// A save that changes neither the verdict nor the commentary is not an
+// update: it records no audit event.
+func TestNoOpReportAnnotationsSaveRecordsNoAuditEvent(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	count := func() int {
+		t.Helper()
+		events, err := server.store.ListAuditEvents(storage.AuditEventFilter{Action: "report.annotations.update", Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(events)
+	}
+	decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", reportAnnotationsRequest{Title: "Exec", VerdictOverride: "Pass", VerdictExplanation: "why"}))
+	if got := count(); got != 1 {
+		t.Fatalf("audit events after a change = %d, want 1", got)
+	}
+	loaded := getReportAnnotations(t, server, testID, "executive")
+	decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", resendWithVerdict(loaded, loaded.VerdictOverride, loaded.VerdictExplanation)))
+	if got := count(); got != 1 {
+		t.Fatalf("audit events after a no-op save = %d, want 1", got)
+	}
+	decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", resendWithVerdict(loaded, "Fail", "changed")))
+	if got := count(); got != 2 {
+		t.Fatalf("audit events after a verdict change = %d, want 2", got)
 	}
 }
 

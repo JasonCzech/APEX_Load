@@ -374,5 +374,36 @@ describe('useReportCommentary', () => {
       expect(state.dirty).toBe(false)
       expect(state.value).toMatchObject({ title: 'Executive edits', verdict_override: 'Fail' })
     })
+
+    it('holds the conflict while a reload is in flight, so a save in that window sends nothing', async () => {
+      await render('executive')
+      await act(async () => state.update({ title: 'Executive edits', verdict_override: 'Pass' }))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(verdictConflict('verdict_conflict_commentary_saved', SAVED_ANYWAY))
+      api.getTestReportAnnotations.mockRejectedValueOnce(new Error('network down'))
+      await act(async () => { await state.save() })
+      await tick()
+      expect(state.conflict).toBe(true)
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+
+      let resolveReload!: (value: ReturnType<typeof withVerdict>) => void
+      api.getTestReportAnnotations.mockImplementationOnce(() => new Promise(resolve => { resolveReload = resolve }))
+      let reloading!: Promise<void>
+      await act(async () => { reloading = state.reload() })
+      // The latest revision has not loaded: the save is refused, not sent
+      // against the revision the saved commentary replaced.
+      expect(state.conflict).toBe(true)
+      await act(async () => { await expect(state.save()).resolves.toBe(false) })
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        resolveReload(withVerdict('executive', 'Executive edits', 'executive-rev-2'))
+        await reloading
+      })
+      expect(state.conflict).toBe(false)
+      await act(async () => state.update({ title: 'Executive edits, again' }))
+      await act(async () => { await expect(state.save()).resolves.toBe(true) })
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(2)
+      expect(api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({ expected_updated_at: 'executive-rev-2' })
+    })
   })
 })

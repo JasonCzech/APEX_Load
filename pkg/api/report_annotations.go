@@ -332,28 +332,38 @@ func reportAnnotationsRevisionMatches(current *ReportAnnotations, expectedUpdate
 	return !expectedUpdatedAt.IsZero() && current.UpdatedAt.Equal(expectedUpdatedAt)
 }
 
-// reportCommentaryEqual reports whether two stored commentary documents say
-// the same thing, apart from the revision, its author and the verdict (which
-// is stored once per run and overlaid on every read). nil is the empty
-// document a read seeds with generated text. An empty section comment is the
-// same as an absent one: a read seeds both with generated text.
-func reportCommentaryEqual(a, b *ReportAnnotations) bool {
-	return reportCommentaryContentKey(a) == reportCommentaryContentKey(b)
+// reportCommentaryEqual reports whether two stored commentary documents of a
+// profile say the same thing, apart from the revision, its author and the
+// verdict (which is stored once per run and overlaid on every read). nil is
+// the empty document a read seeds with generated text. Differences a read
+// does not show count as equal, so a row saved by older code is not rewritten
+// by a save that changes nothing: an empty, whitespace-only or "Not provided"
+// section comment is the same as an absent one (a read seeds each with
+// generated text), text is compared trimmed, findings are compared as
+// normalized for storage, and a population recorded for an empty narrative,
+// or for the audit narrative (which states none), is ignored.
+func reportCommentaryEqual(profile string, a, b *ReportAnnotations) bool {
+	return reportCommentaryContentKey(profile, a) == reportCommentaryContentKey(profile, b)
 }
 
-func reportCommentaryContentKey(ann *ReportAnnotations) string {
+func reportCommentaryContentKey(profile string, ann *ReportAnnotations) string {
 	if ann == nil {
 		ann = &ReportAnnotations{}
 	}
 	comments := make(map[string]string, len(ann.SectionComments))
 	for id, text := range ann.SectionComments {
-		if strings.TrimSpace(text) != "" {
+		if text = strings.TrimSpace(text); text != "" && text != reportNotProvided {
 			comments[id] = text
 		}
 	}
-	findings := ann.Findings
-	if len(findings) == 0 {
-		findings = nil
+	var findings []ReportFinding
+	if len(ann.Findings) > 0 {
+		findings = normalizeReportFindings(append([]ReportFinding(nil), ann.Findings...))
+	}
+	narrative := strings.TrimSpace(ann.ExecutiveNarrative)
+	population, populationVersion := ann.NarrativePopulation, ann.NarrativePopulationVersion
+	if narrative == "" || normalizeReportProfileID(profile) == "audit" {
+		population, populationVersion = "", 0
 	}
 	data, err := json.Marshal(struct {
 		Title                      string
@@ -364,8 +374,8 @@ func reportCommentaryContentKey(ann *ReportAnnotations) string {
 		SectionComments            map[string]string
 		Findings                   []ReportFinding
 	}{
-		strings.TrimSpace(ann.Title), strings.TrimSpace(ann.PreparedBy), strings.TrimSpace(ann.ExecutiveNarrative),
-		ann.NarrativePopulation, ann.NarrativePopulationVersion, comments, findings,
+		strings.TrimSpace(ann.Title), strings.TrimSpace(ann.PreparedBy), narrative,
+		population, populationVersion, comments, findings,
 	})
 	if err != nil {
 		// Never equal: the caller writes, as it did before this check.
