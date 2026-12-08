@@ -13824,3 +13824,337 @@ func TestPhase5Round34ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round35ReviewRegressions(t *testing.T) {
+	t.Run("foreign_cached_bound_idle_hydrates_parameter_and_runtime_edits", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r35-param-hydrate.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		script := &dsl.Script{
+			ID: "script-r35-param", Name: "R35 Param Script", Version: "1", Protocol: "http",
+			ProjectID: storage.DefaultProjectID,
+			Config:    dsl.ScriptConfig{BaseURL: "https://example.invalid"},
+			Parameters: []dsl.Parameter{
+				{Name: "region", Type: "list", Values: []string{"us-east"}, Selection: "sequential"},
+			},
+			Actions: []dsl.Action{{Name: "hit", Type: "request", Method: "GET", Target: "/{{param.region}}"}},
+		}
+		if _, err := primary.srv.runner.StoreScriptDurable(script); err != nil {
+			t.Fatalf("StoreScriptDurable: %v", err)
+		}
+		created, err := primary.srv.runner.CreateTest(CreateTestRequest{
+			Name: "R35 Param Hydrate", VUsers: 1, Duration: "30s",
+			Groups: []CreateGroupEntry{{Name: "g1", ScriptID: script.ID, VUsers: 1}},
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		// Cache on worker, then bind the durable row as bound_idle on slot 1 after shakeout review.
+		rec, err := store.GetTest(created.ID)
+		if err != nil || rec == nil {
+			t.Fatalf("GetTest: rec=%v err=%v", rec, err)
+		}
+		rec.Status = "SHAKEOUT_REVIEW"
+		rec.ExecutionSlot = 1
+		rec.PlacementState = "bound_idle"
+		rec.ExecutionGeneration = 1
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatalf("SaveTest(bound_idle): %v", err)
+		}
+		if err := worker.srv.ensureManagedTestHydratedForCommand(created.ID); err != nil {
+			t.Fatalf("worker initial hydrate: %v", err)
+		}
+		if err := primary.srv.ensureManagedTestHydratedForCommand(created.ID); err != nil {
+			t.Fatalf("primary hydrate: %v", err)
+		}
+
+		// Edit both parameters (even without changing ParameterOverrideSources) and group runtime settings on Primary.
+		primary.srv.runner.mu.RLock()
+		mtPrimary := primary.srv.runner.tests[created.ID]
+		rev, revErr := testGroupEditableSettingsRevision(mtPrimary.Groups[0].RuntimeSettings, mtPrimary.Groups[0].script)
+		params := cloneScriptParameters(mtPrimary.Groups[0].script.Parameters)
+		primary.srv.runner.mu.RUnlock()
+		if revErr != nil {
+			t.Fatalf("revision: %v", revErr)
+		}
+		params[0].Values = []string{"eu-west"}
+		params[0].Selection = "random"
+		paramRes, err := primary.srv.runner.UpdateTestGroupParameters(created.ID, "g1", rev, params)
+		if err != nil {
+			t.Fatalf("UpdateTestGroupParameters: %v", err)
+		}
+		// Edit parameter values a second time (same ParameterOverrideSources) to verify stored ParameterOverrides detection.
+		params2 := cloneScriptParameters(paramRes.Parameters)
+		params2[0].Values = []string{"ap-south"}
+		paramRes2, err := primary.srv.runner.UpdateTestGroupParameters(created.ID, "g1", paramRes.Revision, params2)
+		if err != nil {
+			t.Fatalf("UpdateTestGroupParameters(2nd): %v", err)
+		}
+		if _, err := primary.srv.runner.UpdateTestGroupRuntimeSettings(created.ID, "g1", paramRes2.Revision, &RuntimeSettingsOverride{
+			RunLogic: &dsl.RunLogicConfig{AutoTransactions: "per_action"},
+		}, []string{"run_logic"}); err != nil {
+			t.Fatalf("UpdateTestGroupRuntimeSettings: %v", err)
+		}
+
+		updatedRec, err := store.GetTest(created.ID)
+		if err != nil || updatedRec == nil {
+			t.Fatalf("GetTest(updated): %v", err)
+		}
+		worker.srv.runner.mu.RLock()
+		workerMT := worker.srv.runner.tests[created.ID]
+		stale := foreignSlotCachedTestConfigStale(workerMT, updatedRec)
+		worker.srv.runner.mu.RUnlock()
+		if !stale {
+			t.Fatalf("expected foreignSlotCachedTestConfigStale=true after parameter+runtime edits")
+		}
+
+		if err := worker.srv.ensureManagedTestHydratedForCommand(created.ID); err != nil {
+			t.Fatalf("worker rehydrate: %v", err)
+		}
+		worker.srv.runner.mu.RLock()
+		rehydrated := worker.srv.runner.tests[created.ID]
+		gotVals := rehydrated.Groups[0].script.Parameters[0].Values
+		gotSpecVals := rehydrated.groupSpecs[0].Script.Parameters[0].Values
+		gotAutoTx := ""
+		if rehydrated.Groups[0].RuntimeSettings != nil && rehydrated.Groups[0].RuntimeSettings.RunLogic != nil {
+			gotAutoTx = rehydrated.Groups[0].RuntimeSettings.RunLogic.AutoTransactions
+		}
+		worker.srv.runner.mu.RUnlock()
+		if len(gotVals) != 1 || gotVals[0] != "ap-south" || len(gotSpecVals) != 1 || gotSpecVals[0] != "ap-south" || gotAutoTx != "per_action" {
+			t.Fatalf("worker kept stale config: scriptVals=%v specVals=%v autoTx=%q", gotVals, gotSpecVals, gotAutoTx)
+		}
+	})
+
+	t.Run("executeWorkerStartGrant_shakeout_replay_and_post_poll_outcome", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r35-grant-replay.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) In-window SHAKEOUT with matching lastGrantID returns Accepted=false, CommittedInWindow=true, OutcomeStatus="SHAKEOUT".
+		recShake := &storage.TestRecord{
+			ID: "t-r35-shake-replay", RefKey: "ref-r35-shake-replay", ProjectID: storage.DefaultProjectID,
+			Name: "R35 Shake Replay", Status: "SHAKEOUT", ExecutionSlot: 1, PlacementState: "in_window",
+			ExecutionGeneration: wTerm.generation, GrantID: "g-r35-shake", TotalVUsers: 1, Duration: 30, StartTime: now,
+		}
+		if err := store.SQLiteStore.SaveTest(recShake); err != nil {
+			t.Fatal(err)
+		}
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[recShake.ID] = &ManagedTest{
+			ID: recShake.ID, RefKey: recShake.RefKey, ProjectID: recShake.ProjectID, Name: recShake.Name,
+			Status: "SHAKEOUT", CreatedAt: now, executionSlot: 1, placementState: "in_window",
+			durableExecutionGeneration: wTerm.generation, grantID: "g-r35-shake", lastGrantID: "g-r35-shake",
+		}
+		worker.srv.runner.mu.Unlock()
+		shakeResp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: recShake.ID, GrantID: "g-r35-shake", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if shakeResp.Accepted || !shakeResp.CommittedInWindow || shakeResp.OutcomeStatus != "SHAKEOUT" || shakeResp.ErrorCode != "start_admission_temporarily_unavailable" {
+			t.Fatalf("unexpected SHAKEOUT replay response: %+v", shakeResp)
+		}
+
+		// dispatchRemoteStartGrantWithFallback treats CommittedInWindow + OutcomeStatus=="SHAKEOUT" + !Accepted as remoteGrantAdmissionUnavailableError.
+		primary.srv.runner.peerCommandCaller = func(_ context.Context, targetSlot int, command string, _ any, respOut any, _ int64) (int, error) {
+			if targetSlot == 1 && command == "execute-start-grant" {
+				out := respOut.(*executeStartGrantResponse)
+				*out = shakeResp
+				return http.StatusOK, nil
+			}
+			return http.StatusNotFound, fmt.Errorf("unexpected command %s", command)
+		}
+		fallback, dispErr := primary.srv.runner.dispatchRemoteStartGrantWithFallback(context.Background(), &executeStartGrantRequest{
+			TestID: recShake.ID, GrantID: "g-r35-shake", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		}, pTerm, func(int) bool { return false })
+		var unavailable *remoteGrantAdmissionUnavailableError
+		if fallback || !errors.As(dispErr, &unavailable) {
+			t.Fatalf("expected (false, *remoteGrantAdmissionUnavailableError), got fallback=%v err=%v", fallback, dispErr)
+		}
+
+		// 2) Post-poll SHAKEOUT_REVIEW row (unbound/bound_idle with matching lastGrantID) returns script_shakeout_failed instead of execution_term_ended.
+		recReview := &storage.TestRecord{
+			ID: "t-r35-post-poll-review", RefKey: "ref-r35-post-poll-review", ProjectID: storage.DefaultProjectID,
+			Name: "R35 PostPoll Review", Status: "SHAKEOUT_REVIEW", ExecutionSlot: 1, PlacementState: "bound_idle",
+			ExecutionGeneration: wTerm.generation, Error: "shakeout action 1 returned 500", TotalVUsers: 1, Duration: 30, StartTime: now,
+		}
+		if err := store.SQLiteStore.SaveTest(recReview); err != nil {
+			t.Fatal(err)
+		}
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[recReview.ID] = &ManagedTest{
+			ID: recReview.ID, RefKey: recReview.RefKey, ProjectID: recReview.ProjectID, Name: recReview.Name,
+			Status: "SHAKEOUT_REVIEW", CreatedAt: now, executionSlot: 1, placementState: "bound_idle",
+			durableExecutionGeneration: wTerm.generation, lastGrantID: "g-r35-poll",
+			Error: "shakeout action 1 returned 500",
+		}
+		worker.srv.runner.mu.Unlock()
+		reviewResp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: recReview.ID, GrantID: "g-r35-poll", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if reviewResp.Accepted || !reviewResp.CommittedInWindow || reviewResp.ErrorCode != "script_shakeout_failed" || reviewResp.OutcomeStatus != "SHAKEOUT_REVIEW" {
+			t.Fatalf("unexpected post-poll SHAKEOUT_REVIEW replay response: %+v", reviewResp)
+		}
+	})
+
+	t.Run("failScheduledTestBeforeLaunch_gates_nonretryable_evicts_cancels_and_term_scopes_retry", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r35-sched-fail.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) Missing durable row evicts local entry and clears passive/fence claims.
+		mtMiss := &ManagedTest{
+			ID: "t-r35-sched-miss", RefKey: "ref-r35-sched-miss", ProjectID: storage.DefaultProjectID,
+			Name: "R35 Sched Miss", Status: "QUEUED", CreatedAt: now, executionFence: term.ownerID, executionGeneration: term.generation,
+		}
+		tr.mu.Lock()
+		tr.tests[mtMiss.ID] = mtMiss
+		changed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(mtMiss, now, "missed row", "QUEUED", &term)
+		_, stillPresent := tr.tests[mtMiss.ID]
+		tr.mu.Unlock()
+		if changed || failErr != nil || stillPresent || mtMiss.executionFence != "" {
+			t.Fatalf("expected missing row to evict cleanly, changed=%v err=%v present=%v fence=%q", changed, failErr, stillPresent, mtMiss.executionFence)
+		}
+
+		// 2) Non-retryable sql.ErrConnDone does NOT enqueue terminal retry.
+		origStore := tr.testStore
+		tr.testStore = &r31FailTerminalPersistStore{wp32LaunchSlotStore: store}
+		mtNonRetry := &ManagedTest{
+			ID: "t-r35-sched-conn-done", RefKey: "ref-r35-sched-conn-done", ProjectID: storage.DefaultProjectID,
+			Name: "R35 Sched ConnDone", Status: "QUEUED", CreatedAt: now,
+		}
+		tr.mu.Lock()
+		tr.tests[mtNonRetry.ID] = mtNonRetry
+		changed, failErr = tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(mtNonRetry, now, "db closed", "QUEUED", &term)
+		tr.mu.Unlock()
+		if !changed || !errors.Is(failErr, sql.ErrConnDone) {
+			t.Fatalf("expected (true, ErrConnDone), got (%v, %v)", changed, failErr)
+		}
+		tr.terminalRetryMu.Lock()
+		_, hasNonRetryKey := tr.terminalRetrying[scheduledFailureTerminalRetryKey(mtNonRetry, []executionLeaseTerm{term})]
+		tr.terminalRetryMu.Unlock()
+		if hasNonRetryKey {
+			t.Fatalf("expected non-retryable sql.ErrConnDone not to enqueue scheduled failure retry")
+		}
+
+		// 3) Transient retry uses pointer+term key and stops once originating term drops even after same-process re-acquire.
+		tr.testStore = &r33AlwaysBusyStatusStore{wp32LaunchSlotStore: store}
+		mtTransient := &ManagedTest{
+			ID: "t-r35-sched-term", RefKey: "ref-r35-sched-term", ProjectID: storage.DefaultProjectID,
+			Name: "R35 Sched Term", Status: "QUEUED", CreatedAt: now,
+		}
+		tr.mu.Lock()
+		tr.tests[mtTransient.ID] = mtTransient
+		_, _ = tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(mtTransient, now, "transient fail", "QUEUED", &term)
+		tr.mu.Unlock()
+		retryKey := scheduledFailureTerminalRetryKey(mtTransient, []executionLeaseTerm{term})
+		tr.terminalRetryMu.Lock()
+		_, hasTransientKey := tr.terminalRetrying[retryKey]
+		tr.terminalRetryMu.Unlock()
+		if !hasTransientKey {
+			t.Fatalf("expected term-scoped scheduled failure retry key %q to be enqueued", retryKey)
+		}
+		primary.srv.leadership.relinquish()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			tr.terminalRetryMu.Lock()
+			_, stillRetrying := tr.terminalRetrying[retryKey]
+			tr.terminalRetryMu.Unlock()
+			if !stillRetrying {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		tr.testStore = origStore
+		tr.terminalRetryMu.Lock()
+		_, stillRetrying := tr.terminalRetrying[retryKey]
+		tr.terminalRetryMu.Unlock()
+		if stillRetrying {
+			t.Fatalf("expected term-scoped scheduled failure retry %q to stop after lease relinquishment", retryKey)
+		}
+	})
+
+	t.Run("handoffParallelExecutionPlan_refreshes_foreign_slot_projection", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r35-par-refresh.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		pTerm, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		testID := "t-r35-par-foreign"
+
+		// Worker has already settled the durable row to SHAKEOUT_REVIEW + bound_idle.
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: testID, RefKey: "ref-r35-par-foreign", ProjectID: storage.DefaultProjectID,
+			Name: "R35 Par Foreign", Status: "SHAKEOUT_REVIEW", ExecutionSlot: 1, PlacementState: "bound_idle",
+			ExecutionGeneration: 1, Error: "shakeout check failed on worker", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Primary still holds a stale in_window SHAKEOUT cached projection for worker slot 1.
+		tr.mu.Lock()
+		tr.tests[testID] = &ManagedTest{
+			ID: testID, RefKey: "ref-r35-par-foreign", ProjectID: storage.DefaultProjectID,
+			Name: "R35 Par Foreign", Status: "SHAKEOUT", CreatedAt: now,
+			executionSlot: 1, placementState: "in_window", durableExecutionGeneration: 1,
+		}
+		tr.mu.Unlock()
+
+		parPlan := &storage.ExecutionPlan{
+			ID: "plan-r35-par", ProjectID: storage.DefaultProjectID, Name: "Par R35", RunMode: "parallel",
+			CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: "sc-1"}},
+		}
+		if err := store.SQLiteStore.SaveExecutionPlan(parPlan); err != nil {
+			t.Fatal(err)
+		}
+		parRun := &storage.ExecutionPlanRun{
+			ID: "plan-run-r35-par", PlanID: parPlan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "parallel", Status: "running", Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: "sc-1", ScenarioName: "s1", RunName: "Par R35",
+				Status: "created", TestID: testID, MaterializationKey: "mk-r35-1", Detail: executionPlanEntryAwaitingGenerator,
+			}},
+		}
+		if err := store.SQLiteStore.SaveExecutionPlanRun(parRun); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := tr.handoffParallelExecutionPlanTestsOnceWithTerm(parRun, pTerm); err != nil {
+			t.Fatalf("handoffParallelExecutionPlanTestsOnceWithTerm: %v", err)
+		}
+		if parRun.Status != "failed" || parRun.Entries[0].Status != "failed" {
+			t.Fatalf("expected parallel plan run to refresh worker SHAKEOUT_REVIEW and fail entry, got status=%q entries=%+v", parRun.Status, parRun.Entries)
+		}
+	})
+}

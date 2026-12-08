@@ -937,6 +937,17 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			continue
 		}
 		waiting := entry.Detail == executionPlanEntryAwaitingGenerator
+		ownSlot := tr.runnerExecutionSlot()
+		tr.mu.RLock()
+		cur := tr.tests[testID]
+		needForeignRefresh := (tr.leadership != nil || tr.scaleOutEnabled) && tr.testStore != nil && cur != nil &&
+			(managedTestEffectiveOwnerSlot(cur) != ownSlot ||
+				cur.executionSlot != ownSlot ||
+				(managedTestEffectivePlacementState(cur) == "granted" && cur.grantSlot != ownSlot && cur.grantOwnerID != "" && cur.grantGeneration > 0))
+		tr.mu.RUnlock()
+		if needForeignRefresh {
+			tr.refreshTestProjectionFromStore(testID)
+		}
 		tr.mu.RLock()
 		test := tr.tests[testID]
 		status, detail, ran := "", "", false

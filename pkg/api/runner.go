@@ -314,7 +314,9 @@ type TestRunner struct {
 	grantFirstSeenAt               map[string]time.Time
 	wokenGrantIDs             map[string]struct{}
 	refusedWorkerGrants       map[string]executeStartGrantResponse
-	inFlightGrants             map[string]int
+	completedWorkerGrants     map[string]cachedWorkerGrantOutcome
+	completedWorkerGrantOrder []string
+	inFlightGrants            map[string]int
 	slotCandidateProvider      func(ctx context.Context) ([]slotPlacementCandidate, int, error)
 	boundSlotCandidateProvider func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
 	scaleOutDemandHook         func(reason string)
@@ -3116,7 +3118,10 @@ func (tr *TestRunner) refreshForeignSlotProjectionIfNeeded(id string) string {
 	cur := tr.tests[resolvedID]
 	ownSlot := tr.runnerExecutionSlot()
 	needRefresh := tr.leadership != nil && tr.testStore != nil &&
-		(cur == nil || managedTestEffectiveOwnerSlot(cur) != ownSlot || cur.executionSlot != ownSlot)
+		(cur == nil ||
+			managedTestEffectiveOwnerSlot(cur) != ownSlot ||
+			cur.executionSlot != ownSlot ||
+			(managedTestEffectivePlacementState(cur) == "granted" && cur.grantSlot != ownSlot && cur.grantOwnerID != "" && cur.grantGeneration > 0))
 	tr.mu.RUnlock()
 	if needRefresh {
 		tr.refreshTestProjectionFromStore(resolvedID)

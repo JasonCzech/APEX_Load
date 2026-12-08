@@ -1236,10 +1236,23 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				current.Status, current.Error = status, stopReason
 				setContinuityCheckpointLocked(current, checkpoint)
 			}
-			if current.runtimeHydrationError != "" && managedTest.runtimeHydrationError == "" && len(managedTest.groupSpecs) > 0 {
-				current.Groups = managedTest.Groups
-				current.groupSpecs = managedTest.groupSpecs
-				current.runtimeHydrationError = ""
+			if (!reuseReplicaState || retryHydration) && !isTerminalTestStatus(managedTest.Status) {
+				if managedTest.runtimeHydrationError == "" {
+					current.Groups = managedTest.Groups
+					current.groupSpecs = managedTest.groupSpecs
+					current.runtimeHydrationError = ""
+					current.runtimeSnapshotRepairRequired = managedTest.runtimeSnapshotRepairRequired
+				} else if !reuseReplicaState {
+					current.Groups = managedTest.Groups
+					current.groupSpecs = nil
+					current.runtimeHydrationError = managedTest.runtimeHydrationError
+					current.runtimeSnapshotRepairRequired = managedTest.runtimeSnapshotRepairRequired
+				}
+				if current.StartAuthorization == nil || current.StartAuthorization.ScriptShakeoutPass == nil {
+					current.validatedScriptShakeoutPass = ""
+					current.validatedScriptShakeoutTerm = executionLeaseTerm{}
+				}
+				current.pinnedSecrets.invalidate(false)
 			}
 			if isTerminalTestStatus(current.Status) {
 				// A replica that held the run active (a follower, or a
@@ -1407,7 +1420,7 @@ func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.Te
 		runAdoptionPassInFlightLocked(existing) || staleOrInFlightGrantRead(existing, record, scope)
 	priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFence
 	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
-	foreignConfigChanged := sameIdentity && !tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
+	foreignConfigChanged := sameIdentity && (!tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) || !scope.readRefresh || !managedTestExclusivelyOwnedBySlot(existing, tr.runnerExecutionSlot())) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
 	reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence && !foreignConfigChanged
 	newlyTerminal := sameIdentity && !isTerminalTestStatus(existing.Status) && isTerminalTestStatus(record.Status)
 	return storedTestReloadDecision{

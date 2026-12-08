@@ -1971,7 +1971,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 			if releaseStartLifecycle != nil {
 				releaseStartLifecycle()
 			}
-			if failErr := tr.failScheduledTestBeforeLaunchLocked(test, now, err.Error()); failErr != nil {
+			if _, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, err.Error(), "", &leaseTerm); failErr != nil {
 				return nil, failErr
 			}
 			return nil, tr.advanceArchivedScheduleOccurrenceLocked(schedule, occurrence, now, leaseTerm)
@@ -2044,7 +2044,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		if releaseStartLifecycle != nil {
 			releaseStartLifecycle()
 		}
-		if failErr := tr.failScheduledTestBeforeLaunchLocked(test, now, "save materialized schedule occurrence: "+err.Error()); failErr != nil {
+		if _, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, "save materialized schedule occurrence: "+err.Error(), "", &leaseTerm); failErr != nil {
 			return nil, errors.Join(err, failErr)
 		}
 		return nil, err
@@ -2085,7 +2085,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		if releaseStartLifecycle != nil {
 			releaseStartLifecycle()
 		}
-		if failErr := tr.failScheduledTestBeforeLaunchLocked(test, now, "calculate next scheduled run: "+err.Error()); failErr != nil {
+		if _, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, "calculate next scheduled run: "+err.Error(), "", &leaseTerm); failErr != nil {
 			return nil, errors.Join(err, failErr)
 		}
 		return nil, err
@@ -2117,7 +2117,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		if releaseStartLifecycle != nil {
 			releaseStartLifecycle()
 		}
-		if failErr := tr.failScheduledTestBeforeLaunchLocked(test, now, "save updated schedule: "+err.Error()); failErr != nil {
+		if _, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, "save updated schedule: "+err.Error(), "", &leaseTerm); failErr != nil {
 			return nil, errors.Join(err, failErr)
 		}
 		return nil, err
@@ -2898,7 +2898,8 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	if err != nil {
 		return false, err
 	}
-	defer unlockLifecycle()
+	releaseLifecycleOnce := sync.OnceFunc(unlockLifecycle)
+	defer releaseLifecycleOnce()
 	current := tr.tests[testID]
 	if current == nil || current != test {
 		return false, nil
@@ -2998,14 +2999,48 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	if isStoredTestTransitionCancelled(persistErr) {
 		current.executionFence = prevExecutionFence
 		current.executionGeneration = prevExecutionGeneration
+		releasePassiveExecutionFenceLocked(current)
+		if current.StartedAt == nil {
+			current.executionFence = ""
+			current.executionGeneration = 0
+		}
+		if errors.Is(persistErr, errStoredTestMissing) {
+			tr.evictMissingManagedTestIdentityLocked(testID, current)
+			return false, nil
+		}
+		tr.mu.Unlock()
+		releaseLifecycleOnce()
+		tr.refreshTestProjectionFromStore(testID)
+		tr.mu.Lock()
 		return false, nil
 	}
 	if persistErr != nil {
+		shouldRetry := durableBackgroundRetryable(persistErr)
+		var retryTerms []executionLeaseTerm
+		if shouldRetry {
+			if expectedTerm != nil {
+				retryTerms = []executionLeaseTerm{*expectedTerm}
+			} else if tr.durableExecutionFence && executionFence != "" && executionGeneration > 0 {
+				retryTerms = []executionLeaseTerm{{
+					ownerID:    executionFence,
+					generation: executionGeneration,
+				}}
+			}
+		}
 		current.executionFence = prevExecutionFence
 		current.executionGeneration = prevExecutionGeneration
+		if !shouldRetry {
+			releasePassiveExecutionFenceLocked(current)
+			if current.StartedAt == nil {
+				current.executionFence = ""
+				current.executionGeneration = 0
+			}
+		}
 		retryErr := fmt.Errorf("persist scheduled test failure: %w", persistErr)
 		slog.Error("failed to persist scheduled test failure; cleanup and notification deferred", "test_id", test.ID, "error", retryErr)
-		tr.enqueueScheduledTestFailureRetry(test, now, message)
+		if shouldRetry {
+			tr.enqueueScheduledTestFailureRetryForTerms(test, now, message, expectedStatus, retryTerms)
+		}
 		return true, retryErr
 	}
 	current.Status = "FAILED"
@@ -3034,13 +3069,40 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	return true, releaseErr
 }
 
+func scheduledFailureTerminalRetryKey(test *ManagedTest, leaseTerms []executionLeaseTerm) string {
+	if test == nil {
+		return ""
+	}
+	if len(leaseTerms) > 0 {
+		return fmt.Sprintf("sched-pre-launch-fail:%s:%p:%s:%d", test.ID, test, leaseTerms[0].ownerID, leaseTerms[0].generation)
+	}
+	return fmt.Sprintf("sched-pre-launch-fail:%s:%p", test.ID, test)
+}
+
 func (tr *TestRunner) enqueueScheduledTestFailureRetry(expected *ManagedTest, now time.Time, message string) {
-	if expected == nil {
+	tr.enqueueScheduledTestFailureRetryForTerms(expected, now, message, "", nil)
+}
+
+func (tr *TestRunner) enqueueScheduledTestFailureRetryForTerms(expected *ManagedTest, now time.Time, message string, expectedStatus string, leaseTerms []executionLeaseTerm) {
+	if tr == nil || expected == nil {
 		return
 	}
+	if len(leaseTerms) == 0 {
+		terms, ok := tr.optionalCurrentLeaseTerms()
+		if !ok {
+			return
+		}
+		leaseTerms = terms
+	}
+	var expectedTermPtr *executionLeaseTerm
+	if len(leaseTerms) > 0 {
+		termCopy := leaseTerms[0]
+		expectedTermPtr = &termCopy
+	}
 	testID := expected.ID
+	retryKey := scheduledFailureTerminalRetryKey(expected, leaseTerms)
 	expectedIdentity, hasExpectedIdentity := queuedStartRecoveryIdentityForTest(expected)
-	tr.enqueueTerminalRetry(testID, "FAILED scheduled pre-launch", func() error {
+	tr.enqueueTerminalRetryForTerms(retryKey, "FAILED scheduled pre-launch", func() error {
 		tr.mu.Lock()
 		defer tr.mu.Unlock()
 		test := tr.tests[testID]
@@ -3054,11 +3116,12 @@ func (tr *TestRunner) enqueueScheduledTestFailureRetry(expected *ManagedTest, no
 		} else if test != expected {
 			return nil
 		}
-		if test.Status == "FAILED" || test.Status == "COMPLETE" || test.Status == "ABORTED" {
+		if isTerminalTestStatus(test.Status) {
 			return nil
 		}
-		return tr.failScheduledTestBeforeLaunchLocked(test, now, message)
-	})
+		_, err := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, message, expectedStatus, expectedTermPtr)
+		return err
+	}, leaseTerms)
 }
 
 func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storage.ScenarioSchedule, plannedAt time.Time, now time.Time, leaseTerm executionLeaseTerm) (bool, *storage.ScenarioScheduleOccurrence, *ManagedTest, error) {

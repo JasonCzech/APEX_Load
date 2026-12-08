@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1801,6 +1802,14 @@ func (tr *TestRunner) clearNonRunningShakeoutOutcomeOnError(testID string) {
 	tr.refreshTestProjectionFromStore(testID)
 }
 
+const maxCompletedWorkerGrantOutcomes = 256
+
+type cachedWorkerGrantOutcome struct {
+	testID    string
+	createdAt time.Time
+	resp      executeStartGrantResponse
+}
+
 func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGrantRequest) executeStartGrantResponse {
 	resp := executeStartGrantResponse{
 		GrantID:         req.GrantID,
@@ -1833,8 +1842,12 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		resp.ErrorMessage = "worker slot is stepping down"
 		return resp
 	}
+	var observedTestCreatedAt time.Time
 	defer func() {
-		if resp.RefusedPreWindow && !resp.CommittedInWindow && req.GrantID != "" &&
+		if req.GrantID == "" {
+			return
+		}
+		if resp.RefusedPreWindow && !resp.CommittedInWindow &&
 			resp.ErrorCode != "start_admission_temporarily_unavailable" &&
 			resp.ErrorCode != "execution_term_ended" {
 			tr.slotPlacementMu.Lock()
@@ -1842,6 +1855,32 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				tr.refusedWorkerGrants = make(map[string]executeStartGrantResponse)
 			}
 			tr.refusedWorkerGrants[req.GrantID] = resp
+			tr.slotPlacementMu.Unlock()
+			return
+		}
+		if !resp.Accepted &&
+			resp.ErrorCode != "start_admission_temporarily_unavailable" &&
+			resp.ErrorCode != "execution_term_ended" &&
+			!strings.EqualFold(strings.TrimSpace(resp.OutcomeStatus), "SHAKEOUT") {
+			cachedResp := resp
+			cachedResp.Test = nil
+			tr.slotPlacementMu.Lock()
+			if tr.completedWorkerGrants == nil {
+				tr.completedWorkerGrants = make(map[string]cachedWorkerGrantOutcome)
+			}
+			if _, exists := tr.completedWorkerGrants[req.GrantID]; !exists {
+				tr.completedWorkerGrantOrder = append(tr.completedWorkerGrantOrder, req.GrantID)
+			}
+			tr.completedWorkerGrants[req.GrantID] = cachedWorkerGrantOutcome{
+				testID:    req.TestID,
+				createdAt: observedTestCreatedAt,
+				resp:      cachedResp,
+			}
+			for len(tr.completedWorkerGrantOrder) > maxCompletedWorkerGrantOutcomes {
+				evictID := tr.completedWorkerGrantOrder[0]
+				tr.completedWorkerGrantOrder = tr.completedWorkerGrantOrder[1:]
+				delete(tr.completedWorkerGrants, evictID)
+			}
 			tr.slotPlacementMu.Unlock()
 		}
 	}()
@@ -1872,11 +1911,28 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		resp.ErrorMessage = fmt.Sprintf("test not found: %s", req.TestID)
 		return resp
 	}
+	observedTestCreatedAt = test.CreatedAt.UTC().Truncate(time.Microsecond)
 	curPS := managedTestEffectivePlacementState(test)
 	trimmedReqGrant := strings.TrimSpace(req.GrantID)
+	if curPS == "in_window" && test.executionSlot == req.GrantSlot &&
+		strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+		trimmedReqGrant != "" && strings.TrimSpace(test.lastGrantID) == trimmedReqGrant {
+		tr.mu.RUnlock()
+		resp.Accepted = false
+		resp.CommittedInWindow = true
+		resp.OutcomeStatus = "SHAKEOUT"
+		resp.ErrorCode = "start_admission_temporarily_unavailable"
+		resp.ErrorMessage = fmt.Sprintf("worker slot %d is finalizing post-shakeout transition for grant %s", req.GrantSlot, req.GrantID)
+		resp.RetryAfterSeconds = 1
+		if latest, ok := tr.GetTest(req.TestID); ok {
+			resp.Test = maskManagedTest(latest)
+		}
+		return resp
+	}
 	if (curPS == "in_window" || (curPS == "completed" && isTerminalTestStatus(test.Status))) && test.executionSlot == req.GrantSlot &&
 		!strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
 		!strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") &&
+		!strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
 		trimmedReqGrant != "" && strings.TrimSpace(test.lastGrantID) == trimmedReqGrant {
 		// Idempotent replay of an already-accepted grant on this worker slot.
 		curStatus := test.Status
@@ -1897,7 +1953,49 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		return resp
 	}
 	if curPS != "granted" || test.grantID != req.GrantID || test.grantSlot != req.GrantSlot {
+		curCreatedAt := test.CreatedAt.UTC().Truncate(time.Microsecond)
+		curStatus := test.Status
+		curErr := test.Error
+		curPendingReason := test.PendingReason
+		matchedGrant := trimmedReqGrant != "" && (strings.TrimSpace(test.lastGrantID) == trimmedReqGrant || slices.Contains(test.grantHistory, trimmedReqGrant))
 		tr.mu.RUnlock()
+		if trimmedReqGrant != "" {
+			tr.slotPlacementMu.Lock()
+			cached, ok := tr.completedWorkerGrants[trimmedReqGrant]
+			tr.slotPlacementMu.Unlock()
+			if ok && cached.testID == req.TestID && (cached.createdAt.IsZero() || cached.createdAt.Equal(curCreatedAt)) {
+				replayed := cached.resp
+				if latest, ok := tr.GetTest(req.TestID); ok {
+					replayed.Test = maskManagedTest(latest)
+				}
+				return replayed
+			}
+		}
+		if matchedGrant && strings.EqualFold(strings.TrimSpace(curStatus), "SHAKEOUT_REVIEW") {
+			summary := firstNonEmpty(strings.TrimSpace(curErr), "script shakeout evidence failed; full load test has not started")
+			resp.CommittedInWindow = true
+			resp.Accepted = false
+			resp.OutcomeStatus = "SHAKEOUT_REVIEW"
+			resp.ErrorCode = "script_shakeout_failed"
+			resp.ErrorMessage = summary
+			resp.ScriptShakeout = &ScriptShakeoutReport{Passed: false, Summary: summary}
+			resp.OverrideAvailable = true
+			resp.CancelAvailable = true
+			if latest, ok := tr.GetTest(req.TestID); ok {
+				resp.Test = maskManagedTest(latest)
+			}
+			return resp
+		}
+		if matchedGrant && strings.EqualFold(strings.TrimSpace(curStatus), "PENDING") && strings.TrimSpace(curPendingReason) != "" {
+			resp.CommittedInWindow = true
+			resp.Accepted = false
+			resp.OutcomeStatus = "PENDING"
+			resp.DeferToPendingReason = curPendingReason
+			if latest, ok := tr.GetTest(req.TestID); ok {
+				resp.Test = maskManagedTest(latest)
+			}
+			return resp
+		}
 		resp.RefusedPreWindow = true
 		resp.ErrorCode = "execution_term_ended"
 		resp.ErrorMessage = fmt.Sprintf("grant %s is no longer active (placement_state=%s)", req.GrantID, curPS)

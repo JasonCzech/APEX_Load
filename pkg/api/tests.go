@@ -197,9 +197,33 @@ func foreignSlotCachedTestConfigStale(current *ManagedTest, record *storage.Test
 	}
 	if record.Groups != nil {
 		curGroupsJSON, _ := json.Marshal(current.Groups)
-		recGroupsJSON, _ := json.Marshal(decodeStoredGroups(record.Groups))
-		if !bytes.Equal(curGroupsJSON, recGroupsJSON) {
+		decodedGroups := decodeStoredGroups(record.Groups)
+		recGroupsJSON, _ := json.Marshal(decodedGroups)
+		if !bytes.Equal(curGroupsJSON, recGroupsJSON) || len(current.Groups) != len(decodedGroups) {
 			return true
+		}
+		for i := range current.Groups {
+			curOverridesJSON, _ := json.Marshal(current.Groups[i].ParameterOverrides)
+			recOverridesJSON, _ := json.Marshal(decodedGroups[i].ParameterOverrides)
+			if !bytes.Equal(curOverridesJSON, recOverridesJSON) {
+				return true
+			}
+			if !current.runtimeSnapshotRepairRequired {
+				if decodedGroups[i].script != nil {
+					curScriptJSON, _ := json.Marshal(current.Groups[i].script)
+					recScriptJSON, _ := json.Marshal(decodedGroups[i].script)
+					if !bytes.Equal(curScriptJSON, recScriptJSON) {
+						return true
+					}
+				}
+				if decodedGroups[i].baseScript != nil {
+					curBaseJSON, _ := json.Marshal(current.Groups[i].baseScript)
+					recBaseJSON, _ := json.Marshal(decodedGroups[i].baseScript)
+					if !bytes.Equal(curBaseJSON, recBaseJSON) {
+						return true
+					}
+				}
+			}
 		}
 	}
 	recRuntime, _, decodeErr := decodeStoredRuntimeSettingsChecked(record.RuntimeSettings)
@@ -251,7 +275,8 @@ func ownSlotNonRunningPlacementStale(current *ManagedTest, record *storage.TestR
 			current.executionSlot != record.ExecutionSlot ||
 			current.durableExecutionGeneration != record.ExecutionGeneration ||
 			(current.Status != record.Status &&
-				(isTerminalTestStatus(record.Status) || (isPreExecutionTestStatus(current.Status) && isPreExecutionTestStatus(record.Status)))))
+				(isTerminalTestStatus(record.Status) || (isPreExecutionTestStatus(current.Status) && isPreExecutionTestStatus(record.Status)))) ||
+			(isPreExecutionTestStatus(current.Status) && isPreExecutionTestStatus(record.Status) && foreignSlotCachedTestConfigStale(current, record)))
 }
 
 func (tr *TestRunner) populateForeignActiveLiveMetrics(managed *ManagedTest, includeHistory bool) {
