@@ -53,7 +53,7 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
         archive: { test_id: runId, schema_version: '1', archive_path: '/archive', manifest_path: '/archive/manifest.json', transaction_count: 12000, resource_sample_count: 0, interval_summary_count: summaries.length, created_at: '2026-10-05T12:10:00Z', completed_at: '2026-10-05T12:10:01Z' } } })
     }
     if (path === `${base}/archive/report`) return route.fulfill({ json: {
-      manifest: { test_id: runId, test_name: 'Checkout soak', status: 'COMPLETE', termination_reason: 'duration_reached', completed_at: '2026-10-05T12:10:00Z', provenance: { total_vusers: 20, duration: '10m', started_at: '2026-10-05T12:00:00Z' } },
+      manifest: { test_id: runId, test_name: 'Checkout soak', status: 'COMPLETE', termination_reason: 'duration_reached', completed_at: '2026-10-05T12:10:00Z', provenance: { total_vusers: 20, duration: '10m', started_at: '2026-10-05T12:00:00Z', goal_config: { p95_latency_ms: 800 } } },
       overview: { transactions: 12000, peak_active_vusers: 20 }, metric_populations: { transaction: { transactions: 12000, errors: 70, avg_response_ms: 600, p95_ms: 3100 } },
       by_action: {}, by_transaction: { Checkout: { transactions: 12000, errors: 70, error_pct: 0.58, avg_response_ms: 600, min_response_ms: 90, max_response_ms: 5200, p95_ms: 3100 } },
       error_patterns: [{ signature: 'checkout-503', sample: 'HTTP 503 from /cart/checkout', count: 70, first_seen: '2026-10-05T12:03:40Z', latest_seen: '2026-10-05T12:05:50Z', actions: ['Checkout'] }],
@@ -76,6 +76,28 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
     }
     if (path === `${base}/archive/root-cause/links`) return route.fulfill({ json: { links: [] } })
     if (path === `${base}/archive/exemplars`) return route.fulfill({ json: { exemplars: [], total: 0 } })
+    if (path === `${base}/archive/latency-distribution`) return route.fulfill({ json: {
+      population: 'transaction',
+      count: 1008,
+      errors: 10,
+      over_sla_count: 108,
+      intervals: 10,
+      quality: 'sketch',
+      histogram: {
+        edges_ms: [100, 200, 400, 800, 1600, 3200],
+        counts: [100, 450, 350, 100, 8],
+        series: [
+          { name: 'Checkout', group: 'checkout', count: 653, over_sla_count: 83, p50_ms: 260, p95_ms: 640, p99_ms: 980, counts: [40, 290, 240, 80, 3] },
+          { name: 'Login_POST_https_csi_perf_t3_test_att_com_38443_Services_InquireDispatchWorkOrderList', group: 'auth', count: 355, over_sla_count: 25, p50_ms: 480, p95_ms: 1180, p99_ms: 1520, counts: [60, 160, 110, 20, 5] },
+        ],
+      },
+      percentile_curve: [
+        { p: 50, ms: 340 },
+        { p: 90, ms: 720 },
+        { p: 95, ms: 920 },
+        { p: 99, ms: 1320 },
+      ],
+    } })
     return route.continue()
   })
 
@@ -83,9 +105,12 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   // without a reload.
   await page.goto(`/#/report/${runId}?${scopeQuery(workspace)}`)
   const outcome = page.getByRole('region', { name: 'Run outcome', exact: true })
-  await expect(outcome).toContainText('Suspect run')
   await expect(outcome).toContainText('Analysis running')
-  await expect(page.getByRole('note', { name: 'Evidence limitations' })).toContainText('Run validity is suspect: gen-1 held CPU at or above 85% for 3 intervals')
+  const confidence = page.locator('details.run-report-confidence')
+  await expect(confidence.locator('summary')).toContainText('Confidence: Review — 100% evidence')
+  await confidence.locator('summary').click()
+  await expect(confidence.getByRole('group', { name: 'What qualifies these results' })).toContainText('Suspect run: gen-1 held CPU at or above 85% for 3 intervals.')
+  await page.keyboard.press('Escape')
   await expect(outcome).toContainText('#1 Resource pressure (medium confidence)', { timeout: 30000 })
   await outcome.screenshot({ path: testInfo.outputPath('run-outcome-root-cause.png') })
 
@@ -106,9 +131,13 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   await page.getByRole('tab', { name: 'Performance', exact: true }).click()
   const filtersRail = page.getByTestId('run-report-right-rail')
   if (!(await filtersRail.isVisible())) {
-    await page.getByRole('button', { name: /Open filters|Filters/ }).first().click()
+    await page.locator('.settings-right-rail-restore').click()
   }
-  await filtersRail.getByRole('tab', { name: /Filters/ }).click()
+  await expect(filtersRail).toBeVisible()
+  const filtersTab = filtersRail.getByRole('tab', { name: /^Filters/ })
+  if ((await filtersTab.getAttribute('aria-selected')) !== 'true') {
+    await filtersTab.click()
+  }
   await filtersRail.getByLabel('Start time', { exact: true }).fill('1m')
   await filtersRail.getByLabel('End time', { exact: true }).fill('2m')
   await filtersRail.getByRole('button', { name: 'Apply time range', exact: true }).click()
@@ -133,6 +162,75 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   await filtersRail.getByRole('button', { name: 'Reset', exact: true }).first().click()
   await expect(filtersRail.getByLabel('Start time', { exact: true })).toHaveValue(await pageLocalTimestamp(page, '2026-10-05T12:00:10.000Z'))
   await expect(filtersRail.getByLabel('End time', { exact: true })).toHaveValue(await pageLocalTimestamp(page, '2026-10-05T12:10:00.000Z'))
+  await filtersRail.getByLabel('Start time', { exact: true }).focus()
+  await page.keyboard.press('Escape')
+
+  // Histogram bars use distinct colors per transaction/group, clicking one brings it to front and dims the others, and tooltip stays within borders.
+  const secondSeriesName = 'Login_POST_https_csi_perf_t3_test_att_com_38443_Services_InquireDispatchWorkOrderList'
+  const latencyRegion = page.getByRole('figure', { name: /^Latency distribution/ })
+  const checkoutBar = latencyRegion.locator('rect[data-bin="1"][data-series="Checkout"]')
+  const loginBar = latencyRegion.locator(`rect[data-bin="1"][data-series="${secondSeriesName}"]`)
+  const checkoutTailBar = latencyRegion.locator('rect[data-bin="4"][data-series="Checkout"]')
+  await expect(checkoutBar).toBeVisible()
+  await expect(loginBar).toBeVisible()
+  await expect(checkoutTailBar).toBeVisible()
+  await expect(latencyRegion.getByRole('button', { name: 'P95 920 ms' })).toBeVisible()
+  await expect(latencyRegion.getByRole('button', { name: 'Over SLA 108 (10.7%)' })).toBeVisible()
+  const checkoutFill = await checkoutBar.evaluate(el => getComputedStyle(el).fill)
+  const loginFill = await loginBar.evaluate(el => getComputedStyle(el).fill)
+  expect(checkoutFill).not.toBe(loginFill)
+  await checkoutBar.scrollIntoViewIfNeeded()
+  const checkoutBox = await checkoutBar.boundingBox()
+  expect(checkoutBox).not.toBeNull()
+  await page.mouse.click(checkoutBox!.x + checkoutBox!.width / 2, checkoutBox!.y + Math.min(8, checkoutBox!.height / 4))
+  await expect(checkoutBar).toHaveAttribute('data-selected', 'true')
+  await expect(checkoutTailBar).toHaveAttribute('data-selected', 'true')
+  await expect(loginBar).toHaveAttribute('data-dimmed', 'true')
+  await expect(latencyRegion.getByTestId('latency-histogram-selection')).toContainText('Checkout')
+  await expect(latencyRegion.locator('.rr-latency-summary')).toContainText('653 samples')
+  await expect(latencyRegion.getByRole('button', { name: 'Over SLA 83 (12.7%)' })).toBeVisible()
+  await expect(latencyRegion.getByRole('button', { name: 'Over SLA 108 (10.7%)' })).toHaveCount(0)
+  await expect(latencyRegion.getByRole('button', { name: 'P50 260 ms' })).toBeVisible()
+  await expect(latencyRegion.getByRole('button', { name: 'P95 640 ms' })).toBeVisible()
+  await expect(latencyRegion.getByRole('button', { name: 'P99 980 ms' })).toBeVisible()
+  await expect(latencyRegion.getByRole('button', { name: 'P95 920 ms' })).toHaveCount(0)
+
+  // All overlaid bars extend to the X-axis baseline (y+height === 176), and selected Checkout rects appear strictly after all dimmed rects (including bin 0 where Checkout=40 < SecondSeries=60).
+  const zOrderOk = await latencyRegion.evaluate(() => {
+    const rects = Array.from(document.querySelectorAll('g.rr-latency-bars rect.rr-latency-bar'))
+    const baselineOk = rects.length > 0 && rects.every(el => Math.abs(Number(el.getAttribute('y')) + Number(el.getAttribute('height')) - 176) < 0.5)
+    const lastDimmed = rects.reduce((acc, el, i) => (el.getAttribute('data-dimmed') === 'true' ? i : acc), -1)
+    const firstSelected = rects.findIndex(el => el.getAttribute('data-selected') === 'true')
+    return baselineOk && lastDimmed >= 0 && firstSelected > lastDimmed
+  })
+  expect(zOrderOk).toBe(true)
+
+  // Hovering renders tooltip whose contents fit strictly inside the tooltip borders without horizontal overflow.
+  await page.mouse.move(checkoutBox!.x + checkoutBox!.width / 2, checkoutBox!.y + checkoutBox!.height / 2)
+  const tooltip = latencyRegion.getByTestId('latency-histogram-tooltip')
+  await expect(tooltip).toBeVisible()
+  const tooltipFits = await tooltip.evaluate(el => {
+    const tipRect = el.getBoundingClientRect()
+    const rows = Array.from(el.querySelectorAll('.rr-latency-tooltip-row'))
+    const rowsFit = rows.every(row => {
+      const r = row.getBoundingClientRect()
+      return r.left >= tipRect.left - 0.5 && r.right <= tipRect.right + 0.5 && r.top >= tipRect.top - 0.5 && r.bottom <= tipRect.bottom + 0.5
+    })
+    return {
+      overflow: el.scrollWidth > el.clientWidth + 1,
+      rowsFit,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }
+  })
+  expect(tooltipFits.overflow).toBe(false)
+  expect(tooltipFits.rowsFit).toBe(true)
+
+  await latencyRegion.getByRole('button', { name: 'Clear selection', exact: true }).click()
+  await expect(loginBar).not.toHaveAttribute('data-dimmed', 'true')
+  await expect(latencyRegion.getByRole('button', { name: 'P95 920 ms' })).toBeVisible()
+  await expect(latencyRegion.getByRole('button', { name: 'Over SLA 108 (10.7%)' })).toBeVisible()
+
   const markers = page.getByRole('list', { name: 'Root-cause markers', exact: true })
   await expect(markers).toContainText(`Symptom: Checkout · p95 latency +300 ms at ${await pageClock(page, '2026-10-05T12:03:20Z')} (#1 Resource pressure)`)
   await markers.screenshot({ path: testInfo.outputPath('performance-root-cause-markers.png') })

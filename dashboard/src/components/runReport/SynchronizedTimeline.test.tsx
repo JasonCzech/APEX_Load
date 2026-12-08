@@ -1100,7 +1100,10 @@ describe('SynchronizedTimeline', () => {
         )
       })
       expect(container.querySelector('.run-report-timeline-scope')?.textContent).toContain('Showing top 12 of 15 items in filter on timeline.')
-      expect(container.querySelectorAll('[data-lane="throughput"] [data-testid="mock-line"][data-key^="transaction:"]')).toHaveLength(12)
+      const throughputLines = Array.from(container.querySelectorAll('[data-lane="throughput"] [data-testid="mock-line"][data-key^="transaction:"]'))
+      expect(throughputLines).toHaveLength(12)
+      expect(throughputLines.slice(0, 8).every(line => line.getAttribute('data-dash') === '')).toBe(true)
+      expect(throughputLines.slice(8).every(line => line.getAttribute('data-dash') === '8 3')).toBe(true)
 
       // Aggregate fallback when points carry no per-transaction or per-group keys.
       const aggregateOnly: MetricsHistoryPoint[] = [

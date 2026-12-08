@@ -15,11 +15,11 @@ import (
 )
 
 type windowedFixtureOptions struct {
-	id                    string
-	withIntervalDist      bool
-	withExemplars         bool
-	start                 time.Time
-	end                   time.Time
+	id               string
+	withIntervalDist bool
+	withExemplars    bool
+	start            time.Time
+	end              time.Time
 }
 
 func buildWindowedArchiveServerFixture(t *testing.T, opts windowedFixtureOptions) (*Server, *storage.RunArchiveRecord) {
@@ -46,26 +46,26 @@ func buildWindowedArchiveServerFixture(t *testing.T, opts windowedFixtureOptions
 		},
 	}
 	p := RunArchiveProvenance{
-		ProjectID:  storage.DefaultProjectID,
-		ScenarioID: "scenario",
-		StartedAt:  &start,
+		ProjectID:   storage.DefaultProjectID,
+		ScenarioID:  "scenario",
+		StartedAt:   &start,
 		TotalVUsers: 20,
-		Duration:   "40s",
-		Groups:     groups,
+		Duration:    "40s",
+		Groups:      groups,
 	}
 	manifest := RunArchiveManifest{
-		SchemaVersion:                   archiveSchemaVersion,
-		TestID:                          opts.id,
-		TestName:                        opts.id,
-		Status:                          "COMPLETE",
-		CreatedAt:                       start,
-		CompletedAt:                     end,
-		Provenance:                      p,
-		InitialProvenance:               &p,
+		SchemaVersion:                     archiveSchemaVersion,
+		TestID:                            opts.id,
+		TestName:                          opts.id,
+		Status:                            "COMPLETE",
+		CreatedAt:                         start,
+		CompletedAt:                       end,
+		Provenance:                        p,
+		InitialProvenance:                 &p,
 		TransactionResponseTimeSLAResults: rtRules,
-		TransactionsFile:                "transactions.jsonl",
-		ResourceSamplesFile:             "resources.jsonl",
-		IntervalSummariesFile:           "interval_summaries.jsonl",
+		TransactionsFile:                  "transactions.jsonl",
+		ResourceSamplesFile:               "resources.jsonl",
+		IntervalSummariesFile:             "interval_summaries.jsonl",
 	}
 	if opts.withIntervalDist {
 		manifest.IntervalDistributionsFile = intervalDistributionsArchiveFileName
