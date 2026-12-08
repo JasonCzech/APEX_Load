@@ -193,7 +193,34 @@ describe('useReportCommentary', () => {
       expect(state.value).toMatchObject({ title: 'Executive edits', verdict_override: 'Pass' })
     })
 
-    it('stays a commentary conflict when the commentary revision changed too', async () => {
+    it('resends when the verdict was set from this audience: its revision moved but its commentary did not', async () => {
+      await render('executive')
+      await act(async () => state.update({ title: 'Executive edits' }))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(verdictConflict('verdict_conflict', STALE))
+      // Setting the verdict rewrote this audience's row: a new revision, the same commentary.
+      api.getTestReportAnnotations.mockResolvedValueOnce(withVerdict('executive', 'executive title', 'executive-rev-2'))
+      api.saveTestReportAnnotations.mockImplementationOnce(async (_id: string, profile: string, input: { title: string; verdict_override: string; verdict_explanation: string }) => {
+        const base = withVerdict(profile, input.title, `${profile}-rev-3`)
+        return { ...base, annotations: { ...base.annotations, verdict_override: input.verdict_override, verdict_explanation: input.verdict_explanation } }
+      })
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await expect(result).resolves.toBe(true)
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(2)
+      expect(api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({
+        title: 'Executive edits',
+        expected_updated_at: 'executive-rev-2',
+        verdict_override: 'Fail',
+        verdict_explanation: 'Set by a reviewer',
+        expected_verdict_updated_at: 'verdict-rev-2',
+      })
+      expect(state.value).toMatchObject({ title: 'Executive edits', verdict_override: 'Fail' })
+      expect(state.conflict).toBe(false)
+      expect(state.dirty).toBe(false)
+    })
+
+    it('stays a commentary conflict when the commentary itself changed elsewhere, and still reports the latest verdict', async () => {
       await render('executive')
       await act(async () => state.update({ title: 'Executive edits' }))
       api.saveTestReportAnnotations.mockRejectedValueOnce(verdictConflict('verdict_conflict', STALE))
@@ -203,8 +230,65 @@ describe('useReportCommentary', () => {
       await tick()
       await expect(result).resolves.toBe(false)
       expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      // The page learns the verdict the server holds, though nothing was resent.
+      expect(onSaved).toHaveBeenCalledTimes(1)
+      expect(onSaved.mock.calls[0]).toEqual([expect.objectContaining({ updated_at: 'executive-rev-2', verdict_override: 'Fail' }), 'executive'])
+      expect(state.conflict).toBe(true)
+      expect(state.value.title).toBe('Executive edits')
+    })
+
+    it('keeps the original conflict when reading the latest commentary fails', async () => {
+      await render('executive')
+      await act(async () => state.update({ title: 'Executive edits' }))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(verdictConflict('verdict_conflict', STALE))
+      api.getTestReportAnnotations.mockRejectedValueOnce(new Error('network down'))
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await expect(result).resolves.toBe(false)
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
       expect(onSaved).not.toHaveBeenCalled()
       expect(state.conflict).toBe(true)
+      expect(state.error).toContain('analyst assessment was changed elsewhere')
+      expect(state.value.title).toBe('Executive edits')
+    })
+
+    it('does not resend when the audience switches while the latest commentary loads', async () => {
+      await render('executive')
+      await act(async () => state.update({ title: 'Executive edits' }))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(verdictConflict('verdict_conflict', STALE))
+      let latestLoaded: () => void = () => undefined
+      api.getTestReportAnnotations.mockImplementationOnce(() => new Promise(resolve => { latestLoaded = () => resolve(withVerdict('executive', 'executive title', 'executive-rev-2')) }))
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await render('engineer')
+      expect(state.value.title).toBe('engineer title')
+      await act(async () => latestLoaded())
+      await tick()
+      await expect(result).resolves.toBe(false)
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      expect(state.value.title).toBe('engineer title')
+      expect(state.conflict).toBe(false)
+      expect(state.error).toBe('')
+    })
+
+    it.each([
+      ['a commentary conflict', () => new ApiError('report annotations changed since they were loaded', 409, { error: 'report annotations changed since they were loaded' }), 'The commentary was changed elsewhere'],
+      ['another verdict conflict', () => verdictConflict('verdict_conflict', STALE), 'analyst assessment was changed elsewhere'],
+    ])('resends only once: a resend refused with %s stays refused', async (_label, refusal, message) => {
+      await render('executive')
+      await act(async () => state.update({ title: 'Executive edits' }))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(verdictConflict('verdict_conflict', STALE))
+      api.getTestReportAnnotations.mockResolvedValueOnce(withVerdict('executive', 'executive title', 'executive-rev-2'))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(refusal())
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await expect(result).resolves.toBe(false)
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(2)
+      expect(state.conflict).toBe(true)
+      expect(state.error).toContain(message)
       expect(state.value.title).toBe('Executive edits')
     })
 
@@ -225,6 +309,25 @@ describe('useReportCommentary', () => {
       expect(state.error).not.toContain('your edits here are replaced')
       expect(state.value).toMatchObject({ title: 'Executive edits', verdict_override: 'Fail' })
       expect(state.dirty).toBe(false)
+    })
+
+    it('treats the sent commentary as saved when only the verdict was refused and the reload fails', async () => {
+      await render('executive')
+      await act(async () => state.update({ title: 'Executive edits', verdict_override: 'Pass' }))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(verdictConflict('verdict_conflict_commentary_saved', SAVED_ANYWAY))
+      api.getTestReportAnnotations.mockRejectedValueOnce(new Error('network down'))
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await expect(result).resolves.toBe(false)
+      expect(state.conflict).toBe(true)
+      expect(state.error).toContain('Reload to see the latest assessment')
+      expect(state.dirty).toBe(false)
+      // Closing the builder does not resend the saved commentary against the revision it replaced.
+      let settled!: Promise<boolean>
+      await act(async () => { settled = state.settle() })
+      await expect(settled).resolves.toBe(true)
+      expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
     })
   })
 })

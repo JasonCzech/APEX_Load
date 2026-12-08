@@ -59,6 +59,18 @@ function verdictUnedited(commentary: ReportCommentary, loaded: ReportAnnotations
 }
 
 /**
+ * The commentary content of a stored revision without the shared verdict: a
+ * verdict saved from any audience (or the drawer) rewrites this row's
+ * revision while its commentary stays as it was.
+ */
+function commentaryContent(annotations: ReportAnnotations): string {
+  return JSON.stringify([
+    commentarySnapshot({ ...commentaryFromAnnotations(annotations), verdict_override: '', verdict_explanation: '' }),
+    annotations.narrative_population || '',
+  ])
+}
+
+/**
  * The analyst commentary of one audience, loaded from and saved through the
  * annotations routes the composer used (EX6.2). A viewer reads it; only an
  * editor of the run's project saves it. Nothing loads while `profile` is null.
@@ -189,16 +201,21 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
       setStatus(message)
     }
     const latestAnnotations = async () => (await api.getTestReportAnnotations(testId, requestProfile, { population: populationRef.current })).annotations
+    // The commentary last sent: a save the server kept while refusing only
+    // the verdict holds it.
+    let sent = valueRef.current
     const run = (async () => {
       try {
         let response: Awaited<ReturnType<typeof api.saveTestReportAnnotations>>
         try {
-          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(valueRef.current, loaded, populationRef.current))
+          sent = valueRef.current
+          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, loaded, populationRef.current))
         } catch (reason) {
           // A verdict set elsewhere refuses a save that did not touch it (a
           // user without sign-off cannot): resend once against the latest
-          // verdict, keeping the commentary edits. A commentary also saved
-          // elsewhere stays a commentary conflict.
+          // verdict, keeping the commentary edits. Setting the verdict also
+          // moves this audience's revision, so the commentary content
+          // decides: a commentary also changed elsewhere stays a conflict.
           if (!isCurrent() || !isVerdictConflict(reason) || isVerdictConflictCommentarySaved(reason) || !verdictUnedited(valueRef.current, loaded)) throw reason
           let latest: ReportAnnotations
           try {
@@ -206,9 +223,14 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
           } catch {
             throw reason
           }
-          if (!isCurrent() || (latest.updated_at || '') !== (loaded.updated_at || '')) throw reason
+          if (!isCurrent() || commentaryContent(latest) !== commentaryContent(loaded)) {
+            // Not resent; the page still learns the verdict the server holds.
+            onSavedRef.current?.(latest, requestProfile)
+            throw reason
+          }
           const verdict = { verdict_override: latest.verdict_override || '', verdict_explanation: latest.verdict_explanation || '' }
-          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput({ ...valueRef.current, ...verdict }, { ...loaded, ...verdict, verdict_updated_at: latest.verdict_updated_at }, populationRef.current))
+          sent = { ...valueRef.current, ...verdict }
+          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, { ...loaded, ...verdict, updated_at: latest.updated_at, verdict_updated_at: latest.verdict_updated_at }, populationRef.current))
           saved(response.annotations, 'Commentary saved. The analyst assessment was changed elsewhere; the latest is shown.')
           if (isCurrent() && response.sections) setSections(response.sections)
           return true
@@ -230,6 +252,11 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
             setError('The commentary was saved, but the analyst assessment was changed elsewhere at the same time and yours was not. The latest assessment is shown; set it again if it still applies.')
           } catch {
             if (!isCurrent()) return false
+            // What was sent is saved: closing the builder must not resend it
+            // against the revision it replaced.
+            const snapshot = commentarySnapshot(sent)
+            savedSnapshotRef.current = snapshot
+            setSavedSnapshot(snapshot)
             setConflict(true)
             setError('The commentary was saved, but the analyst assessment was changed elsewhere at the same time and yours was not. Reload to see the latest assessment.')
           }

@@ -40,7 +40,8 @@ const (
 	pptxMaxCellRunes    = 200
 	// pptxMaxFacts is the stat-card grid's size (the snapshot cap).
 	pptxMaxFacts = 24
-	// pptxMaxLines bounds a text slide's bullets.
+	// pptxMaxLines bounds a NOTES or list slide's lines (a KEY POINTS card
+	// is measured: pptxLinesCardFits).
 	pptxMaxLines = 14
 
 	pptxSlideWidth  = 12192000
@@ -399,7 +400,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		block.Scope += " " + window
 		block.Subtitle = window
 	}
-	pptxShapeServerRowsFor(&block, rows, reportTimeLocation(report), reportKPICollapsible(report))
+	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
 	if isScopedReport(report) {
 		// The KPI set of a scoped report covers its window, as the PDF
 		// says ("Headline metrics: … · filtered window").
@@ -416,9 +417,16 @@ var pptxMeasureUnits = map[string]string{"ms": "ms", "pct": "%", "kbps": "KB/s",
 // pptxMeasureWords are measure-key words read differently in a label.
 var pptxMeasureWords = map[string]string{"avg": "average", "tps": "TPS", "vusers": "VUsers", "id": "ID", "url": "URL", "sla": "SLA", "http": "HTTP", "p95": "P95", "p50": "P50", "p90": "P90", "p99": "P99", "rps": "RPS", "cpu": "CPU", "gc": "GC", "io": "I/O", "dns": "DNS", "tls": "TLS", "ttfb": "TTFB"}
 
+// pptxMeasureLabels are measure keys whose unit is not their last word:
+// a release trend's error_pct_trend is a change in points of the error rate.
+var pptxMeasureLabels = map[string]string{"error_pct_trend": "Error rate trend (pts)"}
+
 // pptxMeasureLabel is a CSV measure key as a label: "avg_ms" reads
 // "Average (ms)", "error_pct" "Error (%)", "expected_count" "Expected count".
 func pptxMeasureLabel(metric string) string {
+	if label, ok := pptxMeasureLabels[strings.TrimSpace(metric)]; ok {
+		return label
+	}
 	var words []string
 	for _, word := range strings.FieldsFunc(strings.TrimSpace(metric), func(r rune) bool { return r == '_' || r == '-' }) {
 		for index, part := range pptxCamelWords(word) {
@@ -654,7 +662,11 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			part := table
 			part.Rows = rows[start:end]
 			if table.Tones != nil {
-				part.Tones = table.Tones[start:min(end, len(table.Tones))]
+				part.Tones = table.Tones[min(start, len(table.Tones)):min(end, len(table.Tones))]
+			}
+			if table.NumericCells != nil {
+				// Each row keeps its own cell alignment.
+				part.NumericCells = table.NumericCells[min(start, len(table.NumericCells)):min(end, len(table.NumericCells))]
 			}
 			slide := next()
 			slide.Table = &part
@@ -678,25 +690,49 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			slide.Lines = []string{"This block has nothing to show for the run."}
 			return append(slides, slide)
 		}
-		// Only KEY POINTS and caveats: a card of them when they fit, else
-		// a card of the points (those past the card in the speaker notes,
-		// counted) and the caveats on NOTES slides.
-		slide := next()
-		slide.LinesHeading = "KEY POINTS"
+		// Only KEY POINTS and caveats: one card, measured as linesCard lays
+		// it out, the section's short caveats first (they are its message,
+		// as "no prior run to compare against"), then as many points as
+		// fit; the points past the card are in the speaker notes, counted.
+		// Caveats too long or too many for the card are NOTES slides.
 		var points []string
 		for _, point := range block.Points {
 			points = append(points, pptxPointText(point))
 		}
-		if len(points)+len(block.Lines) <= pptxMaxLines {
-			slide.Lines = append(points, block.Lines...)
-			return append(slides, slide)
+		card := func(lead []string) (lines []string, rest []string) {
+			for keep := len(points); keep >= 0; keep-- {
+				lines = append(append([]string(nil), lead...), points[:keep]...)
+				if keep < len(points) {
+					lines = append(lines, pptxCount(len(points)-keep, "more key point is", "more key points are")+" in the speaker notes.")
+				}
+				if pptxLinesCardFits("KEY POINTS", lines) {
+					return lines, points[keep:]
+				}
+			}
+			return nil, nil
 		}
-		slide.Lines = points
-		if len(points) > pptxMaxLines {
-			keep := pptxMaxLines - 1
-			slide.Notes = append(slide.Notes, points[keep:]...)
-			slide.Lines = append(points[:keep:keep], pptxCount(len(points)-keep, "more key point is", "more key points are")+" in the speaker notes.")
+		var caveats []pptxPoint
+		for _, line := range block.Lines {
+			caveats = append(caveats, pptxPoint{Text: line})
 		}
+		if pptxCaveatsFitWhole(caveats) {
+			if lines, rest := card(block.Lines); lines != nil {
+				slide := next()
+				slide.LinesHeading = "KEY POINTS"
+				slide.Lines = lines
+				slide.Notes = append(slide.Notes, rest...)
+				return append(slides, slide)
+			}
+		}
+		slide := next()
+		slide.LinesHeading = "KEY POINTS"
+		lines, rest := card(nil)
+		if lines == nil {
+			// Not even the count fits (it always does): the notes hold all.
+			lines, rest = []string{pptxCount(len(points), "key point is", "key points are") + " in the speaker notes."}, points
+		}
+		slide.Lines = lines
+		slide.Notes = append(slide.Notes, rest...)
 		slides = append(slides, slide)
 		notesSlides(block.Lines)
 		return slides

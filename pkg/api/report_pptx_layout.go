@@ -746,52 +746,90 @@ func (s *pptxShapes) statCards(caption string, facts []SnapshotFact, x, y, w, h 
 	}
 }
 
-// linesCard is a white card of bullets under a heading, in two columns
-// when the lines are short and many; the type shrinks to fit and lines
-// that still do not fit are counted.
-func (s *pptxShapes) linesCard(heading string, lines []string, x, y, w, h float64) {
-	textTop := y + 16
+// pptxLinesLayout is how linesCard lays its lines out: one column, or two
+// when the lines are short and many, at the largest type that holds them.
+type pptxLinesLayout struct {
+	// TextTop is where the text starts below the card's top; TextH the
+	// height the text has.
+	TextTop, TextH float64
+	Columns        int
+	PerColumn      int
+	ColumnW        float64
+	Size           float64
+	// Tallest is the height the tallest column's shown lines take.
+	Tallest float64
+	// Shown are the lines drawn, as drawn (a two-column line fitted to one
+	// line); Cut says a shown line was shortened.
+	Shown []string
+	Cut   bool
+}
+
+// Fits says every line is shown whole.
+func (layout pptxLinesLayout) Fits(lines []string) bool {
+	return len(layout.Shown) == len(lines) && !layout.Cut
+}
+
+// pptxLayoutLines lays lines out in a linesCard of w by h: the column
+// choice, the type size and the lines shown. The deck sizes a text slide's
+// card with it before drawing (pptxLinesCardFits).
+func pptxLayoutLines(heading string, lines []string, w, h float64) pptxLinesLayout {
+	layout := pptxLinesLayout{TextTop: 16, Columns: 1}
 	if heading != "" {
-		textTop = y + 40
+		layout.TextTop = 40
 	}
-	textH := y + h - 14 - textTop
+	layout.TextH = h - 14 - layout.TextTop
 	longest := 0.0
 	for _, line := range lines {
 		longest = math.Max(longest, pptxTextUnits(line, pptxProseEm))
 	}
-	columns := 1
 	if len(lines) > 7 && longest <= 60 {
-		columns = 2
+		layout.Columns = 2
 	}
-	columnW := (w - 36 - float64(columns-1)*24) / float64(columns)
-	perColumn := (len(lines) + columns - 1) / columns
-	var size float64
-	var shown []string
-	tallest := 0.0
+	layout.ColumnW = (w - 36 - float64(layout.Columns-1)*24) / float64(layout.Columns)
+	layout.PerColumn = max(1, (len(lines)+layout.Columns-1)/layout.Columns)
 	for _, candidate := range []float64{14, 13, 12, 11, 10} {
-		size = candidate
-		shown = shown[:0]
+		layout.Size = candidate
+		layout.Shown = layout.Shown[:0]
+		layout.Cut = false
 		used := 0.0
-		tallest = 0
+		layout.Tallest = 0
 		for index, line := range lines {
-			line = pptxTruncate(line, 600)
-			if columns == 2 {
-				line, _ = pptxFitText(line, columnW-pptxPointsIndent, 1, pptxProseEm, size)
+			drawn := pptxTruncate(line, 600)
+			if layout.Columns == 2 {
+				drawn, _ = pptxFitText(drawn, layout.ColumnW-pptxPointsIndent, 1, pptxProseEm, candidate)
 			}
-			if index%perColumn == 0 {
+			if index%layout.PerColumn == 0 {
 				used = 0
 			}
-			used += float64(pptxLines(line, columnW-pptxPointsIndent, size, pptxProseEm))*size*pptxLineHeight + 6
-			if used > textH {
+			used += float64(pptxLines(drawn, layout.ColumnW-pptxPointsIndent, candidate, pptxProseEm))*candidate*pptxLineHeight + 6
+			if used > layout.TextH {
 				break
 			}
-			tallest = math.Max(tallest, used)
-			shown = append(shown, line)
+			layout.Tallest = math.Max(layout.Tallest, used)
+			layout.Shown = append(layout.Shown, drawn)
+			layout.Cut = layout.Cut || drawn != line
 		}
-		if len(shown) == len(lines) {
+		if len(layout.Shown) == len(lines) {
 			break
 		}
 	}
+	return layout
+}
+
+// pptxLinesCardFits says a text slide's card (full width, the content
+// height) shows every line whole.
+func pptxLinesCardFits(heading string, lines []string) bool {
+	return pptxLayoutLines(heading, lines, pptxFullW, pptxContentBotPt-pptxContentTopPt).Fits(lines)
+}
+
+// linesCard is a white card of bullets under a heading, in two columns
+// when the lines are short and many; the type shrinks to fit and lines
+// that still do not fit are counted.
+func (s *pptxShapes) linesCard(heading string, lines []string, x, y, w, h float64) {
+	layout := pptxLayoutLines(heading, lines, w, h)
+	textTop, textH := y+layout.TextTop, layout.TextH
+	columns, perColumn, columnW, size := layout.Columns, layout.PerColumn, layout.ColumnW, layout.Size
+	shown, tallest := layout.Shown, layout.Tallest
 	if len(shown) < len(lines) {
 		shown = shown[:max(0, len(shown)-1)]
 		tallest = textH

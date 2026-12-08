@@ -394,52 +394,53 @@ func pptxOrderKeys(group *pptxRowGroup, keys []string) []string {
 	return ordered
 }
 
-// pptxPopulationLabel names a metric-population token as the dashboard
-// and the HTML do: on a report that can collapse transactions the page's
-// choices (reportKPIPopulationLabel: Requests, Transactions, All recorded
-// rows), else the shared names (reportPopulationLabel). ok is false for any
-// other value ("archive_records" is the archive-records overview's).
-func pptxPopulationLabel(token string, collapsible bool) (string, bool) {
+// pptxPopulationLabel names a metric-population token as the HTML and PDF
+// exports name it in the same section (reportPopulationLabel: "Requests /
+// actions", "Named transactions", "Unclassified legacy records"; the KPI
+// set's script-only population "Transactions"). The page's collapsed
+// choices (Requests, Transactions, All recorded rows) name only the KPI
+// set, through its own label. ok is false for any other value
+// ("archive_records" is the archive-records overview's).
+func pptxPopulationLabel(token string) (string, bool) {
 	switch token {
-	case reportKPIPopulationAction, reportKPIPopulationTransaction, reportKPIPopulationUnknown, reportKPIPopulationScript:
-	default:
-		return "", false
-	}
-	if collapsible {
-		switch token {
-		case reportKPIPopulationAction:
-			return "Requests", true
-		case reportKPIPopulationScript:
-			return "Transactions", true
-		case reportKPIPopulationTransaction:
-			return "All recorded rows", true
-		}
-	}
-	if token == reportKPIPopulationScript {
+	case reportKPIPopulationAction, reportKPIPopulationTransaction, reportKPIPopulationUnknown:
+		return reportPopulationLabel(token), true
+	case reportKPIPopulationScript:
 		return "Transactions", true
 	}
-	return reportPopulationLabel(token), true
+	return "", false
 }
 
-// pptxLabelPopulations names the populations in a section's rows: the
-// metric populations' keys and every population or metric_population
-// value. The KPI group keeps its raw rows (its caption states its label).
-func pptxLabelPopulations(rows []pptxCSVRow, collapsible bool) []pptxCSVRow {
-	for _, row := range rows {
-		if row.Group == pptxKPIGroup && strings.TrimSpace(row.Key) == reportKPIPopulationScript {
-			collapsible = true
-		}
+// pptxReleaseTrendPopulationLabel is a release trend's metric population
+// as the PDF states it (the HTML's words): named transaction attempts, or
+// legacy archive records for any other value.
+func pptxReleaseTrendPopulationLabel(token string) string {
+	if token == reportKPIPopulationTransaction {
+		return "Named transaction attempts"
 	}
+	return "Unknown (legacy archive records)"
+}
+
+// pptxLabelPopulations names the populations in a section's rows as the
+// HTML and PDF of that section do: the metric populations' keys, a release
+// trend's metric population, and every other population or
+// metric_population value. The KPI group keeps its raw rows (its caption
+// states its label).
+func pptxLabelPopulations(rows []pptxCSVRow) []pptxCSVRow {
 	out := make([]pptxCSVRow, len(rows))
 	for index, row := range rows {
-		if row.Group != pptxKPIGroup {
+		switch {
+		case row.Group == pptxKPIGroup:
+		case row.Group == "release_trend" && row.Metric == "metric_population" && strings.TrimSpace(row.Value) != "":
+			row.Value = pptxReleaseTrendPopulationLabel(strings.TrimSpace(row.Value))
+		default:
 			if row.Group == "metric_populations" {
-				if label, ok := pptxPopulationLabel(strings.TrimSpace(row.Key), collapsible); ok {
+				if label, ok := pptxPopulationLabel(strings.TrimSpace(row.Key)); ok {
 					row.Key = label
 				}
 			}
 			if row.Metric == "population" || row.Metric == "metric_population" {
-				if label, ok := pptxPopulationLabel(strings.TrimSpace(row.Value), collapsible); ok {
+				if label, ok := pptxPopulationLabel(strings.TrimSpace(row.Value)); ok {
 					row.Value = label
 				}
 			}
@@ -563,7 +564,8 @@ const pptxKPIScopeWholeRun = "whole run"
 // wrote them from, so the cards are the set's own tiles: the same labels,
 // the same throughput choice (ThroughputTile) and the same formatting
 // (formatReportMetric) as the other formats. positions maps each KPI's
-// id, and "label", "count" and each "<id>_target", to its fact.
+// id, and "label", "population", "count", each "<id>_target" and each
+// "<id>_percentile_source", to its fact.
 func pptxKPISet(facts []pptxFact) (ReportKPISet, map[string]int) {
 	var set ReportKPISet
 	positions := map[string]int{}
@@ -600,7 +602,7 @@ func pptxKPISet(facts []pptxFact) (ReportKPISet, map[string]int) {
 			continue
 		}
 		if id, ok := strings.CutSuffix(fact.Metric, "_percentile_source"); ok {
-			sources[id] = fact.Raw
+			sources[id], positions[fact.Metric] = fact.Raw, position
 			continue
 		}
 		if id, ok := strings.CutSuffix(fact.Metric, "_target"); ok {
@@ -707,6 +709,24 @@ func pptxKPICards(facts []pptxFact, used map[int]bool) ([]SnapshotFact, string) 
 				used[position] = true
 			}
 		}
+	} else if position, ok := positions["population"]; ok {
+		// No caption: the population point names the set as its caption
+		// would (the set's label), else in the shared words; the label
+		// point would repeat it.
+		if label := strings.TrimSpace(set.Label); label != "" {
+			facts[position].Fact.Value = label
+			if labelAt, ok := positions["label"]; ok {
+				used[labelAt] = true
+			}
+		} else if label, ok := pptxPopulationLabel(set.Population); ok {
+			facts[position].Fact.Value = label
+		}
+	}
+	// A percentile's source is the "≈" its tile and point already carry.
+	for id, position := range positions {
+		if strings.HasSuffix(id, "_percentile_source") {
+			used[position] = true
+		}
 	}
 	return cards, caption
 }
@@ -743,16 +763,10 @@ const pptxFillRatio = 0.5
 // measures are pivoted; a record of "<x>_delta" measures beside a pivot of
 // at most three items is the pivot's "Change" column. A key-named record's
 // facts are KEY POINTS, never stat cards. Populations are named as the
-// dashboard names them (pptxLabelPopulations).
+// HTML and PDF name them (pptxLabelPopulations).
 func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Location) {
-	pptxShapeServerRowsFor(block, rows, location, false)
-}
-
-// pptxShapeServerRowsFor is pptxShapeServerRows for a report that can (or
-// cannot) collapse transactions: collapsible names the populations with the
-// page's collapsed choices (Requests, Transactions, All recorded rows).
-func pptxShapeServerRowsFor(block *pptxBlock, rows []pptxCSVRow, location *time.Location, collapsible bool) {
-	groups := pptxGroupRows(pptxLabelPopulations(rows, collapsible))
+	rows = pptxReleaseTrendRows(block, rows, location)
+	groups := pptxGroupRows(pptxLabelPopulations(rows))
 	var facts []pptxFact
 	seen := map[string]bool{}
 	addFact := func(group, prefix, metric, value string) {
@@ -810,7 +824,9 @@ func pptxShapeServerRowsFor(block *pptxBlock, rows []pptxCSVRow, location *time.
 		}
 		pivotGroup := func() {
 			if len(group.Keys) <= 1 {
-				itemFacts(group.Keys[0], false, nil)
+				// A lone item of a group whose items are named (one metric
+				// population) keeps its name.
+				itemFacts(group.Keys[0], pptxItemHeaders[group.Name] != "", nil)
 				return
 			}
 			shared, isolated := pptxSplitByOverlap(group)
@@ -849,7 +865,13 @@ func pptxShapeServerRowsFor(block *pptxBlock, rows []pptxCSVRow, location *time.
 					}
 					for _, key := range pivot.Keys {
 						if value := strings.TrimSpace(pivot.Items[key].Values[metrics[0]]); value != "" {
-							block.Points = append(block.Points, pptxPoint{Text: value})
+							// Each sentence says whose it is.
+							point := pptxPoint{Text: value}
+							if item := pivot.Items[key]; strings.TrimSpace(item.Key) != "" || item.Occurrence > 1 {
+								point.Label = names[key]
+								shown[key] = true
+							}
+							block.Points = append(block.Points, point)
 						}
 					}
 					return
@@ -999,6 +1021,74 @@ func pptxShapeServerRowsFor(block *pptxBlock, rows []pptxCSVRow, location *time.
 	block.Points = append(points, block.Points...)
 }
 
+// pptxReleaseTrendNoBaselineNote is the HTML's sentence for a release trend
+// with no prior run, when the trend carries no note of its own.
+const pptxReleaseTrendNoBaselineNote = "First archived run for this release; no prior run to compare against."
+
+// pptxReleaseTrendRows reads a release trend with no prior run
+// (has_baseline false) as the HTML and PDF do: the release (its name, else
+// its ID), the metric population, the run count and the note. A trend, a
+// regression flag or "has baseline" measured against no prior run would
+// read as a flat trend or a passed comparison, so they are dropped; the
+// run's own measures, which those formats do not show, are the speaker
+// notes. Any other rows are returned as they are.
+func pptxReleaseTrendRows(block *pptxBlock, rows []pptxCSVRow, location *time.Location) []pptxCSVRow {
+	noBaseline, named, noted := false, false, false
+	for _, row := range rows {
+		if row.Group != "release_trend" || strings.TrimSpace(row.Key) != "" {
+			continue
+		}
+		switch row.Metric {
+		case "has_baseline":
+			noBaseline = strings.TrimSpace(row.Value) == "false"
+		case "release_name":
+			named = strings.TrimSpace(row.Value) != ""
+		case "note":
+			noted = strings.TrimSpace(row.Value) != ""
+		}
+	}
+	if !noBaseline {
+		return rows
+	}
+	kept := make([]pptxCSVRow, 0, len(rows))
+	var measures []string
+	for _, row := range rows {
+		if row.Group != "release_trend" {
+			kept = append(kept, row)
+			continue
+		}
+		if key := strings.TrimSpace(row.Key); key != "" {
+			value := strings.TrimSpace(row.Value)
+			if value == "" || pptxNoiseMetrics[row.Metric] {
+				continue
+			}
+			name := key
+			if label, ok := pptxItemKeyLabels["release_trend"][key]; ok {
+				name = label
+			}
+			measures = append(measures, pptxPointText(pptxPoint{Label: name + " · " + pptxMeasureLabel(row.Metric), Text: pptxDisplayValue(value, location)}))
+			continue
+		}
+		switch row.Metric {
+		case "has_baseline", "regressed", "regressions", "avg_response_trend_pct", "error_pct_trend":
+			continue
+		case "release_id":
+			if named {
+				continue
+			}
+		}
+		kept = append(kept, row)
+	}
+	if !noted && len(block.Lines) == 0 {
+		block.Lines = append(block.Lines, pptxReleaseTrendNoBaselineNote)
+	}
+	if len(measures) > 0 {
+		block.Notes = append(block.Notes, "Run measures (in the CSV export; the HTML and PDF show none without a prior run):")
+		block.Notes = append(block.Notes, measures...)
+	}
+	return kept
+}
+
 // pptxSplitByOverlap splits a group's items into those that share a
 // measure (with a value) with another item and those that share none, each
 // in first-seen order.
@@ -1083,7 +1173,7 @@ func pptxDeltaChanges(pivot *pptxRowGroup, item *pptxRowItem, location *time.Loc
 		}
 		if value := strings.TrimSpace(item.Values[metric]); value != "" {
 			text := pptxSignedChange(value, location)
-			if strings.HasSuffix(target, "_pct") {
+			if strings.HasSuffix(target, "_pct") && pptxFiniteNumber(value) {
 				text += " pts"
 			}
 			changes[target] = text
@@ -1095,12 +1185,24 @@ func pptxDeltaChanges(pivot *pptxRowGroup, item *pptxRowItem, location *time.Loc
 		if !ok || stem == "" {
 			continue
 		}
-		target := withUnit(stem)
+		// The relative change of <x> itself ("p95_ms_pct_delta" of
+		// p95_ms, "p95_pct_delta" of a bare p95), else of the one measure
+		// <x>_ms or <x>_pct. A count stem never maps: "error_pct_delta"
+		// is the change of an error rate, not a relative change of errors.
+		target := ""
+		if present[stem] && !pptxCountStems[stem] {
+			target = stem
+		} else {
+			target = withUnit(stem)
+		}
 		if target == "" {
 			continue
 		}
 		if value := strings.TrimSpace(item.Values[metric]); value != "" {
-			text := pptxSignedChange(value, location) + "%"
+			text := pptxSignedChange(value, location)
+			if pptxFiniteNumber(value) {
+				text += "%"
+			}
 			if changes[target] != "" {
 				text = changes[target] + " (" + text + ")"
 			}
@@ -1112,6 +1214,13 @@ func pptxDeltaChanges(pivot *pptxRowGroup, item *pptxRowItem, location *time.Loc
 		return nil, nil
 	}
 	return changes, placed
+}
+
+// pptxFiniteNumber says a CSV value is a finite number (a unit can follow
+// it; "Unknown pts" would read as a measured change).
+func pptxFiniteNumber(raw string) bool {
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	return err == nil && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // pptxSignedChange is a change with its sign: "+40", "-2", "+0.25"; a

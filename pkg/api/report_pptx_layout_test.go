@@ -387,14 +387,28 @@ func TestPPTXCaveatsAreNeverDropped(t *testing.T) {
 	if got := collect(mixed); got != want || mixed[0].LinesHeading != "KEY POINTS" || mixed[0].Lines[0] != "A — 1" {
 		t.Fatalf("points and caveats: %+v", mixed)
 	}
-	// More than fourteen points: the card says how many are in the notes.
+	// Points past the measured card: the caveat leads the card, the card
+	// says how many points are in the notes, and the notes hold them.
 	var points []pptxPoint
 	for index := range 20 {
 		points = append(points, pptxPoint{Text: "Point " + strconv.Itoa(index)})
 	}
 	many := pptxSlidesForBlock(pptxBlock{Title: "Points", Server: true, Points: points, Lines: lines[:1]})
-	if len(many[0].Lines) != pptxMaxLines || many[0].Lines[pptxMaxLines-1] != "7 more key points are in the speaker notes." || !strings.Contains(strings.Join(many[0].Notes, "|"), "Point 19") {
+	shown := len(many[0].Lines) - 2
+	more := strconv.Itoa(len(points)-shown) + " more key points are in the speaker notes."
+	if len(many) != 1 || many[0].Lines[0] != lines[0] || shown <= 0 || shown >= len(points) || many[0].Lines[len(many[0].Lines)-1] != more ||
+		!strings.Contains(strings.Join(many[0].Notes, "|"), "Point 19") || !pptxLinesCardFits("KEY POINTS", many[0].Lines) {
 		t.Fatalf("many points: %+v", many[0])
+	}
+	// Short points and a short note: two columns hold all of them on one
+	// card, the note first (a fixed count of fourteen would have moved the
+	// note to a NOTES slide and six points to the speaker notes).
+	short := pptxSlidesForBlock(pptxBlock{Title: "Points", Server: true, Points: points, Lines: []string{"First archived run for this release."}})
+	if len(short) != 1 || len(short[0].Lines) != 21 || short[0].Lines[0] != "First archived run for this release." || short[0].Lines[20] != "Point 19" || len(short[0].Notes) != 0 {
+		t.Fatalf("short points: %d slides, %+v", len(short), short[0])
+	}
+	if layout := pptxLayoutLines("KEY POINTS", short[0].Lines, pptxFullW, pptxContentBotPt-pptxContentTopPt); layout.Columns != 2 || !layout.Fits(short[0].Lines) {
+		t.Fatalf("short layout = %+v", layout)
 	}
 }
 

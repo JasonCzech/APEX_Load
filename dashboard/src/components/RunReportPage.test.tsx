@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type M
 import type { MetricsHistoryPoint, RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
 import { transactionChartSeriesKey } from './transactionChartSeries'
 import RunReportPage from './RunReportPage'
+import { ApiError } from '../hooks/apiClient'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useActiveTopbarContribution, type TopbarContribution } from '../hooks/TopbarContributionProvider'
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
@@ -2426,7 +2427,8 @@ describe('RunReportPage', () => {
         verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'exec-rev-1', updated_by: '', verdict_updated_at: 'verdict-rev-1',
       }
       mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: executive, sections: [] })
-      mocks.api.saveTestReportAnnotations.mockRejectedValue(Object.assign(new Error('the analyst verdict was changed from another report audience'), { status: 409 }))
+      const stale = 'the analyst verdict was changed from another report audience'
+      mocks.api.saveTestReportAnnotations.mockRejectedValue(new ApiError(stale, 409, { error: stale, code: 'verdict_conflict' }))
       const { request } = await import('../hooks/apiClient')
       const baseRequest = (request as Mock).getMockImplementation()!
       ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
@@ -2499,7 +2501,7 @@ describe('RunReportPage', () => {
       mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: executive, sections: [] })
       // The server's second verdict refusal: the commentary was saved, the verdict was not.
       const savedAnyway = 'report commentary was saved, but the analyst verdict changed from another report audience at the same time; reload and set the verdict again'
-      mocks.api.saveTestReportAnnotations.mockRejectedValue(Object.assign(new Error(savedAnyway), { status: 409, code: 'verdict_conflict_commentary_saved' }))
+      mocks.api.saveTestReportAnnotations.mockRejectedValue(new ApiError(savedAnyway, 409, { error: savedAnyway, code: 'verdict_conflict_commentary_saved' }))
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
       onTestFinished(() => { confirm.mockRestore() })
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
@@ -2528,6 +2530,68 @@ describe('RunReportPage', () => {
       expect(explanation().disabled).toBe(false)
       expect(dialog().querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.disabled).toBe(false)
       expect(buttonByText(dialog(), 'Load latest assessment')).toBeFalsy()
+    })
+
+    describe('while the latest assessment loads after a refusal', () => {
+      const executive = {
+        test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: '', section_comments: {},
+        verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'exec-rev-1', updated_by: '', verdict_updated_at: 'verdict-rev-1',
+      }
+      const savedAnyway = 'report commentary was saved, but the analyst verdict changed from another report audience at the same time; reload and set the verdict again'
+      const page = (lens: 'executive' | 'engineer') => (
+        <NavigationGuardProvider>
+          <RunReportPage testId="run-1" initialLens={lens} initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+        </NavigationGuardProvider>
+      )
+      const explanation = () => document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')!
+      /** Refuses a drawer save, then starts "Load latest assessment" and holds its read; returns what resolves it. */
+      const startLoadingLatest = async () => {
+        mocks.polling.test = buildTest('COMPLETE')
+        mocks.archiveModel.archiveReport = failingReport()
+        mocks.api.getTestReportAnnotations.mockImplementation(async (_id: string, lens: string) => ({ annotations: { ...executive, profile: lens, updated_at: `${lens}-rev-1`, verdict_explanation: `${lens} saved` }, sections: [] }))
+        mocks.api.saveTestReportAnnotations.mockRejectedValue(new ApiError(savedAnyway, 409, { error: savedAnyway, code: 'verdict_conflict_commentary_saved' }))
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+        onTestFinished(() => { confirm.mockRestore() })
+        await act(async () => root.render(page('executive')))
+        await flush()
+        await openReview(container)
+        await changeTextarea(explanation(), 'My assessment.')
+        await act(async () => buttonByText(document.body, 'Save verdict')!.click())
+        await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('report commentary was saved'))
+        let resolveLatest: (value: unknown) => void = () => undefined
+        mocks.api.getTestReportAnnotations.mockImplementationOnce(() => new Promise(resolve => { resolveLatest = resolve }))
+        await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Load latest assessment')!.click())
+        await flush()
+        expect(buttonByText(document.body.querySelector('[role="dialog"]')!, 'Loading latest assessment…')).toBeTruthy()
+        return (verdictExplanation: string) => resolveLatest({ annotations: { ...executive, updated_at: 'exec-rev-2', verdict_override: 'Fail', verdict_explanation: verdictExplanation, verdict_updated_at: 'verdict-rev-2' }, sections: [] })
+      }
+
+      it('a lens switch drops the old lens\'s latest assessment and clears the loading lock', async () => {
+        const resolveLatest = await startLoadingLatest()
+        await act(async () => root.render(page('engineer')))
+        await flush()
+        expect(document.body.querySelector('[data-testid="lens"]')?.textContent).toContain('engineer')
+        await act(async () => resolveLatest('Executive latest'))
+        await flush()
+        if (!document.body.querySelector('[role="dialog"]')) await openReview(container)
+        expect(explanation().value).toBe('engineer saved')
+        expect(explanation().disabled).toBe(false)
+        expect(buttonByText(document.body.querySelector('[role="dialog"]')!, 'Loading latest assessment…')).toBeFalsy()
+      })
+
+      it('the navigation prompt\'s save does not send the draft against the origin being replaced', async () => {
+        const resolveLatest = await startLoadingLatest()
+        await act(async () => buttonByText(container, 'Export report')?.click())
+        await act(async () => buttonByText(document.body, 'Engineer lens')?.click())
+        expect(document.body.textContent).toContain('Unsaved changes')
+        await act(async () => buttonByText(document.body, 'Save changes')?.click())
+        await flush()
+        expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+        expect(onNavigateReport).not.toHaveBeenCalledWith(expect.objectContaining({ lens: 'engineer' }))
+        await act(async () => resolveLatest('Checkout broke under peak.'))
+        await flush()
+        expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      })
     })
 
     it('a drawer draft started before any verdict was saved expects the zero revision', async () => {

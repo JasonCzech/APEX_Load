@@ -1409,7 +1409,9 @@ export default function RunReportPage({
   }, [annotationPopulation, api])
 
   const saveVerdictDraftRef = useRef<() => Promise<boolean>>(async () => false)
-  saveVerdictDraftRef.current = () => saveOverride(verdictDraftRef.current.status, verdictDraftRef.current.explanation)
+  // While "Load latest assessment" is in flight the draft's origin is about to
+  // change: a save from the navigation prompt would expect the stale one.
+  saveVerdictDraftRef.current = () => (loadingLatestVerdict ? Promise.resolve(false) : saveOverride(verdictDraftRef.current.status, verdictDraftRef.current.explanation))
   const verdictNavigationGuard = useMemo<NavigationGuard>(() => ({
     id: `run-report-verdict-${testId}`,
     label: 'Run report verdict override',
