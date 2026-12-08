@@ -121,6 +121,8 @@ export function latencyDistributionQuery(scope: LatencyDistributionScope): Archi
     vusers_min: scope.vusersMin,
     vusers_max: scope.vusersMax,
     vuser_group: scope.vuserGroups?.length ? scope.vuserGroups : undefined,
+    // The card asks for the exact share over its limit with the same query.
+    ...(typeof scope.slaMs === 'number' && Number.isFinite(scope.slaMs) && scope.slaMs > 0 ? { sla_ms: scope.slaMs } : {}),
   }
 }
 

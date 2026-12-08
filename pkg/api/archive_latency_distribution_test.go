@@ -432,6 +432,22 @@ func TestLatencyDistributionRouteRequiresProjectViewer(t *testing.T) {
 	if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/latency-distribution?population=everything", nil); reply.Code != http.StatusBadRequest {
 		t.Fatalf("invalid population: status %d", reply.Code)
 	}
+	for _, badSLA := range []string{"0", "-5", "abc", "NaN", "Inf", "+Inf", "-Inf"} {
+		if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/latency-distribution?sla_ms="+badSLA, nil); reply.Code != http.StatusBadRequest {
+			t.Fatalf("invalid sla_ms=%q: status %d", badSLA, reply.Code)
+		}
+	}
+	if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/latency-distribution?sla_ms=90", nil); reply.Code != http.StatusOK {
+		t.Fatalf("valid sla_ms=90: status %d %s", reply.Code, reply.Body.String())
+	} else {
+		var outSLA ArchiveLatencyDistribution
+		if err := json.Unmarshal(reply.Body.Bytes(), &outSLA); err != nil {
+			t.Fatal(err)
+		}
+		if outSLA.OverSlaCount == nil || *outSLA.OverSlaCount <= 0 {
+			t.Fatalf("expected positive OverSlaCount for sla_ms=90, got %+v", outSLA.OverSlaCount)
+		}
+	}
 
 	// A real request: a project viewer reads it, a member of another project
 	// is refused.
@@ -513,4 +529,499 @@ func TestLatencyDistributionGroupRowsPastScanBudgetAreIncomplete(t *testing.T) {
 	if !out.Incomplete || out.Count != 500 || out.Quality != latencyQualityRows {
 		t.Fatalf("distribution = count %d incomplete %v quality %q", out.Count, out.Incomplete, out.Quality)
 	}
+}
+
+func TestLatencyDistributionSeriesBreakdownAndReconciliation(t *testing.T) {
+	start := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
+
+	t.Run("sketch multi-transaction breakdown folds beyond cap and reconciles bin sums", func(t *testing.T) {
+		dims := map[string]IntervalDistributionMetric{}
+		for i := 0; i < 14; i++ {
+			name := fmt.Sprintf("Tx_%02d", i)
+			vals := make([]float64, 0, i+3)
+			for j := 0; j < i+3; j++ {
+				vals = append(vals, float64(50+i*40+j*5))
+			}
+			dims[name] = latencyMetric(vals...)
+		}
+		record, manifest := latencyDistributionArchive(t, []IntervalDistributionRecord{
+			latencyRecord(start.Add(5*time.Second), map[string]map[string]IntervalDistributionMetric{
+				"transaction": dims,
+			}),
+		})
+		out, err := buildArchiveLatencyDistribution(context.Background(), record, manifest, latencyDistributionQuery{
+			population: latencyPopulationTransaction,
+			bins:       12,
+			slaMs:      250,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Histogram == nil || len(out.Histogram.Series) != latencyDistributionMaxSeries {
+			t.Fatalf("expected %d histogram series (11 named + Other), got %+v", latencyDistributionMaxSeries, out.Histogram)
+		}
+		if out.OverSlaCount == nil || *out.OverSlaCount <= 0 {
+			t.Fatalf("expected positive overall OverSlaCount for slaMs=250, got %v", out.OverSlaCount)
+		}
+		lastSeries := out.Histogram.Series[len(out.Histogram.Series)-1]
+		if !lastSeries.IsOther || lastSeries.Name != "Other" {
+			t.Fatalf("expected trailing Other series, got %+v", lastSeries)
+		}
+		var seriesCountTotal int64
+		var seriesOverSlaTotal int64
+		for _, s := range out.Histogram.Series {
+			seriesCountTotal += s.Count
+			var rowSum int64
+			for _, c := range s.Counts {
+				rowSum += c
+			}
+			if rowSum != s.Count {
+				t.Fatalf("series %q row bin sum=%d want Count=%d", s.Name, rowSum, s.Count)
+			}
+			if s.OverSlaCount == nil || *s.OverSlaCount < 0 || *s.OverSlaCount > s.Count {
+				t.Fatalf("invalid OverSlaCount for series %q: %v (count=%d)", s.Name, s.OverSlaCount, s.Count)
+			}
+			seriesOverSlaTotal += *s.OverSlaCount
+			if s.P50Ms == nil || s.P95Ms == nil || s.P99Ms == nil {
+				t.Fatalf("expected series %q to carry P50/P95/P99 quantiles, got %+v", s.Name, s)
+			}
+			if !(*s.P50Ms > 0 && *s.P50Ms <= *s.P95Ms && *s.P95Ms <= *s.P99Ms) {
+				t.Fatalf("invalid quantile ordering for %q: p50=%v p95=%v p99=%v", s.Name, *s.P50Ms, *s.P95Ms, *s.P99Ms)
+			}
+		}
+		if seriesOverSlaTotal != *out.OverSlaCount {
+			t.Fatalf("series OverSlaCount sum=%d want %d", seriesOverSlaTotal, *out.OverSlaCount)
+		}
+		if seriesCountTotal != out.Count {
+			t.Fatalf("series count sum=%d want %d", seriesCountTotal, out.Count)
+		}
+		for b, total := range out.Histogram.Counts {
+			var binSum int64
+			for _, s := range out.Histogram.Series {
+				binSum += s.Counts[b]
+			}
+			if binSum != total {
+				t.Fatalf("bin %d sum=%d want %d", b, binSum, total)
+			}
+		}
+
+		// Group enrichment populates unique owning group while leaving multi-group and Other unset.
+		applyLatencySeriesGroups(out, &RunArchiveReport{
+			GroupBreakdown: map[string]map[string]RunArchiveGroupBreakdown{
+				"transaction": {
+					"CheckoutGroup": {Items: map[string]ArchiveMetricPopulation{"Tx_13": {RunArchiveActionStats: RunArchiveActionStats{Transactions: 16}}}},
+					"SharedA":       {Items: map[string]ArchiveMetricPopulation{"Tx_12": {RunArchiveActionStats: RunArchiveActionStats{Transactions: 10}}}},
+					"SharedB":       {Items: map[string]ArchiveMetricPopulation{"Tx_12": {RunArchiveActionStats: RunArchiveActionStats{Transactions: 5}}}},
+					"":              {Items: map[string]ArchiveMetricPopulation{"Tx_11": {RunArchiveActionStats: RunArchiveActionStats{Transactions: 4}}}},
+					"MixedEmpty":    {Items: map[string]ArchiveMetricPopulation{"Tx_11": {RunArchiveActionStats: RunArchiveActionStats{Transactions: 6}}}},
+				},
+			},
+		}, latencyDistributionQuery{population: latencyPopulationTransaction})
+		if out.Histogram.Series[0].Name != "Tx_13" || out.Histogram.Series[0].Group != "CheckoutGroup" {
+			t.Fatalf("expected Tx_13 to carry group CheckoutGroup, got %+v", out.Histogram.Series[0])
+		}
+		if out.Histogram.Series[1].Group != "" {
+			t.Fatalf("expected multi-group Tx_12 to have empty Group, got %+v", out.Histogram.Series[1])
+		}
+		if out.Histogram.Series[2].Name != "Tx_11" || out.Histogram.Series[2].Group != "" {
+			t.Fatalf("expected mixed empty+named Tx_11 to deterministically clear Group, got %+v", out.Histogram.Series[2])
+		}
+		if out.Histogram.Series[len(out.Histogram.Series)-1].Group != "" {
+			t.Fatalf("expected Other series to have empty Group, got %+v", out.Histogram.Series[len(out.Histogram.Series)-1])
+		}
+	})
+
+	t.Run("digest and group-filtered row paths produce reconciled series", func(t *testing.T) {
+		mA := latencyMetric(80, 90, 100)
+		mA.DurationSketch = nil
+		mB := latencyMetric(300, 350, 420)
+		mB.DurationSketch = nil
+		recDigest, manDigest := latencyDistributionArchive(t, []IntervalDistributionRecord{
+			latencyRecord(start.Add(5*time.Second), map[string]map[string]IntervalDistributionMetric{
+				"transaction": {"FastTx": mA, "SlowTx": mB},
+			}),
+		})
+		outDigest, err := buildArchiveLatencyDistribution(context.Background(), recDigest, manDigest, latencyDistributionQuery{
+			population: latencyPopulationTransaction,
+			bins:       8,
+			slaMs:      200,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outDigest.Quality != latencyQualityDigest || outDigest.Histogram == nil || len(outDigest.Histogram.Series) != 2 {
+			t.Fatalf("expected digest quality with 2 series, got quality=%q series=%+v", outDigest.Quality, outDigest.Histogram)
+		}
+		if outDigest.OverSlaCount == nil || *outDigest.OverSlaCount != 3 {
+			t.Fatalf("expected digest OverSlaCount=3 for slaMs=200 (SlowTx), got %v", outDigest.OverSlaCount)
+		}
+		for b, total := range outDigest.Histogram.Counts {
+			if outDigest.Histogram.Series[0].Counts[b]+outDigest.Histogram.Series[1].Counts[b] != total {
+				t.Fatalf("digest bin %d series sum mismatch vs total %d", b, total)
+			}
+		}
+		var fastP95, slowP95 float64
+		var fastOver, slowOver int64
+		for _, s := range outDigest.Histogram.Series {
+			var rowSum int64
+			for _, c := range s.Counts {
+				rowSum += c
+			}
+			if rowSum != s.Count {
+				t.Fatalf("digest series %q row bin sum=%d want Count=%d", s.Name, rowSum, s.Count)
+			}
+			if s.P50Ms == nil || s.P95Ms == nil || s.P99Ms == nil || s.OverSlaCount == nil {
+				t.Fatalf("expected digest series %q to carry quantiles and OverSlaCount, got %+v", s.Name, s)
+			}
+			if s.Name == "FastTx" {
+				fastP95 = *s.P95Ms
+				fastOver = *s.OverSlaCount
+			} else if s.Name == "SlowTx" {
+				slowP95 = *s.P95Ms
+				slowOver = *s.OverSlaCount
+			}
+		}
+		if fastOver != 0 || slowOver != 3 {
+			t.Fatalf("expected FastTx OverSlaCount=0 SlowTx=3, got fast=%d slow=%d", fastOver, slowOver)
+		}
+		if !(fastP95 > 0 && fastP95 < slowP95) {
+			t.Fatalf("expected distinct fast vs slow series P95 quantiles, got fast=%v slow=%v", fastP95, slowP95)
+		}
+
+		// Group-filtered row path on real archive fixture.
+		server, store := baselineTestServer(t)
+		comparisonArchiveFixture(t, server, store, "grp-series", 40, 40)
+		recRows, manRows := persistIntervalDistributionsForTest(t, server, "grp-series")
+		manBytes, err := json.Marshal(manRows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(recRows.ManifestPath, manBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outRows, err := buildArchiveLatencyDistribution(context.Background(), recRows, manRows, latencyDistributionQuery{
+			population: latencyPopulationTransaction,
+			group:      "checkout",
+			bins:       10,
+			slaMs:      25,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outRows.Quality != latencyQualityRows || outRows.Histogram == nil || len(outRows.Histogram.Series) == 0 {
+			t.Fatalf("expected rows quality with non-empty series, got quality=%q hist=%+v", outRows.Quality, outRows.Histogram)
+		}
+		if outRows.OverSlaCount == nil || *outRows.OverSlaCount <= 0 {
+			t.Fatalf("expected positive rows OverSlaCount, got %+v", outRows.OverSlaCount)
+		}
+		var rowsOverSum int64
+		for _, s := range outRows.Histogram.Series {
+			if s.Group != "checkout" {
+				t.Fatalf("expected row series group checkout, got %+v", s)
+			}
+			var rowSum int64
+			for _, c := range s.Counts {
+				rowSum += c
+			}
+			if rowSum != s.Count {
+				t.Fatalf("rows series %q bin sum=%d want Count=%d", s.Name, rowSum, s.Count)
+			}
+			if s.OverSlaCount == nil {
+				t.Fatalf("expected row series OverSlaCount, got %+v", s)
+			}
+			rowsOverSum += *s.OverSlaCount
+		}
+		if rowsOverSum != *outRows.OverSlaCount {
+			t.Fatalf("rows OverSlaCount sum=%d want %d", rowsOverSum, *outRows.OverSlaCount)
+		}
+		for b, total := range outRows.Histogram.Counts {
+			var binSum int64
+			for _, s := range outRows.Histogram.Series {
+				binSum += s.Counts[b]
+			}
+			if binSum != total {
+				t.Fatalf("rows bin %d sum=%d want %d", b, binSum, total)
+			}
+		}
+	})
+
+	t.Run("folds engine overflow key into Other and caps group-filtered query names at max series", func(t *testing.T) {
+		record, manifest := latencyDistributionArchive(t, []IntervalDistributionRecord{
+			latencyRecord(start.Add(5*time.Second), map[string]map[string]IntervalDistributionMetric{
+				"transaction": {
+					"Alpha":            latencyMetric(40, 80),
+					"Beta":             latencyMetric(150, 320),
+					latencyOverflowKey: latencyMetric(90, 260, 410),
+				},
+			}),
+		})
+		out, err := buildArchiveLatencyDistribution(context.Background(), record, manifest, latencyDistributionQuery{
+			population: latencyPopulationTransaction,
+			bins:       8,
+			slaMs:      200,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Histogram == nil || len(out.Histogram.Series) != 3 {
+			t.Fatalf("expected 3 series (Alpha, Beta, Other), got %+v", out.Histogram)
+		}
+		last := out.Histogram.Series[len(out.Histogram.Series)-1]
+		if !last.IsOther || last.Name != "Other" || last.Count != 3 {
+			t.Fatalf("expected trailing Other series from %s with count=3, got %+v", latencyOverflowKey, last)
+		}
+		for _, s := range out.Histogram.Series {
+			if s.Name == latencyOverflowKey && !s.IsOther {
+				t.Fatalf("raw overflow key should not be emitted as named series: %+v", s)
+			}
+		}
+
+		// Group-filtered query with >12 explicit names still caps Histogram.Series at latencyDistributionMaxSeries.
+		recMany, manCap := latencyDistributionArchive(t, []IntervalDistributionRecord{
+			latencyRecord(start.Add(1*time.Second), map[string]map[string]IntervalDistributionMetric{
+				"transaction": {"CapTx_00": latencyMetric(50)},
+			}),
+			latencyRecord(start.Add(15*time.Second), map[string]map[string]IntervalDistributionMetric{
+				"transaction": {"CapTx_13": latencyMetric(440)},
+			}),
+		})
+		manCap.TransactionsFile = "transactions.jsonl"
+		manCapBytes, err := json.Marshal(manCap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(recMany.ManifestPath, manCapBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		var linesBuf strings.Builder
+		for i := 0; i < 14; i++ {
+			txName := fmt.Sprintf("CapTx_%02d", i)
+			names = append(names, txName)
+			b, _ := json.Marshal(latencyDistributionRow{
+				ActionName:          txName,
+				Group:               "checkout",
+				Population:          latencyPopulationTransaction,
+				BusinessTransaction: true,
+				Timestamp:           start.Add(time.Duration(i+1) * time.Second),
+				DurationMs:          float64(50 + i*30),
+				Success:             true,
+			})
+			linesBuf.Write(b)
+			linesBuf.WriteByte('\n')
+		}
+		if err := os.WriteFile(filepath.Join(recMany.ArchivePath, manCap.TransactionsFile), []byte(linesBuf.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outCap, err := buildArchiveLatencyDistribution(context.Background(), recMany, manCap, latencyDistributionQuery{
+			population: latencyPopulationTransaction,
+			group:      "checkout",
+			names:      append(append([]string(nil), names...), latencyOverflowKey),
+			bins:       8,
+			slaMs:      200,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outCap.Histogram == nil || len(outCap.Histogram.Series) != latencyDistributionMaxSeries {
+			t.Fatalf("expected group query with 14 names to cap at %d series, got %+v", latencyDistributionMaxSeries, outCap.Histogram)
+		}
+		lastCap := outCap.Histogram.Series[len(outCap.Histogram.Series)-1]
+		if !lastCap.IsOther || lastCap.Name != "Other" || lastCap.Count != 3 {
+			t.Fatalf("expected trailing Other series folding last 3 capped items, got %+v", lastCap)
+		}
+		var capOver int64
+		for _, s := range outCap.Histogram.Series {
+			var rowSum int64
+			for _, c := range s.Counts {
+				rowSum += c
+			}
+			if rowSum != s.Count {
+				t.Fatalf("capped group series %q bin sum=%d want Count=%d", s.Name, rowSum, s.Count)
+			}
+			if s.Name == latencyOverflowKey && !s.IsOther {
+				t.Fatalf("raw overflow key leaked into group query series: %+v", s)
+			}
+			if s.OverSlaCount == nil {
+				t.Fatalf("expected OverSlaCount on %q", s.Name)
+			}
+			capOver += *s.OverSlaCount
+		}
+		if outCap.OverSlaCount == nil || capOver != *outCap.OverSlaCount {
+			t.Fatalf("capped group OverSlaCount sum=%d want %v", capOver, outCap.OverSlaCount)
+		}
+		for b, total := range outCap.Histogram.Counts {
+			var binSum int64
+			for _, s := range outCap.Histogram.Series {
+				binSum += s.Counts[b]
+			}
+			if binSum != total {
+				t.Fatalf("capped group bin %d sum=%d want %d", b, binSum, total)
+			}
+		}
+
+		// Group-filtered row query also folds latencyOverflowKey ("__other__") into Other without emitting a raw "__other__" series.
+		rowOverflow := latencyDistributionRow{
+			ActionName:          latencyOverflowKey,
+			Group:               "checkout",
+			Population:          latencyPopulationTransaction,
+			BusinessTransaction: true,
+			Timestamp:           start.Add(15 * time.Second),
+			DurationMs:          260,
+			Success:             true,
+		}
+		overRowBytes, _ := json.Marshal(rowOverflow)
+		linesBuf.Write(overRowBytes)
+		linesBuf.WriteByte('\n')
+		if err := os.WriteFile(filepath.Join(recMany.ArchivePath, manCap.TransactionsFile), []byte(linesBuf.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outRowOver, err := buildArchiveLatencyDistribution(context.Background(), recMany, manCap, latencyDistributionQuery{
+			population: latencyPopulationTransaction,
+			group:      "checkout",
+			bins:       8,
+			slaMs:      200,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outRowOver.Histogram == nil || len(outRowOver.Histogram.Series) != latencyDistributionMaxSeries {
+			t.Fatalf("expected row query with __other__ to cap at %d series, got %+v", latencyDistributionMaxSeries, outRowOver.Histogram)
+		}
+		for _, s := range outRowOver.Histogram.Series {
+			var rowSum int64
+			for _, c := range s.Counts {
+				rowSum += c
+			}
+			if rowSum != s.Count {
+				t.Fatalf("row-overflow series %q bin sum=%d want Count=%d", s.Name, rowSum, s.Count)
+			}
+			if s.Name == latencyOverflowKey && !s.IsOther {
+				t.Fatalf("raw overflow key should not appear in row query series: %+v", s)
+			}
+		}
+		if lastRowOver := outRowOver.Histogram.Series[len(outRowOver.Histogram.Series)-1]; !lastRowOver.IsOther || lastRowOver.Count != 4 {
+			t.Fatalf("expected trailing Other series with 4 samples (1 overflow + 3 tail), got %+v", lastRowOver)
+		}
+
+		// Two-marginal contingency balancing preserves exact series row totals even when digest rounding pulls bins toward smaller counts.
+		edges3 := []float64{10, 100, 1000, 10000}
+		dA := engine.NewTDigestFromSnapshot(engine.TDigestSnapshot{
+			Compression: intervalDistributionCompression,
+			TotalWeight: 2,
+			Count:       2,
+			Min:         50 * float64(time.Millisecond),
+			Max:         2000 * float64(time.Millisecond),
+			Centroids: []engine.TDigestCentroidSnapshot{
+				{Mean: 50 * float64(time.Millisecond), Weight: 0.45},
+				{Mean: 500 * float64(time.Millisecond), Weight: 0.45},
+				{Mean: 2000 * float64(time.Millisecond), Weight: 1.10},
+			},
+		})
+		dB := engine.NewTDigestFromSnapshot(engine.TDigestSnapshot{
+			Compression: intervalDistributionCompression,
+			TotalWeight: 4,
+			Count:       4,
+			Min:         50 * float64(time.Millisecond),
+			Max:         2000 * float64(time.Millisecond),
+			Centroids: []engine.TDigestCentroidSnapshot{
+				{Mean: 50 * float64(time.Millisecond), Weight: 0.55},
+				{Mean: 500 * float64(time.Millisecond), Weight: 0.55},
+				{Mean: 2000 * float64(time.Millisecond), Weight: 2.90},
+			},
+		})
+		overTarget := int64(4)
+		balanced := reconcileHistogramSeriesCounts(
+			[]int64{2, 2, 2},
+			[]*latencySeriesAcc{
+				{name: "Small", count: 2, merge: latencyMerge{digest: dA}},
+				{name: "Large", count: 4, merge: latencyMerge{digest: dB}},
+			},
+			edges3,
+			&overTarget,
+			1000,
+		)
+		if len(balanced) != 2 {
+			t.Fatalf("expected 2 balanced series, got %+v", balanced)
+		}
+		for _, s := range balanced {
+			var rowSum int64
+			for _, c := range s.Counts {
+				rowSum += c
+			}
+			if rowSum != s.Count {
+				t.Fatalf("balanced series %q row sum=%d want Count=%d (counts=%v)", s.Name, rowSum, s.Count, s.Counts)
+			}
+		}
+		for b, wantTotal := range []int64{2, 2, 2} {
+			if balanced[0].Counts[b]+balanced[1].Counts[b] != wantTotal {
+				t.Fatalf("balanced bin %d col sum=%d want %d", b, balanced[0].Counts[b]+balanced[1].Counts[b], wantTotal)
+			}
+		}
+
+		// Near-threshold samples (99.95ms vs slaMs=100) keep zero OverSlaCount even when merged overall max rises to 120ms,
+		// and leftover breach capacity loops cleanly across positive-weight series without blaming zero-breach series.
+		fastVals := make([]float64, 100)
+		for i := range fastVals {
+			fastVals[i] = 50
+		}
+		midVals := make([]float64, 10)
+		for i := range midVals {
+			midVals[i] = 99.95
+		}
+		recThresh, manThresh := latencyDistributionArchive(t, []IntervalDistributionRecord{
+			latencyRecord(start.Add(5*time.Second), map[string]map[string]IntervalDistributionMetric{
+				"transaction": {
+					"FastTx": latencyMetric(fastVals...),
+					"MidTx":  latencyMetric(midVals...),
+					"SlowTx": latencyMetric(120),
+				},
+			}),
+		})
+		outThresh, err := buildArchiveLatencyDistribution(context.Background(), recThresh, manThresh, latencyDistributionQuery{
+			population: latencyPopulationTransaction,
+			bins:       8,
+			slaMs:      100,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outThresh.OverSlaCount == nil || *outThresh.OverSlaCount != 1 {
+			t.Fatalf("expected OverSlaCount=1 (only SlowTx @ 120ms > 100ms), got %+v", outThresh.OverSlaCount)
+		}
+		overByName := make(map[string]int64, len(outThresh.Histogram.Series))
+		var threshSum int64
+		for _, s := range outThresh.Histogram.Series {
+			if s.OverSlaCount == nil {
+				t.Fatalf("expected OverSlaCount on %q", s.Name)
+			}
+			overByName[s.Name] = *s.OverSlaCount
+			threshSum += *s.OverSlaCount
+		}
+		if threshSum != 1 || overByName["FastTx"] != 0 || overByName["MidTx"] != 0 || overByName["SlowTx"] != 1 {
+			t.Fatalf("unexpected near-threshold OverSlaCount breakdown: sum=%d map=%+v", threshSum, overByName)
+		}
+
+		sSlow1, sSlow2, sFast := engine.NewDurationSketch(), engine.NewDurationSketch(), engine.NewDurationSketch()
+		sSlow1.Add(50 * float64(time.Millisecond))
+		sSlow1.Add(120 * float64(time.Millisecond))
+		sSlow2.Add(150 * float64(time.Millisecond))
+		sFast.Add(20 * float64(time.Millisecond))
+		sFast.Add(30 * float64(time.Millisecond))
+		capTarget := int64(3)
+		capped := reconcileHistogramSeriesCounts(
+			[]int64{2, 2, 1},
+			[]*latencySeriesAcc{
+				{name: "Fast", count: 2, merge: latencyMerge{sketch: sFast}},
+				{name: "Slow1", count: 2, merge: latencyMerge{sketch: sSlow1}},
+				{name: "Slow2", count: 1, merge: latencyMerge{sketch: sSlow2}},
+			},
+			edges3,
+			&capTarget,
+			100,
+		)
+		if *capped[0].OverSlaCount != 0 || *capped[1].OverSlaCount != 2 || *capped[2].OverSlaCount != 1 {
+			t.Fatalf("expected leftover breach allocation to fill Slow1/Slow2 without blaming Fast: %+v", capped)
+		}
+	})
 }

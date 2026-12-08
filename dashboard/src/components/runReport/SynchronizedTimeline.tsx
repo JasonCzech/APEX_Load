@@ -138,7 +138,6 @@ type TimelineOriginLabel = 'run start' | 'first sample'
 
 const zoomKey = (from?: number, to?: number) => `${from ?? ''}:${to ?? ''}`
 
-
 const OVERLAY_COLORS: Record<TimelineOverlay['tone'], string> = { danger: 'var(--danger)', warning: 'var(--warning)', accent: 'var(--accent)', muted: 'var(--text-muted)' }
 
 const LaneChart = memo(function LaneChart({

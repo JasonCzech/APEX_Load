@@ -149,7 +149,7 @@ func TestRenderDefinitionSkipsUnknownBlocksIntoNotCaptured(t *testing.T) {
 	report := consistencyMatrixReport()
 	def := ReportDefinition{ID: "newer", Name: "From a newer build", BaseProfile: "executive", Blocks: []ReportBlockRef{
 		{ID: "b1", Block: "card.from_a_newer_build", Title: "Future card"},
-		{ID: "b2", Block: "card.latency_distribution"},
+		{ID: "b2", Block: "card.exemplar_scatter"},
 		{ID: "b3", Block: "card.group_breakdown", View: &ReportBlockView{Mode: "stages"}},
 		{ID: "b4", Block: "card.kpi_scorecard"},
 		{ID: "b5", Block: "section.no_longer_registered"},
@@ -158,7 +158,7 @@ func TestRenderDefinitionSkipsUnknownBlocksIntoNotCaptured(t *testing.T) {
 	if !reflect.DeepEqual(profile.SectionOrder, []string{"executive_overview"}) {
 		t.Fatalf("sections = %v", profile.SectionOrder)
 	}
-	want := []string{"Future card", "Latency distribution", "Group breakdown", "section.no_longer_registered"}
+	want := []string{"Future card", "Exemplar scatter", "Group breakdown", "section.no_longer_registered"}
 	if profile.definition == nil || !reflect.DeepEqual(profile.definition.NotCaptured, want) {
 		t.Fatalf("not captured = %+v, want %v", profile.definition, want)
 	}
@@ -167,14 +167,14 @@ func TestRenderDefinitionSkipsUnknownBlocksIntoNotCaptured(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(body)
-	if !strings.Contains(html, "Not captured for this run: Future card, Latency distribution, Group breakdown, section.no_longer_registered") {
+	if !strings.Contains(html, "Not captured for this run: Future card, Exemplar scatter, Group breakdown, section.no_longer_registered") {
 		t.Fatal("the not-captured line does not name the blocks")
 	}
 	if reportSectionMarkerCount(html, "executive_overview") != 1 {
 		t.Fatal("the mapped card did not render")
 	}
 	lines := strings.Join(buildRunArchiveReportPDFLines(report, profile, nil, nil), "\n")
-	if !strings.Contains(lines, "Not captured for this run: Future card, Latency distribution") {
+	if !strings.Contains(lines, "Not captured for this run: Future card, Exemplar scatter") {
 		t.Fatal("the PDF does not name the blocks")
 	}
 }

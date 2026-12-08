@@ -98,7 +98,7 @@ describe('Latency distribution block', () => {
     await stage(ctx, view)
     const snapshot = await snapshotLatencyDistribution(ctx, view, container, { capture: fakeCapture })
     // The snapshot and the stage's card ask the same question.
-    const query = { population: 'script', name: 'CSI_Inquiry', from: '2026-11-02T15:01:00.000Z', to: '2026-11-02T15:02:00.000Z' }
+    const query = { population: 'script', name: 'CSI_Inquiry', from: '2026-11-02T15:01:00.000Z', to: '2026-11-02T15:02:00.000Z', sla_ms: 800 }
     expect(mocks.get).toHaveBeenCalledWith('run-1', query, expect.anything())
     expect(mocks.get.mock.calls.every(call => JSON.stringify(call[1]) === JSON.stringify(query))).toBe(true)
     expect(snapshot.scope).toMatch(/^Latency distribution for: CSI_Inquiry · Window 0:01:00–0:02:00 from run start · 1,000 samples · Covers 97% of the run's 1,030 samples/)
@@ -162,7 +162,7 @@ describe('Latency distribution block', () => {
     const view = latencyDistributionBlock.pickView({ tx: ['tx_a', 'tx_b'] })
     await stage(ctx, view)
     const snapshot = await snapshotLatencyDistribution(ctx, view, container, { capture: fakeCapture })
-    const query = { population: 'action', names: ['tx_a', 'tx_b'], vusers_min: 10, vusers_max: 50, vuser_group: ['Browse'] }
+    const query = { population: 'action', names: ['tx_a', 'tx_b'], vusers_min: 10, vusers_max: 50, vuser_group: ['Browse'], sla_ms: 800 }
     expect(mocks.get).toHaveBeenCalledWith('run-1', query, expect.anything())
     // The stage's card asks the same question (its query lists the same keys, undefined ones included).
     for (const call of mocks.get.mock.calls) expect(JSON.parse(JSON.stringify(call[1]))).toEqual(query)
@@ -175,7 +175,7 @@ describe('Latency distribution block', () => {
     const ctx = context({ filters, population: 'action' })
     await stage(ctx, { tx: ['tx_a'] })
     const snapshot = await snapshotLatencyDistribution(ctx, { tx: ['tx_a'] }, container, { capture: fakeCapture })
-    expect(mocks.get).toHaveBeenCalledWith('run-1', { population: 'script', name: 'tx_a' }, expect.anything())
+    expect(mocks.get).toHaveBeenCalledWith('run-1', { population: 'script', name: 'tx_a', sla_ms: 800 }, expect.anything())
     expect(snapshot.scope).toMatch(/^Latency distribution for: Login · 1,000 samples/)
   })
 })

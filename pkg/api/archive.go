@@ -660,44 +660,44 @@ type archivePage struct {
 }
 
 type transactionEventFilter struct {
-	GroupDimension    string
-	GroupValue        string
-	ActionExact       string
-	ActionExactNames  []string
-	ActionExactSet    map[string]struct{}
+	GroupDimension      string
+	GroupValue          string
+	ActionExact         string
+	ActionExactNames    []string
+	ActionExactSet      map[string]struct{}
 	TimeToExclusive     bool
 	IntervalScopeActive bool
 	PropertyName        string
-	PropertyValue     string
-	Population        string
-	Action            string
-	SOAPOperation     string
-	Group             string
-	Region            string
-	NetworkProfile    string
-	SourceTransaction string
-	Hierarchy         string
-	Phase             string
-	HasDetail         *bool
-	CorrelationID     string
-	TraceID           string
-	DependencyType    string
-	DependencyTarget  string
-	TimeFrom          *time.Time
-	TimeTo            *time.Time
-	VUsersMin         *int64
-	VUsersMax         *int64
-	VUserGroups       []string
-	IntervalMatcher   *archiveIntervalMatcher
-	Status            string
-	MinDurationMs     *float64
-	MaxDurationMs     *float64
-	MinBytes          *int64
-	MaxBytes          *int64
-	ErrorContains     string
-	Success           *bool
-	SortBy            string
-	SortDir           string
+	PropertyValue       string
+	Population          string
+	Action              string
+	SOAPOperation       string
+	Group               string
+	Region              string
+	NetworkProfile      string
+	SourceTransaction   string
+	Hierarchy           string
+	Phase               string
+	HasDetail           *bool
+	CorrelationID       string
+	TraceID             string
+	DependencyType      string
+	DependencyTarget    string
+	TimeFrom            *time.Time
+	TimeTo              *time.Time
+	VUsersMin           *int64
+	VUsersMax           *int64
+	VUserGroups         []string
+	IntervalMatcher     *archiveIntervalMatcher
+	Status              string
+	MinDurationMs       *float64
+	MaxDurationMs       *float64
+	MinBytes            *int64
+	MaxBytes            *int64
+	ErrorContains       string
+	Success             *bool
+	SortBy              string
+	SortDir             string
 }
 
 // RunArchiveIdentityNames holds the display names for the ids in the manifest

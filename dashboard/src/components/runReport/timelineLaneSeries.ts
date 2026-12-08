@@ -13,7 +13,7 @@ import {
 // apart from the component so a report block's summary table names and reads
 // exactly the lines the lane draws.
 
-export const seriesColor = (index: number) => `var(--chart-${(index % 6) + 1})`
+export const seriesColor = (index: number) => `var(--chart-${(index % 8) + 1})`
 
 export interface ResolvedLaneSeriesItem {
   key: string
@@ -107,7 +107,7 @@ export function resolveLaneSeries({
   }
 
   const entityDash = (entityIdx: number, metricIndex: number) =>
-    metricIndex > 0 ? '5 3' : entityIdx >= 6 ? '8 3' : undefined
+    metricIndex > 0 ? '5 3' : entityIdx >= 8 ? '8 3' : undefined
 
   if (lane.id === 'vusers') {
     const matchedGroups = (groups ?? []).filter(group => metricKeys.has(groupTimelineSeriesKey(group, 'vusers')))
