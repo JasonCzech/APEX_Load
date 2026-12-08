@@ -674,8 +674,9 @@ func (s *Server) updateAndRebindIdleFleetPoolSlot(r *http.Request, pool *storage
 
 func classifyFleetPoolRebindError(err error) (int, error) {
 	switch {
-	case errors.Is(err, errNotExecutionLeader),
-		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline):
+	case errors.Is(err, errNotExecutionLeader):
+		return 0, err
+	case errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline):
 		return http.StatusServiceUnavailable, err
 	case errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive),
 		errors.Is(err, storage.ErrFleetPoolRebindPoolBusy),

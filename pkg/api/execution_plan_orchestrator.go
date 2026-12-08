@@ -2154,8 +2154,11 @@ func (tr *TestRunner) persistExecutionPlanRunDurableWithTerm(run *storage.Execut
 	if tr == nil || tr.execPlanRunStore == nil || run == nil {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+		if errors.Is(termErr, errNotExecutionLeader) {
+			return termErr
+		}
+		return errors.Join(errNotExecutionLeader, termErr)
 	}
 	if store, ok := tr.execPlanRunStore.(atomicExecutionPlanRunPersistence); ok && run.Revision > 0 {
 		if run.TransitionToken == "" {
@@ -2182,8 +2185,11 @@ func (tr *TestRunner) persistExecutionPlanRunDurableWithTerm(run *storage.Execut
 			return nil
 		}
 		if err == nil && !updated {
-			if !tr.executionLeaseTermCurrent(leaseTerm) {
-				return errNotExecutionLeader
+			if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+				if errors.Is(termErr, errNotExecutionLeader) {
+					return termErr
+				}
+				return errors.Join(errNotExecutionLeader, termErr)
 			}
 			// A retry can miss because its earlier, ambiguously acknowledged CAS
 			// committed after the first reconciliation read. The per-transition token

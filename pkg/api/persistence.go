@@ -1420,7 +1420,7 @@ func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.Te
 		runAdoptionPassInFlightLocked(existing) || staleOrInFlightGrantRead(existing, record, scope)
 	priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFence
 	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
-	foreignConfigChanged := sameIdentity && (!tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) || !scope.readRefresh || !managedTestExclusivelyOwnedBySlot(existing, tr.runnerExecutionSlot())) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
+	foreignConfigChanged := sameIdentity && !(!tr.scaleOutEnabled && tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) && existing.runtimeSnapshotRepairRequired) && (!tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) || !scope.readRefresh || !managedTestExclusivelyOwnedBySlot(existing, tr.runnerExecutionSlot())) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
 	reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence && !foreignConfigChanged
 	newlyTerminal := sameIdentity && !isTerminalTestStatus(existing.Status) && isTerminalTestStatus(record.Status)
 	return storedTestReloadDecision{
@@ -2550,6 +2550,10 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 func (tr *TestRunner) restoreManagedTestRuntimeAndRepair(test *ManagedTest) error {
 	if err := tr.restoreManagedTestRuntime(test); err != nil {
 		return err
+	}
+	if test.CreatedAt.IsZero() {
+		test.runtimeSnapshotRepairRequired = false
+		return nil
 	}
 	if !test.runtimeSnapshotRepairRequired || !tr.holdsExecutionLeadership() || test.executionSlot != tr.runnerExecutionSlot() {
 		return nil

@@ -966,6 +966,16 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			tr.evictMissingManagedTestIdentityLocked(test.ID, test)
 			tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
 			return fmt.Errorf("%w: test %s disappeared before pending transition", errStoredTestMissing, test.ID)
+		case storage.TestStatusTransitionFenced:
+			if previousStatusForCAS == "PENDING" && !tr.durableExecutionFence && !tr.scaleOutEnabled {
+				break
+			}
+			rollback()
+			if claimed {
+				releasePassiveExecutionFenceLocked(test)
+			}
+			tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
+			return errStartAdmissionEvidenceStale
 		default:
 			rollback()
 			if claimed {
@@ -2719,7 +2729,10 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			report := cloneScriptShakeoutReport(outcome.Report)
 			return &ScriptShakeoutGateError{TestID: test.ID, Report: &report}
 		}
-		if persistErr != nil && !shakeoutOutcomePersistRetryable(persistErr) {
+		termChanged := tr.durableExecutionFence && !tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
+			ownerID: executionFence, generation: executionGeneration,
+		})
+		if persistErr != nil && !termChanged && !shakeoutOutcomePersistRetryable(persistErr) {
 			return persistErr
 		}
 		return errors.Join(errStartAdmissionEvidenceStale, persistErr)
@@ -2731,14 +2744,15 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		// private outcome to exclude another operation and prevent a replay.
 		test.passiveOperationToken = ""
 		clearScriptShakeoutContextLocked(test)
-		if tr.durableExecutionFence && !tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
+		termChanged := tr.durableExecutionFence && !tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
 			ownerID: executionFence, generation: executionGeneration,
-		}) {
+		})
+		if termChanged {
 			test.executionFence = ""
 			test.executionGeneration = 0
 		}
 		tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
-		if !shakeoutOutcomePersistRetryable(persistErr) {
+		if !termChanged && !shakeoutOutcomePersistRetryable(persistErr) {
 			return fmt.Errorf("persist completed script shakeout outcome: %w", persistErr)
 		}
 		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("persist completed script shakeout outcome: %w", persistErr))
