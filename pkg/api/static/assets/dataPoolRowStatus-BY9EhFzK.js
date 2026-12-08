@@ -1,1 +1,0 @@
-var e=new Set([`consumed`,`used`,`disabled`,`inactive`,`exhausted`]);function t(t){return!e.has((t||``).trim().toLowerCase())}export{t};

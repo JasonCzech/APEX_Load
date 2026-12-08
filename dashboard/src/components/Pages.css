@@ -5579,6 +5579,14 @@
   overscroll-behavior-y: contain;
 }
 
+/* The rail scrolls when its cards outgrow the viewport (a smaller window or a
+   higher zoom). Without this, flex shrinks the Run timing card instead: its
+   overflow is hidden, so its minimum height is zero, and its launch buttons
+   get clipped behind Run Summary. */
+.new-test-sidebar-column > * {
+  flex-shrink: 0;
+}
+
 .new-test-sidebar-column .new-test-summary {
   position: static;
   max-height: none;
