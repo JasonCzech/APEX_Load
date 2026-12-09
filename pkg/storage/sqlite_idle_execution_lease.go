@@ -89,8 +89,18 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, 
 		if err != nil {
 			return false, leaseTermChangeNotCommitted(err)
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM replay_session_leases WHERE execution_slot = ? AND state = ? AND expires_at > ?)`,
-			slot, replaySessionStateActive, now).Scan(&busy); err != nil {
+		ownerProcKey := ExecutionLeaseProcessKey(owner)
+		sessionGuardQuery := `SELECT EXISTS (
+			SELECT 1 FROM replay_session_leases
+			WHERE execution_slot = ? AND expires_at > ?
+			  AND (
+				state = ?
+				OR (state = ? AND (execution_lease_owner = '' OR ` + sqlLeaseOwnerProcessKey("execution_lease_owner") + ` = ?))
+			  )
+		)`
+		if err := tx.QueryRowContext(ctx, sessionGuardQuery,
+			slot, now, replaySessionStateActive, replaySessionStateRetained, ownerProcKey,
+		).Scan(&busy); err != nil {
 			return false, leaseTermChangeNotCommitted(err)
 		}
 		if busy {

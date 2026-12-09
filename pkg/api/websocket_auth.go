@@ -151,14 +151,12 @@ func (s *Server) websocketBoundedScopedAuthorizerDetailed(r *http.Request) func(
 			if ok, transient := settingsCurrent(ctx, bounded); !ok {
 				return false, transient
 			}
-			var allowed bool
-			if requireEditor {
-				allowed = s.websocketUserCanEditProject(resolution.User, projectID)
-			} else {
-				allowed = s.websocketUserCanViewProject(resolution.User, projectID)
-			}
+			allowed, roleErr := websocketUserProjectRoleChecked(s.store, resolution.User, projectID, requireEditor)
 			if ctx.Err() != nil {
 				return false, true
+			}
+			if !allowed && roleErr != nil {
+				return false, isTransientWSStoreAuthError(ctx, roleErr)
 			}
 			return allowed, false
 		}
@@ -204,14 +202,12 @@ func (s *Server) websocketBoundedScopedAuthorizerDetailed(r *http.Request) func(
 				}
 				store = &browserResourceFinalAuthStore{Store: store, ctx: ctx, authority: authority}
 			}
-			var allowed bool
-			if requireEditor {
-				allowed = websocketUserCanEditProject(store, current, projectID)
-			} else {
-				allowed = websocketUserCanViewProject(store, current, projectID)
-			}
+			allowed, roleErr := websocketUserProjectRoleChecked(store, current, projectID, requireEditor)
 			if ctx.Err() != nil {
 				return false, true
+			}
+			if !allowed && roleErr != nil {
+				return false, isTransientWSStoreAuthError(ctx, roleErr)
 			}
 			return allowed, false
 		}
@@ -382,12 +378,7 @@ func (s *Server) websocketBoundedScopedAuthorizerDetailed(r *http.Request) func(
 			localSessionExpiresAt = session.ExpiresAt
 		}
 
-		allowed := false
-		if requireEditor {
-			allowed = websocketUserCanEditProject(store, current, projectID)
-		} else {
-			allowed = websocketUserCanViewProject(store, current, projectID)
-		}
+		allowed, roleErr := websocketUserProjectRoleChecked(store, current, projectID, requireEditor)
 		// Store and parent-scope lookups may have taken most of the deadline.
 		// Do not authorize on an expiry observed before those reads completed.
 		now = time.Now().UTC()
@@ -398,6 +389,9 @@ func (s *Server) websocketBoundedScopedAuthorizerDetailed(r *http.Request) func(
 		}
 		if ctx.Err() != nil {
 			return false, true
+		}
+		if !allowed && roleErr != nil {
+			return false, isTransientWSStoreAuthError(ctx, roleErr)
 		}
 		return allowed, false
 	}
@@ -491,21 +485,34 @@ func (s *Server) websocketDurableAuthSettingsContext(ctx context.Context) (AuthS
 	return s.authSettingsForRuntime(persisted.Auth), nil
 }
 
+func websocketUserProjectRoleChecked(store storage.Store, user *AuthenticatedUser, projectID string, requireEditor bool) (bool, error) {
+	if requireEditor {
+		return websocketUserCanEditProjectChecked(store, user, projectID)
+	}
+	return websocketUserCanViewProjectChecked(store, user, projectID)
+}
+
 func (s *Server) websocketUserCanEditProject(user *AuthenticatedUser, projectID string) bool {
 	return websocketUserCanEditProject(s.store, user, projectID)
 }
 
 func websocketUserCanEditProject(store storage.Store, user *AuthenticatedUser, projectID string) bool {
+	allowed, _ := websocketUserCanEditProjectChecked(store, user, projectID)
+	return allowed
+}
+
+func websocketUserCanEditProjectChecked(store storage.Store, user *AuthenticatedUser, projectID string) (bool, error) {
 	if user == nil {
-		return false
+		return false, nil
 	}
 	if user.hasGlobalRole(RoleEditor, RoleProjectAdmin, RoleSystemAdmin) {
-		return true
+		return true, nil
 	}
 	if strings.TrimSpace(projectID) == "" {
-		return false
+		return false, nil
 	}
-	return userHasProjectOrParentRole(store, user, projectID, RoleEditor, RoleProjectAdmin)
+	_, ok, err := userProjectRoleGrantSourceChecked(store, user, projectID, RoleEditor, RoleProjectAdmin)
+	return ok, err
 }
 
 func (s *Server) websocketUserCanViewProject(user *AuthenticatedUser, projectID string) bool {
@@ -513,18 +520,24 @@ func (s *Server) websocketUserCanViewProject(user *AuthenticatedUser, projectID 
 }
 
 func websocketUserCanViewProject(store storage.Store, user *AuthenticatedUser, projectID string) bool {
+	allowed, _ := websocketUserCanViewProjectChecked(store, user, projectID)
+	return allowed
+}
+
+func websocketUserCanViewProjectChecked(store storage.Store, user *AuthenticatedUser, projectID string) (bool, error) {
 	if user == nil {
-		return false
+		return false, nil
 	}
 	// Local Test Login's baseline viewer is scope-bound, just as it is for HTTP
 	// resource routes. Established providers retain genuinely global viewers.
 	if user.hasGlobalRole(RoleEditor, RoleProjectAdmin, RoleSystemAdmin) || (user.hasGlobalRole(RoleViewer) && !user.LocalScopeBoundViewer) {
-		return true
+		return true, nil
 	}
 	if strings.TrimSpace(projectID) == "" {
-		return false
+		return false, nil
 	}
-	return userHasProjectOrParentRole(store, user, projectID, RoleViewer, RoleEditor, RoleProjectAdmin)
+	_, ok, err := userProjectRoleGrantSourceChecked(store, user, projectID, RoleViewer, RoleEditor, RoleProjectAdmin)
+	return ok, err
 }
 
 // Compile-time documentation of the store surface used by websocket

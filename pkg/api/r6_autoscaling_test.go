@@ -631,6 +631,20 @@ func TestR6SO53ReadinessProbeTimeoutGraceWindow(t *testing.T) {
 		t.Fatalf("expected cached_grace=true on graced check, got %#v", gen.Details)
 	}
 
+	// Low 3: A canceled readiness scrape arriving via <-results (probe_canceled) must not evict
+	// the cached ready check used by subsequent timed-out probes within the grace window.
+	cancelCtx, cancelFn := context.WithCancel(context.Background())
+	time.AfterFunc(15*time.Millisecond, cancelFn)
+	_ = srv.systemReadinessWithin(cancelCtx, time.Second)
+	afterCancel := srv.systemReadinessWithin(context.Background(), 30*time.Millisecond)
+	if afterCancel.Status == readinessStatusNotReady {
+		t.Fatalf("canceled probe evicted cached readiness grace: got %+v", afterCancel)
+	}
+	genAfterCancel := assertReadinessCheck(t, afterCancel, "generator_rpc", readinessStatusReady)
+	if genAfterCancel.Details["cached_grace"] != true {
+		t.Fatalf("expected cached_grace=true preserved after canceled scrape, got %#v", genAfterCancel.Details)
+	}
+
 	// Repeated timeout checks must never fail via select race between results and probeCtx.Done().
 	for i := 0; i < 20; i++ {
 		again := srv.systemReadinessWithin(context.Background(), 20*time.Millisecond)

@@ -530,12 +530,18 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 				continue
 			}
 			now := time.Now().UTC()
-			if result.check.Status != readinessStatusReady &&
-				result.check.Details != nil &&
-				result.check.Details["reason"] == "probe_timeout" &&
+			reason := ""
+			if result.check.Details != nil {
+				if rawReason, ok := result.check.Details["reason"].(string); ok {
+					reason = rawReason
+				}
+			}
+			isTimeout := result.check.Status != readinessStatusReady && reason == "probe_timeout"
+			isCanceled := errors.Is(ctx.Err(), context.Canceled) || (result.check.Status != readinessStatusReady && reason == "probe_canceled")
+			if isTimeout &&
 				!s.shutdownRequested() &&
 				!s.isRetiringController() &&
-				!errors.Is(ctx.Err(), context.Canceled) {
+				!isCanceled {
 				if cached, ok := s.cachedReadinessCheckWithinGrace(probes[result.index].name, now, readinessProbeGraceWindow); ok {
 					checks[result.index] = cached
 					completed[result.index] = true
@@ -544,7 +550,9 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 				}
 			}
 			checks[result.index] = result.check
-			s.recordReadinessProbeResult(result.check, now)
+			if !isTimeout && !isCanceled {
+				s.recordReadinessProbeResult(result.check, now)
+			}
 			completed[result.index] = true
 			remaining--
 		case <-probeCtx.Done():

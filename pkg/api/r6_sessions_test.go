@@ -191,6 +191,37 @@ func TestR6SO23ProxyRecordedScriptSaveAndWorkerBrowserReject(t *testing.T) {
 	if failClosedResp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("POST /scripts when live worker lookup fails = %d, want 503", failClosedResp.StatusCode)
 	}
+
+	// Strict mode must also fail closed (503) when a worker slot's execution lease
+	// observation returns Unavailable.
+	origStore := primary.srv.store
+	primary.srv.store = &slot1LeaseUnavailableStore{multiSlotMemoryLeaseStore: store}
+	primary.srv.invalidateExecutionLeaseForSlot(1)
+	defer func() {
+		primary.srv.store = origStore
+		primary.srv.invalidateExecutionLeaseForSlot(1)
+	}()
+	unavailReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/scripts", bytes.NewReader(spoofPayload))
+	unavailReq.Header.Set("Content-Type", "application/json")
+	unavailResp, err := http.DefaultClient.Do(unavailReq)
+	if err != nil {
+		t.Fatalf("POST /scripts when worker lease unavailable: %v", err)
+	}
+	_ = unavailResp.Body.Close()
+	if unavailResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("POST /scripts when worker lease unavailable = %d, want 503", unavailResp.StatusCode)
+	}
+}
+
+type slot1LeaseUnavailableStore struct {
+	*multiSlotMemoryLeaseStore
+}
+
+func (s *slot1LeaseUnavailableStore) GetSchedulerLease(name string) (*storage.SchedulerLease, error) {
+	if name == "controller-execution-slot-1" {
+		return nil, errors.New("transient slot 1 lease lookup failure")
+	}
+	return s.multiSlotMemoryLeaseStore.GetSchedulerLease(name)
 }
 
 type recordingRetentionOrderStore struct {
@@ -351,7 +382,7 @@ func TestR6SO35PeerCommandTimeout(t *testing.T) {
 	if peerCommandClientTimeout <= 0 {
 		t.Fatalf("peerCommandClientTimeout = %v, want > 0", peerCommandClientTimeout)
 	}
-	_, _, primary, worker, _ := setupWP25Cluster(t, nil)
+	store, _, primary, worker, _ := setupWP25Cluster(t, nil)
 
 	unblock := make(chan struct{})
 	t.Cleanup(func() { close(unblock) })
@@ -394,14 +425,69 @@ func TestR6SO35PeerCommandTimeout(t *testing.T) {
 	})))
 	defer delayPeer.Close()
 
-	if shortCode, _, shortErr := primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), worker.srv.controllerID, strings.TrimPrefix(delayPeer.URL, "http://"), "ping", map[string]any{}, nil, 4096); shortErr == nil || shortCode != http.StatusServiceUnavailable {
-		t.Fatalf("ping without ctx deadline past peerCommandClientTimeout = (%d, %v), want 503 timeout", shortCode, shortErr)
+	if shortCode, peerUnreachable, shortErr := primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), worker.srv.controllerID, strings.TrimPrefix(delayPeer.URL, "http://"), "ping", map[string]any{}, nil, 4096); shortErr == nil || shortCode != http.StatusServiceUnavailable || !peerUnreachable {
+		t.Fatalf("ping without ctx deadline past peerCommandClientTimeout = (%d, unreachable=%t, %v), want (503, unreachable=true, err)", shortCode, peerUnreachable, shortErr)
 	}
-	primary.srv.clearPeerUnreachable(worker.srv.controllerID, strings.TrimPrefix(delayPeer.URL, "http://"))
+	delayAddr := strings.TrimPrefix(delayPeer.URL, "http://")
+	if !primary.srv.isPeerMarkedUnreachable(worker.srv.controllerID, delayAddr, time.Now()) {
+		t.Fatalf("expected ping timeout to mark %s unreachable", delayAddr)
+	}
+	primary.srv.clearPeerUnreachable(worker.srv.controllerID, delayAddr)
 	longCtx, longCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer longCancel()
-	if longCode, _, longErr := primary.srv.postInternalPeerCommandToControllerAddr(longCtx, worker.srv.controllerID, strings.TrimPrefix(delayPeer.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096); longErr != nil || longCode != http.StatusOK {
+	if longCode, _, longErr := primary.srv.postInternalPeerCommandToControllerAddr(longCtx, worker.srv.controllerID, delayAddr, "execute-start-grant", map[string]any{}, nil, 4096); longErr != nil || longCode != http.StatusOK {
 		t.Fatalf("execute-start-grant exceeding peerCommandClientTimeout = (%d, %v), want 200 OK", longCode, longErr)
+	}
+
+	// Non-ping internal peer command hanging past peerCommandClientTimeout against a wedged
+	// worker whose /ping also stalls must mark unreachable and evict slotPeerCache.
+	wedgedUnblock := make(chan struct{})
+	t.Cleanup(func() { close(wedgedUnblock) })
+	wedgedPeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-wedgedUnblock:
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer wedgedPeer.Close()
+	wedgedAddr := strings.TrimPrefix(wedgedPeer.URL, "http://")
+	slot1 := 1
+	if _, err := store.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+		ID:                worker.srv.controllerID,
+		ProcessNonce:      worker.srv.processNonce,
+		InternalAddr:      wedgedAddr,
+		BuildVersion:      "2.5.0-test",
+		BuildCommit:       "wp25test",
+		ExecutionSlot:     &slot1,
+		State:             "accepting",
+		WrappingKeyStatus: "healthy",
+	}, 30*time.Second); err != nil {
+		t.Fatalf("UpsertControllerInstanceContext(wedged): %v", err)
+	}
+	if cmdCode, cmdErr := primary.srv.postInternalPeerCommand(context.Background(), 1, "list-browser-recordings", map[string]any{}, nil, 4096); cmdErr == nil || cmdCode != http.StatusServiceUnavailable {
+		t.Fatalf("postInternalPeerCommand(wedged) = (%d, %v), want 503", cmdCode, cmdErr)
+	}
+	if !primary.srv.isPeerMarkedUnreachable(worker.srv.controllerID, wedgedAddr, time.Now()) {
+		t.Fatalf("expected wedged non-ping peer timeout to mark %s unreachable after ping probe", wedgedAddr)
+	}
+	primary.srv.slotPeerCacheMu.Lock()
+	_, stillCached := primary.srv.slotPeerCache[1]
+	primary.srv.slotPeerCacheMu.Unlock()
+	if stillCached {
+		t.Fatal("expected slot 1 peer cache entry to be evicted after wedged peer command timeout")
+	}
+
+	// Explicit caller cancellation must NOT mark the peer unreachable.
+	primary.srv.clearPeerUnreachable(worker.srv.controllerID, wedgedAddr)
+	cancelCtx, cancelFn := context.WithCancel(context.Background())
+	time.AfterFunc(15*time.Millisecond, cancelFn)
+	if cancelCode, peerUnreach, cancelErr := primary.srv.postInternalPeerCommandToControllerAddr(cancelCtx, worker.srv.controllerID, wedgedAddr, "ping", map[string]any{}, nil, 4096); cancelErr == nil || cancelCode != http.StatusServiceUnavailable || peerUnreach {
+		t.Fatalf("caller-canceled ping = (%d, unreachable=%t, %v), want (503, unreachable=false, canceled)", cancelCode, peerUnreach, cancelErr)
+	}
+	if primary.srv.isPeerMarkedUnreachable(worker.srv.controllerID, wedgedAddr, time.Now()) {
+		t.Fatalf("caller cancellation must not mark %s unreachable", wedgedAddr)
 	}
 }
 
@@ -629,6 +715,56 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 	if c.recordTransientAuthMiss(t0.Add(4*time.Second + debugWSTransientMissGraceWindow)) {
 		t.Fatal("2nd miss after 10s window elapsed must NOT be graced")
 	}
+
+	// Low 2: immediate DB error during parent-scope project lookup must surface as transient=true
+	// rather than explicit revocation (false, false).
+	authStore, _, authSrv, _, _ := setupWP25Cluster(t, func(auth *AuthSettings) {
+		auth.Mode = authModeTrustedHeaders
+	})
+	const wsAuthProj = "proj-ws-parent-err"
+	if err := authStore.SaveProject(&storage.Project{ID: wsAuthProj, Name: "WS Parent Err", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	user := &storage.User{
+		ID:          "u-ws-parent",
+		Subject:     "sub-ws-parent",
+		Email:       "ws@example.test",
+		DisplayName: "WS User",
+		Active:      true,
+		Bindings: []*storage.UserRoleBinding{{
+			ID:        "b-ws-v",
+			UserID:    "u-ws-parent",
+			ScopeType: "domain",
+			ScopeID:   "dom-1",
+			Role:      RoleViewer,
+		}},
+	}
+	if err := authStore.SaveUser(user); err != nil {
+		t.Fatalf("SaveUser: %v", err)
+	}
+	var failProj atomic.Bool
+	authSrv.srv.store = &wsFailingGetProjectStore{multiSlotMemoryLeaseStore: authStore, fail: &failProj}
+	authReq := httptest.NewRequest(http.MethodGet, "/api/v1/ws", nil)
+	wsIdentity := authenticatedUserFromStoredUser(user)
+	wsIdentity.LocalScopeBoundViewer = true
+	authReq = withAuthenticatedContext(authReq, authResolution{User: wsIdentity})
+	detailedAuth := authSrv.srv.websocketBoundedScopedAuthorizerDetailed(authReq)
+	failProj.Store(true)
+	if allowed, transient := detailedAuth(context.Background(), wsAuthProj, false, false); allowed || !transient {
+		t.Fatalf("immediate GetProject store failure = (allowed=%t, transient=%t), want (false, true)", allowed, transient)
+	}
+}
+
+type wsFailingGetProjectStore struct {
+	*multiSlotMemoryLeaseStore
+	fail *atomic.Bool
+}
+
+func (s *wsFailingGetProjectStore) GetProject(id string) (*storage.Project, error) {
+	if s.fail != nil && s.fail.Load() {
+		return nil, errors.New("immediate parent-scope DB failure")
+	}
+	return s.multiSlotMemoryLeaseStore.GetProject(id)
 }
 
 func TestR6SO40SessionPlacementExcludesSaturatedOverThresholdAndDraining(t *testing.T) {
@@ -746,6 +882,34 @@ func TestR6Low4SweptTombstoneCacheRetryQueue(t *testing.T) {
 	}
 	if empty := srv.takePendingSweptTombstones(now, nil); len(empty) != 0 {
 		t.Fatalf("expected drained queue to be empty, got %+v", empty)
+	}
+}
+
+func TestR6SO38RetainedSessionRoutingSurvivesSameProcessTermRotation(t *testing.T) {
+	store, _, primary, worker, _ := setupWP25Cluster(t, nil)
+	const projectID = "proj-r6-so38-rot"
+	now := time.Now().UTC()
+	if err := store.SaveProject(&storage.Project{ID: projectID, Name: "R6 SO38 Rot", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	_, workerOwnerV1, gen1 := worker.srv.leadership.executionLeaseTermWithName()
+	workerOwnerV2 := storage.ExecutionLeaseProcessKey(workerOwnerV1) + "99"
+	if res, err := store.TryAcquireReplaySessionLeaseWithSlot(context.Background(), "sess-so38-rot", "tok-so38", projectID, time.Minute, 100, 10, 1, workerOwnerV1); err != nil || res != storage.ReplaySessionLeaseAcquired {
+		t.Fatalf("TryAcquireReplaySessionLeaseWithSlot: res=%v err=%v", res, err)
+	}
+	if retained, err := store.RetainReplaySessionLease(context.Background(), "sess-so38-rot", "tok-so38", projectID, time.Minute); err != nil || !retained {
+		t.Fatalf("RetainReplaySessionLease: retained=%v err=%v", retained, err)
+	}
+	rotated, _, err := store.RotateSchedulerLeaseTerm(context.Background(), "controller-execution-slot-1", workerOwnerV1, gen1, workerOwnerV2, time.Minute, nil)
+	if err != nil || !rotated {
+		t.Fatalf("RotateSchedulerLeaseTerm: rotated=%v err=%v", rotated, err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/browser-recorder/sessions/sess-so38-rot", nil)
+	req.SetPathValue("id", "sess-so38-rot")
+	target := primary.srv.resolveSessionOwnerTarget(context.Background(), req, routeClassSpec{Class: routeClassSessionOwner}, true)
+	if target.Unavailable || target.Local || target.ControllerID != worker.srv.controllerID || target.Slot != 1 {
+		t.Fatalf("expected live worker target across in-process term rotation, got %+v", target)
 	}
 }
 

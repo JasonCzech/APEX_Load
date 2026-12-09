@@ -36,6 +36,44 @@ const (
 	replaySessionStateRetained  = "retained"
 )
 
+// ExecutionLeaseProcessKey returns the live-process prefix (`<ownerID>/<processNonce>/`)
+// for an execution lease owner token when shaped as `<ownerID>/<processNonce>/<attempt>`,
+// allowing retained session ownership checks to hold across in-process term rotations.
+// Legacy or shorter tokens return trimmed as-is for exact comparison.
+func ExecutionLeaseProcessKey(token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ""
+	}
+	lastSlash := strings.LastIndexByte(token, '/')
+	if lastSlash <= 0 || lastSlash == len(token)-1 {
+		return token
+	}
+	for i := lastSlash + 1; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return token
+		}
+	}
+	firstSlash := strings.IndexByte(token[:lastSlash], '/')
+	if firstSlash <= 0 || firstSlash >= lastSlash-1 {
+		return token
+	}
+	return token[:lastSlash+1]
+}
+
+// SameExecutionLeaseProcess reports whether two non-empty lease owner tokens
+// belong to the same live controller process across in-process term rotations.
+func SameExecutionLeaseProcess(a, b string) bool {
+	ka := ExecutionLeaseProcessKey(a)
+	return ka != "" && ka == ExecutionLeaseProcessKey(b)
+}
+
+// sqlLeaseOwnerProcessKey mirrors ExecutionLeaseProcessKey in dialect-portable
+// SQLite and PostgreSQL SQL using rtrim over trailing attempt digits.
+func sqlLeaseOwnerProcessKey(expr string) string {
+	return "(CASE WHEN rtrim(" + expr + ", '0123456789') <> " + expr + " AND rtrim(" + expr + ", '0123456789') LIKE '_%/_%/' THEN rtrim(" + expr + ", '0123456789') ELSE " + expr + " END)"
+}
+
 // TryAcquireReplaySessionLease atomically enforces exact-ID ownership plus the
 // global and per-project active-session caps, attributing the session to slot 0.
 func (s *SQLiteStore) TryAcquireReplaySessionLease(
@@ -431,7 +469,7 @@ func (s *SQLiteStore) SweepDeadSlotReplaySessionLeasesDetailedContext(ctx contex
 			SELECT 1 FROM scheduler_leases sl
 			WHERE sl.name = (CASE WHEN replay_session_leases.execution_slot = 0 THEN 'controller-execution-leader' ELSE ('controller-execution-slot-' || replay_session_leases.execution_slot::text) END)
 			  AND sl.expires_at > ?
-			  AND (replay_session_leases.execution_lease_owner = '' OR sl.owner_id = replay_session_leases.execution_lease_owner)
+			  AND (replay_session_leases.execution_lease_owner = '' OR `+sqlLeaseOwnerProcessKey("sl.owner_id")+` = `+sqlLeaseOwnerProcessKey("replay_session_leases.execution_lease_owner")+`)
 		  )
 		RETURNING session_id, project_id, execution_slot`, replaySessionStateActive, now)
 	if err != nil {

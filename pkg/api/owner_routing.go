@@ -968,7 +968,7 @@ func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request,
 		obs = s.observeExecutionLeaseForSlotFresh(info.ExecutionSlot)
 	} else {
 		obs = s.observeExecutionLeaseForSlot(info.ExecutionSlot)
-		if obs == nil || obs.State != executionLeaseStateHeld || (info.ExecutionLeaseOwner != "" && obs.ownerToken != info.ExecutionLeaseOwner) {
+		if obs == nil || obs.State != executionLeaseStateHeld || (info.ExecutionLeaseOwner != "" && !storage.SameExecutionLeaseProcess(obs.ownerToken, info.ExecutionLeaseOwner)) {
 			obs = s.observeExecutionLeaseForSlotFresh(info.ExecutionSlot)
 		}
 	}
@@ -979,7 +979,7 @@ func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request,
 			PrimaryScope: info.ExecutionSlot == 0,
 		}
 	}
-	hostAlive := obs.State == executionLeaseStateHeld && (info.ExecutionLeaseOwner == "" || obs.ownerToken == info.ExecutionLeaseOwner)
+	hostAlive := obs.State == executionLeaseStateHeld && (info.ExecutionLeaseOwner == "" || storage.SameExecutionLeaseProcess(obs.ownerToken, info.ExecutionLeaseOwner))
 	if hostAlive {
 		return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, false, forceFresh)
 	}
@@ -2506,13 +2506,33 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 	if err == nil {
 		return statusCode, nil
 	}
-	if statusCode == http.StatusServiceUnavailable && peerUnreachable {
+	if statusCode == http.StatusServiceUnavailable && (peerUnreachable || errors.Is(err, errPeerResponseInvalid)) {
 		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 	}
 	return statusCode, err
 }
 
 var peerCommandClientTimeout = 15 * time.Second
+
+func (s *Server) markOrProbeInternalPeerUnreachable(controllerID, peerAddr, command string, err error) bool {
+	var netErr net.Error
+	isPostDialTimeout := (errors.As(err, &netErr) && netErr.Timeout() || errors.Is(err, context.DeadlineExceeded)) && !isPeerDialError(err)
+	if !isPostDialTimeout || command == "ping" {
+		s.markPeerUnreachable(controllerID, peerAddr)
+		return true
+	}
+	if s.peerKeyRing == nil {
+		return false
+	}
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	code, _, pingErr := s.postInternalPeerCommandToControllerAddr(probeCtx, controllerID, peerAddr, "ping", nil, nil, 4096)
+	probeCancel()
+	if pingErr != nil || code >= http.StatusInternalServerError {
+		s.markPeerUnreachable(controllerID, peerAddr)
+		return true
+	}
+	return false
+}
 
 func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
 	statusCode, _, err := s.postInternalPeerCommandToControllerAddr(ctx, "", peerAddr, command, reqBody, respOut, maxRespBytes)
@@ -2538,22 +2558,25 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	if ringErr != nil || len(ring.Active) == 0 {
 		return http.StatusServiceUnavailable, false, fmt.Errorf("active peer key unavailable: %w", ringErr)
 	}
-	if ctx == nil {
-		ctx = context.Background()
+	callerCtx := ctx
+	if callerCtx == nil {
+		callerCtx = context.Background()
 	}
+	callerActiveAtStart := callerCtx.Err() == nil
 	useLongTransport := command == "execute-start-grant"
 	if !useLongTransport {
-		if dl, ok := ctx.Deadline(); ok && time.Until(dl) > peerHeaderTimeoutFromEnv() {
+		if dl, ok := callerCtx.Deadline(); ok && time.Until(dl) > peerHeaderTimeoutFromEnv() {
 			useLongTransport = true
 		}
 	}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+	reqCtx := callerCtx
+	if _, hasDeadline := callerCtx.Deadline(); !hasDeadline {
 		defaultTimeout := peerCommandClientTimeout
 		if useLongTransport {
-			defaultTimeout = forwardedPeerWriteMinWindow + 15*time.Second
+			defaultTimeout = effectiveLongPeerWindow()
 		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultTimeout)
+		reqCtx, cancel = context.WithTimeout(callerCtx, defaultTimeout)
 		defer cancel()
 	}
 	var (
@@ -2581,7 +2604,7 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 		Host:   peerAddr,
 		Path:   "/internal/v1/commands/" + url.PathEscape(command),
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
 	if err != nil {
 		return http.StatusInternalServerError, false, err
 	}
@@ -2605,21 +2628,8 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	res, err := client.Do(req)
 	if err != nil {
 		peerUnreachable := false
-		if ctx == nil || ctx.Err() == nil {
-			var netErr net.Error
-			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
-			if !isPostDialTimeout || command == "ping" {
-				s.markPeerUnreachable(controllerID, peerAddr)
-				peerUnreachable = true
-			} else if s.peerKeyRing != nil {
-				probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-				code, _, pingErr := s.postInternalPeerCommandToControllerAddr(probeCtx, controllerID, peerAddr, "ping", nil, nil, 4096)
-				probeCancel()
-				if pingErr != nil || code >= http.StatusInternalServerError {
-					s.markPeerUnreachable(controllerID, peerAddr)
-					peerUnreachable = true
-				}
-			}
+		if callerActiveAtStart && !errors.Is(callerCtx.Err(), context.Canceled) {
+			peerUnreachable = s.markOrProbeInternalPeerUnreachable(controllerID, peerAddr, command, err)
 		}
 		return http.StatusServiceUnavailable, peerUnreachable, err
 	}
@@ -2633,15 +2643,19 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	if !s.verifyPeerHTTPResponse(res, strings.TrimSpace(controllerID)) {
 		return http.StatusServiceUnavailable, false, errPeerResponseInvalid
 	}
-	s.clearPeerUnreachable(controllerID, peerAddr)
 	if maxRespBytes <= 0 {
 		maxRespBytes = internalCommandMaxBodyBytes
 	}
 	limited := io.LimitReader(res.Body, maxRespBytes+1)
 	rawResp, readErr := io.ReadAll(limited)
 	if readErr != nil {
-		return res.StatusCode, false, readErr
+		peerUnreachable := false
+		if callerActiveAtStart && !errors.Is(callerCtx.Err(), context.Canceled) {
+			peerUnreachable = s.markOrProbeInternalPeerUnreachable(controllerID, peerAddr, command, readErr)
+		}
+		return http.StatusServiceUnavailable, peerUnreachable, readErr
 	}
+	s.clearPeerUnreachable(controllerID, peerAddr)
 	if int64(len(rawResp)) > maxRespBytes {
 		return http.StatusBadGateway, false, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
 	}

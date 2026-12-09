@@ -186,6 +186,8 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 	ownSlot := s.runner.runnerExecutionSlot()
 	slots := make(map[int]struct{})
 	liveWorkerSlots := make(map[int]struct{})
+	instanceSlots := make(map[int]struct{})
+	candidateSlots := make(map[int]struct{})
 	type instanceLister interface {
 		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
 	}
@@ -193,7 +195,10 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 		if instances, err := lister.ListLiveControllerInstancesContext(ctx); err == nil {
 			for _, inst := range instances {
 				if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= 1 && *inst.ExecutionSlot != ownSlot {
-					slots[*inst.ExecutionSlot] = struct{}{}
+					candidateSlots[*inst.ExecutionSlot] = struct{}{}
+					if strings.TrimSpace(inst.ID) != s.controllerID {
+						instanceSlots[*inst.ExecutionSlot] = struct{}{}
+					}
 				}
 			}
 		} else if strictLiveWorkers {
@@ -202,12 +207,32 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 	}
 	maxSlots := max(s.effectiveMaxSlots(), s.maxTrackedScaleOutSlots())
 	for slot := 1; slot < maxSlots; slot++ {
-		if slot == ownSlot {
+		if slot != ownSlot {
+			candidateSlots[slot] = struct{}{}
+		}
+	}
+	for slot := range candidateSlots {
+		obs := s.observeExecutionLeaseForSlot(slot)
+		_, inInst := instanceSlots[slot]
+		if strictLiveWorkers {
+			if obs == nil || obs.State == executionLeaseStateUnavailable || (inInst && obs.State != executionLeaseStateHeld) {
+				obs = s.observeExecutionLeaseForSlotFresh(slot)
+			}
+			if obs == nil || obs.State == executionLeaseStateUnavailable {
+				return nil, fmt.Errorf("observe worker slot %d execution lease for recording verification: lease state unavailable", slot)
+			}
+			if obs.State == executionLeaseStateHeld && strings.TrimSpace(obs.Holder) != "" && strings.TrimSpace(obs.Holder) != s.controllerID {
+				slots[slot] = struct{}{}
+				liveWorkerSlots[slot] = struct{}{}
+			}
 			continue
 		}
-		if obs := s.observeExecutionLeaseForSlot(slot); obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
+		if obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
 			slots[slot] = struct{}{}
 			liveWorkerSlots[slot] = struct{}{}
+		}
+		if inInst {
+			slots[slot] = struct{}{}
 		}
 	}
 	if len(slots) == 0 {

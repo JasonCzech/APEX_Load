@@ -75,6 +75,32 @@ func TestReplaySessionSlotGuardsSweepAndIdleReleasePostgres(t *testing.T) {
 		t.Fatalf("HighestActiveWorkerSlotContext while worker 1/2 live = (%d, %v), want (2, nil)", highest, highErr)
 	}
 
+	// Same-process in-place term rotation (worker1/nonce/2 -> worker1/nonce/3) must
+	// keep active+retained sessions owned by worker 1 across emptiness, highest-slot,
+	// dead-slot sweep, and idle release checks.
+	rotated1, rotTerm1, rotErr := s.RotateSchedulerLeaseTerm(ctx, "controller-execution-slot-1", term1.OwnerID, term1.Generation, "worker1/nonce/3", time.Minute, nil)
+	if rotErr != nil || !rotated1 {
+		t.Fatalf("RotateSchedulerLeaseTerm(slot 1) = (%v, %v)", rotated1, rotErr)
+	}
+	term1 = rotTerm1
+	empRotated, err := s.CheckWorkerSlotEmptinessContext(ctx, 1)
+	if err != nil || empRotated.ActiveSessions != 2 || empRotated.WorkEmpty() {
+		t.Fatalf("CheckWorkerSlotEmptinessContext(slot 1 after rotation) = (%+v, %v), want ActiveSessions=2", empRotated, err)
+	}
+	if swept, err := s.SweepDeadSlotReplaySessionLeasesContext(ctx); err != nil || swept != 0 {
+		t.Fatalf("sweep after same-process term rotation = (%d, %v), want (0, nil)", swept, err)
+	}
+	// Even if only the retained session remains, idle release must stay blocked for the same process.
+	if releasedActive, relErr := s.ReleaseReplaySessionLease(ctx, "pg-sess-w1-active", "tok-w1a", DefaultProjectID); relErr != nil || !releasedActive {
+		t.Fatalf("ReleaseReplaySessionLease(pg-sess-w1-active) = (%v, %v)", releasedActive, relErr)
+	}
+	if idleRetainedBlocked, relErr := s.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, "controller-execution-slot-1", term1.OwnerID, term1.Generation); relErr != nil || idleRetainedBlocked {
+		t.Fatalf("ReleaseSchedulerLeaseTermIfTestsIdle(slot 1 with live retained session) = (%v, %v), want (false, nil)", idleRetainedBlocked, relErr)
+	}
+	if res, err := s.TryAcquireReplaySessionLeaseWithSlot(ctx, "pg-sess-w1-active", "tok-w1a", DefaultProjectID, time.Minute, 100, 10, 1, term1.OwnerID); err != nil || res != ReplaySessionLeaseAcquired {
+		t.Fatalf("re-acquire w1 active: res=%v err=%v", res, err)
+	}
+
 	// Sweep while both workers are alive must keep all three sessions.
 	if swept, err := s.SweepDeadSlotReplaySessionLeasesContext(ctx); err != nil || swept != 0 {
 		t.Fatalf("sweep with live workers = (%d, %v), want (0, nil)", swept, err)

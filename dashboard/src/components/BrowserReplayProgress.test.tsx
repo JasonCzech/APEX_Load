@@ -754,4 +754,31 @@ describe('BrowserReplayProgress', () => {
     })
     expect(requestMock.mock.calls.length).toBe(callsAfterFailure)
   })
+
+  it('clears stale hostLostMessage when switching replaySessionId', async () => {
+    vi.useFakeTimers()
+    requestMock.mockRejectedValueOnce(new ApiError('controller lost', 410, { code: 'session_host_lost' }))
+    await act(async () => {
+      root.render(<BrowserReplayProgress replaySessionId="rep-410-a" />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('controller lost')
+
+    requestMock.mockRejectedValue(new ApiError('missing', 404, {}))
+    await act(async () => {
+      root.render(<BrowserReplayProgress replaySessionId="rep-404-b" />)
+      await Promise.resolve()
+    })
+    expect(container.textContent).not.toContain('controller lost')
+
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+        await Promise.resolve()
+      })
+    }
+    expect(container.textContent).toContain('Replay session could not be confirmed. Start verification again.')
+    expect(container.textContent).not.toContain('controller lost')
+  })
 })

@@ -239,7 +239,7 @@ Keep two non-conflicting helpers so direct/Ingress `X-Forwarded-Proto: https` in
 ## 7. Internal Peer Commands (`/internal/v1/commands/{command}`, `L2, M-3, L-1`)
 
 - Unconditionally mounted on `s.mux` (`POST /internal/v1/commands/{command}`) outside `/api/v1/` (so `documentedRoute()` excludes it from OpenAPI & Ingress checks).
-- Wrapped with `peerVerify` + `log` + bounded body size cap (64 KiB default; larger cap for `execute-start-grant`, `reserve-run-quota`, `attach-import-draft-attestation`) + `requireVerifiedPeer` guard (returns `401` unless `s.scaleOutEnabled` and verified HMAC peer envelope).
+- Wrapped with `peerVerify` + `log` + bounded body size cap (64 KiB default; 16 MiB cap for `attach-import-draft-attestation`) + `requireVerifiedPeer` guard (returns `401` unless `s.scaleOutEnabled` and verified HMAC peer envelope).
 - Unknown command returns `404`. Implemented commands in `pkg/api/owner_routing.go`:
   - `ping`: liveness, `controller_id`, `slot` (`nil` on standby), and coherent `role` (`primary`/`worker`/`standby`).
   - `mirror-wake`: wakes Standby/Worker live-state mirrors after state transitions.

@@ -395,7 +395,7 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 							SELECT 1 FROM scheduler_leases sl
 							WHERE sl.name = ?
 							  AND sl.expires_at > ?
-							  AND sl.owner_id = rsl.execution_lease_owner
+							  AND ` + sqlLeaseOwnerProcessKey("sl.owner_id") + ` = ` + sqlLeaseOwnerProcessKey("rsl.execution_lease_owner") + `
 						)
 					)
 				)
@@ -509,7 +509,7 @@ func (s *SQLiteStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, 
 						SELECT 1 FROM scheduler_leases sl
 						WHERE sl.name = (? || CAST(rsl.execution_slot AS TEXT))
 						  AND sl.expires_at > ?
-						  AND sl.owner_id = rsl.execution_lease_owner
+						  AND `+sqlLeaseOwnerProcessKey("sl.owner_id")+` = `+sqlLeaseOwnerProcessKey("rsl.execution_lease_owner")+`
 					)
 				)
 			)

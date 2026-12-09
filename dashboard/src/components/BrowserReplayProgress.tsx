@@ -93,6 +93,7 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
     setApplying({})
     setInactive(false)
     setUnavailable(false)
+    setHostLostMessage(null)
     setRuntimeWarning(null)
     runtimeWarningRef.current = null
     eventsRef.current = []
