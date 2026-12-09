@@ -464,6 +464,7 @@ type Server struct {
 	peerLongTransportErr      error
 	peerNonceMu               sync.Mutex
 	peerSeenNonces            map[string]time.Time
+	peerNonceOrder            []string
 	scaleOutStateMu           sync.RWMutex
 	scaleOutState             storage.ControllerScaleState
 	scaleOutStateLoaded       bool

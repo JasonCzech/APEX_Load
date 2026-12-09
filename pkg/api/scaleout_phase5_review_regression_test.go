@@ -1968,7 +1968,7 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 		_ = store
 		_ = keyPath
 
-		peerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peerSrv := httptest.NewServer(withSignedTestPeerResponse(primary.srv.peerKeyRing, "mock-peer", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/commands/ping") {
 				w.WriteHeader(http.StatusOK)
 				return
@@ -1977,7 +1977,7 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 			case <-time.After(900 * time.Millisecond):
 			case <-r.Context().Done():
 			}
-		}))
+		})))
 		t.Cleanup(peerSrv.Close)
 
 		addr := strings.TrimPrefix(peerSrv.URL, "http://")
@@ -1991,11 +1991,11 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 			t.Fatal("healthy ping peer must not be marked unreachable on non-ping post-dial timeout")
 		}
 		// Long transport for execute-start-grant (> 300ms header timeout) succeeds without hitting 300ms cap.
-		peerOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peerOK := httptest.NewServer(withSignedTestPeerResponse(primary.srv.peerKeyRing, "mock-peer", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(450 * time.Millisecond)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"ok":true}`))
-		}))
+		})))
 		t.Cleanup(peerOK.Close)
 		code, err := primary.srv.postInternalPeerCommandToAddr(context.Background(), strings.TrimPrefix(peerOK.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096)
 		if err != nil || code != http.StatusOK {
@@ -2344,7 +2344,7 @@ func TestPhase5Round4Domain1RoutingFanoutAndTLS(t *testing.T) {
 
 		releaseHang := make(chan struct{})
 		defer close(releaseHang)
-		peerHS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peerHS := httptest.NewServer(withSignedTestPeerResponse(primary.srv.peerKeyRing, "ctrl-slot-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/commands/ping") {
 				w.WriteHeader(http.StatusOK)
 				return
@@ -2353,7 +2353,7 @@ func TestPhase5Round4Domain1RoutingFanoutAndTLS(t *testing.T) {
 			case <-releaseHang:
 			case <-r.Context().Done():
 			}
-		}))
+		})))
 		defer peerHS.Close()
 		peerAddr := strings.TrimPrefix(peerHS.URL, "http://")
 
@@ -9438,14 +9438,14 @@ func TestPhase5Round24ReviewRegressions(t *testing.T) {
 		}
 
 		// Serve the oversized sealed state over real HTTP via postInternalPeerCommandToControllerAddr.
-		peerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peerServer := httptest.NewServer(withSignedTestPeerResponse(primary.srv.peerKeyRing, "ctrl-worker-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/internal/v1/commands/get-browser-storage-state" {
 				http.NotFound(w, r)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(encodedJSON)
-		}))
+		})))
 		defer peerServer.Close()
 
 		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())

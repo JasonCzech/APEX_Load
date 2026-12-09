@@ -1248,6 +1248,12 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "test_id and grant_id are required")
 		return
 	}
+	if peer, verified := verifiedPeerFromContext(r.Context()); verified && peer.HasSenderSlot {
+		if req.GrantSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.GrantGeneration != peer.SenderGeneration) {
+			writeError(w, http.StatusForbidden, "grant refusal identity does not match authenticated peer slot term")
+			return
+		}
+	}
 	held, voided, voidErr := s.runner.voidVerifiedGrantRefusal(r.Context(), req.TestID, req.GrantID, primaryTerm)
 	if !held && s.store != nil {
 		if _, hasGrantStore := s.store.(grantIssuanceStore); hasGrantStore {

@@ -136,6 +136,12 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "test_id and non-negative new_reserved_vusers are required")
 		return
 	}
+	if peer, verified := verifiedPeerFromContext(r.Context()); verified && peer.HasSenderSlot {
+		if req.WorkerSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.ExecutionGeneration != peer.SenderGeneration) {
+			writeError(w, http.StatusForbidden, "worker quota reservation identity does not match authenticated peer slot term")
+			return
+		}
+	}
 	unlockScaleQuota := s.runner.lockTestScaleQuota(req.TestID)
 	defer unlockScaleQuota()
 	if err := s.ensureManagedTestHydratedForCommand(req.TestID); err != nil {
@@ -242,6 +248,12 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 	if req.TestID == "" || req.TargetReservedVUsers < 0 || req.FloorVUsers < 0 {
 		writeError(w, http.StatusBadRequest, "test_id and non-negative reservation bounds are required")
 		return
+	}
+	if peer, verified := verifiedPeerFromContext(r.Context()); verified && peer.HasSenderSlot {
+		if req.WorkerSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.ExecutionGeneration != peer.SenderGeneration) {
+			writeError(w, http.StatusForbidden, "worker quota release identity does not match authenticated peer slot term")
+			return
+		}
 	}
 	unlockScaleQuota := s.runner.lockTestScaleQuota(req.TestID)
 	defer unlockScaleQuota()
@@ -547,14 +559,21 @@ func (s *Server) handleInternalStopTest(w http.ResponseWriter, r *http.Request) 
 	if mode == "" {
 		mode = "stop"
 	}
+	peer, _ := verifiedPeerFromContext(r.Context())
+	actor := req.Actor
+	if strings.TrimSpace(actor.Subject) == "" && strings.TrimSpace(actor.DisplayName) == "" && peer.SourceController != "" {
+		actor = systemTestCreationActor("peer:" + peer.SourceController)
+	} else {
+		actor = normalizeTestCreationActor(actor)
+	}
 	var err error
 	switch mode {
 	case "stop":
-		err = s.runner.StopTestAsActor(req.TestID, req.Actor)
+		err = s.runner.StopTestAsActor(req.TestID, actor)
 	case "abort":
-		err = s.runner.AbortTestAsActor(req.TestID, req.Actor)
+		err = s.runner.AbortTestAsActor(req.TestID, actor)
 	case "abort_ci":
-		err = s.runner.AbortCIRunAsActor(req.TestID, req.Reason, req.Actor)
+		err = s.runner.AbortCIRunAsActor(req.TestID, req.Reason, actor)
 	default:
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported stop-test mode %q", req.Mode))
 		return
@@ -571,6 +590,15 @@ func (s *Server) handleInternalStopTest(w http.ResponseWriter, r *http.Request) 
 		writeStopErrorForTest(w, s.runner, s.testStatusForRoutingError(req.TestID), err)
 		return
 	}
+	slog.Info("internal peer stop-test executed",
+		"test_id", req.TestID,
+		"mode", mode,
+		"source_controller", peer.SourceController,
+		"sender_slot", peer.SenderSlot,
+		"sender_generation", peer.SenderGeneration,
+		"actor_type", actor.Type,
+		"actor_subject", actor.Subject,
+	)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"test_id": req.TestID,

@@ -180,11 +180,15 @@ func ReadPeerKeyRingFile(path string) (PeerKeyRing, error) {
 	return DecodePeerKeyRing(rawBytes)
 }
 
+// ErrPeerKeyRingRevoked indicates the configured peer key file was explicitly
+// cleared or removed its active key, revoking any previously loaded ring.
+var ErrPeerKeyRingRevoked = errors.New("peer key file revoked or empty")
+
 // DecodePeerKeyRing parses raw key file contents into a PeerKeyRing.
 func DecodePeerKeyRing(rawBytes []byte) (PeerKeyRing, error) {
 	trimmed := strings.TrimSpace(string(rawBytes))
 	if trimmed == "" {
-		return PeerKeyRing{}, errors.New("peer key file is empty")
+		return PeerKeyRing{}, ErrPeerKeyRingRevoked
 	}
 	if strings.HasPrefix(trimmed, "{") {
 		var doc struct {
@@ -196,11 +200,11 @@ func DecodePeerKeyRing(rawBytes []byte) (PeerKeyRing, error) {
 		}
 		activeRaw := strings.TrimSpace(doc.Active)
 		if activeRaw == "" {
-			return PeerKeyRing{}, errors.New("peer key ring JSON requires non-empty active key")
+			return PeerKeyRing{}, fmt.Errorf("%w: JSON active key is empty", ErrPeerKeyRingRevoked)
 		}
 		active, err := keywrap.DecodeConfiguredKey(activeRaw)
 		if err != nil {
-			return PeerKeyRing{}, fmt.Errorf("active peer key: %w", err)
+			return PeerKeyRing{}, fmt.Errorf("%w: active peer key: %w", ErrPeerKeyRingRevoked, err)
 		}
 		var prev []byte
 		if prevRaw := strings.TrimSpace(doc.Previous); prevRaw != "" {
@@ -213,7 +217,7 @@ func DecodePeerKeyRing(rawBytes []byte) (PeerKeyRing, error) {
 	}
 	active, err := keywrap.DecodeConfiguredKey(trimmed)
 	if err != nil {
-		return PeerKeyRing{}, fmt.Errorf("active peer key: %w", err)
+		return PeerKeyRing{}, fmt.Errorf("%w: active peer key: %w", ErrPeerKeyRingRevoked, err)
 	}
 	return PeerKeyRing{Active: active}, nil
 }

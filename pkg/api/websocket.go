@@ -691,7 +691,7 @@ func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, t
 		return
 	}
 	up := h.upgrader()
-	conn, err := up.Upgrade(w, r, nil)
+	conn, err := up.Upgrade(w, r, peerUpgradeResponseHeaders(w))
 	if err != nil {
 		<-h.clientSlots
 		slog.Error("websocket upgrade failed", "err", err)

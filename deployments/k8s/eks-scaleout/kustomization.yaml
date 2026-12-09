@@ -66,9 +66,19 @@ patches:
       kind: Ingress
       name: apexload-controller
     patch: |-
+      - op: add
+        path: /metadata/annotations/alb.ingress.kubernetes.io~1actions.deny-internal
+        value: '{"Type":"fixed-response","FixedResponseConfig":{"StatusCode":"404","ContentType":"text/plain","MessageBody":"Not Found"}}'
       - op: replace
         path: /spec/rules/0/http/paths
         value:
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: deny-internal
+                port:
+                  name: use-annotation
           - path: /api/v1/generator-gateway/slots/1
             pathType: Prefix
             backend:
