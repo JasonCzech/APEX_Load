@@ -6,6 +6,7 @@ resources:
   - slot-controller-endpoints.yaml
   - slot-generators.yaml
   - slot-generator-pdbs.yaml
+  - internal-deny-service.yaml
 patches:
   - target:
       kind: Deployment
@@ -66,6 +67,13 @@ patches:
       - op: replace
         path: /spec/rules/0/http/paths
         value:
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-internal-deny
+                port:
+                  number: 80
           - path: /api/v1/generator-gateway/slots/1
             pathType: Prefix
             backend:

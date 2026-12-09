@@ -60,7 +60,6 @@ type routeClassSpec struct {
 	AuthProfile               routeAuthProfile
 	TerminalPolicy            terminalTestRoutingPolicy
 	RetainedReadLocalFallback bool
-	UsesCIRunID               bool
 	PeeksReplaySessionID      bool
 	PeeksGeneratorTarget      bool
 	PeeksPoolID               bool
@@ -287,7 +286,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	// --- routeClassTestOwner ---
 	"DELETE /api/v1/tests/{id}":                                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
 	"DELETE /api/v1/tests/{id}/notes/{note_id}":                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestRouteDefault},
-	"GET /api/v1/ci/runs/{id}":                                 {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestPreferSlotFallbackLocal, UsesCIRunID: true},
+	"GET /api/v1/ci/runs/{id}":                                 {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}":                                   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/errors/evidence":                   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/groups/{group}/parameters":         {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
@@ -298,6 +297,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"GET /api/v1/tests/{id}/live-tables/{tableID}/rows":        {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
 	"GET /api/v1/tests/{id}/messaging-progress":                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
 	"GET /api/v1/tests/{id}/metrics":                           {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
+	"GET /api/v1/tests/{id}/sla-status":                        {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/stream":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable, DirectFanoutIfHealthy: true},
 	"GET /api/v1/tests/{id}/transactions/live/{event_id}":      {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"PATCH /api/v1/tests/{id}/duration":                        {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestInWindowPreferSlotFallbackPrimary},
@@ -307,7 +307,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"PATCH /api/v1/tests/{id}/notes/{note_id}":                 {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestRouteDefault},
 	"PATCH /api/v1/tests/{id}/runtime-adjustments":             {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestInWindowPreferSlotFallbackPrimary},
 	"PATCH /api/v1/tests/{id}/vusers":                          {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestInWindowPreferSlotFallbackPrimary},
-	"POST /api/v1/ci/runs/{id}/abort":                          {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestInWindowPreferSlotFallbackPrimary, UsesCIRunID: true},
+	"POST /api/v1/ci/runs/{id}/abort":                          {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestInWindowPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/abort":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestInWindowPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/interrupted-stop/resolve":         {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/live-tables/{tableID}/finalize":   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
@@ -736,7 +736,6 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/tests/{id}/report":                                                                         true,
 	"GET /api/v1/tests/{id}/report/annotations":                                                             true,
 	"GET /api/v1/tests/{id}/report/draft":                                                                   true,
-	"GET /api/v1/tests/{id}/sla-status":                                                                     true,
 	"GET /api/v1/tests/{id}/telemetry-policy-segments":                                                      true,
 	"GET /api/v1/tests/{id}/telemetry/notifications":                                                        true,
 	"GET /api/v1/ws":         true,

@@ -97,7 +97,7 @@ func startWP24ControllerNode(t *testing.T, store storage.Store, controllerID, ke
 		HAExecutionLeadership: true,
 		ScaleOutEnabled:       true,
 		ScaleOutMaxSlots:      4,
-		ScaleOutStandbys:      1,
+		ScaleOutStandbys:      0,
 		ScaleOutPeerKeyFile:   keyPath,
 		ScaleOutPeerScheme:    "http",
 		AllowedOrigins:        []string{"https://dashboard.example"},
@@ -603,6 +603,13 @@ func TestWP24PeerUnreachableBackoffAndTimeoutRecovery(t *testing.T) {
 
 	store, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
 
+	// Start worker1 holding slot 1 whose instance record points at workerDead,
+	// and worker2 holding slot 2 pointing at its live test listener.
+	worker1 := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+	acquireAndAwaitWP24Slot(t, worker1, 1)
+	worker2 := startWP24ControllerNode(t, store, "ctrl-worker-2", keyPath)
+	acquireAndAwaitWP24Slot(t, worker2, 2)
+
 	var deadSrvMux sync.Mutex
 	var respondSlow bool
 	workerDead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -616,16 +623,9 @@ func TestWP24PeerUnreachableBackoffAndTimeoutRecovery(t *testing.T) {
 			}
 			return
 		}
-		w.WriteHeader(http.StatusOK)
+		worker1.srv.httpServer.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(workerDead.Close)
-
-	// Start worker1 holding slot 1 whose instance record points at workerDead,
-	// and worker2 holding slot 2 pointing at its live test listener.
-	worker1 := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
-	acquireAndAwaitWP24Slot(t, worker1, 1)
-	worker2 := startWP24ControllerNode(t, store, "ctrl-worker-2", keyPath)
-	acquireAndAwaitWP24Slot(t, worker2, 2)
 
 	now := time.Now().UTC()
 	slotZero := 0

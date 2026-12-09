@@ -948,7 +948,7 @@ func TestScaleOutPhase3Round3Regressions(t *testing.T) {
 	}
 	primary.srv.runner.mu.Unlock()
 	peerHitCount := atomic.Int32{}
-	fakeStalePeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fakeStalePeer := httptest.NewServer(withSignedTestPeerResponse(worker.srv.peerKeyRing, worker.srv.controllerID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peerHitCount.Add(1)
 		// Simulate stale peer completing archive finalization between target1 lookup and hop-1 arrival.
 		store.qmu.Lock()
@@ -956,7 +956,7 @@ func TestScaleOutPhase3Round3Regressions(t *testing.T) {
 		store.qmu.Unlock()
 		w.Header().Set(ownerMismatchHeader, "1")
 		writeError(w, http.StatusConflict, "stale remote peer")
-	}))
+	})))
 	defer fakeStalePeer.Close()
 	store.qmu.Lock()
 	store.placements[mismatchRunID] = wp32PlacementOverlay{ExecutionSlot: 1, PlacementState: "in_window"}

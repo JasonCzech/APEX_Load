@@ -240,7 +240,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusUnauthorized, "generator enrollment was rejected")
 		return
 	}
-	ws, err := generatorGatewayUpgrader.Upgrade(w, r, nil)
+	ws, err := generatorGatewayUpgrader.Upgrade(w, r, peerUpgradeResponseHeaders(w))
 	if err != nil {
 		return
 	}
