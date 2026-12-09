@@ -4284,8 +4284,9 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 			return nil, fmt.Errorf("test not found: %s", id)
 		}
 		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return nil, err
 		}
 		if test.remoteFinalizing || test.Status != "RUNNING" {
@@ -5118,8 +5119,9 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 		tr.mu.Lock()
 		id = tr.resolveRefKeyLocked(id)
 		if err := tr.requireTestExecutionSlotLocked(tr.tests[id]); err != nil {
+			floor := activeAndRampFloorVUsersLocked(tr.tests[id])
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return err
 		}
 		if guard != nil {
@@ -7952,9 +7954,9 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 		shuttingDown := tr.shuttingDown
 		hasPending := false
 		for _, test := range tr.tests {
-			if test != nil && (strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") ||
+			if test != nil && ((strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") && managedTestEffectivePlacementState(test) != "granted") ||
 				(strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") && test.pendingScriptShakeoutOutcome != nil &&
-					(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || !test.pendingScriptShakeoutOutcome.Report.Passed))) {
+					(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || test.pendingScriptShakeoutOutcome.PassStatus == "QUEUED" || !test.pendingScriptShakeoutOutcome.Report.Passed))) {
 				hasPending = true
 				break
 			}
@@ -7997,6 +7999,7 @@ func (tr *TestRunner) finishPendingPromotionRetry(term executionLeaseTerm) {
 // same process reacquires a newer generation.
 func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) error {
 	deferredPending := make(map[string]struct{})
+	skippedOutcomes := make(map[string]struct{})
 	deferredRetryable := false
 	for {
 		if !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
@@ -8007,10 +8010,15 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		// more queue work; never execute the one-shot actions a second time.
 		tr.mu.RLock()
 		pendingOutcomeID := ""
+		pendingOutcomePassStatus := ""
 		for id, test := range tr.tests {
+			if _, skipped := skippedOutcomes[id]; skipped {
+				continue
+			}
 			if test != nil && test.Status == "SHAKEOUT" && test.pendingScriptShakeoutOutcome != nil &&
-				(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || !test.pendingScriptShakeoutOutcome.Report.Passed) {
+				(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || test.pendingScriptShakeoutOutcome.PassStatus == "QUEUED" || !test.pendingScriptShakeoutOutcome.Report.Passed) {
 				pendingOutcomeID = id
+				pendingOutcomePassStatus = strings.ToUpper(strings.TrimSpace(test.pendingScriptShakeoutOutcome.PassStatus))
 				break
 			}
 		}
@@ -8019,6 +8027,16 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if err := tr.resumePendingScriptShakeoutOutcome(pendingOutcomeID, &leaseTerm); err != nil {
 				var gateErr *ScriptShakeoutGateError
 				if !errors.As(err, &gateErr) {
+					if !shakeoutOutcomePersistRetryable(err) && !errors.Is(err, errNotExecutionLeader) {
+						tr.clearNonRunningShakeoutOutcomeOnError(pendingOutcomeID)
+					}
+					if pendingOutcomePassStatus == "QUEUED" && !errors.Is(err, errNotExecutionLeader) {
+						skippedOutcomes[pendingOutcomeID] = struct{}{}
+						if shakeoutOutcomePersistRetryable(err) || errors.Is(err, errStartAdmissionEvidenceStale) {
+							deferredRetryable = true
+						}
+						continue
+					}
 					return err
 				}
 				evidence := err.Error()
@@ -9086,6 +9104,9 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 	pending := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
 		if test.Status == "PENDING" {
+			if managedTestEffectivePlacementState(test) == "granted" {
+				continue
+			}
 			if _, skip := excluded[test.ID]; skip {
 				continue
 			}

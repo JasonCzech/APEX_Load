@@ -1101,7 +1101,7 @@ func rejectUnexpectedNonEntityBody(w http.ResponseWriter, r *http.Request) bool 
 		return true
 	}
 	switch r.Method {
-	case http.MethodGet, http.MethodHead, http.MethodDelete:
+	case http.MethodGet, http.MethodHead:
 	default:
 		return true
 	}

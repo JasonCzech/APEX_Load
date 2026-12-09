@@ -90,6 +90,9 @@ func (tr *TestRunner) saveManagedTestStartRecord(test *ManagedTest) error {
 	if err := tr.saveManagedTestStartSnapshot(snapshot); err != nil {
 		return err
 	}
+	if test != nil && snapshot.record != nil && snapshot.record.ReservedVUsers > test.reservedVUsers {
+		test.reservedVUsers = snapshot.record.ReservedVUsers
+	}
 	if test != nil && tr.durableExecutionFence {
 		test.durableExecutionGeneration = snapshot.record.ExecutionGeneration
 	}

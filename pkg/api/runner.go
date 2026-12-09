@@ -3735,6 +3735,11 @@ type pendingScriptShakeoutOutcome struct {
 	PendingReason         string
 	LastGrantOutcome      *LastGrantOutcomeSnapshot
 	ReleaseSlotPlacement  bool
+	HasWakeMetadata       bool
+	WakePromoteOnSuccess  bool
+	WakeWaitKind          string
+	WakeTerminalError     string
+	WakePendingReason     string
 	// VerificationPending means the externally visible one-shot actions have
 	// completed successfully, but the controller could not re-read the exact
 	// executable-input fingerprint after those actions. The outcome remains
