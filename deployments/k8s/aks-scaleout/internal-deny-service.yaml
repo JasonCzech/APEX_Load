@@ -1,0 +1,17 @@
+# Selectorless Service (zero Endpoints) backing the /internal Ingress rule so
+# AKS Web Application Routing blocks external /internal/* traffic without
+# configuration-snippet annotations.
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-internal-deny
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: ingress-deny
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: 80

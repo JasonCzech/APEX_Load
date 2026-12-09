@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 const DefaultDeploymentLeaseName = "controller-deployment"
@@ -569,6 +571,10 @@ func applyPhase3StartPlacementTx(tx *storeTx, dialect storeDialect, test *TestRe
 		g := opts.grantAcceptance
 		trimmedGrantID := strings.TrimSpace(g.GrantID)
 		trimmedOwner := strings.TrimSpace(leaseOwnerID)
+		if !runcontract.PreExecutionRunStatuses.Contains(durableStatus) {
+			return fmt.Errorf("%w: test %q in status %q is not eligible for grant %q acceptance",
+				errExecutionLeaseNotHeld, test.ID, durableStatus, trimmedGrantID)
+		}
 		if placementState != "granted" || grantSlot != fencedSlot ||
 			strings.TrimSpace(grantOwnerID) != trimmedOwner ||
 			grantGeneration != int64(g.ExpectedGeneration) || grantID != trimmedGrantID {

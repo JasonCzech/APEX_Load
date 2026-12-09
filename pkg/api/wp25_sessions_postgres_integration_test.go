@@ -114,15 +114,22 @@ func TestPhase2ExitPostgresWorkerSessionsPrimaryFailoverWorkerLossAndScenario21(
 	worker := startPGNode("phase2-pg-worker-1", 2)
 	standby := startPGNode("phase2-pg-standby", 2)
 
+	// Register all three instances first so fixed-mode standby reserve sees standby capacity.
+	ctx := context.Background()
+	for _, srv := range []*Server{primary.srv, worker.srv, standby.srv} {
+		if err := srv.registerControllerInstanceOnce(ctx); err != nil {
+			t.Fatalf("registerControllerInstanceOnce(%s): %v", srv.controllerID, err)
+		}
+	}
+
 	acquireAndAwaitWP24Slot(t, primary, 0)
 	acquireAndAwaitWP24Slot(t, worker, 1)
 	// Hold standby until we intentionally simulate primary failover.
 	standby.srv.leadership.setContendGate(func() bool { return false })
 
-	ctx := context.Background()
-	for _, srv := range []*Server{primary.srv, worker.srv, standby.srv} {
+	for _, srv := range []*Server{primary.srv, worker.srv} {
 		if err := srv.registerControllerInstanceOnce(ctx); err != nil {
-			t.Fatalf("registerControllerInstanceOnce(%s): %v", srv.controllerID, err)
+			t.Fatalf("refreshControllerInstance(%s): %v", srv.controllerID, err)
 		}
 	}
 	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

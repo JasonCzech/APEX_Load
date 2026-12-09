@@ -1062,7 +1062,7 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 			cause:   err,
 		}
 	}
-	if status >= http.StatusInternalServerError && !resp.CommittedInWindow && !resp.RefusedPreWindow {
+	if (status < http.StatusOK || status >= http.StatusMultipleChoices) && !resp.CommittedInWindow && !resp.RefusedPreWindow {
 		tr.sendBestEffortGrantWake(req.GrantSlot, req.TestID, req.GrantID)
 		tr.refreshTestProjectionFromStore(req.TestID)
 		return false, &remoteGrantAdmissionUnavailableError{
@@ -1247,6 +1247,12 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 	if strings.TrimSpace(req.TestID) == "" || strings.TrimSpace(req.GrantID) == "" {
 		writeError(w, http.StatusBadRequest, "test_id and grant_id are required")
 		return
+	}
+	if peer, verified := verifiedPeerFromContext(r.Context()); verified && peer.HasSenderSlot {
+		if req.GrantSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.GrantGeneration != peer.SenderGeneration) {
+			writeError(w, http.StatusForbidden, "grant refusal identity does not match authenticated peer slot term")
+			return
+		}
 	}
 	held, voided, voidErr := s.runner.voidVerifiedGrantRefusal(r.Context(), req.TestID, req.GrantID, primaryTerm)
 	if !held && s.store != nil {
@@ -2042,8 +2048,23 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		return resp
 	}
 	if curPS != "granted" || test.grantID != req.GrantID || test.grantSlot != req.GrantSlot {
+		if trimmedReqGrant != "" && ((strings.TrimSpace(test.grantID) != "" && strings.TrimSpace(test.grantID) != trimmedReqGrant) ||
+			(strings.TrimSpace(test.lastGrantID) != "" && strings.TrimSpace(test.lastGrantID) != trimmedReqGrant &&
+				!slices.Contains(test.uncommittedGrantIDs, trimmedReqGrant))) {
+			activeGrant := firstNonEmpty(strings.TrimSpace(test.grantID), strings.TrimSpace(test.lastGrantID))
+			activeSlot := test.grantSlot
+			if activeSlot <= 0 {
+				activeSlot = test.executionSlot
+			}
+			tr.mu.RUnlock()
+			resp.RefusedPreWindow = true
+			resp.ErrorCode = "execution_term_ended"
+			resp.ErrorMessage = fmt.Sprintf("stale grant %s superseded by newer grant %s on slot %d", trimmedReqGrant, activeGrant, activeSlot)
+			return resp
+		}
 		curCreatedAt := test.CreatedAt.UTC().Truncate(time.Microsecond)
 		curStatus := test.Status
+		curExecSlot := test.executionSlot
 		curErr := test.Error
 		curPendingReason := test.PendingReason
 		var durableOutcome *LastGrantOutcomeSnapshot
@@ -2056,6 +2077,14 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			!slices.Contains(test.uncommittedGrantIDs, trimmedReqGrant) &&
 			(strings.TrimSpace(test.lastGrantID) == trimmedReqGrant || slices.Contains(test.grantHistory, trimmedReqGrant))
 		tr.mu.RUnlock()
+		if trimmedReqGrant != "" &&
+			((curPS == "in_window" && (!strings.EqualFold(strings.TrimSpace(curStatus), "SHAKEOUT") || curExecSlot != req.GrantSlot)) ||
+				(curPS == "completed" && isTerminalTestStatus(curStatus))) {
+			resp.RefusedPreWindow = true
+			resp.ErrorCode = "execution_term_ended"
+			resp.ErrorMessage = fmt.Sprintf("stale grant %s superseded by %s state on slot %d", trimmedReqGrant, curPS, curExecSlot)
+			return resp
+		}
 		if trimmedReqGrant != "" {
 			tr.slotPlacementMu.Lock()
 			refusedCached, okRefused := tr.refusedWorkerGrants[trimmedReqGrant]
@@ -2596,6 +2625,20 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		if s == nil {
 			return
 		}
+		pendingOutcome.HasWakeMetadata = true
+		pendingOutcome.WakePromoteOnSuccess = promoteOnSuccess
+		pendingOutcome.WakeWaitKind = waitKind
+		pendingOutcome.WakeTerminalError = terminalError
+		pendingOutcome.WakePendingReason = pendingReason
+		tr.mu.Lock()
+		if cur := tr.tests[req.TestID]; cur != nil && cur.pendingScriptShakeoutOutcome != nil {
+			cur.pendingScriptShakeoutOutcome.HasWakeMetadata = true
+			cur.pendingScriptShakeoutOutcome.WakePromoteOnSuccess = promoteOnSuccess
+			cur.pendingScriptShakeoutOutcome.WakeWaitKind = waitKind
+			cur.pendingScriptShakeoutOutcome.WakeTerminalError = terminalError
+			cur.pendingScriptShakeoutOutcome.WakePendingReason = pendingReason
+		}
+		tr.mu.Unlock()
 		termCopy := workerTerm
 		testID := req.TestID
 		grantIDCopy := req.GrantID
@@ -3230,7 +3273,119 @@ func (s *Server) sweepGrantPlacementCycle(ctx context.Context, immediate bool) {
 		return
 	}
 	_ = s.bindAndValidateSlotGeneratorTargets(ownSlot)
+	s.resumeRetainedWorkerShakeoutOutcomes(ownSlot)
 	s.pollPendingWorkerGrants(ctx, ownSlot, immediate)
+}
+
+type retainedWorkerShakeoutCandidate struct {
+	id                string
+	grantID           string
+	releaseSlot       bool
+	hasWakeMetadata   bool
+	promoteOnSuccess  bool
+	waitKind          string
+	terminalError     string
+	wakePendingReason string
+}
+
+func (s *Server) resumeRetainedWorkerShakeoutOutcomes(ownSlot int) {
+	if s == nil || s.runner == nil || ownSlot < 1 {
+		return
+	}
+	term, err := s.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		return
+	}
+	s.runner.mu.RLock()
+	var candidates []retainedWorkerShakeoutCandidate
+	for id, test := range s.runner.tests {
+		if test == nil || test.executionSlot != ownSlot {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+			test.pendingScriptShakeoutOutcome != nil &&
+			test.passiveOperationToken == "" &&
+			s.runner.inFlightGrants[id] == 0 {
+			outcome := test.pendingScriptShakeoutOutcome
+			grantID := strings.TrimSpace(test.lastGrantID)
+			if grantID == "" && outcome.LastGrantOutcome != nil {
+				grantID = strings.TrimSpace(outcome.LastGrantOutcome.GrantID)
+			}
+			cand := retainedWorkerShakeoutCandidate{
+				id:          id,
+				grantID:     grantID,
+				releaseSlot: outcome.Report.Passed && outcome.ReleaseSlotPlacement,
+			}
+			if outcome.HasWakeMetadata {
+				cand.hasWakeMetadata = true
+				cand.promoteOnSuccess = outcome.WakePromoteOnSuccess
+				cand.waitKind = outcome.WakeWaitKind
+				cand.terminalError = outcome.WakeTerminalError
+				cand.wakePendingReason = outcome.WakePendingReason
+			} else {
+				cand.promoteOnSuccess = strings.EqualFold(strings.TrimSpace(outcome.PassStatus), "PENDING")
+				cand.wakePendingReason = strings.TrimSpace(outcome.PendingReason)
+				if outcome.LastGrantOutcome != nil && strings.TrimSpace(outcome.LastGrantOutcome.ErrorCode) == "no_usable_generator" {
+					cand.waitKind = "generator"
+				} else if strings.HasPrefix(strings.ToLower(cand.wakePendingReason), "waiting for peak pod capacity:") {
+					cand.waitKind = "pod"
+				} else if outcome.VerificationPending {
+					cand.waitKind = "retry"
+					cand.wakePendingReason = ""
+				} else if outcome.Report.Passed && cand.promoteOnSuccess {
+					cand.waitKind = "retry"
+				}
+			}
+			candidates = append(candidates, cand)
+		}
+	}
+	s.runner.mu.RUnlock()
+	for _, cand := range candidates {
+		if s.runner.executionLeaseTermEnded(term) {
+			return
+		}
+		if unlockControl, lErr := s.runner.lockTestLifecycleControl(context.Background(), cand.id); lErr == nil {
+			err := s.runner.resumePendingScriptShakeoutOutcome(cand.id, &term)
+			var gateErr *ScriptShakeoutGateError
+			transitioned := err == nil || errors.As(err, &gateErr)
+			if !transitioned && errors.Is(err, errStartAdmissionEvidenceStale) {
+				s.runner.mu.RLock()
+				cur := s.runner.tests[cand.id]
+				transitioned = cur != nil && !strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT") && !isTerminalTestStatus(cur.Status)
+				s.runner.mu.RUnlock()
+			}
+			if transitioned {
+				var curStatus, resolvedGrantID string
+				var fanoutDirty, wakeReady bool
+				s.runner.mu.Lock()
+				if cur := s.runner.tests[cand.id]; cur != nil && !strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT") && !isTerminalTestStatus(cur.Status) {
+					curStatus = strings.ToUpper(strings.TrimSpace(cur.Status))
+					if curStatus == "PENDING" || curStatus == "QUEUED" || curStatus == "SHAKEOUT_REVIEW" {
+						wakeReady = true
+						resolvedGrantID = firstNonEmpty(strings.TrimSpace(cur.lastGrantID), cand.grantID)
+						shouldRelease := err == nil && curStatus != "SHAKEOUT_REVIEW" && cand.releaseSlot && cur.placementState != "bound_idle"
+						fanoutDirty = s.runner.clearNonRunningShakeoutGrantStateLocked(cur, resolvedGrantID, shouldRelease)
+					}
+				}
+				s.runner.mu.Unlock()
+				if fanoutDirty {
+					s.runner.notifyFanoutStateChanged()
+				}
+				if wakeReady {
+					if curStatus == "SHAKEOUT_REVIEW" {
+						s.runner.notifyPrimaryPromotionWakeWithGrantTerminalError(cand.id, resolvedGrantID, "post_shakeout_outcome", "")
+					} else if cand.promoteOnSuccess {
+						s.runner.notifyPrimaryPromotionWakeWithGrantDetails(cand.id, resolvedGrantID, "post_shakeout_pending", cand.waitKind, cand.wakePendingReason, cand.terminalError)
+					} else {
+						s.runner.notifyPrimaryPromotionWakeWithGrantTerminalError(cand.id, resolvedGrantID, "post_shakeout_outcome", cand.terminalError)
+					}
+				}
+			} else if !shakeoutOutcomePersistRetryable(err) {
+				s.runner.clearNonRunningShakeoutOutcomeOnError(cand.id)
+			}
+			unlockControl()
+		}
+	}
 }
 
 func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immediate bool) {

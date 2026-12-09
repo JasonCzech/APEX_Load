@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -232,10 +234,11 @@ func cacheRuntimeConfigFromEnv() cacheRuntimeConfig {
 		"APEXLOAD_REDIS_TIMEOUT",
 		"APEXLOAD_REDIS_TIMEOUT_SECONDS",
 	)
+	defaultPrefix := defaultCacheKeyPrefixFromEnv()
 	cfg := cacheRuntimeConfig{
 		Backend:       backend,
 		RedisURL:      strings.TrimSpace(os.Getenv("APEXLOAD_REDIS_URL")),
-		KeyPrefix:     cleanCacheKeyPart(firstNonEmpty(os.Getenv("APEXLOAD_REDIS_KEY_PREFIX"), defaultRedisKeyPrefix)),
+		KeyPrefix:     cleanCacheKeyPart(firstNonEmpty(os.Getenv("APEXLOAD_REDIS_KEY_PREFIX"), defaultPrefix)),
 		TLSEnabled:    envBool("APEXLOAD_REDIS_TLS"),
 		Timeout:       timeout,
 		DialTimeout:   firstConfiguredDuration(timeout, "APEXLOAD_REDIS_DIAL_TIMEOUT", "APEXLOAD_REDIS_DIAL_TIMEOUT_SECONDS"),
@@ -244,12 +247,40 @@ func cacheRuntimeConfigFromEnv() cacheRuntimeConfig {
 		FanoutChannel: cleanCacheKeyPart(firstNonEmpty(os.Getenv("APEXLOAD_REDIS_FANOUT_CHANNEL"), defaultFanoutChannel)),
 	}
 	if cfg.KeyPrefix == "" {
-		cfg.KeyPrefix = defaultRedisKeyPrefix
+		cfg.KeyPrefix = defaultPrefix
 	}
 	if cfg.FanoutChannel == "" {
 		cfg.FanoutChannel = defaultFanoutChannel
 	}
 	return cfg
+}
+
+func defaultCacheKeyPrefixFromEnv() string {
+	if inst := cleanCacheKeyPart(os.Getenv("APEXLOAD_INSTALLATION_ID")); inst != "" {
+		return cleanCacheKeyPart(defaultRedisKeyPrefix + ":" + inst)
+	}
+	for _, envName := range []string{"APEXLOAD_NAMESPACE", "POD_NAMESPACE", "KUBERNETES_NAMESPACE"} {
+		if ns := cleanCacheKeyPart(os.Getenv(envName)); ns != "" {
+			return cleanCacheKeyPart(defaultRedisKeyPrefix + ":" + ns)
+		}
+	}
+	for _, dsnEnv := range []string{"APEXLOAD_POSTGRES_URL", "APEXLOAD_POSTGRES_DSN", "APEXLOAD_DATABASE_URL", "DATABASE_URL"} {
+		if raw := strings.TrimSpace(os.Getenv(dsnEnv)); raw != "" {
+			fingerprintInput := raw
+			if u, err := url.Parse(raw); err == nil && u.Scheme != "" {
+				fingerprintInput = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + u.Path
+			}
+			sum := sha256.Sum256([]byte("dsn:" + fingerprintInput))
+			return defaultRedisKeyPrefix + ":" + hex.EncodeToString(sum[:6])
+		}
+	}
+	for _, pathEnv := range []string{"APEXLOAD_DB_PATH", "APEXLOAD_STORAGE_PATH"} {
+		if p := strings.TrimSpace(os.Getenv(pathEnv)); p != "" {
+			sum := sha256.Sum256([]byte("path:" + p))
+			return defaultRedisKeyPrefix + ":" + hex.EncodeToString(sum[:6])
+		}
+	}
+	return defaultRedisKeyPrefix
 }
 
 func firstConfiguredDuration(fallback time.Duration, names ...string) time.Duration {
@@ -1048,15 +1079,26 @@ func (r *redisCacheBackend) DeleteCollectorSnapshot(ctx context.Context, collect
 }
 
 var redisAcquireAIAgentSlotScript = redis.NewScript(`
+if redis and redis.replicate_commands then
+  pcall(redis.replicate_commands)
+end
 local nowMs = tonumber(ARGV[1])
-local expireMs = tonumber(ARGV[2])
-local maxGlobal = tonumber(ARGV[3])
-local maxActor = tonumber(ARGV[4])
-local rateCutoffMs = tonumber(ARGV[5])
-local rateLimit = tonumber(ARGV[6])
-local slotTTLMs = tonumber(ARGV[7])
-local rateWindowMs = tonumber(ARGV[8])
-local token = ARGV[9]
+local okTime, t = pcall(redis.call, "TIME")
+if okTime and type(t) == "table" and t[1] and t[2] then
+  local sec = tonumber(t[1])
+  local usec = tonumber(t[2])
+  if sec and usec then
+    nowMs = sec * 1000 + math.floor(usec / 1000)
+  end
+end
+local maxGlobal = tonumber(ARGV[2])
+local maxActor = tonumber(ARGV[3])
+local rateLimit = tonumber(ARGV[4])
+local slotTTLMs = tonumber(ARGV[5])
+local rateWindowMs = tonumber(ARGV[6])
+local token = ARGV[7]
+local expireMs = nowMs + slotTTLMs
+local rateCutoffMs = nowMs - rateWindowMs
 
 redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", nowMs)
 redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", nowMs)
@@ -1112,19 +1154,16 @@ func (r *redisCacheBackend) AcquireAIAgentSlot(ctx context.Context, actorKey str
 	if slotTTL <= 0 {
 		slotTTL = 2 * time.Minute
 	}
-	now := time.Now()
-	nowMs := now.UnixMilli()
+	nowMs := time.Now().UnixMilli()
 	slotTTLMs := maxInt64(1, int64(slotTTL/time.Millisecond))
 	rateWindowMs := maxInt64(1, int64(rateWindow/time.Millisecond))
-	expireMs := nowMs + slotTTLMs
-	rateCutoffMs := nowMs - rateWindowMs
 	token := "ai-" + uuid.NewString()
 	keys := []string{
 		r.key("ai-agent", "{ai-agent}", "global-slots"),
 		r.key("ai-agent", "{ai-agent}", "actor-slots", actorKey),
 		r.key("ai-agent", "{ai-agent}", "actor-rate", actorKey),
 	}
-	res, err := redisAcquireAIAgentSlotScript.Run(ctx, r.client, keys, nowMs, expireMs, maxGlobal, maxActor, rateCutoffMs, ratePerMin, slotTTLMs, rateWindowMs, token).Slice()
+	res, err := redisAcquireAIAgentSlotScript.Run(ctx, r.client, keys, nowMs, maxGlobal, maxActor, ratePerMin, slotTTLMs, rateWindowMs, token).Slice()
 	if err != nil {
 		return "", 0, "", err
 	}

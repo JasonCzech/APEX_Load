@@ -146,6 +146,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 		sawController         bool
 		sawControllerPDB      bool
 		sawActiveService      bool
+		sawInternalDenySvc    bool
 		sawEndpointSlice      bool
 		sawIngress            bool
 		sawNetworkPolicy      bool
@@ -289,15 +290,35 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			}
 			slotGenImages[doc.Metadata.Name] = strings.TrimSpace(doc.Spec.Template.Spec.Containers[0].Image)
 			slotGenSts[doc.Metadata.Name] = true
+		case doc.Kind == "Service" && doc.Metadata.Name == "apexload-internal-deny":
+			if sel, ok := doc.Spec.Selector.(map[string]any); ok && len(sel) > 0 {
+				t.Fatalf("apexload-internal-deny Service must have no pod selector, got %+v", sel)
+			}
+			sawInternalDenySvc = true
 		case doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller":
 			sawIngress = true
 			if len(doc.Spec.Rules) == 0 || len(doc.Spec.Rules[0].HTTP.Paths) == 0 {
 				t.Fatal("Ingress has no HTTP paths")
 			}
+			if _, hasSnippet := doc.Metadata.Annotations["nginx.ingress.kubernetes.io/configuration-snippet"]; hasSnippet {
+				t.Fatalf("scale-out Ingress must not rely on configuration-snippet (blocked on AKS App Routing / modern ingress-nginx): %+v", doc.Metadata.Annotations)
+			}
 			sawGeneratorGateway := false
 			sawSlotGateways := make(map[string]bool)
 			sawRootCatchAll := false
+			sawInternalDeny := false
+			needInternalDenySvc := false
 			for _, p := range doc.Spec.Rules[0].HTTP.Paths {
+				if p.Path == "/internal" && (p.Backend.Service.Name == "deny-internal" || p.Backend.Service.Name == "apexload-internal-deny") {
+					if sawRootCatchAll {
+						t.Fatal("scale-out Ingress places / before /internal")
+					}
+					if p.Backend.Service.Name == "apexload-internal-deny" {
+						needInternalDenySvc = true
+					}
+					sawInternalDeny = true
+					continue
+				}
 				if strings.HasPrefix(p.Path, "/api/v1/generator-gateway/slots/") {
 					if sawRootCatchAll {
 						t.Fatalf("scale-out Ingress places / before %s", p.Path)
@@ -326,6 +347,12 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 				if p.Backend.Service.Name != "apexload-controller" {
 					t.Fatalf("scale-out Ingress path %q routes to %q, want apexload-controller", p.Path, p.Backend.Service.Name)
 				}
+			}
+			if !sawInternalDeny {
+				t.Fatalf("scale-out Ingress must block /internal externally (annotations=%+v paths=%+v)", doc.Metadata.Annotations, doc.Spec.Rules[0].HTTP.Paths)
+			}
+			if needInternalDenySvc && !sawInternalDenySvc {
+				t.Fatal("scale-out Ingress routes /internal to apexload-internal-deny, but selectorless Service apexload-internal-deny was not rendered")
 			}
 			if !sawGeneratorGateway {
 				t.Fatal("scale-out Ingress missing /api/v1/generator-gateway route to apexload-controller-active")

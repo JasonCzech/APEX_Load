@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -38,7 +39,9 @@ const (
 )
 
 var (
-	errPeerOwnerMismatch = errors.New("peer controller reported owner slot mismatch")
+	errPeerOwnerMismatch   = errors.New("peer controller reported owner slot mismatch")
+	errPeerAuthFailed      = errors.New("peer controller authentication failed")
+	errPeerResponseInvalid = errors.New("peer controller response authentication failed")
 )
 
 type slotPeerCacheEntry struct {
@@ -292,6 +295,9 @@ func (s *Server) isFanoutHealthy() bool {
 
 func (s *Server) effectivePeerScheme() string {
 	if s != nil {
+		if strings.TrimSpace(s.scaleOutPeerCAFile) != "" || strings.TrimSpace(s.scaleOutPeerTLSServerName) != "" {
+			return "https"
+		}
 		if scheme := strings.ToLower(strings.TrimSpace(s.scaleOutPeerScheme)); scheme == "http" || scheme == "https" {
 			return scheme
 		}
@@ -301,7 +307,7 @@ func (s *Server) effectivePeerScheme() string {
 
 func validatePeerInternalAddr(raw string) bool {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || strings.ContainsAny(raw, "/\\?# \t\r\n@") {
 		return false
 	}
 	host, portStr, err := net.SplitHostPort(raw)
@@ -312,11 +318,36 @@ func validatePeerInternalAddr(raw string) bool {
 	if host == "" {
 		return false
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		return false
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return false
+		}
+		if ip4 := ip.To4(); ip4 != nil && ip4.Equal(net.IPv4bcast) {
+			return false
+		}
 	}
 	port, err := strconv.Atoi(portStr)
 	return err == nil && port >= 1 && port <= 65535
+}
+
+func (s *Server) validatePeerTargetAddr(raw string) bool {
+	if !validatePeerInternalAddr(raw) {
+		return false
+	}
+	if !productionMode() {
+		return true
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(host), "localhost") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return false
+	}
+	return true
 }
 
 func (s *Server) invalidateSlotPeerCache(slot int) {
@@ -530,7 +561,7 @@ func (s *Server) resolveSlotOwner(ctx context.Context, slot int, forceFresh bool
 		return slotOwnerTarget{}, false
 	}
 	for _, inst := range instances {
-		if inst.ID == holderID && validatePeerInternalAddr(inst.InternalAddr) {
+		if inst.ID == holderID && s.validatePeerTargetAddr(inst.InternalAddr) {
 			s.slotPeerCacheMu.Lock()
 			if s.slotPeerCache == nil {
 				s.slotPeerCache = make(map[int]slotPeerCacheEntry)
@@ -1058,16 +1089,57 @@ func (s *Server) preflightAuthenticateForForward(w http.ResponseWriter, r *http.
 	return true
 }
 
+func effectiveForwardMaxBodyBytes(r *http.Request) int64 {
+	if limit := requestMaxBodyBytes(r); limit > 0 {
+		return limit
+	}
+	return defaultMaxRequestBodyBytes
+}
+
+func rejectUnexpectedNonEntityBody(w http.ResponseWriter, r *http.Request) bool {
+	if r == nil {
+		return true
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+	default:
+		return true
+	}
+	if r.ContentLength > 0 {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s request must not include a body", r.Method))
+		return false
+	}
+	if r.Body != nil && r.Body != http.NoBody && r.ContentLength < 0 {
+		var buf [1]byte
+		n, err := r.Body.Read(buf[:])
+		if n > 0 {
+			_ = r.Body.Close()
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("%s request must not include a body", r.Method))
+			return false
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			_ = r.Body.Close()
+			writeError(w, http.StatusBadRequest, "failed to inspect request body")
+			return false
+		}
+		_ = r.Body.Close()
+		r.Body = http.NoBody
+		r.ContentLength = 0
+	}
+	return true
+}
+
 func readAndRewindJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		return nil, true
 	}
-	limit := requestMaxBodyBytes(r)
-	if limit > 0 && r.ContentLength > limit {
+	limit := effectiveForwardMaxBodyBytes(r)
+	if r.ContentLength > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
 		return nil, false
 	}
-	raw, err := io.ReadAll(r.Body)
+	bounded := http.MaxBytesReader(w, r.Body, limit)
+	raw, err := io.ReadAll(bounded)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
@@ -1077,11 +1149,12 @@ func readAndRewindJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool
 		writeError(w, http.StatusBadRequest, "failed to read request body")
 		return nil, false
 	}
-	_ = r.Body.Close()
+	_ = bounded.Close()
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	r.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(raw)), nil
 	}
+	r.ContentLength = int64(len(raw))
 	return raw, true
 }
 
@@ -1335,6 +1408,7 @@ func isLongSyncExecutionRequest(r *http.Request) bool {
 
 func (s *Server) buildPeerHTTPTransport(headerTimeout time.Duration) (*http.Transport, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
 	tr.MaxIdleConns = 256
 	tr.MaxIdleConnsPerHost = 64
 	tr.IdleConnTimeout = 90 * time.Second
@@ -1480,9 +1554,32 @@ func deduplicatePeerResponseHeaders(dst http.Header, upstream http.Header) {
 	}
 }
 
+func (s *Server) verifyPeerHTTPResponse(res *http.Response, expectedControllerID string) bool {
+	if s == nil || s.peerKeyRing == nil || res == nil || res.Request == nil {
+		return false
+	}
+	nonce := strings.TrimSpace(res.Request.Header.Get(peerNonceHeader))
+	responder := strings.TrimSpace(res.Header.Get(peerResponseControllerHeader))
+	sig := strings.TrimSpace(res.Header.Get(peerResponseSignatureHeader))
+	if nonce == "" || responder == "" || sig == "" {
+		return false
+	}
+	ring, err := s.peerKeyRing.currentRing()
+	if err == nil && verifyPeerResponseSignatureWithRing(ring, nonce, expectedControllerID, responder, res.StatusCode, sig) {
+		return true
+	}
+	if reloaded, ok := s.peerKeyRing.forceReload(); ok {
+		return verifyPeerResponseSignatureWithRing(reloaded, nonce, expectedControllerID, responder, res.StatusCode, sig)
+	}
+	return false
+}
+
 func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, target slotOwnerTarget) (peerMismatch bool, maxBytesExceeded bool, transportErr error) {
-	if target.PeerAddr == "" {
-		return false, false, errors.New("empty peer address")
+	if strings.TrimSpace(target.ControllerID) == "" {
+		return false, false, errors.New("empty peer controller id")
+	}
+	if !s.validatePeerTargetAddr(target.PeerAddr) {
+		return false, false, errors.New("invalid peer address")
 	}
 	if s.peerKeyRing == nil {
 		return false, false, errors.New("peer key ring unavailable")
@@ -1490,6 +1587,15 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 	ring, ringErr := s.peerKeyRing.currentRing()
 	if ringErr != nil || len(ring.Active) == 0 {
 		return false, false, fmt.Errorf("active peer key unavailable: %w", ringErr)
+	}
+	if r != nil && !isWebSocketUpgradeRequest(r) && r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 {
+		if r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {
+			if _, ok := readAndRewindJSONBody(w, r); !ok {
+				return false, true, nil
+			}
+		} else if maxBytes := effectiveForwardMaxBodyBytes(r); maxBytes > 0 {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+		}
 	}
 	var (
 		tr    *http.Transport
@@ -1525,6 +1631,17 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 
 	responseCommitted := false
 	signedHeaders := s.effectivePeerForwardedSignedHeaders()
+	var signCancelMu sync.Mutex
+	var signErr error
+	parentCtx := context.Background()
+	if r != nil {
+		parentCtx = r.Context()
+	}
+	proxyCtx, proxyCancel := context.WithCancelCause(parentCtx)
+	defer proxyCancel(nil)
+	if r != nil {
+		r = r.WithContext(proxyCtx)
+	}
 	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1,
@@ -1542,9 +1659,32 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			if reqID != "" {
 				pr.Out.Header.Set(requestIDHeader, reqID)
 			}
-			_ = s.signPeerRequestWithActiveKey(pr.Out, ring.Active, origRemoteAddr, origProto, time.Now().UTC())
+			pr.Out.Header.Set(peerTargetControllerHeader, target.ControllerID)
+			if err := s.signPeerRequestWithActiveKey(pr.Out, ring.Active, origRemoteAddr, origProto, time.Now().UTC()); err != nil {
+				signCancelMu.Lock()
+				signErr = err
+				signCancelMu.Unlock()
+				proxyCancel(err)
+			}
 		},
 		ModifyResponse: func(res *http.Response) error {
+			authFailed := res.StatusCode == http.StatusUnauthorized && res.Header.Get(peerAuthFailedHeader) == "1"
+			res.Header.Del(peerAuthFailedHeader)
+			if authFailed {
+				_, _ = io.Copy(io.Discard, res.Body)
+				_ = res.Body.Close()
+				return errPeerAuthFailed
+			}
+			if !s.verifyPeerHTTPResponse(res, target.ControllerID) {
+				res.Header.Del(peerResponseControllerHeader)
+				res.Header.Del(peerResponseSignatureHeader)
+				res.Header.Del(ownerMismatchHeader)
+				_, _ = io.Copy(io.Discard, res.Body)
+				_ = res.Body.Close()
+				return errPeerResponseInvalid
+			}
+			res.Header.Del(peerResponseControllerHeader)
+			res.Header.Del(peerResponseSignatureHeader)
 			s.clearPeerUnreachable(target.ControllerID, target.PeerAddr)
 			if res.StatusCode == http.StatusConflict && res.Header.Get(ownerMismatchHeader) == "1" {
 				_, _ = io.Copy(io.Discard, res.Body)
@@ -1577,6 +1717,22 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 				return
 			}
 			transportErr = err
+			if errors.Is(err, errPeerAuthFailed) {
+				if s.peerKeyRing != nil {
+					_, _ = s.peerKeyRing.forceReload()
+				}
+				return
+			}
+			if errors.Is(err, errPeerResponseInvalid) {
+				s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+				return
+			}
+			signCancelMu.Lock()
+			hadSignErr := signErr != nil
+			signCancelMu.Unlock()
+			if hadSignErr {
+				return
+			}
 			var netErr net.Error
 			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
 			if req == nil || req.Context().Err() == nil {
@@ -1585,7 +1741,7 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 					s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 				} else if s.peerKeyRing != nil && strings.TrimSpace(target.PeerAddr) != "" {
 					probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-					code, pingErr := s.postInternalPeerCommandToAddr(probeCtx, target.PeerAddr, "ping", nil, nil, 4096)
+					code, _, pingErr := s.postInternalPeerCommandToControllerAddr(probeCtx, target.ControllerID, target.PeerAddr, "ping", nil, nil, 4096)
 					probeCancel()
 					if pingErr != nil || code >= http.StatusInternalServerError {
 						s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
@@ -1875,6 +2031,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		}
 
 		// hop == 0
+		if !rejectUnexpectedNonEntityBody(w, r) {
+			return
+		}
 		if r.ContentLength > 0 && requestMaxBodyBytes(r) > 0 && r.ContentLength > requestMaxBodyBytes(r) {
 			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
 			return
@@ -1919,6 +2078,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if target.Unavailable {
+				if !s.preflightAuthenticateForForward(w, r, spec) {
+					return false, true
+				}
 				writeScaleOutUnavailable(w, target.PrimaryScope, "", 0, "")
 				return false, true
 			}
@@ -2030,6 +2192,146 @@ func internalPeerCommandMaxBodyBytes(command string) int64 {
 	}
 }
 
+type internalCommandAuthScope int
+
+const (
+	internalCmdScopeAnyController internalCommandAuthScope = iota
+	internalCmdScopePrimaryLeader
+	internalCmdScopeWorkerLeader
+	internalCmdScopeAdmittedLeader
+)
+
+func classifyInternalPeerCommandAuthScope(command string) (internalCommandAuthScope, bool) {
+	switch strings.TrimSpace(command) {
+	case "execute-start-grant",
+		"grant-wake",
+		"slot-inventory",
+		"drop-pool-targets",
+		"set-generator-drain-state",
+		"sync-scale-state",
+		"stop-test":
+		return internalCmdScopePrimaryLeader, true
+	case "reserve-run-quota",
+		"release-run-quota",
+		"void-refused-grant":
+		return internalCmdScopeWorkerLeader, true
+	case "ping",
+		"mirror-wake",
+		"promotion-wake",
+		"record-clock-observation",
+		"report-scaleout-demand",
+		"attach-import-draft-attestation",
+		"discard-import-draft-attestation",
+		"list-browser-recordings",
+		"list-browser-storage-states",
+		"get-browser-storage-state",
+		"browser-recorder-install",
+		"get-browser-recorder-install":
+		return internalCmdScopeAnyController, true
+	default:
+		return 0, false
+	}
+}
+
+func (s *Server) verifyPeerSenderLeaseNotSuperseded(ctx context.Context, slot int, senderControllerID string, senderGeneration uint64) bool {
+	if s == nil {
+		return false
+	}
+	if !s.haExecution {
+		return true
+	}
+	if senderGeneration == 0 || s.store == nil {
+		return false
+	}
+	type leaseStateReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
+	reader, ok := s.store.(leaseStateReader)
+	if !ok || reader == nil {
+		return false
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+	if err != nil {
+		return false
+	}
+	state, found, err := reader.SchedulerLeaseStateContext(ctx, leaseName)
+	if err != nil || !found {
+		return false
+	}
+	if state.Expired || !state.ExpiresAt.After(time.Now().UTC()) {
+		return false
+	}
+	holder, _, _ := strings.Cut(strings.TrimSpace(state.OwnerID), "/")
+	if holder == "" || holder != strings.TrimSpace(senderControllerID) {
+		return false
+	}
+	if state.Generation > senderGeneration {
+		return false
+	}
+	return true
+}
+
+func (s *Server) authorizeAndAuditInternalPeerCommand(w http.ResponseWriter, r *http.Request, command string, peer verifiedPeerInfo) bool {
+	scope, known := classifyInternalPeerCommandAuthScope(command)
+	if !known {
+		writeError(w, http.StatusNotFound, "unknown internal peer command")
+		return false
+	}
+	deny := func(reason string) bool {
+		slog.Warn("internal peer command rejected",
+			"command", command,
+			"source_controller", peer.SourceController,
+			"sender_role", peer.SenderRole,
+			"sender_slot", peer.SenderSlot,
+			"sender_generation", peer.SenderGeneration,
+			"target_controller", s.controllerID,
+			"reason", reason,
+		)
+		writeError(w, http.StatusForbidden, reason)
+		return false
+	}
+	switch scope {
+	case internalCmdScopePrimaryLeader:
+		if peer.SenderRole != "primary" || !peer.HasSenderSlot || peer.SenderSlot != 0 {
+			return deny("internal peer command requires primary leader role")
+		}
+		if s.haExecution && (peer.SenderGeneration == 0 || !s.verifyPeerSenderLeaseNotSuperseded(r.Context(), 0, peer.SourceController, peer.SenderGeneration)) {
+			return deny("sender primary execution lease term has ended or been superseded")
+		}
+	case internalCmdScopeWorkerLeader:
+		if peer.SenderRole != "worker" || !peer.HasSenderSlot || peer.SenderSlot < 1 || peer.SenderGeneration == 0 {
+			return deny("internal peer command requires worker leader role and active execution generation")
+		}
+		if s.haExecution && !s.verifyPeerSenderLeaseNotSuperseded(r.Context(), peer.SenderSlot, peer.SourceController, peer.SenderGeneration) {
+			return deny("sender worker execution lease term has ended or been superseded")
+		}
+	case internalCmdScopeAdmittedLeader:
+		if (peer.SenderRole != "primary" && peer.SenderRole != "worker") || !peer.HasSenderSlot {
+			return deny("internal peer command requires active controller leadership")
+		}
+		if peer.SenderRole == "primary" && peer.SenderSlot != 0 {
+			return deny("primary sender role must match slot 0")
+		}
+		if peer.SenderRole == "worker" && peer.SenderSlot < 1 {
+			return deny("worker sender role must hold slot >= 1")
+		}
+		if s.haExecution && (peer.SenderGeneration == 0 || !s.verifyPeerSenderLeaseNotSuperseded(r.Context(), peer.SenderSlot, peer.SourceController, peer.SenderGeneration)) {
+			return deny("sender execution lease term has ended or been superseded")
+		}
+	}
+	if scope != internalCmdScopeAnyController {
+		slog.Info("internal peer command authorized",
+			"command", command,
+			"source_controller", peer.SourceController,
+			"sender_role", peer.SenderRole,
+			"sender_slot", peer.SenderSlot,
+			"sender_generation", peer.SenderGeneration,
+			"target_controller", s.controllerID,
+		)
+	}
+	return true
+}
+
 func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Request) {
 	peer, verified := verifiedPeerFromContext(r.Context())
 	if s == nil || !s.scaleOutEnabled || !verified || peer.SourceController == "" {
@@ -2037,6 +2339,9 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	command := strings.TrimSpace(r.PathValue("command"))
+	if !s.authorizeAndAuditInternalPeerCommand(w, r, command, peer) {
+		return
+	}
 	maxBody := internalPeerCommandMaxBodyBytes(command)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	switch command {
@@ -2143,8 +2448,8 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 		return http.StatusBadRequest, false, errors.New("internal peer command is required")
 	}
 	peerAddr = strings.TrimSpace(peerAddr)
-	if peerAddr == "" {
-		return http.StatusServiceUnavailable, false, errors.New("peer address is required")
+	if !s.validatePeerTargetAddr(peerAddr) {
+		return http.StatusServiceUnavailable, false, errors.New("valid peer address is required")
 	}
 	if s.peerKeyRing == nil {
 		return http.StatusServiceUnavailable, false, errors.New("peer key ring unavailable")
@@ -2194,6 +2499,9 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	if len(bodyBytes) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if targetID := strings.TrimSpace(controllerID); targetID != "" {
+		req.Header.Set(peerTargetControllerHeader, targetID)
+	}
 	origRemote := strings.TrimSpace(s.controllerInternalAddress())
 	if origRemote == "" {
 		origRemote = "127.0.0.1"
@@ -2223,8 +2531,17 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 		}
 		return http.StatusServiceUnavailable, peerUnreachable, err
 	}
-	s.clearPeerUnreachable(controllerID, peerAddr)
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized && res.Header.Get(peerAuthFailedHeader) == "1" {
+		if s.peerKeyRing != nil {
+			_, _ = s.peerKeyRing.forceReload()
+		}
+		return http.StatusServiceUnavailable, false, errPeerAuthFailed
+	}
+	if !s.verifyPeerHTTPResponse(res, strings.TrimSpace(controllerID)) {
+		return http.StatusServiceUnavailable, false, errPeerResponseInvalid
+	}
+	s.clearPeerUnreachable(controllerID, peerAddr)
 	if maxRespBytes <= 0 {
 		maxRespBytes = internalCommandMaxBodyBytes
 	}

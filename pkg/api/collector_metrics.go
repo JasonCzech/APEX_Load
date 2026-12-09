@@ -119,6 +119,7 @@ func (c *collectorMetricStore) putWithCache(ctx context.Context, cache CacheBack
 }
 
 func (c *collectorMetricStore) getWithCache(ctx context.Context, cache CacheBackend, id string) (collectorMetricSnapshot, bool) {
+	localSnap, localOK := c.get(id)
 	if cache != nil {
 		if ctx == nil {
 			ctx = context.Background()
@@ -131,11 +132,14 @@ func (c *collectorMetricStore) getWithCache(ctx context.Context, cache CacheBack
 		} else if ok {
 			var snap collectorMetricSnapshot
 			if unmarshalErr := json.Unmarshal(payload, &snap); unmarshalErr == nil {
+				if localOK && localSnap.ReceivedAt.After(snap.ReceivedAt) {
+					return localSnap, true
+				}
 				return snap, true
 			}
 		}
 	}
-	return c.get(id)
+	return localSnap, localOK
 }
 
 func (c *collectorMetricStore) deleteWithCache(ctx context.Context, cache CacheBackend, id string) {

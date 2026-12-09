@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -28,11 +30,19 @@ const (
 	peerTimestampHeader        = "X-APEXLoad-Peer-Timestamp"
 	peerKeyIDHeader            = "X-APEXLoad-Peer-Key-ID"
 	peerSourceControllerHeader = "X-APEXLoad-Peer-Source-Controller"
+	peerTargetControllerHeader = "X-APEXLoad-Peer-Target-Controller"
+	peerSenderRoleHeader       = "X-APEXLoad-Peer-Sender-Role"
+	peerSenderSlotHeader       = "X-APEXLoad-Peer-Sender-Slot"
+	peerSenderGenerationHeader = "X-APEXLoad-Peer-Sender-Generation"
 	peerOrigRemoteAddrHeader   = "X-APEXLoad-Peer-Orig-Remote-Addr"
 	peerOrigProtoHeader        = "X-APEXLoad-Peer-Orig-Proto"
 	peerNonceHeader            = "X-APEXLoad-Peer-Nonce"
 	peerBodySHA256Header       = "X-APEXLoad-Peer-Body-SHA256"
 	peerSignatureHeader        = "X-APEXLoad-Peer-Signature"
+
+	peerAuthFailedHeader         = "X-APEXLoad-Peer-Auth-Failed"
+	peerResponseControllerHeader = "X-APEXLoad-Peer-Responder-Controller"
+	peerResponseSignatureHeader  = "X-APEXLoad-Peer-Response-Signature"
 
 	peerHeaderPrefix       = "x-apexload-peer-"
 	peerClockSkewTolerance = 60 * time.Second
@@ -49,8 +59,14 @@ type peerVerifyCheckedContextKey struct{}
 // an upstream controller instance.
 type verifiedPeerInfo struct {
 	SourceController string
+	TargetController string
+	SenderRole       string
+	SenderSlot       int
+	HasSenderSlot    bool
+	SenderGeneration uint64
 	OrigRemoteAddr   string
 	OrigProto        string
+	Nonce            string
 }
 
 func verifiedPeerFromContext(ctx context.Context) (verifiedPeerInfo, bool) {
@@ -153,6 +169,14 @@ func (p *peerKeyRingStore) reloadLocked(force bool) (config.PeerKeyRing, error) 
 	p.lastCheck = now
 	info, err := os.Stat(p.path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			p.ring = config.PeerKeyRing{}
+			p.hasRing = false
+			p.lastFileInfo = nil
+			p.lastModTime = time.Time{}
+			p.lastSize = 0
+			return config.PeerKeyRing{}, err
+		}
 		if p.hasRing {
 			return p.ring, nil
 		}
@@ -163,6 +187,14 @@ func (p *peerKeyRingStore) reloadLocked(force bool) (config.PeerKeyRing, error) 
 	}
 	ring, err := config.ReadPeerKeyRingFile(p.path)
 	if err != nil {
+		if info.Size() == 0 || errors.Is(err, config.ErrPeerKeyRingRevoked) {
+			p.ring = config.PeerKeyRing{}
+			p.hasRing = false
+			p.lastFileInfo = info
+			p.lastModTime = info.ModTime()
+			p.lastSize = info.Size()
+			return config.PeerKeyRing{}, err
+		}
 		if p.hasRing {
 			// Preserve last good key ring across transient atomic-rename races.
 			return p.ring, nil
@@ -302,14 +334,23 @@ func generatePeerNonce() string {
 }
 
 func computePeerBodySHA256AndRewind(r *http.Request) (string, error) {
-	if r == nil || r.Body == nil || r.Body == http.NoBody {
+	maxBody := int64(internalCommandMaxBodyBytes)
+	if r != nil && r.URL != nil && strings.HasPrefix(r.URL.Path, "/internal/v1/commands/") {
+		cmd := strings.TrimPrefix(r.URL.Path, "/internal/v1/commands/")
+		maxBody = internalPeerCommandMaxBodyBytes(cmd)
+	} else if r != nil {
+		maxBody = defaultMaxRequestBodyBytes
+	}
+	return computePeerBodySHA256AndRewindWithLimit(r, maxBody)
+}
+
+func computePeerBodySHA256AndRewindWithLimit(r *http.Request, maxBody int64) (string, error) {
+	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		sum := sha256.Sum256(nil)
 		return hex.EncodeToString(sum[:]), nil
 	}
-	maxBody := int64(internalCommandMaxBodyBytes)
-	if r.URL != nil && strings.HasPrefix(r.URL.Path, "/internal/v1/commands/") {
-		cmd := strings.TrimPrefix(r.URL.Path, "/internal/v1/commands/")
-		maxBody = internalPeerCommandMaxBodyBytes(cmd)
+	if maxBody <= 0 {
+		maxBody = defaultMaxRequestBodyBytes
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	_ = r.Body.Close()
@@ -317,7 +358,7 @@ func computePeerBodySHA256AndRewind(r *http.Request) (string, error) {
 		return "", err
 	}
 	if int64(len(raw)) > maxBody {
-		return "", fmt.Errorf("internal command body exceeds %d bytes", maxBody)
+		return "", fmt.Errorf("peer request body exceeds %d bytes", maxBody)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	r.GetBody = func() (io.ReadCloser, error) {
@@ -328,10 +369,41 @@ func computePeerBodySHA256AndRewind(r *http.Request) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func peerCanonicalMessage(method, pathAndQuery, host, hop, timestamp, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest string) string {
+func computePeerForwardBodySHA256ForSigning(r *http.Request) (string, error) {
+	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		sum := sha256.Sum256(nil)
+		return hex.EncodeToString(sum[:]), nil
+	}
+	if isWebSocketUpgradeRequest(r) || isMultipartFormDataContentType(r.Header.Get("Content-Type")) {
+		return "", nil
+	}
+	maxBody := defaultMaxRequestBodyBytes
+	if r.ContentLength > maxBody {
+		return "", nil
+	}
+	if r.GetBody == nil {
+		return "", nil
+	}
+	rc, err := r.GetBody()
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	raw, err := io.ReadAll(io.LimitReader(rc, maxBody+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(raw)) > maxBody {
+		return "", nil
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func peerCanonicalMessage(method, pathAndQuery, host, hop, timestamp, keyID, sourceController, targetController, senderRole, senderSlot, senderGeneration, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest string) string {
 	var b strings.Builder
-	b.Grow(256 + len(pathAndQuery) + len(host))
-	b.WriteString("apexload-peer-v2\n")
+	b.Grow(320 + len(pathAndQuery) + len(host))
+	b.WriteString("apexload-peer-v3\n")
 	appendLenPrefixed(&b, method)
 	appendLenPrefixed(&b, pathAndQuery)
 	appendLenPrefixed(&b, host)
@@ -339,12 +411,40 @@ func peerCanonicalMessage(method, pathAndQuery, host, hop, timestamp, keyID, sou
 	appendLenPrefixed(&b, timestamp)
 	appendLenPrefixed(&b, keyID)
 	appendLenPrefixed(&b, sourceController)
+	appendLenPrefixed(&b, targetController)
+	appendLenPrefixed(&b, senderRole)
+	appendLenPrefixed(&b, senderSlot)
+	appendLenPrefixed(&b, senderGeneration)
 	appendLenPrefixed(&b, origRemoteAddr)
 	appendLenPrefixed(&b, origProto)
 	appendLenPrefixed(&b, nonce)
 	appendLenPrefixed(&b, bodySHA256)
 	appendLenPrefixed(&b, headersDigest)
 	return b.String()
+}
+
+func peerResponseCanonicalMessage(nonce, responderControllerID string, statusCode int) string {
+	var b strings.Builder
+	b.Grow(96 + len(nonce) + len(responderControllerID))
+	b.WriteString("apexload-peer-resp-v1\n")
+	appendLenPrefixed(&b, nonce)
+	appendLenPrefixed(&b, responderControllerID)
+	appendLenPrefixed(&b, strconv.Itoa(statusCode))
+	return b.String()
+}
+
+func verifyPeerResponseSignatureWithRing(ring config.PeerKeyRing, nonce, expectedControllerID, actualControllerID string, statusCode int, signatureHex string) bool {
+	actualControllerID = strings.TrimSpace(actualControllerID)
+	expectedControllerID = strings.TrimSpace(expectedControllerID)
+	if nonce == "" || actualControllerID == "" || strings.TrimSpace(signatureHex) == "" {
+		return false
+	}
+	if expectedControllerID != "" && actualControllerID != expectedControllerID {
+		return false
+	}
+	msg := peerResponseCanonicalMessage(nonce, actualControllerID, statusCode)
+	return verifyPeerCanonicalSignature(ring.Active, msg, signatureHex) ||
+		verifyPeerCanonicalSignature(ring.Previous, msg, signatureHex)
 }
 
 func signPeerCanonicalMessage(key []byte, message string) string {
@@ -405,6 +505,31 @@ func (s *Server) signPeerRequestWithActiveKey(req *http.Request, activeKey []byt
 	return s.signPeerRequestWithKey(req, activeKey, peerKeyIDActive, origRemoteAddr, origProto, now)
 }
 
+func (s *Server) currentPeerSenderEnvelopeFields() (role, slotStr, genStr string) {
+	if s == nil {
+		return "", "", ""
+	}
+	role = s.controllerInstanceRole()
+	if s.haExecution && s.leadership != nil {
+		if !s.leadership.IsLeader() {
+			return role, "", ""
+		}
+		if gen, _, _, valid := s.leadership.executionGeneratorClaim(); valid && gen > 0 {
+			slot := s.leadership.slot()
+			if s.runner != nil {
+				slot = s.runner.runnerExecutionSlot()
+			}
+			return role, strconv.Itoa(slot), strconv.FormatUint(gen, 10)
+		}
+		return role, strconv.Itoa(s.leadership.slot()), ""
+	}
+	slot := 0
+	if s.runner != nil {
+		slot = s.runner.runnerExecutionSlot()
+	}
+	return role, strconv.Itoa(slot), ""
+}
+
 func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, origRemoteAddr, origProto string, now time.Time) error {
 	if req == nil || len(key) == 0 {
 		return fmt.Errorf("invalid peer request or active key")
@@ -413,6 +538,8 @@ func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, or
 	if s != nil {
 		controllerID = s.controllerID
 	}
+	targetController := strings.TrimSpace(req.Header.Get(peerTargetControllerHeader))
+	senderRole, senderSlot, senderGeneration := s.currentPeerSenderEnvelopeFields()
 	if origProto != "http" && origProto != "https" {
 		origProto = "http"
 	}
@@ -424,26 +551,50 @@ func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, or
 	}
 	nonce := generatePeerNonce()
 	isCommand := isInternalPeerCommandRequest(req)
-	bodySHA256 := ""
+	var (
+		bodySHA256 string
+		err        error
+	)
 	if isCommand {
-		var err error
 		bodySHA256, err = computePeerBodySHA256AndRewind(req)
-		if err != nil {
-			return err
-		}
+	} else {
+		bodySHA256, err = computePeerForwardBodySHA256ForSigning(req)
+	}
+	if err != nil {
+		return err
 	}
 	signedHeaders := peerForwardedSignedHeaders
 	if !isCommand {
 		signedHeaders = s.effectivePeerForwardedSignedHeaders()
 	}
 	headersDigest := peerForwardedHeadersDigestForHeaders(req.Header, signedHeaders)
-	msg := peerCanonicalMessage(req.Method, urlPathAndQuery(req.URL), peerRequestHost(req), hop, ts, keyID, controllerID, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest)
+	msg := peerCanonicalMessage(req.Method, urlPathAndQuery(req.URL), peerRequestHost(req), hop, ts, keyID, controllerID, targetController, senderRole, senderSlot, senderGeneration, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest)
 	sig := signPeerCanonicalMessage(key, msg)
 
 	req.Header.Set(peerHopHeader, hop)
 	req.Header.Set(peerTimestampHeader, ts)
 	req.Header.Set(peerKeyIDHeader, keyID)
 	req.Header.Set(peerSourceControllerHeader, controllerID)
+	if targetController != "" {
+		req.Header.Set(peerTargetControllerHeader, targetController)
+	} else {
+		req.Header.Del(peerTargetControllerHeader)
+	}
+	if senderRole != "" {
+		req.Header.Set(peerSenderRoleHeader, senderRole)
+	} else {
+		req.Header.Del(peerSenderRoleHeader)
+	}
+	if senderSlot != "" {
+		req.Header.Set(peerSenderSlotHeader, senderSlot)
+	} else {
+		req.Header.Del(peerSenderSlotHeader)
+	}
+	if senderGeneration != "" {
+		req.Header.Set(peerSenderGenerationHeader, senderGeneration)
+	} else {
+		req.Header.Del(peerSenderGenerationHeader)
+	}
 	req.Header.Set(peerOrigRemoteAddrHeader, origRemoteAddr)
 	req.Header.Set(peerOrigProtoHeader, origProto)
 	req.Header.Set(peerNonceHeader, nonce)
@@ -456,25 +607,47 @@ func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, or
 	return nil
 }
 
-func stripAndExtractPeerEnvelope(r *http.Request) (sawAny bool, hop, ts, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, sig string) {
+type peerEnvelopeHeaders struct {
+	sawAny           bool
+	hop              string
+	ts               string
+	keyID            string
+	sourceController string
+	targetController string
+	senderRole       string
+	senderSlot       string
+	senderGeneration string
+	origRemoteAddr   string
+	origProto        string
+	nonce            string
+	bodySHA256       string
+	sig              string
+}
+
+func stripAndExtractPeerEnvelope(r *http.Request) peerEnvelopeHeaders {
+	var env peerEnvelopeHeaders
 	if r == nil || r.Header == nil {
-		return false, "", "", "", "", "", "", "", "", ""
+		return env
 	}
-	hop = strings.TrimSpace(r.Header.Get(peerHopHeader))
-	ts = strings.TrimSpace(r.Header.Get(peerTimestampHeader))
-	keyID = strings.TrimSpace(r.Header.Get(peerKeyIDHeader))
-	sourceController = strings.TrimSpace(r.Header.Get(peerSourceControllerHeader))
-	origRemoteAddr = strings.TrimSpace(r.Header.Get(peerOrigRemoteAddrHeader))
-	origProto = strings.TrimSpace(r.Header.Get(peerOrigProtoHeader))
-	nonce = strings.TrimSpace(r.Header.Get(peerNonceHeader))
-	bodySHA256 = strings.TrimSpace(r.Header.Get(peerBodySHA256Header))
-	sig = strings.TrimSpace(r.Header.Get(peerSignatureHeader))
+	env.hop = strings.TrimSpace(r.Header.Get(peerHopHeader))
+	env.ts = strings.TrimSpace(r.Header.Get(peerTimestampHeader))
+	env.keyID = strings.TrimSpace(r.Header.Get(peerKeyIDHeader))
+	env.sourceController = strings.TrimSpace(r.Header.Get(peerSourceControllerHeader))
+	env.targetController = strings.TrimSpace(r.Header.Get(peerTargetControllerHeader))
+	env.senderRole = strings.TrimSpace(r.Header.Get(peerSenderRoleHeader))
+	env.senderSlot = strings.TrimSpace(r.Header.Get(peerSenderSlotHeader))
+	env.senderGeneration = strings.TrimSpace(r.Header.Get(peerSenderGenerationHeader))
+	env.origRemoteAddr = strings.TrimSpace(r.Header.Get(peerOrigRemoteAddrHeader))
+	env.origProto = strings.TrimSpace(r.Header.Get(peerOrigProtoHeader))
+	env.nonce = strings.TrimSpace(r.Header.Get(peerNonceHeader))
+	env.bodySHA256 = strings.TrimSpace(r.Header.Get(peerBodySHA256Header))
+	env.sig = strings.TrimSpace(r.Header.Get(peerSignatureHeader))
 
 	// Strip all X-APEXLoad-Peer-* headers and any Connection tokens trying to
 	// smuggle them as hop-by-hop headers.
 	for name := range r.Header {
 		if strings.HasPrefix(strings.ToLower(name), peerHeaderPrefix) {
-			sawAny = true
+			env.sawAny = true
 			delete(r.Header, name)
 		}
 	}
@@ -490,7 +663,7 @@ func stripAndExtractPeerEnvelope(r *http.Request) (sawAny bool, hop, ts, keyID, 
 					continue
 				}
 				if strings.HasPrefix(strings.ToLower(token), peerHeaderPrefix) {
-					sawAny = true
+					env.sawAny = true
 					modified = true
 					continue
 				}
@@ -508,10 +681,10 @@ func stripAndExtractPeerEnvelope(r *http.Request) (sawAny bool, hop, ts, keyID, 
 			}
 		}
 	}
-	return sawAny, hop, ts, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, sig
+	return env
 }
 
-func (s *Server) checkAndRecordPeerCommandNonce(keyID, nonce string, now time.Time) bool {
+func (s *Server) checkAndRecordPeerNonce(keyID, nonce string, now time.Time) bool {
 	if s == nil || nonce == "" {
 		return false
 	}
@@ -529,19 +702,37 @@ func (s *Server) checkAndRecordPeerCommandNonce(keyID, nonce string, now time.Ti
 	if _, exists := s.peerSeenNonces[cacheKey]; exists {
 		return false
 	}
-	if len(s.peerSeenNonces) >= maxPeerNonceCacheSize {
-		for k := range s.peerSeenNonces {
-			delete(s.peerSeenNonces, k)
-			if len(s.peerSeenNonces) < maxPeerNonceCacheSize/2 {
-				break
+	// Compact order slice both on overflow and whenever dead expired entries reach
+	// maxPeerNonceCacheSize so steady-state traffic cannot grow peerNonceOrder unboundedly.
+	if len(s.peerSeenNonces) >= maxPeerNonceCacheSize || len(s.peerNonceOrder) >= maxPeerNonceCacheSize {
+		compacted := make([]string, 0, min(len(s.peerSeenNonces)+1, maxPeerNonceCacheSize))
+		for _, k := range s.peerNonceOrder {
+			if _, ok := s.peerSeenNonces[k]; ok {
+				compacted = append(compacted, k)
 			}
 		}
+		if len(s.peerSeenNonces) >= maxPeerNonceCacheSize {
+			targetLen := maxPeerNonceCacheSize / 2
+			drop := 0
+			for len(s.peerSeenNonces) > targetLen && drop < len(compacted) {
+				delete(s.peerSeenNonces, compacted[drop])
+				drop++
+			}
+			remaining := copy(compacted, compacted[drop:])
+			clear(compacted[remaining:])
+			compacted = compacted[:remaining]
+		}
+		s.peerNonceOrder = compacted
 	}
 	s.peerSeenNonces[cacheKey] = now.Add(2 * peerClockSkewTolerance)
+	s.peerNonceOrder = append(s.peerNonceOrder, cacheKey)
 	return true
 }
 
 func writePeerAuthFailure(w http.ResponseWriter) {
+	if w != nil {
+		w.Header().Set(peerAuthFailedHeader, "1")
+	}
 	writeJSON(w, http.StatusUnauthorized, map[string]string{
 		"error": "invalid peer request signature",
 		"code":  "invalid_peer_signature",
@@ -555,8 +746,8 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 	if checked, ok := r.Context().Value(peerVerifyCheckedContextKey{}).(bool); ok && checked {
 		return r, true
 	}
-	sawAny, hop, tsStr, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, sig := stripAndExtractPeerEnvelope(r)
-	if !sawAny {
+	env := stripAndExtractPeerEnvelope(r)
+	if !env.sawAny {
 		return r.WithContext(context.WithValue(r.Context(), peerVerifyCheckedContextKey{}, true)), true
 	}
 	if s == nil || !s.scaleOutEnabled {
@@ -572,13 +763,40 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 		writePeerAuthFailure(w)
 		return r, false
 	}
-	if hop != "1" || (keyID != peerKeyIDActive && keyID != peerKeyIDPrevious) ||
-		sourceController == "" || sourceController == s.controllerID ||
-		(origProto != "http" && origProto != "https") || origRemoteAddr == "" || nonce == "" || sig == "" {
+	if env.hop != "1" || (env.keyID != peerKeyIDActive && env.keyID != peerKeyIDPrevious) ||
+		env.sourceController == "" || env.sourceController == s.controllerID ||
+		(env.targetController != "" && env.targetController != s.controllerID) ||
+		(env.origProto != "http" && env.origProto != "https") || env.origRemoteAddr == "" || env.nonce == "" || env.sig == "" {
 		writePeerAuthFailure(w)
 		return r, false
 	}
-	tsUnix, err := strconv.ParseInt(tsStr, 10, 64)
+	if env.senderRole != "primary" && env.senderRole != "worker" && env.senderRole != "standby" {
+		writePeerAuthFailure(w)
+		return r, false
+	}
+	var (
+		senderSlot    int
+		hasSenderSlot bool
+		senderGen     uint64
+	)
+	if env.senderSlot != "" {
+		parsedSlot, slotErr := strconv.Atoi(env.senderSlot)
+		if slotErr != nil || parsedSlot < 0 {
+			writePeerAuthFailure(w)
+			return r, false
+		}
+		senderSlot = parsedSlot
+		hasSenderSlot = true
+	}
+	if env.senderGeneration != "" {
+		parsedGen, genErr := strconv.ParseUint(env.senderGeneration, 10, 64)
+		if genErr != nil {
+			writePeerAuthFailure(w)
+			return r, false
+		}
+		senderGen = parsedGen
+	}
+	tsUnix, err := strconv.ParseInt(env.ts, 10, 64)
 	if err != nil {
 		writePeerAuthFailure(w)
 		return r, false
@@ -590,9 +808,9 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 		return r, false
 	}
 	isCommand := isInternalPeerCommandRequest(r)
-	if isCommand {
+	if isCommand || env.bodySHA256 != "" {
 		actualBodySHA, bodyErr := computePeerBodySHA256AndRewind(r)
-		if bodyErr != nil || bodySHA256 == "" || actualBodySHA != bodySHA256 {
+		if bodyErr != nil || env.bodySHA256 == "" || actualBodySHA != env.bodySHA256 {
 			writePeerAuthFailure(w)
 			return r, false
 		}
@@ -602,13 +820,13 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 		signedHeaders = s.effectivePeerForwardedSignedHeaders()
 	}
 	headersDigest := peerForwardedHeadersDigestForHeaders(r.Header, signedHeaders)
-	canonical := peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), hop, tsStr, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest)
+	canonical := peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), env.hop, env.ts, env.keyID, env.sourceController, env.targetController, env.senderRole, env.senderSlot, env.senderGeneration, env.origRemoteAddr, env.origProto, env.nonce, env.bodySHA256, headersDigest)
 	ring, ringErr := s.peerKeyRing.currentRing()
-	verified := ringErr == nil && verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
+	verified := ringErr == nil && verifyPeerSignatureWithRing(ring, env.keyID, canonical, env.sig)
 	if !verified {
 		if reloaded, ok := s.peerKeyRing.forceReload(); ok {
 			ring = reloaded
-			verified = verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
+			verified = verifyPeerSignatureWithRing(ring, env.keyID, canonical, env.sig)
 		}
 	}
 	if !verified && !isCommand && s.runner != nil {
@@ -616,25 +834,114 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 		refreshedHeaders := s.effectivePeerForwardedSignedHeaders()
 		refreshedDigest := peerForwardedHeadersDigestForHeaders(r.Header, refreshedHeaders)
 		if refreshedDigest != headersDigest {
-			canonical = peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), hop, tsStr, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, refreshedDigest)
-			verified = verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
+			canonical = peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), env.hop, env.ts, env.keyID, env.sourceController, env.targetController, env.senderRole, env.senderSlot, env.senderGeneration, env.origRemoteAddr, env.origProto, env.nonce, env.bodySHA256, refreshedDigest)
+			verified = verifyPeerSignatureWithRing(ring, env.keyID, canonical, env.sig)
 		}
 	}
 	if !verified {
 		writePeerAuthFailure(w)
 		return r, false
 	}
-	if isCommand && !s.checkAndRecordPeerCommandNonce(keyID, nonce, now) {
+	if !s.checkAndRecordPeerNonce(env.keyID, env.nonce, now) {
 		writePeerAuthFailure(w)
 		return r, false
 	}
 	ctx := context.WithValue(r.Context(), peerVerifyCheckedContextKey{}, true)
 	ctx = context.WithValue(ctx, verifiedPeerContextKey{}, verifiedPeerInfo{
-		SourceController: sourceController,
-		OrigRemoteAddr:   origRemoteAddr,
-		OrigProto:        origProto,
+		SourceController: env.sourceController,
+		TargetController: env.targetController,
+		SenderRole:       env.senderRole,
+		SenderSlot:       senderSlot,
+		HasSenderSlot:    hasSenderSlot,
+		SenderGeneration: senderGen,
+		OrigRemoteAddr:   env.origRemoteAddr,
+		OrigProto:        env.origProto,
+		Nonce:            env.nonce,
 	})
 	return r.WithContext(ctx), true
+}
+
+type peerSignedResponseWriter struct {
+	w     http.ResponseWriter
+	srv   *Server
+	nonce string
+	wrote bool
+}
+
+func (rw *peerSignedResponseWriter) Header() http.Header {
+	return rw.w.Header()
+}
+
+func (rw *peerSignedResponseWriter) stampResponseHeaders(statusCode int) {
+	hdr := rw.upgradeResponseHeaders(statusCode)
+	for k, vals := range hdr {
+		rw.w.Header()[k] = vals
+	}
+}
+
+func (rw *peerSignedResponseWriter) upgradeResponseHeaders(statusCode int) http.Header {
+	if rw == nil || rw.srv == nil || rw.srv.peerKeyRing == nil || rw.nonce == "" || strings.TrimSpace(rw.srv.controllerID) == "" {
+		return nil
+	}
+	ring, err := rw.srv.peerKeyRing.currentRing()
+	if err != nil || len(ring.Active) == 0 {
+		return nil
+	}
+	hdr := make(http.Header, 2)
+	hdr.Set(peerResponseControllerHeader, rw.srv.controllerID)
+	hdr.Set(peerResponseSignatureHeader, signPeerCanonicalMessage(ring.Active, peerResponseCanonicalMessage(rw.nonce, rw.srv.controllerID, statusCode)))
+	return hdr
+}
+
+func (rw *peerSignedResponseWriter) WriteHeader(code int) {
+	if rw.wrote {
+		return
+	}
+	rw.stampResponseHeaders(code)
+	rw.wrote = true
+	rw.w.WriteHeader(code)
+}
+
+func (rw *peerSignedResponseWriter) Write(b []byte) (int, error) {
+	if !rw.wrote {
+		rw.WriteHeader(http.StatusOK)
+	}
+	return rw.w.Write(b)
+}
+
+func (rw *peerSignedResponseWriter) Flush() {
+	if !rw.wrote {
+		rw.WriteHeader(http.StatusOK)
+	}
+	if flusher, ok := rw.w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (rw *peerSignedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := rw.w.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	return hijacker.Hijack()
+}
+
+func (rw *peerSignedResponseWriter) Unwrap() http.ResponseWriter {
+	return rw.w
+}
+
+func peerUpgradeResponseHeaders(w http.ResponseWriter) http.Header {
+	for w != nil {
+		if sw, ok := w.(*peerSignedResponseWriter); ok {
+			return sw.upgradeResponseHeaders(http.StatusSwitchingProtocols)
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		w = unwrapper.Unwrap()
+	}
+	return nil
 }
 
 func (s *Server) peerVerifyMiddleware(next http.Handler) http.Handler {
@@ -643,7 +950,15 @@ func (s *Server) peerVerifyMiddleware(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		next.ServeHTTP(w, verifiedReq)
+		outW := w
+		if peer, isPeer := verifiedPeerFromContext(verifiedReq.Context()); isPeer && peer.Nonce != "" {
+			outW = &peerSignedResponseWriter{
+				w:     w,
+				srv:   s,
+				nonce: peer.Nonce,
+			}
+		}
+		next.ServeHTTP(outW, verifiedReq)
 		if verifiedReq != r && r.Pattern == "" && verifiedReq.Pattern != "" {
 			r.Pattern = verifiedReq.Pattern
 		}

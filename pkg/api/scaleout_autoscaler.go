@@ -745,14 +745,15 @@ func (s *Server) broadcastScaleStateToPeers(ctx context.Context, state storage.C
 		if inst.ID == s.controllerID || strings.TrimSpace(inst.InternalAddr) == "" {
 			continue
 		}
-		if !validatePeerInternalAddr(inst.InternalAddr) {
+		if !s.validatePeerTargetAddr(inst.InternalAddr) {
 			continue
 		}
+		targetID := strings.TrimSpace(inst.ID)
 		targetAddr := strings.TrimSpace(inst.InternalAddr)
 		s.launchBackground(func() {
 			pCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_, _ = s.postInternalPeerCommandToAddr(pCtx, targetAddr, "sync-scale-state", map[string]any{"scale_state": state}, nil, 4096)
+			_, _, _ = s.postInternalPeerCommandToControllerAddr(pCtx, targetID, targetAddr, "sync-scale-state", map[string]any{"scale_state": state}, nil, 4096)
 		})
 	}
 }

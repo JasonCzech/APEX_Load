@@ -12,8 +12,20 @@ metadata:
 {{ include "apexload.labels" . | indent 4 }}
 {{- $annotations := deepCopy (.Values.ingress.annotations | default dict) }}
 {{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
-{{- if and $scaleOut.enabled (ne $peerTLS "") }}
 {{- $className := lower (trim (default "" .Values.ingress.className)) }}
+{{- $denyAction := `{"Type":"fixed-response","FixedResponseConfig":{"StatusCode":"404","ContentType":"text/plain","MessageBody":"Not Found"}}` }}
+{{- if $scaleOut.enabled }}
+{{- if eq $className "alb" }}
+{{- $albDenyKey := "alb.ingress.kubernetes.io/actions.deny-internal" }}
+{{- if hasKey $annotations $albDenyKey }}
+{{- if ne (trim (toString (index $annotations $albDenyKey))) $denyAction }}
+{{- fail "ingress.annotations[\"alb.ingress.kubernetes.io/actions.deny-internal\"] conflicts with built-in scale-out /internal deny rule" }}
+{{- end }}
+{{- else }}
+{{- $_ := set $annotations $albDenyKey $denyAction }}
+{{- end }}
+{{- end }}
+{{- if ne $peerTLS "" }}
 {{- $backendProtoKey := "nginx.ingress.kubernetes.io/backend-protocol" }}
 {{- if hasKey $annotations $backendProtoKey }}
 {{- if ne (upper (trim (toString (index $annotations $backendProtoKey)))) "HTTPS" }}
@@ -21,6 +33,7 @@ metadata:
 {{- end }}
 {{- else if or (contains "nginx" $className) (eq $className "webapprouting.kubernetes.azure.com") }}
 {{- $_ := set $annotations $backendProtoKey "HTTPS" }}
+{{- end }}
 {{- end }}
 {{- end }}
   annotations:
@@ -37,6 +50,25 @@ spec:
     - host: {{ include "apexload.requiredCleanValue" (list "ingress.host" .Values.ingress.host) }}
       http:
         paths:
+{{- if $scaleOut.enabled }}
+{{- if eq $className "alb" }}
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: deny-internal
+                port:
+                  name: use-annotation
+{{- else }}
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-internal-deny
+                port:
+                  number: 80
+{{- end }}
+{{- end }}
           - path: /api/v1/ci
             pathType: Prefix
             backend:

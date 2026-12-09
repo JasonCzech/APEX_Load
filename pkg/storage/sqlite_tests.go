@@ -2894,6 +2894,9 @@ func testHasUnfinishedArchiveWorkTx(tx *storeTx, testID string) (bool, error) {
 // serializes writers at the database level and does not support FOR UPDATE, so
 // callers invoke this helper only for PostgreSQL transactions.
 func lockCapacityReservationsForTestMutation(tx *storeTx, testID string, timeslotID *string) error {
+	if tx == nil || tx.dialect != storeDialectPostgres {
+		return nil
+	}
 	query := `SELECT id FROM capacity_reservations WHERE bound_test_id = ?`
 	args := []any{testID}
 	if timeslotID != nil && strings.TrimSpace(*timeslotID) != "" {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -277,7 +278,7 @@ func (s *SQLiteStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context, primar
 	if grantSlot != 0 || strings.TrimSpace(grantID) != "" {
 		return true, nil, fmt.Errorf("%w: test %q already carries grant %q on slot %d", ErrTestGrantConflict, input.TestID, grantID, grantSlot)
 	}
-	if placementState == "bound_idle" && execSlot >= 1 && execSlot != input.TargetSlot {
+	if placementState == "bound_idle" && execSlot != input.TargetSlot {
 		return true, nil, fmt.Errorf("%w: bound_idle test %q is pinned to slot %d, not slot %d", ErrTestGrantConflict, input.TestID, execSlot, input.TargetSlot)
 	}
 
@@ -734,17 +735,22 @@ func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 		return true, nil, err
 	}
 
-	testQuery := `SELECT COALESCE(placement_state, 'unbound'), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0), capacity_window_end_at FROM tests WHERE id = ?`
+	testQuery := `SELECT COALESCE(status, ''), COALESCE(placement_state, 'unbound'), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0), capacity_window_end_at, COALESCE(total_vusers, 0), COALESCE(groups_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(assignment_json, '') FROM tests WHERE id = ?`
 	resQuery := testQuotaReservationSelect + ` WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 		resQuery += ` FOR UPDATE`
 	}
-	var placementState string
-	var currentSlot int
-	var currentGeneration int64
-	var testCapacityWindowEnd sql.NullTime
-	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState, &currentSlot, &currentGeneration, &testCapacityWindowEnd); err != nil {
+	var (
+		testStatus                                           string
+		placementState                                       string
+		currentSlot                                          int
+		currentGeneration                                    int64
+		testCapacityWindowEnd                                sql.NullTime
+		totalVUsers                                          int
+		groupsJSON, goalJSON, trafficJSON, assignmentJSONRaw string
+	)
+	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&testStatus, &placementState, &currentSlot, &currentGeneration, &testCapacityWindowEnd, &totalVUsers, &groupsJSON, &goalJSON, &trafficJSON, &assignmentJSONRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil, fmt.Errorf("%w: test %q", ErrTestQuotaReservationNotFound, testID)
 		}
@@ -769,6 +775,12 @@ func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 		}
 	}
 
+	if !runcontract.TerminalRunStatuses.Contains(strings.ToUpper(strings.TrimSpace(testStatus))) {
+		durableFloor, _ := computeRuntimeQuotaCeilingAndPool(totalVUsers, groupsJSON, goalJSON, trafficJSON, assignmentJSONRaw)
+		if durableFloor > floorVUsers {
+			floorVUsers = durableFloor
+		}
+	}
 	effective := min(res.ReservedVUsers, max(0, max(targetReservedVUsers, floorVUsers)))
 	targetWindowEnd := res.WindowEndAt
 	if updateWindowEnd {
@@ -1041,11 +1053,125 @@ func computeTestQuotaCeilingAndPool(test *TestRecord) (int, string) {
 	if test.Assignment != nil {
 		assignBytes, _ = json.Marshal(test.Assignment)
 	}
-	ceiling, poolID := computeMigrationQuotaCeilingAndPool(test.TotalVUsers, string(groupsBytes), string(goalBytes), string(trafficBytes), string(assignBytes))
+	ceiling, poolID := computeRuntimeQuotaCeilingAndPool(test.TotalVUsers, string(groupsBytes), string(goalBytes), string(trafficBytes), string(assignBytes))
 	if test.ReservedVUsers > ceiling {
 		ceiling = test.ReservedVUsers
 	}
 	return ceiling, poolID
+}
+
+// computeRuntimeQuotaCeilingAndPool computes the VUser reservation ceiling and
+// target pool using the runtime TrafficProfile JSON shape (runtime_target and
+// mappings[].peak_target / points[].target) alongside static group stages and goal max_vusers.
+func computeRuntimeQuotaCeilingAndPool(totalVUsers int, groupsJSON, goalJSON, trafficJSON, assignmentJSON string) (int, string) {
+	var assign struct {
+		PoolID              string `json:"pool_id"`
+		RecoverySpareVUsers int    `json:"recovery_spare_vusers"`
+	}
+	if strings.TrimSpace(assignmentJSON) != "" && strings.TrimSpace(assignmentJSON) != "null" {
+		_ = json.Unmarshal([]byte(assignmentJSON), &assign)
+	}
+	type stageSpec struct {
+		TargetVUsers int `json:"target_vusers"`
+	}
+	type groupSpec struct {
+		Name   string      `json:"name"`
+		VUsers int         `json:"vusers"`
+		Role   string      `json:"role"`
+		Stages []stageSpec `json:"stages"`
+	}
+	var groups []groupSpec
+	if strings.TrimSpace(groupsJSON) != "" && strings.TrimSpace(groupsJSON) != "null" {
+		_ = json.Unmarshal([]byte(groupsJSON), &groups)
+	}
+	var goal struct {
+		MaxVUsers *int `json:"max_vusers"`
+	}
+	hasGoalMaxVUsers := false
+	goalMaxVUsers := 0
+	if strings.TrimSpace(goalJSON) != "" && strings.TrimSpace(goalJSON) != "null" {
+		if err := json.Unmarshal([]byte(goalJSON), &goal); err == nil && goal.MaxVUsers != nil && *goal.MaxVUsers > 0 {
+			hasGoalMaxVUsers = true
+			goalMaxVUsers = *goal.MaxVUsers
+		}
+	}
+	groupBasePeak := 0
+	observerPeak := 0
+	groupPeaks := make([]int, len(groups))
+	for i, g := range groups {
+		isObserver := strings.EqualFold(strings.TrimSpace(g.Role), "observer")
+		gPeak := max(0, g.VUsers)
+		if !hasGoalMaxVUsers || isObserver {
+			for _, st := range g.Stages {
+				gPeak = max(gPeak, max(0, st.TargetVUsers))
+			}
+		}
+		groupPeaks[i] = gPeak
+		groupBasePeak += gPeak
+		if isObserver {
+			observerPeak += gPeak
+		}
+	}
+	goalPeak := 0
+	if hasGoalMaxVUsers {
+		goalPeak = goalMaxVUsers + observerPeak
+	}
+	trafficPeak := 0
+	hasVUserTrafficProfileMappings := false
+	if strings.TrimSpace(trafficJSON) != "" && strings.TrimSpace(trafficJSON) != "null" {
+		var traffic struct {
+			RuntimeTarget string `json:"runtime_target"`
+			Mappings      []struct {
+				GroupName  string  `json:"group_name"`
+				PeakTarget float64 `json:"peak_target"`
+				Points     []struct {
+					Target float64 `json:"target"`
+				} `json:"points"`
+			} `json:"mappings"`
+			Phases []stageSpec `json:"phases"`
+			Stages []stageSpec `json:"stages"`
+		}
+		if err := json.Unmarshal([]byte(trafficJSON), &traffic); err == nil {
+			runtimeTarget := strings.ToLower(strings.TrimSpace(traffic.RuntimeTarget))
+			if runtimeTarget == "vusers" {
+				hasVUserTrafficProfileMappings = len(traffic.Mappings) > 0
+				managed := make(map[string]struct{}, len(traffic.Mappings))
+				profilePeak := 0
+				for _, m := range traffic.Mappings {
+					if key := strings.Join(strings.Fields(strings.ToLower(m.GroupName)), " "); key != "" {
+						managed[key] = struct{}{}
+					}
+					mp := m.PeakTarget
+					for _, pt := range m.Points {
+						if pt.Target > mp {
+							mp = pt.Target
+						}
+					}
+					if mp > 0 {
+						profilePeak += int(mp)
+					}
+				}
+				staticUnmapped := 0
+				for i, g := range groups {
+					key := strings.Join(strings.Fields(strings.ToLower(g.Name)), " ")
+					if _, isManaged := managed[key]; !isManaged {
+						staticUnmapped += groupPeaks[i]
+					}
+				}
+				trafficPeak = profilePeak + staticUnmapped
+			} else if runtimeTarget == "tps" {
+				trafficPeak = max(groupBasePeak, goalPeak)
+			}
+			for _, p := range slices.Concat(traffic.Phases, traffic.Stages) {
+				trafficPeak = max(trafficPeak, max(0, p.TargetVUsers))
+			}
+		}
+	}
+	peak := max(max(0, totalVUsers), max(max(groupBasePeak, goalPeak), trafficPeak))
+	if hasVUserTrafficProfileMappings && trafficPeak > 0 {
+		peak = max(trafficPeak, goalPeak)
+	}
+	return peak + max(0, assign.RecoverySpareVUsers), strings.TrimSpace(assign.PoolID)
 }
 
 func upsertLocalActiveTestQuotaReservationTx(ctx context.Context, tx *storeTx, test *TestRecord, slot int, now time.Time) error {
