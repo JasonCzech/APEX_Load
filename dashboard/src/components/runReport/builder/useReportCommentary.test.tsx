@@ -117,6 +117,31 @@ describe('useReportCommentary', () => {
     expect(state.dirty).toBe(false)
   })
 
+  it('sends back the generated basis it loaded, then the one its save returned; a verdict-only save keeps it', async () => {
+    const readBasis = { title: 'a'.repeat(64), section_comments: { risks: 'b'.repeat(64) } }
+    const savedBasis = { section_comments: { risks: 'b'.repeat(64) } }
+    api.getTestReportAnnotations.mockImplementationOnce(async (_id: string, profile: string) => ({ ...stored(profile, `${profile} title`), generated_basis: readBasis }))
+    api.saveTestReportAnnotations.mockImplementationOnce(async (_id: string, profile: string, input: { title: string }) => ({ ...stored(profile, input.title), generated_basis: savedBasis }))
+    await render('executive')
+    await act(async () => state.update({ title: 'Executive edits' }))
+    await act(async () => { await state.save() })
+    expect(api.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({ title: 'Executive edits', generated_basis: readBasis })
+    // The assessment alone: sent without commentary; the basis still applies after.
+    await act(async () => state.update({ verdict_override: 'Pass' }))
+    await act(async () => { await state.save() })
+    expect(api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
+    await act(async () => state.update({ title: 'Executive edits again' }))
+    await act(async () => { await state.save() })
+    expect(api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({ title: 'Executive edits again', generated_basis: savedBasis })
+  })
+
+  it('sends no generated basis when the server gave none', async () => {
+    await render('executive')
+    await act(async () => state.update({ title: 'Executive edits' }))
+    await act(async () => { await state.save() })
+    expect(api.saveTestReportAnnotations.mock.calls[0][2]).not.toHaveProperty('generated_basis')
+  })
+
   it('says so when a save held behind another audience\'s runs before this audience has loaded', async () => {
     let finish: () => void = () => undefined
     api.saveTestReportAnnotations.mockImplementationOnce((_id: string, profile: string, input: { title: string }) => new Promise(resolve => { finish = () => resolve(stored(profile, input.title)) }))

@@ -3,13 +3,17 @@ package api
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,12 +25,15 @@ import (
 
 	cloudstorage "cloud.google.com/go/storage"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
+	awsv4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"gocloud.dev/blob"
 	blobdriver "gocloud.dev/blob/driver"
 	"gocloud.dev/blob/fileblob"
 	"gocloud.dev/gcerrors"
+	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -261,11 +268,7 @@ func TestArchiveObjectReadProviderMappings(t *testing.T) {
 		code gcerrors.ErrorCode
 		err  error
 	}{
-		// gcsblob.ErrorCode: 403 -> NotFound.
-		"GCS 403 mapped NotFound": {gcerrors.NotFound, &googleapi.Error{Code: 403, Message: "storage.objects.get denied"}},
-		// azureblob.ErrorCode: "no such host" -> NotFound.
-		"Azure DNS mapped NotFound": {gcerrors.NotFound, &net.DNSError{Err: "no such host", Name: "acct.blob.core.windows.net", IsNotFound: true}},
-		"Azure ContainerNotFound":   {gcerrors.NotFound, &azcore.ResponseError{StatusCode: 404, ErrorCode: "ContainerNotFound"}},
+		"Azure ContainerNotFound": {gcerrors.NotFound, &azcore.ResponseError{StatusCode: 404, ErrorCode: "ContainerNotFound"}},
 		// A 404 without the BlobNotFound code may be a proxy or a misrouted
 		// endpoint's.
 		"Azure 404 without code": {gcerrors.NotFound, &azcore.ResponseError{StatusCode: 404}},
@@ -278,8 +281,8 @@ func TestArchiveObjectReadProviderMappings(t *testing.T) {
 		"Azure 503":            {gcerrors.Unknown, &azcore.ResponseError{StatusCode: 503, ErrorCode: "ServerBusy"}},
 		"GCS 503":              {gcerrors.Unknown, &googleapi.Error{Code: 503}},
 		"S3 NoSuchBucket":      {gcerrors.NotFound, &smithy.GenericAPIError{Code: "NoSuchBucket"}},
-		"S3 AccessDenied":      {gcerrors.PermissionDenied, &smithy.GenericAPIError{Code: "AccessDenied"}},
 		"S3 SlowDown":          {gcerrors.Unknown, &smithy.GenericAPIError{Code: "SlowDown"}},
+		"cut-off body":         {gcerrors.Unknown, io.ErrUnexpectedEOF},
 		"unconfirmed NotFound": {gcerrors.NotFound, providerError{"NoSuchKey-looking text"}},
 		// A missing credentials file wraps ENOENT inside a provider error.
 		"credentials file missing": {gcerrors.Unknown, fmt.Errorf("google: error getting credentials: %w", &os.PathError{Op: "open", Path: "/var/secrets/key.json", Err: syscall.ENOENT})},
@@ -292,6 +295,43 @@ func TestArchiveObjectReadProviderMappings(t *testing.T) {
 		// An object read failing is the archive's: it counts toward the bound.
 		if !errors.Is(err, errRunArchiveFailing) {
 			t.Errorf("%s (%v): not marked as the archive's failure", name, err)
+		}
+	}
+
+	// The controller could not authenticate to or reach the store: says
+	// nothing about the object and fails every archive alike, so it is
+	// retried but never counted toward the bound.
+	access := map[string]struct {
+		code gcerrors.ErrorCode
+		err  error
+	}{
+		// gcsblob.ErrorCode: 403 -> NotFound.
+		"GCS 403 mapped NotFound": {gcerrors.NotFound, &googleapi.Error{Code: 403, Message: "storage.objects.get denied"}},
+		"GCS 401":                 {gcerrors.Unknown, &googleapi.Error{Code: 401}},
+		// azureblob.ErrorCode: "no such host" -> NotFound.
+		"Azure DNS mapped NotFound":  {gcerrors.NotFound, &net.DNSError{Err: "no such host", Name: "acct.blob.core.windows.net", IsNotFound: true}},
+		"Azure AuthenticationFailed": {gcerrors.Unknown, &azcore.ResponseError{StatusCode: 403, ErrorCode: "AuthenticationFailed"}},
+		"Azure AuthorizationFailure": {gcerrors.Unknown, &azcore.ResponseError{StatusCode: 403, ErrorCode: "AuthorizationFailure"}},
+		"Azure identity":             {gcerrors.Unknown, fmt.Errorf("get token: %w", &azidentity.AuthenticationFailedError{})},
+		"S3 AccessDenied":            {gcerrors.PermissionDenied, &smithy.GenericAPIError{Code: "AccessDenied"}},
+		"S3 InvalidAccessKeyId":      {gcerrors.Unknown, &smithy.OperationError{ServiceID: "S3", OperationName: "GetObject", Err: &smithy.GenericAPIError{Code: "InvalidAccessKeyId"}}},
+		"S3 SignatureDoesNotMatch":   {gcerrors.Unknown, &smithy.GenericAPIError{Code: "SignatureDoesNotMatch"}},
+		"S3 RequestTimeTooSkewed":    {gcerrors.Unknown, &smithy.GenericAPIError{Code: "RequestTimeTooSkewed"}},
+		"S3 ExpiredToken":            {gcerrors.Unknown, &smithy.GenericAPIError{Code: "ExpiredToken"}},
+		"AWS credential retrieval":   {gcerrors.Unknown, &awsv4.SigningError{Err: errors.New("failed to retrieve credentials: no EC2 IMDS role found")}},
+		"OAuth2 token fetch":         {gcerrors.Unknown, fmt.Errorf("Get token: %w", &oauth2.RetrieveError{ErrorCode: "invalid_grant"})},
+		"connection refused":         {gcerrors.Unknown, &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}},
+		"connection reset":           {gcerrors.Unknown, fmt.Errorf("read body: %w", syscall.ECONNRESET)},
+		"TLS unknown authority":      {gcerrors.Unknown, &url.Error{Op: "Get", URL: "https://minio.example", Err: x509.UnknownAuthorityError{}}},
+		"TLS verification":           {gcerrors.Unknown, &tls.CertificateVerificationError{Err: x509.HostnameError{Host: "minio.example"}}},
+	}
+	for name, tc := range access {
+		err := objectReadError(t, tc.code, tc.err)
+		if !isTransientArchiveError(err) {
+			t.Errorf("%s (%v): want transient", name, err)
+		}
+		if errors.Is(err, errRunArchiveFailing) {
+			t.Errorf("%s (%v): a store access failure is counted as the archive's", name, err)
 		}
 	}
 
@@ -382,6 +422,16 @@ func TestArchiveUnavailableTrackerBound(t *testing.T) {
 	if state := tracker.failed("sparse"); state.exhausted || state.remainingFailures != archiveUnavailableMaxFailures-1 {
 		t.Fatalf("failure after the clock stepped back = %+v, want a new streak", state)
 	}
+	// A streak idle for archiveUnavailableStreakExpiry is forgotten: one new
+	// failure does not trip a bound reached from failures long past.
+	for i := 0; i < archiveUnavailableMaxFailures-1; i++ {
+		tracker.failed("idle")
+		now = now.Add(time.Hour)
+	}
+	now = now.Add(archiveUnavailableStreakExpiry)
+	if state := tracker.failed("idle"); state.exhausted || state.remainingFailures != archiveUnavailableMaxFailures-1 || state.remainingSpan != archiveUnavailableMaxSpan {
+		t.Fatalf("failure after an idle streak = %+v, want a new streak", state)
+	}
 
 	// Memory stays bounded.
 	for i := 0; i < archiveUnavailableMaxRuns+10; i++ {
@@ -447,6 +497,8 @@ func TestArchiveFailureAttribution(t *testing.T) {
 		"reservation wait":               fmt.Errorf("wait to materialize archive %q: %w", "run", context.DeadlineExceeded),
 		"over active reader budget":      overBudget,
 		"admission configuration change": configChanged,
+		"object read GCS 403":            objectReadError(t, gcerrors.NotFound, &googleapi.Error{Code: 403}),
+		"object read Azure no DNS":       objectReadError(t, gcerrors.NotFound, &net.DNSError{Err: "no such host", IsNotFound: true}),
 		"bucket open":                    markRunArchiveReadRetryable(fmt.Errorf("open bucket: %w", &os.PathError{Op: "open", Path: "/var/secrets/key.json", Err: syscall.ENOENT})),
 		"EMFILE local read":              markArchiveLocalReadError(&os.PathError{Op: "open", Path: "transactions.jsonl", Err: syscall.EMFILE}),
 		"ENFILE local read":              markArchiveLocalReadError(&os.PathError{Op: "open", Path: "transactions.jsonl", Err: syscall.ENFILE}),
@@ -475,12 +527,12 @@ func TestArchiveFailureAttribution(t *testing.T) {
 	}
 
 	archive := map[string]error{
-		"object read":              objectReadError(t, gcerrors.Unknown, providerError{"SlowDown"}),
-		"wrapped object read":      fmt.Errorf("download archive manifest: %w", objectReadError(t, gcerrors.Internal, providerError{"internal"})),
-		"object read GCS 403":      objectReadError(t, gcerrors.NotFound, &googleapi.Error{Code: 403}),
-		"object read Azure no DNS": objectReadError(t, gcerrors.NotFound, &net.DNSError{Err: "no such host", IsNotFound: true}),
-		"EIO local read":           markArchiveLocalReadError(&os.PathError{Op: "read", Path: "transactions.jsonl", Err: syscall.EIO}),
-		"download timed out":       markArchiveDownloadTimeout(ctx, expired, timedOut, 40*time.Second, time.Minute),
+		"object read":            objectReadError(t, gcerrors.Unknown, providerError{"SlowDown"}),
+		"wrapped object read":    fmt.Errorf("download archive manifest: %w", objectReadError(t, gcerrors.Internal, providerError{"internal"})),
+		"object read GCS 503":    objectReadError(t, gcerrors.Unknown, &googleapi.Error{Code: 503}),
+		"object read Azure busy": objectReadError(t, gcerrors.Unknown, &azcore.ResponseError{StatusCode: 503, ErrorCode: "ServerBusy"}),
+		"EIO local read":         markArchiveLocalReadError(&os.PathError{Op: "read", Path: "transactions.jsonl", Err: syscall.EIO}),
+		"download timed out":     markArchiveDownloadTimeout(ctx, expired, timedOut, 40*time.Second, time.Minute),
 	}
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		root := t.TempDir()
@@ -505,5 +557,33 @@ func TestArchiveFailureAttribution(t *testing.T) {
 	}
 	if markRunArchiveFailing(nil) != nil || markArchiveLocalReadError(nil) != nil {
 		t.Fatal("marking nil returned an error")
+	}
+}
+
+// A declared optional artifact that was never written is skipped when the
+// manifest's integrity is updated, although the open error now carries the
+// archive-failure mark: the check must see through it (errors.Is, not
+// os.IsNotExist). A missing browser evidence file is still an error.
+func TestArchiveIntegrityUpdateSkipsMissingOptionalArtifact(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "transactions.jsonl"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := &RunArchiveManifest{
+		TransactionsFile:        "transactions.jsonl",
+		TransactionsParquetFile: "transactions.parquet",
+		ELKEvidenceFile:         "elk_log_samples.jsonl",
+		TransactionCount:        1,
+	}
+	if err := updateRunArchiveArtifactIntegrity(root, manifest); err != nil {
+		t.Fatalf("integrity update with missing optional artifacts = %v, want them skipped", err)
+	}
+	if len(manifest.Artifacts) != 1 || manifest.Artifacts[0].Name != "transactions.jsonl" || manifest.Artifacts[0].SHA256 == "" {
+		t.Fatalf("artifacts = %+v, want only the written transactions file", manifest.Artifacts)
+	}
+
+	browser := &RunArchiveManifest{TransactionsFile: "transactions.jsonl", BrowserDocumentsFile: "browser_documents.jsonl"}
+	if err := updateRunArchiveArtifactIntegrity(root, browser); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("integrity update with missing browser documents = %v, want a not-exist error", err)
 	}
 }

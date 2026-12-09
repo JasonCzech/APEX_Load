@@ -937,10 +937,10 @@ func TestArchiveTransientFailureBoundEndsRefusals(t *testing.T) {
 	sent := resendWithVerdict(shown, "", "")
 	sent.SectionComments = map[string]string{"overview": "Hand-written overview."}
 	wantWhen := []string{
-		"after 4 more failed attempts made over at least 10 more minutes",
-		"after 3 more failed attempts",
-		"after 2 more failed attempts",
-		"after 1 more failed attempt (",
+		"once 3 more failed attempts have been refused and at least 10 more minutes have passed",
+		"once 2 more failed attempts have been refused (",
+		"once 1 more failed attempt has been refused (",
+		"from the next attempt (",
 	}
 	for i := 0; i < archiveUnavailableMaxFailures-1; i++ {
 		resp := putReportAnnotations(t, server, "narrative-run", "engineer", sent)

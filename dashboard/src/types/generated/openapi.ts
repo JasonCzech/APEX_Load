@@ -98093,6 +98093,14 @@ export interface operations {
               "verdict_updated_at"?: (string) | null;
               "verdict_updated_by"?: string;
             }) | null;
+            "generated_basis"?: ({
+              "executive_narrative"?: ({
+                "digest": string;
+                "population"?: string;
+              }) | null;
+              "section_comments"?: Record<string, string>;
+              "title"?: string;
+            }) | null;
             "sections": Array<{
               "id": string;
               "label": string;
@@ -210038,6 +210046,14 @@ export interface operations {
             "severity"?: string;
             "title"?: string;
           }>;
+          "generated_basis"?: ({
+            "executive_narrative"?: ({
+              "digest"?: string;
+              "population"?: string;
+            }) | null;
+            "section_comments"?: Record<string, string>;
+            "title"?: string;
+          }) | null;
           "narrative_population"?: string;
           "prepared_by"?: string;
           "section_comments"?: Record<string, string>;
@@ -210077,6 +210093,14 @@ export interface operations {
               "verdict_profile"?: string;
               "verdict_updated_at"?: (string) | null;
               "verdict_updated_by"?: string;
+            }) | null;
+            "generated_basis"?: ({
+              "executive_narrative"?: ({
+                "digest": string;
+                "population"?: string;
+              }) | null;
+              "section_comments"?: Record<string, string>;
+              "title"?: string;
             }) | null;
             "sections": Array<{
               "id": string;

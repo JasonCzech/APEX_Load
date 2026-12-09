@@ -18,6 +18,11 @@ import (
 type reportAnnotationsResponse struct {
 	Annotations *ReportAnnotations        `json:"annotations"`
 	Sections    []reportCommentarySection `json:"sections"`
+	// GeneratedBasis names the fields shown with generated text (see
+	// reportGeneratedBasis); a client sends it back with its next commentary
+	// save. Present on a read and on a commentary save; absent on a
+	// verdict-only save, whose commentary is as stored.
+	GeneratedBasis *reportGeneratedBasis `json:"generated_basis,omitempty"`
 }
 
 // reportAnnotationsRequest is the editable subset an analyst may submit. Server
@@ -47,6 +52,13 @@ type reportAnnotationsRequest struct {
 	// text seeded into empty fields; a client keeps its own commentary and
 	// takes the verdict fields.
 	VerdictOnly bool `json:"verdict_only,omitempty"`
+	// GeneratedBasis is the generated_basis of the read (or previous save)
+	// whose form this request sends. With it, generated text sent back
+	// unedited is recognised by digest and the archive report is not built,
+	// so the save is never refused for an unreadable archive. Without it
+	// (older and API clients), new text is compared against the archive
+	// report. An empty object is a basis with no generated field.
+	GeneratedBasis *reportGeneratedBasis `json:"generated_basis,omitempty"`
 }
 
 // The codes of the two verdict refusals of a commentary save, so a client
@@ -90,14 +102,15 @@ func (s *Server) handleGetReportAnnotations(w http.ResponseWriter, r *http.Reque
 	if report != nil {
 		report.SelectedPopulation = population
 	}
-	annotations, err := resolveReportAnnotations(s.store, report, testID, profile)
+	annotations, basis, err := resolveReportAnnotationsWithBasis(s.store, report, testID, profile)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load report commentary: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, reportAnnotationsResponse{
-		Annotations: annotations,
-		Sections:    reportCommentarySectionOrder(profile),
+		Annotations:    annotations,
+		Sections:       reportCommentarySectionOrder(profile),
+		GeneratedBasis: basis,
 	})
 }
 
@@ -163,8 +176,10 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	// regenerating for whichever population a page later asks for. The
 	// text a read seeds without archive evidence is generated text too, so
 	// it is never frozen into a row that later exports show; it is known
-	// without the archive. The archive report is built only when other new
-	// text needs the comparison.
+	// without the archive. A save that sends the generated basis of the form
+	// it loaded is matched against that basis and never builds the archive
+	// report; otherwise the archive report is built only when other new text
+	// needs the comparison.
 	narrative := strings.TrimSpace(req.ExecutiveNarrative)
 	unchangedNarrative := previous != nil && narrative != "" && strings.TrimSpace(previous.ExecutiveNarrative) == narrative
 	newComment := func(id, text string) bool {
@@ -174,13 +189,28 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	title := strings.TrimSpace(req.Title)
 	newTitle := title != "" && (previous == nil || strings.TrimSpace(previous.Title) != title)
 	generated := []*ReportAnnotations{defaultReportAnnotations(nil, testID, profile)}
-	needsReport := narrative != "" && !unchangedNarrative && matchGeneratedNarrative(narrative, generated) == nil ||
-		newTitle && !isGeneratedReportTitle(title, generated)
+	basis := req.GeneratedBasis
+	matchNarrative := func(text string) *ReportAnnotations {
+		if g := matchGeneratedNarrative(text, generated); g != nil {
+			return g
+		}
+		return basis.matchNarrative(testID, profile, text)
+	}
+	generatedComment := func(id, text string) bool {
+		return isGeneratedSectionComment(id, text, generated) || basis.matchesSection(testID, profile, id, text)
+	}
+	generatedTitle := func(text string) bool {
+		return isGeneratedReportTitle(text, generated) || basis.matchesTitle(testID, profile, text)
+	}
+	needsReport := narrative != "" && !unchangedNarrative && matchNarrative(narrative) == nil ||
+		newTitle && !generatedTitle(title)
 	for id, text := range req.SectionComments {
-		needsReport = needsReport || newComment(id, text) && !isGeneratedSectionComment(id, text, generated)
+		needsReport = needsReport || newComment(id, text) && !generatedComment(id, text)
 	}
 	var report *RunArchiveReport
-	if needsReport {
+	// With a basis, text it does not match is the analyst's: nothing else
+	// needs the archive.
+	if needsReport && basis == nil {
 		var refusal *archiveReadRefusal
 		report, refusal, err = s.loadRunArchiveReport(r.Context(), testID)
 		if err != nil {
@@ -205,7 +235,7 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	}
 	var generatedNarrative *ReportAnnotations
 	if !unchangedNarrative {
-		generatedNarrative = matchGeneratedNarrative(narrative, generated)
+		generatedNarrative = matchNarrative(narrative)
 	}
 	storedNarrative, narrativePopulation := narrative, ""
 	switch {
@@ -219,8 +249,14 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		narrativePopulation = previous.NarrativePopulation
 	default:
 		// An older client sends no population: it edited the narrative
-		// generated for the run's default population.
-		narrativePopulation = firstNonEmpty(strings.TrimSpace(req.NarrativePopulation), reportDefaultPopulation(report))
+		// generated for the run's default population. A client that sends a
+		// basis edited the generated narrative it names (the archive report
+		// is not built for it).
+		basisPopulation := ""
+		if basis != nil && basis.ExecutiveNarrative != nil {
+			basisPopulation = basis.ExecutiveNarrative.Population
+		}
+		narrativePopulation = firstNonEmpty(strings.TrimSpace(req.NarrativePopulation), basisPopulation, reportDefaultPopulation(report))
 	}
 	// Comments are stored and shown trimmed, as a read compares them.
 	storedComments := make(map[string]string, len(req.SectionComments))
@@ -228,13 +264,13 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	for id, text := range req.SectionComments {
 		text = strings.TrimSpace(text)
 		shownComments[id] = text
-		if newComment(id, text) && isGeneratedSectionComment(id, text, generated) {
+		if newComment(id, text) && generatedComment(id, text) {
 			text = ""
 		}
 		storedComments[id] = text
 	}
 	storedTitle := title
-	if newTitle && isGeneratedReportTitle(title, generated) {
+	if newTitle && generatedTitle(title) {
 		storedTitle = ""
 	}
 
@@ -306,7 +342,12 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	// The response shows the text the editor sent; generated text stays
-	// generated in storage only.
+	// generated in storage only, and the response's basis names it.
+	shownPopulation := ""
+	if generatedNarrative != nil {
+		shownPopulation = generatedNarrative.NarrativePopulation
+	}
+	responseBasis := reportSavedGeneratedBasis(testID, profile, ann, title, narrative, shownPopulation, shownComments)
 	if generatedNarrative != nil {
 		ann.ExecutiveNarrative, ann.NarrativePopulation = narrative, generatedNarrative.NarrativePopulation
 	}
@@ -359,8 +400,9 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	}
 
 	writeJSON(w, http.StatusOK, reportAnnotationsResponse{
-		Annotations: ann,
-		Sections:    reportCommentarySectionOrder(profile),
+		Annotations:    ann,
+		Sections:       reportCommentarySectionOrder(profile),
+		GeneratedBasis: responseBasis,
 	})
 }
 
@@ -490,22 +532,35 @@ func (r *archiveReadRefusal) message() string {
 	if r == nil || !r.counted {
 		return base
 	}
-	failures := r.state.remainingFailures
+	// The attempt that brings the streak to the bound is itself saved, so
+	// with n failures still needed the next n-1 failed attempts are refused
+	// and the n-th goes through.
+	refused := r.state.remainingFailures - 1
 	// Whole minutes, rounded up, so the time stated has passed when it ends.
 	minutes := int((r.state.remainingSpan + time.Minute - 1) / time.Minute)
-	attempts := fmt.Sprintf("%d more failed attempt%s", failures, pluralSuffix(failures))
+	attempts := fmt.Sprintf("%d more failed attempt%s ha%s been refused", refused, pluralSuffix(refused), pluralHas(refused))
 	wait := fmt.Sprintf("%d more minute%s", minutes, pluralSuffix(minutes))
 	var when string
 	switch {
-	case failures > 0 && minutes > 0:
-		when = "after " + attempts + " made over at least " + wait
-	case failures > 0:
-		when = "after " + attempts
-	default:
+	case refused > 0 && minutes > 0:
+		when = "once " + attempts + " and at least " + wait + " ha" + pluralHas(minutes) + " passed"
+	case refused > 0:
+		when = "once " + attempts
+	case minutes > 0:
 		when = "from the first attempt made after " + wait
+	default:
+		when = "from the next attempt"
 	}
 	return base + ". If the archive keeps failing, saves are no longer refused " + when +
 		" (counted by this controller): the commentary is then saved as sent, without this check, as for a run without an archive"
+}
+
+// pluralHas completes "ha" as "has" for one and "have" otherwise.
+func pluralHas(value int) string {
+	if value == 1 {
+		return "s"
+	}
+	return "ve"
 }
 
 // loadRunArchiveReport returns the archived report for a commentary save. A
@@ -521,7 +576,8 @@ func (r *archiveReadRefusal) message() string {
 // archiveUnavailableMaxSpan with no successful read between, the archive
 // counts as no archive until a read succeeds. A controller-side failure (a
 // metadata store read, a reservation, admission or reader wait, the
-// active-reader budget, opening the bucket, writing the staging copy) and a
+// active-reader budget, opening the bucket, authenticating to or reaching the
+// object store, writing the staging copy) and a
 // failure that ends with the caller's own context are refused and not
 // counted.
 func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, *archiveReadRefusal, error) {

@@ -266,7 +266,7 @@ func validateReportAnnotationsRequest(profile string, req *reportAnnotationsRequ
 			}
 		}
 	}
-	return nil
+	return validateReportGeneratedBasis(profile, req.GeneratedBasis)
 }
 
 // validateReportVerdict checks the verdict fields alone, by the limits a
@@ -418,26 +418,40 @@ func marshalReportAnnotations(ann *ReportAnnotations) ([]byte, error) {
 // a populated SectionComments map covering reportCommentarySectionOrder so the
 // composer and renderer have a stable shape to work with.
 func resolveReportAnnotations(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, error) {
-	ann, err := resolveProfileReportAnnotations(store, report, testID, profile)
+	ann, _, err := resolveReportAnnotationsWithBasis(store, report, testID, profile)
+	return ann, err
+}
+
+// resolveReportAnnotationsWithBasis is resolveReportAnnotations plus the
+// generated basis of what it shows: a digest of each field it filled with
+// generated text (see reportGeneratedBasis).
+func resolveReportAnnotationsWithBasis(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, *reportGeneratedBasis, error) {
+	ann, basis, err := resolveProfileReportAnnotations(store, report, testID, profile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	verdict, err := loadRunReportVerdict(store, testID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	applyRunReportVerdict(ann, verdict)
-	return ann, nil
+	return ann, basis, nil
 }
 
-func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, error) {
+func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, *reportGeneratedBasis, error) {
 	saved, err := loadReportAnnotations(store, testID, profile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defaults := defaultReportAnnotations(report, testID, profile)
+	basis := newReportGeneratedBasis()
 	if saved == nil {
-		return defaults, nil
+		basis.addTitle(testID, profile, defaults.Title)
+		basis.addNarrative(testID, profile, defaults.NarrativePopulation, defaults.ExecutiveNarrative)
+		for id, text := range defaults.SectionComments {
+			basis.addSection(testID, profile, id, text)
+		}
+		return defaults, basis, nil
 	}
 	// Backfill any sections the analyst has not yet touched so newly added
 	// sections still render with generated starter text.
@@ -449,10 +463,12 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 		// it reads as content in an export, so it counts as empty.
 		if current := strings.TrimSpace(saved.SectionComments[id]); current == "" || current == reportNotProvided {
 			saved.SectionComments[id] = text
+			basis.addSection(testID, profile, id, text)
 		}
 	}
 	if strings.TrimSpace(saved.Title) == "" {
 		saved.Title = defaults.Title
+		basis.addTitle(testID, profile, defaults.Title)
 	}
 	// A saved narrative keeps the population it was written for; a
 	// generated one states the requested population. A narrative saved
@@ -461,6 +477,7 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 	case strings.TrimSpace(saved.ExecutiveNarrative) == "":
 		saved.ExecutiveNarrative = defaults.ExecutiveNarrative
 		saved.NarrativePopulation = defaults.NarrativePopulation
+		basis.addNarrative(testID, profile, defaults.NarrativePopulation, defaults.ExecutiveNarrative)
 	case normalizeReportProfileID(profile) == "audit":
 		saved.NarrativePopulation = ""
 	case saved.NarrativePopulation == "":
@@ -468,7 +485,7 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 	}
 	saved.TestID = testID
 	saved.Profile = normalizeReportProfileID(profile)
-	return saved, nil
+	return saved, basis, nil
 }
 
 // defaultReportAnnotations seeds sensible starter text from the report so a

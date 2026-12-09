@@ -705596,6 +705596,26 @@ paths:
                       - updated_at
                       - updated_by
                     nullable: true
+                  generated_basis:
+                    type: object
+                    properties:
+                      executive_narrative:
+                        type: object
+                        properties:
+                          digest:
+                            type: string
+                          population:
+                            type: string
+                        required:
+                          - digest
+                        nullable: true
+                      section_comments:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      title:
+                        type: string
+                    nullable: true
                   sections:
                     type: array
                     items:
@@ -705708,6 +705728,24 @@ paths:
                         type: string
                       title:
                         type: string
+                generated_basis:
+                  type: object
+                  properties:
+                    executive_narrative:
+                      type: object
+                      properties:
+                        digest:
+                          type: string
+                        population:
+                          type: string
+                      nullable: true
+                    section_comments:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    title:
+                      type: string
+                  nullable: true
                 narrative_population:
                   type: string
                 prepared_by:
@@ -705803,6 +705841,26 @@ paths:
                       - title
                       - updated_at
                       - updated_by
+                    nullable: true
+                  generated_basis:
+                    type: object
+                    properties:
+                      executive_narrative:
+                        type: object
+                        properties:
+                          digest:
+                            type: string
+                          population:
+                            type: string
+                        required:
+                          - digest
+                        nullable: true
+                      section_comments:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      title:
+                        type: string
                     nullable: true
                   sections:
                     type: array

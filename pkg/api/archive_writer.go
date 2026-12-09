@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1127,7 +1128,9 @@ func updateRunArchiveArtifactIntegrity(root string, manifest *RunArchiveManifest
 		}
 		file, info, err := openArchiveArtifactForRead(root, artifact.Name)
 		if err != nil {
-			if os.IsNotExist(err) && artifact.Name != manifest.BrowserReceiptsFile && artifact.Name != manifest.BrowserDocumentsFile && artifact.Name != manifest.BrowserDocumentsParquetFile {
+			// The open error is marked (markArchiveLocalReadError); errors.Is
+			// sees through the mark, os.IsNotExist does not.
+			if errors.Is(err, fs.ErrNotExist) && artifact.Name != manifest.BrowserReceiptsFile && artifact.Name != manifest.BrowserDocumentsFile && artifact.Name != manifest.BrowserDocumentsParquetFile {
 				continue
 			}
 			return err

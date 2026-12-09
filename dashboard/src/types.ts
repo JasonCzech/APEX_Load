@@ -2699,9 +2699,25 @@ export interface ReportAnnotations {
   narrative_population_version?: number
 }
 
+/**
+ * Which commentary fields a read (or a commentary save) showed with generated
+ * text, as digests of that text. A commentary save sends back the basis of
+ * the form it loaded: generated text resent unedited is then recognised (and
+ * kept generated) without the run's archive, so the save is never refused
+ * because the archive cannot be read. Opaque to the dashboard: carry it, do
+ * not build it.
+ */
+export interface ReportGeneratedBasis {
+  executive_narrative?: { population?: string; digest: string }
+  title?: string
+  section_comments?: Record<string, string>
+}
+
 export interface ReportAnnotationsResponse {
   annotations: ReportAnnotations
   sections: ReportCommentarySection[]
+  /** Present on a read and a commentary save; absent on a verdict-only save and from older servers. */
+  generated_basis?: ReportGeneratedBasis
 }
 
 export interface ReportAnnotationsInput {
@@ -2717,6 +2733,8 @@ export interface ReportAnnotationsInput {
   findings: ReportFinding[]
   /** The population the narrative was written for: resent as loaded so a save never relabels it. */
   narrative_population?: string
+  /** The generated basis of the read (or save) whose form this sends; omit when none was given. */
+  generated_basis?: ReportGeneratedBasis
 }
 
 /**

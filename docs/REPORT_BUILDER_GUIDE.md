@@ -155,22 +155,42 @@ A save that changes only the assessment, from the builder or the review
 drawer, sends the verdict alone (`verdict_only` on
 `PUT /api/v1/tests/{id}/report/annotations`): the audience's commentary is
 left as stored, so the save never conflicts with another editor's commentary
-and does not wait for the run's archive. A commentary save answers 503
-(`report_archive_unavailable`, nothing saved, with `Retry-After`) only while
-the run's archive cannot be read for a moment; try it again shortly. When the
-archive itself fails (an object-store read, a read of its own files, or a
-download that runs out of the materialization timeout), the refusal is
-bounded: once five commentary saves in a row have failed that way over at
-least ten minutes, the controller treats the run as having no archive and the
-save goes through, as for a run without one. The refusal says how many more
-failed attempts and minutes that takes. Only a successful read of the archive
-(a save's, or a page's loading the commentary) starts the count over; however
-far apart the saves are, they add up until then. Page views that fail are not
-counted. A failure of the controller rather than the archive (a metadata
-store read, a wait for its turn to read the archive, the reader budget,
-opening the bucket with the configured credentials, writing the local staging
-copy) is refused for as long as it lasts and never counts. The count is kept
-in memory per controller.
+and does not wait for the run's archive.
+
+A read of the commentary (`GET /api/v1/tests/{id}/report/annotations`)
+returns a `generated_basis` beside it: for each field it shows with generated
+text (the narrative, with the population it was generated for; the title;
+each section comment), a SHA-256 digest of that text, bound to the run, the
+audience and the field. A commentary save sends back the basis of the form it
+loaded (the builder and **Add to report** from root-cause analysis do): a field
+whose text, trimmed, matches its digest is generated text sent back unedited
+and is stored empty, so it keeps regenerating for whichever population a page
+later asks for; anything else is the analyst's. Such a save never builds the
+archive report, so it is never refused because the archive cannot be read.
+The save's response carries the basis for the next save. A basis is only a
+hint from the editor's own page: a forged one can only make that editor's own
+text be treated as generated; a malformed one is refused with 400.
+
+A commentary save without a basis (an older client, or an API client) is
+compared against the run's archived report instead, and answers 503
+(`report_archive_unavailable`, nothing saved, with `Retry-After`) while the
+run's archive cannot be read for a moment; try it again shortly. When the
+archive itself fails (an object-store answer about the archive's own objects
+such as a server error or throttling, a read cut off or failing its checksum,
+or a read of its own local files), the refusal is bounded: once five such
+saves in a row have failed that way over at least ten minutes, the controller
+treats the run as having no archive and the save goes through, as for a run
+without one. The refusal says how many more refused attempts and minutes that
+takes. A successful read of the archive (a save's, or a page's loading the
+commentary) starts the count over, and so does a day without a counted
+failure; until then saves add up however far apart they are. Page views that
+fail are not counted. A failure of the controller rather than the archive is
+refused for as long as it lasts and never counts: a metadata store read, a
+wait for its turn to read the archive, the reader budget, opening the bucket,
+the store refusing the configured credentials (an expired or rotated key, a
+revoked service account, a clock skew), a network, DNS, proxy or TLS failure
+reaching the store, writing the local staging copy, or the controller running
+out of open files or memory. The count is kept in memory per controller.
 
 ## Exports
 

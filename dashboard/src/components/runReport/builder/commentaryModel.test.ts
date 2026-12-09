@@ -70,6 +70,11 @@ describe('commentaryModel', () => {
     // An unchanged narrative keeps the population it was written for; an edited one takes the page's.
     expect(input.narrative_population).toBe('action')
     expect(commentaryInput({ ...commentary, executive_narrative: 'Edited' }, loaded, 'transaction').narrative_population).toBe('transaction')
+    // The generated basis of the read is sent back as given, and only when there is one.
+    expect(input).not.toHaveProperty('generated_basis')
+    const basis = { title: 'a'.repeat(64) }
+    expect(commentaryInput(commentary, loaded, 'transaction', basis).generated_basis).toBe(basis)
+    expect(commentaryInput(commentary, loaded, 'transaction', null)).not.toHaveProperty('generated_basis')
   })
 
   it('expects the zero verdict revision when the run had no verdict at load', () => {

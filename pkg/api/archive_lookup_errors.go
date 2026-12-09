@@ -3,11 +3,14 @@ package api
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,11 +19,14 @@ import (
 
 	cloudstorage "cloud.google.com/go/storage"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
+	awsv4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
+	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
 )
 
@@ -105,7 +111,8 @@ func markRunArchiveReadRetryable(err error) error {
 // failure is the controller's: a metadata store read
 // (errRunArchiveLookupFailed), a wait to reserve or admit the archive or for
 // its readers, the active-reader budget, opening the bucket (credentials,
-// configuration), writing the local staging copy. Those are retried and never
+// configuration), authenticating to or reaching the object store
+// (archiveObjectStoreAccessFailure), writing the local staging copy. Those are retried and never
 // counted, so a controller incident cannot make an archive look absent.
 var errRunArchiveFailing = errors.New("run archive read failed")
 
@@ -131,10 +138,12 @@ func markRunArchiveFailing(err error) error {
 // archive's own local files (a filesystem archive, or the staged copy of an
 // object archive) as the archive's (errRunArchiveFailing): an I/O error, or a
 // permission the files deny. A context end and an exhausted process resource
-// (EMFILE, ENFILE, ENOMEM, ENOBUFS) are the controller's and stay unmarked.
+// (EMFILE, ENFILE, ENOMEM, ENOBUFS, and their native Windows codes,
+// isPlatformProcessResourceError) are the controller's and stay unmarked.
 func markArchiveLocalReadError(err error) error {
 	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.ENOBUFS) {
+		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.ENOBUFS) ||
+		isPlatformProcessResourceError(err) {
 		return err
 	}
 	return markRunArchiveFailing(err)
@@ -158,8 +167,12 @@ func markArchiveDownloadTimeout(ctx, bounded context.Context, err error, ran, ti
 // object from bucket at its source: permanent when the provider confirmed the
 // object is absent (archiveObjectConfirmedAbsent) or gocloud refused the read
 // as invalid or unsupported (gcerrors.InvalidArgument, gcerrors.Unimplemented,
-// which a retry repeats), otherwise retryable and caused by the archive
-// (errRunArchiveFailing). gocloud's gcerrors.NotFound is not used: gcsblob
+// which a retry repeats); retryable but the controller's, not counted, when
+// the controller could not authenticate to or reach the store
+// (archiveObjectStoreAccessFailure: those fail every archive alike); otherwise
+// retryable and caused by the archive (errRunArchiveFailing): the provider's
+// answer about the object (a 5xx, throttling on the key), a body cut off or
+// failing its checksum. gocloud's gcerrors.NotFound is not used: gcsblob
 // maps every HTTP 403 to it and azureblob any "no such host" DNS failure,
 // both of which may pass when retried. A context end is returned as is.
 func classifyArchiveObjectReadError(bucket *blob.Bucket, err error) error {
@@ -175,7 +188,119 @@ func classifyArchiveObjectReadError(bucket *blob.Bucket, err error) error {
 	if code := gcerrors.Code(err); code == gcerrors.InvalidArgument || code == gcerrors.Unimplemented {
 		return markRunArchiveUnreadable(err)
 	}
+	if archiveObjectStoreAccessFailure(bucket, err) {
+		return markRunArchiveReadRetryable(err)
+	}
 	return markRunArchiveFailing(markRunArchiveReadRetryable(err))
+}
+
+// archiveObjectStoreAuthCodes are the S3 (and S3-compatible) API error codes
+// that refuse the request's credentials or signature rather than answer
+// about the object.
+var archiveObjectStoreAuthCodes = map[string]struct{}{
+	"AccessDenied":          {},
+	"AllAccessDisabled":     {},
+	"AccountProblem":        {},
+	"ExpiredToken":          {},
+	"InvalidAccessKeyId":    {},
+	"InvalidToken":          {},
+	"RequestTimeTooSkewed":  {},
+	"SignatureDoesNotMatch": {},
+	"TokenRefreshRequired":  {},
+	"UnauthorizedAccess":    {},
+}
+
+// archiveObjectStoreAuthAzureCodes are the Azure Blob error codes that refuse
+// the request's credentials, SAS or account rather than answer about the blob.
+var archiveObjectStoreAuthAzureCodes = map[bloberror.Code]struct{}{
+	bloberror.AccountIsDisabled:                 {},
+	bloberror.AuthenticationFailed:              {},
+	bloberror.AuthorizationFailure:              {},
+	bloberror.AuthorizationPermissionMismatch:   {},
+	bloberror.AuthorizationProtocolMismatch:     {},
+	bloberror.AuthorizationResourceTypeMismatch: {},
+	bloberror.AuthorizationServiceMismatch:      {},
+	bloberror.AuthorizationSourceIPMismatch:     {},
+	bloberror.InsufficientAccountPermissions:    {},
+	bloberror.InvalidAuthenticationInfo:         {},
+	bloberror.NoAuthenticationInformation:       {},
+}
+
+// archiveObjectStoreAccessFailure reports whether an object read failed
+// because the controller could not authenticate to or reach the object store,
+// which says nothing about the object and fails every archive of the store
+// alike (an expired or rotated key, a revoked service account, a clock skew, a
+// DNS, proxy, TLS or connection failure). The bucket is opened lazily, so
+// these surface at the read:
+//   - authentication and authorization: an HTTP 401 or 403 (GCS googleapi,
+//     Azure azcore, any SDK error carrying an HTTP status), gocloud's
+//     gcerrors.PermissionDenied, an S3 auth API code
+//     (archiveObjectStoreAuthCodes), an Azure auth error code
+//     (archiveObjectStoreAuthAzureCodes), an OAuth2 token fetch
+//     (oauth2.RetrieveError), an Azure identity failure, an AWS request that
+//     could not be signed (credential retrieval);
+//   - transport: a net.OpError (dial, read or write on the connection), a DNS
+//     failure, a TLS or certificate failure, a refused, reset or aborted
+//     connection, an unreachable host or network.
+func archiveObjectStoreAccessFailure(bucket *blob.Bucket, err error) bool {
+	var googleErr *googleapi.Error
+	if archiveObjectErrorAs(bucket, err, &googleErr) && archiveAuthStatus(googleErr.Code) {
+		return true
+	}
+	var azureErr *azcore.ResponseError
+	if archiveObjectErrorAs(bucket, err, &azureErr) {
+		if _, ok := archiveObjectStoreAuthAzureCodes[bloberror.Code(azureErr.ErrorCode)]; ok || archiveAuthStatus(azureErr.StatusCode) {
+			return true
+		}
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		if _, ok := archiveObjectStoreAuthCodes[apiErr.ErrorCode()]; ok {
+			return true
+		}
+	}
+	var statusErr interface{ HTTPStatusCode() int }
+	if errors.As(err, &statusErr) && archiveAuthStatus(statusErr.HTTPStatusCode()) {
+		return true
+	}
+	if gcerrors.Code(err) == gcerrors.PermissionDenied {
+		return true
+	}
+	var (
+		retrieveErr *oauth2.RetrieveError
+		azAuthErr   *azidentity.AuthenticationFailedError
+		azReqErr    *azidentity.AuthenticationRequiredError
+		signingErr  *awsv4.SigningError
+	)
+	if errors.As(err, &retrieveErr) || errors.As(err, &azAuthErr) || errors.As(err, &azReqErr) || errors.As(err, &signingErr) {
+		return true
+	}
+	var (
+		opErr       *net.OpError
+		dnsErr      *net.DNSError
+		verifyErr   *tls.CertificateVerificationError
+		recordErr   tls.RecordHeaderError
+		alertErr    tls.AlertError
+		unknownCA   x509.UnknownAuthorityError
+		hostnameErr x509.HostnameError
+		invalidCert x509.CertificateInvalidError
+	)
+	if errors.As(err, &opErr) || errors.As(err, &dnsErr) || errors.As(err, &verifyErr) || errors.As(err, &recordErr) ||
+		errors.As(err, &alertErr) || errors.As(err, &unknownCA) || errors.As(err, &hostnameErr) || errors.As(err, &invalidCert) {
+		return true
+	}
+	for _, errno := range []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ECONNABORTED, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT} {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	return false
+}
+
+// archiveAuthStatus reports whether an HTTP status refuses the request's
+// credentials or permissions.
+func archiveAuthStatus(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
 // archiveObjectConfirmedAbsent reports whether err is a provider's own
@@ -321,16 +446,21 @@ func storedRecordUnreadable(err error) bool {
 // would otherwise refuse every save that adds text, forever. After
 // archiveUnavailableMaxFailures failed save attempts spanning at least
 // archiveUnavailableMaxSpan, with no successful read of the archive between
-// them, the archive is treated as absent until a read succeeds. There is no
-// gap after which a streak starts over: a successful read (a save's, or a
-// page's that loads the commentary) is what ends one, so failures add up only
-// while nothing could read the archive, however far apart the analyst tries.
-// At most archiveUnavailableMaxRuns runs are tracked per controller; the
+// them, the archive is treated as absent until a read succeeds. A successful
+// read (a save's, or a page's that loads the commentary) on this controller
+// ends a streak, so failures add up while nothing here could read the
+// archive, even hours apart. A streak whose last failure is
+// archiveUnavailableStreakExpiry old also ends: reads may have succeeded on
+// another replica meanwhile, and one new failure must not trip a bound
+// reached from failures long past. At most archiveUnavailableMaxRuns runs are tracked per controller; the
 // streak whose last failure is oldest is dropped to admit a new one.
 const (
 	archiveUnavailableMaxFailures = 5
 	archiveUnavailableMaxSpan     = 10 * time.Minute
 	archiveUnavailableMaxRuns     = 1024
+	// archiveUnavailableStreakExpiry is how long after its last failure a
+	// streak is forgotten; the next failure starts a new one.
+	archiveUnavailableStreakExpiry = 24 * time.Hour
 )
 
 // archiveUnavailableStreak is a run's current run of archive-caused read
@@ -376,8 +506,9 @@ func (t *archiveUnavailableTracker) failed(testID string) archiveUnavailableStat
 	}
 	streak, ok := t.streaks[testID]
 	// A clock stepped back past the last failure starts over rather than
-	// counting a span that may not have passed.
-	if !ok || now.Before(streak.last) {
+	// counting a span that may not have passed; so does a streak idle past
+	// archiveUnavailableStreakExpiry.
+	if !ok || now.Before(streak.last) || now.Sub(streak.last) >= archiveUnavailableStreakExpiry {
 		if !ok && len(t.streaks) >= archiveUnavailableMaxRuns {
 			t.dropOldestLocked()
 		}

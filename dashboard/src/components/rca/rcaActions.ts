@@ -71,7 +71,8 @@ function reportArchiveUnavailableMessage(error: unknown): string {
 // a verdict saved since conflicts and is read again instead of reverted.
 export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding, population?: string): Promise<ReportAnnotations> {
   const path = `/tests/${encodeURIComponent(testId)}/report/annotations?profile=${encodeURIComponent(lens)}${population ? `&population=${encodeURIComponent(population)}` : ''}`
-  let latest = (await request<ReportAnnotationsResponse>(path)).annotations
+  let read = await request<ReportAnnotationsResponse>(path)
+  let latest = read.annotations
   for (let attempt = 0; ; attempt += 1) {
     if (attempt > 0 && (latest.findings || []).some(existing => sameFinding(existing, finding))) return latest
     const body: ReportAnnotationsInput = {
@@ -86,6 +87,10 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       findings: [...(latest.findings || []), finding],
       narrative_population: latest.narrative_population,
     }
+    // The read's generated basis: the generated text resent unedited is
+    // recognised without the run's archive. The section the finding changes
+    // is not touched here; a finding never matches.
+    if (read.generated_basis) body.generated_basis = read.generated_basis
     try {
       return (await request<ReportAnnotationsResponse>(path, { method: 'PUT', body: JSON.stringify(body) })).annotations
     } catch (error: unknown) {
@@ -94,7 +99,8 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       // generated text from the analyst's: nothing was saved.
       if (status === 503) throw new Error(reportArchiveUnavailableMessage(error))
       if (status !== 409 || attempt >= 2) throw error
-      latest = (await request<ReportAnnotationsResponse>(path)).annotations
+      read = await request<ReportAnnotationsResponse>(path)
+      latest = read.annotations
     }
   }
 }

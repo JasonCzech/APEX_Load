@@ -1,4 +1,4 @@
-import type { ReportAnnotations, ReportAnnotationsInput, ReportCommentarySection, ReportFinding } from '../../../types'
+import type { ReportAnnotations, ReportAnnotationsInput, ReportCommentarySection, ReportFinding, ReportGeneratedBasis } from '../../../types'
 import type { DraftBaseProfile, DraftBlock } from '../blocks/draftStore'
 import { catalogEntry } from '../blocks/registry'
 import { blockIsCaptured } from './builderModel'
@@ -95,9 +95,11 @@ export function onlyVerdictEdited(commentary: ReportCommentary, loaded: ReportAn
  * at. Findings with no title are dropped (the server derives the list when
  * none is curated, and fills in missing F-0n ids). An unchanged narrative
  * keeps the population it was written for; an edited one was written for
- * the population the page shows.
+ * the population the page shows. `basis` is the generated basis of the
+ * read (or save) `loaded` came from: sent back, the generated text resent
+ * unedited is recognised without the run's archive.
  */
-export function commentaryInput(commentary: ReportCommentary, loaded: ReportAnnotations, population?: string): ReportAnnotationsInput {
+export function commentaryInput(commentary: ReportCommentary, loaded: ReportAnnotations, population?: string, basis?: ReportGeneratedBasis | null): ReportAnnotationsInput {
   const narrative = commentary.executive_narrative.trim()
   const unchanged = narrative === (loaded.executive_narrative || '').trim()
   const input: ReportAnnotationsInput = {
@@ -118,6 +120,7 @@ export function commentaryInput(commentary: ReportCommentary, loaded: ReportAnno
   }
   const narrativePopulation = unchanged ? loaded.narrative_population : population
   if (narrativePopulation) input.narrative_population = narrativePopulation
+  if (basis) input.generated_basis = basis
   return input
 }
 

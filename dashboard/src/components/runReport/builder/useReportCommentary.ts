@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError } from '../../../hooks/apiClient'
 import { useApi } from '../../../hooks/useApi'
-import type { ReportAnnotations, ReportCommentarySection, ReportFinding, TestNote } from '../../../types'
+import type { ReportAnnotations, ReportCommentarySection, ReportFinding, ReportGeneratedBasis, TestNote } from '../../../types'
 import { getErrorMessage } from '../../../utils/errorUtils'
 import type { DraftBaseProfile } from '../blocks/draftStore'
 import { expectedVerdictRevision, isVerdictConflict, isVerdictConflictCommentarySaved, withSavedVerdict } from '../verdictRevision'
@@ -92,6 +92,9 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   // save reads whether edits are left before the next render.
   const valueRef = useRef(value)
   const loadedRef = useRef<ReportAnnotations | null>(null)
+  // The generated basis of the read or save loadedRef came from, sent back
+  // with the next commentary save (null from a server that sends none).
+  const basisRef = useRef<ReportGeneratedBasis | null>(null)
   // Whose commentary loadedRef holds (run and audience): the first render
   // after a switch still holds the old one until the effect forgets it.
   const loadedKeyRef = useRef('')
@@ -105,11 +108,12 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     setConflictState(next)
   }, [])
 
-  const apply = useCallback((annotations: ReportAnnotations, key: string) => {
+  const apply = useCallback((annotations: ReportAnnotations, key: string, basis: ReportGeneratedBasis | null | undefined) => {
     const next = commentaryFromAnnotations(annotations)
     const snapshot = commentarySnapshot(next)
     valueRef.current = next
     loadedRef.current = annotations
+    basisRef.current = basis ?? null
     loadedKeyRef.current = key
     savedSnapshotRef.current = snapshot
     setLoadedAnnotations(annotations)
@@ -121,6 +125,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   }, [])
   const forget = useCallback(() => {
     loadedRef.current = null
+    basisRef.current = null
     loadedKeyRef.current = ''
     savedSnapshotRef.current = null
     setLoadedAnnotations(null)
@@ -136,7 +141,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
       const response = await api.getTestReportAnnotations(testId, profile, { population: populationRef.current })
       if (request !== generation.current) return
       setSections(response.sections || [])
-      apply(response.annotations, commentaryKey(testId, profile))
+      apply(response.annotations, commentaryKey(testId, profile), response.generated_basis)
       // The conflict holds until the latest revision is applied: a save made
       // while a reload is in flight would still send the revision replaced.
       setConflict(false)
@@ -196,15 +201,16 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     setStatus('')
     setError('')
     const isCurrent = () => request === generation.current
-    const saved = (annotations: ReportAnnotations, message: string) => {
+    const basis = basisRef.current
+    const saved = (annotations: ReportAnnotations, message: string, savedBasis: ReportGeneratedBasis | null | undefined) => {
       onSavedRef.current?.(annotations, requestProfile)
       // Another audience loaded meanwhile: the saved one is not shown.
       if (!isCurrent()) return
-      apply(annotations, key)
+      apply(annotations, key, savedBasis)
       setConflict(false)
       setStatus(message)
     }
-    const latestAnnotations = async () => (await api.getTestReportAnnotations(testId, requestProfile, { population: populationRef.current })).annotations
+    const latestRead = () => api.getTestReportAnnotations(testId, requestProfile, { population: populationRef.current })
     // The commentary last sent: a save the server kept while refusing only
     // the verdict holds it.
     let sent = valueRef.current
@@ -224,13 +230,14 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
             verdict_explanation: sent.verdict_explanation.trim(),
             expected_verdict_updated_at: expectedVerdictRevision(loaded.verdict_updated_at),
           })
-          saved(withSavedVerdict(loaded, verdict.annotations), 'Analyst assessment saved.')
+          // The commentary shown is the one loaded: its basis still applies.
+          saved(withSavedVerdict(loaded, verdict.annotations), 'Analyst assessment saved.', basis)
           return true
         }
         let response: Awaited<ReturnType<typeof api.saveTestReportAnnotations>>
         try {
           sent = valueRef.current
-          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, loaded, populationRef.current))
+          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, loaded, populationRef.current, basis))
         } catch (reason) {
           // A verdict set elsewhere refuses a save that did not touch it (a
           // user without sign-off cannot): resend once against the latest
@@ -241,7 +248,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
           if (!isCurrent() || !isVerdictConflict(reason) || isVerdictConflictCommentarySaved(reason) || !verdictUnedited(valueRef.current, loaded)) throw reason
           let latest: ReportAnnotations
           try {
-            latest = await latestAnnotations()
+            latest = (await latestRead()).annotations
           } catch {
             throw reason
           }
@@ -253,13 +260,13 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
           const verdict = { verdict_override: latest.verdict_override || '', verdict_explanation: latest.verdict_explanation || '' }
           sent = { ...valueRef.current, ...verdict }
           // The same commentary revision: the row is unchanged since it loaded.
-          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, { ...loaded, ...verdict, verdict_updated_at: latest.verdict_updated_at }, populationRef.current))
-          saved(response.annotations, 'Commentary saved. The analyst assessment was changed elsewhere; the latest is shown.')
+          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, { ...loaded, ...verdict, verdict_updated_at: latest.verdict_updated_at }, populationRef.current, basis))
+          saved(response.annotations, 'Commentary saved. The analyst assessment was changed elsewhere; the latest is shown.', response.generated_basis)
           if (isCurrent() && response.sections) setSections(response.sections)
           return true
         }
         if (isCurrent() && response.sections) setSections(response.sections)
-        saved(response.annotations, 'Commentary saved.')
+        saved(response.annotations, 'Commentary saved.', response.generated_basis)
         return true
       } catch (reason) {
         if (!isCurrent()) return false
@@ -267,10 +274,11 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
           // The commentary is saved; only the verdict was refused. Reload so
           // the page and the next save start from the saved revision.
           try {
-            const latest = await latestAnnotations()
+            const read = await latestRead()
+            const latest = read.annotations
             onSavedRef.current?.(latest, requestProfile)
             if (!isCurrent()) return false
-            apply(latest, key)
+            apply(latest, key, read.generated_basis)
             setConflict(false)
             setError('The commentary was saved, but the analyst assessment was changed elsewhere at the same time and yours was not. The latest assessment is shown; set it again if it still applies.')
           } catch {
