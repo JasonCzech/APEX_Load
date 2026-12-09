@@ -295,8 +295,6 @@ export default function RunReportPage({
   const [showReview, setShowReview] = useState(false)
   const [annotationDraftDirty, setAnnotationDraftDirty] = useState(false)
   const [annotationsBusy, setAnnotationsBusy] = useState(false)
-  // Editors review and sign off; other readers read the same drawer.
-  const reviewLabel = reviewDrawerLabel(canPublishConfluence)
   const [populationChoice, setPopulationChoice] = useState<MetricPopulation | null>(null)
   const [compareId, setCompareId] = useState(initialCompare || '')
   const [rightRailCollapsed, setRightRailCollapsed] = useState(() => {
@@ -384,6 +382,10 @@ export default function RunReportPage({
   // The run's shared report draft (EX4.1): read for everyone, saved by the
   // editors of the run's own project (not the project the app has active).
   const canSaveReport = useRunProjectCanManageTests(test?.project_id || (test ? 'default' : undefined))
+  // Editors of the run's own project review and sign off (the controller checks the same
+  // rule on every verdict and annotation save); other readers read the same drawer.
+  const canSignOff = canSaveReport
+  const reviewLabel = reviewDrawerLabel(canSignOff)
   useReportDraftPersistence(testId, canSaveReport, { reread: true })
   const resolvedStatus = test ? resolveTestStatus(test, statusOverride ? { [test.id]: statusOverride } : {}) : ''
   const completed = isCompletedTestStatus(resolvedStatus)
@@ -3061,12 +3063,9 @@ export default function RunReportPage({
         <SlideOverDrawer
           open={showReview}
           title={reviewLabel}
-          subtitle={canPublishConfluence
+          subtitle={canSignOff
             ? 'The analyst assessment, commentary and timeline annotations. The Verdict section shows the saved assessment beside the computed verdict.'
-            : canSaveReport
-              // May edit the commentary (in the builder) but not the assessment or the annotations.
-              ? 'The analyst assessment and timeline annotations, to read. The commentary is edited in the report builder.'
-              : 'The analyst assessment, commentary and timeline annotations, to read.'}
+            : 'The analyst assessment, commentary and timeline annotations, to read.'}
           busy={savingAnnotations || annotationsBusy || loadingLatestVerdict}
           hasUnsavedChanges={verdictDirty || annotationDraftDirty}
           discardMessage="Discard the unsaved assessment or annotation and close?"
@@ -3080,7 +3079,7 @@ export default function RunReportPage({
           }}
         >
           <div className="run-report-review-drawer">
-            {canPublishConfluence ? (
+            {canSignOff ? (
               <RunReportVerdictBanner
                 report={report}
                 annotations={annotations}
@@ -3097,7 +3096,7 @@ export default function RunReportPage({
               <RunReportVerdictBanner readOnly report={report} annotations={annotations} loading={annotationsLoading} unavailable={Boolean(annotationsError)} />
             )}
             {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
-            {canPublishConfluence && verdictConflict && (
+            {canSignOff && verdictConflict && (
               <div className="run-report-commentary-actions">
                 <button type="button" className="btn btn-secondary btn-sm" disabled={loadingLatestVerdict || savingAnnotations} onClick={() => void loadLatestVerdict()}>
                   {loadingLatestVerdict ? 'Loading latest assessment…' : 'Load latest assessment'}
@@ -3140,7 +3139,7 @@ export default function RunReportPage({
               key={`annotations-${testId}`}
               testId={testId}
               startedAt={test.started_at}
-              canEdit={canPublishConfluence}
+              canEdit={canSignOff}
               onAnnotationsChange={setTimelineAnnotations}
               onDraftChange={setAnnotationDraftDirty}
               onBusyChange={setAnnotationsBusy}
@@ -3164,7 +3163,7 @@ export default function RunReportPage({
             liveBlocks={builderLiveBlocks}
             getContext={blockContext}
             canSave={canSaveReport}
-            canEditAssessment={canPublishConfluence}
+            canEditAssessment={canSignOff}
             onAnnotationsSaved={(saved, profile) => {
               if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
               // The page shows its own audience's commentary.

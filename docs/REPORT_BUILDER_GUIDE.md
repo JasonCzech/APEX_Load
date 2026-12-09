@@ -79,9 +79,8 @@ filter, mode), to the run's working draft and confirms in place ("Added — 3
 blocks in report"). A draft holds at most 40 blocks.
 
 Open the builder from **Export report** › **Build a report**, or, as someone
-who may edit the run's commentary, from the review drawer (**Review & sign-off**,
-or **Commentary & notes** when you cannot edit the assessment) › **Edit
-{Audience} commentary & findings** (for example **Edit Executive commentary &
+who may edit the run's commentary, from the review drawer (**Review & sign-off**)
+› **Edit {Audience} commentary & findings** (for example **Edit Executive commentary &
 findings**). The left
 side is the report outline (the tray): drag a block to reorder it, show or hide
 it, give a card a title and a note (printed under the block, up to 4 KiB), or
@@ -143,8 +142,11 @@ summary or root cause, and each section comment beside the section that holds
 it. When **Commentary for** names another audience than the report's base, its
 fields are listed together, since this report does not print them; **Build this
 report for** that audience switches the base and keeps the blocks.
-Only someone who may sign off the run changes the assessment; other editors see
-it read-only in the builder, as in the review drawer.
+Signing off (changing the assessment), editing the commentary and adding
+timeline annotations all need the same permission: Editor or Project admin in
+the run's own project (System admin anywhere). The controller checks it on every
+save. Readers without it see the assessment read-only, in the builder and in the
+review drawer (**Commentary & notes**).
 Commentary that no block in the outline prints is listed under **Commentary no
 shown block prints**; it is still saved with the audience's commentary and
 printed by the standard export of that audience. Commentary is saved through

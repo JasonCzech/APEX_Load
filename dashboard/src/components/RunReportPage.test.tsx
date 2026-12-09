@@ -14,10 +14,13 @@ import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { rcaTestReportView, rcaTestResponse, rcaTestSummary } from './rca/rcaTestFixture'
 import timeAnatomyFixture from './runReport/__fixtures__/timeAnatomyReport.json'
 
+// manage_tests in the run's own project: the sign-off (assessment, annotations) and the builder follow it.
+const runProjectAccess = vi.hoisted(() => ({ manageTests: false }))
+
 vi.mock('../hooks/apiClient', async (importOriginal) => ({
   ...await importOriginal<typeof import('../hooks/apiClient')>(),
   // Annotations, and the empty candidate and saved lists a mounted comparison workspace asks for.
-  request: vi.fn(async (path: string) => path.includes('/baseline-candidates') ? { runs: [], total: 0 } : path.includes('/baseline-comparisons') ? { comparisons: [] } : { revision: 0, annotations: [] }),
+  request: vi.fn(async (path: string) => path.includes('/auth/effective-access') ? { resources: runProjectAccess.manageTests ? [{ operations: [{ id: 'manage_tests', allowed: true }] }] : [] } : path.includes('/baseline-candidates') ? { runs: [], total: 0 } : path.includes('/baseline-comparisons') ? { comparisons: [] } : { revision: 0, annotations: [] }),
 }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -253,6 +256,7 @@ describe('RunReportPage', () => {
   let onNavigateReport: Mock<(next: { lens?: 'executive' | 'engineer' | 'audit'; compare?: string }) => void>
 
   beforeEach(() => {
+    runProjectAccess.manageTests = false
     mocks.api.getTestReportAnnotations.mockResolvedValue({
       annotations: {
         test_id: 'run-1',
@@ -1164,6 +1168,7 @@ describe('RunReportPage', () => {
   })
 
   it('disables verdict saving when report annotations cannot be loaded', async () => {
+    runProjectAccess.manageTests = true
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = {
       verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'Automated verdict' },
@@ -1187,6 +1192,7 @@ describe('RunReportPage', () => {
   })
 
   it('preserves a verdict draft across a slow annotation load and guards lens changes', async () => {
+    runProjectAccess.manageTests = true
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = {
       verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'Automated verdict' },
@@ -1269,6 +1275,7 @@ describe('RunReportPage', () => {
   })
 
   it('does not apply an old-lens verdict save after the report lens changes', async () => {
+    runProjectAccess.manageTests = true
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = {
       verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'Automated verdict' },
@@ -1338,6 +1345,7 @@ describe('RunReportPage', () => {
   })
 
   it('reuses an in-flight verdict save when guarded navigation saves the same draft', async () => {
+    runProjectAccess.manageTests = true
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = {
       verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'Automated verdict' },
@@ -1395,6 +1403,7 @@ describe('RunReportPage', () => {
   })
 
   it('saves the verdict alone, keeping the commentary the page shows and its revision', async () => {
+    runProjectAccess.manageTests = true
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = {
       verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'Automated verdict' },
@@ -1451,6 +1460,7 @@ describe('RunReportPage', () => {
   })
 
   it('lists timeline annotations in Review & sign-off without double-nested disclosures and keeps Raw evidence downloads always open on Setup', async () => {
+    runProjectAccess.manageTests = true
     const prevHasArchive = mocks.archiveModel.hasArchive
     mocks.archiveModel.hasArchive = true
     try {
@@ -2102,6 +2112,7 @@ describe('RunReportPage', () => {
     })
 
     it('asks for the commentary of the page population and tags a narrative saved for another', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
       mocks.api.getTestReportAnnotations.mockResolvedValue({
@@ -2145,6 +2156,7 @@ describe('RunReportPage', () => {
     })
 
     it('requests the commentary without a report once the report has not arrived, so a verdict can still be saved', async () => {
+      runProjectAccess.manageTests = true
       vi.useFakeTimers()
       try {
         mocks.polling.test = buildTest('COMPLETE')
@@ -2170,6 +2182,7 @@ describe('RunReportPage', () => {
     })
 
     it('a verdict save under a non-default population sends no narrative to relabel', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
       mocks.api.getTestReportAnnotations.mockResolvedValue({
@@ -2303,14 +2316,8 @@ describe('RunReportPage', () => {
     it('keeps form controls off the Summary; Review & sign-off opens for editors only and asks before dropping unsaved edits', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
-      // The commentary editor follows the run's own project access (manage_tests there).
-      const { request } = await import('../hooks/apiClient')
-      const baseRequest = (request as Mock).getMockImplementation()!
-      ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
-        ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
-        : baseRequest(path, ...rest))
-      onTestFinished(() => { (request as Mock).mockImplementation(baseRequest) })
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      // Sign-off follows manage_tests in the run's own project, as the controller checks it.
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const summary = () => container.querySelector<HTMLElement>('[role="tabpanel"]')!
       expect(summary().querySelectorAll('textarea, select, input')).toHaveLength(0)
@@ -2321,7 +2328,10 @@ describe('RunReportPage', () => {
       expect(buttonByText(container, 'Review & sign-off')).toBeUndefined()
       expect(buttonByText(container, 'Commentary & notes')).toBeTruthy()
 
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      // An editor of the run's project gets the sign-off (a fresh mount reads the access again).
+      await act(async () => root.render(<div />))
+      runProjectAccess.manageTests = true
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       expect(summary().querySelectorAll('textarea, select, input')).toHaveLength(0)
       await openReview(container)
@@ -2353,27 +2363,24 @@ describe('RunReportPage', () => {
       expect(mocks.api.saveTestReportVerdict).not.toHaveBeenCalled()
     })
 
-    it('offers the commentary editor in the read-only drawer to a reader who may edit the commentary, and says so', async () => {
+    it('offers the sign-off to an editor of the run\'s own project even when the open project grants nothing', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
-      const { request } = await import('../hooks/apiClient')
-      const baseRequest = (request as Mock).getMockImplementation()!
-      ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
-        ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
-        : baseRequest(path, ...rest))
-      onTestFinished(() => { (request as Mock).mockImplementation(baseRequest) })
-      // manage_tests in the run's project, but not the assessment (no canPublishConfluence).
+      // manage_tests in the run's project only (no canPublishConfluence for the project the app has open):
+      // the controller accepts this user's verdict and annotation saves, so the drawer offers them.
+      runProjectAccess.manageTests = true
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
-      await act(async () => buttonByText(container, 'Commentary & notes')!.click())
-      await flush()
+      await openReview(container)
       const drawer = document.body.querySelector<HTMLElement>('[role="dialog"]')!
-      expect(drawer.querySelector('[data-testid="verdict-readonly"]')).not.toBeNull()
+      expect(drawer.textContent).toContain('Review & sign-off')
+      expect(drawer.querySelector('[data-testid="verdict"]')).not.toBeNull()
+      expect(drawer.querySelector('[data-testid="verdict-readonly"]')).toBeNull()
       expect(buttonByText(drawer, 'Edit Executive commentary & findings')).toBeTruthy()
-      expect(drawer.textContent).toContain('The analyst assessment and timeline annotations, to read. The commentary is edited in the report builder.')
     })
 
     it('takes the assessment the builder saved under another audience, so a later drawer save expects its revision', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
       Object.assign(mocks, { builderProps: null })
@@ -2420,6 +2427,7 @@ describe('RunReportPage', () => {
     })
 
     it('a drawer assessment draft started before a builder save expects its own revision, and the edit button asks before dropping it', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
       Object.assign(mocks, { builderProps: null })
@@ -2493,6 +2501,7 @@ describe('RunReportPage', () => {
     })
 
     it('a commentary-saved verdict refusal is not retried, and loading the latest assessment locks the drawer until it lands', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
       const executive = {
@@ -2547,6 +2556,7 @@ describe('RunReportPage', () => {
       const explanation = () => document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')!
       /** Refuses a drawer save, then starts "Load latest assessment" and holds its read; returns what resolves it. */
       const startLoadingLatest = async () => {
+        runProjectAccess.manageTests = true
         mocks.polling.test = buildTest('COMPLETE')
         mocks.archiveModel.archiveReport = failingReport()
         mocks.api.getTestReportAnnotations.mockImplementation(async (_id: string, lens: string) => ({ annotations: { ...executive, profile: lens, updated_at: `${lens}-rev-1`, verdict_explanation: `${lens} saved` }, sections: [] }))
@@ -2596,6 +2606,7 @@ describe('RunReportPage', () => {
     })
 
     it('a drawer draft started before any verdict was saved expects the zero revision', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
       mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: {
@@ -2615,6 +2626,7 @@ describe('RunReportPage', () => {
     })
 
     it('a clean drawer draft expects the revision a same-audience builder save set', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
       Object.assign(mocks, { builderProps: null })
@@ -2718,6 +2730,7 @@ describe('RunReportPage', () => {
     })
 
     it('closes without a prompt after a timeline annotation is added at a time past the start', async () => {
+      runProjectAccess.manageTests = true
       mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-05-12T20:00:00Z' }
       mocks.archiveModel.archiveReport = failingReport()
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
