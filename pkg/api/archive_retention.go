@@ -459,20 +459,20 @@ func (s *Server) pruneRunArchiveUnderFence(ctx context.Context, record *storage.
 		if outbox := s.runner.archiveFinalizationOutbox(); outbox != nil {
 			if s.runner.durableExecutionFence {
 				if fencedOutbox, ok := outbox.(interface {
-					DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, error)
+					DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, bool, error)
 				}); ok {
 					leaseOwner, leaseErr := s.runner.requireCurrentExecutionFenceToken()
 					if leaseErr != nil {
 						return leaseErr
 					}
-					deleted, err := fencedOutbox.DeleteArchiveFinalizationJobIfLeaseHeld(record.TestID, "", s.runner.executionLeaseName(), leaseOwner)
+					held, deleted, err := fencedOutbox.DeleteArchiveFinalizationJobIfLeaseHeld(record.TestID, "", s.runner.executionLeaseName(), leaseOwner)
 					if err != nil {
 						return fmt.Errorf("cancel archive finalization before prune: %w", err)
 					}
+					if !held {
+						return errNotExecutionLeader
+					}
 					if !deleted {
-						if !s.runner.isPrimaryExecutionLeader() {
-							return errNotExecutionLeader
-						}
 						if pending, getErr := outbox.GetArchiveFinalizationJob(record.TestID); getErr == nil && pending != nil {
 							_ = s.completeArchiveCleanupIntent(record.TestID)
 							return fmt.Errorf("archive finalization job %s is fenced by an active worker slot", record.TestID)

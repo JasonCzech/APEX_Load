@@ -39,6 +39,20 @@ func (s *SQLiteStore) ClaimReverseGeneratorIdentity(executionTargetID, generator
 	return s.claimReverseGeneratorIdentityInternal(executionTargetID, generatorID, false)
 }
 
+// GetReverseGeneratorOwner returns the owning execution_target_id for a reverse
+// generator identity, or sql.ErrNoRows when unowned.
+func (s *SQLiteStore) GetReverseGeneratorOwner(generatorID string) (string, error) {
+	trimmed := strings.TrimSpace(generatorID)
+	if trimmed == "" {
+		return "", errors.New("generator id is required")
+	}
+	var owner string
+	if err := s.db.QueryRow(`SELECT execution_target_id FROM reverse_generator_owners WHERE generator_id = ?`, trimmed).Scan(&owner); err != nil {
+		return "", err
+	}
+	return owner, nil
+}
+
 // ClaimReverseGeneratorIdentityIfTargetExists claims a reverse generator
 // identity while locking the referenced execution_targets row in the same
 // transaction so a concurrent delete cannot leave an orphaned ownership row.

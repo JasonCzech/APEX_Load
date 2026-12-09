@@ -148,9 +148,10 @@ type executionLeadership struct {
 	callbackRunning bool
 	callbackQueue   []leadershipCallbackEvent
 
-	mu        sync.Mutex
-	onAcquire func()
-	onAdmit   func()
+	mu            sync.Mutex
+	onAcquire     func()
+	onAdmit       func()
+	onFastForward func(slot int)
 	// onLoss is the loss cleanup, called with the durable generation of the
 	// term that ended (0 when none was confirmed): setOnLoss, setOnTermLoss.
 	onLoss             func(lostGeneration uint64)
@@ -593,6 +594,15 @@ func (l *executionLeadership) setOnAdmit(fn func()) {
 	}
 	l.mu.Lock()
 	l.onAdmit = fn
+	l.mu.Unlock()
+}
+
+func (l *executionLeadership) setOnFastForward(fn func(slot int)) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.onFastForward = fn
 	l.mu.Unlock()
 }
 
@@ -1130,10 +1140,15 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 	if !wasLeader && l.maxSlots > 1 {
 		l.setTargetSlotLocked(targetSlot)
 	}
+	fastForwarded := wasLeader && l.durableGeneration != 0 && leaseTerm.Generation > l.durableGeneration
+	onFastForward := l.onFastForward
+	fastForwardSlot := int(l.targetSlot.Load())
 	acquiredLeadership := l.installLeaseTermLocked(leaseOwnerID, leaseTerm, localLeaseDeadline)
 	l.mu.Unlock()
 	if acquiredLeadership {
 		slog.Info("execution leadership acquired", "lease", leaseName, "slot", targetSlot, "owner", leaseOwnerID)
+	} else if fastForwarded && onFastForward != nil {
+		go onFastForward(fastForwardSlot)
 	}
 	return true, true, false
 }
@@ -1149,10 +1164,101 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 // term itself (rotateExecutionTerm), so the next renewal continues that one.
 // l.mu must be held.
 func (l *executionLeadership) renewalFollowsAnotherTermLocked(leaseOwnerID string, leaseTerm *storage.SchedulerLease) bool {
-	if leaseTerm.PreviousOwnerKnown && leaseTerm.PreviousOwnerID != leaseOwnerID {
-		return true
+	if leaseTerm.PreviousOwnerKnown {
+		if leaseTerm.PreviousOwnerID != leaseOwnerID {
+			return true
+		}
+		if l.durableGeneration != 0 && leaseTerm.Generation != 0 && leaseTerm.Generation < l.durableGeneration {
+			return true
+		}
+		return false
 	}
 	return l.durableGeneration != 0 && leaseTerm.Generation != 0 && leaseTerm.Generation != l.durableGeneration
+}
+
+// withFastForwardedPrimaryLease runs fn while holding tickMu so Primary's in-memory
+// durableGeneration is updated atomically with any Q3 slot-0 fast-forward commit.
+func (l *executionLeadership) withFastForwardedPrimaryLease(ctx context.Context, fn func(ownerID string, generation uint64) error) error {
+	if l == nil {
+		return fn("", 0)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := lockMutexWithContext(ctx, &l.tickMu); err != nil {
+		return err
+	}
+	defer l.tickMu.Unlock()
+	l.mu.Lock()
+	if !l.leader.Load() || l.pendingLoss > 0 || l.durableGeneration == 0 || l.leaseExpiredLocked(l.clock()) || l.targetSlot.Load() != 0 {
+		l.mu.Unlock()
+		return errNotExecutionLeader
+	}
+	ownerID := l.leaseOwnerID
+	generation := l.durableGeneration
+	leaseName := l.effectiveLeaseNameLocked()
+	l.mu.Unlock()
+
+	err := fn(ownerID, generation)
+	if l.store != nil && leaseName != "" {
+		if reader, ok := l.store.(interface {
+			SchedulerLeaseStateContext(context.Context, string) (storage.SchedulerLeaseState, bool, error)
+		}); ok {
+			syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			state, found, readErr := reader.SchedulerLeaseStateContext(syncCtx, leaseName)
+			cancel()
+			if readErr == nil && found && state.OwnerID == ownerID && state.Generation > generation {
+				l.mu.Lock()
+				if l.leader.Load() && l.leaseOwnerID == ownerID && state.Generation > l.durableGeneration {
+					l.durableGeneration = state.Generation
+				}
+				l.mu.Unlock()
+			}
+		}
+	}
+	return err
+}
+
+// syncFastForwardedLeaseGeneration refreshes in-memory durableGeneration from the
+// database when Q3 rebind fast-forwards an idle worker slot's generation in place.
+func (l *executionLeadership) syncFastForwardedLeaseGeneration(ctx context.Context) bool {
+	if l == nil || l.store == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reader, ok := l.store.(interface {
+		SchedulerLeaseStateContext(context.Context, string) (storage.SchedulerLeaseState, bool, error)
+	})
+	if !ok {
+		return false
+	}
+	if err := lockMutexWithContext(ctx, &l.tickMu); err != nil {
+		return false
+	}
+	defer l.tickMu.Unlock()
+	l.mu.Lock()
+	if !l.leader.Load() || l.pendingLoss > 0 || l.durableGeneration == 0 {
+		l.mu.Unlock()
+		return false
+	}
+	ownerID := l.leaseOwnerID
+	leaseName := l.effectiveLeaseNameLocked()
+	prevGen := l.durableGeneration
+	l.mu.Unlock()
+
+	state, found, err := reader.SchedulerLeaseStateContext(ctx, leaseName)
+	if err != nil || !found || state.OwnerID != ownerID || state.Generation <= prevGen {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.leader.Load() && l.leaseOwnerID == ownerID && state.Generation > l.durableGeneration {
+		l.durableGeneration = state.Generation
+		return true
+	}
+	return false
 }
 
 // installLeaseTermLocked records a term the database confirmed for

@@ -564,7 +564,28 @@ func (b *distributedExecutionBackend) ActivateSlotBinding(slot int) bool {
 	changed := !b.slotTargetsBound || b.boundSlot != slot
 	b.slotTargetsBound = true
 	b.boundSlot = slot
+	if changed {
+		// SO-42: drop reverse-enrolled targets bound under the prior slot/role.
+		b.enrolledTargets = make(map[string]generatorTargetSpec)
+		b.rebuildTargetsLocked()
+	}
+	configured := make(map[string]struct{}, len(b.targets))
+	for _, spec := range b.targets {
+		configured[spec.Address] = struct{}{}
+	}
 	b.targetsMu.Unlock()
+	if changed {
+		b.identityMu.Lock()
+		for target, id := range b.targetIDs {
+			if _, ok := configured[target]; !ok {
+				delete(b.targetIDs, target)
+				if b.idTargets[id] == target {
+					delete(b.idTargets, id)
+				}
+			}
+		}
+		b.identityMu.Unlock()
+	}
 	return changed
 }
 
@@ -575,8 +596,12 @@ func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string
 		return
 	}
 	b.targetsMu.Lock()
+	changed := !b.slotTargetsBound || b.boundSlot != slot
 	b.slotTargetsBound = true
 	b.boundSlot = slot
+	if changed {
+		b.enrolledTargets = make(map[string]generatorTargetSpec)
+	}
 	b.targetsMu.Unlock()
 	b.SetTargets(targets)
 }

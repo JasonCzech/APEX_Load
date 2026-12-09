@@ -1,5 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# On-prem fixed-slot scale-out overlay: omits KEDA ScaledObjects and sizes worker
+# slot StatefulSets statically via slot-generators.yaml (replicas: 2 for slot 1
+# matching APEXLOAD_CONTROLLER_MAX_SLOTS=2 [slots 0 and 1], replicas: 0 for inactive slots 2..7).
 namespace: apexload
 resources:
   - ../onprem-ha

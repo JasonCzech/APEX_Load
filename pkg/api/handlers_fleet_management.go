@@ -133,6 +133,11 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	if err := s.validateCandidatePoolMembersForSlot(req.ExecutionSlot, req.Members, req.ID, ""); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if fencedCreator, supported := s.store.(interface {
 		CreateFleetPoolWithMembersIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember) (bool, error)
 	}); supported && s.runner != nil && s.runner.durableExecutionFence {
@@ -381,6 +386,19 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 	}
 	s.slotTopologyMu.Lock()
 	if err := s.validateCandidateSlotTargetDisjointness(existing.ExecutionSlot, memberTargets, existing.ID, excludeTargetID); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	membersForSlotCheck := req.Members
+	if membersForSlotCheck == nil {
+		membersForSlotCheck = existing.Members
+	}
+	memberCheckExcludeTargetID := ""
+	if targetMovesWithPool {
+		memberCheckExcludeTargetID = oldTargetID
+	}
+	if err := s.validateCandidatePoolMembersForSlot(existing.ExecutionSlot, membersForSlotCheck, existing.ID, memberCheckExcludeTargetID); err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -837,9 +855,13 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 				if pool == nil {
 					continue
 				}
-				members, memErr := s.store.ListFleetPoolMembers(pool.ID)
-				if memErr != nil {
-					continue
+				members := pool.Members
+				if members == nil {
+					loaded, memErr := s.store.ListFleetPoolMembers(pool.ID)
+					if memErr != nil {
+						continue
+					}
+					members = loaded
 				}
 				for _, m := range members {
 					if m != nil && strings.TrimSpace(m.GeneratorID) == generatorID {
@@ -856,7 +878,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 			}
 		}
 	}
-	if effectivePoolID != "" && effectiveTarget != "" {
+	if effectivePoolID != "" {
 		effectiveSlot := 0
 		if s.runner != nil {
 			effectiveSlot = s.runner.runnerExecutionSlot()
@@ -864,7 +886,14 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		if pool, poolErr := s.store.GetFleetPool(effectivePoolID); poolErr == nil && pool != nil {
 			effectiveSlot = pool.ExecutionSlot
 		}
-		if err := s.validateCandidateSlotTargetDisjointness(effectiveSlot, []string{effectiveTarget}, effectivePoolID, ""); err != nil {
+		if effectiveTarget != "" {
+			if err := s.validateCandidateSlotTargetDisjointness(effectiveSlot, []string{effectiveTarget}, effectivePoolID, ""); err != nil {
+				s.slotTopologyMu.Unlock()
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+		}
+		if err := s.validateCandidatePoolMembersForSlot(effectiveSlot, []*storage.FleetPoolMember{{GeneratorID: generatorID, Target: effectiveTarget}}, effectivePoolID, ""); err != nil {
 			s.slotTopologyMu.Unlock()
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -919,7 +948,9 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if s.scaleOutEnabled && s.runner != nil && (metadataPatch.FleetPoolIDSet || metadataPatch.Target != nil) {
-		_ = s.bindAndValidateSlotGeneratorTargets(ownSlot)
+		if err := s.bindAndValidateSlotGeneratorTargets(ownSlot); err != nil {
+			slog.Warn("failed to rebind generator targets after generator metadata patch", "generator_id", generatorID, "slot", ownSlot, "error", err)
+		}
 	}
 	s.recordAuditEvent(r, "generator.metadata.patch", "success", "generator", generatorID, "", map[string]any{
 		"cordoned": metadata.Cordoned,

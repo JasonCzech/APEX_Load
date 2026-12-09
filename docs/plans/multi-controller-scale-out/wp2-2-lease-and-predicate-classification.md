@@ -18,6 +18,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/archive_finalization_identity.go` | `executionLeaseName` | `slot` | Fenced finalization identity write. |
 | `pkg/api/archive_finalization_outbox.go` | `executionLeaseName`, `holdsExecutionLeadership`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` / `slot` | Worker slots process own active-window initial archives; slot 0 processes slot-0 and post-window refreshes (`WP3.3`). |
 | `pkg/api/archive_orphan_recovery.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Orphan archive recovery scoped to held slot (`WP3.3`). |
+| `pkg/api/archive_producer_intent.go` | `executionLeaseName` | `slot` | Producer archive finalization intent fenced under held execution slot (`SO-31`). |
 | `pkg/api/archive_published_recovery.go` | `isExecutionLeader` | `slot` | Published archive recovery scoped to held slot. |
 | `pkg/api/archive_retention.go` | `executionLeaseName`, `isPrimaryExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` | Installation-wide retention policy enforcement with slot-0 fenced outbox cancellation (`WP3.3`). |
 | `pkg/api/archive_source_retention.go` | `isExecutionLeader` | `slot` | Published archive source retirement scoped to own slot and idle retired slots (`WP3.3`). |

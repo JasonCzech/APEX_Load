@@ -83,7 +83,8 @@ func TestScaleOutWP34WP35WP36PostgresPoolRebindSequentialPlanAndMonitorIsolation
 		t.Fatalf("pool.ExecutionSlot = %d, want 0", pool.ExecutionSlot)
 	}
 
-	// Q3 fenced pool rebind on real PostgreSQL: slot 1 is held by worker -> 409; vacant slot 2 -> 200.
+	// Q3 (SO-20) fenced pool rebind on real PostgreSQL: slot 1 is held idle by worker -> 200 (fast-forwards slot 1);
+	// rebinding to slot 2 and back to slot 0 also succeeds and fast-forwards target slot lease generations.
 	if status, _, body := doJSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/system/execution-targets", map[string]any{
 		"id":                "pg-et-slot1-rebind",
 		"name":              "PG Target Slot 1 Rebind",
@@ -97,6 +98,8 @@ func TestScaleOutWP34WP35WP36PostgresPoolRebindSequentialPlanAndMonitorIsolation
 	}); status != http.StatusCreated {
 		t.Fatalf("create et slot 1 rebind: status=%d body=%s", status, string(body))
 	}
+	slot1LeaseName, _ := storage.ExecutionLeaseNameForSlot(1)
+	slot1BeforeRebind, _, _ := store.SchedulerLeaseStateContext(context.Background(), slot1LeaseName)
 	if status, _, body := doJSONRequest(t, http.MethodPut, primary.http.URL+"/api/v1/fleet/pools/"+pool.ID, map[string]any{
 		"name":                pool.Name,
 		"cloud_provider":      "static",
@@ -104,8 +107,12 @@ func TestScaleOutWP34WP35WP36PostgresPoolRebindSequentialPlanAndMonitorIsolation
 		"execution_target_id": "pg-et-slot1-rebind",
 		"min_generators":      0,
 		"max_generators":      2,
-	}); status != http.StatusConflict {
-		t.Fatalf("expected 409 rebinding pool to active slot 1, got status=%d body=%s", status, string(body))
+	}); status != http.StatusOK {
+		t.Fatalf("expected 200 rebinding idle pool to held idle slot 1, got status=%d body=%s", status, string(body))
+	}
+	slot1AfterRebind, _, _ := store.SchedulerLeaseStateContext(context.Background(), slot1LeaseName)
+	if slot1AfterRebind.Generation <= slot1BeforeRebind.Generation {
+		t.Fatalf("expected slot 1 lease generation > %d after Q3 rebind onto held idle slot 1, got %+v", slot1BeforeRebind.Generation, slot1AfterRebind)
 	}
 	if status, _, body := doJSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/system/execution-targets", map[string]any{
 		"id":                "pg-et-slot2-rebind",
