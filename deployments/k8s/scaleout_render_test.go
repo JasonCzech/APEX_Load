@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -208,8 +209,12 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			if wantMax := fmt.Sprintf("%d", wantMaxSlots); envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value != wantMax {
 				t.Fatalf("APEXLOAD_CONTROLLER_MAX_SLOTS = %q, want %s", envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value, wantMax)
 			}
-			if envs["APEXLOAD_CONTROLLER_STANDBYS"].Value == "" {
-				t.Fatalf("APEXLOAD_CONTROLLER_STANDBYS missing or empty")
+			standbysVal, convErr := strconv.Atoi(strings.TrimSpace(envs["APEXLOAD_CONTROLLER_STANDBYS"].Value))
+			if convErr != nil || standbysVal < 1 {
+				t.Fatalf("APEXLOAD_CONTROLLER_STANDBYS = %q, want integer >= 1 (err=%v)", envs["APEXLOAD_CONTROLLER_STANDBYS"].Value, convErr)
+			}
+			if wantReplicas >= 0 && wantReplicas < wantMaxSlots+standbysVal {
+				t.Fatalf("fixed-mode controller replicas = %d < maxSlots (%d) + standbys (%d)", wantReplicas, wantMaxSlots, standbysVal)
 			}
 			if envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value != "/var/run/secrets/apexload-peer/peer.key" {
 				t.Fatalf("APEXLOAD_CONTROLLER_PEER_KEY_FILE = %q", envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value)

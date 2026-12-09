@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 115,
-  "fingerprint": "dc3ceb8321c88a6deb94a90197fb5215bdcf5e0bc2d6cffe31c171ff8ad38096",
+  "version": 116,
+  "fingerprint": "bffd1e2b10f9f26cdeb3cc088ed4df341321735275a81f754b9b03fd8993f739",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -900,6 +900,7 @@
         {"name":"manual_drain_slots_json","type":"TEXT","not_null":true,"default":"'[]'"},
         {"name":"retired_slots_json","type":"TEXT","not_null":true,"default":"'[]'"},
         {"name":"retiring_instance_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"revision","type":"INTEGER","not_null":true,"default":"1"},
         {"name":"updated_at","type":"DATETIME","not_null":true,"default":"CURRENT_TIMESTAMP"}
       ],
       "checks": [
@@ -911,6 +912,17 @@
         {"name":"apexload_controller_scale_state_slot_guard_delete","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard_delete BEFORE DELETE ON controller_scale_state WHEN OLD.desired_slots > 1 OR OLD.held_desired_replicas > 0 OR OLD.draining_slots_json <> '[]' OR OLD.manual_drain_slots_json <> '[]' OR OLD.retired_slots_json <> '[]' OR OLD.retiring_instance_id <> '' BEGIN SELECT RAISE(ABORT, 'multi-controller scale-out state requires PostgreSQL'); END"},
         {"name":"apexload_controller_scale_state_slot_guard_insert","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard_insert BEFORE INSERT ON controller_scale_state WHEN NEW.desired_slots > 1 OR NEW.held_desired_replicas > 0 OR NEW.draining_slots_json <> '[]' OR NEW.manual_drain_slots_json <> '[]' OR NEW.retired_slots_json <> '[]' OR NEW.retiring_instance_id <> '' BEGIN SELECT RAISE(ABORT, 'multi-controller scale-out state requires PostgreSQL'); END"},
         {"name":"apexload_controller_scale_state_slot_guard_update","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard_update BEFORE UPDATE ON controller_scale_state WHEN NEW.desired_slots > 1 OR OLD.desired_slots > 1 OR NEW.held_desired_replicas > 0 OR OLD.held_desired_replicas > 0 OR NEW.draining_slots_json <> '[]' OR OLD.draining_slots_json <> '[]' OR NEW.manual_drain_slots_json <> '[]' OR OLD.manual_drain_slots_json <> '[]' OR NEW.retired_slots_json <> '[]' OR OLD.retired_slots_json <> '[]' OR NEW.retiring_instance_id <> '' OR OLD.retiring_instance_id <> '' BEGIN SELECT RAISE(ABORT, 'multi-controller scale-out state requires PostgreSQL'); END"}
+      ]
+    },
+    {
+      "name": "controller_slot_guard_state",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"id","type":"INTEGER"},
+        {"name":"slot_aware","type":"INTEGER","not_null":true,"default":"0"}
+      ],
+      "checks": [
+        "CHECK (id = 1)"
       ]
     },
     {

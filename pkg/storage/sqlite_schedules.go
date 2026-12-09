@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -1656,6 +1657,10 @@ func ExecutionSlotForLeaseName(name string) (int, bool) {
 }
 
 func resolveFencedExecutionSlot(leaseName string) (int, error) {
+	return resolveFencedExecutionSlotForMode(leaseName, testing.Testing())
+}
+
+func resolveFencedExecutionSlotForMode(leaseName string, allowTestSyntheticSlotZero bool) (int, error) {
 	leaseName = strings.TrimSpace(leaseName)
 	if leaseName == "" {
 		return 0, errors.New("scheduler lease name is required")
@@ -1663,8 +1668,11 @@ func resolveFencedExecutionSlot(leaseName string) (int, error) {
 	if slot, ok := ExecutionSlotForLeaseName(leaseName); ok {
 		return slot, nil
 	}
-	if strings.HasPrefix(leaseName, WorkerExecutionLeasePrefix) {
-		return 0, fmt.Errorf("invalid worker execution lease name %q", leaseName)
+	if strings.HasPrefix(leaseName, WorkerExecutionLeasePrefix) ||
+		leaseName == "scenario-scheduler" ||
+		strings.HasPrefix(leaseName, "secret-reference-mutation/") ||
+		!allowTestSyntheticSlotZero {
+		return 0, fmt.Errorf("invalid execution lease name %q", leaseName)
 	}
 	return 0, nil
 }

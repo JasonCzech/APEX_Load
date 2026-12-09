@@ -730,6 +730,10 @@ func statementHasReturning(query string) bool {
 	return postgresReturningClause.MatchString(sqlCodeOnly(query))
 }
 
+func statementIsRollbackToSavepoint(query string) bool {
+	return postgresRollbackToSavepoint.MatchString(sqlCodeOnly(query))
+}
+
 func (db *storeDB) Close() error {
 	err := db.db.Close()
 	if db.leaseDB != nil {
@@ -751,6 +755,12 @@ func (tx *storeTx) Exec(query string, args ...any) (sql.Result, error) {
 func (tx *storeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if err := tx.ensureSlotAware(ctx, query); err != nil {
 		return nil, tx.leaseDeadlineError(err)
+	}
+	if tx.dialect == storeDialectPostgres && !tx.readOnly && statementIsRollbackToSavepoint(query) {
+		// ROLLBACK TO SAVEPOINT undoes any transaction-local set_config calls
+		// made inside the savepoint, so force the next slot-guarded write to
+		// re-declare apexload.slot_aware = '1'.
+		tx.slotAwareDeclared = false
 	}
 	result, err := observedExecContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 	return result, tx.leaseDeadlineError(err)
@@ -862,9 +872,10 @@ var (
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)slot_aware\s*,\s*0\s*\)`), "COALESCE(${1}slot_aware, FALSE)"},
 		{regexp.MustCompile(`(?i)\bactive\s*=\s*1\b`), "active = TRUE"},
 	}
-	postgresReturningClause   = regexp.MustCompile(`(?i)\bRETURNING\b`)
-	postgresDMLStatement      = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE)\b`)
-	postgresSlotGuardedTables = regexp.MustCompile(`(?i)\b(tests|scheduler_leases|projects|capacity_reservations|replay_session_leases|test_quota_reservations|fleet_pools|execution_targets|provisioning_requests|capacity_instance_intents|controller_scale_state|live_tables)\b`)
+	postgresReturningClause     = regexp.MustCompile(`(?i)\bRETURNING\b`)
+	postgresRollbackToSavepoint = regexp.MustCompile(`(?i)^\s*ROLLBACK\s+(?:TRANSACTION\s+|WORK\s+)?TO\b`)
+	postgresDMLStatement        = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE)\b`)
+	postgresSlotGuardedTables   = regexp.MustCompile(`(?i)\b(tests|scheduler_leases|projects|capacity_reservations|replay_session_leases|test_quota_reservations|fleet_pools|execution_targets|provisioning_requests|capacity_instance_intents|controller_scale_state|live_tables)\b`)
 	// postgresDDLIntegerType widens every remaining DDL INTEGER to BIGINT. SQLite
 	// INTEGER is a 64-bit type, so the schema freely stores int64 values in it
 	// (duration_ns, cumulative_pause_ns, byte sizes, unix-ms stamps, lease

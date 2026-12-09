@@ -1,6 +1,6 @@
 package storage
 
-// reportAutoOutputsMigration (115) adds report_auto_outputs: the queue of
+// reportAutoOutputsMigration (116) adds report_auto_outputs: the queue of
 // reports a project template generates when a run's archive is first
 // committed (export track EX6.4). One row per run, template and output
 // format ("html", "pdf", "docx", "pptx", or "confluence" for the page the
@@ -14,7 +14,7 @@ package storage
 // key serves a run's list.
 func reportAutoOutputsMigration() schemaMigration {
 	return schemaMigration{
-		version: 115,
+		version: 116,
 		name:    "report-auto-outputs",
 		sqlite: []string{
 			`CREATE TABLE report_auto_outputs (

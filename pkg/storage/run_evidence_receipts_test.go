@@ -176,7 +176,7 @@ func testRunEvidenceReceiptFences(t *testing.T, s *SQLiteStore) {
 	if receipts, _ := s.ListRunEvidenceReceipts("fenced-run"); len(receipts) != 1 || receipts[0].SourceGeneration != "f2" || receipts[0].ExecutionGeneration != 5 {
 		t.Fatalf("generation 4 reset left %+v", receipts)
 	}
-	const lease = "receipt-fence-lease"
+	const lease = ExecutionLeaseName
 	ok, term, err := s.TryAcquireSchedulerLeaseTerm(lease, "controller-a", now, time.Minute)
 	if err != nil || !ok || term == nil {
 		t.Fatalf("acquire lease: %v %v", ok, err)
@@ -218,10 +218,13 @@ func testRunEvidenceReceiptFences(t *testing.T, s *SQLiteStore) {
 			t.Fatalf("a fenced accept wrote %+v", r)
 		}
 	}
+	if err := s.ReleaseSchedulerLease(lease, "controller-a"); err != nil {
+		t.Fatalf("release lease: %v", err)
+	}
 	// A takeover: once another controller holds a later term, the deposed
 	// controller's accept under its own term records nothing, and the new
 	// holder's does.
-	const takeover = "receipt-takeover-lease"
+	const takeover = ExecutionLeaseName
 	ok, deposedTerm, err := s.TryAcquireSchedulerLeaseTerm(takeover, "controller-old", now, 300*time.Millisecond)
 	if err != nil || !ok {
 		t.Fatalf("acquire old term: %v %v", ok, err)

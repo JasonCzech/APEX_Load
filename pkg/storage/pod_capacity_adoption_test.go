@@ -12,11 +12,15 @@ func TestAdoptPodCapacity(t *testing.T) { checkAdoptPodCapacity(t, newAtomicBind
 
 func checkAdoptPodCapacity(t *testing.T, s *SQLiteStore) {
 	t.Helper()
-	const name = "capacity-adoption"
+	const name = ExecutionLeaseName
 	ok, old, err := s.TryAcquireSchedulerLeaseTerm(name, "old", time.Now(), time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("old lease: %v", err)
 	}
+	defer func() {
+		_ = s.ReleaseSchedulerLease(name, "old")
+		_ = s.ReleaseSchedulerLease(name, "new")
+	}()
 	budget := protocol.CapacityVector{CPUCores: 4, MemoryMB: 1000, NetworkMbps: 100, VUsers: 100}
 	claims := []PodCapacityReservation{}
 	for _, target := range []string{"a", "b"} {
@@ -108,11 +112,15 @@ func TestAdoptPodCapacityRequiresEveryStandby(t *testing.T) {
 
 func checkAdoptStandbyPodCapacity(t *testing.T, s *SQLiteStore) {
 	t.Helper()
-	const name = "standby-capacity-adoption"
+	const name = ExecutionLeaseName
 	ok, old, err := s.TryAcquireSchedulerLeaseTerm(name, "standby-old", time.Now(), time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("old lease: %v", err)
 	}
+	defer func() {
+		_ = s.ReleaseSchedulerLease(name, "standby-old")
+		_ = s.ReleaseSchedulerLease(name, "standby-new")
+	}()
 	budget := protocol.CapacityVector{CPUCores: 4, MemoryMB: 1000, NetworkMbps: 100, VUsers: 100}
 	claims := []PodCapacityReservation{
 		{ReservationID: "standby-attempt", Revision: 1, Target: "standby-active", TestID: "standby-run", Incarnation: "active-pod", Generation: old.Generation, ModelVersion: protocol.CapacityReservationModel, Budget: budget, Demand: budget.Scale(.5), GroupPeaks: map[string]int32{"g": 50}},
@@ -181,11 +189,15 @@ func TestAdoptPodCapacityAcceptsCurrentTermStandby(t *testing.T) {
 // claim must not require it, while an old-term standby still must be included.
 func checkAdoptCurrentTermStandbyPodCapacity(t *testing.T, s *SQLiteStore) {
 	t.Helper()
-	const name = "current-term-standby-adoption"
+	const name = ExecutionLeaseName
 	ok, old, err := s.TryAcquireSchedulerLeaseTerm(name, "rollback-old", time.Now(), time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("old lease: %v", err)
 	}
+	defer func() {
+		_ = s.ReleaseSchedulerLease(name, "rollback-old")
+		_ = s.ReleaseSchedulerLease(name, "rollback-new")
+	}()
 	budget := protocol.CapacityVector{CPUCores: 4, MemoryMB: 1000, NetworkMbps: 100, VUsers: 100}
 	live := PodCapacityReservation{ReservationID: "rollback-attempt", Revision: 1, Target: "rollback-active", TestID: "rollback-run", Incarnation: "active-pod", Generation: old.Generation, ModelVersion: protocol.CapacityReservationModel, Budget: budget, Demand: budget.Scale(.5), GroupPeaks: map[string]int32{"g": 50}}
 	if err := s.ReservePodCapacity([]PodCapacityReservation{live}, name, "rollback-old", old.Generation); err != nil {

@@ -355,12 +355,12 @@ func (s *Server) isControllerSlotContentionAllowed(slot int) bool {
 		if !ok {
 			st, ok = s.ensureScaleOutStateLoadedForContention()
 		}
-		if !ok {
-			return true
-		}
-		if slices.Contains(st.DrainingSlots, slot) ||
+		if ok && (slices.Contains(st.DrainingSlots, slot) ||
 			slices.Contains(st.ManualDrainSlots, slot) ||
-			slices.Contains(st.RetiredSlots, slot) {
+			slices.Contains(st.RetiredSlots, slot)) {
+			return s.workerSlotNeedsOrphanRecovery(slot)
+		}
+		if slot >= 1 && s.fixedModeStandbyReserveBlocksSlot(slot) {
 			return s.workerSlotNeedsOrphanRecovery(slot)
 		}
 		return true
@@ -379,6 +379,111 @@ func (s *Server) isControllerSlotContentionAllowed(slot int) bool {
 		return s.workerSlotNeedsOrphanRecovery(slot)
 	}
 	return true
+}
+
+func (s *Server) fixedModeStandbyReserveBlocksSlot(slot int) bool {
+	if s == nil || s.scaleOutAutoscaling || slot < 1 {
+		return false
+	}
+	standbys := s.effectiveStandbys()
+	if standbys <= 0 || s.store == nil {
+		return false
+	}
+	registry, ok := s.store.(controllerInstanceStore)
+	if !ok || registry == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	records, err := registry.ListLiveControllerInstancesContext(ctx)
+	if err != nil {
+		// Fail closed on registry read errors for worker slots; orphan recovery in the caller still runs.
+		return true
+	}
+	liveNonRetiring := 0
+	seenSelf := false
+	seenControllers := make([]storage.ControllerInstanceRecord, 0, len(records))
+	registeredSlots := make(map[int]bool, len(records))
+	nonRetiringRegisteredSlots := make(map[int]bool, len(records))
+	liveHeldSlots := make(map[int]bool, len(records))
+	for _, rec := range records {
+		seenControllers = append(seenControllers, rec)
+		if rec.ExecutionSlot != nil && *rec.ExecutionSlot >= 0 {
+			registeredSlots[*rec.ExecutionSlot] = true
+			if !strings.EqualFold(strings.TrimSpace(rec.State), "retiring") {
+				nonRetiringRegisteredSlots[*rec.ExecutionSlot] = true
+			}
+		}
+		if rec.ID == s.controllerID {
+			seenSelf = true
+		}
+		if strings.EqualFold(strings.TrimSpace(rec.State), "retiring") {
+			continue
+		}
+		liveNonRetiring++
+	}
+	if !seenSelf && s.controllerID != "" && !s.isRetiringController() {
+		liveNonRetiring++
+	}
+	// Also count unregistered live slot lease holders (for example a freshly
+	// started worker that acquired a slot before its first registry heartbeat)
+	// without double-counting registered active or retiring controllers.
+	if leaseReader, ok := s.store.(interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}); ok && leaseReader != nil {
+		now := time.Now().UTC()
+		maxSlots := s.effectiveMaxSlots()
+		matchesKnownController := func(ownerID string) bool {
+			ownerID = strings.TrimSpace(ownerID)
+			if ownerID == "" {
+				return true
+			}
+			if s.controllerID != "" && (ownerID == s.controllerID || strings.HasPrefix(ownerID, s.controllerID+"/")) {
+				return true
+			}
+			for _, rec := range seenControllers {
+				if rec.ID == "" {
+					continue
+				}
+				if ownerID == rec.ID ||
+					(rec.ProcessNonce != "" && strings.HasPrefix(ownerID, rec.ID+"/"+rec.ProcessNonce+"/")) ||
+					strings.HasPrefix(ownerID, rec.ID+"/") {
+					return true
+				}
+			}
+			return false
+		}
+		for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
+			leaseName, nameErr := storage.ExecutionLeaseNameForSlot(candidateSlot)
+			if nameErr != nil {
+				continue
+			}
+			state, found, readErr := leaseReader.SchedulerLeaseStateContext(ctx, leaseName)
+			if readErr != nil || !found || state.Expired || !state.ExpiresAt.After(now) {
+				continue
+			}
+			liveHeldSlots[candidateSlot] = true
+			if !registeredSlots[candidateSlot] && !matchesKnownController(state.OwnerID) {
+				liveNonRetiring++
+			}
+		}
+	}
+	if liveNonRetiring <= 0 {
+		return true
+	}
+	allowedSlots := max(1, liveNonRetiring-standbys)
+	st, hasState := s.cachedScaleOutState()
+	ordinal := 0
+	for candidateSlot := 0; candidateSlot < slot; candidateSlot++ {
+		if candidateSlot > 0 && hasState &&
+			slices.Contains(st.RetiredSlots, candidateSlot) &&
+			!liveHeldSlots[candidateSlot] &&
+			!nonRetiringRegisteredSlots[candidateSlot] {
+			continue
+		}
+		ordinal++
+	}
+	return ordinal >= allowedSlots
 }
 
 func (s *Server) maybeReleaseRetiredWorkerSlot() {

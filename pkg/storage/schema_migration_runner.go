@@ -116,6 +116,7 @@ var schemaMigrations = []schemaMigration{
 	controllerScaleStateMigration(),
 	reportDefinitionsMigration(),
 	scaleoutPhase5HardeningMigration(),
+	scaleoutSlotGuardAndScaleRevisionMigration(),
 	reportAutoOutputsMigration(),
 }
 

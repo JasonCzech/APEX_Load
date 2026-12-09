@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 115,
-  "fingerprint": "4df4dd2cfa518e7186c018646a5c16586c372af642e3f07fd411d407abedefe7",
+  "version": 116,
+  "fingerprint": "42754db2662592c97d57863ddded0b60a8614ba5bb98af59d80679b4577b5701",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -895,6 +895,7 @@
         {"name":"manual_drain_slots_json","type":"text","not_null":true,"default":"'[]'::text"},
         {"name":"retired_slots_json","type":"text","not_null":true,"default":"'[]'::text"},
         {"name":"retiring_instance_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"revision","type":"bigint","not_null":true,"default":"1"},
         {"name":"updated_at","type":"timestamp with time zone","not_null":true,"default":"CURRENT_TIMESTAMP"}
       ],
       "indexes": [
@@ -907,6 +908,20 @@
       ],
       "triggers": [
         {"name":"apexload_controller_scale_state_slot_guard","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON controller_scale_state FOR EACH ROW EXECUTE FUNCTION apexload_guard_controller_scale_state_slot()"}
+      ]
+    },
+    {
+      "name": "controller_slot_guard_state",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"id","type":"bigint","not_null":true},
+        {"name":"slot_aware","type":"boolean","not_null":true,"default":"false"}
+      ],
+      "indexes": [
+        {"name":"controller_slot_guard_state_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "controller_slot_guard_state_singleton CHECK ((id = 1))"
       ]
     },
     {

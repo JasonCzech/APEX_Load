@@ -159,7 +159,8 @@ func writeEvacuationGuardForTest(t *testing.T, store *storage.SQLiteStore, run *
 	if err != nil {
 		t.Fatal(err)
 	}
-	const lease, owner = "fail-closed-guard", "fail-closed-owner"
+	const owner = "fail-closed-owner"
+	lease := storage.ExecutionLeaseName
 	if held, err := store.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
 		t.Fatalf("lease = %v, %v", held, err)
 	}
@@ -270,7 +271,7 @@ func TestReuseAfterTheCheckpointReplacedTheGuardIsRequired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(run.ID, string(raw), "fail-closed-guard", "fail-closed-owner"); err != nil || result != storage.TestStatusTransitionUpdated {
+	if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(run.ID, string(raw), storage.ExecutionLeaseName, "fail-closed-owner"); err != nil || result != storage.TestStatusTransitionUpdated {
 		t.Fatalf("continuity checkpoint = %v, %v", result, err)
 	}
 	if err := tr.recordReplacedArchiveSources(run, nil, nil); err != nil {
