@@ -156,12 +156,21 @@ drawer, sends the verdict alone (`verdict_only` on
 `PUT /api/v1/tests/{id}/report/annotations`): the audience's commentary is
 left as stored, so the save never conflicts with another editor's commentary
 and does not wait for the run's archive. A commentary save answers 503
-(`report_archive_unavailable`, nothing saved) only while the run's archive
-cannot be read for a moment; try it again shortly. The refusal is bounded:
-once the archive has failed five times in a row over at least ten minutes
-(failures more than 30 minutes apart start over), the controller treats it as
-having no archive and the save goes through, as for a run without one; a
-successful read resets the count. The count is kept in memory per controller.
+(`report_archive_unavailable`, nothing saved, with `Retry-After`) only while
+the run's archive cannot be read for a moment; try it again shortly. When the
+archive itself fails (an object-store read, a read of its own files, or a
+download that runs out of the materialization timeout), the refusal is
+bounded: once five commentary saves in a row have failed that way over at
+least ten minutes, the controller treats the run as having no archive and the
+save goes through, as for a run without one. The refusal says how many more
+failed attempts and minutes that takes. Only a successful read of the archive
+(a save's, or a page's loading the commentary) starts the count over; however
+far apart the saves are, they add up until then. Page views that fail are not
+counted. A failure of the controller rather than the archive (a metadata
+store read, a wait for its turn to read the archive, the reader budget,
+opening the bucket with the configured credentials, writing the local staging
+copy) is refused for as long as it lasts and never counts. The count is kept
+in memory per controller.
 
 ## Exports
 

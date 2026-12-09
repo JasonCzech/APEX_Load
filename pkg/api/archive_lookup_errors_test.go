@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -243,9 +244,7 @@ func TestArchiveObjectReadProviderMappings(t *testing.T) {
 		"GCS wrapped not exist":   {gcerrors.NotFound, fmt.Errorf("storage: read: %w", cloudstorage.ErrObjectNotExist)},
 		"GCS 404":                 {gcerrors.NotFound, &googleapi.Error{Code: 404, Message: "No such object"}},
 		"Azure BlobNotFound":      {gcerrors.NotFound, &azcore.ResponseError{StatusCode: 404, ErrorCode: "BlobNotFound"}},
-		"Azure 404 without code":  {gcerrors.NotFound, &azcore.ResponseError{StatusCode: 404}},
 		"S3 NoSuchKey type":       {gcerrors.NotFound, &s3types.NoSuchKey{}},
-		"S3 NotFound type":        {gcerrors.NotFound, &s3types.NotFound{}},
 		"S3 NoSuchKey API code":   {gcerrors.NotFound, &smithy.GenericAPIError{Code: "NoSuchKey"}},
 		"S3 wrapped in operation": {gcerrors.NotFound, &smithy.OperationError{ServiceID: "S3", OperationName: "GetObject", Err: &s3types.NoSuchKey{}}},
 		"invalid argument":        {gcerrors.InvalidArgument, errors.New("blob: key must be a valid UTF-8 string")},
@@ -267,12 +266,21 @@ func TestArchiveObjectReadProviderMappings(t *testing.T) {
 		// azureblob.ErrorCode: "no such host" -> NotFound.
 		"Azure DNS mapped NotFound": {gcerrors.NotFound, &net.DNSError{Err: "no such host", Name: "acct.blob.core.windows.net", IsNotFound: true}},
 		"Azure ContainerNotFound":   {gcerrors.NotFound, &azcore.ResponseError{StatusCode: 404, ErrorCode: "ContainerNotFound"}},
-		"Azure 503":                 {gcerrors.Unknown, &azcore.ResponseError{StatusCode: 503, ErrorCode: "ServerBusy"}},
-		"GCS 503":                   {gcerrors.Unknown, &googleapi.Error{Code: 503}},
-		"S3 NoSuchBucket":           {gcerrors.NotFound, &smithy.GenericAPIError{Code: "NoSuchBucket"}},
-		"S3 AccessDenied":           {gcerrors.PermissionDenied, &smithy.GenericAPIError{Code: "AccessDenied"}},
-		"S3 SlowDown":               {gcerrors.Unknown, &smithy.GenericAPIError{Code: "SlowDown"}},
-		"unconfirmed NotFound":      {gcerrors.NotFound, providerError{"NoSuchKey-looking text"}},
+		// A 404 without the BlobNotFound code may be a proxy or a misrouted
+		// endpoint's.
+		"Azure 404 without code": {gcerrors.NotFound, &azcore.ResponseError{StatusCode: 404}},
+		// s3types.NotFound comes only from Head requests; GetObject reports
+		// a 404 with no body (a proxy's, a misrouted endpoint's) as a generic
+		// "NotFound" API error.
+		"S3 NotFound type":     {gcerrors.NotFound, &s3types.NotFound{}},
+		"S3 empty-body 404":    {gcerrors.NotFound, &smithy.GenericAPIError{Code: "NotFound"}},
+		"S3 wrapped empty 404": {gcerrors.NotFound, &smithy.OperationError{ServiceID: "S3", OperationName: "GetObject", Err: &smithy.GenericAPIError{Code: "NotFound"}}},
+		"Azure 503":            {gcerrors.Unknown, &azcore.ResponseError{StatusCode: 503, ErrorCode: "ServerBusy"}},
+		"GCS 503":              {gcerrors.Unknown, &googleapi.Error{Code: 503}},
+		"S3 NoSuchBucket":      {gcerrors.NotFound, &smithy.GenericAPIError{Code: "NoSuchBucket"}},
+		"S3 AccessDenied":      {gcerrors.PermissionDenied, &smithy.GenericAPIError{Code: "AccessDenied"}},
+		"S3 SlowDown":          {gcerrors.Unknown, &smithy.GenericAPIError{Code: "SlowDown"}},
+		"unconfirmed NotFound": {gcerrors.NotFound, providerError{"NoSuchKey-looking text"}},
 		// A missing credentials file wraps ENOENT inside a provider error.
 		"credentials file missing": {gcerrors.Unknown, fmt.Errorf("google: error getting credentials: %w", &os.PathError{Op: "open", Path: "/var/secrets/key.json", Err: syscall.ENOENT})},
 	}
@@ -280,6 +288,10 @@ func TestArchiveObjectReadProviderMappings(t *testing.T) {
 		err := objectReadError(t, tc.code, tc.err)
 		if !isTransientArchiveError(err) {
 			t.Errorf("%s (%v): want transient", name, err)
+		}
+		// An object read failing is the archive's: it counts toward the bound.
+		if !errors.Is(err, errRunArchiveFailing) {
+			t.Errorf("%s (%v): not marked as the archive's failure", name, err)
 		}
 	}
 
@@ -326,39 +338,49 @@ func TestArchiveConfigDependentFailuresStayTransient(t *testing.T) {
 	}
 }
 
-// A run's archive that keeps failing with a transient error is treated as
-// absent once the failures have lasted the bound; a success, or a long gap,
-// starts over.
+// A run's archive that keeps failing with a failure of its own is treated as
+// absent once the failures have lasted the bound; a success starts over. Each
+// failure reports how many more failed attempts and how much more time the
+// bound needs.
 func TestArchiveUnavailableTrackerBound(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	tracker := &archiveUnavailableTracker{now: func() time.Time { return now }}
 	step := archiveUnavailableMaxSpan / (archiveUnavailableMaxFailures - 1)
 	for i := 0; i < archiveUnavailableMaxFailures-1; i++ {
-		if tracker.failed("run") {
-			t.Fatalf("failure %d tripped the bound", i+1)
+		state := tracker.failed("run")
+		want := archiveUnavailableState{remainingFailures: archiveUnavailableMaxFailures - 1 - i, remainingSpan: archiveUnavailableMaxSpan - time.Duration(i)*step}
+		if state != want {
+			t.Fatalf("failure %d = %+v, want %+v", i+1, state, want)
 		}
 		now = now.Add(step)
 	}
-	if !tracker.failed("run") {
-		t.Fatal("failures past the bound did not trip it")
+	if state := tracker.failed("run"); !state.exhausted || state.remainingFailures != 0 || state.remainingSpan != 0 {
+		t.Fatalf("failures past the bound = %+v, want exhausted", state)
 	}
 	tracker.succeeded("run")
-	if tracker.failed("run") {
+	if tracker.failed("run").exhausted {
 		t.Fatal("a success did not reset the streak")
 	}
 
-	// Many failures in a short time do not trip it.
+	// Many failures in a short time do not trip it; the time left is stated.
 	for i := 0; i < 50; i++ {
-		if tracker.failed("burst") {
-			t.Fatal("a burst within the span tripped the bound")
+		if state := tracker.failed("burst"); state.exhausted || state.remainingFailures != max(0, archiveUnavailableMaxFailures-1-i) || state.remainingSpan != archiveUnavailableMaxSpan {
+			t.Fatalf("burst failure %d = %+v", i+1, state)
 		}
 	}
-	// Failures spread wider than the gap never add up.
-	for i := 0; i < 2*archiveUnavailableMaxFailures; i++ {
-		now = now.Add(archiveUnavailableStreakGap + time.Minute)
-		if tracker.failed("sparse") {
-			t.Fatal("failures separated by long gaps tripped the bound")
+	// No gap starts a streak over: failures hours apart, with no successful
+	// read between, add up.
+	for i := 0; i < archiveUnavailableMaxFailures; i++ {
+		state := tracker.failed("sparse")
+		if state.exhausted != (i == archiveUnavailableMaxFailures-1) {
+			t.Fatalf("sparse failure %d = %+v", i+1, state)
 		}
+		now = now.Add(6 * time.Hour)
+	}
+	// A clock stepped back past the last failure starts over.
+	now = now.Add(-7 * time.Hour)
+	if state := tracker.failed("sparse"); state.exhausted || state.remainingFailures != archiveUnavailableMaxFailures-1 {
+		t.Fatalf("failure after the clock stepped back = %+v, want a new streak", state)
 	}
 
 	// Memory stays bounded.
@@ -388,4 +410,100 @@ func TestArchiveUnavailableTrackerBound(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// Only a failure the archive itself caused counts toward the bound of
+// archiveUnavailableTracker (errRunArchiveFailing): an object read, a read of
+// its own local files, a download the materialization timeout cut off. A
+// controller-side failure stays transient but is never counted.
+func TestArchiveFailureAttribution(t *testing.T) {
+	ctx := context.Background()
+	overBudget := archiveMaterializations.admitActiveBytes(ctx, &archiveMaterializationEntry{}, 10, 5)
+	configChanged := archiveMaterializations.admitActiveBytes(ctx, &archiveMaterializationEntry{budgetBytes: 5}, 10, 100)
+
+	// A local staging write that fails: the destination root is a file.
+	source := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(source, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "run", "a.jsonl"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bucket, err := fileblob.OpenBucket(source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bucket.Close()
+
+	expired, cancel := context.WithTimeout(ctx, time.Nanosecond)
+	defer cancel()
+	<-expired.Done()
+	parentEnded, cancelParent := context.WithCancel(ctx)
+	cancelParent()
+	timedOut := fmt.Errorf("download archive artifact a.jsonl: %w", context.DeadlineExceeded)
+
+	controller := map[string]error{
+		"store read":                     markRunArchiveLookupTransient(errors.New("database is locked")),
+		"reservation wait":               fmt.Errorf("wait to materialize archive %q: %w", "run", context.DeadlineExceeded),
+		"over active reader budget":      overBudget,
+		"admission configuration change": configChanged,
+		"bucket open":                    markRunArchiveReadRetryable(fmt.Errorf("open bucket: %w", &os.PathError{Op: "open", Path: "/var/secrets/key.json", Err: syscall.ENOENT})),
+		"EMFILE local read":              markArchiveLocalReadError(&os.PathError{Op: "open", Path: "transactions.jsonl", Err: syscall.EMFILE}),
+		"ENFILE local read":              markArchiveLocalReadError(&os.PathError{Op: "open", Path: "transactions.jsonl", Err: syscall.ENFILE}),
+		"canceled local read":            markArchiveLocalReadError(context.Canceled),
+		"timeout spent waiting":          markArchiveDownloadTimeout(ctx, expired, timedOut, time.Second, time.Minute),
+		"caller's context ended":         markArchiveDownloadTimeout(parentEnded, expired, timedOut, time.Minute, time.Minute),
+		"download failed before timeout": markArchiveDownloadTimeout(ctx, ctx, errors.New("write: no space left on device"), time.Minute, time.Minute),
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		// A staging directory the controller cannot write to: the object
+		// was read, the local write failed.
+		staging := t.TempDir()
+		if err := os.Chmod(staging, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(staging, 0o755) })
+		_, controller["staging write"] = downloadArchiveObjectToFile(ctx, bucket, "run/a.jsonl", staging, "a.jsonl", 1024)
+	}
+	for name, err := range controller {
+		if err == nil || !isTransientArchiveError(err) {
+			t.Errorf("%s (%v): want transient", name, err)
+		}
+		if errors.Is(err, errRunArchiveFailing) {
+			t.Errorf("%s (%v): a controller-side failure is marked as the archive's", name, err)
+		}
+	}
+
+	archive := map[string]error{
+		"object read":              objectReadError(t, gcerrors.Unknown, providerError{"SlowDown"}),
+		"wrapped object read":      fmt.Errorf("download archive manifest: %w", objectReadError(t, gcerrors.Internal, providerError{"internal"})),
+		"object read GCS 403":      objectReadError(t, gcerrors.NotFound, &googleapi.Error{Code: 403}),
+		"object read Azure no DNS": objectReadError(t, gcerrors.NotFound, &net.DNSError{Err: "no such host", IsNotFound: true}),
+		"EIO local read":           markArchiveLocalReadError(&os.PathError{Op: "read", Path: "transactions.jsonl", Err: syscall.EIO}),
+		"download timed out":       markArchiveDownloadTimeout(ctx, expired, timedOut, 40*time.Second, time.Minute),
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "a.jsonl"), []byte("{}\n"), 0); err != nil {
+			t.Fatal(err)
+		}
+		_, _, denied := openArchiveArtifactForRead(root, "a.jsonl")
+		archive["local file permission denied"] = denied
+	}
+	for name, err := range archive {
+		if err == nil || !isTransientArchiveError(err) || !errors.Is(err, errRunArchiveFailing) {
+			t.Errorf("%s (%v): want a transient failure marked as the archive's", name, err)
+		}
+	}
+
+	// The mark keeps the message and the cause.
+	cause := &os.PathError{Op: "read", Path: "x", Err: syscall.EIO}
+	marked := markArchiveLocalReadError(cause)
+	var pathErr *os.PathError
+	if marked.Error() != cause.Error() || !errors.As(marked, &pathErr) || pathErr != cause {
+		t.Fatalf("marked = %v", marked)
+	}
+	if markRunArchiveFailing(nil) != nil || markArchiveLocalReadError(nil) != nil {
+		t.Fatal("marking nil returned an error")
+	}
 }

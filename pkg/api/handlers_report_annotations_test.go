@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -774,6 +775,43 @@ func TestHAArchiveLookupFailureIsRetryable(t *testing.T) {
 	}
 }
 
+// A failure that is the controller's, not the archive's (here the shared
+// store cannot be read), is refused however long it lasts: it never counts
+// toward the bound, so a controller incident cannot make an archive look
+// absent and freeze resent generated text. The refusal promises no end.
+func TestControllerArchiveFailureNeverEndsRefusals(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	_, shown, _ := getNarrative(t, server, "profile=engineer")
+	now := time.Now()
+	server.archiveUnavailable.now = func() time.Time { return now }
+	server.runner.leadership = &executionLeadership{now: time.Now}
+	server.runner.archiveStore = failingArchiveStore{server.runner.archiveStore}
+	server.archiveReadCaches().reports.deleteTest("narrative-run")
+
+	sent := resendWithVerdict(shown, "", "")
+	sent.SectionComments = map[string]string{"overview": "Hand-written overview.", "performance": shown.SectionComments["performance"]}
+	for i := 0; i < 3*archiveUnavailableMaxFailures; i++ {
+		resp := putReportAnnotations(t, server, "narrative-run", "engineer", sent)
+		body := reportAnnotationsErrorBody(t, resp)
+		if resp.Code != http.StatusServiceUnavailable || body["code"] != reportArchiveUnavailableCode {
+			t.Fatalf("PUT %d with a failing store = %d %s, want 503", i+1, resp.Code, resp.Body.String())
+		}
+		if strings.Contains(body["error"], "no longer refused") {
+			t.Fatalf("PUT %d refusal = %q, promises an end to a controller-side failure", i+1, body["error"])
+		}
+		now = now.Add(archiveUnavailableMaxSpan)
+	}
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
+		t.Fatalf("refused saves stored commentary %+v %v", stored, err)
+	}
+	server.archiveUnavailable.mu.Lock()
+	tracked := len(server.archiveUnavailable.streaks)
+	server.archiveUnavailable.mu.Unlock()
+	if tracked != 0 {
+		t.Fatalf("controller-side failures tracked %d streaks, want none", tracked)
+	}
+}
+
 // scanFailingArchiveStore returns a run archive row that does not decode:
 // scanErr is a real database/sql scan failure (realSQLScanError).
 type scanFailingArchiveStore struct {
@@ -874,10 +912,11 @@ func TestArchiveIOFailureRefusesResentGeneratedText(t *testing.T) {
 	}
 }
 
-// An archive that keeps failing with a transient error does not refuse
-// commentary saves forever: once its failures have lasted the bound
+// An archive that keeps failing with a transient error of its own does not
+// refuse commentary saves forever: once its failures have lasted the bound
 // (archiveUnavailableTracker) it counts as no archive and the save goes
-// through.
+// through. Each refusal says when refusals stop; attempts hours apart still
+// add up, and page views that fail meanwhile are not counted.
 func TestArchiveTransientFailureBoundEndsRefusals(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("file permissions do not deny this user a read")
@@ -897,13 +936,27 @@ func TestArchiveTransientFailureBoundEndsRefusals(t *testing.T) {
 
 	sent := resendWithVerdict(shown, "", "")
 	sent.SectionComments = map[string]string{"overview": "Hand-written overview."}
-	step := archiveUnavailableMaxSpan / (archiveUnavailableMaxFailures - 1)
+	wantWhen := []string{
+		"after 4 more failed attempts made over at least 10 more minutes",
+		"after 3 more failed attempts",
+		"after 2 more failed attempts",
+		"after 1 more failed attempt (",
+	}
 	for i := 0; i < archiveUnavailableMaxFailures-1; i++ {
 		resp := putReportAnnotations(t, server, "narrative-run", "engineer", sent)
-		if resp.Code != http.StatusServiceUnavailable || reportAnnotationsErrorBody(t, resp)["code"] != reportArchiveUnavailableCode {
+		body := reportAnnotationsErrorBody(t, resp)
+		if resp.Code != http.StatusServiceUnavailable || body["code"] != reportArchiveUnavailableCode || resp.Header().Get("Retry-After") != strconv.Itoa(reportArchiveUnavailableRetryAfterSeconds) {
 			t.Fatalf("PUT %d within the bound = %d %s, want 503", i+1, resp.Code, resp.Body.String())
 		}
-		now = now.Add(step)
+		if !strings.Contains(body["error"], "saves are no longer refused "+wantWhen[i]) {
+			t.Fatalf("PUT %d refusal = %q, want it to say refusals stop %q", i+1, body["error"], wantWhen[i])
+		}
+		// A page view that fails is no save attempt: not counted.
+		for j := 0; j < archiveUnavailableMaxFailures; j++ {
+			getNarrative(t, server, "profile=engineer")
+		}
+		// Far longer apart than any gap: still one streak.
+		now = now.Add(3 * time.Hour)
 	}
 	saveNarrative(t, server, "engineer", sent)
 	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")

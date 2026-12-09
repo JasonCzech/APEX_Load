@@ -963,7 +963,8 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 	if err != nil {
 		return nil, err
 	}
-	boundedCtx, cancel := context.WithTimeout(ctx, configuredArchiveMaterializationTimeout())
+	timeout := configuredArchiveMaterializationTimeout()
+	boundedCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	entry, err := archiveMaterializations.reserve(boundedCtx, key)
 	if err != nil {
@@ -1012,9 +1013,12 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 		// credentials file wraps ENOENT), never on the archive.
 		return nil, markRunArchiveReadRetryable(err)
 	}
+	downloadStarted := time.Now()
 	if err := materializeArchiveFromBucketWithLimit(boundedCtx, bucket, backend, record, maximumBytes); err != nil {
 		_ = bucket.Close()
-		return nil, err
+		// Object reads mark their own failures; a download the timeout cut
+		// off is the archive's only when the download had most of it.
+		return nil, markArchiveDownloadTimeout(ctx, boundedCtx, err, time.Since(downloadStarted), timeout)
 	}
 	if err := bucket.Close(); err != nil {
 		return nil, fmt.Errorf("close archive object bucket: %w", err)
@@ -1086,7 +1090,8 @@ func archiveMaterializationRuntime(configured archiveBackendRuntime, record *sto
 	}
 	// The source identity is checked against the configured endpoint and
 	// account, so a mismatch may be a configuration in change: not marked
-	// permanent (the bound on transient failures covers one that stays).
+	// permanent, and not the archive's failure (errRunArchiveFailing), so a
+	// commentary save is refused until the configuration matches.
 	if err := validatePersistedArchiveSource(configured, recordedBackend, parsed.Host, prefix); err != nil {
 		return archiveBackendRuntime{}, err
 	}
@@ -1608,13 +1613,20 @@ func createArchiveArtifactExclusive(rootPath, name string, perm os.FileMode, cre
 	return root.OpenFile(filepath.FromSlash(normalized), os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 }
 
+// openArchiveArtifactForRead opens name under an archive's local root for
+// reading. A failure is a read of the archive's own files
+// (markArchiveLocalReadError).
 func openArchiveArtifactForRead(rootPath, name string) (*os.File, os.FileInfo, error) {
 	root, err := openArchiveDirectoryNoSymlink(rootPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, markArchiveLocalReadError(err)
 	}
 	defer root.Close()
-	return openArchiveArtifactForReadAt(root, name)
+	file, info, err := openArchiveArtifactForReadAt(root, name)
+	if err != nil {
+		return nil, nil, markArchiveLocalReadError(err)
+	}
+	return file, info, nil
 }
 
 func loadRunArchiveManifestFromRecord(record *storage.RunArchiveRecord) (*RunArchiveManifest, error) {
@@ -1639,7 +1651,7 @@ func loadRunArchiveManifestFromRecord(record *storage.RunArchiveRecord) (*RunArc
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxArchiveManifestDownloadBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, markArchiveLocalReadError(err)
 	}
 	if int64(len(data)) > maxArchiveManifestDownloadBytes {
 		return nil, runArchiveUnreadableErrorf("archive manifest exceeds %d bytes", maxArchiveManifestDownloadBytes)

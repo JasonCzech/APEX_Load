@@ -44,8 +44,21 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
 // finding names its hypothesis and analysis in its root cause.
 const sameFinding = (a: ReportFinding, b: ReportFinding) => a.title === b.title && a.root_cause === b.root_cause
 
-/** What a finding save refused with 503 (report_archive_unavailable) says. */
+/** What a finding save refused with 503 says when the server gave no reason of its own. */
 export const REPORT_ARCHIVE_UNAVAILABLE_MESSAGE = 'The finding was not added: the run\'s archived report could not be read just now. Try again shortly.'
+
+/** The code of a save refused, with nothing saved, because the run's archive could not be read just now. */
+export const REPORT_ARCHIVE_UNAVAILABLE_CODE = 'report_archive_unavailable'
+
+// reportArchiveUnavailableMessage is what a finding save refused with 503
+// says: the server's own reason for a report_archive_unavailable refusal
+// (which also says when refusals stop if the archive keeps failing),
+// otherwise the fixed message.
+function reportArchiveUnavailableMessage(error: unknown): string {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown }
+  const reason = typeof message === 'string' ? message.trim().replace(/\.$/, '') : ''
+  return code === REPORT_ARCHIVE_UNAVAILABLE_CODE && reason ? `The finding was not added: ${reason}.` : REPORT_ARCHIVE_UNAVAILABLE_MESSAGE
+}
 
 // appendReportFinding adds a finding to a report audience's annotations,
 // keeping every other annotation as it stands; a concurrent save is read
@@ -79,7 +92,7 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       const status = (error as { status?: number })?.status
       // The run's archive could not be read just now to tell the report's
       // generated text from the analyst's: nothing was saved.
-      if (status === 503) throw new Error(REPORT_ARCHIVE_UNAVAILABLE_MESSAGE)
+      if (status === 503) throw new Error(reportArchiveUnavailableMessage(error))
       if (status !== 409 || attempt >= 2) throw error
       latest = (await request<ReportAnnotationsResponse>(path)).annotations
     }

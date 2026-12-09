@@ -84,7 +84,8 @@ const maxDesktopBrowserCapabilities = 32
 type Server struct {
 	archiveCacheOwner archiveCacheOwner
 	// archiveUnavailable bounds how long a run's archive that keeps failing
-	// with a transient error refuses commentary saves.
+	// with a transient error of its own (errRunArchiveFailing) refuses
+	// commentary saves.
 	archiveUnavailable archiveUnavailableTracker
 	prometheusClient   func(prometheus.Config, prometheus.Credentials) (*prometheus.Client, error)
 	// elasticHTTPClient replaces the allowlisted Elasticsearch query client in tests.

@@ -31,13 +31,21 @@ describe('appendReportFinding', () => {
     expect(last.expected_updated_at).toBe('2026-10-09T12:01:00Z')
   })
 
-  it('says the finding was not added when the run\'s archive could not be read just now (503), without retrying', async () => {
-    const unavailable = Object.assign(new Error('the run\'s archived report could not be read to check the commentary against its generated text; nothing was saved, try again shortly'), { status: 503, code: 'report_archive_unavailable' })
+  it('says the finding was not added, with the server\'s reason, when the run\'s archive could not be read just now (503), without retrying', async () => {
+    const reason = 'the run\'s archived report could not be read to check the commentary against its generated text; nothing was saved, try again shortly. If the archive keeps failing, saves are no longer refused after 3 more failed attempts (counted by this controller): the commentary is then saved as sent, without this check, as for a run without an archive'
+    const unavailable = Object.assign(new Error(reason), { status: 503, code: 'report_archive_unavailable' })
     mocks.request
       .mockResolvedValueOnce(annotations([]))
       .mockRejectedValueOnce(unavailable)
-    await expect(appendReportFinding('run-1', 'engineer', finding)).rejects.toThrow(REPORT_ARCHIVE_UNAVAILABLE_MESSAGE)
+    await expect(appendReportFinding('run-1', 'engineer', finding)).rejects.toThrow(`The finding was not added: ${reason}.`)
     expect(mocks.request).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls back to a fixed message for a 503 without the archive code', async () => {
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockRejectedValueOnce(Object.assign(new Error('Service Unavailable'), { status: 503 }))
+    await expect(appendReportFinding('run-1', 'engineer', finding)).rejects.toThrow(REPORT_ARCHIVE_UNAVAILABLE_MESSAGE)
   })
 
   it('does not add the finding twice when a refused save had kept it', async () => {

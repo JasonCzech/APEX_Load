@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	cloudstorage "cloud.google.com/go/storage"
@@ -95,13 +96,72 @@ func markRunArchiveReadRetryable(err error) error {
 	return &runArchiveRetryableError{err: err}
 }
 
+// errRunArchiveFailing marks a transient failure the run's archive itself
+// caused, as opposed to the controller reading it: an archive object read
+// (classifyArchiveObjectReadError), a read of the archive's own local files
+// (markArchiveLocalReadError), or a download from the object store that ran
+// out of the materialization timeout (markArchiveDownloadTimeout). Only these
+// count toward the bound of archiveUnavailableTracker. Every other transient
+// failure is the controller's: a metadata store read
+// (errRunArchiveLookupFailed), a wait to reserve or admit the archive or for
+// its readers, the active-reader budget, opening the bucket (credentials,
+// configuration), writing the local staging copy. Those are retried and never
+// counted, so a controller incident cannot make an archive look absent.
+var errRunArchiveFailing = errors.New("run archive read failed")
+
+// runArchiveFailingError carries an archive-caused failure with its message
+// unchanged, matching errRunArchiveFailing under errors.Is and still
+// unwrapping to the cause (and the cause's own marks).
+type runArchiveFailingError struct{ err error }
+
+func (e *runArchiveFailingError) Error() string        { return e.err.Error() }
+func (e *runArchiveFailingError) Unwrap() error        { return e.err }
+func (e *runArchiveFailingError) Is(target error) bool { return target == errRunArchiveFailing }
+
+// markRunArchiveFailing marks err as caused by the archive itself (see
+// errRunArchiveFailing). Mark it where the failure is produced.
+func markRunArchiveFailing(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &runArchiveFailingError{err: err}
+}
+
+// markArchiveLocalReadError marks a failure to open or read one of an
+// archive's own local files (a filesystem archive, or the staged copy of an
+// object archive) as the archive's (errRunArchiveFailing): an I/O error, or a
+// permission the files deny. A context end and an exhausted process resource
+// (EMFILE, ENFILE, ENOMEM, ENOBUFS) are the controller's and stay unmarked.
+func markArchiveLocalReadError(err error) error {
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.ENOBUFS) {
+		return err
+	}
+	return markRunArchiveFailing(err)
+}
+
+// markArchiveDownloadTimeout marks the failure of a download from the object
+// store as the archive's (errRunArchiveFailing) when the materialization
+// timeout (bounded, derived from ctx) ended it and the download itself ran
+// for at least half that timeout: the store was too slow to serve the
+// archive. A timeout spent mostly before the download (waiting for a
+// reservation, admission or readers) is the controller's, and the caller's
+// own context ending is no archive failure at all.
+func markArchiveDownloadTimeout(ctx, bounded context.Context, err error, ran, timeout time.Duration) error {
+	if err == nil || ctx.Err() != nil || !errors.Is(bounded.Err(), context.DeadlineExceeded) || 2*ran < timeout {
+		return err
+	}
+	return markRunArchiveFailing(err)
+}
+
 // classifyArchiveObjectReadError marks an error from reading an archive
 // object from bucket at its source: permanent when the provider confirmed the
 // object is absent (archiveObjectConfirmedAbsent) or gocloud refused the read
 // as invalid or unsupported (gcerrors.InvalidArgument, gcerrors.Unimplemented,
-// which a retry repeats), retryable otherwise. gocloud's gcerrors.NotFound is
-// not used: gcsblob maps every HTTP 403 to it and azureblob any "no such host"
-// DNS failure, both of which may pass when retried.
+// which a retry repeats), otherwise retryable and caused by the archive
+// (errRunArchiveFailing). gocloud's gcerrors.NotFound is not used: gcsblob
+// maps every HTTP 403 to it and azureblob any "no such host" DNS failure,
+// both of which may pass when retried. A context end is returned as is.
 func classifyArchiveObjectReadError(bucket *blob.Bucket, err error) error {
 	if err == nil {
 		return nil
@@ -115,7 +175,7 @@ func classifyArchiveObjectReadError(bucket *blob.Bucket, err error) error {
 	if code := gcerrors.Code(err); code == gcerrors.InvalidArgument || code == gcerrors.Unimplemented {
 		return markRunArchiveUnreadable(err)
 	}
-	return markRunArchiveReadRetryable(err)
+	return markRunArchiveFailing(markRunArchiveReadRetryable(err))
 }
 
 // archiveObjectConfirmedAbsent reports whether err is a provider's own
@@ -123,11 +183,15 @@ func classifyArchiveObjectReadError(bucket *blob.Bucket, err error) error {
 // linked into this module:
 //   - GCS: storage.ErrObjectNotExist or a googleapi.Error with HTTP 404 (not
 //     403, which gcsblob also maps to gcerrors.NotFound);
-//   - Azure: an azcore.ResponseError with the BlobNotFound code, or an HTTP
-//     404 with no code (not ContainerNotFound: the container is right but the
-//     configured account may not be, and not a DNS failure);
-//   - S3: the NoSuchKey/NotFound error types or API error codes (not
-//     NoSuchBucket, which the configured endpoint decides);
+//   - Azure: an azcore.ResponseError with the BlobNotFound code (not an HTTP
+//     404 without it, which a proxy or a misrouted endpoint also answers; not
+//     ContainerNotFound: the container is right but the configured account
+//     may not be; not a DNS failure);
+//   - S3: the NoSuchKey error type or API error code (not NotFound: GetObject
+//     reports a 404 with no body, which a proxy or a misrouted endpoint also
+//     answers, as a generic "NotFound" API error, and the s3types.NotFound
+//     type comes only from Head requests; not NoSuchBucket, which the
+//     configured endpoint decides);
 //   - fileblob: a missing file (the driver's own *fs.PathError with ENOENT).
 func archiveObjectConfirmedAbsent(bucket *blob.Bucket, err error) bool {
 	if errors.Is(err, cloudstorage.ErrObjectNotExist) {
@@ -139,20 +203,17 @@ func archiveObjectConfirmedAbsent(bucket *blob.Bucket, err error) bool {
 	}
 	var azureErr *azcore.ResponseError
 	if archiveObjectErrorAs(bucket, err, &azureErr) {
-		if azureErr.ErrorCode == string(bloberror.BlobNotFound) || azureErr.StatusCode == http.StatusNotFound && azureErr.ErrorCode == "" {
+		if azureErr.ErrorCode == string(bloberror.BlobNotFound) {
 			return true
 		}
 	}
 	var noSuchKey *s3types.NoSuchKey
-	var notFound *s3types.NotFound
-	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
+	if errors.As(err, &noSuchKey) {
 		return true
 	}
 	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) {
-		if code := apiErr.ErrorCode(); code == "NoSuchKey" || code == "NotFound" {
-			return true
-		}
+	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchKey" {
+		return true
 	}
 	// fileblob returns os.Stat's error itself; a path error deeper in another
 	// driver's error (a missing credentials file) is no answer about the
@@ -254,23 +315,25 @@ func storedRecordUnreadable(err error) bool {
 }
 
 // The bound on how long an archive that keeps failing with a transient error
-// refuses commentary saves (archiveUnavailableTracker). Transient is the
-// default for an unrecognized failure, so an archive broken for good in a way
-// nothing marks permanent would otherwise refuse every save that adds text,
-// forever. After archiveUnavailableMaxFailures consecutive failures spanning
-// at least archiveUnavailableMaxSpan the archive is treated as absent until a
-// read succeeds. A gap longer than archiveUnavailableStreakGap between two
-// failures starts a new streak, so occasional failures days apart never add
-// up. At most archiveUnavailableMaxRuns runs are tracked per controller; the
-// oldest streak is dropped to admit a new one.
+// of its own (errRunArchiveFailing) refuses commentary saves
+// (archiveUnavailableTracker). Transient is the default for an unrecognized
+// failure, so an archive broken for good in a way nothing marks permanent
+// would otherwise refuse every save that adds text, forever. After
+// archiveUnavailableMaxFailures failed save attempts spanning at least
+// archiveUnavailableMaxSpan, with no successful read of the archive between
+// them, the archive is treated as absent until a read succeeds. There is no
+// gap after which a streak starts over: a successful read (a save's, or a
+// page's that loads the commentary) is what ends one, so failures add up only
+// while nothing could read the archive, however far apart the analyst tries.
+// At most archiveUnavailableMaxRuns runs are tracked per controller; the
+// streak whose last failure is oldest is dropped to admit a new one.
 const (
 	archiveUnavailableMaxFailures = 5
 	archiveUnavailableMaxSpan     = 10 * time.Minute
-	archiveUnavailableStreakGap   = 30 * time.Minute
 	archiveUnavailableMaxRuns     = 1024
 )
 
-// archiveUnavailableStreak is a run's current run of transient archive read
+// archiveUnavailableStreak is a run's current run of archive-caused read
 // failures with no success between them.
 type archiveUnavailableStreak struct {
 	first    time.Time
@@ -278,8 +341,19 @@ type archiveUnavailableStreak struct {
 	failures int
 }
 
-// archiveUnavailableTracker records, per run, consecutive transient failures
-// to read its archive. In memory and per controller: a restart or another
+// archiveUnavailableState is where a run's streak stands after a failure:
+// exhausted once it has lasted past the bound (the archive is treated as
+// absent); otherwise how many more failed attempts, and how much more time
+// since the first, the bound still needs.
+type archiveUnavailableState struct {
+	exhausted         bool
+	remainingFailures int
+	remainingSpan     time.Duration
+}
+
+// archiveUnavailableTracker records, per run, consecutive failed commentary
+// save attempts whose archive read failed for a reason of the archive's own
+// (errRunArchiveFailing). In memory and per controller: a restart or another
 // replica starts over, which only delays the bound. The zero value is ready
 // to use and safe for concurrent use.
 type archiveUnavailableTracker struct {
@@ -288,10 +362,9 @@ type archiveUnavailableTracker struct {
 	now     func() time.Time // nil: time.Now
 }
 
-// failed records a transient failure to read testID's archive and reports
-// whether the failures have now lasted past the bound, so the archive is to
-// be treated as absent.
-func (t *archiveUnavailableTracker) failed(testID string) bool {
+// failed records an archive-caused failure to read testID's archive and
+// reports where the streak now stands.
+func (t *archiveUnavailableTracker) failed(testID string) archiveUnavailableState {
 	now := time.Now()
 	if t.now != nil {
 		now = t.now()
@@ -302,7 +375,9 @@ func (t *archiveUnavailableTracker) failed(testID string) bool {
 		t.streaks = make(map[string]archiveUnavailableStreak)
 	}
 	streak, ok := t.streaks[testID]
-	if !ok || now.Sub(streak.last) > archiveUnavailableStreakGap || now.Before(streak.last) {
+	// A clock stepped back past the last failure starts over rather than
+	// counting a span that may not have passed.
+	if !ok || now.Before(streak.last) {
 		if !ok && len(t.streaks) >= archiveUnavailableMaxRuns {
 			t.dropOldestLocked()
 		}
@@ -311,7 +386,12 @@ func (t *archiveUnavailableTracker) failed(testID string) bool {
 	streak.last = now
 	streak.failures++
 	t.streaks[testID] = streak
-	return streak.failures >= archiveUnavailableMaxFailures && now.Sub(streak.first) >= archiveUnavailableMaxSpan
+	state := archiveUnavailableState{
+		remainingFailures: max(0, archiveUnavailableMaxFailures-streak.failures),
+		remainingSpan:     max(0, archiveUnavailableMaxSpan-now.Sub(streak.first)),
+	}
+	state.exhausted = state.remainingFailures == 0 && state.remainingSpan == 0
+	return state
 }
 
 // succeeded ends testID's failure streak.

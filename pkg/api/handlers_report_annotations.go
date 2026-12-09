@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,9 +60,12 @@ const (
 	// the verdict changed at the same time and was not.
 	reportVerdictConflictCommentarySavedCode = "verdict_conflict_commentary_saved"
 	// reportArchiveUnavailableCode (503): nothing was saved; the run's
-	// archive could not be read just now (a timeout, a wait or a failed store
-	// read) to tell generated text from the analyst's. Retryable. An archive
-	// that cannot be read at all, or that has kept failing past the bound of
+	// archive could not be read just now (an object-store or local read, a
+	// timeout, a wait, a failed store read) to tell generated text from the
+	// analyst's. Retryable, with Retry-After. When the archive itself failed
+	// (errRunArchiveFailing), the message also says after how many more
+	// failed attempts and minutes refusals stop. An archive that cannot be
+	// read at all, or whose own failures have lasted past the bound of
 	// archiveUnavailableTracker, counts as no archive and is no refusal.
 	reportArchiveUnavailableCode = "report_archive_unavailable"
 )
@@ -176,18 +181,20 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	}
 	var report *RunArchiveReport
 	if needsReport {
-		report, err = s.loadRunArchiveReport(r.Context(), testID)
+		var refusal *archiveReadRefusal
+		report, refusal, err = s.loadRunArchiveReport(r.Context(), testID)
 		if err != nil {
 			// The run's archive could not be read just now. The text sent
 			// may be its generated text, which must not be stored as the
 			// analyst's, so nothing is saved and the save can be retried. An
 			// archive that cannot be read at all is no archive (nil error):
 			// the page showed the no-evidence text, matched above. The
-			// message is fixed text (no internal detail), so it is sent as
-			// is rather than through writeError's 5xx redaction.
-			w.Header().Set("Retry-After", "5")
+			// message is built from fixed text and counts (no internal
+			// detail), so it is sent as is rather than through writeError's
+			// 5xx redaction.
+			w.Header().Set("Retry-After", strconv.Itoa(reportArchiveUnavailableRetryAfterSeconds))
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-				"error": "the run's archived report could not be read to check the commentary against its generated text; nothing was saved, try again shortly",
+				"error": refusal.message(),
 				"code":  reportArchiveUnavailableCode,
 			})
 			return
@@ -450,40 +457,91 @@ func writeReportVerdictConflict(w http.ResponseWriter, message string) {
 
 // tryBuildRunArchiveReport returns the archived report for a test when an
 // archive exists and materializes, otherwise nil (commentary defaults still
-// render from generic text in that case).
+// render from generic text in that case). A page view is no save attempt: a
+// failure is not counted toward the bound of archiveUnavailableTracker, but a
+// successful read ends a run's streak.
 func (s *Server) tryBuildRunArchiveReport(ctx context.Context, testID string) *RunArchiveReport {
-	report, _ := s.loadRunArchiveReport(ctx, testID)
+	report, err := s.readRunArchiveReport(ctx, testID)
+	if err != nil {
+		return nil
+	}
+	s.archiveUnavailable.succeeded(testID)
 	return report
 }
 
-// loadRunArchiveReport returns the archived report for a test. A run with no
-// archive, or one whose archive cannot be read at all (files missing or
-// corrupt, an unsupported backend, evidence that does not decode), has no
-// report and no error, as a read shows it. Any other failure is an error that
-// may pass when retried (isTransientArchiveError): a timeout, a wait to
-// reserve or admit the archive, a failed store read, an object-store or local
-// I/O failure, a budget or configuration that does not admit it. Transient
-// failures are bounded (archiveUnavailableTracker): once a run's archive has
-// failed archiveUnavailableMaxFailures times in a row over at least
-// archiveUnavailableMaxSpan, it counts as no archive until a read succeeds.
-// A failure that ends with the caller's own context is not counted.
-func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, error) {
+// reportArchiveUnavailableRetryAfterSeconds is the Retry-After of a
+// report_archive_unavailable refusal: a read that failed may pass in moments.
+const reportArchiveUnavailableRetryAfterSeconds = 5
+
+// archiveReadRefusal is why a commentary save was refused because the run's
+// archive could not be read: counted when the failure was the archive's own
+// (errRunArchiveFailing) and so counted toward the bound, with where the
+// run's streak stands; otherwise the controller's, which is not counted.
+type archiveReadRefusal struct {
+	counted bool
+	state   archiveUnavailableState
+}
+
+// message is the refusal's error text: what happened, and, for a failure the
+// archive caused, when refusals stop if it keeps failing. It names no
+// internal detail.
+func (r *archiveReadRefusal) message() string {
+	const base = "the run's archived report could not be read to check the commentary against its generated text; nothing was saved, try again shortly"
+	if r == nil || !r.counted {
+		return base
+	}
+	failures := r.state.remainingFailures
+	// Whole minutes, rounded up, so the time stated has passed when it ends.
+	minutes := int((r.state.remainingSpan + time.Minute - 1) / time.Minute)
+	attempts := fmt.Sprintf("%d more failed attempt%s", failures, pluralSuffix(failures))
+	wait := fmt.Sprintf("%d more minute%s", minutes, pluralSuffix(minutes))
+	var when string
+	switch {
+	case failures > 0 && minutes > 0:
+		when = "after " + attempts + " made over at least " + wait
+	case failures > 0:
+		when = "after " + attempts
+	default:
+		when = "from the first attempt made after " + wait
+	}
+	return base + ". If the archive keeps failing, saves are no longer refused " + when +
+		" (counted by this controller): the commentary is then saved as sent, without this check, as for a run without an archive"
+}
+
+// loadRunArchiveReport returns the archived report for a commentary save. A
+// run with no archive, or one whose archive cannot be read at all (files
+// missing or corrupt, an unsupported backend, evidence that does not
+// decode), has no report and no error, as a read shows it. Any other failure
+// is an error that may pass when retried (isTransientArchiveError), returned
+// with the refusal it makes. Only a failure the archive itself caused
+// (errRunArchiveFailing: an archive object read, a read of its local files,
+// a download that ran out of the materialization timeout) counts toward the
+// bound (archiveUnavailableTracker): once those have failed
+// archiveUnavailableMaxFailures save attempts over at least
+// archiveUnavailableMaxSpan with no successful read between, the archive
+// counts as no archive until a read succeeds. A controller-side failure (a
+// metadata store read, a reservation, admission or reader wait, the
+// active-reader budget, opening the bucket, writing the staging copy) and a
+// failure that ends with the caller's own context are refused and not
+// counted.
+func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, *archiveReadRefusal, error) {
 	report, err := s.readRunArchiveReport(ctx, testID)
 	switch {
 	case err == nil:
 		s.archiveUnavailable.succeeded(testID)
-		return report, nil
-	case ctx != nil && ctx.Err() != nil:
-		return nil, err
-	case s.archiveUnavailable.failed(testID):
-		return nil, nil
-	default:
-		return nil, err
+		return report, nil, nil
+	case ctx != nil && ctx.Err() != nil, !errors.Is(err, errRunArchiveFailing):
+		return nil, &archiveReadRefusal{}, err
 	}
+	state := s.archiveUnavailable.failed(testID)
+	if state.exhausted {
+		return nil, nil, nil
+	}
+	return nil, &archiveReadRefusal{counted: true, state: state}, err
 }
 
-// readRunArchiveReport is loadRunArchiveReport without the bound on
-// transient failures.
+// readRunArchiveReport is the archived report for a test without the bound
+// on transient failures (see loadRunArchiveReport).
 func (s *Server) readRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, error) {
 	record, ok, err := s.runner.LookupRunArchiveContext(ctx, testID)
 	if err != nil || !ok {

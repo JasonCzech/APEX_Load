@@ -739,7 +739,7 @@ func forEachArchiveRecordContext[T any](ctx context.Context, record *storage.Run
 			return err
 		}
 	}
-	return scanner.Err()
+	return markArchiveLocalReadError(scanner.Err())
 }
 
 func archiveFilteredThroughputTarget(summary IntervalSummaryRecord, groupSet map[string]struct{}, explicit bool, filteredTPS float64) (float64, float64, bool) {
@@ -1023,7 +1023,7 @@ func readAllArchiveRecordsContext[T any](ctx context.Context, record *storage.Ru
 		items = append(items, item)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, markArchiveLocalReadError(err)
 	}
 	return items, nil
 }

@@ -200,7 +200,7 @@ func forEachBrowserDocumentArtifact(ctx context.Context, root, name, expectedSHA
 		count++
 	}
 	if err := scanner.Err(); err != nil {
-		return err
+		return markArchiveLocalReadError(err)
 	}
 	if count != expectedCount {
 		return runArchiveUnreadableErrorf("browser document count is %d, want %d", count, expectedCount)
