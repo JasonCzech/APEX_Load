@@ -57,7 +57,7 @@ func summaryWritingStatements(t *testing.T, write func()) []string {
 // clears it.
 func exerciseTerminalSummaryWrittenOnce(t *testing.T, store *SQLiteStore) {
 	t.Helper()
-	const leaseName, owner = "terminal-summary-lease", "terminal-summary-owner"
+	const leaseName, owner = ExecutionLeaseName, "terminal-summary-owner"
 	acquired, generation, err := store.TryAcquireSchedulerLeaseWithGeneration(leaseName, owner, time.Time{}, time.Hour)
 	if err != nil || !acquired {
 		t.Fatalf("acquire lease: %v %v", acquired, err)

@@ -736,9 +736,17 @@ func TestOwnershipSafeguardsPostgres(t *testing.T) {
 			t.Fatalf("txS1Rel commit: %v", err)
 		}
 
-		var workerUntilValid bool
-		if err := rawDB.QueryRowContext(ctx, `SELECT worker_lease_until IS NOT NULL AND worker_lease_until > clock_timestamp() FROM scheduler_leases WHERE name = $1`, ExecutionLeaseName).Scan(&workerUntilValid); err != nil || !workerUntilValid {
-			t.Fatalf("after slot-1 release + concurrent short slot-2 acquire: worker_lease_until still valid=%v err=%v, want true", workerUntilValid, err)
+		// After slot-1 release, slot-2 still holds a valid lease and a raw
+		// non-slot-aware primary acquisition must remain blocked (even without
+		// cross-row worker_lease_until updates on slot 0).
+		if stateS2, foundS2, stateErr := s.SchedulerLeaseStateContext(ctx, "controller-execution-slot-2"); stateErr != nil || !foundS2 || stateS2.Expired {
+			t.Fatalf("after slot-1 release + concurrent slot-2 acquire: slot-2 state=(%+v, found=%v, err=%v), want live", stateS2, foundS2, stateErr)
+		}
+		rawBlockedSQL := `INSERT INTO scheduler_leases (name, owner_id, acquired_at, expires_at, updated_at, generation)
+			VALUES ($1, $2, clock_timestamp(), clock_timestamp() + INTERVAL '1 minute', clock_timestamp(), 1)
+			ON CONFLICT (name) DO UPDATE SET owner_id = EXCLUDED.owner_id, expires_at = EXCLUDED.expires_at, updated_at = EXCLUDED.updated_at, generation = scheduler_leases.generation + 1`
+		if _, rawErr := rawDB.ExecContext(ctx, rawBlockedSQL, ExecutionLeaseName, "raw-non-slot-aware-blocked"); rawErr == nil {
+			t.Fatal("raw non-slot-aware primary acquire unexpectedly succeeded while slot-2 was active")
 		}
 
 		// 2. After both worker leases expire and non-slot-aware primary acquires leader, calling ReleaseSchedulerLeaseContext on expired slot-1 must NOT flip slot_aware back to TRUE!

@@ -1092,6 +1092,15 @@ func (o *sqliteStoreOverlay) CommitImportBatch(a0 *storage.ImportBatchCommit) (*
 	return o.base().CommitImportBatch(a0)
 }
 
+func (o *sqliteStoreOverlay) CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 int64, a4 storage.ControllerScaleState) (bool, bool, storage.ControllerScaleState, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(context.Context, string, uint64, int64, storage.ControllerScaleState) (bool, bool, storage.ControllerScaleState, error)
+	}); ok {
+		return fake.CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) CompareAndSwapAuthoringSession(a0 *storage.AuthoringSession, a1 time.Time, a2 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CompareAndSwapAuthoringSession(*storage.AuthoringSession, time.Time, string) (bool, error)

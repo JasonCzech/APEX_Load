@@ -229,7 +229,8 @@ type executionLeadership struct {
 	// a refusal seen while not leading is recorded as a leading one
 	// (withLeadingForRefusal); it never opens contention by itself, because
 	// the decision at contention reads the row (lastLeaseOwnerDecision).
-	lastOwnerOwn bool
+	lastOwnerOwn         bool
+	lastLeadingLeaseName string
 	// taintedLeaseAttempts lists tokens of this process whose predecessor on
 	// the lease row is another controller's or unknown since this replica
 	// last led (an acquisition answered with a peer predecessor but not
@@ -529,6 +530,9 @@ func (l *executionLeadership) slot() int {
 	if l == nil {
 		return 0
 	}
+	if l.maxSlots > 1 && !l.leader.Load() {
+		return 0
+	}
 	slot, ok := storage.ExecutionSlotForLeaseName(l.effectiveLeaseName())
 	if !ok {
 		return 0
@@ -545,15 +549,9 @@ func (l *executionLeadership) setTargetSlotLocked(slot int) {
 		name = executionLeaseName
 		slot = 0
 	}
-	prev := l.effectiveLeaseNameLocked()
 	l.leaseName = name
 	l.leaseNameValue.Store(name)
 	l.targetSlot.Store(int32(slot))
-	if prev != name {
-		// Previous lease-row ownership history is per-slot and must not carry
-		// into another slot's contention decision.
-		l.lastOwnerOwn = false
-	}
 }
 
 func newExecutionLeaseProcessNonce() string {
@@ -796,7 +794,10 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	wasLeader := l.leader.Load()
 	maxSlots := l.maxSlots
 	canScanSlots := !wasLeader && maxSlots > 1 && l.pendingLoss == 0 && l.pendingReleases == 0
-	currentSlot := l.slot()
+	currentSlot := 0
+	if slot, ok := storage.ExecutionSlotForLeaseName(l.effectiveLeaseNameLocked()); ok {
+		currentSlot = slot
+	}
 	l.mu.Unlock()
 
 	l.registerLocalLeaseDeadline()
@@ -1020,10 +1021,14 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 	if !acquired {
 		l.mu.Lock()
 		decide := !wasLeader && (l.leadingRefusalPendingLocked() || l.lastOwnerOwn)
+		refusalLeaseName := leaseName
+		if l.lastLeadingLeaseName != "" {
+			refusalLeaseName = l.lastLeadingLeaseName
+		}
 		l.mu.Unlock()
 		peer, known := false, false
 		if decide {
-			peer, known = l.leaseHolderIsPeer(leaseName, callDeadline)
+			peer, known = l.leaseHolderIsPeer(refusalLeaseName, callDeadline)
 		}
 		l.mu.Lock()
 		steppedDown := l.transitionToFollowerLocked()
@@ -1041,6 +1046,21 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 			slog.Info("execution leadership relinquished to another replica", "lease", leaseName, "owner", leaseOwnerID)
 		}
 		return false, false, false
+	}
+	prevLeaseToCheck := ""
+	if !wasLeader && !refusalBlocked {
+		l.mu.Lock()
+		if !l.leader.Load() && l.lastLeadingLeaseName != "" && l.lastLeadingLeaseName != leaseName && (l.leadingRefusalPendingLocked() || l.lastOwnerOwn) {
+			prevLeaseToCheck = l.lastLeadingLeaseName
+		}
+		l.mu.Unlock()
+	}
+	var (
+		prevPeer  bool
+		prevKnown bool
+	)
+	if prevLeaseToCheck != "" {
+		prevPeer, prevKnown = l.leaseHolderIsPeer(prevLeaseToCheck, callDeadline)
 	}
 	localLeaseDeadline := requestStartedAt.Add(l.ttl)
 	_, generationAwareStore := l.store.(executionLeaseTermStore)
@@ -1062,6 +1082,12 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 		return false, true, false
 	}
 	l.mu.Lock()
+	stepDownUnverifiedPrev := prevLeaseToCheck != "" && !prevKnown && l.leadingRefusalPendingLocked()
+	if prevKnown && prevPeer {
+		if l.lastLeaseOwnerDecision(true, true) {
+			refusalBlocked = true
+		}
+	}
 	if followsAnotherTerm {
 		steppedDown := l.transitionToFollowerLocked()
 		releaseNow := !l.releaseAfterPendingLossLocked(leaseName, leaseOwnerID)
@@ -1088,6 +1114,17 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 			}
 		}
 		slog.Warn("execution lease acquired while this replica may no longer contend; released it", "lease", leaseName, "owner", leaseOwnerID)
+		return false, true, false
+	}
+	if !wasLeader && stepDownUnverifiedPrev {
+		l.refuseOwnLeaseTokenLocked(leaseOwnerID)
+		releaseNow := !l.releaseAfterPendingLossLocked(leaseName, leaseOwnerID)
+		l.mu.Unlock()
+		if releaseNow {
+			if releaseErr := l.releaseLeaseToken(leaseName, leaseOwnerID); releaseErr != nil {
+				slog.Warn("failed to release an execution lease acquired while prior slot holder check failed", "lease", leaseName, "owner", leaseOwnerID, "err", releaseErr)
+			}
+		}
 		return false, true, false
 	}
 	if !wasLeader && l.maxSlots > 1 {
@@ -1143,6 +1180,7 @@ func (l *executionLeadership) installLeaseTermLocked(leaseOwnerID string, leaseT
 	// The row names this replica's token now: the lease row's last owner is
 	// its own, and no earlier token's predecessor matters any more.
 	l.lastOwnerOwn = true
+	l.lastLeadingLeaseName = l.effectiveLeaseNameLocked()
 	l.taintedLeaseAttempts = nil
 	if l.leader.Load() {
 		return false
@@ -1205,6 +1243,7 @@ func (l *executionLeadership) relinquish() {
 	l.mu.Lock()
 	l.transitionToFollowerLocked()
 	l.lastOwnerOwn = false
+	l.lastLeadingLeaseName = ""
 	l.waitLeadershipCleanupLocked(true)
 	l.mu.Unlock()
 	// Serialize with a term change in flight (a same-process rotation or idle
@@ -1229,6 +1268,13 @@ func (l *executionLeadership) relinquish() {
 	l.mu.Unlock()
 	if err := l.releaseLeaseToken(leaseName, leaseOwnerID); err != nil {
 		slog.Warn("failed to release execution leadership lease", "lease", leaseName, "owner", leaseOwnerID, "err", err)
+	}
+	if l.maxSlots > 1 {
+		l.mu.Lock()
+		if !l.leader.Load() && l.pendingLoss == 0 && l.pendingReleases == 0 {
+			l.setTargetSlotLocked(0)
+		}
+		l.mu.Unlock()
 	}
 }
 

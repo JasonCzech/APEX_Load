@@ -13,7 +13,7 @@ func TestContinuityCheckpointCompareAndSwap(t *testing.T) {
 func checkContinuityCheckpointCompareAndSwap(t *testing.T, s *SQLiteStore) {
 	t.Helper()
 	owner := "intent-owner"
-	lease := "intent-execution"
+	lease := ExecutionLeaseName
 	if held, err := s.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
 		t.Fatalf("lease=%v %v", held, err)
 	}

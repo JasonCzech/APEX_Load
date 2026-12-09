@@ -63,7 +63,7 @@ func TestCreateTestIfAbsentIfLeaseHeldRejectsStaleOwner(t *testing.T) {
 	if err := store.SaveProject(&Project{ID: "project-a", Name: "project-a", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	const leaseName = "execution"
+	const leaseName = ExecutionLeaseName
 	if acquired, _, err := store.TryAcquireSchedulerLeaseTerm(leaseName, "owner-old", time.Time{}, time.Minute); err != nil || !acquired {
 		t.Fatalf("acquire old = %t, %v", acquired, err)
 	}

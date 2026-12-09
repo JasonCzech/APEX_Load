@@ -20,10 +20,11 @@ func testTerminalArchiveState(t *testing.T, s *SQLiteStore) {
 				if err := s.SaveTest(&TestRecord{ID: id, Name: id, StartTime: start, StartedAt: &start, Status: "RUNNING", MaterializationKey: id}); err != nil {
 					t.Fatal(err)
 				}
-				if held, err := s.TryAcquireSchedulerLease(id, "owner", time.Now(), time.Minute); err != nil || !held {
+				if held, err := s.TryAcquireSchedulerLease(ExecutionLeaseName, "owner", time.Now(), time.Minute); err != nil || !held {
 					t.Fatalf("lease: %v %v", held, err)
 				}
-				lease, err := s.GetSchedulerLease(id)
+				defer func() { _ = s.ReleaseSchedulerLease(ExecutionLeaseName, "owner") }()
+				lease, err := s.GetSchedulerLease(ExecutionLeaseName)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -36,11 +37,11 @@ func testTerminalArchiveState(t *testing.T, s *SQLiteStore) {
 					case "active":
 						result, err = s.UpdateTestStatusIfActive(id, status, &end, "")
 					case "lease":
-						result, err = s.UpdateTestStatusIfActiveAndLeaseHeld(id, status, &end, "", id, owner)
+						result, err = s.UpdateTestStatusIfActiveAndLeaseHeld(id, status, &end, "", ExecutionLeaseName, owner)
 					case "materialization":
 						result, err = s.UpdateTestStatusIfActiveAndMaterializationKey(id, key, status, &end, "")
 					case "materialization lease":
-						result, err = s.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(id, key, status, &end, "", id, owner, lease.Generation)
+						result, err = s.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(id, key, status, &end, "", ExecutionLeaseName, owner, lease.Generation)
 					}
 					if err == nil && result != TestStatusTransitionUpdated && result != TestStatusTransitionUnchanged {
 						return errors.New("fenced")
