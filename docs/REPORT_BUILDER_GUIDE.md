@@ -158,16 +158,21 @@ left as stored, so the save never conflicts with another editor's commentary
 and does not wait for the run's archive.
 
 A read of the commentary (`GET /api/v1/tests/{id}/report/annotations`)
-returns a `generated_basis` beside it: for each field it shows with generated
-text (the narrative, with the population it was generated for; the title;
-each section comment), a SHA-256 digest of that text, bound to the run, the
-audience and the field. A commentary save sends back the basis of the form it
-loaded (the builder and **Add to report** from root-cause analysis do): a field
-whose text, trimmed, matches its digest is generated text sent back unedited
-and is stored empty, so it keeps regenerating for whichever population a page
-later asks for; anything else is the analyst's. Such a save never builds the
-archive report, so it is never refused because the archive cannot be read.
-The save's response carries the basis for the next save. A basis is only a
+returns a `generated_basis` beside it: for each field that has generated text
+(the narrative, with the population it was generated for; the title; each
+section comment), whether the read shows that text or the analyst's saved
+text, a SHA-256 digest of the generated text, bound to the run, the audience
+and the field. A commentary save sends back the basis of the form it loaded
+(the builder and **Add to report** from root-cause analysis do): a field whose
+new text, trimmed, matches its digest is generated text (sent back unedited,
+or restored after an edit) and is stored empty, so it keeps regenerating for
+whichever population a page later asks for; anything else is the analyst's.
+Such a save never builds the archive report, so it is never refused because
+the archive cannot be read. An edited narrative sent with a basis but no
+`narrative_population` keeps the population of the saved narrative it
+replaces, or else takes the one its basis entry names. The save's response
+carries the basis for the next save, with the request's entries kept for the
+fields the analyst edited. A basis is only a
 hint from the editor's own page: a forged one can only make that editor's own
 text be treated as generated; a malformed one is refused with 400.
 
@@ -176,8 +181,9 @@ compared against the run's archived report instead, and answers 503
 (`report_archive_unavailable`, nothing saved, with `Retry-After`) while the
 run's archive cannot be read for a moment; try it again shortly. When the
 archive itself fails (an object-store answer about the archive's own objects
-such as a server error or throttling, a read cut off or failing its checksum,
-or a read of its own local files), the refusal is bounded: once five such
+such as a server error or throttling, an object's body cut off after its first
+byte arrived or failing its checksum, or a read of its own local files), the
+refusal is bounded: once five such
 saves in a row have failed that way over at least ten minutes, the controller
 treats the run as having no archive and the save goes through, as for a run
 without one. The refusal says how many more refused attempts and minutes that
@@ -188,9 +194,16 @@ fail are not counted. A failure of the controller rather than the archive is
 refused for as long as it lasts and never counts: a metadata store read, a
 wait for its turn to read the archive, the reader budget, opening the bucket,
 the store refusing the configured credentials (an expired or rotated key, a
-revoked service account, a clock skew), a network, DNS, proxy or TLS failure
-reaching the store, writing the local staging copy, or the controller running
-out of open files or memory. The count is kept in memory per controller.
+revoked service account, a clock skew), a network, DNS, proxy (including a
+refused `CONNECT`) or TLS failure (including a handshake timeout) reaching the
+store before any byte of an object's body arrived, writing the local staging
+copy, or the controller running out of open files or memory. The count is kept
+in memory per controller. An S3 `AccessDenied` on an archive object counts as
+the controller's too, even though S3 also answers it for an object that no
+longer exists (deleted by retention, say) when the credentials lack
+`s3:ListBucket`: saves without a basis are refused for as long as it lasts.
+Grant `s3:ListBucket` so a missing object reads as missing, or save with a
+basis.
 
 ## Exports
 

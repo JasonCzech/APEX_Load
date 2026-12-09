@@ -18,9 +18,9 @@ import (
 type reportAnnotationsResponse struct {
 	Annotations *ReportAnnotations        `json:"annotations"`
 	Sections    []reportCommentarySection `json:"sections"`
-	// GeneratedBasis names the fields shown with generated text (see
-	// reportGeneratedBasis); a client sends it back with its next commentary
-	// save. Present on a read and on a commentary save; absent on a
+	// GeneratedBasis holds a digest of each field's generated text, shown or
+	// not (see reportGeneratedBasis); a client sends it back with its next
+	// commentary save. Present on a read and on a commentary save; absent on a
 	// verdict-only save, whose commentary is as stored.
 	GeneratedBasis *reportGeneratedBasis `json:"generated_basis,omitempty"`
 }
@@ -43,6 +43,9 @@ type reportAnnotationsRequest struct {
 	// NarrativePopulation is the population (action, transaction or unknown)
 	// the analyst was reading while writing the narrative. Omitted by older
 	// clients, whose narrative was edited from the run's default population.
+	// Omitted with a generated_basis, an edited narrative keeps the
+	// population of the saved narrative it replaces, or else takes that of
+	// the generated narrative the basis names.
 	NarrativePopulation string `json:"narrative_population,omitempty"`
 	// VerdictOnly sets the run's analyst verdict (verdict_override,
 	// verdict_explanation, checked against expected_verdict_updated_at) and
@@ -238,6 +241,9 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		generatedNarrative = matchNarrative(narrative)
 	}
 	storedNarrative, narrativePopulation := narrative, ""
+	// inheritedPopulation: the narrative keeps the population, and the
+	// meaning it was recorded under, of the saved narrative it replaces.
+	inheritedPopulation := false
 	switch {
 	case generatedNarrative != nil:
 		storedNarrative = ""
@@ -247,16 +253,26 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		// An unchanged saved narrative keeps the population it was written
 		// for, whatever population the page shows now.
 		narrativePopulation = previous.NarrativePopulation
-	default:
+	case strings.TrimSpace(req.NarrativePopulation) != "":
+		narrativePopulation = strings.TrimSpace(req.NarrativePopulation)
+	case basis == nil:
 		// An older client sends no population: it edited the narrative
-		// generated for the run's default population. A client that sends a
-		// basis edited the generated narrative it names (the archive report
-		// is not built for it).
-		basisPopulation := ""
-		if basis != nil && basis.ExecutiveNarrative != nil {
-			basisPopulation = basis.ExecutiveNarrative.Population
+		// generated for the run's default population.
+		narrativePopulation = reportDefaultPopulation(report)
+	case previous != nil && strings.TrimSpace(previous.ExecutiveNarrative) != "":
+		// A client that sends a basis but no population edited the saved
+		// narrative its read showed, with the population (and meaning) that
+		// narrative was saved under; a narrative saved before populations
+		// were recorded keeps reading as written for the legacy default.
+		narrativePopulation, inheritedPopulation = previous.NarrativePopulation, true
+	default:
+		// It edited the generated narrative its basis names, generated for
+		// the basis entry's population. The archive report is not built for a
+		// save with a basis, so without an entry (a basis from an older
+		// server) no better population is known.
+		if basis.ExecutiveNarrative != nil {
+			narrativePopulation = basis.ExecutiveNarrative.Population
 		}
-		narrativePopulation = firstNonEmpty(strings.TrimSpace(req.NarrativePopulation), basisPopulation, reportDefaultPopulation(report))
 	}
 	// Comments are stored and shown trimmed, as a read compares them.
 	storedComments := make(map[string]string, len(req.SectionComments))
@@ -294,7 +310,7 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	// keeps the meaning it was saved under.
 	switch {
 	case narrativePopulation == "":
-	case unchangedNarrative && previous != nil && narrativePopulation == previous.NarrativePopulation:
+	case (unchangedNarrative || inheritedPopulation) && previous != nil && narrativePopulation == previous.NarrativePopulation:
 		ann.NarrativePopulationVersion = previous.NarrativePopulationVersion
 	default:
 		ann.NarrativePopulationVersion = reportNarrativePopulationVersion
@@ -347,7 +363,7 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	if generatedNarrative != nil {
 		shownPopulation = generatedNarrative.NarrativePopulation
 	}
-	responseBasis := reportSavedGeneratedBasis(testID, profile, ann, title, narrative, shownPopulation, shownComments)
+	responseBasis := reportSavedGeneratedBasis(testID, profile, basis, ann, title, narrative, shownPopulation, shownComments)
 	if generatedNarrative != nil {
 		ann.ExecutiveNarrative, ann.NarrativePopulation = narrative, generatedNarrative.NarrativePopulation
 	}
@@ -569,15 +585,16 @@ func pluralHas(value int) string {
 // decode), has no report and no error, as a read shows it. Any other failure
 // is an error that may pass when retried (isTransientArchiveError), returned
 // with the refusal it makes. Only a failure the archive itself caused
-// (errRunArchiveFailing: an archive object read, a read of its local files,
-// a download that ran out of the materialization timeout) counts toward the
+// (errRunArchiveFailing: an archive object read, a body cut off after its
+// first byte, a read of its local files, a download that ran out of the
+// materialization timeout) counts toward the
 // bound (archiveUnavailableTracker): once those have failed
 // archiveUnavailableMaxFailures save attempts over at least
 // archiveUnavailableMaxSpan with no successful read between, the archive
 // counts as no archive until a read succeeds. A controller-side failure (a
 // metadata store read, a reservation, admission or reader wait, the
 // active-reader budget, opening the bucket, authenticating to or reaching the
-// object store, writing the staging copy) and a
+// object store before any byte of a body, writing the staging copy) and a
 // failure that ends with the caller's own context are refused and not
 // counted.
 func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, *archiveReadRefusal, error) {

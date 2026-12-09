@@ -2700,12 +2700,13 @@ export interface ReportAnnotations {
 }
 
 /**
- * Which commentary fields a read (or a commentary save) showed with generated
- * text, as digests of that text. A commentary save sends back the basis of
- * the form it loaded: generated text resent unedited is then recognised (and
- * kept generated) without the run's archive, so the save is never refused
- * because the archive cannot be read. Opaque to the dashboard: carry it, do
- * not build it.
+ * The generated text of each commentary field that has some, shown or not,
+ * as digests. A commentary save sends back the basis of the form it loaded
+ * (a save's response carries the entries forward): generated text resent
+ * unedited, or restored after an edit, is then recognised (and kept
+ * generated) without the run's archive, so the save is never refused because
+ * the archive cannot be read. Opaque to the dashboard: carry it whole, do not
+ * build or trim it.
  */
 export interface ReportGeneratedBasis {
   executive_narrative?: { population?: string; digest: string }

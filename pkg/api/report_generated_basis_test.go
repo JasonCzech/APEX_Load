@@ -149,10 +149,107 @@ func TestGeneratedBasisOnlyMatchesItsOwnText(t *testing.T) {
 	if stored.Title != sent.Title {
 		t.Fatalf("edited title stored as %q", stored.Title)
 	}
-	if saved.GeneratedBasis.ExecutiveNarrative != nil || saved.GeneratedBasis.Title != "" {
-		t.Fatalf("response basis %+v names the analyst's text", saved.GeneratedBasis)
+	// The response carries the read's entries forward (the generated text
+	// those fields have), not digests of the analyst's text.
+	if n := saved.GeneratedBasis.ExecutiveNarrative; n == nil || *n != *actionRead.GeneratedBasis.ExecutiveNarrative || saved.GeneratedBasis.Title != actionRead.GeneratedBasis.Title {
+		t.Fatalf("response basis %+v, want the read's entries carried forward", saved.GeneratedBasis)
+	}
+}
+
+// Generated text restored after an analyst edit is generated again: the
+// read's basis covers every field with generated text, the analyst's saved
+// fields included, and a save's response keeps the entries of the fields it
+// edited, so restoring the generated text with either basis stores it empty,
+// without the archive.
+func TestGeneratedBasisRestoredGeneratedTextIsStoredEmpty(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	original := getNarrativeResponse(t, server, "profile=engineer&population=action")
+	shown, basis := original.Annotations, original.GeneratedBasis
+
+	edited := resendWithVerdict(shown, "", "")
+	edited.Title = "Analyst title"
+	edited.ExecutiveNarrative = "Analyst narrative."
+	edited.NarrativePopulation = "action"
+	edited.SectionComments = map[string]string{"performance": "Analyst performance note.", "sla": shown.SectionComments["sla"]}
+	edited.GeneratedBasis = basis
+	saved := decodeAnnotationsResponse(t, putReportAnnotations(t, server, "narrative-run", "engineer", edited))
+	stored, _ := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if stored.Title != "Analyst title" || stored.ExecutiveNarrative != "Analyst narrative." || stored.SectionComments["performance"] != "Analyst performance note." {
+		t.Fatalf("edit stored %+v", stored)
+	}
+	next := saved.GeneratedBasis
+	if next == nil || next.Title != basis.Title || next.ExecutiveNarrative == nil || *next.ExecutiveNarrative != *basis.ExecutiveNarrative ||
+		next.SectionComments["performance"] != basis.SectionComments["performance"] {
+		t.Fatalf("response basis %+v dropped the edited fields' entries (read basis %+v)", next, basis)
 	}
 
+	// A read of the saved commentary still names the generated text of the
+	// fields that now show the analyst's.
+	reread := getNarrativeResponse(t, server, "profile=engineer&population=action")
+	if reread.Annotations.Title != "Analyst title" || reread.GeneratedBasis.Title != basis.Title ||
+		reread.GeneratedBasis.ExecutiveNarrative == nil || *reread.GeneratedBasis.ExecutiveNarrative != *basis.ExecutiveNarrative ||
+		reread.GeneratedBasis.SectionComments["performance"] != basis.SectionComments["performance"] {
+		t.Fatalf("read of saved fields: basis %+v, want the generated entries %+v", reread.GeneratedBasis, basis)
+	}
+	// Restoring needs no archive.
+	makeNarrativeArchiveUnreadable(t, server)
+
+	for name, restoreBasis := range map[string]*reportGeneratedBasis{"save response": next, "read": reread.GeneratedBasis} {
+		latest, _ := loadReportAnnotations(server.store, "narrative-run", "engineer")
+		restored := resendWithVerdict(saved.Annotations, "", "")
+		restored.ExpectedUpdatedAt = latest.UpdatedAt
+		restored.Title = shown.Title
+		restored.ExecutiveNarrative = shown.ExecutiveNarrative
+		restored.NarrativePopulation = "action"
+		restored.SectionComments = map[string]string{"performance": shown.SectionComments["performance"], "sla": shown.SectionComments["sla"]}
+		restored.GeneratedBasis = restoreBasis
+		decodeAnnotationsResponse(t, putReportAnnotations(t, server, "narrative-run", "engineer", restored))
+		stored, _ = loadReportAnnotations(server.store, "narrative-run", "engineer")
+		if stored.Title != "" || stored.ExecutiveNarrative != "" || stored.SectionComments["performance"] != "" {
+			t.Fatalf("%s basis: restored generated text stored as %+v, want empty", name, stored)
+		}
+		// Edit again for the next case.
+		again := resendWithVerdict(saved.Annotations, "", "")
+		again.ExpectedUpdatedAt = stored.UpdatedAt
+		again.GeneratedBasis = next
+		decodeAnnotationsResponse(t, putReportAnnotations(t, server, "narrative-run", "engineer", again))
+	}
+}
+
+// An edited narrative sent with a basis but no population keeps the
+// population, and the meaning, of the saved narrative it replaces; with no
+// saved narrative it takes the basis entry's. Never "" when one is known.
+func TestGeneratedBasisEditedNarrativeWithoutPopulation(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	read := getNarrativeResponse(t, server, "profile=engineer&population=action")
+	makeNarrativeArchiveUnreadable(t, server)
+
+	// No saved narrative: the generated one the basis names was edited.
+	first := resendWithVerdict(read.Annotations, "", "")
+	first.ExecutiveNarrative, first.NarrativePopulation = "First edit.", ""
+	first.GeneratedBasis = read.GeneratedBasis
+	saved := decodeAnnotationsResponse(t, putReportAnnotations(t, server, "narrative-run", "engineer", first))
+	stored, _ := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if stored.NarrativePopulation != "action" || stored.NarrativePopulationVersion != reportNarrativePopulationVersion {
+		t.Fatalf("edit of the generated narrative stored as %q v%d, want action v%d", stored.NarrativePopulation, stored.NarrativePopulationVersion, reportNarrativePopulationVersion)
+	}
+
+	// A saved narrative (here one saved before EX5, "transaction" with no
+	// version) edited without a population keeps its population and meaning,
+	// not the basis entry's.
+	stored.NarrativePopulation, stored.NarrativePopulationVersion = "transaction", 0
+	if err := saveReportAnnotations(server.store, stored); err != nil {
+		t.Fatal(err)
+	}
+	second := resendWithVerdict(saved.Annotations, "", "")
+	second.ExpectedUpdatedAt = stored.UpdatedAt
+	second.ExecutiveNarrative, second.NarrativePopulation = "Second edit.", ""
+	second.GeneratedBasis = saved.GeneratedBasis
+	decodeAnnotationsResponse(t, putReportAnnotations(t, server, "narrative-run", "engineer", second))
+	stored, _ = loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if stored.ExecutiveNarrative != "Second edit." || stored.NarrativePopulation != "transaction" || stored.NarrativePopulationVersion != 0 {
+		t.Fatalf("edit of a saved narrative stored as (%q v%d) %q, want transaction v0", stored.NarrativePopulation, stored.NarrativePopulationVersion, stored.ExecutiveNarrative)
+	}
 }
 
 // A basis entry relabelled to another population does not match the text

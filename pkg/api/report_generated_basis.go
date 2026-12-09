@@ -8,16 +8,21 @@ import (
 	"strings"
 )
 
-// reportGeneratedBasis says which commentary fields a read showed with
-// generated text, and what that text was, as digests. A read of the
-// commentary returns it; a commentary save that sends it back (with the form
-// it loaded) lets the server tell generated text resent unedited from the
-// analyst's without building the archive report again: a field whose sent
-// text (trimmed) digests to its entry is generated text, stored empty so it
-// keeps regenerating; any other text is the analyst's. A save without a basis
-// (older or API clients) is compared against the archive report instead.
+// reportGeneratedBasis says what generated text each commentary field has,
+// as digests. A read of the commentary returns it; a commentary save that
+// sends it back (with the form it loaded) lets the server tell generated text
+// resent from the analyst's without building the archive report again: a
+// field whose new sent text (trimmed) digests to its entry is generated text,
+// stored empty so it keeps regenerating; any other text is the analyst's. A
+// save without a basis (older or API clients) is compared against the archive
+// report instead.
 //
-// Only fields actually shown with non-empty generated text have an entry.
+// Every field with non-empty generated text has an entry, whether the read
+// shows that text or the analyst's saved text: an analyst who restores the
+// generated text of a field they had edited saves it as generated again. A
+// save's response carries the request's entries forward (a save with a basis
+// does not build the archive report), so the client keeps the digests of the
+// fields it edited.
 // Each digest is the lowercase hex SHA-256 of the length-prefixed
 // ("<byte length>:<bytes>" per part, concatenated) parts:
 //
@@ -190,11 +195,36 @@ func validReportGeneratedDigest(digest string) bool {
 	return true
 }
 
-// reportSavedGeneratedBasis is the basis of a save's response: the fields
-// stored empty whose shown (sent) text is non-empty are the generated text
-// sent back, so the client can send the response's basis with its next save.
-func reportSavedGeneratedBasis(testID, profile string, stored *ReportAnnotations, shownTitle, shownNarrative, narrativePopulation string, shownComments map[string]string) *reportGeneratedBasis {
+// reportDefaultsGeneratedBasis is the basis of a read: a digest of every
+// field of the generated commentary it resolved (the narrative for the
+// population it was generated for), whatever the read shows.
+func reportDefaultsGeneratedBasis(testID, profile string, defaults *ReportAnnotations) *reportGeneratedBasis {
 	basis := newReportGeneratedBasis()
+	basis.addTitle(testID, profile, defaults.Title)
+	basis.addNarrative(testID, profile, defaults.NarrativePopulation, defaults.ExecutiveNarrative)
+	for id, text := range defaults.SectionComments {
+		basis.addSection(testID, profile, id, text)
+	}
+	return basis
+}
+
+// reportSavedGeneratedBasis is the basis of a save's response, which the
+// client sends with its next save: the request's own (validated) entries
+// carried forward, so the fields the analyst edited keep the digests of their
+// generated text, overlaid with an entry for each field stored empty whose
+// shown (sent) text is non-empty, the generated text sent back.
+func reportSavedGeneratedBasis(testID, profile string, requested *reportGeneratedBasis, stored *ReportAnnotations, shownTitle, shownNarrative, narrativePopulation string, shownComments map[string]string) *reportGeneratedBasis {
+	basis := newReportGeneratedBasis()
+	if requested != nil {
+		basis.Title = requested.Title
+		if requested.ExecutiveNarrative != nil {
+			narrative := *requested.ExecutiveNarrative
+			basis.ExecutiveNarrative = &narrative
+		}
+		for id, digest := range requested.SectionComments {
+			basis.SectionComments[id] = digest
+		}
+	}
 	if strings.TrimSpace(stored.Title) == "" {
 		basis.addTitle(testID, profile, shownTitle)
 	}

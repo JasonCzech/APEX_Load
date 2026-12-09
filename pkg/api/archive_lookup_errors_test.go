@@ -587,3 +587,93 @@ func TestArchiveIntegrityUpdateSkipsMissingOptionalArtifact(t *testing.T) {
 		t.Fatalf("integrity update with missing browser documents = %v, want a not-exist error", err)
 	}
 }
+
+// cutOffReadBucket is an object-store driver whose reads open, return body
+// (possibly nothing), then fail with err.
+type cutOffReadBucket struct {
+	blobdriver.Bucket
+	body []byte
+	err  error
+}
+
+func (b cutOffReadBucket) NewRangeReader(context.Context, string, int64, int64, *blobdriver.ReaderOptions) (blobdriver.Reader, error) {
+	return &cutOffReader{body: b.body, err: b.err}, nil
+}
+
+func (b cutOffReadBucket) ErrorCode(error) gcerrors.ErrorCode { return gcerrors.Unknown }
+
+func (b cutOffReadBucket) ErrorAs(err error, target any) bool { return errors.As(err, target) }
+
+func (b cutOffReadBucket) Close() error { return nil }
+
+type cutOffReader struct {
+	body []byte
+	err  error
+}
+
+func (r *cutOffReader) Read(p []byte) (int, error) {
+	if len(r.body) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.body)
+	r.body = r.body[n:]
+	return n, nil
+}
+
+func (r *cutOffReader) Close() error { return nil }
+
+func (r *cutOffReader) Attributes() *blobdriver.ReaderAttributes {
+	return &blobdriver.ReaderAttributes{}
+}
+
+func (r *cutOffReader) As(any) bool { return false }
+
+// A transport failure reading an object's body is the controller's before the
+// first byte arrives (it could not reach the store) and the archive's after
+// it (the body was cut off); a context end is neither. Both the manifest read
+// and the artifact download classify it so.
+func TestArchiveObjectStreamCutOffAttribution(t *testing.T) {
+	reset := fmt.Errorf("read body: %w", &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)})
+	timedOut := fmt.Errorf("read body: %w", syscall.ETIMEDOUT)
+	read := func(body []byte, err error) map[string]error {
+		bucket := blob.NewBucket(cutOffReadBucket{body: body, err: err})
+		defer bucket.Close()
+		_, manifestErr := readArchiveObjectLimited(context.Background(), bucket, "run/manifest.json", 1024)
+		_, downloadErr := downloadArchiveObjectToFile(context.Background(), bucket, "run/a.jsonl", t.TempDir(), "a.jsonl", 1024)
+		return map[string]error{"manifest read": manifestErr, "artifact download": downloadErr}
+	}
+	for name, cause := range map[string]error{"reset": reset, "timed out": timedOut} {
+		for path, err := range read(nil, cause) {
+			if err == nil || !isTransientArchiveError(err) || errors.Is(err, errRunArchiveFailing) {
+				t.Errorf("%s before the first byte, %s = %v: want transient, the controller's", name, path, err)
+			}
+		}
+		for path, err := range read([]byte(`{"partial":`), cause) {
+			if err == nil || !isTransientArchiveError(err) || !errors.Is(err, errRunArchiveFailing) {
+				t.Errorf("%s after the first byte, %s = %v: want transient, the archive's (cut-off body)", name, path, err)
+			}
+		}
+	}
+	for path, err := range read([]byte(`{"partial":`), context.Canceled) {
+		if !errors.Is(err, context.Canceled) || errors.Is(err, errRunArchiveFailing) {
+			t.Errorf("context end after the first byte, %s = %v: want the context's error, unmarked", path, err)
+		}
+	}
+}
+
+// A refused proxy CONNECT (net/http reports only the proxy's status text,
+// inside the *url.Error of a request that got no response) and a TLS
+// handshake timeout are failures to reach the store: the controller's.
+func TestArchiveObjectStoreAccessFailureTransport(t *testing.T) {
+	cases := map[string]error{
+		"proxy CONNECT refused": &url.Error{Op: "Get", URL: "https://s3.example/run/manifest.json", Err: errors.New("Proxy Authentication Required")},
+		"proxy dial":            &url.Error{Op: "Get", URL: "https://s3.example/run/manifest.json", Err: &net.OpError{Op: "proxyconnect", Net: "tcp", Err: syscall.ECONNREFUSED}},
+		"TLS handshake timeout": fmt.Errorf("send request: %w", errors.New("net/http: TLS handshake timeout")),
+	}
+	for name, cause := range cases {
+		err := objectReadError(t, gcerrors.Unknown, cause)
+		if !isTransientArchiveError(err) || errors.Is(err, errRunArchiveFailing) {
+			t.Errorf("%s (%v): want transient, the controller's", name, err)
+		}
+	}
+}

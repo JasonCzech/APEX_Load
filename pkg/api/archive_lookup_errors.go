@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"syscall"
@@ -104,15 +105,16 @@ func markRunArchiveReadRetryable(err error) error {
 
 // errRunArchiveFailing marks a transient failure the run's archive itself
 // caused, as opposed to the controller reading it: an archive object read
-// (classifyArchiveObjectReadError), a read of the archive's own local files
+// (classifyArchiveObjectReadError) or a body cut off after its first byte
+// (classifyArchiveObjectStreamError), a read of the archive's own local files
 // (markArchiveLocalReadError), or a download from the object store that ran
 // out of the materialization timeout (markArchiveDownloadTimeout). Only these
 // count toward the bound of archiveUnavailableTracker. Every other transient
 // failure is the controller's: a metadata store read
 // (errRunArchiveLookupFailed), a wait to reserve or admit the archive or for
 // its readers, the active-reader budget, opening the bucket (credentials,
-// configuration), authenticating to or reaching the object store
-// (archiveObjectStoreAccessFailure), writing the local staging copy. Those are retried and never
+// configuration), authenticating to or reaching the object store before any
+// byte of an object's body (archiveObjectStoreAccessFailure), writing the local staging copy. Those are retried and never
 // counted, so a controller incident cannot make an archive look absent.
 var errRunArchiveFailing = errors.New("run archive read failed")
 
@@ -171,8 +173,12 @@ func markArchiveDownloadTimeout(ctx, bounded context.Context, err error, ran, ti
 // the controller could not authenticate to or reach the store
 // (archiveObjectStoreAccessFailure: those fail every archive alike); otherwise
 // retryable and caused by the archive (errRunArchiveFailing): the provider's
-// answer about the object (a 5xx, throttling on the key), a body cut off or
-// failing its checksum. gocloud's gcerrors.NotFound is not used: gcsblob
+// answer about the object (a 5xx, throttling on the key), a body failing its
+// checksum (a body cut off after its first byte is classified by
+// classifyArchiveObjectStreamError). An S3 AccessDenied is the controller's
+// even though S3 also answers it for a missing key when the credentials lack
+// s3:ListBucket: it is not guessed to be absence, so such an object refuses
+// saves without a basis for as long as it lasts. gocloud's gcerrors.NotFound is not used: gcsblob
 // maps every HTTP 403 to it and azureblob any "no such host" DNS failure,
 // both of which may pass when retried. A context end is returned as is.
 func classifyArchiveObjectReadError(bucket *blob.Bucket, err error) error {
@@ -190,6 +196,23 @@ func classifyArchiveObjectReadError(bucket *blob.Bucket, err error) error {
 	}
 	if archiveObjectStoreAccessFailure(bucket, err) {
 		return markRunArchiveReadRetryable(err)
+	}
+	return markRunArchiveFailing(markRunArchiveReadRetryable(err))
+}
+
+// classifyArchiveObjectStreamError marks an error from reading the body of an
+// archive object. Before the first byte of the body it is classified as an
+// object read (classifyArchiveObjectReadError): a connection reset or timed
+// out there is the controller's failure to reach the store. After it, the
+// store had answered about the object and the body was cut off: retryable and
+// the archive's (errRunArchiveFailing), whatever the transport error. A
+// context end is returned as is.
+func classifyArchiveObjectStreamError(bucket *blob.Bucket, err error, received bool) error {
+	if err == nil || !received {
+		return classifyArchiveObjectReadError(bucket, err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return err
 	}
 	return markRunArchiveFailing(markRunArchiveReadRetryable(err))
 }
@@ -239,9 +262,16 @@ var archiveObjectStoreAuthAzureCodes = map[bloberror.Code]struct{}{
 //     (archiveObjectStoreAuthAzureCodes), an OAuth2 token fetch
 //     (oauth2.RetrieveError), an Azure identity failure, an AWS request that
 //     could not be signed (credential retrieval);
-//   - transport: a net.OpError (dial, read or write on the connection), a DNS
-//     failure, a TLS or certificate failure, a refused, reset or aborted
-//     connection, an unreachable host or network.
+//   - transport, before any byte of the body (classifyArchiveObjectStreamError
+//     counts a failure after it as a cut-off body): a request that got no
+//     HTTP response (*url.Error: http.Client.Do fails only then, for example
+//     when a proxy refuses the CONNECT, the TLS handshake times out, or the
+//     connection drops before the headers; a provider's answer about the
+//     object is a response, which the SDK turns into its own error type), a
+//     net.OpError (dial, proxy connect, read or write on the connection), a
+//     DNS failure, a TLS or certificate failure, a TLS handshake timeout, a
+//     refused, reset, aborted or timed-out connection, an unreachable host or
+//     network.
 func archiveObjectStoreAccessFailure(bucket *blob.Bucket, err error) bool {
 	var googleErr *googleapi.Error
 	if archiveObjectErrorAs(bucket, err, &googleErr) && archiveAuthStatus(googleErr.Code) {
@@ -275,7 +305,13 @@ func archiveObjectStoreAccessFailure(bucket *blob.Bucket, err error) bool {
 	if errors.As(err, &retrieveErr) || errors.As(err, &azAuthErr) || errors.As(err, &azReqErr) || errors.As(err, &signingErr) {
 		return true
 	}
+	// net/http's TLS handshake timeout has no exported type; its message is
+	// fixed ("net/http: TLS handshake timeout").
+	if strings.Contains(err.Error(), "TLS handshake timeout") {
+		return true
+	}
 	var (
+		urlErr      *url.Error
 		opErr       *net.OpError
 		dnsErr      *net.DNSError
 		verifyErr   *tls.CertificateVerificationError
@@ -285,7 +321,7 @@ func archiveObjectStoreAccessFailure(bucket *blob.Bucket, err error) bool {
 		hostnameErr x509.HostnameError
 		invalidCert x509.CertificateInvalidError
 	)
-	if errors.As(err, &opErr) || errors.As(err, &dnsErr) || errors.As(err, &verifyErr) || errors.As(err, &recordErr) ||
+	if errors.As(err, &urlErr) || errors.As(err, &opErr) || errors.As(err, &dnsErr) || errors.As(err, &verifyErr) || errors.As(err, &recordErr) ||
 		errors.As(err, &alertErr) || errors.As(err, &unknownCA) || errors.As(err, &hostnameErr) || errors.As(err, &invalidCert) {
 		return true
 	}

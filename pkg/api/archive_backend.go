@@ -1846,9 +1846,9 @@ func readArchiveObjectLimited(ctx context.Context, bucket *blob.Bucket, key stri
 		return nil, classifyArchiveObjectReadError(bucket, err)
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	data, err := io.ReadAll(io.LimitReader(&archiveObjectStreamReader{bucket: bucket, reader: reader}, limit+1))
 	if err != nil {
-		return nil, classifyArchiveObjectReadError(bucket, err)
+		return nil, err
 	}
 	if int64(len(data)) > limit {
 		return nil, runArchiveUnreadableErrorf("archive manifest exceeds %d bytes", limit)
@@ -2111,7 +2111,7 @@ func downloadArchiveObjectToFile(ctx context.Context, bucket *blob.Bucket, key s
 	if err != nil {
 		return 0, err
 	}
-	written, copyErr := io.Copy(file, io.LimitReader(archiveObjectStreamReader{bucket: bucket, reader: reader}, limit+1))
+	written, copyErr := io.Copy(file, io.LimitReader(&archiveObjectStreamReader{bucket: bucket, reader: reader}, limit+1))
 	if copyErr != nil {
 		_ = file.Close()
 		return written, copyErr
@@ -2131,17 +2131,22 @@ func downloadArchiveObjectToFile(ctx context.Context, bucket *blob.Bucket, key s
 }
 
 // archiveObjectStreamReader classifies the read errors of an archive object
-// stream (classifyArchiveObjectReadError), keeping them apart from a copy's
-// local write errors.
+// stream (classifyArchiveObjectStreamError), keeping them apart from a copy's
+// local write errors, and tracks whether any byte of the body has arrived: a
+// failure after the first byte is a cut-off body, the archive's.
 type archiveObjectStreamReader struct {
-	bucket *blob.Bucket
-	reader io.Reader
+	bucket   *blob.Bucket
+	reader   io.Reader
+	received bool
 }
 
-func (r archiveObjectStreamReader) Read(p []byte) (int, error) {
+func (r *archiveObjectStreamReader) Read(p []byte) (int, error) {
 	n, err := r.reader.Read(p)
+	if n > 0 {
+		r.received = true
+	}
 	if err != nil && err != io.EOF {
-		err = classifyArchiveObjectReadError(r.bucket, err)
+		err = classifyArchiveObjectStreamError(r.bucket, err, r.received)
 	}
 	return n, err
 }

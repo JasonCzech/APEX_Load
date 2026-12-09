@@ -423,8 +423,8 @@ func resolveReportAnnotations(store storage.Store, report *RunArchiveReport, tes
 }
 
 // resolveReportAnnotationsWithBasis is resolveReportAnnotations plus the
-// generated basis of what it shows: a digest of each field it filled with
-// generated text (see reportGeneratedBasis).
+// generated basis: a digest of each field's generated text, shown or not
+// (see reportGeneratedBasis).
 func resolveReportAnnotationsWithBasis(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, *reportGeneratedBasis, error) {
 	ann, basis, err := resolveProfileReportAnnotations(store, report, testID, profile)
 	if err != nil {
@@ -444,13 +444,10 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 		return nil, nil, err
 	}
 	defaults := defaultReportAnnotations(report, testID, profile)
-	basis := newReportGeneratedBasis()
+	// Every generated field has an entry, shown or not (see
+	// reportGeneratedBasis).
+	basis := reportDefaultsGeneratedBasis(testID, profile, defaults)
 	if saved == nil {
-		basis.addTitle(testID, profile, defaults.Title)
-		basis.addNarrative(testID, profile, defaults.NarrativePopulation, defaults.ExecutiveNarrative)
-		for id, text := range defaults.SectionComments {
-			basis.addSection(testID, profile, id, text)
-		}
 		return defaults, basis, nil
 	}
 	// Backfill any sections the analyst has not yet touched so newly added
@@ -463,12 +460,10 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 		// it reads as content in an export, so it counts as empty.
 		if current := strings.TrimSpace(saved.SectionComments[id]); current == "" || current == reportNotProvided {
 			saved.SectionComments[id] = text
-			basis.addSection(testID, profile, id, text)
 		}
 	}
 	if strings.TrimSpace(saved.Title) == "" {
 		saved.Title = defaults.Title
-		basis.addTitle(testID, profile, defaults.Title)
 	}
 	// A saved narrative keeps the population it was written for; a
 	// generated one states the requested population. A narrative saved
@@ -477,7 +472,6 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 	case strings.TrimSpace(saved.ExecutiveNarrative) == "":
 		saved.ExecutiveNarrative = defaults.ExecutiveNarrative
 		saved.NarrativePopulation = defaults.NarrativePopulation
-		basis.addNarrative(testID, profile, defaults.NarrativePopulation, defaults.ExecutiveNarrative)
 	case normalizeReportProfileID(profile) == "audit":
 		saved.NarrativePopulation = ""
 	case saved.NarrativePopulation == "":
