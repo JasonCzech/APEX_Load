@@ -28,7 +28,7 @@ spec:
         app.kubernetes.io/component: controller
     spec:
       serviceAccountName: apexload-controller
-      terminationGracePeriodSeconds: 90
+      terminationGracePeriodSeconds: 45
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true

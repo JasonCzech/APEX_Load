@@ -522,7 +522,7 @@ func (s *Server) triggerControllerInstanceHeartbeat() {
 }
 
 func (s *Server) startControllerInstanceHeartbeat(parent context.Context) {
-	if s == nil || s.store == nil {
+	if s == nil || (!s.haExecution && !s.scaleOutEnabled) || s.store == nil {
 		return
 	}
 	if _, ok := s.store.(controllerInstanceStore); !ok {
@@ -639,35 +639,64 @@ type ControllerInstancesResponse struct {
 }
 
 func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Request) {
-	registry, ok := s.store.(controllerInstanceStore)
-	if !ok {
+	now := time.Now().UTC()
+	var (
+		records []storage.ControllerInstanceRecord
+		views   []ControllerInstanceView
+	)
+	if registry, ok := s.store.(controllerInstanceStore); ok {
+		var err error
+		records, err = registry.ListLiveControllerInstancesContext(r.Context())
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "failed to load controller instances")
+			return
+		}
+		views = make([]ControllerInstanceView, 0, len(records))
+		for _, rec := range records {
+			views = append(views, ControllerInstanceView{
+				ID:                rec.ID,
+				InternalAddr:      rec.InternalAddr,
+				BuildVersion:      rec.BuildVersion,
+				BuildCommit:       rec.BuildCommit,
+				ExecutionSlot:     rec.ExecutionSlot,
+				State:             rec.State,
+				WrappingKeyStatus: rec.WrappingKeyStatus,
+				LoadScore:         float64(rec.LoadScoreMilli) / 1000.0,
+				LoadComponents:    rec.LoadComponents,
+				StartedAt:         rec.StartedAt,
+				HeartbeatAt:       rec.HeartbeatAt,
+				ExpiresAt:         rec.ExpiresAt,
+			})
+		}
+	} else if s.haExecution || s.scaleOutEnabled {
 		writeError(w, http.StatusServiceUnavailable, "controller instance registry is unavailable")
 		return
 	}
-	records, err := registry.ListLiveControllerInstancesContext(r.Context())
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "failed to load controller instances")
-		return
-	}
-	views := make([]ControllerInstanceView, 0, len(records))
-	for _, rec := range records {
+	if len(views) == 0 && !s.haExecution && !s.scaleOutEnabled {
+		snap := s.sampleControllerLoad()
+		build := buildinfo.Get()
+		slot := 0
+		startedAt := s.controllerStartedAt
+		if startedAt.IsZero() {
+			startedAt = now
+		}
 		views = append(views, ControllerInstanceView{
-			ID:                rec.ID,
-			InternalAddr:      rec.InternalAddr,
-			BuildVersion:      rec.BuildVersion,
-			BuildCommit:       rec.BuildCommit,
-			ExecutionSlot:     rec.ExecutionSlot,
-			State:             rec.State,
-			WrappingKeyStatus: rec.WrappingKeyStatus,
-			LoadScore:         float64(rec.LoadScoreMilli) / 1000.0,
-			LoadComponents:    rec.LoadComponents,
-			StartedAt:         rec.StartedAt,
-			HeartbeatAt:       rec.HeartbeatAt,
-			ExpiresAt:         rec.ExpiresAt,
+			ID:                s.controllerID,
+			InternalAddr:      s.controllerInternalAddress(),
+			BuildVersion:      build.Version,
+			BuildCommit:       build.Commit,
+			ExecutionSlot:     &slot,
+			State:             snap.State,
+			WrappingKeyStatus: s.controllerWrappingKeyStatus(),
+			LoadScore:         snap.Score,
+			LoadComponents:    snap.Components,
+			StartedAt:         startedAt,
+			HeartbeatAt:       now,
+			ExpiresAt:         now.Add(controllerInstanceTTL),
 		})
 	}
 	resp := ControllerInstancesResponse{
-		GeneratedAt: time.Now().UTC(),
+		GeneratedAt: now,
 		Controllers: views,
 	}
 	if s.scaleOutEnabled {

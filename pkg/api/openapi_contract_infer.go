@@ -1337,7 +1337,7 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			// them.
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
-		case "requirePrimaryExecutionLeader":
+		case "requirePrimaryExecutionLeader", "requireScaleOutPrimaryLeader":
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true

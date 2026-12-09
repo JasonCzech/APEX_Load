@@ -23,6 +23,9 @@ patches:
       - op: replace
         path: /spec/strategy/rollingUpdate/maxUnavailable
         value: 1
+      - op: replace
+        path: /spec/template/spec/terminationGracePeriodSeconds
+        value: 90
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:

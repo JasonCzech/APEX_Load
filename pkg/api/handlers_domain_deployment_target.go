@@ -165,7 +165,7 @@ func (s *Server) handleGetDomainDeploymentTarget(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleUpdateDomainDeploymentTarget(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	targets, ok := s.requireDomainTargetStore(w)
@@ -280,16 +280,15 @@ func (s *Server) handleUpdateDomainDeploymentTarget(w http.ResponseWriter, r *ht
 	var saved bool
 	if fencedTargets, ok := targets.(interface {
 		UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.DomainDeploymentTarget, time.Time) (bool, bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		var held bool
 		held, saved, err = fencedTargets.UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, target, req.UpdatedAt)
 		if err == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -317,7 +316,7 @@ func (s *Server) handleUpdateDomainDeploymentTarget(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleDeleteDomainDeploymentTarget(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	targets, ok := s.requireDomainTargetStore(w)
@@ -331,16 +330,15 @@ func (s *Server) handleDeleteDomainDeploymentTarget(w http.ResponseWriter, r *ht
 	var err error
 	if fencedTargets, ok := targets.(interface {
 		DeleteDomainDeploymentTargetIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		var held bool
 		held, err = fencedTargets.DeleteDomainDeploymentTargetIfLeaseHeld(r.Context(), term.ownerID, term.generation, domainID)
 		if err == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {

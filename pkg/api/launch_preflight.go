@@ -266,7 +266,10 @@ func admissionVUserCeiling(test *ManagedTest) int {
 		return 0
 	}
 	stagedGroups := stagePeakGroupsForPlacement(test.Groups, test.ScenarioMode)
-	basePeak := max(trafficProfileCapacityVUsers(test.TrafficProfile, stagedGroups, test.Duration, test.GoalConfig), test.TotalVUsers)
+	basePeak := trafficProfileCapacityVUsers(test.TrafficProfile, stagedGroups, test.Duration, test.GoalConfig)
+	if basePeak <= 0 || test.TerminationMode == "iterations" {
+		basePeak = max(basePeak, test.TotalVUsers)
+	}
 	goalScenarioPeak := 0
 	if test.GoalConfig != nil && test.GoalConfig.MaxVUsers != nil && *test.GoalConfig.MaxVUsers > 0 {
 		goalScenarioPeak = saturatingAddNonNegative(*test.GoalConfig.MaxVUsers, separateObserverPeakVUsers(stagePeakGroupsForPlacement(test.Groups, "vuser_driven"), test.Duration))

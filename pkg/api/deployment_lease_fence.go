@@ -53,8 +53,10 @@ func newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartP
 			snapshot.inlineShakeoutLaunch = &il
 		}
 		if snapshot.record != nil {
-			// The fenced Start commit stamps this term on the durable row.
+			// The fenced Start commit stamps this term on the durable row and carries
+			// the time-overlapped VUser ceiling so storage ledger rows match admission.
 			snapshot.record.ExecutionGeneration = test.executionGeneration
+			snapshot.record.PrecomputedQuotaCeiling = admissionVUserCeiling(test)
 		}
 	}
 	return snapshot
@@ -144,7 +146,7 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 			)
 		} else {
 			if snapshot.record != nil {
-				snapshot.record.EnforceQuotaOnStart = true
+				snapshot.record.EnforceQuotaOnStart = tr.scaleOutEnabled
 				snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
 			}
 			saved, err = store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
@@ -164,7 +166,7 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 		return nil
 	}
 	if snapshot.inlineShakeoutLaunch == nil && snapshot.grantAcceptance == nil && snapshot.record != nil {
-		snapshot.record.EnforceQuotaOnStart = true
+		snapshot.record.EnforceQuotaOnStart = tr.scaleOutEnabled
 		snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
 	}
 	err := store.SaveTestStartIfNoDeploymentLease(

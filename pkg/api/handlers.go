@@ -53,6 +53,34 @@ func (s *Server) requirePrimaryExecutionLeader(w http.ResponseWriter) bool {
 	return true
 }
 
+func (s *Server) scaleOutPrimaryFencingEnabled() bool {
+	return s != nil && s.scaleOutEnabled && s.runner != nil && s.runner.durableExecutionFence
+}
+
+func requireScaleOutPrimaryLeader(s *Server, w http.ResponseWriter) bool {
+	if s == nil || !s.scaleOutEnabled {
+		return true
+	}
+	return s.requirePrimaryExecutionLeader(w)
+}
+
+func captureScaleOutPrimaryTermForHandler(s *Server, w http.ResponseWriter) (executionLeaseTerm, bool) {
+	if s == nil || s.runner == nil {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return executionLeaseTerm{}, false
+	}
+	term, termErr := s.runner.captureExecutionLeaseTerm()
+	if termErr != nil {
+		writeNotExecutionLeader(w, "", termErr)
+		return executionLeaseTerm{}, false
+	}
+	return term, true
+}
+
+func writeScaleOutFencedMutationNotHeld(w http.ResponseWriter) {
+	writeNotExecutionLeader(w, "", errNotExecutionLeader)
+}
+
 func (s *Server) testStatusForRoutingError(id string) string {
 	if s == nil || s.runner == nil {
 		return ""
@@ -2556,7 +2584,13 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")
 		return
 	}
-	s.hub.serveProjectWSWithFanout(w, r, projectID, fanoutBacked, func() bool { return authorize(context.Background(), projectID, false, false) }, nil, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	var debugAuthorized func(context.Context, string) bool
+	if !s.scaleOutEnabled {
+		debugAuthorized = func(parent context.Context, eventProjectID string) bool {
+			return s.debugWSMayDeliver(parent, eventProjectID, authorize)
+		}
+	}
+	s.hub.serveProjectWSWithFanout(w, r, projectID, fanoutBacked, func() bool { return authorize(context.Background(), projectID, false, false) }, debugAuthorized, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {

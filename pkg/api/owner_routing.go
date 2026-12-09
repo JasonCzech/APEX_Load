@@ -1818,7 +1818,11 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		}
 		r = verifiedReq
 
-		if s == nil || !s.scaleOutEnabled || spec.Class == routeClassAny {
+		if s == nil || !s.scaleOutEnabled {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if spec.Class == routeClassAny {
 			if _, isPeer := verifiedPeerFromContext(r.Context()); !isPeer {
 				wrapped := &ownerRoutingResponseWriter{w: w, stripHeaderOnly: true}
 				next.ServeHTTP(wrapped, r)
