@@ -125,9 +125,14 @@ func (s *Server) vacantWorkerSlotFleets(now time.Time) []string {
 	if s.maxObservedScaleOutSlots > upperSlot {
 		upperSlot = s.maxObservedScaleOutSlots
 	}
-	for _, retiredSlot := range s.scaleOutState.RetiredSlots {
-		if retiredSlot+1 > upperSlot {
-			upperSlot = retiredSlot + 1
+	if s.scaleOutState.DesiredSlots > upperSlot {
+		upperSlot = s.scaleOutState.DesiredSlots
+	}
+	for _, lists := range [][]int{s.scaleOutState.DrainingSlots, s.scaleOutState.ManualDrainSlots, s.scaleOutState.RetiredSlots} {
+		for _, trackedSlot := range lists {
+			if trackedSlot+1 > upperSlot {
+				upperSlot = trackedSlot + 1
+			}
 		}
 	}
 	s.scaleOutStateMu.RUnlock()
@@ -140,6 +145,7 @@ func (s *Server) vacantWorkerSlotFleets(now time.Time) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_ = now
+	emptinessReader, hasEmptinessReader := s.store.(workerSlotEmptinessReader)
 	fleets := make([]string, 0, upperSlot-1)
 	for slot := 1; slot < upperSlot; slot++ {
 		leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
@@ -149,6 +155,12 @@ func (s *Server) vacantWorkerSlotFleets(now time.Time) []string {
 		state, found, readErr := reader.SchedulerLeaseStateContext(ctx, leaseName)
 		if readErr != nil || (found && !state.Expired) {
 			continue
+		}
+		if hasEmptinessReader && emptinessReader != nil {
+			emptiness, empErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+			if empErr != nil || emptiness.LiveLease || !emptiness.WorkEmpty() {
+				continue
+			}
 		}
 		fleets = append(fleets, fleetIDForSlot(base, slot))
 	}

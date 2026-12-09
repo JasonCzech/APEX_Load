@@ -20,20 +20,22 @@ func checkPodCapacityCompareAndReserve(t *testing.T, s *SQLiteStore) {
 	for index, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			name := fmt.Sprintf("capacity-compare-%d", index)
-			ok, lease, err := s.TryAcquireSchedulerLeaseTerm(name, "owner", time.Now(), time.Minute)
+			const leaseName = ExecutionLeaseName
+			ok, lease, err := s.TryAcquireSchedulerLeaseTerm(leaseName, "owner", time.Now(), time.Minute)
 			if err != nil || !ok {
 				t.Fatalf("lease: %v", err)
 			}
+			defer func() { _ = s.ReleaseSchedulerLease(leaseName, "owner") }()
 			budget := protocol.CapacityVector{CPUCores: 4, MemoryMB: 1000, NetworkMbps: 100, VUsers: 100, Protocols: map[string]float64{"http": 100}}
 			old := PodCapacityReservation{ReservationID: "attempt", Revision: 1, Target: name + "-spare", TestID: name, Incarnation: name + "-pod", Generation: lease.Generation, State: "committed", ModelVersion: protocol.CapacityReservationModel, Budget: budget, Demand: budget, Dedicated: true}
 			if mode == "restore standby" {
 				old.GroupPeaks = map[string]int32{"g": 10}
 				old.GroupDemands = map[string]protocol.CapacityVector{"g": budget.Scale(.1)}
 			}
-			if err := s.ReservePodCapacity([]PodCapacityReservation{old}, name, "owner", lease.Generation); err != nil {
+			if err := s.ReservePodCapacity([]PodCapacityReservation{old}, leaseName, "owner", lease.Generation); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.TransitionPodCapacity(old.Target, old.TestID, old.Incarnation, old.ReservationID, "committed", name, "owner", lease.Generation); err != nil {
+			if err := s.TransitionPodCapacity(old.Target, old.TestID, old.Incarnation, old.ReservationID, "committed", leaseName, "owner", lease.Generation); err != nil {
 				t.Fatal(err)
 			}
 			next := old
@@ -53,11 +55,11 @@ func checkPodCapacityCompareAndReserve(t *testing.T, s *SQLiteStore) {
 				claims[0].GroupPeaks = nil
 				claims[0].GroupDemands = nil
 			case "changed state":
-				if err := s.TransitionPodCapacity(old.Target, old.TestID, old.Incarnation, old.ReservationID, "releasing", name, "owner", lease.Generation); err != nil {
+				if err := s.TransitionPodCapacity(old.Target, old.TestID, old.Incarnation, old.ReservationID, "releasing", leaseName, "owner", lease.Generation); err != nil {
 					t.Fatal(err)
 				}
 			case "released":
-				if err := s.TransitionPodCapacity(old.Target, old.TestID, old.Incarnation, old.ReservationID, "released", name, "owner", lease.Generation); err != nil {
+				if err := s.TransitionPodCapacity(old.Target, old.TestID, old.Incarnation, old.ReservationID, "released", leaseName, "owner", lease.Generation); err != nil {
 					t.Fatal(err)
 				}
 			case "changed revision":
@@ -93,7 +95,7 @@ func checkPodCapacityCompareAndReserve(t *testing.T, s *SQLiteStore) {
 					go func() {
 						defer wg.Done()
 						<-start
-						results <- s.ReservePodCapacityIfUnchanged([]PodCapacityReservation{proposal}, expected, name, owner, lease.Generation)
+						results <- s.ReservePodCapacityIfUnchanged([]PodCapacityReservation{proposal}, expected, leaseName, owner, lease.Generation)
 					}()
 				}
 				close(start)
@@ -119,7 +121,7 @@ func checkPodCapacityCompareAndReserve(t *testing.T, s *SQLiteStore) {
 				}
 				return
 			}
-			err = s.ReservePodCapacityIfUnchanged(claims, expected, name, owner, lease.Generation)
+			err = s.ReservePodCapacityIfUnchanged(claims, expected, leaseName, owner, lease.Generation)
 			accepted := mode == "activate" || mode == "restore standby"
 			if (err == nil) != accepted {
 				t.Fatalf("replacement accepted=%v, error=%v", accepted, err)

@@ -22,6 +22,7 @@ type ControllerScaleState struct {
 	ManualDrainSlots    []int      `json:"manual_drain_slots"`
 	RetiredSlots        []int      `json:"retired_slots"`
 	RetiringInstanceID  string     `json:"retiring_instance_id"`
+	Revision            int64      `json:"revision"`
 	LastScaleOutAt      *time.Time `json:"last_scale_out_at,omitempty"`
 	LastScaleInAt       *time.Time `json:"last_scale_in_at,omitempty"`
 	UpdatedAt           time.Time  `json:"updated_at"`
@@ -107,6 +108,9 @@ func normalizeControllerScaleState(state ControllerScaleState) ControllerScaleSt
 	if state.HeldDesiredReplicas < 0 {
 		state.HeldDesiredReplicas = 0
 	}
+	if state.Revision < 0 {
+		state.Revision = 0
+	}
 	state.DrainingSlots = normalizeSlotList(state.DrainingSlots)
 	state.ManualDrainSlots = normalizeSlotList(state.ManualDrainSlots)
 	state.RetiredSlots = normalizeSlotList(state.RetiredSlots)
@@ -146,24 +150,13 @@ func encodeSlotJSONList(slots []int) (string, error) {
 	return string(raw), nil
 }
 
-// GetControllerScaleStateContext reads the singleton controller_scale_state row.
-func (s *SQLiteStore) GetControllerScaleStateContext(ctx context.Context) (ControllerScaleState, error) {
-	if s == nil || s.db == nil {
-		return ControllerScaleState{}, errors.New("storage is not initialized")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func scanControllerScaleState(row scanner) (ControllerScaleState, error) {
 	var (
 		state                             ControllerScaleState
 		drainingJSON, manualJSON, retJSON string
 		lastOut, lastIn, updatedAt        sql.NullTime
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT desired_slots, held_desired_replicas, draining_slots_json,
-		manual_drain_slots_json, retired_slots_json, retiring_instance_id,
-		last_scale_out_at, last_scale_in_at, updated_at
-		FROM controller_scale_state
-		WHERE id = 1`).Scan(
+	if err := row.Scan(
 		&state.DesiredSlots,
 		&state.HeldDesiredReplicas,
 		&drainingJSON,
@@ -173,13 +166,11 @@ func (s *SQLiteStore) GetControllerScaleStateContext(ctx context.Context) (Contr
 		&lastOut,
 		&lastIn,
 		&updatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return DefaultControllerScaleState(), nil
+		&state.Revision,
+	); err != nil {
+		return ControllerScaleState{}, err
 	}
-	if err != nil {
-		return ControllerScaleState{}, fmt.Errorf("read controller scale state: %w", err)
-	}
+	var err error
 	if state.DrainingSlots, err = decodeSlotJSONList(drainingJSON); err != nil {
 		return ControllerScaleState{}, fmt.Errorf("decode draining_slots_json: %w", err)
 	}
@@ -203,12 +194,46 @@ func (s *SQLiteStore) GetControllerScaleStateContext(ctx context.Context) (Contr
 	return normalizeControllerScaleState(state), nil
 }
 
+// GetControllerScaleStateContext reads the singleton controller_scale_state row.
+func (s *SQLiteStore) GetControllerScaleStateContext(ctx context.Context) (ControllerScaleState, error) {
+	if s == nil || s.db == nil {
+		return ControllerScaleState{}, errors.New("storage is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	state, err := scanControllerScaleState(s.db.QueryRowContext(ctx, `SELECT desired_slots, held_desired_replicas, draining_slots_json,
+		manual_drain_slots_json, retired_slots_json, retiring_instance_id,
+		last_scale_out_at, last_scale_in_at, updated_at, COALESCE(revision, 1)
+		FROM controller_scale_state
+		WHERE id = 1`))
+	if errors.Is(err, sql.ErrNoRows) {
+		return DefaultControllerScaleState(), nil
+	}
+	if err != nil {
+		return ControllerScaleState{}, fmt.Errorf("read controller scale state: %w", err)
+	}
+	return state, nil
+}
+
 // SaveControllerScaleStateIfPrimaryLeaseHeld persists the singleton
 // controller_scale_state row only while the caller holds Primary (slot 0)
 // execution leadership at the exact owner token and generation.
 func (s *SQLiteStore) SaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, state ControllerScaleState) (bool, ControllerScaleState, error) {
+	held, _, saved, err := s.saveControllerScaleState(ctx, primaryOwnerID, primaryGeneration, nil, state)
+	return held, saved, err
+}
+
+// CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld atomically verifies
+// expectedRevision on controller_scale_state under the Primary (slot 0) lease
+// before persisting state and bumping revision (SO-50).
+func (s *SQLiteStore) CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, expectedRevision int64, state ControllerScaleState) (bool, bool, ControllerScaleState, error) {
+	return s.saveControllerScaleState(ctx, primaryOwnerID, primaryGeneration, &expectedRevision, state)
+}
+
+func (s *SQLiteStore) saveControllerScaleState(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, expectedRevision *int64, state ControllerScaleState) (bool, bool, ControllerScaleState, error) {
 	if s == nil || s.db == nil {
-		return false, ControllerScaleState{}, errors.New("storage is not initialized")
+		return false, false, ControllerScaleState{}, errors.New("storage is not initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -216,26 +241,47 @@ func (s *SQLiteStore) SaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Con
 	state = normalizeControllerScaleState(state)
 	drainingJSON, err := encodeSlotJSONList(state.DrainingSlots)
 	if err != nil {
-		return false, ControllerScaleState{}, fmt.Errorf("encode draining_slots_json: %w", err)
+		return false, false, ControllerScaleState{}, fmt.Errorf("encode draining_slots_json: %w", err)
 	}
 	manualJSON, err := encodeSlotJSONList(state.ManualDrainSlots)
 	if err != nil {
-		return false, ControllerScaleState{}, fmt.Errorf("encode manual_drain_slots_json: %w", err)
+		return false, false, ControllerScaleState{}, fmt.Errorf("encode manual_drain_slots_json: %w", err)
 	}
 	retiredJSON, err := encodeSlotJSONList(state.RetiredSlots)
 	if err != nil {
-		return false, ControllerScaleState{}, fmt.Errorf("encode retired_slots_json: %w", err)
+		return false, false, ControllerScaleState{}, fmt.Errorf("encode retired_slots_json: %w", err)
 	}
 
 	tx, err := s.beginExecutionLeaseTermTransactionContext(ctx, ExecutionLeaseName, primaryOwnerID, primaryGeneration)
 	if err != nil || tx == nil {
-		return false, ControllerScaleState{}, err
+		return false, false, ControllerScaleState{}, err
 	}
 	defer tx.Rollback()
 
+	if expectedRevision != nil {
+		selectQuery := `SELECT desired_slots, held_desired_replicas, draining_slots_json,
+			manual_drain_slots_json, retired_slots_json, retiring_instance_id,
+			last_scale_out_at, last_scale_in_at, updated_at, COALESCE(revision, 1)
+			FROM controller_scale_state
+			WHERE id = 1`
+		if s.db.dialect == storeDialectPostgres {
+			selectQuery += ` FOR UPDATE`
+		}
+		current, scanErr := scanControllerScaleState(tx.QueryRowContext(ctx, selectQuery))
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			if *expectedRevision != 0 {
+				return true, false, DefaultControllerScaleState(), nil
+			}
+		} else if scanErr != nil {
+			return false, false, ControllerScaleState{}, fmt.Errorf("read current controller scale state: %w", scanErr)
+		} else if current.Revision != *expectedRevision {
+			return true, false, current, nil
+		}
+	}
+
 	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
 	if err != nil {
-		return false, ControllerScaleState{}, fmt.Errorf("read database clock: %w", err)
+		return false, false, ControllerScaleState{}, fmt.Errorf("read database clock: %w", err)
 	}
 	state.UpdatedAt = now.UTC()
 
@@ -248,11 +294,11 @@ func (s *SQLiteStore) SaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Con
 		lastInArg = state.LastScaleInAt.UTC()
 	}
 
-	if _, err := tx.ExecContext(ctx, `INSERT INTO controller_scale_state (
+	if err := tx.QueryRowContext(ctx, `INSERT INTO controller_scale_state (
 			id, desired_slots, held_desired_replicas, draining_slots_json,
 			manual_drain_slots_json, retired_slots_json, retiring_instance_id,
-			last_scale_out_at, last_scale_in_at, updated_at
-		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			last_scale_out_at, last_scale_in_at, updated_at, revision
+		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
 		ON CONFLICT(id) DO UPDATE SET
 			desired_slots = excluded.desired_slots,
 			held_desired_replicas = excluded.held_desired_replicas,
@@ -262,7 +308,9 @@ func (s *SQLiteStore) SaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Con
 			retiring_instance_id = excluded.retiring_instance_id,
 			last_scale_out_at = excluded.last_scale_out_at,
 			last_scale_in_at = excluded.last_scale_in_at,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at,
+			revision = controller_scale_state.revision + 1
+		RETURNING revision`,
 		state.DesiredSlots,
 		state.HeldDesiredReplicas,
 		drainingJSON,
@@ -272,13 +320,13 @@ func (s *SQLiteStore) SaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Con
 		lastOutArg,
 		lastInArg,
 		state.UpdatedAt,
-	); err != nil {
-		return false, ControllerScaleState{}, fmt.Errorf("upsert controller scale state: %w", err)
+	).Scan(&state.Revision); err != nil {
+		return false, false, ControllerScaleState{}, fmt.Errorf("upsert controller scale state: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return false, ControllerScaleState{}, fmt.Errorf("commit controller scale state: %w", err)
+		return false, false, ControllerScaleState{}, fmt.Errorf("commit controller scale state: %w", err)
 	}
-	return true, state, nil
+	return true, true, state, nil
 }
 
 // CheckWorkerSlotEmptinessContext inspects all shared durable tables for any

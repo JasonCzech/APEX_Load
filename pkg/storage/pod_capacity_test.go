@@ -15,11 +15,12 @@ func TestPodCapacityAtomicPlacementAndFencing(t *testing.T) {
 
 func checkPodCapacityAtomicPlacementAndFencing(t *testing.T, s *SQLiteStore) {
 	t.Helper()
-	const leaseName = "pod-capacity-test"
+	const leaseName = ExecutionLeaseName
 	ok, lease, err := s.TryAcquireSchedulerLeaseTerm(leaseName, "owner", time.Now(), time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("lease: %v", err)
 	}
+	defer func() { _ = s.ReleaseSchedulerLease(leaseName, "owner") }()
 	budget := protocol.CapacityVector{CPUCores: 8, MemoryMB: 16000, NetworkMbps: 800, VUsers: 8000, Protocols: map[string]float64{"soap": 4000}}
 	claim := PodCapacityReservation{ReservationID: "attempt-one", Target: "pod-a", TestID: "one", Incarnation: "instance-a", Generation: lease.Generation, ModelVersion: protocol.CapacityReservationModel, Budget: budget, Demand: budget.Scale(.5), GroupPeaks: map[string]int32{"soap": 2000}}
 	if err := s.ReservePodCapacity([]PodCapacityReservation{claim}, leaseName, "owner", lease.Generation); err != nil {

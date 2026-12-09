@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -3124,7 +3125,11 @@ func moveTestTx(tx *storeTx, id string, folderID *string) error {
 
 func testMatchesExecutionSlotTx(tx *storeTx, testID string, expectedSlot int) (exists bool, matched bool, err error) {
 	var slot int
-	err = tx.QueryRow(`SELECT execution_slot FROM tests WHERE id = ?`, testID).Scan(&slot)
+	query := `SELECT execution_slot FROM tests WHERE id = ?`
+	if tx != nil && tx.dialect == storeDialectPostgres {
+		query += ` FOR SHARE`
+	}
+	err = tx.QueryRow(query, testID).Scan(&slot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
@@ -3134,9 +3139,19 @@ func testMatchesExecutionSlotTx(tx *storeTx, testID string, expectedSlot int) (e
 	return true, slot == expectedSlot, nil
 }
 
-// SetTestExecutionSlot sets tests.execution_slot directly for slot ownership
-// assignment and tests, keeping intended_slot and placement_state aligned.
+func checkSetTestExecutionSlotAllowed(inTest bool) error {
+	if !inTest {
+		return errors.New("SetTestExecutionSlot is restricted to test binaries")
+	}
+	return nil
+}
+
+// SetTestExecutionSlot sets tests.execution_slot directly for test slot
+// ownership fixtures, keeping intended_slot and placement_state aligned.
 func (s *SQLiteStore) SetTestExecutionSlot(ctx context.Context, id string, slot int) (bool, error) {
+	if err := checkSetTestExecutionSlotAllowed(testing.Testing()); err != nil {
+		return false, err
+	}
 	id = strings.TrimSpace(id)
 	if id == "" || slot < 0 {
 		return false, fmt.Errorf("valid test id and non-negative slot are required")

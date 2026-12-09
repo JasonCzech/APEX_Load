@@ -32,20 +32,20 @@ func checkCapacityOperationFencesAttemptAndLease(t *testing.T, store *SQLiteStor
 	if err := store.CreateCapacityInstanceIntent(intent); err != nil {
 		t.Fatal(err)
 	}
-	held, lease, err := store.TryAcquireSchedulerLeaseTerm("capacity-lease", "owner", time.Now(), time.Minute)
+	held, lease, err := store.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "owner", time.Now(), time.Minute)
 	if err != nil || !held {
 		t.Fatalf("acquire lease: %v, %v", held, err)
 	}
-	if _, err := store.db.Exec(`UPDATE scheduler_leases SET expires_at=? WHERE name=?`, time.Now().Add(-time.Minute), "capacity-lease"); err != nil {
+	if _, err := store.db.Exec(`UPDATE scheduler_leases SET expires_at=? WHERE name=?`, time.Now().Add(-time.Minute), ExecutionLeaseName); err != nil {
 		t.Fatal(err)
 	}
-	if acquired, _, err := store.TryAcquireSchedulerLeaseTerm("capacity-lease", "intervening-owner", time.Now(), time.Minute); err != nil || !acquired {
+	if acquired, _, err := store.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "intervening-owner", time.Now(), time.Minute); err != nil || !acquired {
 		t.Fatalf("intervening takeover: %v, %v", acquired, err)
 	}
-	if err := store.ReleaseSchedulerLease("capacity-lease", "intervening-owner"); err != nil {
+	if err := store.ReleaseSchedulerLease(ExecutionLeaseName, "intervening-owner"); err != nil {
 		t.Fatal(err)
 	}
-	held, successor, err := store.TryAcquireSchedulerLeaseTerm("capacity-lease", "owner", time.Now(), time.Minute)
+	held, successor, err := store.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "owner", time.Now(), time.Minute)
 	if err != nil || !held || successor.Generation <= lease.Generation {
 		t.Fatalf("reacquire: %v, %+v, %v", held, successor, err)
 	}
@@ -61,12 +61,12 @@ func checkCapacityOperationFencesAttemptAndLease(t *testing.T, store *SQLiteStor
 		t.Run(tc.name, func(t *testing.T) {
 			candidate := *intent
 			candidate.ProviderID, candidate.State = "provider-instance", CapacityIntentReady
-			changed, err := store.UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(&candidate, intent.UpdatedAt, request.ID, tc.token, "capacity-lease", "owner", tc.generation)
+			changed, err := store.UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(&candidate, intent.UpdatedAt, request.ID, tc.token, ExecutionLeaseName, "owner", tc.generation)
 			if err != nil || changed != tc.want {
 				t.Fatalf("intent update = %v, %v", changed, err)
 			}
 			status := "ready"
-			_, metadataErr := store.PatchGeneratorMetadataIfCapacityAttemptHeld(intent.GeneratorID, GeneratorMetadataPatch{FleetPoolIDSet: true, FleetPoolID: &pool.ID, ProviderStatus: &status}, request.ID, tc.token, "capacity-lease", "owner", tc.generation)
+			_, metadataErr := store.PatchGeneratorMetadataIfCapacityAttemptHeld(intent.GeneratorID, GeneratorMetadataPatch{FleetPoolIDSet: true, FleetPoolID: &pool.ID, ProviderStatus: &status}, request.ID, tc.token, ExecutionLeaseName, "owner", tc.generation)
 			if (metadataErr == nil) != tc.want {
 				t.Fatalf("membership update error = %v", metadataErr)
 			}
@@ -85,7 +85,7 @@ func checkCapacityOperationFencesAttemptAndLease(t *testing.T, store *SQLiteStor
 			next := *request
 			next.Revision++
 			next.Status = "success"
-			changed, err = store.CommitCapacityOperation(&next, request.Revision, tc.token, "capacity-lease", "owner", tc.generation, true)
+			changed, err = store.CommitCapacityOperation(&next, request.Revision, tc.token, ExecutionLeaseName, "owner", tc.generation, true)
 			if err != nil || changed != tc.want {
 				t.Fatalf("request commit = %v, %v", changed, err)
 			}
