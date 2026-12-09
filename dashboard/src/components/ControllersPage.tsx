@@ -32,8 +32,8 @@ const CONTROLLER_COMPONENT_METRICS: ReadonlyArray<{
   metricId: MetricLabelId
 }> = [
   { key: 'cpu', metricId: 'controllerCpu' },
-  { key: 'memory', metricId: 'controllerMemory' },
-  { key: 'db_pool', metricId: 'controllerDbPool' },
+  { key: 'heap', metricId: 'controllerMemory' },
+  { key: 'db_pool_wait', metricId: 'controllerDbPool' },
   { key: 'fanout_lag', metricId: 'controllerFanoutLag' },
   { key: 'websocket_clients', metricId: 'controllerWebsocketClients' },
   { key: 'metric_streams', metricId: 'controllerMetricStreams' },
@@ -565,7 +565,12 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
           <h3 style={{ marginTop: 0, marginBottom: '0.5rem', fontSize: '0.95rem' }}>Controller autoscaling &amp; capacity thresholds</h3>
           {data !== null && !scaleOutActive && (
             <Notice tone="info" className="settings-notice" title="Multi-controller scale-out is disabled">
-              Enable <code>APEXLOAD_CONTROLLER_SCALE_OUT_ENABLED</code> on the controller deployment to activate worker slots and autoscaling thresholds.
+              Enable <code>APEXLOAD_CONTROLLER_SCALE_OUT</code> on the controller deployment to activate worker slots and autoscaling thresholds.
+            </Notice>
+          )}
+          {data !== null && scaleOutActive && data.autoscaling_enabled === false && (
+            <Notice tone="info" className="settings-notice" title="Fixed-replica scale-out mode">
+              Controller autoscaling is disabled (<code>APEXLOAD_CONTROLLER_AUTOSCALING=false</code>); replica count stays fixed while placement and drain controls remain active.
             </Notice>
           )}
           <fieldset disabled={data !== null && !scaleOutActive} style={{ border: 0, padding: 0, margin: 0 }}>

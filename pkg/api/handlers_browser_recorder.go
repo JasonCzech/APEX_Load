@@ -165,11 +165,27 @@ func (s *Server) handleInternalListBrowserRecordings(w http.ResponseWriter, r *h
 }
 
 func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string) []*BrowserRecordingSession {
+	sessions, err := s.listPeerBrowserRecordingsWithMode(ctx, projectID, false)
+	if err != nil {
+		slog.Warn("peer browser recording discovery incomplete", "err", err)
+	}
+	return sessions
+}
+
+func (s *Server) listPeerBrowserRecordingsChecked(ctx context.Context, projectID string) ([]*BrowserRecordingSession, error) {
+	return s.listPeerBrowserRecordingsWithMode(ctx, projectID, true)
+}
+
+func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectID string, strictLiveWorkers bool) ([]*BrowserRecordingSession, error) {
 	if s == nil || !s.scaleOutEnabled || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
-		return nil
+		return nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
 	slots := make(map[int]struct{})
+	liveWorkerSlots := make(map[int]struct{})
 	type instanceLister interface {
 		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
 	}
@@ -180,6 +196,8 @@ func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string
 					slots[*inst.ExecutionSlot] = struct{}{}
 				}
 			}
+		} else if strictLiveWorkers {
+			return nil, fmt.Errorf("list live controller instances for recording verification: %w", err)
 		}
 	}
 	maxSlots := max(s.effectiveMaxSlots(), s.maxTrackedScaleOutSlots())
@@ -189,10 +207,11 @@ func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string
 		}
 		if obs := s.observeExecutionLeaseForSlot(slot); obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
 			slots[slot] = struct{}{}
+			liveWorkerSlots[slot] = struct{}{}
 		}
 	}
 	if len(slots) == 0 {
-		return nil
+		return nil, nil
 	}
 	orderedSlots := make([]int, 0, len(slots))
 	for slot := range slots {
@@ -209,28 +228,45 @@ func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string
 	defer cancel()
 	now := time.Now()
 	perSlot := make([][]*BrowserRecordingSession, len(orderedSlots))
+	slotErrs := make([]error, len(orderedSlots))
 	var wg sync.WaitGroup
 	for i, slot := range orderedSlots {
 		target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
-		if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
+		_, isLiveWorker := liveWorkerSlots[slot]
+		if !strictLiveWorkers && ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
 			continue
 		}
 		wg.Add(1)
-		go func(idx, targetSlot int) {
+		go func(idx, targetSlot int, liveWorker bool) {
 			defer wg.Done()
 			var resp internalListBrowserRecordingsResponse
 			status, err := caller(fanoutCtx, targetSlot, "list-browser-recordings", reqBody, &resp, peerListBrowserRecordingsMaxRespBytes)
 			if err == nil && status == http.StatusOK {
 				perSlot[idx] = resp.Sessions
+				return
 			}
-		}(i, slot)
+			if liveWorker {
+				if err != nil {
+					slotErrs[idx] = fmt.Errorf("worker slot %d recording lookup failed: %w", targetSlot, err)
+				} else {
+					slotErrs[idx] = fmt.Errorf("worker slot %d recording lookup returned status %d", targetSlot, status)
+				}
+			}
+		}(i, slot, isLiveWorker)
 	}
 	wg.Wait()
 	var out []*BrowserRecordingSession
 	for _, batch := range perSlot {
 		out = append(out, batch...)
 	}
-	return out
+	if strictLiveWorkers {
+		for _, slotErr := range slotErrs {
+			if slotErr != nil {
+				return out, slotErr
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) handleDeleteBrowserRecording(w http.ResponseWriter, r *http.Request) {

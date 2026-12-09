@@ -14,6 +14,7 @@ import {
 import BrowserReplayHARDownloads from './BrowserReplayHARDownloads'
 import { browserRuntimeWarning } from './browserRuntimeWarning'
 import RepairSuggestionList from './RepairSuggestionList'
+import { formatSessionHostLostMessage, isSessionHostLostError } from '../utils/sessionErrors'
 
 export interface BrowserReplayProgressProps {
   replaySessionId: string
@@ -49,6 +50,7 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
   const [applying, setApplying] = useState<Record<string, boolean>>({})
   const [inactive, setInactive] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
+  const [hostLostMessage, setHostLostMessage] = useState<string | null>(null)
   const [runtimeWarning, setRuntimeWarning] = useState<string | null>(null)
   const runtimeWarningRef = useRef<string | null>(null)
   const timeoutRef = useRef<number | null>(null)
@@ -253,6 +255,12 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
         notFoundCountRef.current = 0
         if (!cancelled && !completedRef.current && response?.session) adoptSession(response.session)
       } catch (cause: unknown) {
+        if (!cancelled && !completedRef.current && isSessionHostLostError(cause)) {
+          setHostLostMessage(formatSessionHostLostMessage(cause, 'browser_replay'))
+          setUnavailable(true)
+          complete('failed', null)
+          return
+        }
         if (
           !cancelled
           && !completedRef.current
@@ -346,7 +354,7 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
         <div className="brp-replay-empty" role="alert">{runtimeUnavailable}</div>
       )}
       {unavailable && (
-        <div className="brp-replay-empty" role="alert">Replay session could not be confirmed. Start verification again.</div>
+        <div className="brp-replay-empty" role="alert">{hostLostMessage || 'Replay session could not be confirmed. Start verification again.'}</div>
       )}
 
       <div className="brp-replay-events">

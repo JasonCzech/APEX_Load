@@ -26,8 +26,8 @@ const (
 	// controller's complete response below that budget so JSON encoding and the
 	// network write retain headroom even when one or more dependencies are slow.
 	defaultSystemReadinessProbeTimeout     = 2500 * time.Millisecond
-	defaultKubernetesReadinessProbeTimeout = 2 * time.Second
-	defaultMetadataReadinessProbeTimeout   = 2 * time.Second
+	defaultKubernetesReadinessProbeTimeout = defaultSystemReadinessProbeTimeout
+	defaultMetadataReadinessProbeTimeout   = defaultSystemReadinessProbeTimeout
 	uncancelableReadinessProbeCacheTTL     = time.Second
 	readinessSettingsRefreshInterval       = systemSettingsAuthRefreshInterval
 	readinessSettingsRefreshTimeout        = time.Second
@@ -529,8 +529,22 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 			if result.index < 0 || result.index >= len(probes) || completed[result.index] {
 				continue
 			}
+			now := time.Now().UTC()
+			if result.check.Status != readinessStatusReady &&
+				result.check.Details != nil &&
+				result.check.Details["reason"] == "probe_timeout" &&
+				!s.shutdownRequested() &&
+				!s.isRetiringController() &&
+				!errors.Is(ctx.Err(), context.Canceled) {
+				if cached, ok := s.cachedReadinessCheckWithinGrace(probes[result.index].name, now, readinessProbeGraceWindow); ok {
+					checks[result.index] = cached
+					completed[result.index] = true
+					remaining--
+					continue
+				}
+			}
 			checks[result.index] = result.check
-			s.recordReadinessProbeResult(result.check, time.Now().UTC())
+			s.recordReadinessProbeResult(result.check, now)
 			completed[result.index] = true
 			remaining--
 		case <-probeCtx.Done():

@@ -1936,7 +1936,7 @@ export default function BrowserRecorderControlPanel({
       const actionCount = scripts.reduce((total, script) => total + (script.actions?.length || 0), 0)
       showFeedback(`Preview generated with ${actionCount} actions and ${suggestions} parameterization suggestions`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e, 'Failed to generate recording preview')
     } finally {
       if (conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null
@@ -2676,7 +2676,7 @@ export default function BrowserRecorderControlPanel({
       if (!isCurrentSession()) return
       acceptRecordingSession(res.session)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e, 'Failed to update recording step')
     } finally {
       if (lockConversion && conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null

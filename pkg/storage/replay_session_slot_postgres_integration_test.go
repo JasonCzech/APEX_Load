@@ -62,6 +62,18 @@ func TestReplaySessionSlotGuardsSweepAndIdleReleasePostgres(t *testing.T) {
 	if released1, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, "controller-execution-slot-1", term1.OwnerID, term1.Generation); err != nil || released1 {
 		t.Fatalf("ReleaseSchedulerLeaseTermIfTestsIdle(slot 1 with active session) = (%v, %v), want (false, nil)", released1, err)
 	}
+	// While worker 1's slot lease is live, its retained session keeps CheckWorkerSlotEmptinessContext
+	// non-empty and appears in HighestActiveWorkerSlotContext (SO-38).
+	empRetainedLive, err := s.CheckWorkerSlotEmptinessContext(ctx, 1)
+	if err != nil {
+		t.Fatalf("CheckWorkerSlotEmptinessContext(1 with live worker retained session): %v", err)
+	}
+	if empRetainedLive.ActiveSessions != 2 || empRetainedLive.WorkEmpty() {
+		t.Fatalf("expected live worker active+retained sessions to keep slot 1 non-empty, got %+v", empRetainedLive)
+	}
+	if highest, highErr := s.HighestActiveWorkerSlotContext(ctx); highErr != nil || highest != 2 {
+		t.Fatalf("HighestActiveWorkerSlotContext while worker 1/2 live = (%d, %v), want (2, nil)", highest, highErr)
+	}
 
 	// Sweep while both workers are alive must keep all three sessions.
 	if swept, err := s.SweepDeadSlotReplaySessionLeasesContext(ctx); err != nil || swept != 0 {
@@ -120,13 +132,22 @@ func TestReplaySessionSlotGuardsSweepAndIdleReleasePostgres(t *testing.T) {
 		t.Fatal("expected non-slot-aware slot-0 acquisition to fail while worker-owned active session exists")
 	}
 
-	// Retained session on released slot 1 keeps CheckWorkerSlotEmptinessContext non-empty (SO-38).
-	empRetained, err := s.CheckWorkerSlotEmptinessContext(ctx, 1)
-	if err != nil {
-		t.Fatalf("CheckWorkerSlotEmptinessContext(1 with retained session): %v", err)
+	// Once worker 1 & worker 2 leases are released and active sessions are swept,
+	// worker 1's retained tombstone no longer holds slot 1 non-empty or pins
+	// HighestActiveWorkerSlotContext (SO-11 / SO-38 dead-worker interaction),
+	// even though the retained row remains intact for local artifact fallback.
+	if _, sweepErr := s.SweepDeadSlotReplaySessionLeasesContext(ctx); sweepErr != nil {
+		t.Fatalf("SweepDeadSlotReplaySessionLeasesContext(after slot 2 release): %v", sweepErr)
 	}
-	if empRetained.ActiveSessions != 1 || empRetained.WorkEmpty() {
-		t.Fatalf("expected retained session to keep slot 1 non-empty, got %+v", empRetained)
+	empRetainedDead, err := s.CheckWorkerSlotEmptinessContext(ctx, 1)
+	if err != nil {
+		t.Fatalf("CheckWorkerSlotEmptinessContext(1 with dead worker retained session): %v", err)
+	}
+	if empRetainedDead.ActiveSessions != 0 || !empRetainedDead.WorkEmpty() {
+		t.Fatalf("expected dead worker retained tombstone to leave slot 1 empty, got %+v", empRetainedDead)
+	}
+	if highestDead, highErr := s.HighestActiveWorkerSlotContext(ctx); highErr != nil || highestDead != 0 {
+		t.Fatalf("HighestActiveWorkerSlotContext after both workers released = (%d, %v), want (0, nil)", highestDead, highErr)
 	}
 
 	// Acquiring a worker-slot session without holding the slot lease must fail inside the TX.

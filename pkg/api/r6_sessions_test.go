@@ -115,10 +115,14 @@ func TestR6SO23ProxyRecordedScriptSaveAndWorkerBrowserReject(t *testing.T) {
 		t.Fatalf("POST /api/v1/scripts/import/commit-batch via standby = %d %s", batchResp.StatusCode, batchBody)
 	}
 
-	// Register a headed-browser recording on worker slot 1; primary's attestRecordingBaselineCapture
-	// must discover it across slots and reject direct /scripts creation as unattested (422).
+	// Register a headed-browser recording on worker slot 1 (primary marked saturated so placement
+	// routes to worker); primary's attestRecordingBaselineCapture must discover it across slots
+	// and reject direct /scripts creation as unattested (409), and fail closed (503) if worker
+	// lookup fails.
 	targetSrv := startPausedDebugHTTPTarget(t)
+	slot0 := 0
 	slot1 := 1
+	upsertWP25InstanceRecord(t, store, primary.srv, &slot0, "saturated", 900)
 	upsertWP25InstanceRecord(t, store, worker.srv, &slot1, "accepting", 100)
 	stubBrowserRecordingDependencyProbe(t, nil)
 	if runtime.GOOS == "linux" {
@@ -171,6 +175,21 @@ func TestR6SO23ProxyRecordedScriptSaveAndWorkerBrowserReject(t *testing.T) {
 	_ = spoofResp.Body.Close()
 	if spoofResp.StatusCode != http.StatusConflict || !strings.Contains(string(spoofBody), "headed-browser drafts must be saved through the server-side browser conversion endpoint") {
 		t.Fatalf("direct /scripts save with worker browser recording ID = %d %s, want 409 conflict", spoofResp.StatusCode, spoofBody)
+	}
+
+	// Medium 9 (SO-23): when a live worker's list-browser-recordings RPC fails, direct
+	// /scripts save with source_recording_session_id must fail closed with 503 rather
+	// than silently trusting only slot 0.
+	worker.http.Close()
+	failClosedReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/scripts", bytes.NewReader(spoofPayload))
+	failClosedReq.Header.Set("Content-Type", "application/json")
+	failClosedResp, err := http.DefaultClient.Do(failClosedReq)
+	if err != nil {
+		t.Fatalf("POST /scripts when live worker unreachable: %v", err)
+	}
+	_ = failClosedResp.Body.Close()
+	if failClosedResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("POST /scripts when live worker lookup fails = %d, want 503", failClosedResp.StatusCode)
 	}
 }
 
@@ -332,7 +351,7 @@ func TestR6SO35PeerCommandTimeout(t *testing.T) {
 	if peerCommandClientTimeout <= 0 {
 		t.Fatalf("peerCommandClientTimeout = %v, want > 0", peerCommandClientTimeout)
 	}
-	_, _, primary, _, _ := setupWP25Cluster(t, nil)
+	_, _, primary, worker, _ := setupWP25Cluster(t, nil)
 
 	unblock := make(chan struct{})
 	t.Cleanup(func() { close(unblock) })
@@ -360,6 +379,29 @@ func TestR6SO35PeerCommandTimeout(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("slow peer command took %v, expected bounded context/header timeout", elapsed)
+	}
+
+	// High 1 regression check: peerCommandClientTimeout must bound short commands with no
+	// ctx deadline, while execute-start-grant (long transport) must NOT be cut off at it.
+	origTimeout := peerCommandClientTimeout
+	peerCommandClientTimeout = 50 * time.Millisecond
+	defer func() { peerCommandClientTimeout = origTimeout }()
+
+	delayPeer := httptest.NewServer(worker.srv.withPeerEnvelope(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(130 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})))
+	defer delayPeer.Close()
+
+	if shortCode, _, shortErr := primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), worker.srv.controllerID, strings.TrimPrefix(delayPeer.URL, "http://"), "ping", map[string]any{}, nil, 4096); shortErr == nil || shortCode != http.StatusServiceUnavailable {
+		t.Fatalf("ping without ctx deadline past peerCommandClientTimeout = (%d, %v), want 503 timeout", shortCode, shortErr)
+	}
+	primary.srv.clearPeerUnreachable(worker.srv.controllerID, strings.TrimPrefix(delayPeer.URL, "http://"))
+	longCtx, longCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer longCancel()
+	if longCode, _, longErr := primary.srv.postInternalPeerCommandToControllerAddr(longCtx, worker.srv.controllerID, strings.TrimPrefix(delayPeer.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096); longErr != nil || longCode != http.StatusOK {
+		t.Fatalf("execute-start-grant exceeding peerCommandClientTimeout = (%d, %v), want 200 OK", longCode, longErr)
 	}
 }
 
@@ -468,11 +510,21 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 	t.Cleanup(hub.Stop)
 
 	var mode atomic.Int32 // 0 = allow, 1 = transient miss, 2 = explicit revoke
-	transientChecked := make(chan struct{}, 8)
+	var nonDebugDeliveryCalls atomic.Int32
+	transientChecked := make(chan struct{}, 16)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hub.serveDebugSessionWSWithDetailedAuth(
 			w, r, "dbg-r6-so39", "proj-r6",
-			func() bool { return mode.Load() != 2 },
+			func() (bool, bool) {
+				switch mode.Load() {
+				case 1:
+					return false, true
+				case 2:
+					return false, false
+				default:
+					return true, false
+				}
+			},
 			func(_ context.Context, _ string) (bool, bool) {
 				switch mode.Load() {
 				case 1:
@@ -487,7 +539,12 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 					return true, false
 				}
 			},
-			nil,
+			func(context.Context) (bool, bool) {
+				if mode.Load() == 9 {
+					nonDebugDeliveryCalls.Add(1)
+				}
+				return true, false
+			},
 		)
 	}))
 	defer srv.Close()
@@ -531,6 +588,46 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 	var ce *websocket.CloseError
 	if !errors.As(closeErr, &ce) || ce.Code != websocket.ClosePolicyViolation {
 		t.Fatalf("expected ClosePolicyViolation (1008) on explicit revocation, got %v", closeErr)
+	}
+
+	// 4. Exhausting 4 consecutive transient misses closes with 1008 (&& bound), while a
+	// non-debug broadcast does NOT invoke deliveryAuth on a debug-only socket.
+	mode.Store(0)
+	conn2, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial second debug ws: %v", err)
+	}
+	defer func() { _ = conn2.Close() }()
+	hub.BroadcastJSON(map[string]any{"type": "test_status", "test_id": "unrelated", "project_id": "proj-r6"})
+	mode.Store(1)
+	for i := 0; i < 4; i++ {
+		hub.BroadcastJSON(map[string]any{"type": "script_debug_step", "debug_session_id": "dbg-r6-so39", "project_id": "proj-r6", "n": 10 + i})
+	}
+	_ = conn2.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _, closeErr2 := conn2.ReadMessage()
+	var ce2 *websocket.CloseError
+	if !errors.As(closeErr2, &ce2) || ce2.Code != websocket.ClosePolicyViolation {
+		t.Fatalf("expected ClosePolicyViolation (1008) on 4th transient miss, got %v", closeErr2)
+	}
+	if nonDebugDeliveryCalls.Load() != 0 {
+		t.Fatalf("expected 0 deliveryAuth calls on !msg.debug, got %d", nonDebugDeliveryCalls.Load())
+	}
+
+	// Direct recordTransientAuthMiss checks && bounds + reset cleanly.
+	var c Client
+	t0 := time.Now()
+	if !c.recordTransientAuthMiss(t0) || !c.recordTransientAuthMiss(t0.Add(time.Second)) || !c.recordTransientAuthMiss(t0.Add(2*time.Second)) {
+		t.Fatal("first 3 transient misses within 10s should be graced")
+	}
+	if c.recordTransientAuthMiss(t0.Add(3 * time.Second)) {
+		t.Fatal("4th consecutive transient miss within 10s must NOT be graced")
+	}
+	c.resetTransientAuthMisses()
+	if !c.recordTransientAuthMiss(t0.Add(4 * time.Second)) {
+		t.Fatal("first miss after reset should be graced")
+	}
+	if c.recordTransientAuthMiss(t0.Add(4*time.Second + debugWSTransientMissGraceWindow)) {
+		t.Fatal("2nd miss after 10s window elapsed must NOT be graced")
 	}
 }
 
@@ -617,6 +714,38 @@ func TestR6SO40SessionPlacementExcludesSaturatedOverThresholdAndDraining(t *test
 	okPeerTarget := worker.srv.pickSessionCreateTarget(context.Background(), true, false)
 	if !okPeerTarget.Local || okPeerTarget.Unavailable {
 		t.Fatalf("expected peer session create to recover after saturation cleared, got %+v", okPeerTarget)
+	}
+
+	// Hop-0 (isPeer=false) must also reject locally saturated candidate and cold fallback.
+	upsertWP25InstanceRecord(t, store, primary.srv, &slot0, "accepting", 100)
+	primary.srv.controllerLoad.mu.Lock()
+	primary.srv.controllerLoad.saturated = true
+	primary.srv.controllerLoad.mu.Unlock()
+	hop0SatTarget := primary.srv.pickSessionCreateTarget(context.Background(), false, false)
+	primary.srv.controllerLoad.mu.Lock()
+	primary.srv.controllerLoad.saturated = false
+	primary.srv.controllerLoad.mu.Unlock()
+	if !hop0SatTarget.Unavailable {
+		t.Fatalf("expected hop-0 pickSessionCreateTarget to exclude locally saturated instance, got %+v", hop0SatTarget)
+	}
+}
+
+func TestR6Low4SweptTombstoneCacheRetryQueue(t *testing.T) {
+	now := time.Now().UTC()
+	srv := NewServer(ServerConfig{ScaleOutEnabled: true})
+	t1 := storage.SweptReplaySessionTombstone{
+		SessionID:     "sess-tomb-retry-1",
+		ProjectID:     storage.DefaultProjectID,
+		ExecutionSlot: 1,
+		ExpiresAt:     now.Add(time.Hour),
+	}
+	srv.requeuePendingSweptTombstones(now, []storage.SweptReplaySessionTombstone{t1})
+	drained := srv.takePendingSweptTombstones(now, nil)
+	if len(drained) != 1 || drained[0].SessionID != t1.SessionID {
+		t.Fatalf("drained pending tombstones = %+v, want [%s]", drained, t1.SessionID)
+	}
+	if empty := srv.takePendingSweptTombstones(now, nil); len(empty) != 0 {
+		t.Fatalf("expected drained queue to be empty, got %+v", empty)
 	}
 }
 

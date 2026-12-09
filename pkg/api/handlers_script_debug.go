@@ -604,9 +604,8 @@ func (s *Server) handleScriptDebugSessionEvents(w http.ResponseWriter, r *http.R
 		r,
 		session.ID,
 		projectID,
-		func() bool {
-			ok, _ := authorize(context.Background(), projectID, true, false)
-			return ok
+		func() (bool, bool) {
+			return s.debugWSMayDeliverDetailed(context.Background(), projectID, authorize)
 		},
 		func(parent context.Context, eventProjectID string) (bool, bool) {
 			return s.debugWSMayDeliverDetailed(parent, eventProjectID, authorize)

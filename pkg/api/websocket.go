@@ -124,6 +124,7 @@ type Client struct {
 	fanoutNeeded            func() bool
 	registered              chan bool
 	authorized              func() bool
+	authorizedDetailed      func() (bool, bool)
 	debugAuthorized         func(context.Context, string) bool
 	debugAuthorizedDetailed func(context.Context, string) (bool, bool)
 	deliveryAuth            func(context.Context) bool
@@ -659,6 +660,10 @@ func (h *Hub) serveProjectWSWithFanout(w http.ResponseWriter, r *http.Request, p
 	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", fanoutBacked, nil, debugAuthorized, deliveryAuth, authorized)
 }
 
+func (h *Hub) serveProjectWSWithFanoutDetailedAuth(w http.ResponseWriter, r *http.Request, projectID string, fanoutBacked bool, authorizedDetailed func() (bool, bool), debugAuthorized func(context.Context, string) bool, deliveryAuthDetailed func(context.Context) (bool, bool)) {
+	h.serveScopedWSWithFullAuthOptions(w, r, "", projectID, "", "", fanoutBacked, nil, debugAuthorized, nil, deliveryAuthFromDetailed(deliveryAuthDetailed), deliveryAuthDetailed, authorizedDetailed, legacyAuthorizedFromDetailed(authorizedDetailed))
+}
+
 // serveTestWS binds a test stream to the project it was authorized for.
 func (h *Hub) serveTestWS(w http.ResponseWriter, r *http.Request, testID, testProjectID string, authorized func() bool, deliveryAuth func(context.Context) bool) {
 	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", false, nil, nil, deliveryAuth, authorized)
@@ -672,11 +677,35 @@ func (h *Hub) serveTestWSWithDynamicFanout(w http.ResponseWriter, r *http.Reques
 	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", fanoutBacked, fanoutNeeded, nil, deliveryAuth, authorized)
 }
 
+func (h *Hub) serveTestWSWithDynamicFanoutDetailedAuth(w http.ResponseWriter, r *http.Request, testID, testProjectID string, fanoutBacked bool, fanoutNeeded func() bool, authorizedDetailed func() (bool, bool), deliveryAuthDetailed func(context.Context) (bool, bool)) {
+	h.serveScopedWSWithFullAuthOptions(w, r, testID, "", testProjectID, "", fanoutBacked, fanoutNeeded, nil, nil, deliveryAuthFromDetailed(deliveryAuthDetailed), deliveryAuthDetailed, authorizedDetailed, legacyAuthorizedFromDetailed(authorizedDetailed))
+}
+
 func (h *Hub) serveDebugSessionWS(w http.ResponseWriter, r *http.Request, debugSessionID, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
 	h.serveScopedWSWithOptions(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), false, nil, debugAuthorized, deliveryAuth, authorized)
 }
 
-func (h *Hub) serveDebugSessionWSWithDetailedAuth(w http.ResponseWriter, r *http.Request, debugSessionID, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) (bool, bool), deliveryAuth func(context.Context) (bool, bool)) {
+func legacyAuthorizedFromDetailed(fn func() (bool, bool)) func() bool {
+	if fn == nil {
+		return nil
+	}
+	return func() bool {
+		ok, _ := fn()
+		return ok
+	}
+}
+
+func deliveryAuthFromDetailed(fn func(context.Context) (bool, bool)) func(context.Context) bool {
+	if fn == nil {
+		return nil
+	}
+	return func(ctx context.Context) bool {
+		ok, _ := fn(ctx)
+		return ok
+	}
+}
+
+func (h *Hub) serveDebugSessionWSWithDetailedAuth(w http.ResponseWriter, r *http.Request, debugSessionID, projectID string, authorizedDetailed func() (bool, bool), debugAuthorized func(context.Context, string) (bool, bool), deliveryAuth func(context.Context) (bool, bool)) {
 	var legacyDebug func(context.Context, string) bool
 	if debugAuthorized != nil {
 		legacyDebug = func(ctx context.Context, proj string) bool {
@@ -684,14 +713,7 @@ func (h *Hub) serveDebugSessionWSWithDetailedAuth(w http.ResponseWriter, r *http
 			return ok
 		}
 	}
-	var legacyDelivery func(context.Context) bool
-	if deliveryAuth != nil {
-		legacyDelivery = func(ctx context.Context) bool {
-			ok, _ := deliveryAuth(ctx)
-			return ok
-		}
-	}
-	h.serveScopedWSWithDetailedOptions(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), false, nil, legacyDebug, debugAuthorized, legacyDelivery, deliveryAuth, authorized)
+	h.serveScopedWSWithFullAuthOptions(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), false, nil, legacyDebug, debugAuthorized, deliveryAuthFromDetailed(deliveryAuth), deliveryAuth, authorizedDetailed, legacyAuthorizedFromDetailed(authorizedDetailed))
 }
 
 func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
@@ -703,6 +725,14 @@ func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, t
 }
 
 func (h *Hub) serveScopedWSWithDetailedOptions(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, fanoutBacked bool, fanoutNeeded func() bool, debugAuthorized func(context.Context, string) bool, debugAuthorizedDetailed func(context.Context, string) (bool, bool), deliveryAuth func(context.Context) bool, deliveryAuthDetailed func(context.Context) (bool, bool), authorized ...func() bool) {
+	var legacyAuth func() bool
+	if len(authorized) > 0 {
+		legacyAuth = authorized[0]
+	}
+	h.serveScopedWSWithFullAuthOptions(w, r, testID, projectID, testProjectID, debugSessionID, fanoutBacked, fanoutNeeded, debugAuthorized, debugAuthorizedDetailed, deliveryAuth, deliveryAuthDetailed, nil, legacyAuth)
+}
+
+func (h *Hub) serveScopedWSWithFullAuthOptions(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, fanoutBacked bool, fanoutNeeded func() bool, debugAuthorized func(context.Context, string) bool, debugAuthorizedDetailed func(context.Context, string) (bool, bool), deliveryAuth func(context.Context) bool, deliveryAuthDetailed func(context.Context) (bool, bool), authorizedDetailed func() (bool, bool), authorized func() bool) {
 	select {
 	case <-h.done:
 		http.Error(w, "websocket hub is shutting down", http.StatusServiceUnavailable)
@@ -736,6 +766,8 @@ func (h *Hub) serveScopedWSWithDetailedOptions(w http.ResponseWriter, r *http.Re
 		fanoutBacked:            fanoutBacked,
 		fanoutNeeded:            fanoutNeeded,
 		registered:              make(chan bool, 1),
+		authorized:              authorized,
+		authorizedDetailed:      authorizedDetailed,
 		debugAuthorized:         debugAuthorized,
 		debugAuthorizedDetailed: debugAuthorizedDetailed,
 		deliveryAuth:            deliveryAuth,
@@ -743,9 +775,6 @@ func (h *Hub) serveScopedWSWithDetailedOptions(w http.ResponseWriter, r *http.Re
 		authContext:             authContext,
 		authCancel:              authCancel,
 		slotHeld:                true,
-	}
-	if len(authorized) > 0 {
-		client.authorized = authorized[0]
 	}
 	if !client.fanoutBacked && client.fanoutNeeded != nil && client.fanoutNeeded() {
 		client.fanoutBacked = true
@@ -822,6 +851,20 @@ const (
 	debugWSTransientMissGraceWindow      = 10 * time.Second
 )
 
+func (c *Client) recordTransientAuthMiss(now time.Time) bool {
+	if c.firstTransientAuthAt.IsZero() {
+		c.firstTransientAuthAt = now
+	}
+	c.transientAuthMissCount++
+	return c.transientAuthMissCount <= debugWSMaxConsecutiveTransientMisses &&
+		now.Sub(c.firstTransientAuthAt) < debugWSTransientMissGraceWindow
+}
+
+func (c *Client) resetTransientAuthMisses() {
+	c.transientAuthMissCount = 0
+	c.firstTransientAuthAt = time.Time{}
+}
+
 func (c *Client) writePump() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer func() {
@@ -840,15 +883,16 @@ func (c *Client) writePump() {
 				c.conn.WriteMessage(websocket.CloseMessage, nil)
 				return
 			}
-			if !msg.debug {
+			if !msg.debug && c.debugSessionID == "" {
 				if c.deliveryAuthDetailed != nil {
 					if ok, transient := c.deliveryAuthDetailed(c.authContext); !ok {
-						if transient {
+						if transient && c.recordTransientAuthMiss(time.Now()) {
 							continue
 						}
 						c.closeRevoked()
 						return
 					}
+					c.resetTransientAuthMisses()
 				} else if c.deliveryAuth != nil && !c.deliveryAuth(c.authContext) {
 					c.closeRevoked()
 					return
@@ -859,30 +903,31 @@ func (c *Client) writePump() {
 			// while queued. Other clients may continue receiving normal events.
 			if ok, transient := c.mayDeliverMessageDetailed(msg); !ok {
 				if c.debugSessionID != "" && msg.debug && msg.debugSessionID == c.debugSessionID {
-					if transient {
-						now := time.Now()
-						if c.firstTransientAuthAt.IsZero() {
-							c.firstTransientAuthAt = now
-						}
-						c.transientAuthMissCount++
-						if c.transientAuthMissCount <= debugWSMaxConsecutiveTransientMisses || now.Sub(c.firstTransientAuthAt) < debugWSTransientMissGraceWindow {
-							continue
-						}
+					if transient && c.recordTransientAuthMiss(time.Now()) {
+						continue
 					}
 					c.closeRevoked()
 					return
 				}
 				continue
 			} else if c.debugSessionID != "" {
-				c.transientAuthMissCount = 0
-				c.firstTransientAuthAt = time.Time{}
+				c.resetTransientAuthMisses()
 			}
 			if err := c.conn.WriteMessage(websocket.TextMessage, msg.payload); err != nil {
 				return
 			}
 
 		case <-ticker.C:
-			if c.authorized != nil && !c.authorized() {
+			if c.authorizedDetailed != nil {
+				if ok, transient := c.authorizedDetailed(); !ok {
+					if !transient || !c.recordTransientAuthMiss(time.Now()) {
+						c.closeRevoked()
+						return
+					}
+				} else {
+					c.resetTransientAuthMisses()
+				}
+			} else if c.authorized != nil && !c.authorized() {
 				c.closeRevoked()
 				return
 			}

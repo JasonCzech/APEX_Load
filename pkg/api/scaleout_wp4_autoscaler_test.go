@@ -121,7 +121,14 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 	}
 	defer store.Close()
 
-	kube := &wp4FakeKubeRestarter{}
+	kube := &wp4FakeKubeRestarter{
+		pods: []KubePodRef{{
+			Name:        "apexload-controller-retire-xyz",
+			Phase:       "Running",
+			Ready:       true,
+			Annotations: map[string]string{},
+		}},
+	}
 	srv := NewServer(ServerConfig{
 		Addr:                  "127.0.0.1:0",
 		Store:                 store,
@@ -172,6 +179,9 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 
 	// Annotation patch sets pod-deletion-cost = -2147483647 when retiring, then clears when un-retired.
 	srv.reconcileRetiringPodDeletionCost(context.Background(), true)
+	kube.mu.Lock()
+	kube.pods[0].Annotations[podDeletionCostAnnotationKey] = podDeletionCostRetiringValue
+	kube.mu.Unlock()
 	srv.setCachedScaleOutState(storage.ControllerScaleState{DesiredSlots: 2})
 	srv.reconcileRetiringPodDeletionCost(context.Background(), false)
 
@@ -197,7 +207,14 @@ func TestWP4AutoscalerScaleOutAutoDrainCancelAndQ2Gate(t *testing.T) {
 
 	slot0 := 0
 	slot1 := 1
-	kube := &wp4FakeKubeRestarter{}
+	kube := &wp4FakeKubeRestarter{
+		pods: []KubePodRef{{
+			Name:        "apexload-controller-retire-xyz",
+			Phase:       "Running",
+			Ready:       true,
+			Annotations: map[string]string{},
+		}},
+	}
 	fakeStore := &wp4ScaleOutFakeStore{
 		SQLiteStore: baseStore,
 		scaleState:  storage.DefaultControllerScaleState(),
@@ -358,7 +375,14 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	defer baseStore.Close()
 
 	slot0, slot1, slot2, slot3 := 0, 1, 2, 3
-	kube := &wp4FakeKubeRestarter{}
+	kube := &wp4FakeKubeRestarter{
+		pods: []KubePodRef{{
+			Name:        "apexload-controller-retire-xyz",
+			Phase:       "Running",
+			Ready:       true,
+			Annotations: map[string]string{},
+		}},
+	}
 	fakeStore := &wp4ScaleOutFakeStore{
 		SQLiteStore: baseStore,
 		scaleState: storage.ControllerScaleState{

@@ -383,8 +383,23 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 					  AND c.exhausted = 0
 				)
 			  )),
-		(SELECT COUNT(*) FROM replay_session_leases
-			WHERE execution_slot = ? AND state IN (?, ?) AND expires_at > ?),
+		(SELECT COUNT(*) FROM replay_session_leases rsl
+			WHERE rsl.execution_slot = ? AND rsl.expires_at > ?
+			  AND (
+				rsl.state = ?
+				OR (
+					rsl.state = ?
+					AND (
+						rsl.execution_lease_owner = ''
+						OR EXISTS (
+							SELECT 1 FROM scheduler_leases sl
+							WHERE sl.name = ?
+							  AND sl.expires_at > ?
+							  AND sl.owner_id = rsl.execution_lease_owner
+						)
+					)
+				)
+			  )),
 		(SELECT COUNT(*) FROM fleet_pools WHERE execution_slot = ?),
 		(SELECT COUNT(*) FROM execution_targets WHERE execution_slot = ?),
 		(SELECT COUNT(*) FROM provisioning_requests WHERE execution_slot = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ` + finishedProvIn + `),
@@ -396,7 +411,7 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 		slot,
 		slot,
 		slot,
-		slot, replaySessionStateActive, replaySessionStateRetained, now,
+		slot, now, replaySessionStateActive, replaySessionStateRetained, leaseName, now,
 		slot,
 		slot,
 		slot,
@@ -482,7 +497,23 @@ func (s *SQLiteStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, 
 	if err := scanMax(`SELECT MAX(execution_slot) FROM capacity_instance_intents WHERE execution_slot >= 1 AND state <> ?`, CapacityIntentTerminated); err != nil {
 		return 0, err
 	}
-	if err := scanMax(`SELECT MAX(execution_slot) FROM replay_session_leases WHERE execution_slot >= 1 AND state IN (?, ?) AND expires_at > ?`, replaySessionStateActive, replaySessionStateRetained, now); err != nil {
+	if err := scanMax(`SELECT MAX(rsl.execution_slot) FROM replay_session_leases rsl
+		WHERE rsl.execution_slot >= 1 AND rsl.expires_at > ?
+		  AND (
+			rsl.state = ?
+			OR (
+				rsl.state = ?
+				AND (
+					rsl.execution_lease_owner = ''
+					OR EXISTS (
+						SELECT 1 FROM scheduler_leases sl
+						WHERE sl.name = (? || CAST(rsl.execution_slot AS TEXT))
+						  AND sl.expires_at > ?
+						  AND sl.owner_id = rsl.execution_lease_owner
+					)
+				)
+			)
+		  )`, now, replaySessionStateActive, replaySessionStateRetained, WorkerExecutionLeasePrefix, now); err != nil {
 		return 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT owner_lease_name FROM live_tables WHERE state <> 'closed' AND owner_lease_name LIKE ?`, WorkerExecutionLeasePrefix+"%")

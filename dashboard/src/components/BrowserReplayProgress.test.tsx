@@ -735,4 +735,23 @@ describe('BrowserReplayProgress', () => {
     expect(container.textContent).toContain('Verifying…')
     expect(container.textContent).not.toContain('Project one action')
   })
+
+  it('stops polling immediately and reports failure when status poll returns 410 session_host_lost', async () => {
+    vi.useFakeTimers()
+    const onComplete = vi.fn()
+    requestMock.mockRejectedValue(new ApiError('controller lost', 410, { code: 'session_host_lost' }))
+    await act(async () => {
+      root.render(<BrowserReplayProgress replaySessionId="rep-410" onComplete={onComplete} />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const callsAfterFailure = requestMock.mock.calls.length
+    expect(container.textContent).toContain('controller lost')
+    expect(onComplete).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(requestMock.mock.calls.length).toBe(callsAfterFailure)
+  })
 })

@@ -477,8 +477,8 @@ describe('ControllersPage', () => {
           load_score: 0.42,
           load_components: {
             cpu: 0.11,
-            memory: 0.22,
-            db_pool: 0.33,
+            heap: 0.22,
+            db_pool_wait: 0.33,
             fanout_lag: 0.44,
             websocket_clients: 0.15,
             metric_streams: 0.25,
@@ -509,6 +509,8 @@ describe('ControllersPage', () => {
     await flushEffects()
 
     expect(container.textContent).toContain('Multi-controller scale-out is disabled')
+    expect(container.textContent).toContain('APEXLOAD_CONTROLLER_SCALE_OUT')
+    expect(container.textContent).not.toContain('APEXLOAD_CONTROLLER_SCALE_OUT_ENABLED')
     expect(container.textContent).toContain('CPU: 11%')
     expect(container.textContent).toContain('Memory: 22%')
     expect(container.textContent).toContain('DB pool: 33%')
@@ -529,6 +531,7 @@ describe('ControllersPage', () => {
       getControllerInstancesMock.mockReset().mockResolvedValue({
         generated_at: '2026-12-03T18:00:00Z',
         scale_out_enabled: true,
+        autoscaling_enabled: false,
         scale_state: {
           desired_slots: 1,
           desired_replicas: 1,
@@ -566,6 +569,7 @@ describe('ControllersPage', () => {
         (el.textContent ?? '').includes('Max slots'),
       )
       const maxSlotsInput = maxSlotsLabel!.querySelector('input') as HTMLInputElement
+      expect(container.textContent).toContain('Fixed-replica scale-out mode')
       expect(maxSlotsInput.disabled).toBe(false)
       expect(maxSlotsInput.value).toBe('3')
 

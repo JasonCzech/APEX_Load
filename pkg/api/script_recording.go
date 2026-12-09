@@ -23,12 +23,13 @@ const (
 )
 
 var (
-	errRecordingActionGraphDigestMissing  = errors.New("recorded baseline has no action-graph digest")
-	errRecordingActionGraphDigestMismatch = errors.New("recorded baseline belongs to a different action graph")
-	errRecordingScriptBindingMismatch     = errors.New("recorded baseline belongs to a different script incarnation")
-	errRecordingBaselineUnauthenticated   = errors.New("recorded correlation baseline has no authenticated encrypted sidecar")
-	errRecordingCaptureSourceNotFound     = errors.New("source recording session was not found")
-	errRecordingCaptureUnattested         = errors.New("script is not an attested conversion of the source recording")
+	errRecordingActionGraphDigestMissing       = errors.New("recorded baseline has no action-graph digest")
+	errRecordingActionGraphDigestMismatch      = errors.New("recorded baseline belongs to a different action graph")
+	errRecordingScriptBindingMismatch          = errors.New("recorded baseline belongs to a different script incarnation")
+	errRecordingBaselineUnauthenticated        = errors.New("recorded correlation baseline has no authenticated encrypted sidecar")
+	errRecordingCaptureSourceNotFound          = errors.New("source recording session was not found")
+	errRecordingCaptureUnattested              = errors.New("script is not an attested conversion of the source recording")
+	errRecordingCaptureVerificationUnavailable = errors.New("recording capture verification is temporarily unavailable; retry shortly")
 )
 
 type attestedRecordingBaseline struct {
@@ -263,6 +264,19 @@ func (s *Server) attestRecordingBaselineCapture(
 	sessionID string,
 	importClaims ...*importDraftAttestationClaim,
 ) (*attestedRecordingBaseline, error) {
+	return s.attestRecordingBaselineCaptureContext(context.Background(), scriptProjectID, script, sessionID, importClaims...)
+}
+
+func (s *Server) attestRecordingBaselineCaptureContext(
+	ctx context.Context,
+	scriptProjectID string,
+	script *dsl.Script,
+	sessionID string,
+	importClaims ...*importDraftAttestationClaim,
+) (*attestedRecordingBaseline, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil, nil
@@ -279,13 +293,17 @@ func (s *Server) attestRecordingBaselineCapture(
 		}
 	}
 	if s.scaleOutEnabled {
-		for _, recording := range s.listPeerBrowserRecordings(context.Background(), "") {
+		peerRecordings, peerErr := s.listPeerBrowserRecordingsChecked(ctx, "")
+		for _, recording := range peerRecordings {
 			if recording != nil && recording.ID == sessionID {
 				if normalizeProjectID(recording.ProjectID) != normalizeProjectID(scriptProjectID) {
 					return nil, errRecordingCaptureSourceNotFound
 				}
 				return nil, fmt.Errorf("%w: headed-browser drafts must be saved through the server-side browser conversion endpoint", errRecordingCaptureUnattested)
 			}
+		}
+		if peerErr != nil {
+			return nil, fmt.Errorf("%w: %v", errRecordingCaptureVerificationUnavailable, peerErr)
 		}
 	}
 	if s.recorder == nil {

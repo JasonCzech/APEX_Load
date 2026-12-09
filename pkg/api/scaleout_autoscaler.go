@@ -536,7 +536,10 @@ func (s *Server) maybeReleaseRetiredWorkerSlot() {
 		}
 		latestState := st
 		if reader, okR := s.store.(controllerScaleStateReader); okR && reader != nil {
-			if freshState, freshErr := reader.GetControllerScaleStateContext(context.Background()); freshErr == nil {
+			readCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			freshState, freshErr := reader.GetControllerScaleStateContext(readCtx)
+			cancel()
+			if freshErr == nil {
 				latestState = freshState
 			}
 		}
@@ -665,12 +668,14 @@ func (s *Server) reconcileRetiringPodDeletionCost(ctx context.Context, retiring 
 	// this pod by an earlier container restart before advertising steady readiness.
 	needsPatch := retiring != s.retiringPodCostPatched
 	if !retiring && !s.retiringPodCostInitChecked {
-		s.retiringPodCostInitChecked = true
 		if candidate := resolvePodName(); candidate != "" {
 			if pods, listErr := s.kubeRestarter.ListPods(ctx, s.k8sRestart.Namespace, s.controllerPodSelector()); listErr == nil {
 				for _, pod := range pods {
-					if pod.Name == candidate && strings.TrimSpace(pod.Annotations[podDeletionCostAnnotationKey]) != "" {
-						needsPatch = true
+					if pod.Name == candidate {
+						s.retiringPodCostInitChecked = true
+						if strings.TrimSpace(pod.Annotations[podDeletionCostAnnotationKey]) != "" {
+							needsPatch = true
+						}
 						break
 					}
 				}
@@ -695,22 +700,35 @@ func (s *Server) reconcileRetiringPodDeletionCost(ctx context.Context, retiring 
 		slog.Warn("failed to update controller pod-deletion-cost annotation", "pod", podName, "retiring", retiring, "err", err)
 		return
 	}
-	// Verify via readback when ListPods includes pod metadata/annotations.
-	if pods, listErr := s.kubeRestarter.ListPods(ctx, s.k8sRestart.Namespace, s.controllerPodSelector()); listErr == nil {
-		for _, pod := range pods {
-			if pod.Name != podName || pod.Annotations == nil {
-				continue
-			}
-			gotVal, hasKey := pod.Annotations[podDeletionCostAnnotationKey]
-			if retiring && (!hasKey || strings.TrimSpace(gotVal) != podDeletionCostRetiringValue) {
-				slog.Warn("controller pod-deletion-cost annotation missing after patch readback", "pod", podName, "got", gotVal)
-				return
-			}
-			if !retiring && hasKey && strings.TrimSpace(gotVal) != "" {
-				slog.Warn("controller pod-deletion-cost annotation still present after clear readback", "pod", podName, "got", gotVal)
-				return
-			}
+	pods, listErr := s.kubeRestarter.ListPods(ctx, s.k8sRestart.Namespace, s.controllerPodSelector())
+	if listErr != nil {
+		slog.Warn("failed to verify controller pod-deletion-cost annotation readback", "pod", podName, "retiring", retiring, "err", listErr)
+		return
+	}
+	foundPod := false
+	for _, pod := range pods {
+		if pod.Name != podName {
+			continue
 		}
+		foundPod = true
+		var gotVal string
+		var hasKey bool
+		if pod.Annotations != nil {
+			gotVal, hasKey = pod.Annotations[podDeletionCostAnnotationKey]
+		}
+		if retiring && (!hasKey || strings.TrimSpace(gotVal) != podDeletionCostRetiringValue) {
+			slog.Warn("controller pod-deletion-cost annotation missing after patch readback", "pod", podName, "got", gotVal)
+			return
+		}
+		if !retiring && hasKey && strings.TrimSpace(gotVal) != "" {
+			slog.Warn("controller pod-deletion-cost annotation still present after clear readback", "pod", podName, "got", gotVal)
+			return
+		}
+		break
+	}
+	if !foundPod {
+		slog.Warn("controller pod missing from ListPods after pod-deletion-cost patch", "pod", podName, "retiring", retiring)
+		return
 	}
 	s.retiringPodCostPatched = retiring
 	s.retiringPodCostName = podName

@@ -16,6 +16,7 @@ const (
 	deadSlotReplaySessionSweepInterval    = 5 * time.Second
 	deadReplaySessionTombstoneCacheTTL    = 2 * time.Hour
 	deadReplaySessionTombstoneCachePrefix = "replay-session-host-lost:"
+	maxPendingSweptTombstones             = 4096
 )
 
 type deadSlotReplaySessionSweeper interface {
@@ -24,6 +25,64 @@ type deadSlotReplaySessionSweeper interface {
 
 type detailedDeadSlotReplaySessionSweeper interface {
 	SweepDeadSlotReplaySessionLeasesDetailedContext(ctx context.Context) ([]storage.SweptReplaySessionTombstone, error)
+}
+
+func (s *Server) takePendingSweptTombstones(now time.Time, extra []storage.SweptReplaySessionTombstone) []storage.SweptReplaySessionTombstone {
+	s.pendingSweptTombstonesMu.Lock()
+	defer s.pendingSweptTombstonesMu.Unlock()
+	merged := make([]storage.SweptReplaySessionTombstone, 0, len(s.pendingSweptTombstones)+len(extra))
+	seen := make(map[string]struct{}, len(extra))
+	for _, item := range extra {
+		if item.SessionID == "" || !item.ExpiresAt.After(now) {
+			continue
+		}
+		if s.pendingSweptTombstones != nil {
+			delete(s.pendingSweptTombstones, item.SessionID)
+		}
+		if _, dup := seen[item.SessionID]; !dup {
+			seen[item.SessionID] = struct{}{}
+			merged = append(merged, item)
+		}
+	}
+	for id, item := range s.pendingSweptTombstones {
+		delete(s.pendingSweptTombstones, id)
+		if !item.ExpiresAt.After(now) {
+			continue
+		}
+		if _, dup := seen[id]; !dup {
+			seen[id] = struct{}{}
+			merged = append(merged, item)
+		}
+	}
+	return merged
+}
+
+func (s *Server) requeuePendingSweptTombstones(now time.Time, failed []storage.SweptReplaySessionTombstone) {
+	if len(failed) == 0 {
+		return
+	}
+	s.pendingSweptTombstonesMu.Lock()
+	defer s.pendingSweptTombstonesMu.Unlock()
+	if s.pendingSweptTombstones == nil {
+		s.pendingSweptTombstones = make(map[string]storage.SweptReplaySessionTombstone, len(failed))
+	}
+	for id, existing := range s.pendingSweptTombstones {
+		if !existing.ExpiresAt.After(now) {
+			delete(s.pendingSweptTombstones, id)
+		}
+	}
+	for _, item := range failed {
+		if item.SessionID == "" || !item.ExpiresAt.After(now) {
+			continue
+		}
+		if len(s.pendingSweptTombstones) >= maxPendingSweptTombstones {
+			for evictID := range s.pendingSweptTombstones {
+				delete(s.pendingSweptTombstones, evictID)
+				break
+			}
+		}
+		s.pendingSweptTombstones[item.SessionID] = item
+	}
 }
 
 func (s *Server) sweepDeadSlotReplaySessionLeases(ctx context.Context) (int64, error) {
@@ -41,14 +100,27 @@ func (s *Server) sweepDeadSlotReplaySessionLeases(ctx context.Context) (int64, e
 			return 0, err
 		}
 		if s.cache != nil {
-			for _, item := range swept {
-				if item.SessionID == "" {
+			now := time.Now().UTC()
+			toPublish := s.takePendingSweptTombstones(now, swept)
+			var retryLater []storage.SweptReplaySessionTombstone
+			for _, item := range toPublish {
+				encoded, mErr := json.Marshal(item)
+				if mErr != nil {
 					continue
 				}
-				if encoded, mErr := json.Marshal(item); mErr == nil {
-					_ = s.cache.SetCollectorSnapshot(sweepCtx, deadReplaySessionTombstoneCachePrefix+item.SessionID, encoded, deadReplaySessionTombstoneCacheTTL)
+				ttl := time.Until(item.ExpiresAt)
+				if ttl <= 0 {
+					continue
+				}
+				if ttl > deadReplaySessionTombstoneCacheTTL {
+					ttl = deadReplaySessionTombstoneCacheTTL
+				}
+				if setErr := s.cache.SetCollectorSnapshot(sweepCtx, deadReplaySessionTombstoneCachePrefix+item.SessionID, encoded, ttl); setErr != nil {
+					slog.Warn("failed to publish swept replay-session tombstone to shared cache; queuing retry", "session_id", item.SessionID, "slot", item.ExecutionSlot, "err", setErr)
+					retryLater = append(retryLater, item)
 				}
 			}
+			s.requeuePendingSweptTombstones(now, retryLater)
 		}
 		return int64(len(swept)), nil
 	}

@@ -6112,7 +6112,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 	  if (httpConversionRequestRef.current !== requestID) return
       setHttpConversionPreview(null)
       setWarnings(normalizeWarnings(getErrorWarnings(e)))
-      setHttpConversionError(getErrorMessage(e, 'Failed to generate HTTP draft preview'))
+      setHttpConversionError(isSessionHostLostError(e)
+        ? formatSessionHostLostMessage(e, 'browser_replay')
+        : getErrorMessage(e, 'Failed to generate HTTP draft preview'))
       if (getErrorMessage(e, '').includes('Script JSON is invalid')) {
         setDebuggerBottomTab('problems')
       }

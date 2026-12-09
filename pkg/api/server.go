@@ -485,6 +485,8 @@ type Server struct {
 	readinessCachedChecks      map[string]cachedReadinessCheck
 	scaleOutSlotInstanceMu     sync.Mutex
 	scaleOutLastSlotInstances  map[int]storage.ControllerInstanceRecord
+	pendingSweptTombstonesMu   sync.Mutex
+	pendingSweptTombstones     map[string]storage.SweptReplaySessionTombstone
 
 	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
 	// read the whole pool (data_pool_row_query.go).
@@ -1062,7 +1064,6 @@ func NewServer(cfg ServerConfig) *Server {
 		runner.interruptedRunHeldHook.Store(&wake)
 		if cfg.ScaleOutEnabled {
 			leadership.setSlotContendFilter(s.isControllerSlotContentionAllowed)
-			runner.scaleOutMaxSlots = s.effectiveMaxSlots()
 			leadership.setMaxSlots(s.effectiveMaxSlots())
 		}
 	}

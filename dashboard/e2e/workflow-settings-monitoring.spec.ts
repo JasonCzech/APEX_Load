@@ -582,8 +582,8 @@ test('system administrator inspects multi-controller load telemetry, confirms dr
             load_score: 0.42,
             load_components: {
               cpu: 0.12,
-              memory: 0.25,
-              db_pool: 0.18,
+              heap: 0.25,
+              db_pool_wait: 0.18,
               fanout_lag: 0.04,
               websocket_clients: 0.10,
               metric_streams: 0.30,
@@ -604,8 +604,8 @@ test('system administrator inspects multi-controller load telemetry, confirms dr
             load_score: 0.20,
             load_components: {
               cpu: 0.08,
-              memory: 0.20,
-              db_pool: 0.05,
+              heap: 0.20,
+              db_pool_wait: 0.05,
               fanout_lag: 0.01,
               websocket_clients: 0.06,
               metric_streams: 0.15,
@@ -656,6 +656,8 @@ test('system administrator inspects multi-controller load telemetry, confirms dr
   await expect(region.getByText('ctrl-worker-2')).toBeVisible()
   await expect(region.getByText('ctrl-standby-0')).toBeVisible()
   await expect(region.getByText(/CPU: 12%/)).toBeVisible()
+  await expect(region.getByText(/Memory: 25%/)).toBeVisible()
+  await expect(region.getByText(/DB pool: 18%/)).toBeVisible()
   await expect(region.getByText(/Fan-out lag: 4%/)).toBeVisible()
   await expect(region.getByText(/Hosted sessions: 42%/)).toBeVisible()
 

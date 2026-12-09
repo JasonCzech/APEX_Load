@@ -130,13 +130,15 @@ func TestR6SO46PodDeletionCostReadbackOtherNotReadyAndStartupClear(t *testing.T)
 	}
 	defer store.Close()
 
-	kube := &wp4FakeKubeRestarter{
+	// Startup ListPods failure must NOT lock out retry; nil Annotations on readback fails verification;
+	// startup annotation presence clears cleanly once ListPods recovers.
+	kube := &r6FlakyKubeRestarter{
+		listErr: errors.New("temporary apiserver timeout"),
 		pods: []KubePodRef{
 			{
-				Name:        "apexload-controller-abc",
-				Phase:       "Running",
-				Ready:       true,
-				Annotations: map[string]string{podDeletionCostAnnotationKey: podDeletionCostRetiringValue},
+				Name:  "apexload-controller-abc",
+				Phase: "Running",
+				Ready: true,
 			},
 		},
 	}
@@ -150,28 +152,42 @@ func TestR6SO46PodDeletionCostReadbackOtherNotReadyAndStartupClear(t *testing.T)
 	})
 	t.Setenv("APEXLOAD_POD_NAME", "apexload-controller-abc")
 
-	// Startup stale annotation when !retiring must trigger a clear patch immediately.
+	// Startup ListPods failure leaves retiringPodCostInitChecked=false so the next pass retries.
+	srv.reconcileRetiringPodDeletionCost(context.Background(), false)
+	srv.retiringPodCostMu.Lock()
+	initChecked := srv.retiringPodCostInitChecked
+	srv.retiringPodCostMu.Unlock()
+	if initChecked {
+		t.Fatal("expected retiringPodCostInitChecked=false after failed startup ListPods")
+	}
+
+	kube.mu.Lock()
+	kube.listErr = nil
+	kube.pods[0].Annotations = map[string]string{podDeletionCostAnnotationKey: podDeletionCostRetiringValue}
+	kube.mu.Unlock()
+
+	// Startup stale annotation when !retiring must trigger a clear patch once ListPods succeeds.
 	srv.reconcileRetiringPodDeletionCost(context.Background(), false)
 	kube.mu.Lock()
 	clearCount := len(kube.patches)
-	kube.pods[0].Annotations = map[string]string{} // clear reflected
+	kube.pods[0].Annotations = nil // simulate nil annotation map on pod readback
 	kube.mu.Unlock()
 	if clearCount != 1 {
 		t.Fatalf("expected startup clear patch for stale pod-deletion-cost, got %d patches", clearCount)
 	}
 
-	// Patch while ListPods readback is stale (still empty) must NOT cache retiringPodCostPatched=true.
+	// Patch while pod.Annotations == nil on readback must NOT cache retiringPodCostPatched=true.
 	srv.reconcileRetiringPodDeletionCost(context.Background(), true)
 	srv.retiringPodCostMu.Lock()
 	cachedPatched := srv.retiringPodCostPatched
 	srv.retiringPodCostMu.Unlock()
 	if cachedPatched {
-		t.Fatal("expected retiringPodCostPatched=false when ListPods readback lacks pod-deletion-cost")
+		t.Fatal("expected retiringPodCostPatched=false when pod.Annotations is nil on readback")
 	}
 
 	// Reflect annotation in readback and retry -> succeeds and caches retiringPodCostPatched=true.
 	kube.mu.Lock()
-	kube.pods[0].Annotations[podDeletionCostAnnotationKey] = podDeletionCostRetiringValue
+	kube.pods[0].Annotations = map[string]string{podDeletionCostAnnotationKey: podDeletionCostRetiringValue}
 	kube.mu.Unlock()
 	srv.reconcileRetiringPodDeletionCost(context.Background(), true)
 	srv.retiringPodCostMu.Lock()
@@ -615,6 +631,19 @@ func TestR6SO53ReadinessProbeTimeoutGraceWindow(t *testing.T) {
 		t.Fatalf("expected cached_grace=true on graced check, got %#v", gen.Details)
 	}
 
+	// Repeated timeout checks must never fail via select race between results and probeCtx.Done().
+	for i := 0; i < 20; i++ {
+		again := srv.systemReadinessWithin(context.Background(), 20*time.Millisecond)
+		if again.Status == readinessStatusNotReady {
+			t.Fatalf("iteration %d: transient probe_timeout failed readiness unexpectedly: %+v", i, again)
+		}
+		if defaultKubernetesReadinessProbeTimeout != defaultSystemReadinessProbeTimeout ||
+			defaultMetadataReadinessProbeTimeout != defaultSystemReadinessProbeTimeout {
+			t.Fatalf("sub-probe timeouts (%v, %v) must match outer %v",
+				defaultKubernetesReadinessProbeTimeout, defaultMetadataReadinessProbeTimeout, defaultSystemReadinessProbeTimeout)
+		}
+	}
+
 	// Expire cached observation beyond readinessProbeGraceWindow -> must fail closed with probe_timeout.
 	srv.readinessCacheMu.Lock()
 	entry := srv.readinessCachedChecks["generator_rpc"]
@@ -630,6 +659,104 @@ func TestR6SO53ReadinessProbeTimeoutGraceWindow(t *testing.T) {
 	if genExp.Details["reason"] != "probe_timeout" {
 		t.Fatalf("expected reason=probe_timeout after grace expiry, got %#v", genExp.Details)
 	}
+}
+
+func TestR6SO49DeployedMaxSlotsCeilingPreservedAcrossRuntimeUpdate(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r6-so49.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	srvBoot := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   true,
+		ScaleOutMaxSlots:      4,
+	})
+	settings := srvBoot.runner.GetSystemSettings()
+	settings.ControllerScaling.MaxSlots = 2
+	if _, err := srvBoot.runner.UpdateSystemSettings(settings); err != nil {
+		t.Fatalf("seed settings max_slots=2: %v", err)
+	}
+
+	srv := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   true,
+		ScaleOutMaxSlots:      4,
+	})
+	if srv.runner.scaleOutMaxSlots != 4 || srv.effectiveMaxSlots() != 2 || srv.runner.effectiveScaleOutMaxSlots() != 2 {
+		t.Fatalf("boot caps = (deployed=%d effective=%d runnerEffective=%d), want (4, 2, 2)",
+			srv.runner.scaleOutMaxSlots, srv.effectiveMaxSlots(), srv.runner.effectiveScaleOutMaxSlots())
+	}
+
+	getRec := httptest.NewRecorder()
+	srv.handleGetSystemSettings(getRec, httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil))
+	var current map[string]any
+	_ = json.Unmarshal(getRec.Body.Bytes(), &current)
+	rev, _ := current["revision"].(string)
+
+	updatedSettings := srv.runner.GetSystemSettings()
+	updatedSettings.ControllerScaling.MaxSlots = 4
+	putBody, _ := json.Marshal(updatedSettings)
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/settings", bytes.NewReader(putBody))
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header.Set("If-Match", `"`+rev+`"`)
+	putRec := httptest.NewRecorder()
+	srv.handleUpdateSystemSettings(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT system settings = %d %s", putRec.Code, putRec.Body.String())
+	}
+	if srv.effectiveMaxSlots() != 4 || srv.runner.effectiveScaleOutMaxSlots() != 4 || srv.leadership.effectiveMaxSlots() != 4 {
+		t.Fatalf("raised max_slots not honored across Server/Runner/Leadership: srv=%d runner=%d leadership=%d",
+			srv.effectiveMaxSlots(), srv.runner.effectiveScaleOutMaxSlots(), srv.leadership.effectiveMaxSlots())
+	}
+}
+
+type r6FlakyKubeRestarter struct {
+	mu      sync.Mutex
+	listErr error
+	pods    []KubePodRef
+	patches []map[string]*string
+}
+
+func (f *r6FlakyKubeRestarter) DeletePod(context.Context, string, string) error { return nil }
+func (f *r6FlakyKubeRestarter) RolloutRestart(context.Context, string, string, string) error {
+	return nil
+}
+func (f *r6FlakyKubeRestarter) PodByIP(context.Context, string, string, string) (KubePodRef, error) {
+	return KubePodRef{}, nil
+}
+func (f *r6FlakyKubeRestarter) ListPods(context.Context, string, string) ([]KubePodRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := make([]KubePodRef, len(f.pods))
+	copy(out, f.pods)
+	return out, nil
+}
+func (f *r6FlakyKubeRestarter) ScaleStatefulSet(context.Context, string, string, int) error {
+	return nil
+}
+func (f *r6FlakyKubeRestarter) PatchPodAnnotations(_ context.Context, _ string, _ string, annotations map[string]*string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	copied := make(map[string]*string, len(annotations))
+	for k, v := range annotations {
+		if v != nil {
+			val := *v
+			copied[k] = &val
+		} else {
+			copied[k] = nil
+		}
+	}
+	f.patches = append(f.patches, copied)
+	return nil
 }
 
 type atomicBool struct {
