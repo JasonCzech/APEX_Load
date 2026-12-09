@@ -2208,9 +2208,9 @@ func (o *sqliteStoreOverlay) DeleteArchiveFinalizationJob(a0 string) error {
 	return o.base().DeleteArchiveFinalizationJob(a0)
 }
 
-func (o *sqliteStoreOverlay) DeleteArchiveFinalizationJobIfLeaseHeld(a0 string, a1 string, a2 string, a3 string) (bool, error) {
+func (o *sqliteStoreOverlay) DeleteArchiveFinalizationJobIfLeaseHeld(a0 string, a1 string, a2 string, a3 string) (bool, bool, error) {
 	if fake, ok := o.fake.(interface {
-		DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, error)
+		DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, bool, error)
 	}); ok {
 		return fake.DeleteArchiveFinalizationJobIfLeaseHeld(a0, a1, a2, a3)
 	}
@@ -4364,6 +4364,13 @@ func (o *sqliteStoreOverlay) GetReusableBlock(a0 string) (*storage.ReusableBlock
 		return fake.GetReusableBlock(a0)
 	}
 	return o.base().GetReusableBlock(a0)
+}
+
+func (o *sqliteStoreOverlay) GetReverseGeneratorOwner(a0 string) (string, error) {
+	if fake, ok := o.fake.(interface{ GetReverseGeneratorOwner(string) (string, error) }); ok {
+		return fake.GetReverseGeneratorOwner(a0)
+	}
+	return o.base().GetReverseGeneratorOwner(a0)
 }
 
 func (o *sqliteStoreOverlay) GetRunAnnotations(a0 string, a1 string) (storage.RunAnnotationSet, error) {
@@ -6543,6 +6550,15 @@ func (o *sqliteStoreOverlay) MarkArchiveFinalizationJobFailedIfToken(a0 string, 
 	return o.base().MarkArchiveFinalizationJobFailedIfToken(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(a0 string, a1 string, a2 error, a3 time.Time, a4 string, a5 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(string, string, error, time.Time, string, string) (bool, error)
+	}); ok {
+		return fake.MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) MarkArchiveVersionCleanupJobFailed(a0 string, a1 error, a2 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		MarkArchiveVersionCleanupJobFailed(string, error, time.Time) error
@@ -7238,6 +7254,15 @@ func (o *sqliteStoreOverlay) ReleaseTestQuotaReservationFloorIfLeaseHeld(a0 cont
 	return o.base().ReleaseTestQuotaReservationFloorIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
+func (o *sqliteStoreOverlay) ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int) (bool, bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(context.Context, string, uint64, string, int) (bool, bool, bool, error)
+	}); ok {
+		return fake.ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RenewAnalysisImportAttempt(a0 context.Context, a1 string, a2 string, a3 string, a4 int64, a5 time.Duration) (time.Time, error) {
 	if fake, ok := o.fake.(interface {
 		RenewAnalysisImportAttempt(context.Context, string, string, string, int64, time.Duration) (time.Time, error)
@@ -7867,6 +7892,15 @@ func (o *sqliteStoreOverlay) SaveArchiveFinalizationJobIfOrphanForRun(a0 *storag
 		return fake.SaveArchiveFinalizationJobIfOrphanForRun(a0, a1, a2, a3, a4)
 	}
 	return o.base().SaveArchiveFinalizationJobIfOrphanForRun(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(a0 *storage.ArchiveFinalizationJob, a1 string, a2 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(*storage.ArchiveFinalizationJob, string, string) (bool, bool, error)
+	}); ok {
+		return fake.SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(a0, a1, a2)
+	}
+	return o.base().SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) SaveArchiveVersionCleanupJob(a0 *storage.ArchiveVersionCleanupJob) error {

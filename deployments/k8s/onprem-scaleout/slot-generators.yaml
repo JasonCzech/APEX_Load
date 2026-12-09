@@ -1,4 +1,9 @@
-# Headless Services and scale-out worker generator StatefulSets for slots 1..7.
+# Headless Services and static scale-out worker generator StatefulSets for slots 1..7.
+# onprem-scaleout omits KEDA ScaledObjects intentionally: on-prem deployments do
+# not assume a Prometheus+KEDA autoscaling stack. Worker slot StatefulSets default
+# to replicas: 2 (slot 1, matching MAX_SLOTS=2 [slots 0 and 1]) and replicas: 0 on slots 2..7;
+# when raising APEXLOAD_CONTROLLER_MAX_SLOTS on onprem-scaleout, scale up the
+# corresponding slot StatefulSet replicas manually (for example kubectl scale).
 apiVersion: v1
 kind: Service
 metadata:

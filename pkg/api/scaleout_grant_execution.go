@@ -2194,7 +2194,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 	expectedIncarnation := managedTestRunIncarnation(test)
 	tr.mu.RUnlock()
 
-	_ = s.bindAndValidateSlotGeneratorTargets(req.GrantSlot)
+	if err := s.bindAndValidateSlotGeneratorTargets(req.GrantSlot); err != nil {
+		slog.Warn("failed to bind generator targets before worker grant execution", "test_id", req.TestID, "slot", req.GrantSlot, "error", err)
+	}
 	if gateErr := tr.startGeneratorAvailabilityErrorFor(req.TestID); gateErr != nil {
 		resp.RefusedPreWindow = true
 		encodeStartErrorForGrantResponse(gateErr, &resp)
@@ -3268,11 +3270,15 @@ func (s *Server) sweepGrantPlacementCycle(ctx context.Context, immediate bool) {
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
 	if ownSlot == 0 {
-		_ = s.bindAndValidateSlotGeneratorTargets(0)
+		if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+			slog.Warn("failed to refresh slot 0 generator targets during placement sweep", "error", err)
+		}
 		s.sweepExpiredPrimaryGrants(ctx)
 		return
 	}
-	_ = s.bindAndValidateSlotGeneratorTargets(ownSlot)
+	if err := s.bindAndValidateSlotGeneratorTargets(ownSlot); err != nil {
+		slog.Warn("failed to refresh worker slot generator targets during placement sweep", "slot", ownSlot, "error", err)
+	}
 	s.resumeRetainedWorkerShakeoutOutcomes(ownSlot)
 	s.pollPendingWorkerGrants(ctx, ownSlot, immediate)
 }
@@ -3626,6 +3632,11 @@ func (tr *TestRunner) reconcileStaleRemoteGrantForTest(ctx context.Context, test
 	return stillGranted
 }
 
+type vacantTerminalPlacementRow struct {
+	testID string
+	slot   int
+}
+
 func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 	if s == nil || s.runner == nil || s.store == nil || !s.runner.isPrimaryExecutionLeader() {
 		return
@@ -3644,8 +3655,19 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 	}
 	s.runner.mu.RLock()
 	rows := make([]grantedRow, 0)
+	vacantTerminalRows := make([]vacantTerminalPlacementRow, 0)
 	for _, test := range s.runner.tests {
-		if test == nil || managedTestEffectivePlacementState(test) != "granted" || test.grantSlot < 1 || test.grantID == "" {
+		if test == nil {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if ps == "in_window" && test.executionSlot >= 1 && isTerminalTestStatus(test.Status) {
+			vacantTerminalRows = append(vacantTerminalRows, vacantTerminalPlacementRow{
+				testID: test.ID,
+				slot:   test.executionSlot,
+			})
+		}
+		if ps != "granted" || test.grantSlot < 1 || test.grantID == "" {
 			continue
 		}
 		_, isCI := func() (ciRunMetadata, error) { return decodeCIRunMetadata(test.MaterializationKey) }()
@@ -3659,6 +3681,9 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 		})
 	}
 	s.runner.mu.RUnlock()
+	if len(vacantTerminalRows) > 0 {
+		s.sweepVacantWorkerTerminalPlacements(ctx, primaryTerm, vacantTerminalRows)
+	}
 	if len(rows) == 0 {
 		return
 	}
@@ -3789,5 +3814,44 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 				}
 			}
 		}
+	}
+}
+
+func (s *Server) sweepVacantWorkerTerminalPlacements(ctx context.Context, primaryTerm executionLeaseTerm, rows []vacantTerminalPlacementRow) {
+	if s == nil || s.runner == nil || s.store == nil || len(rows) == 0 {
+		return
+	}
+	releaseStore, ok := s.store.(interface {
+		ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(context.Context, string, uint64, string, int) (bool, bool, bool, error)
+	})
+	if !ok {
+		return
+	}
+	wakeArchive := false
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		if s.runner.isRemoteWorkerInWindowLeaseActive(ctx, row.slot) {
+			continue
+		}
+		var held, released, hasArchiveJob bool
+		_ = s.runner.trackDurableWrite(func() error {
+			var err error
+			held, released, hasArchiveJob, err = releaseStore.ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, row.testID, row.slot)
+			return err
+		})
+		if !held {
+			return
+		}
+		if released {
+			slog.Info("released vacant worker slot terminal in_window placement", "test_id", row.testID, "slot", row.slot)
+			s.runner.refreshTestProjectionFromStore(row.testID)
+		} else if hasArchiveJob {
+			wakeArchive = true
+		}
+	}
+	if wakeArchive {
+		s.wakeArchiveFinalizationRetry()
 	}
 }

@@ -12,7 +12,36 @@ import (
 // adjunct writes. Never replace its token, manifest hash, or refreshed source
 // with that stale copy. The create-only transaction also prevents recreation
 // after a catalog commit. Refresh publication has its own explicit token path.
+type fencedOrphanArchiveFinalizationStore interface {
+	SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(job *storage.ArchiveFinalizationJob, lease, owner string) (bool, bool, error)
+}
+
 func (tr *TestRunner) prepareProducerArchiveIntent(outbox archiveFinalizationOutbox, job *storage.ArchiveFinalizationJob) (bool, error) {
+	if tr != nil && tr.durableExecutionFence {
+		leaseOwner, leaseErr := tr.requireCurrentExecutionFenceToken()
+		if leaseErr != nil {
+			return false, leaseErr
+		}
+		if fencedCreator, ok := tr.archiveStore.(fencedOrphanArchiveFinalizationStore); ok {
+			held := false
+			created := false
+			err := retryDurableTransition(func() error {
+				var saveErr error
+				held, created, saveErr = fencedCreator.SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(job, tr.executionLeaseName(), leaseOwner)
+				return saveErr
+			})
+			if err != nil {
+				return false, err
+			}
+			if !held {
+				return false, errNotExecutionLeader
+			}
+			if created {
+				return false, nil
+			}
+			return tr.loadExistingOrCompletedArchiveIntent(outbox, job)
+		}
+	}
 	creator, ok := tr.archiveStore.(orphanArchiveFinalizationStore)
 	if !ok {
 		return false, retryDurableTransition(func() error { return outbox.SaveArchiveFinalizationJob(job) })
@@ -29,6 +58,10 @@ func (tr *TestRunner) prepareProducerArchiveIntent(outbox archiveFinalizationOut
 	if created {
 		return false, nil
 	}
+	return tr.loadExistingOrCompletedArchiveIntent(outbox, job)
+}
+
+func (tr *TestRunner) loadExistingOrCompletedArchiveIntent(outbox archiveFinalizationOutbox, job *storage.ArchiveFinalizationJob) (bool, error) {
 	current, err := outbox.GetArchiveFinalizationJob(job.TestID)
 	if err == nil && current != nil {
 		if normalizeProjectID(current.ProjectID) != normalizeProjectID(job.ProjectID) || !tr.sameProducerArchiveRun(&job.ArchiveRecord, &current.ArchiveRecord) {

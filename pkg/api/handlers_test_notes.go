@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -47,6 +48,27 @@ func (s *Server) handleTestNoteFencedRejection(w http.ResponseWriter, leaseName,
 		return
 	}
 	writeOwnerSlotMismatchConflict(w, "test note ownership moved to another controller slot")
+}
+
+func (s *Server) checkTestExecutionSlotForNoteMutation(ctx context.Context, testID string) error {
+	if s == nil || s.runner == nil {
+		return nil
+	}
+	err := s.runner.checkTestExecutionSlot(testID)
+	if err == nil {
+		return nil
+	}
+	if !s.scaleOutEnabled || s.runner.runnerExecutionSlot() != 0 || s.store == nil {
+		return err
+	}
+	rec, getErr := s.store.GetTest(testID)
+	if getErr == nil && rec != nil && rec.ExecutionSlot >= 1 &&
+		recordEffectivePlacementState(rec) == "in_window" &&
+		isTerminalTestStatus(rec.Status) &&
+		!s.runner.isRemoteWorkerInWindowLeaseActive(ctx, rec.ExecutionSlot) {
+		return nil
+	}
+	return err
 }
 
 func (s *Server) handleListTestNotes(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +127,7 @@ func (s *Server) handleCreateTestNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
+	if err := s.checkTestExecutionSlotForNoteMutation(r.Context(), test.ID); err != nil {
 		writeOwnerSlotMismatchConflict(w, err.Error())
 		return
 	}
@@ -177,7 +199,7 @@ func (s *Server) handleUpdateTestNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
+	if err := s.checkTestExecutionSlotForNoteMutation(r.Context(), test.ID); err != nil {
 		writeOwnerSlotMismatchConflict(w, err.Error())
 		return
 	}
@@ -277,7 +299,7 @@ func (s *Server) handleDeleteTestNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
+	if err := s.checkTestExecutionSlotForNoteMutation(r.Context(), test.ID); err != nil {
 		writeOwnerSlotMismatchConflict(w, err.Error())
 		return
 	}

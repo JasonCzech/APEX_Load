@@ -636,8 +636,8 @@ func TestPostgresPhase3RequeueShakeoutRevertAndArchiveFailureExhaustion(t *testi
 	if res, err := s.UpdateTestStatusIfActiveAndLeaseHeld(runB.ID, "FAILED", &endC, "boom", leaseName1, term1.OwnerID); err != nil || res != TestStatusTransitionUpdated {
 		t.Fatalf("UpdateTestStatusIfActiveAndLeaseHeld(FAILED): %v %v", res, err)
 	}
-	if deleted, err := s.DeleteArchiveFinalizationJobIfLeaseHeld(runB.ID, jobC.IntentToken, leaseName1, term1.OwnerID); err != nil || !deleted {
-		t.Fatalf("DeleteArchiveFinalizationJobIfLeaseHeld: deleted=%v err=%v", deleted, err)
+	if held, deleted, err := s.DeleteArchiveFinalizationJobIfLeaseHeld(runB.ID, jobC.IntentToken, leaseName1, term1.OwnerID); err != nil || !held || !deleted {
+		t.Fatalf("DeleteArchiveFinalizationJobIfLeaseHeld: held=%v deleted=%v err=%v", held, deleted, err)
 	}
 	loadedB, _ = s.GetTest(runB.ID)
 	if loadedB.PlacementState != "completed" {
@@ -865,6 +865,12 @@ func TestPostgresPhase3Round2ConcurrencySlotGuardAndGenerations(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Fatalf("Finding 1 concurrent PG start failed: %v", e)
+	}
+	// Mark concurrent slot-0 unpooled runs COMPLETE (with placement_state='completed') before rebinding slot-0 pools/targets (SO-41).
+	for i := 0; i < n; i++ {
+		if _, updErr := s.db.Exec(`UPDATE tests SET status = 'COMPLETE', placement_state = 'completed', end_time = ? WHERE id = ?`, now, fmt.Sprintf("pg-r2-conc-%d", i)); updErr != nil {
+			t.Fatalf("complete pg-r2-conc-%d: %v", i, updErr)
+		}
 	}
 
 	// Finding 5: Pool rebind slot 0 (gen>=15) -> slot 1 -> slot 2, plus ExecutionTarget slot 0 -> slot 3 keep generation strictly monotonic across slot 0 and worker slots.
@@ -1294,7 +1300,8 @@ func TestPostgresPhase3Round5SourceSlotMoveAndFencing(t *testing.T) {
 		t.Fatalf("CreateExecutionTargetIfLeaseHeld: held=%v err=%v", held, err)
 	}
 
-	// Moving target FROM active worker slot 1 -> slot 0 must reject with ErrFleetPoolRebindTargetSlotActive.
+	// Q3 (SO-20): Moving idle target FROM held worker slot 1 -> slot 0 succeeds in fixed mode,
+	// preserving slot 0 ownership while fast-forwarding slot 0's lease generation past cluster max.
 	etLoaded, err := s.GetExecutionTarget(et.ID)
 	if err != nil {
 		t.Fatalf("GetExecutionTarget: %v", err)
@@ -1302,22 +1309,39 @@ func TestPostgresPhase3Round5SourceSlotMoveAndFencing(t *testing.T) {
 	etToSlot0 := *etLoaded
 	etToSlot0.ExecutionSlot = 0
 	held, updated, uErr := s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etToSlot0, etLoaded.UpdatedAt)
-	if !held || updated || !errors.Is(uErr, ErrFleetPoolRebindTargetSlotActive) {
-		t.Fatalf("move from active slot 1 -> 0 = (%v, %v, %v), want (true, false, ErrFleetPoolRebindTargetSlotActive)", held, updated, uErr)
+	if !held || !updated || uErr != nil {
+		t.Fatalf("move from held idle slot 1 -> 0 = (%v, %v, %v), want (true, true, nil)", held, updated, uErr)
 	}
-
-	// Release slot 1, then move slot 1 -> 0: must succeed and rotate slot 1's lease generation.
+	fastForwardedSlot0, lErr := s.GetSchedulerLease(ExecutionLeaseName)
+	if lErr != nil || fastForwardedSlot0 == nil || fastForwardedSlot0.Generation <= max(term0.Generation, term1.Generation) || fastForwardedSlot0.OwnerID != term0.OwnerID {
+		t.Fatalf("expected slot 0 fast-forwarded generation > max(%d,%d) with preserved owner %q, got %+v (err=%v)", term0.Generation, term1.Generation, term0.OwnerID, fastForwardedSlot0, lErr)
+	}
+	term0.Generation = fastForwardedSlot0.Generation
+	// Also verify releasing slot 1 and moving another target slot 1 -> 0 rotates dormant slot 1's generation.
+	etLoaded, _ = s.GetExecutionTarget(et.ID)
+	etBackTo1 := *etLoaded
+	etBackTo1.ExecutionSlot = 1
+	held, updated, uErr = s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etBackTo1, etLoaded.UpdatedAt)
+	if !held || !updated || uErr != nil {
+		t.Fatalf("move slot 0 -> held idle slot 1 = (%v, %v, %v), want (true, true, nil)", held, updated, uErr)
+	}
+	slot1LeaseRefreshed, _ := s.GetSchedulerLease(slot1Lease)
 	if err := s.ReleaseSchedulerLease(slot1Lease, term1.OwnerID); err != nil {
 		t.Fatalf("ReleaseSchedulerLease(slot 1): %v", err)
 	}
+	etLoaded, _ = s.GetExecutionTarget(et.ID)
+	etToSlot0 = *etLoaded
+	etToSlot0.ExecutionSlot = 0
 	held, updated, uErr = s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etToSlot0, etLoaded.UpdatedAt)
 	if !held || !updated || uErr != nil {
 		t.Fatalf("move from idle slot 1 -> 0 = (%v, %v, %v), want (true, true, nil)", held, updated, uErr)
 	}
 	rotatedLease, lErr := s.GetSchedulerLease(slot1Lease)
-	if lErr != nil || rotatedLease == nil || rotatedLease.Generation <= term1.Generation {
-		t.Fatalf("expected slot 1 generation rotated > %d after move away, got %+v (err=%v)", term1.Generation, rotatedLease, lErr)
+	if lErr != nil || rotatedLease == nil || rotatedLease.Generation <= slot1LeaseRefreshed.Generation {
+		t.Fatalf("expected slot 1 generation rotated > %d after move away, got %+v (err=%v)", slot1LeaseRefreshed.Generation, rotatedLease, lErr)
 	}
+	term0LeaseNow, _ := s.GetSchedulerLease(ExecutionLeaseName)
+	term0.Generation = term0LeaseNow.Generation
 
 	// reverse_generator_owners blocks DeleteExecutionTargetIfUnreferencedIfLeaseHeld and placement UpdateExecutionTarget.
 	if claimed, cErr := s.ClaimReverseGeneratorIdentity(et.ID, "rev-gen-r5"); cErr != nil || !claimed {
@@ -1424,7 +1448,7 @@ func TestPostgresPhase3Round6FencingAndDisjointness(t *testing.T) {
 		t.Fatalf("acquire slot 1: %v %v", acq1, err)
 	}
 
-	// Finding 1: rebinding pool + exclusive target off active slot 1 -> 0 must reject with ErrFleetPoolRebindTargetSlotActive.
+	// SO-20 (Q3): rebinding idle pool + exclusive target off held idle slot 1 -> 0 succeeds and fast-forwards slot 0.
 	etMove := &ExecutionTarget{
 		ID: "pg-r6-et-pool", Name: "PG R6 Pool Target", Kind: ExecutionTargetStatic, Region: "local",
 		ConnectivityMode: ConnectivityDirect, StandingOwner: CapacityOwnerApex, BurstOwner: CapacityOwnerDisabled, ArchiveMode: ArchiveModeControllerPull,
@@ -1440,11 +1464,19 @@ func TestPostgresPhase3Round6FencingAndDisjointness(t *testing.T) {
 	if held, cErr := s.CreateFleetPoolWithMembersIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, poolMove, nil); cErr != nil || !held {
 		t.Fatalf("CreateFleetPoolWithMembersIfLeaseHeld: held=%v err=%v", held, cErr)
 	}
-	if _, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolMove.ID, 0, nil, term0.OwnerID, term0.Generation); !errors.Is(rErr, ErrFleetPoolRebindTargetSlotActive) {
-		t.Fatalf("rebind off active slot 1 -> 0 = %v, want ErrFleetPoolRebindTargetSlotActive", rErr)
+	if held, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolMove.ID, 0, nil, term0.OwnerID, term0.Generation); rErr != nil || !held {
+		t.Fatalf("rebind held idle slot 1 -> 0 = (%v, %v), want (true, nil)", held, rErr)
 	}
+	slot0AfterRebind, lErr0 := s.GetSchedulerLease(ExecutionLeaseName)
+	if lErr0 != nil || slot0AfterRebind == nil || slot0AfterRebind.Generation <= max(term0.Generation, term1.Generation) {
+		t.Fatalf("expected slot 0 generation > max(%d,%d) after Q3 rebind to slot 0, got %+v (err=%v)", term0.Generation, term1.Generation, slot0AfterRebind, lErr0)
+	}
+	term0.Generation = slot0AfterRebind.Generation
 	if err := s.ReleaseSchedulerLease(slot1Lease, term1.OwnerID); err != nil {
 		t.Fatalf("ReleaseSchedulerLease(slot 1): %v", err)
+	}
+	if held, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolMove.ID, 1, nil, term0.OwnerID, term0.Generation); rErr != nil || !held {
+		t.Fatalf("rebind slot 0 -> vacant slot 1 = (%v, %v), want (true, nil)", held, rErr)
 	}
 	if held, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolMove.ID, 0, nil, term0.OwnerID, term0.Generation); rErr != nil || !held {
 		t.Fatalf("rebind idle slot 1 -> 0 = (%v, %v), want (true, nil)", held, rErr)
@@ -1453,6 +1485,8 @@ func TestPostgresPhase3Round6FencingAndDisjointness(t *testing.T) {
 	if err != nil || rotated1 == nil || rotated1.Generation <= term1.Generation {
 		t.Fatalf("expected slot 1 lease generation > %d after move off slot 1, got %+v (err=%v)", term1.Generation, rotated1, err)
 	}
+	slot0AfterSecondRebind, _ := s.GetSchedulerLease(ExecutionLeaseName)
+	term0.Generation = slot0AfterSecondRebind.Generation
 
 	// Finding 4: SaveFleetPoolIfLeaseHeld rejects slot changes on existing pools and rotates slot 2 on fresh insert.
 	loadedMove, err := s.GetFleetPool(poolMove.ID)
@@ -1602,21 +1636,29 @@ func TestPostgresPhase3Round7Regressions(t *testing.T) {
 		t.Fatalf("CreateFleetPoolWithMembersIfLeaseHeld(rebind): (%v, %v)", held, cErr)
 	}
 	var wg sync.WaitGroup
+	helds := make([]bool, 2)
 	errs := make([]error, 2)
 	targets := []int{0, 2}
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			_, errs[idx] = s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolRebind.ID, targets[idx], nil, term0.OwnerID, term0.Generation)
+			helds[idx], errs[idx] = s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolRebind.ID, targets[idx], nil, term0.OwnerID, term0.Generation)
 		}(i)
 	}
 	wg.Wait()
-	if errs[0] != nil && errs[1] != nil {
-		t.Fatalf("expected one concurrent RebindIdleFleetPoolSlotIfLeaseHeld to succeed, got (%v, %v)", errs[0], errs[1])
+	win0 := helds[0] && errs[0] == nil
+	win1 := helds[1] && errs[1] == nil
+	if !win0 && !win1 {
+		t.Fatalf("expected one concurrent RebindIdleFleetPoolSlotIfLeaseHeld to succeed, got held=%v err=%v", helds, errs)
 	}
-	if errs[0] == nil && errs[1] == nil {
-		t.Fatalf("High 1: expected loser concurrent RebindIdleFleetPoolSlotIfLeaseHeld to return error, got (nil, nil)")
+	if win0 && win1 {
+		t.Fatalf("High 1: expected loser concurrent RebindIdleFleetPoolSlotIfLeaseHeld to fail or report !held, got held=%v err=%v", helds, errs)
+	}
+	if win0 {
+		if latest0, ok0, lErr0 := s.SchedulerLeaseStateContext(ctx, ExecutionLeaseName); lErr0 == nil && ok0 {
+			term0.Generation = latest0.Generation
+		}
 	}
 
 	// Medium 6: ClusterConnection deletion locks child targets vs ClaimReverseGeneratorIdentityIfTargetExists.

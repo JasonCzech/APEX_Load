@@ -141,7 +141,11 @@ func archiveReplicaHoldRequired() bool {
 }
 
 func (tr *TestRunner) archiveReplicaHoldForTargets(targets []string) (*archiveReplicaHold, error) {
-	fleet := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
+	baseFleet := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
+	fleet := baseFleet
+	if tr != nil && tr.scaleOutEnabled {
+		fleet = fleetIDForSlot(baseFleet, tr.runnerExecutionSlot())
+	}
 	if !autoscalingFleetIDPattern.MatchString(fleet) || strings.Contains(strings.ToLower(fleet), "change-me") {
 		if archiveReplicaHoldRequired() {
 			return nil, errors.New("KEDA archive source hold requires a valid fleet identity")

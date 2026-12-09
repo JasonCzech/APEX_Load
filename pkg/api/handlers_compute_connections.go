@@ -653,17 +653,29 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	if fencedStore, ok := store.(interface {
 		UpdateExecutionTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget, time.Time) (bool, bool, error)
 	}); ok && s.scaleOutPrimaryFencingEnabled() {
-		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
-		if !termOK {
+		if oldSlot != target.ExecutionSlot && target.ExecutionSlot == 0 && s.leadership != nil {
+			var notHeld bool
+			notHeld, updated, updErr = runScaleOutFastForwardedPrimaryMutation(r.Context(), s, func(ownerID string, generation uint64) (bool, bool, error) {
+				return fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), ownerID, generation, target, req.UpdatedAt)
+			})
 			s.slotTopologyMu.Unlock()
-			return
-		}
-		var held bool
-		held, updated, updErr = fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, target, req.UpdatedAt)
-		s.slotTopologyMu.Unlock()
-		if updErr == nil && !held {
-			writeScaleOutFencedMutationNotHeld(w)
-			return
+			if notHeld {
+				writeScaleOutFencedMutationNotHeld(w)
+				return
+			}
+		} else {
+			term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+			if !termOK {
+				s.slotTopologyMu.Unlock()
+				return
+			}
+			var held bool
+			held, updated, updErr = fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, target, req.UpdatedAt)
+			s.slotTopologyMu.Unlock()
+			if updErr == nil && !held {
+				writeScaleOutFencedMutationNotHeld(w)
+				return
+			}
 		}
 	} else {
 		updated, updErr = store.UpdateExecutionTargetIfUnchanged(target, req.UpdatedAt)
@@ -1013,7 +1025,7 @@ func writeComputeConnectionError(w http.ResponseWriter, err error) {
 		writeNotExecutionLeader(w, "", err)
 		return
 	}
-	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) || errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive) || errors.Is(err, storage.ErrCrossSlotGeneratorTargetOverlap) {
+	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) || errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive) || errors.Is(err, storage.ErrFleetPoolRebindPoolBusy) || errors.Is(err, storage.ErrCrossSlotGeneratorTargetOverlap) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

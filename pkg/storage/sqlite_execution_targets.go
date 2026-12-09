@@ -147,10 +147,11 @@ func validateExecutionTargetReferences(tx *storeTx, target *ExecutionTarget) err
 }
 
 type workerSlotLeaseState struct {
-	leaseName string
-	owner     string
-	gen       int64
-	expires   time.Time
+	leaseName        string
+	owner            string
+	gen              int64
+	expires          time.Time
+	lockedForAdvance bool
 }
 
 type workerSlotLeasePrep struct {
@@ -215,6 +216,10 @@ func ensureWorkerSlotLeasesExistBeforeTx(ctx context.Context, db *storeDB, worke
 // mutations, preventing Rank 4 -> Rank 2 inversions when
 // apexload_guard_scheduler_leases_slot_aware runs on worker slot lease updates.
 func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, dialect storeDialect, workerSlots []int, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, workerSlotLeasePrep, error) {
+	return prepareWorkerSlotAndPrimaryLeasesForMutationTx(ctx, tx, dialect, workerSlots, primaryOwnerID, primaryGeneration, fencePrimary, true)
+}
+
+func prepareWorkerSlotAndPrimaryLeasesForMutationTx(ctx context.Context, tx *storeTx, dialect storeDialect, workerSlots []int, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool, lockWorkerLeases bool) (bool, workerSlotLeasePrep, error) {
 	prep := workerSlotLeasePrep{}
 	includeZero := false
 	for _, s := range workerSlots {
@@ -235,11 +240,17 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 		prep.pastExpiry = pastExpiry
 		prep.slots = make(map[int]workerSlotLeaseState, len(slots)+1)
 
-		leaseQuery := `SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`
+		workerLeaseReadQuery := `SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`
+		workerLeaseLockQuery := workerLeaseReadQuery
 		if dialect == storeDialectPostgres {
-			leaseQuery += ` FOR UPDATE`
+			workerLeaseLockQuery += ` FOR UPDATE`
+		}
+		primaryLeaseQuery := `SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`
+		if dialect == storeDialectPostgres {
+			primaryLeaseQuery += ` FOR UPDATE`
 		}
 		var missingSlots []int
+		anyLockedWorker := false
 		for _, slot := range slots {
 			leaseName, lErr := ExecutionLeaseNameForSlot(slot)
 			if lErr != nil || leaseName == "" {
@@ -250,7 +261,13 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 				gen     int64
 				expires time.Time
 			)
-			if err := tx.QueryRowContext(ctx, leaseQuery, leaseName).Scan(&owner, &gen, &expires); err != nil {
+			query := workerLeaseReadQuery
+			lockedThisSlot := false
+			if lockWorkerLeases {
+				query = workerLeaseLockQuery
+				lockedThisSlot = true
+			}
+			if err := tx.QueryRowContext(ctx, query, leaseName).Scan(&owner, &gen, &expires); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					if dialect == storeDialectPostgres {
 						missingSlots = append(missingSlots, slot)
@@ -261,11 +278,33 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 				}
 				return false, prep, err
 			}
+			// SO-20: For pool/target creation (lockWorkerLeases=false), never lock a
+			// live worker lease row FOR UPDATE. Only when the worker slot lease is
+			// unowned or expired and will be advanced at commit do we lock it in Rank 1
+			// order before Rank 2 / Rank 4 locks so Postgres never sees Rank 4 -> Rank 1/2.
+			if !lockWorkerLeases && (strings.TrimSpace(owner) == "" || !expires.After(now)) {
+				if dialect == storeDialectPostgres {
+					if err := tx.QueryRowContext(ctx, workerLeaseLockQuery, leaseName).Scan(&owner, &gen, &expires); err != nil {
+						if errors.Is(err, sql.ErrNoRows) {
+							missingSlots = append(missingSlots, slot)
+							continue
+						}
+						return false, prep, err
+					}
+					lockedThisSlot = true
+				}
+			}
+			if lockedThisSlot {
+				anyLockedWorker = true
+			}
+			canAdvance := lockedThisSlot || (!lockWorkerLeases && dialect != storeDialectPostgres)
+			lockedForAdvance := canAdvance && (lockWorkerLeases || strings.TrimSpace(owner) == "" || !expires.After(now))
 			prep.slots[slot] = workerSlotLeaseState{
-				leaseName: leaseName,
-				owner:     owner,
-				gen:       gen,
-				expires:   expires,
+				leaseName:        leaseName,
+				owner:            owner,
+				gen:              gen,
+				expires:          expires,
+				lockedForAdvance: lockedForAdvance,
 			}
 		}
 		if dialect == storeDialectPostgres && len(missingSlots) > 0 {
@@ -283,7 +322,7 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 				gen     int64
 				expires time.Time
 			)
-			if err := tx.QueryRowContext(ctx, leaseQuery, ExecutionLeaseName).Scan(&owner, &gen, &expires); err == nil {
+			if err := tx.QueryRowContext(ctx, primaryLeaseQuery, ExecutionLeaseName).Scan(&owner, &gen, &expires); err == nil {
 				prep.slots[0] = workerSlotLeaseState{
 					leaseName: ExecutionLeaseName,
 					owner:     owner,
@@ -293,7 +332,7 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return false, prep, err
 			}
-		} else if !fencePrimary && dialect == storeDialectPostgres && len(slots) > 0 {
+		} else if !fencePrimary && dialect == storeDialectPostgres && len(slots) > 0 && anyLockedWorker {
 			// Even on unfenced compatibility/storage calls, acquire Rank 2 before any
 			// Rank 4 lock so updating a worker lease below never acquires Rank 2 after Rank 4.
 			var leaderName string
@@ -313,6 +352,10 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 }
 
 func advanceWorkerSlotLeaseGenerationTx(ctx context.Context, tx *storeTx, dialect storeDialect, prep workerSlotLeasePrep, slot int, rejectIfActive bool) error {
+	return advanceWorkerSlotLeaseGenerationWithModeTx(ctx, tx, dialect, prep, slot, rejectIfActive, false)
+}
+
+func advanceWorkerSlotLeaseGenerationWithModeTx(ctx context.Context, tx *storeTx, dialect storeDialect, prep workerSlotLeasePrep, slot int, rejectIfActive, preserveActiveHolder bool) error {
 	if slot < 0 {
 		return nil
 	}
@@ -321,10 +364,36 @@ func advanceWorkerSlotLeaseGenerationTx(ctx context.Context, tx *storeTx, dialec
 		return nil
 	}
 	active := strings.TrimSpace(state.owner) != "" && state.expires.After(prep.now)
+	if slot == 0 {
+		if !preserveActiveHolder {
+			return nil
+		}
+		if state.gen <= 0 && dialect != storeDialectPostgres {
+			return nil
+		}
+		var clusterMaxGen int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`,
+			ExecutionLeaseName).Scan(&clusterMaxGen); err != nil {
+			return err
+		}
+		const maxLeaseGen = int64(^uint64(0) >> 1)
+		newGen := max(state.gen, clusterMaxGen) + 1
+		if newGen < 1 || newGen > maxLeaseGen {
+			return errors.New("scheduler lease generation exhausted for execution slot")
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
+			SET generation = ?, updated_at = ?, slot_aware = ?
+			WHERE name = ?`, newGen, prep.now, true, state.leaseName)
+		return err
+	}
 	if active {
-		if rejectIfActive && slot >= 1 {
+		if rejectIfActive {
 			return fmt.Errorf("%w: slot %d", ErrFleetPoolRebindTargetSlotActive, slot)
 		}
+		if !preserveActiveHolder {
+			return nil
+		}
+	} else if !preserveActiveHolder && !state.lockedForAdvance {
 		return nil
 	}
 	if state.gen <= 0 && dialect != storeDialectPostgres {
@@ -340,9 +409,16 @@ func advanceWorkerSlotLeaseGenerationTx(ctx context.Context, tx *storeTx, dialec
 	if newGen < 1 || newGen > maxLeaseGen {
 		return errors.New("scheduler lease generation exhausted for execution slot")
 	}
+	if active && preserveActiveHolder {
+		_, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
+			SET generation = ?, updated_at = ?, slot_aware = ?
+			WHERE name = ? AND owner_id = ?`, newGen, prep.now, true, state.leaseName, state.owner)
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
 		SET generation = ?, owner_id = '', expires_at = ?, updated_at = ?, slot_aware = ?
-		WHERE name = ?`, newGen, prep.pastExpiry, prep.now, true, state.leaseName)
+		WHERE name = ? AND (COALESCE(owner_id, '') = '' OR expires_at <= ?)`,
+		newGen, prep.pastExpiry, prep.now, true, state.leaseName, prep.now)
 	return err
 }
 
@@ -376,7 +452,7 @@ func (s *SQLiteStore) createExecutionTargetInternal(ctx context.Context, target 
 		return false, err
 	}
 	defer tx.Rollback()
-	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, []int{target.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary)
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesForMutationTx(ctx, tx, s.db.dialect, []int{target.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary, false)
 	if err != nil || !held {
 		return false, err
 	}
@@ -538,12 +614,88 @@ func (s *SQLiteStore) updateExecutionTargetIfUnchangedInternal(ctx context.Conte
 		return true, false, err
 	}
 	if currentExecutionSlot != target.ExecutionSlot {
+		if target.ExecutionSlot >= 1 {
+			var busyTarget bool
+			reqQuery := `SELECT EXISTS (SELECT 1 FROM provisioning_requests WHERE execution_slot = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ` + provisioningRequestFinishedIn + `)`
+			if err := tx.QueryRowContext(ctx, reqQuery, append([]any{target.ExecutionSlot}, provisioningRequestFinishedArgs...)...).Scan(&busyTarget); err != nil {
+				return false, false, err
+			}
+			if busyTarget {
+				return true, false, fmt.Errorf("%w: target slot %d has active provisioning requests", ErrFleetPoolRebindPoolBusy, target.ExecutionSlot)
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM capacity_instance_intents WHERE execution_slot = ? AND state <> ?)`, target.ExecutionSlot, CapacityIntentTerminated).Scan(&busyTarget); err != nil {
+				return false, false, err
+			}
+			if busyTarget {
+				return true, false, fmt.Errorf("%w: target slot %d has non-terminated capacity intents", ErrFleetPoolRebindPoolBusy, target.ExecutionSlot)
+			}
+		}
+		testsQuery := `SELECT id, COALESCE(status, ''), COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound'), COALESCE(grant_slot, 0), COALESCE(assignment_json, '')
+			FROM tests
+			WHERE (status IS NULL OR status NOT IN ` + terminalRunStatusIn + ` OR COALESCE(placement_state, 'unbound') = 'in_window')
+			ORDER BY id`
+		if s.db.dialect == storeDialectPostgres {
+			testsQuery += ` FOR UPDATE`
+		}
+		testRows, qErr := tx.QueryContext(ctx, testsQuery, terminalRunStatusArgs...)
+		if qErr != nil {
+			return false, false, qErr
+		}
+		type targetMoveTest struct {
+			id, status, placementState, assignPoolID string
+			execSlot, grantSlot                      int
+		}
+		var moveCandidates []targetMoveTest
+		for testRows.Next() {
+			var c targetMoveTest
+			var assignJSON string
+			if sErr := testRows.Scan(&c.id, &c.status, &c.execSlot, &c.placementState, &c.grantSlot, &assignJSON); sErr != nil {
+				_ = testRows.Close()
+				return false, false, sErr
+			}
+			if strings.TrimSpace(assignJSON) != "" && strings.TrimSpace(assignJSON) != "null" {
+				var assign struct {
+					PoolID string `json:"pool_id"`
+				}
+				_ = json.Unmarshal([]byte(assignJSON), &assign)
+				c.assignPoolID = strings.TrimSpace(assign.PoolID)
+			}
+			moveCandidates = append(moveCandidates, c)
+		}
+		if rErr := testRows.Err(); rErr != nil {
+			_ = testRows.Close()
+			return false, false, rErr
+		}
+		if cErr := testRows.Close(); cErr != nil {
+			return false, false, cErr
+		}
+		for _, c := range moveCandidates {
+			if target.ExecutionSlot >= 1 && ((c.execSlot == target.ExecutionSlot && (c.placementState == "bound_idle" || c.placementState == "granted" || c.placementState == "in_window")) ||
+				(c.grantSlot == target.ExecutionSlot && c.placementState == "granted")) {
+				return true, false, fmt.Errorf("%w: target slot %d holds test %q", ErrFleetPoolRebindPoolBusy, target.ExecutionSlot, c.id)
+			}
+			if c.assignPoolID == "" && rebindTestUsesUnpooledSlot(c.status, c.placementState, c.execSlot, c.grantSlot, currentExecutionSlot) {
+				return true, false, fmt.Errorf("%w: unpooled test %q uses slot %d", ErrFleetPoolRebindPoolBusy, c.id, currentExecutionSlot)
+			}
+			if c.assignPoolID == "" && c.execSlot == currentExecutionSlot && (c.placementState != "granted" || c.grantSlot == currentExecutionSlot) {
+				var hasPrepOrPod bool
+				if err := tx.QueryRowContext(ctx, `SELECT CASE WHEN
+					EXISTS (SELECT 1 FROM preparations WHERE test_id = ? AND state IN `+preparationOpenIn+`)
+					OR EXISTS (SELECT 1 FROM pod_capacity_reservations WHERE test_id = ? AND LOWER(TRIM(COALESCE(state, ''))) <> 'released')
+					THEN 1 ELSE 0 END`, joinArgs([]any{c.id}, preparationOpenArgs, []any{c.id})...).Scan(&hasPrepOrPod); err != nil {
+					return false, false, err
+				}
+				if hasPrepOrPod {
+					return true, false, fmt.Errorf("%w: unpooled test %q on slot %d has active preparation or pod reservation", ErrFleetPoolRebindPoolBusy, c.id, currentExecutionSlot)
+				}
+			}
+		}
 		if currentExecutionSlot >= 1 {
-			if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, currentExecutionSlot, true); err != nil {
+			if err := advanceWorkerSlotLeaseGenerationWithModeTx(ctx, tx, s.db.dialect, prep, currentExecutionSlot, false, false); err != nil {
 				return true, false, err
 			}
 		}
-		if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, target.ExecutionSlot, target.ExecutionSlot >= 1); err != nil {
+		if err := advanceWorkerSlotLeaseGenerationWithModeTx(ctx, tx, s.db.dialect, prep, target.ExecutionSlot, false, true); err != nil {
 			return true, false, err
 		}
 	}
