@@ -448,7 +448,7 @@ func (s *Server) reportAutoOutputTemplate(item storage.ReportAutoOutput, project
 	}
 	template, err := reportTemplateFromStored(row)
 	if err != nil {
-		return ReportDefinition{}, "the report template can no longer be read", nil
+		return ReportDefinition{}, "the report template can no longer be read", nil //nolint:nilerr // an unreadable template ends the row with this reason; a retry cannot fix it
 	}
 	def := template.Definition
 	auto := def.Auto

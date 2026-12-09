@@ -278,9 +278,8 @@ func pptxGroupRows(rows []pptxCSVRow) []*pptxRowGroup {
 	byName := map[string]*pptxRowGroup{}
 	runs := map[string][]*run{}
 	for _, row := range rows {
-		group, ok := byName[row.Group]
-		if !ok {
-			group = &pptxRowGroup{Name: row.Group, Items: map[string]*pptxRowItem{}}
+		if _, ok := byName[row.Group]; !ok {
+			group := &pptxRowGroup{Name: row.Group, Items: map[string]*pptxRowItem{}}
 			byName[row.Group] = group
 			groups = append(groups, group)
 		}
