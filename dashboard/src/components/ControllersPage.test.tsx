@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ControllersPage from './ControllersPage'
 
+vi.unmock('./ux/DialogLayer')
+vi.unmock('./ux/confirmAction')
+
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const getControllerInstancesMock = vi.fn()
@@ -143,8 +146,10 @@ describe('ControllersPage', () => {
     expect(text).toContain('Standby')
     expect(text).toContain('24%')
     expect(text).toContain('87%')
-    expect(text).toContain('sessions: 25% · streams: 50% · ws: 10%')
-    expect(text).toContain('sessions: 90%')
+    expect(text).toContain('WebSocket clients: 10% · Metric streams: 50% · Hosted sessions: 25%')
+    expect(text).toContain('Hosted sessions: 90%')
+    expect(text).toContain('Accepting')
+    expect(text).toContain('Saturated')
     expect(text).toContain('—')
     expect(text).toMatch(/3 live controllers \(1 primary, 1 worker, 1 standby, 1 saturated\)/i)
 
@@ -245,8 +250,26 @@ describe('ControllersPage', () => {
     expect(container.textContent).toContain('Fleet target: 2 / 8 active slots')
     const drainBtn = Array.from(container.querySelectorAll('button')).find(btn => /Drain slot 1/i.test(btn.textContent ?? ''))
     expect(drainBtn).toBeTruthy()
-    act(() => {
+    await act(async () => {
       drainBtn?.click()
+    })
+    await flushEffects()
+    const cancelBtn = document.querySelector<HTMLButtonElement>('[role="alertdialog"] .btn-secondary')
+    expect(cancelBtn).toBeTruthy()
+    await act(async () => {
+      cancelBtn?.click()
+    })
+    await flushEffects()
+    expect(drainControllerSlotMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      drainBtn?.click()
+    })
+    await flushEffects()
+    const confirmBtn = document.querySelector<HTMLButtonElement>('[role="alertdialog"] .btn-danger')
+    expect(confirmBtn?.textContent).toBe('Drain slot 1')
+    await act(async () => {
+      confirmBtn?.click()
     })
     await flushEffects()
     expect(drainControllerSlotMock).toHaveBeenCalledWith(1)
@@ -408,5 +431,180 @@ describe('ControllersPage', () => {
     // and the refresh error is surfaced instead of swallowed.
     expect(findInput('Max slots').value).toBe('6')
     expect(container.textContent).toContain('Could not load controller scaling settings: settings refresh unavailable')
+  })
+
+  it('shows LoadingState, EmptyState, all 7 load components, disables scaling when scale-out is off, and preserves dirty edits across polling', async () => {
+    let resolvePending!: (val: unknown) => void
+    const pendingPromise = new Promise(resolve => {
+      resolvePending = resolve
+    })
+    getControllerInstancesMock.mockReturnValueOnce(pendingPromise)
+
+    act(() => {
+      root.render(<ControllersPage canManage />)
+    })
+    expect(container.textContent).toContain('Loading controller instances…')
+
+    await act(async () => {
+      resolvePending({
+        generated_at: '2026-12-03T18:00:00Z',
+        scale_out_enabled: false,
+        controllers: [],
+      })
+      await Promise.resolve()
+    })
+    await flushEffects()
+    expect(container.textContent).toContain('No live controller instances yet.')
+
+    act(() => {
+      root.unmount()
+      root = createRoot(container)
+    })
+
+    // Standalone scale-out-disabled mode renders notice + disabled scaling fieldset.
+    getControllerInstancesMock.mockResolvedValue({
+      generated_at: '2026-12-03T18:00:00Z',
+      scale_out_enabled: false,
+      controllers: [
+        {
+          id: 'ctrl-primary',
+          internal_addr: '127.0.0.1:8080',
+          build_version: '2.5.0',
+          build_commit: 'abcdef1',
+          execution_slot: 0,
+          state: 'accepting',
+          wrapping_key_status: 'unconfigured',
+          load_score: 0.42,
+          load_components: {
+            cpu: 0.11,
+            heap: 0.22,
+            db_pool_wait: 0.33,
+            fanout_lag: 0.44,
+            websocket_clients: 0.15,
+            metric_streams: 0.25,
+            sessions: 0.42,
+          },
+          started_at: '2026-12-03T17:00:00Z',
+          heartbeat_at: '2026-12-03T17:59:58Z',
+          expires_at: '2026-12-03T18:00:18Z',
+        },
+      ],
+    })
+    getSystemSettingsMock.mockResolvedValue({
+      revision: 'rev-off',
+      controller_scaling: {
+        placement_threshold: 0.75,
+        scale_out_threshold: 0.80,
+        release_hysteresis: 0.10,
+        max_active_metric_streams_per_slot: 64,
+        max_hosted_sessions_per_slot: 32,
+        scale_out_cooldown_seconds: 60,
+        scale_in_cooldown_seconds: 300,
+      },
+    })
+
+    act(() => {
+      root.render(<ControllersPage canManage />)
+    })
+    await flushEffects()
+
+    expect(container.textContent).toContain('Multi-controller scale-out is disabled')
+    expect(container.textContent).toContain('APEXLOAD_CONTROLLER_SCALE_OUT')
+    expect(container.textContent).not.toContain('APEXLOAD_CONTROLLER_SCALE_OUT_ENABLED')
+    expect(container.textContent).toContain('CPU: 11%')
+    expect(container.textContent).toContain('Memory: 22%')
+    expect(container.textContent).toContain('DB pool: 33%')
+    expect(container.textContent).toContain('Fan-out lag: 44%')
+    expect(container.textContent).toContain('WebSocket clients: 15%')
+    expect(container.textContent).toContain('Metric streams: 25%')
+    expect(container.textContent).toContain('Hosted sessions: 42%')
+    expect(container.textContent).toContain('Unconfigured')
+    expect(container.querySelector('fieldset')?.disabled).toBe(true)
+
+    // Scale-out enabled: dirty form edits survive 5s background poll and manual refresh.
+    act(() => {
+      root.unmount()
+      root = createRoot(container)
+    })
+    vi.useFakeTimers()
+    try {
+      getControllerInstancesMock.mockReset().mockResolvedValue({
+        generated_at: '2026-12-03T18:00:00Z',
+        scale_out_enabled: true,
+        autoscaling_enabled: false,
+        scale_state: {
+          desired_slots: 1,
+          desired_replicas: 1,
+          held_desired_replicas: 0,
+          standbys: 0,
+          max_slots: 4,
+          draining_slots: [],
+          manual_drain_slots: [],
+          retired_slots: [],
+        },
+        controllers: [],
+      })
+      getSystemSettingsMock.mockReset().mockResolvedValue({
+        revision: 'rev-on',
+        controller_scaling: {
+          placement_threshold: 0.75,
+          scale_out_threshold: 0.80,
+          release_hysteresis: 0.10,
+          max_active_metric_streams_per_slot: 64,
+          max_hosted_sessions_per_slot: 32,
+          scale_out_cooldown_seconds: 60,
+          scale_in_cooldown_seconds: 300,
+          max_slots: 3,
+        },
+      })
+      act(() => {
+        root.render(<ControllersPage canManage />)
+      })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const maxSlotsLabel = Array.from(container.querySelectorAll('label.setting-field')).find(el =>
+        (el.textContent ?? '').includes('Max slots'),
+      )
+      const maxSlotsInput = maxSlotsLabel!.querySelector('input') as HTMLInputElement
+      expect(container.textContent).toContain('Fixed-replica scale-out mode')
+      expect(maxSlotsInput.disabled).toBe(false)
+      expect(maxSlotsInput.value).toBe('3')
+
+      act(() => {
+        const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        descriptor?.set?.call(maxSlotsInput, '7')
+        maxSlotsInput.dispatchEvent(new Event('input', { bubbles: true }))
+        maxSlotsInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+        await Promise.resolve()
+      })
+      expect(getControllerInstancesMock).toHaveBeenCalledTimes(2)
+      expect(maxSlotsInput.value).toBe('7')
+
+      const refreshBtn = Array.from(container.querySelectorAll('button')).find(btn => /Refresh controllers/i.test(btn.textContent ?? ''))
+      act(() => {
+        refreshBtn?.click()
+      })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(maxSlotsInput.value).toBe('7')
+
+      const resetBtn = Array.from(container.querySelectorAll('button')).find(btn => /Reset changes/i.test(btn.textContent ?? ''))
+      expect(resetBtn).toBeTruthy()
+      act(() => {
+        resetBtn?.click()
+      })
+      expect(maxSlotsInput.value).toBe('3')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

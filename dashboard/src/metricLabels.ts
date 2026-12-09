@@ -37,6 +37,14 @@ export const METRIC_LABELS = {
   routeLatency: { label: 'Route latency', unit: 'ms' },
   routeJitter: { label: 'Route jitter', unit: 'ms' },
   probeSuccessRate: { label: 'Route probe success rate', unit: '%' },
+  controllerLoadScore: { label: 'Load score', unit: '%' },
+  controllerCpu: { label: 'CPU', unit: '%' },
+  controllerMemory: { label: 'Memory', unit: '%' },
+  controllerDbPool: { label: 'DB pool', unit: '%' },
+  controllerFanoutLag: { label: 'Fan-out lag', unit: '%' },
+  controllerWebsocketClients: { label: 'WebSocket clients', unit: '%' },
+  controllerMetricStreams: { label: 'Metric streams', unit: '%' },
+  controllerSessions: { label: 'Hosted sessions', unit: '%' },
 } as const
 
 export type MetricLabelId = keyof typeof METRIC_LABELS

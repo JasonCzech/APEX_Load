@@ -38,6 +38,7 @@ import { JavaDependencyInventory } from './JavaDependencyInventory'
 import { javaDependencyInventory } from './javaDependencyInventoryModel'
 import { bindJavaClasspathAssets, javaClasspathReviewKey } from './javaClasspathBindings'
 import { getErrorMessage } from '../utils/errorUtils'
+import { formatSessionHostLostMessage, isSessionHostLostError } from '../utils/sessionErrors'
 import { buildReplayStartPayload, createReplaySessionId, isDefiniteReplayStartRejection, summarizeInlineData } from './scriptEditorUtils'
 import { getImportSummary } from './scriptEditorImportModel'
 import { getImportedRuntimeSectionId } from './scriptEditorRuntimeSettingsModel'
@@ -2989,6 +2990,22 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         })
         .catch((error: unknown) => {
           if (!replayScopeIsCurrent()) return
+          if (isSessionHostLostError(error)) {
+            replayNotFoundCountsRef.current.delete(replayLookupKey)
+            const lostMessage = formatSessionHostLostMessage(error, 'browser_replay')
+            const current = importItemsRef.current.find(item => item.id === replayItemId)?.replayValidationSession
+            updateImportItem(replayItemId, {
+              replayValidationSession: current && current.id === sessionId
+                ? {
+                  ...current,
+                  status: 'failed',
+                  error: lostMessage,
+                }
+                : undefined,
+              replayValidationError: lostMessage,
+            })
+            return
+          }
           if (error instanceof ApiError && error.status === 404) {
             const notFoundCount = (replayNotFoundCountsRef.current.get(replayLookupKey) || 0) + 1
             replayNotFoundCountsRef.current.set(replayLookupKey, notFoundCount)

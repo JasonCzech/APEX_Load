@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -136,5 +137,24 @@ func TestControllerInstancesStoreLifecycle(t *testing.T) {
 	}
 	if got := schemacatalog.ClassifyColumn("controller_instances", "process_nonce", "TEXT"); got != schemacatalog.ColumnRedacted {
 		t.Fatalf("process_nonce class = %q, want redacted", got)
+	}
+
+	// Duplicate live controller ID from a different internal address must be rejected while unexpired,
+	// whereas restarting on the same internal_addr or after expiration is permitted.
+	if _, err := store.UpsertControllerInstanceContext(ctx, ControllerInstanceRecord{
+		ID:           "ctrl-0",
+		ProcessNonce: "nonce-duplicate-pod",
+		InternalAddr: "10.0.0.99:8080",
+		State:        "accepting",
+	}, 20*time.Second); !errors.Is(err, ErrDuplicateControllerInstanceID) {
+		t.Fatalf("duplicate live controller ID upsert err = %v, want ErrDuplicateControllerInstanceID", err)
+	}
+	if _, err := store.UpsertControllerInstanceContext(ctx, ControllerInstanceRecord{
+		ID:           "ctrl-0",
+		ProcessNonce: "nonce-same-addr-restart",
+		InternalAddr: "10.0.0.10:8080",
+		State:        "accepting",
+	}, 20*time.Second); err != nil {
+		t.Fatalf("same-address restart upsert err = %v, want nil", err)
 	}
 }

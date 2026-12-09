@@ -51,7 +51,9 @@ func TestReplaySessionSlotSQLiteGuardsLookupAndIdleRelease(t *testing.T) {
 		t.Fatalf("idle release while session active = (%v, %v), want (false, nil)", released, err)
 	}
 
-	// Retaining (terminal) removes the session from active guard; idle release then succeeds.
+	// Retaining (terminal) keeps live-owner idle release blocked for that process
+	// (SO-38), even after in-process term rotation, while a restarted process with
+	// a new nonce is not blocked by the dead previous process's retained tombstone.
 	retained, err := store.RetainReplaySessionLease(ctx, "sess-slot0", "tok-0", DefaultProjectID, time.Minute)
 	if err != nil || !retained {
 		t.Fatalf("RetainReplaySessionLease = (%v, %v), want (true, nil)", retained, err)
@@ -61,12 +63,52 @@ func TestReplaySessionSlotSQLiteGuardsLookupAndIdleRelease(t *testing.T) {
 		t.Fatalf("retained lookup = (%+v, %v)", retainedInfo, err)
 	}
 	released, err = store.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, ExecutionLeaseName, "primary/nonce/1", term0.Generation)
+	if err != nil || released {
+		t.Fatalf("idle release while live owner retains session = (%v, %v), want (false, nil)", released, err)
+	}
+	rotated, rotTerm, err := store.RotateSchedulerLeaseTerm(ctx, ExecutionLeaseName, "primary/nonce/1", term0.Generation, "primary/nonce/2", time.Minute, nil)
+	if err != nil || !rotated {
+		t.Fatalf("RotateSchedulerLeaseTerm = (%v, %v)", rotated, err)
+	}
+	released, err = store.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, ExecutionLeaseName, "primary/nonce/2", rotTerm.Generation)
+	if err != nil || released {
+		t.Fatalf("idle release across same-process rotation with retained session = (%v, %v), want (false, nil)", released, err)
+	}
+	if err := store.ReleaseSchedulerLease(ExecutionLeaseName, "primary/nonce/2"); err != nil {
+		t.Fatalf("ReleaseSchedulerLease: %v", err)
+	}
+	okRestart, termRestart, err := store.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "primary/nonce-restarted/1", time.Now().UTC(), time.Minute)
+	if err != nil || !okRestart {
+		t.Fatalf("TryAcquireSchedulerLeaseTerm(restarted) = (%v, %v)", okRestart, err)
+	}
+	released, err = store.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, ExecutionLeaseName, "primary/nonce-restarted/1", termRestart.Generation)
 	if err != nil || !released {
-		t.Fatalf("idle release after retain = (%v, %v), want (true, nil)", released, err)
+		t.Fatalf("idle release for restarted process after retained tombstone = (%v, %v), want (true, nil)", released, err)
 	}
 
 	// SQLite dead-slot sweep is a safe no-op.
 	if swept, err := store.SweepDeadSlotReplaySessionLeasesContext(ctx); err != nil || swept != 0 {
 		t.Fatalf("SQLite SweepDeadSlotReplaySessionLeasesContext = (%d, %v), want (0, nil)", swept, err)
+	}
+}
+
+func TestExecutionLeaseProcessKeyTable(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"worker1/nonceA/1", "worker1/nonceA/2", true},
+		{"w/slash/nonceA/9", "w/slash/nonceA/10", true},
+		{"worker1/nonceA/1", "worker1/nonceB/1", false},
+		{"worker1/1", "worker1/2", false},
+		{"worker1", "worker1", true},
+		{"a//1", "a//2", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		if got := SameExecutionLeaseProcess(tc.a, tc.b); got != tc.want {
+			t.Errorf("SameExecutionLeaseProcess(%q, %q) = %v, want %v (keys %q, %q)",
+				tc.a, tc.b, got, tc.want, ExecutionLeaseProcessKey(tc.a), ExecutionLeaseProcessKey(tc.b))
+		}
 	}
 }

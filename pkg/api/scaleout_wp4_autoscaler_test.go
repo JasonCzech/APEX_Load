@@ -76,9 +76,22 @@ func (s *wp4ScaleOutFakeStore) GetControllerScaleStateContext(context.Context) (
 func (s *wp4ScaleOutFakeStore) SaveControllerScaleStateIfPrimaryLeaseHeld(_ context.Context, _ string, _ uint64, state storage.ControllerScaleState) (bool, storage.ControllerScaleState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	state.Revision = s.scaleState.Revision + 1
 	s.scaleState = state
 	s.saveCalls++
 	return true, state, nil
+}
+
+func (s *wp4ScaleOutFakeStore) CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(_ context.Context, _ string, _ uint64, expectedVersion int64, state storage.ControllerScaleState) (bool, bool, storage.ControllerScaleState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.scaleState.Revision != expectedVersion {
+		return true, false, s.scaleState, nil
+	}
+	state.Revision = s.scaleState.Revision + 1
+	s.scaleState = state
+	s.saveCalls++
+	return true, true, state, nil
 }
 
 func (s *wp4ScaleOutFakeStore) CheckWorkerSlotEmptinessContext(_ context.Context, slot int) (storage.WorkerSlotEmptiness, error) {
@@ -108,7 +121,14 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 	}
 	defer store.Close()
 
-	kube := &wp4FakeKubeRestarter{}
+	kube := &wp4FakeKubeRestarter{
+		pods: []KubePodRef{{
+			Name:        "apexload-controller-retire-xyz",
+			Phase:       "Running",
+			Ready:       true,
+			Annotations: map[string]string{},
+		}},
+	}
 	srv := NewServer(ServerConfig{
 		Addr:                  "127.0.0.1:0",
 		Store:                 store,
@@ -159,6 +179,9 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 
 	// Annotation patch sets pod-deletion-cost = -2147483647 when retiring, then clears when un-retired.
 	srv.reconcileRetiringPodDeletionCost(context.Background(), true)
+	kube.mu.Lock()
+	kube.pods[0].Annotations[podDeletionCostAnnotationKey] = podDeletionCostRetiringValue
+	kube.mu.Unlock()
 	srv.setCachedScaleOutState(storage.ControllerScaleState{DesiredSlots: 2})
 	srv.reconcileRetiringPodDeletionCost(context.Background(), false)
 
@@ -184,7 +207,14 @@ func TestWP4AutoscalerScaleOutAutoDrainCancelAndQ2Gate(t *testing.T) {
 
 	slot0 := 0
 	slot1 := 1
-	kube := &wp4FakeKubeRestarter{}
+	kube := &wp4FakeKubeRestarter{
+		pods: []KubePodRef{{
+			Name:        "apexload-controller-retire-xyz",
+			Phase:       "Running",
+			Ready:       true,
+			Annotations: map[string]string{},
+		}},
+	}
 	fakeStore := &wp4ScaleOutFakeStore{
 		SQLiteStore: baseStore,
 		scaleState:  storage.DefaultControllerScaleState(),
@@ -322,9 +352,10 @@ func TestWP4AutoscalerScaleOutAutoDrainCancelAndQ2Gate(t *testing.T) {
 		t.Fatalf("expected HeldDesiredReplicas>=3 while retiring pod still Ready=true, got %+v err=%v", st, err)
 	}
 
-	// Retiring pod flips /readiness to 503 (Ready=false) and zero Pending pods -> Q2 releases HeldDesiredReplicas step by step (3 -> 2)!
+	// Retiring pod flips /readiness to 503 (Ready=false) with pod-deletion-cost verified and zero Pending pods -> Q2 releases HeldDesiredReplicas step by step (3 -> 2)!
 	kube.mu.Lock()
 	kube.pods[2].Ready = false
+	kube.pods[2].Annotations = map[string]string{podDeletionCostAnnotationKey: podDeletionCostRetiringValue}
 	kube.mu.Unlock()
 	st, err = srv.evaluateScaleOutOnce(ctx, now.Add(40*time.Second))
 	if err != nil {
@@ -344,7 +375,14 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	defer baseStore.Close()
 
 	slot0, slot1, slot2, slot3 := 0, 1, 2, 3
-	kube := &wp4FakeKubeRestarter{}
+	kube := &wp4FakeKubeRestarter{
+		pods: []KubePodRef{{
+			Name:        "apexload-controller-retire-xyz",
+			Phase:       "Running",
+			Ready:       true,
+			Annotations: map[string]string{},
+		}},
+	}
 	fakeStore := &wp4ScaleOutFakeStore{
 		SQLiteStore: baseStore,
 		scaleState: storage.ControllerScaleState{
@@ -543,7 +581,7 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	kube.pods = []KubePodRef{
 		{Name: "ctrl-0-pod", Phase: "Running", Ready: true},
 		{Name: "ctrl-sb-a", Phase: "Running", Ready: true},
-		{Name: "ctrl-sb-b", Phase: "Running", Ready: false},
+		{Name: "ctrl-sb-b", Phase: "Running", Ready: false, Annotations: map[string]string{podDeletionCostAnnotationKey: podDeletionCostRetiringValue}},
 	}
 	kube.mu.Unlock()
 	if !srv.retiringPodReadyToTerminateQ2("ctrl-sb-b/uuidB", fakeStore.liveControllers, kube.pods, true, nil) {

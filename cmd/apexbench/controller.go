@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -28,6 +30,7 @@ import (
 	"github.com/gorilla/websocket"
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/api"
+	"github.com/jasonczech/apexload/pkg/buildinfo"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	_ "github.com/jasonczech/apexload/pkg/protocol/builtin"
@@ -35,15 +38,22 @@ import (
 	"google.golang.org/grpc"
 )
 
-const shippedControllerMemoryLimitBytes int64 = 4 << 30 // 4 GiB Helm controller limit
+const (
+	shippedControllerMemoryLimitBytes int64 = 4 << 30 // 4 GiB Helm controller limit
+	controllerHelperEnv                     = "APEXBENCH_CONTROLLER_HELPER"
+	controllerHelperGensEnv                 = "APEXBENCH_CONTROLLER_HELPER_GENS"
+)
 
 // ControllerCalibrationConfig configures a controlled local controller
 // calibration run for WP1.4.
 type ControllerCalibrationConfig struct {
-	Profile     string
-	PostgresURL string
-	Tiers       []ControllerCalibrationTier
-	Hold        time.Duration
+	Profile           string
+	PostgresURL       string
+	RedisURL          string
+	IsolateGenerators bool
+	DBMaxOpenConns    int
+	Tiers             []ControllerCalibrationTier
+	Hold              time.Duration
 }
 
 // ControllerCalibrationTier defines one synthetic workload step against the
@@ -55,6 +65,7 @@ type ControllerCalibrationTier struct {
 	GroupsPerRun  int    `json:"groups_per_run"`
 	DebugSessions int    `json:"debug_sessions"`
 	WSClients     int    `json:"ws_clients"`
+	DBReadWorkers int    `json:"db_read_workers,omitempty"`
 }
 
 // ControllerTierMeasurement records the observed telemetry at one tier.
@@ -90,6 +101,13 @@ type ControllerCalibrationReport struct {
 	SchemaVersion                   int                         `json:"schema_version"`
 	Profile                         string                      `json:"profile"`
 	StoreType                       string                      `json:"store_type"`
+	CacheType                       string                      `json:"cache_type"`
+	GeneratorIsolation              string                      `json:"generator_isolation"`
+	GitCommit                       string                      `json:"git_commit"`
+	HostOS                          string                      `json:"host_os"`
+	HostArch                        string                      `json:"host_arch"`
+	HostLogicalCores                int                         `json:"host_logical_cores"`
+	DBMaxOpenConns                  int                         `json:"db_max_open_conns"`
 	GOMAXPROCS                      int                         `json:"gomaxprocs"`
 	GOMEMLIMITBytes                 int64                       `json:"gomemlimit_bytes"`
 	GeneratedAt                     time.Time                   `json:"generated_at"`
@@ -110,20 +128,24 @@ func defaultControllerCalibrationConfig(profile string) (ControllerCalibrationCo
 	switch strings.ToLower(strings.TrimSpace(profile)) {
 	case "", "shipped":
 		return ControllerCalibrationConfig{
-			Profile: "shipped",
-			Hold:    2500 * time.Millisecond,
+			Profile:           "shipped",
+			IsolateGenerators: true,
+			DBMaxOpenConns:    20,
+			Hold:              2500 * time.Millisecond,
 			Tiers: []ControllerCalibrationTier{
 				{Name: "idle", Generators: 2, Runs: 0, GroupsPerRun: 2, DebugSessions: 0, WSClients: 10},
-				{Name: "moderate", Generators: 2, Runs: 4, GroupsPerRun: 2, DebugSessions: 4, WSClients: 25},
-				{Name: "target_slot", Generators: 2, Runs: 16, GroupsPerRun: 2, DebugSessions: 12, WSClients: 50},
-				{Name: "heavy_slot", Generators: 2, Runs: 25, GroupsPerRun: 2, DebugSessions: 20, WSClients: 100},
-				{Name: "stress_slot", Generators: 2, Runs: 32, GroupsPerRun: 2, DebugSessions: 32, WSClients: 150},
+				{Name: "moderate", Generators: 2, Runs: 8, GroupsPerRun: 2, DebugSessions: 8, WSClients: 64},
+				{Name: "recovery_edge", Generators: 2, Runs: 20, GroupsPerRun: 2, DebugSessions: 20, WSClients: 128},
+				{Name: "placement_knee", Generators: 2, Runs: 24, GroupsPerRun: 2, DebugSessions: 24, WSClients: 256},
+				{Name: "scaleout_knee", Generators: 2, Runs: 26, GroupsPerRun: 2, DebugSessions: 26, WSClients: 512},
+				{Name: "saturation_slot", Generators: 2, Runs: 32, GroupsPerRun: 2, DebugSessions: 32, WSClients: 896, DBReadWorkers: 32},
 			},
 		}, nil
 	case "smoke":
 		return ControllerCalibrationConfig{
-			Profile: "smoke",
-			Hold:    1300 * time.Millisecond,
+			Profile:        "smoke",
+			DBMaxOpenConns: 20,
+			Hold:           1300 * time.Millisecond,
 			Tiers: []ControllerCalibrationTier{
 				{Name: "smoke", Generators: 2, Runs: 2, GroupsPerRun: 2, DebugSessions: 2, WSClients: 4},
 			},
@@ -137,6 +159,9 @@ func runControllerCalibration(args []string) error {
 	fs := flag.NewFlagSet("apexbench controller", flag.ContinueOnError)
 	profile := fs.String("profile", "shipped", "calibration profile: smoke or shipped")
 	postgresURL := fs.String("postgres-url", "", "optional PostgreSQL DSN to measure pooled Postgres behavior instead of SQLite")
+	redisURL := fs.String("redis-url", "", "optional Redis URL (e.g. redis://127.0.0.1:6379/0) to measure real Redis fan-out")
+	isolateGenerators := fs.Bool("isolate-generators", true, "run loopback target, gRPC generators, and WS clients in an isolated child OS process")
+	dbMaxOpenConns := fs.Int("db-max-open-conns", 20, "primary DB max_open_conns when using PostgreSQL")
 	output := fs.String("output", "", "explicit JSON output path (default: stdout)")
 	markdownOutput := fs.String("markdown-output", "", "explicit Markdown companion output path")
 	overwrite := fs.Bool("overwrite", false, "allow replacing existing output files")
@@ -156,6 +181,11 @@ func runControllerCalibration(args []string) error {
 		return err
 	}
 	cfg.PostgresURL = strings.TrimSpace(*postgresURL)
+	cfg.RedisURL = strings.TrimSpace(*redisURL)
+	cfg.IsolateGenerators = *isolateGenerators
+	if *dbMaxOpenConns > 0 {
+		cfg.DBMaxOpenConns = *dbMaxOpenConns
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -233,36 +263,51 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 		}
 	}
 
-	// Fast deterministic loopback HTTP target for distributed HTTP VUsers and debug sessions.
-	targetListener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return ControllerCalibrationReport{}, fmt.Errorf("listen loopback target: %w", err)
-	}
-	targetMux := http.NewServeMux()
-	targetMux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(20 * time.Millisecond):
+	var (
+		targetBaseURL    string
+		generatorTargets []string
+		helperControlURL string
+	)
+	if cfg.IsolateGenerators {
+		hs, cleanupHelper, err := startIsolatedWorkloadHelper(ctx, maxGenerators)
+		if err != nil {
+			return ControllerCalibrationReport{}, fmt.Errorf("start isolated workload helper: %w", err)
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-	targetHTTP := &http.Server{Handler: targetMux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = targetHTTP.Serve(targetListener) }()
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = targetHTTP.Shutdown(shutdownCtx)
-	}()
-	targetBaseURL := "http://" + targetListener.Addr().String()
+		defer cleanupHelper()
+		targetBaseURL = hs.TargetURL
+		generatorTargets = hs.GeneratorAddrs
+		helperControlURL = hs.ControlURL
+	} else {
+		// In-process loopback HTTP target and gRPC generators.
+		targetListener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return ControllerCalibrationReport{}, fmt.Errorf("listen loopback target: %w", err)
+		}
+		targetMux := http.NewServeMux()
+		targetMux.HandleFunc("/ok", calibrationTargetHandler)
+		targetHTTP := &http.Server{Handler: targetMux, ReadHeaderTimeout: 5 * time.Second}
+		go func() { _ = targetHTTP.Serve(targetListener) }()
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = targetHTTP.Shutdown(shutdownCtx)
+		}()
+		targetBaseURL = "http://" + targetListener.Addr().String()
+	}
 
 	// Open metadata store before generators/controller so LIFO defers close the
 	// store only after runs, controller, cache, and generators have shut down.
 	var store storage.Store
 	storeType := "sqlite"
+	dbMaxOpen := cfg.DBMaxOpenConns
+	if dbMaxOpen <= 0 {
+		dbMaxOpen = 20
+	}
 	if cfg.PostgresURL != "" {
-		pgStore, err := storage.NewPostgresStore(cfg.PostgresURL, storage.StoreConnectionOptions{}, false)
+		pgStore, err := storage.NewPostgresStore(cfg.PostgresURL, storage.StoreConnectionOptions{
+			MaxOpenConns: dbMaxOpen,
+			MaxIdleConns: dbMaxOpen,
+		}, false)
 		if err != nil {
 			return ControllerCalibrationReport{}, fmt.Errorf("open postgres store: %w", err)
 		}
@@ -274,45 +319,63 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 			return ControllerCalibrationReport{}, fmt.Errorf("open sqlite store: %w", err)
 		}
 		store = sqStore
+		dbMaxOpen = 1
 	}
 	defer func() { _ = store.Close() }()
 
-	cache := newCalibrationCacheBackend()
+	var cache *countingFanoutCache
+	cacheType := "in-memory-sim"
+	if cfg.RedisURL != "" {
+		rawCache, err := newRedisCalibrationCacheBackend(cfg.RedisURL)
+		if err != nil {
+			return ControllerCalibrationReport{}, fmt.Errorf("open redis cache: %w", err)
+		}
+		if err := rawCache.Ping(ctx); err != nil {
+			_ = rawCache.Close()
+			return ControllerCalibrationReport{}, fmt.Errorf("ping redis cache: %w", err)
+		}
+		cache = newCountingFanoutCache(rawCache)
+		cacheType = rawCache.Info().Backend
+	} else {
+		cache = newCountingFanoutCache(newCalibrationCacheBackend())
+	}
 	defer func() { _ = cache.Close() }()
 
-	// Spin up real in-process TCP gRPC generators.
-	type runningGenerator struct {
-		srv      *grpc.Server
-		service  *generatorrpc.Service
-		listener net.Listener
-		addr     string
-	}
-	generators := make([]runningGenerator, 0, maxGenerators)
-	generatorTargets := make([]string, 0, maxGenerators)
-	defer func() {
-		for _, g := range generators {
-			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = g.service.Shutdown(shutCtx)
-			cancel()
-			g.srv.Stop()
-			_ = g.listener.Close()
+	if !cfg.IsolateGenerators {
+		// Spin up real in-process TCP gRPC generators.
+		type runningGenerator struct {
+			srv      *grpc.Server
+			service  *generatorrpc.Service
+			listener net.Listener
+			addr     string
 		}
-	}()
-	for i := 0; i < maxGenerators; i++ {
-		lis, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return ControllerCalibrationReport{}, fmt.Errorf("listen generator %d: %w", i, err)
+		generators := make([]runningGenerator, 0, maxGenerators)
+		generatorTargets = make([]string, 0, maxGenerators)
+		defer func() {
+			for _, g := range generators {
+				shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = g.service.Shutdown(shutCtx)
+				cancel()
+				g.srv.Stop()
+				_ = g.listener.Close()
+			}
+		}()
+		for i := 0; i < maxGenerators; i++ {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				return ControllerCalibrationReport{}, fmt.Errorf("listen generator %d: %w", i, err)
+			}
+			id := fmt.Sprintf("calib-gen-%d", i+1)
+			svc := generatorrpc.NewService(id, 4000,
+				generatorrpc.WithExecution(),
+				generatorrpc.WithExecutionEpochStatePath(filepath.Join(tmpDir, id+"-epoch.json")),
+			)
+			gsrv := grpc.NewServer()
+			pb.RegisterGeneratorControlServer(gsrv, svc)
+			go func(s *grpc.Server, l net.Listener) { _ = s.Serve(l) }(gsrv, lis)
+			generators = append(generators, runningGenerator{srv: gsrv, service: svc, listener: lis, addr: lis.Addr().String()})
+			generatorTargets = append(generatorTargets, lis.Addr().String())
 		}
-		id := fmt.Sprintf("calib-gen-%d", i+1)
-		svc := generatorrpc.NewService(id, 4000,
-			generatorrpc.WithExecution(),
-			generatorrpc.WithExecutionEpochStatePath(filepath.Join(tmpDir, id+"-epoch.json")),
-		)
-		gsrv := grpc.NewServer()
-		pb.RegisterGeneratorControlServer(gsrv, svc)
-		go func(s *grpc.Server, l net.Listener) { _ = s.Serve(l) }(gsrv, lis)
-		generators = append(generators, runningGenerator{srv: gsrv, service: svc, listener: lis, addr: lis.Addr().String()})
-		generatorTargets = append(generatorTargets, lis.Addr().String())
 	}
 
 	proxyToken := make([]byte, 32)
@@ -422,13 +485,19 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 		}
 
 		// Scale WS clients up to tier.WSClients.
-		for len(wsConns) < tier.WSClients {
-			conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
-			if err != nil {
-				return ControllerCalibrationReport{}, fmt.Errorf("dial ws client %d: %w", len(wsConns)+1, err)
+		if helperControlURL != "" {
+			if err := scaleHelperWSClients(ctx, client, helperControlURL, wsURL, tier.WSClients); err != nil {
+				return ControllerCalibrationReport{}, fmt.Errorf("scale helper ws clients to %d: %w", tier.WSClients, err)
 			}
-			go drainWebSocket(conn)
-			wsConns = append(wsConns, conn)
+		} else {
+			for len(wsConns) < tier.WSClients {
+				conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
+				if err != nil {
+					return ControllerCalibrationReport{}, fmt.Errorf("dial ws client %d: %w", len(wsConns)+1, err)
+				}
+				go drainWebSocket(conn)
+				wsConns = append(wsConns, conn)
+			}
 		}
 
 		// Scale paused debug sessions up to tier.DebugSessions.
@@ -466,10 +535,39 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 		time.Sleep(200 * time.Millisecond)
 		_, _, _ = fetchPrometheusMetrics(ctx, client, metricsBase+"/metrics")
 
+		var stopDBLoad context.CancelFunc
+		var dbLoadWG sync.WaitGroup
+		if tier.DBReadWorkers > 0 {
+			var loadCtx context.Context
+			loadCtx, stopDBLoad = context.WithCancel(ctx)
+			for w := 0; w < tier.DBReadWorkers; w++ {
+				dbLoadWG.Add(1)
+				go func() {
+					defer dbLoadWG.Done()
+					dbClient := &http.Client{Timeout: 5 * time.Second}
+					for loadCtx.Err() == nil {
+						req, err := http.NewRequestWithContext(loadCtx, http.MethodGet, apiBase+"/api/v1/tests", nil)
+						if err != nil {
+							return
+						}
+						resp, err := dbClient.Do(req)
+						if err == nil {
+							_, _ = io.Copy(io.Discard, resp.Body)
+							_ = resp.Body.Close()
+						}
+					}
+				}()
+			}
+		}
+
 		startMsgs, startBytes := cache.fanoutTotals()
 		startAt := time.Now()
 		select {
 		case <-ctx.Done():
+			if stopDBLoad != nil {
+				stopDBLoad()
+				dbLoadWG.Wait()
+			}
 			return ControllerCalibrationReport{}, ctx.Err()
 		case <-time.After(cfg.Hold):
 		}
@@ -485,6 +583,10 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 		}
 
 		promSamples, loadComponents, err := fetchPrometheusMetrics(ctx, client, metricsBase+"/metrics")
+		if stopDBLoad != nil {
+			stopDBLoad()
+			dbLoadWG.Wait()
+		}
 		if err != nil {
 			return ControllerCalibrationReport{}, fmt.Errorf("scrape /metrics at tier %s: %w", tier.Name, err)
 		}
@@ -552,10 +654,23 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 		}
 	}
 
+	isolationMode := "in-process"
+	if cfg.IsolateGenerators {
+		isolationMode = "out-of-process"
+	}
+	gitCommit := detectCalibrationGitCommit()
+
 	return ControllerCalibrationReport{
 		SchemaVersion:                   1,
 		Profile:                         cfg.Profile,
 		StoreType:                       storeType,
+		CacheType:                       cacheType,
+		GeneratorIsolation:              isolationMode,
+		GitCommit:                       gitCommit,
+		HostOS:                          runtime.GOOS,
+		HostArch:                        runtime.GOARCH,
+		HostLogicalCores:                runtime.NumCPU(),
+		DBMaxOpenConns:                  dbMaxOpen,
 		GOMAXPROCS:                      runtime.GOMAXPROCS(0),
 		GOMEMLIMITBytes:                 debug.SetMemoryLimit(-1),
 		GeneratedAt:                     time.Now().UTC(),
@@ -572,7 +687,7 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 		Notes: []string{
 			"Each distributed run uses 2 generator metric streams and a 1s metrics cadence.",
 			"Projected 100-run fan-out scales measured per-run publish KiB/s linearly to 100 active runs.",
-			"The in-process harness co-locates gRPC generators, loopback HTTP target, and WebSocket drains inside one GOMAXPROCS=2 / 3.6 GiB GOMEMLIMIT Go runtime, so CPU and heap numbers represent a conservative upper bound for an isolated controller pod.",
+			"When generator_isolation=out-of-process, gRPC generators, the loopback HTTP target, and WebSocket clients run in a separate child OS process so GOMAXPROCS/GOMEMLIMIT reflect only the controller process.",
 		},
 	}, nil
 }
@@ -581,18 +696,24 @@ func MeasureControllerCapacity(ctx context.Context, cfg ControllerCalibrationCon
 // and docs/ENTERPRISE_PLATFORM_RUNBOOK.md.
 func RenderControllerCalibrationMarkdown(r ControllerCalibrationReport) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "## Controller Calibration Report (%s / %s)\n\n", r.Profile, r.StoreType)
-	fmt.Fprintf(&b, "- `GOMAXPROCS`: `%d`\n", r.GOMAXPROCS)
-	fmt.Fprintf(&b, "- `GOMEMLIMIT`: `%d` bytes\n", r.GOMEMLIMITBytes)
+	fmt.Fprintf(&b, "## Controller Calibration Report (%s / %s / %s)\n\n", r.Profile, r.StoreType, r.CacheType)
+	fmt.Fprintf(&b, "- Date (UTC): `%s`\n", r.GeneratedAt.UTC().Format(time.RFC3339))
+	if r.GitCommit != "" {
+		fmt.Fprintf(&b, "- Commit: `%s`\n", r.GitCommit)
+	}
+	fmt.Fprintf(&b, "- Host: `%s/%s`, `%d` logical CPUs, generator isolation: `%s`, primary DB `max_open_conns=%d`\n",
+		r.HostOS, r.HostArch, r.HostLogicalCores, r.GeneratorIsolation, r.DBMaxOpenConns)
+	fmt.Fprintf(&b, "- `GOMAXPROCS`: `%d`, `GOMEMLIMIT`: `%d` bytes\n", r.GOMAXPROCS, r.GOMEMLIMITBytes)
 	fmt.Fprintf(&b, "- Recommended defaults: `placement_threshold=%.2f`, `scale_out_threshold=%.2f`, `release_hysteresis=%.2f`, `max_active_metric_streams_per_slot=%d`, `max_hosted_sessions_per_slot=%d`\n",
 		r.RecommendedPlacementThreshold, r.RecommendedScaleOutThreshold, r.RecommendedReleaseHysteresis, r.RecommendedMaxStreamsPerSlot, r.RecommendedMaxSessionsPerSlot)
 	fmt.Fprintf(&b, "- Projected 100-run single-channel fan-out: `%.2f KiB/s` (WP3.7 single-channel adequate: `%t`)\n\n", r.ProjectedFanout100RunsKiBPerSec, r.WP37SingleChannelAdequate)
-	b.WriteString("| Tier | Runs | Streams | Sessions | WS | Goroutines | Heap Inuse (MiB) | CPU Ratio | DB InUse/Max | Fanout (msg/s) | Fanout (KiB/s) | Score | State |\n")
-	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |\n")
+	b.WriteString("| Tier | Runs | Streams | Sessions | WS | Heap Inuse (MiB) | CPU Ratio | DB InUse/Max | WS Ratio | Streams Ratio | Sessions Ratio | Fanout (msg/s / KiB/s) | Score | State |\n")
+	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |\n")
 	for _, m := range r.Tiers {
-		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %.2f | %.4f | %d/%d | %.2f | %.2f | %.3f | %s |\n",
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %.2f | %.4f | %d/%d | %.3f | %.3f | %.3f | %.2f / %.2f | %.3f | %s |\n",
 			m.Name, m.ActiveRuns, m.ActiveMetricStreams, m.HostedSessions, m.ObservedWSClients,
-			m.Goroutines, m.HeapInuseMiB, m.CPUUtilizationRatio, m.DBInUseConnections, m.DBMaxOpenConnections,
+			m.HeapInuseMiB, m.CPUUtilizationRatio, m.DBInUseConnections, m.DBMaxOpenConnections,
+			m.LoadComponents["websocket_clients"], m.LoadComponents["metric_streams"], m.LoadComponents["sessions"],
 			m.FanoutMessagesPerSec, m.FanoutKiBPerSec, m.LoadScore, m.ControllerState)
 	}
 	return b.String()
@@ -1122,5 +1243,284 @@ func (s *calibrationFanoutSub) Close() error {
 		}
 		s.backend.mu.Unlock()
 	})
+	return nil
+}
+
+type countingFanoutCache struct {
+	api.CacheBackend
+	msgs  atomic.Uint64
+	bytes atomic.Uint64
+}
+
+func newCountingFanoutCache(inner api.CacheBackend) *countingFanoutCache {
+	return &countingFanoutCache{CacheBackend: inner}
+}
+
+func (c *countingFanoutCache) Publish(ctx context.Context, channel string, payload []byte) error {
+	c.msgs.Add(1)
+	c.bytes.Add(uint64(len(payload)))
+	return c.CacheBackend.Publish(ctx, channel, payload)
+}
+
+func (c *countingFanoutCache) fanoutTotals() (uint64, uint64) {
+	return c.msgs.Load(), c.bytes.Load()
+}
+
+func newRedisCalibrationCacheBackend(redisURL string) (api.CacheBackend, error) {
+	prevBackend, hadBackend := os.LookupEnv("APEXLOAD_CACHE_BACKEND")
+	prevURL, hadURL := os.LookupEnv("APEXLOAD_REDIS_URL")
+	_ = os.Setenv("APEXLOAD_CACHE_BACKEND", "redis")
+	_ = os.Setenv("APEXLOAD_REDIS_URL", redisURL)
+	defer func() {
+		if hadBackend {
+			_ = os.Setenv("APEXLOAD_CACHE_BACKEND", prevBackend)
+		} else {
+			_ = os.Unsetenv("APEXLOAD_CACHE_BACKEND")
+		}
+		if hadURL {
+			_ = os.Setenv("APEXLOAD_REDIS_URL", prevURL)
+		} else {
+			_ = os.Unsetenv("APEXLOAD_REDIS_URL")
+		}
+	}()
+	return api.NewCacheBackendFromEnv()
+}
+
+func detectCalibrationGitCommit() string {
+	if c := strings.TrimSpace(buildinfo.Get().Commit); c != "" && c != "unknown" && c != "none" {
+		return c
+	}
+	out, err := exec.Command("git", "rev-parse", "--short=12", "HEAD").Output()
+	if err == nil {
+		if c := strings.TrimSpace(string(out)); c != "" {
+			return c
+		}
+	}
+	return "unknown"
+}
+
+func calibrationTargetHandler(w http.ResponseWriter, r *http.Request) {
+	select {
+	case <-r.Context().Done():
+		return
+	case <-time.After(20 * time.Millisecond):
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+type isolatedHelperReady struct {
+	TargetURL      string   `json:"target_url"`
+	GeneratorAddrs []string `json:"generator_addrs"`
+	ControlURL     string   `json:"control_url"`
+}
+
+func startIsolatedWorkloadHelper(ctx context.Context, generators int) (isolatedHelperReady, func(), error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return isolatedHelperReady{}, nil, err
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(),
+		controllerHelperEnv+"=1",
+		controllerHelperGensEnv+"="+strconv.Itoa(max(1, generators)),
+	)
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return isolatedHelperReady{}, nil, err
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return isolatedHelperReady{}, nil, err
+	}
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Start(); err != nil {
+		return isolatedHelperReady{}, nil, err
+	}
+	cleanup := func() {
+		_ = stdinPipe.Close()
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			<-done
+		}
+	}
+
+	lineCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		line, readErr := bufio.NewReader(stdoutPipe).ReadString('\n')
+		if readErr != nil {
+			errCh <- readErr
+			return
+		}
+		lineCh <- line
+	}()
+
+	var ready isolatedHelperReady
+	select {
+	case <-ctx.Done():
+		cleanup()
+		return isolatedHelperReady{}, nil, ctx.Err()
+	case err := <-errCh:
+		cleanup()
+		return isolatedHelperReady{}, nil, fmt.Errorf("read helper readiness: %w (%s)", err, strings.TrimSpace(stderrBuf.String()))
+	case <-time.After(10 * time.Second):
+		cleanup()
+		return isolatedHelperReady{}, nil, fmt.Errorf("timed out waiting for helper (%s)", strings.TrimSpace(stderrBuf.String()))
+	case line := <-lineCh:
+		if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &ready); err != nil {
+			cleanup()
+			return isolatedHelperReady{}, nil, fmt.Errorf("decode helper readiness %q: %w", strings.TrimSpace(line), err)
+		}
+	}
+	go func() { _, _ = io.Copy(io.Discard, stdoutPipe) }()
+	return ready, cleanup, nil
+}
+
+func scaleHelperWSClients(ctx context.Context, client *http.Client, controlURL, wsURL string, count int) error {
+	payload, _ := json.Marshal(map[string]any{
+		"url":   wsURL,
+		"count": count,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, controlURL+"/ws", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("POST %s/ws status=%d body=%s", controlURL, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+func runControllerHelper() error {
+	gens := 2
+	if raw := strings.TrimSpace(os.Getenv(controllerHelperGensEnv)); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			gens = n
+		}
+	}
+	tmpDir, err := os.MkdirTemp("", "apexbench-ctrl-helper-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	targetListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	targetMux := http.NewServeMux()
+	targetMux.HandleFunc("/ok", calibrationTargetHandler)
+	targetHTTP := &http.Server{Handler: targetMux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = targetHTTP.Serve(targetListener) }()
+	defer targetHTTP.Close()
+
+	type helperGen struct {
+		srv      *grpc.Server
+		service  *generatorrpc.Service
+		listener net.Listener
+	}
+	genList := make([]helperGen, 0, gens)
+	genAddrs := make([]string, 0, gens)
+	defer func() {
+		for _, g := range genList {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = g.service.Shutdown(shutCtx)
+			cancel()
+			g.srv.Stop()
+			_ = g.listener.Close()
+		}
+	}()
+	for i := 0; i < gens; i++ {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		id := fmt.Sprintf("calib-gen-%d", i+1)
+		svc := generatorrpc.NewService(id, 4000,
+			generatorrpc.WithExecution(),
+			generatorrpc.WithExecutionEpochStatePath(filepath.Join(tmpDir, id+"-epoch.json")),
+		)
+		gsrv := grpc.NewServer()
+		pb.RegisterGeneratorControlServer(gsrv, svc)
+		go func(s *grpc.Server, l net.Listener) { _ = s.Serve(l) }(gsrv, lis)
+		genList = append(genList, helperGen{srv: gsrv, service: svc, listener: lis})
+		genAddrs = append(genAddrs, lis.Addr().String())
+	}
+
+	var wsMu sync.Mutex
+	var wsConns []*websocket.Conn
+	defer func() {
+		wsMu.Lock()
+		for _, c := range wsConns {
+			_ = c.Close()
+		}
+		wsMu.Unlock()
+	}()
+
+	ctrlListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	ctrlMux := http.NewServeMux()
+	ctrlMux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			URL   string `json:"url"`
+			Count int    `json:"count"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		wsMu.Lock()
+		defer wsMu.Unlock()
+		for len(wsConns) < req.Count {
+			conn, _, err := websocket.DefaultDialer.DialContext(r.Context(), req.URL, nil)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			go drainWebSocket(conn)
+			wsConns = append(wsConns, conn)
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	ctrlHTTP := &http.Server{Handler: ctrlMux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = ctrlHTTP.Serve(ctrlListener) }()
+	defer ctrlHTTP.Close()
+
+	ready := isolatedHelperReady{
+		TargetURL:      "http://" + targetListener.Addr().String(),
+		GeneratorAddrs: genAddrs,
+		ControlURL:     "http://" + ctrlListener.Addr().String(),
+	}
+	encoded, _ := json.Marshal(ready)
+	fmt.Println(string(encoded))
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	stdinClosed := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		close(stdinClosed)
+	}()
+	select {
+	case <-stdinClosed:
+	case <-sigCh:
+	}
 	return nil
 }

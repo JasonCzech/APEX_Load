@@ -545,10 +545,133 @@ test('system administrator views live controller instances in Settings', async (
   await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
 
   await expect(page.getByRole('heading', { name: 'Controller autoscaling & capacity thresholds', exact: true })).toBeVisible()
+  await expect(region.getByText('Multi-controller scale-out is disabled')).toBeVisible()
+  await expect(region.getByLabel('Max slots', { exact: true })).toBeDisabled()
+})
+
+test('system administrator inspects multi-controller load telemetry, confirms drain, and saves scaling settings', async ({ page }) => {
+  const workspace = await createWorkspace(page.context().request)
+  const scaleState = {
+    desired_slots: 3,
+    desired_replicas: 4,
+    held_desired_replicas: 0,
+    standbys: 1,
+    max_slots: 4,
+    draining_slots: [2],
+    manual_drain_slots: [] as number[],
+    retired_slots: [],
+  }
+  await page.route('**/api/v1/system/controllers', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        generated_at: '2026-12-08T12:00:00Z',
+        scale_out_enabled: true,
+        autoscaling_enabled: true,
+        scale_state: scaleState,
+        controllers: [
+          {
+            id: 'ctrl-primary-0',
+            internal_addr: '10.0.0.10:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: 0,
+            state: 'accepting',
+            wrapping_key_status: 'healthy',
+            load_score: 0.42,
+            load_components: {
+              cpu: 0.12,
+              heap: 0.25,
+              db_pool_wait: 0.18,
+              fanout_lag: 0.04,
+              websocket_clients: 0.10,
+              metric_streams: 0.30,
+              sessions: 0.42,
+            },
+            started_at: '2026-12-08T11:00:00Z',
+            heartbeat_at: '2026-12-08T11:59:58Z',
+            expires_at: '2026-12-08T12:00:18Z',
+          },
+          {
+            id: 'ctrl-worker-1',
+            internal_addr: '10.0.0.11:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: 1,
+            state: 'accepting',
+            wrapping_key_status: 'healthy',
+            load_score: 0.20,
+            load_components: {
+              cpu: 0.08,
+              heap: 0.20,
+              db_pool_wait: 0.05,
+              fanout_lag: 0.01,
+              websocket_clients: 0.06,
+              metric_streams: 0.15,
+              sessions: 0.20,
+            },
+            started_at: '2026-12-08T11:01:00Z',
+            heartbeat_at: '2026-12-08T11:59:59Z',
+            expires_at: '2026-12-08T12:00:19Z',
+          },
+          {
+            id: 'ctrl-worker-2',
+            internal_addr: '10.0.0.12:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: 2,
+            state: 'draining',
+            wrapping_key_status: 'healthy',
+            load_score: 0.15,
+            started_at: '2026-12-08T11:02:00Z',
+            heartbeat_at: '2026-12-08T11:59:59Z',
+            expires_at: '2026-12-08T12:00:19Z',
+          },
+          {
+            id: 'ctrl-standby-0',
+            internal_addr: '10.0.0.13:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: null,
+            state: 'standby',
+            wrapping_key_status: 'healthy',
+            load_score: 0.02,
+            started_at: '2026-12-08T11:03:00Z',
+            heartbeat_at: '2026-12-08T11:59:59Z',
+            expires_at: '2026-12-08T12:00:19Z',
+          },
+        ],
+      }),
+    })
+  })
+  await page.route('**/api/v1/system/controllers/slots/1/drain', async route => {
+    scaleState.manual_drain_slots = [1]
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(scaleState) })
+  })
+  await page.goto(`/#/settings?setting=controllers&${scopeQuery(workspace)}`)
+  const region = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(region.getByText('ctrl-primary-0')).toBeVisible()
+  await expect(region.getByText('ctrl-worker-1')).toBeVisible()
+  await expect(region.getByText('ctrl-worker-2')).toBeVisible()
+  await expect(region.getByText('ctrl-standby-0')).toBeVisible()
+  await expect(region.getByText(/CPU: 12%/)).toBeVisible()
+  await expect(region.getByText(/Memory: 25%/)).toBeVisible()
+  await expect(region.getByText(/DB pool: 18%/)).toBeVisible()
+  await expect(region.getByText(/Fan-out lag: 4%/)).toBeVisible()
+  await expect(region.getByText(/Hosted sessions: 42%/)).toBeVisible()
+
+  await region.getByRole('button', { name: 'Drain slot 1', exact: true }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Drain slot 1', exact: true }).click()
+  await expect(region.getByRole('button', { name: 'Resume slot 1', exact: true }).first()).toBeVisible()
+
+  await expect(region.getByLabel('Max slots', { exact: true })).toBeEnabled()
   await region.getByLabel('Max slots', { exact: true }).fill('4')
   await region.getByLabel('Standbys', { exact: true }).fill('1')
   await region.getByRole('button', { name: 'Save scaling settings', exact: true }).click()
-  await expect(region.getByRole('status')).toContainText('Controller scaling policy saved.')
+  await expect(region.getByText('Controller scaling policy saved.')).toBeVisible()
 
   await page.reload()
   const reloadedRegion = page.getByRole('region', { name: 'Controller instances', exact: true })
@@ -559,7 +682,7 @@ test('system administrator views live controller instances in Settings', async (
   await reloadedRegion.getByLabel('Max slots', { exact: true }).fill('')
   await reloadedRegion.getByLabel('Standbys', { exact: true }).fill('')
   await reloadedRegion.getByRole('button', { name: 'Save scaling settings', exact: true }).click()
-  await expect(reloadedRegion.getByRole('status')).toContainText('Controller scaling policy saved.')
+  await expect(reloadedRegion.getByText('Controller scaling policy saved.')).toBeVisible()
 })
 
 test.describe('Settings › Metric SLAs', () => {

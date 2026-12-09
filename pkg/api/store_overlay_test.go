@@ -6514,6 +6514,15 @@ func (o *sqliteStoreOverlay) LookupReplaySessionLeaseContext(a0 context.Context,
 	return o.base().LookupReplaySessionLeaseContext(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) LookupSweptReplaySessionTombstone(a0 string) (storage.SweptReplaySessionTombstone, bool) {
+	if fake, ok := o.fake.(interface {
+		LookupSweptReplaySessionTombstone(string) (storage.SweptReplaySessionTombstone, bool)
+	}); ok {
+		return fake.LookupSweptReplaySessionTombstone(a0)
+	}
+	return o.base().LookupSweptReplaySessionTombstone(a0)
+}
+
 func (o *sqliteStoreOverlay) LookupTestRoutingInfoContext(a0 context.Context, a1 string) (storage.TestRoutingInfo, error) {
 	if fake, ok := o.fake.(interface {
 		LookupTestRoutingInfoContext(context.Context, string) (storage.TestRoutingInfo, error)
@@ -8948,6 +8957,15 @@ func (o *sqliteStoreOverlay) SweepDeadSlotReplaySessionLeasesContext(a0 context.
 		return fake.SweepDeadSlotReplaySessionLeasesContext(a0)
 	}
 	return o.base().SweepDeadSlotReplaySessionLeasesContext(a0)
+}
+
+func (o *sqliteStoreOverlay) SweepDeadSlotReplaySessionLeasesDetailedContext(a0 context.Context) ([]storage.SweptReplaySessionTombstone, error) {
+	if fake, ok := o.fake.(interface {
+		SweepDeadSlotReplaySessionLeasesDetailedContext(context.Context) ([]storage.SweptReplaySessionTombstone, error)
+	}); ok {
+		return fake.SweepDeadSlotReplaySessionLeasesDetailedContext(a0)
+	}
+	return o.base().SweepDeadSlotReplaySessionLeasesDetailedContext(a0)
 }
 
 func (o *sqliteStoreOverlay) SweepManagementPollRetention(a0 context.Context, a1 time.Time, a2 int) (int64, int64, error) {
