@@ -163,19 +163,23 @@ func (s *Server) effectiveMaxSlots() int {
 	if s == nil || !s.scaleOutEnabled {
 		return 1
 	}
+	deployedCap := s.scaleOutMaxSlots
+	if deployedCap > 64 {
+		deployedCap = 64
+	}
 	if s.runner != nil {
 		if configured := s.runner.GetSystemSettings().ControllerScaling.MaxSlots; configured >= 1 {
 			if configured > 64 {
-				return 64
+				configured = 64
+			}
+			if deployedCap >= 1 && configured > deployedCap {
+				return deployedCap
 			}
 			return configured
 		}
 	}
-	if s.scaleOutMaxSlots >= 1 {
-		if s.scaleOutMaxSlots > 64 {
-			return 64
-		}
-		return s.scaleOutMaxSlots
+	if deployedCap >= 1 {
+		return deployedCap
 	}
 	return 8
 }

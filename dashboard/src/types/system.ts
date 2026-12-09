@@ -406,6 +406,8 @@ export interface ControllerScaleStateView {
 
 export interface ControllerInstancesResponse {
   generated_at: string
+  scale_out_enabled?: boolean
+  autoscaling_enabled?: boolean
   controllers: ControllerInstanceView[]
   scale_state?: ControllerScaleStateView
 }

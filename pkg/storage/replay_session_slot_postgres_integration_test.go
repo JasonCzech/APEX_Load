@@ -4,6 +4,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -85,6 +86,9 @@ func TestReplaySessionSlotGuardsSweepAndIdleReleasePostgres(t *testing.T) {
 	if err != nil || afterW1A.Exists {
 		t.Fatalf("dead worker active session should be freed, got (%+v, %v)", afterW1A, err)
 	}
+	if tomb, okTomb := s.LookupSweptReplaySessionTombstone("pg-sess-w1-active"); !okTomb || tomb.ProjectID != DefaultProjectID || tomb.ExecutionSlot != 1 {
+		t.Fatalf("expected swept tombstone for dead worker session, got (%+v, %t)", tomb, okTomb)
+	}
 	afterW1R, err := s.LookupReplaySessionLeaseContext(ctx, "pg-sess-w1-retained")
 	if err != nil || !afterW1R.Exists || afterW1R.State != replaySessionStateRetained {
 		t.Fatalf("retained tombstone on dead worker must survive sweep, got (%+v, %v)", afterW1R, err)
@@ -114,6 +118,20 @@ func TestReplaySessionSlotGuardsSweepAndIdleReleasePostgres(t *testing.T) {
 	}
 	if _, err := rawDB.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = 'old-build', acquired_at = clock_timestamp(), expires_at = clock_timestamp() + interval '1 minute', updated_at = clock_timestamp() WHERE name = $1`, ExecutionLeaseName); err == nil {
 		t.Fatal("expected non-slot-aware slot-0 acquisition to fail while worker-owned active session exists")
+	}
+
+	// Retained session on released slot 1 keeps CheckWorkerSlotEmptinessContext non-empty (SO-38).
+	empRetained, err := s.CheckWorkerSlotEmptinessContext(ctx, 1)
+	if err != nil {
+		t.Fatalf("CheckWorkerSlotEmptinessContext(1 with retained session): %v", err)
+	}
+	if empRetained.ActiveSessions != 1 || empRetained.WorkEmpty() {
+		t.Fatalf("expected retained session to keep slot 1 non-empty, got %+v", empRetained)
+	}
+
+	// Acquiring a worker-slot session without holding the slot lease must fail inside the TX.
+	if res, acqErr := s.TryAcquireReplaySessionLeaseWithSlot(ctx, "pg-sess-no-slot", "tok-no-slot", DefaultProjectID, time.Minute, 100, 10, 1, "stale-worker/1"); !errors.Is(acqErr, ErrReplaySessionSlotNotOwned) || res != ReplaySessionLeaseSlotNotOwned {
+		t.Fatalf("TryAcquireReplaySessionLeaseWithSlot without slot lease = (%v, %v), want (%v, ErrReplaySessionSlotNotOwned)", res, acqErr, ReplaySessionLeaseSlotNotOwned)
 	}
 
 	// Retained slot-1 delete via ReleaseRetainedReplaySessionLease works cleanly on PostgreSQL (storeTx sets slot_aware='1').

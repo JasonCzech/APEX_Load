@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"database/sql"
 	"errors"
 	"net/http"
 	"reflect"
@@ -35,31 +36,69 @@ func (s *Server) websocketScopedAuthorizer(r *http.Request) func(string, bool) b
 // Entra deliveries recheck the durable session and grants. Hosted legacy
 // sessions also check for an Entra cutover before sending the next frame.
 func (s *Server) websocketDeliveryAuthorizer(r *http.Request, projectID string, authorize func(context.Context, string, bool, bool) bool) func(context.Context) bool {
+	var detailedAuthorize func(context.Context, string, bool, bool) (bool, bool)
+	if authorize != nil {
+		detailedAuthorize = func(ctx context.Context, proj string, requireEditor, bounded bool) (bool, bool) {
+			return authorize(ctx, proj, requireEditor, bounded), false
+		}
+	}
+	detailed := s.websocketDeliveryAuthorizerDetailed(r, projectID, detailedAuthorize)
+	if detailed == nil {
+		return nil
+	}
+	return func(ctx context.Context) bool {
+		ok, _ := detailed(ctx)
+		return ok
+	}
+}
+
+func (s *Server) websocketDeliveryAuthorizerDetailed(r *http.Request, projectID string, authorize func(context.Context, string, bool, bool) (bool, bool)) func(context.Context) (bool, bool) {
 	user, _ := AuthenticatedUserFromContext(r.Context())
 	if user == nil {
 		return nil
 	}
 	if user.EntraIdentity {
-		return func(ctx context.Context) bool { return authorize(ctx, projectID, false, true) }
+		if authorize == nil {
+			return nil
+		}
+		return func(ctx context.Context) (bool, bool) { return authorize(ctx, projectID, false, true) }
 	}
 	generation, admitted := r.Context().Value(entraGenerationContextKey{}).(int64)
 	store, supported := s.store.(entraAuthorityStore)
 	if !productionMode() || !admitted || !supported {
 		return nil
 	}
-	return func(parent context.Context) bool {
+	return func(parent context.Context) (bool, bool) {
 		ctx, cancel := websocketDeliveryAuthContext(parent, true)
 		defer cancel()
 		_, currentGeneration, err := store.EntraAuthority(ctx)
-		return err == nil && ctx.Err() == nil && currentGeneration == generation
+		if err != nil || ctx.Err() != nil {
+			return false, true
+		}
+		return currentGeneration == generation, false
 	}
+}
+
+func isTransientWSStoreAuthError(ctx context.Context, err error) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	return err != nil && !errors.Is(err, sql.ErrNoRows)
 }
 
 // websocketBoundedScopedAuthorizer also supports a bounded viewer-level check
 // before the HTTP upgrade, when the original request can still be canceled.
 func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.Context, string, bool, bool) bool {
+	detailed := s.websocketBoundedScopedAuthorizerDetailed(r)
+	return func(ctx context.Context, projectID string, requireEditor, bounded bool) bool {
+		ok, _ := detailed(ctx, projectID, requireEditor, bounded)
+		return ok
+	}
+}
+
+func (s *Server) websocketBoundedScopedAuthorizerDetailed(r *http.Request) func(context.Context, string, bool, bool) (bool, bool) {
 	if s == nil || r == nil {
-		return func(context.Context, string, bool, bool) bool { return false }
+		return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 	}
 	settings, admitted := r.Context().Value(websocketAuthSettingsContextKey{}).(AuthSettings)
 	if !admitted {
@@ -71,9 +110,9 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 	// socket) receive credentials under the replacement provider. Once a change
 	// has been observed, the old socket stays revoked even if settings revert.
 	var settingsRevoked atomic.Bool
-	settingsCurrent := func(ctx context.Context, bounded bool) bool {
+	settingsCurrent := func(ctx context.Context, bounded bool) (bool, bool) {
 		if settingsRevoked.Load() {
-			return false
+			return false, false
 		}
 		var current AuthSettings
 		if bounded {
@@ -82,7 +121,7 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 			if err != nil {
 				// Do not disclose raw debugger data while the authority cannot be
 				// read. A transient failure may recover without revoking the socket.
-				return false
+				return false, true
 			}
 		} else {
 			current = s.authSettingsForRequest()
@@ -90,67 +129,91 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 		if productionMode() {
 			durable, currentGeneration, err := resolveEntraAuthority(ctx, current, s.store)
 			if err != nil {
-				return false
+				return false, true
 			}
 			if generationAdmitted && currentGeneration != generation {
 				settingsRevoked.Store(true)
-				return false
+				return false, false
 			}
 			current = durable
 		}
 
 		if !reflect.DeepEqual(settings, current) {
 			settingsRevoked.Store(true)
-			return false
+			return false, false
 		}
-		return true
+		return true, false
 	}
 	if resolution, _, ok := devPreviewResolutionForRequest(settings, r); ok {
-		return func(parent context.Context, projectID string, requireEditor, bounded bool) bool {
+		return func(parent context.Context, projectID string, requireEditor, bounded bool) (bool, bool) {
 			ctx, cancel := websocketDeliveryAuthContext(parent, bounded)
 			defer cancel()
-			if !settingsCurrent(ctx, bounded) {
-				return false
+			if ok, transient := settingsCurrent(ctx, bounded); !ok {
+				return false, transient
 			}
+			var allowed bool
 			if requireEditor {
-				return s.websocketUserCanEditProject(resolution.User, projectID) && ctx.Err() == nil
+				allowed = s.websocketUserCanEditProject(resolution.User, projectID)
+			} else {
+				allowed = s.websocketUserCanViewProject(resolution.User, projectID)
 			}
-			return s.websocketUserCanViewProject(resolution.User, projectID) && ctx.Err() == nil
+			if ctx.Err() != nil {
+				return false, true
+			}
+			return allowed, false
 		}
 	}
 	if isAuthBypassMode(settings.Mode) {
-		return func(parent context.Context, _ string, _, bounded bool) bool {
+		return func(parent context.Context, _ string, _, bounded bool) (bool, bool) {
 			ctx, cancel := websocketDeliveryAuthContext(parent, bounded)
 			defer cancel()
-			return settingsCurrent(ctx, bounded) && ctx.Err() == nil
+			if ok, transient := settingsCurrent(ctx, bounded); !ok {
+				return false, transient
+			}
+			if ctx.Err() != nil {
+				return false, true
+			}
+			return true, false
 		}
 	}
 	user, _ := AuthenticatedUserFromContext(r.Context())
 	account, _ := AuthenticatedServiceAccountFromContext(r.Context())
 	if user == nil {
-		return func(context.Context, string, bool, bool) bool { return false }
+		return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 	}
 
 	if user.EntraIdentity {
-		return func(parent context.Context, projectID string, requireEditor, bounded bool) bool {
+		return func(parent context.Context, projectID string, requireEditor, bounded bool) (bool, bool) {
 			ctx, cancel := websocketDeliveryAuthContext(parent, bounded)
 			defer cancel()
 			current, err := s.revalidateEntraRequest(r.WithContext(ctx), settings)
-			if err != nil || current == nil || current.ID != user.ID {
-				return false
+			if err != nil {
+				if isTransientWSStoreAuthError(ctx, nil) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+					return false, true
+				}
+				return false, false
+			}
+			if current == nil || current.ID != user.ID {
+				return false, false
 			}
 			store := s.store
 			if bounded && store != nil {
 				authority, ok := store.(browserResourceContextAuthStore)
 				if !ok {
-					return false
+					return false, false
 				}
 				store = &browserResourceFinalAuthStore{Store: store, ctx: ctx, authority: authority}
 			}
+			var allowed bool
 			if requireEditor {
-				return websocketUserCanEditProject(store, current, projectID) && ctx.Err() == nil
+				allowed = websocketUserCanEditProject(store, current, projectID)
+			} else {
+				allowed = websocketUserCanViewProject(store, current, projectID)
 			}
-			return websocketUserCanViewProject(store, current, projectID) && ctx.Err() == nil
+			if ctx.Err() != nil {
+				return false, true
+			}
+			return allowed, false
 		}
 	}
 
@@ -172,22 +235,22 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 			stored, err = s.store.GetServiceAccount(account.ID)
 		}
 		if err != nil || ctxErr != nil || stored == nil {
-			return func(context.Context, string, bool, bool) bool { return false }
+			return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 		}
 		// Bind this socket to the credential that authenticated its transport.
 		// Rotation can occur between middleware admission and this snapshot.
 		presented := extractAPIKey(r)
 		if strings.TrimSpace(presented) == "" {
-			return func(context.Context, string, bool, bool) bool { return false }
+			return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 		}
 		initialKeyHash = hashAPIKey(presented)
 		if subtle.ConstantTimeCompare([]byte(stored.KeyHash), []byte(initialKeyHash)) != 1 {
-			return func(context.Context, string, bool, bool) bool { return false }
+			return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 		}
 	} else if settings.Mode == authModeLocal && snapshot.SessionScoped {
 		cookie, err := r.Cookie(localSessionCookieName)
 		if err != nil || strings.TrimSpace(cookie.Value) == "" {
-			return func(context.Context, string, bool, bool) bool { return false }
+			return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 		}
 		var generation string
 		var ctxErr error
@@ -199,35 +262,35 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 		} else if localStore, ok := s.store.(localAuthStore); ok {
 			generation, err = localStore.GetLocalAuthGeneration()
 		} else {
-			return func(context.Context, string, bool, bool) bool { return false }
+			return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 		}
 		expectedGeneration := s.activeLocalAuthGeneration()
 		if err != nil || ctxErr != nil || strings.TrimSpace(generation) == "" || strings.TrimSpace(expectedGeneration) == "" ||
 			subtle.ConstantTimeCompare([]byte(generation), []byte(expectedGeneration)) != 1 {
-			return func(context.Context, string, bool, bool) bool { return false }
+			return func(context.Context, string, bool, bool) (bool, bool) { return false, false }
 		}
 		localSessionGeneration = expectedGeneration
 		localSessionHash = localSessionTokenHashForGeneration(generation, cookie.Value)
 	}
 
-	return func(parent context.Context, projectID string, requireEditor, bounded bool) bool {
+	return func(parent context.Context, projectID string, requireEditor, bounded bool) (bool, bool) {
 		ctx, cancel := websocketDeliveryAuthContext(parent, bounded)
 		defer cancel()
-		if !settingsCurrent(ctx, bounded) {
-			return false
+		if ok, transient := settingsCurrent(ctx, bounded); !ok {
+			return false, transient
 		}
 		store := s.store
 		if bounded && store != nil {
 			authority, ok := store.(browserResourceContextAuthStore)
 			if !ok {
-				return false
+				return false, false
 			}
 			local, _ := store.(localAuthStore)
 			store = &browserResourceFinalAuthStore{Store: store, localAuthStore: local, ctx: ctx, authority: authority}
 		}
 		now := time.Now().UTC()
 		if snapshot.SessionScoped && !snapshot.SessionExpiresAt.IsZero() && !now.Before(snapshot.SessionExpiresAt) {
-			return false
+			return false, false
 		}
 
 		current := &snapshot
@@ -235,11 +298,14 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 		var localSessionExpiresAt time.Time
 		if store != nil && account != nil {
 			stored, err := store.GetServiceAccount(account.ID)
-			if err != nil || stored == nil || !stored.Active || (stored.ExpiresAt != nil && !now.Before(stored.ExpiresAt.UTC())) {
-				return false
+			if err != nil {
+				return false, isTransientWSStoreAuthError(ctx, err)
+			}
+			if stored == nil || !stored.Active || (stored.ExpiresAt != nil && !now.Before(stored.ExpiresAt.UTC())) {
+				return false, false
 			}
 			if initialKeyHash == "" || subtle.ConstantTimeCompare([]byte(stored.KeyHash), []byte(initialKeyHash)) != 1 {
-				return false
+				return false, false
 			}
 			accountExpiresAt = stored.ExpiresAt
 			currentAccount := &AuthenticatedServiceAccount{
@@ -249,7 +315,7 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 				Scopes:      normalizeAuthenticatedServiceAccountScopes(stored.Scopes),
 			}
 			if !serviceAccountAllowsRequest(currentAccount, r) {
-				return false
+				return false, false
 			}
 			current = authenticatedUserFromServiceAccount(stored)
 		} else if store != nil && strings.TrimSpace(snapshot.Subject) != "" && strings.TrimSpace(snapshot.ID) == "" && !productionMode() &&
@@ -264,30 +330,39 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 					HasUsersContext(context.Context) (bool, error)
 				})
 				if !ok {
-					return false
+					return false, false
 				}
 				hasUsers, err := presence.HasUsersContext(ctx)
-				if err != nil || hasUsers {
-					return false
+				if err != nil {
+					return false, isTransientWSStoreAuthError(ctx, err)
+				}
+				if hasUsers {
+					return false, false
 				}
 			} else {
 				users, err := store.ListUsers(storage.UserFilter{Limit: 1})
-				if err != nil || len(users) != 0 {
-					return false
+				if err != nil {
+					return false, isTransientWSStoreAuthError(ctx, err)
+				}
+				if len(users) != 0 {
+					return false, false
 				}
 			}
 		} else if store != nil && strings.TrimSpace(snapshot.Subject) != "" {
 			stored, err := store.GetUserBySubject(snapshot.Subject)
-			if err != nil || stored == nil || !stored.Active {
-				return false
+			if err != nil {
+				return false, isTransientWSStoreAuthError(ctx, err)
+			}
+			if stored == nil || !stored.Active {
+				return false, false
 			}
 			// Subjects can be renamed and reused. An existing connection belongs
 			// to the original durable identity, never its subject's replacement.
 			if strings.TrimSpace(snapshot.ID) == "" || strings.TrimSpace(stored.ID) != strings.TrimSpace(snapshot.ID) {
-				return false
+				return false, false
 			}
 			if snapshot.SessionScoped && snapshot.SessionEpoch < stored.SessionEpoch {
-				return false
+				return false, false
 			}
 			current = authenticatedUserFromStoredUser(stored)
 			current.LocalScopeBoundViewer = snapshot.LocalScopeBoundViewer
@@ -295,11 +370,14 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 		if localSessionHash != "" {
 			localStore := store.(localAuthStore)
 			session, err := localStore.GetLocalAuthSessionByTokenHashForGeneration(localSessionGeneration, localSessionHash)
-			if err != nil || session == nil || !now.Before(session.ExpiresAt.UTC()) {
-				return false
+			if err != nil {
+				return false, isTransientWSStoreAuthError(ctx, err)
+			}
+			if session == nil || !now.Before(session.ExpiresAt.UTC()) {
+				return false, false
 			}
 			if strings.TrimSpace(session.UserID) != strings.TrimSpace(snapshot.ID) || session.SessionEpoch != snapshot.SessionEpoch {
-				return false
+				return false, false
 			}
 			localSessionExpiresAt = session.ExpiresAt
 		}
@@ -316,9 +394,12 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 		if (snapshot.SessionScoped && !snapshot.SessionExpiresAt.IsZero() && !now.Before(snapshot.SessionExpiresAt)) ||
 			(accountExpiresAt != nil && !now.Before(accountExpiresAt.UTC())) ||
 			(!localSessionExpiresAt.IsZero() && !now.Before(localSessionExpiresAt.UTC())) {
-			return false
+			return false, false
 		}
-		return allowed && ctx.Err() == nil
+		if ctx.Err() != nil {
+			return false, true
+		}
+		return allowed, false
 	}
 }
 

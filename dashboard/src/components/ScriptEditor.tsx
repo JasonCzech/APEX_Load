@@ -116,6 +116,7 @@ import { createPortal } from 'react-dom'
 import { useApi } from '../hooks/useApi'
 import type { AIAgentDebugContextInput, AIAgentPageContext } from '../hooks/api/useAIAgentApi'
 import { ApiError, request } from '../hooks/apiClient'
+import { formatSessionHostLostMessage, isSessionHostLostError } from '../utils/sessionErrors'
 import type { BrowserToHTTPPreviewResponse, ScriptRepairResponse } from '../hooks/api/useScriptApi'
 import { useKeyboardShortcuts } from '../hooks/KeyboardShortcutProvider'
 import { useHasTopbarContributionProvider, useTopbarContribution, type TopbarAction, type TopbarContribution } from '../hooks/TopbarContributionProvider'
@@ -4880,8 +4881,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setError, setReplayActivity, setReplaying, setSuccess])
 
   const handleSessionHostLostError = useCallback((err: unknown): boolean => {
-    if (err instanceof ApiError && (err.status === 410 || err.code === 'session_host_lost')) {
-      retireLostDebugSession(err.message || undefined)
+    if (isSessionHostLostError(err)) {
+      retireLostDebugSession(formatSessionHostLostMessage(err, 'debug'))
       return true
     }
     return false
@@ -7225,6 +7226,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       }
     } catch (e: unknown) {
       if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
+      if (isSessionHostLostError(e)) {
+        finalizeNativeReplay(nativeSessionId, {
+          phase: 'failed',
+          report: null,
+          events: nativeReplayEventsRef.current.filter(Boolean),
+          unavailable: true,
+          sessionError: formatSessionHostLostMessage(e, 'browser_replay'),
+        })
+        return
+      }
       setError(getErrorMessage(e, 'Failed to stop debugger'))
     } finally {
       if (nativeReplayStopInFlightRef.current === nativeSessionId) {
@@ -8769,6 +8780,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       } catch (cause: unknown) {
         if (cancelled || !editorMountedRef.current || editorResourceScopeRef.current !== scope) return
         if (!nativeReplayRunningRef.current || nativeReplaySessionIdRef.current !== sessionId) return
+        if (isSessionHostLostError(cause)) {
+          finalizeNativeReplay(sessionId, {
+            phase: 'failed',
+            report: null,
+            events: nativeReplayEventsRef.current.filter(Boolean),
+            unavailable: true,
+            sessionError: formatSessionHostLostMessage(cause, 'browser_replay'),
+          })
+          return
+        }
         if (cause instanceof ApiError && cause.status === 404) {
           nativeReplayNotFoundCountRef.current += 1
           if (nativeReplayNotFoundCountRef.current > 4) {
@@ -13181,6 +13202,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               } catch (cause: unknown) {
                 if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
                 if (!nativeReplayRunningRef.current || nativeReplaySessionIdRef.current !== sessionId) return
+                if (isSessionHostLostError(cause)) {
+                  finalizeNativeReplay(sessionId, {
+                    phase: 'failed',
+                    report: null,
+                    events: adoptNativeReplayEvents(completedReport?.events ?? completedEvents, false),
+                    unavailable: true,
+                    sessionError: formatSessionHostLostMessage(cause, 'browser_replay'),
+                  })
+                  return
+                }
                 if (cause instanceof ApiError && cause.status === 404) {
                   finalizeNativeReplay(sessionId, {
                     phase: 'failed',

@@ -182,7 +182,7 @@ func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string
 			}
 		}
 	}
-	maxSlots := s.effectiveMaxSlots()
+	maxSlots := max(s.effectiveMaxSlots(), s.maxTrackedScaleOutSlots())
 	for slot := 1; slot < maxSlots; slot++ {
 		if slot == ownSlot {
 			continue
@@ -571,7 +571,7 @@ func (s *Server) browserRecorderPeerSlots(ctx context.Context, includePrimary bo
 	if includePrimary {
 		minSlot = 0
 	}
-	maxSlots := s.effectiveMaxSlots()
+	maxSlots := max(s.effectiveMaxSlots(), s.maxTrackedScaleOutSlots())
 	for slot := minSlot; slot < maxSlots; slot++ {
 		if slot == ownSlot {
 			continue

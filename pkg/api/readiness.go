@@ -398,6 +398,66 @@ func schedulerReadinessProjectionForScenarios(scenarios map[string]*StoredScenar
 	return projection
 }
 
+const readinessProbeGraceWindow = 15 * time.Second
+
+type cachedReadinessCheck struct {
+	check      SystemReadinessCheck
+	observedAt time.Time
+}
+
+func cloneReadinessDetails(src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func (s *Server) recordReadinessProbeResult(check SystemReadinessCheck, now time.Time) {
+	if s == nil || strings.TrimSpace(check.Name) == "" {
+		return
+	}
+	s.readinessCacheMu.Lock()
+	defer s.readinessCacheMu.Unlock()
+	if s.readinessCachedChecks == nil {
+		s.readinessCachedChecks = make(map[string]cachedReadinessCheck)
+	}
+	if check.Status == readinessStatusReady || check.Status == readinessStatusDegraded {
+		copied := check
+		copied.Details = cloneReadinessDetails(check.Details)
+		s.readinessCachedChecks[check.Name] = cachedReadinessCheck{check: copied, observedAt: now}
+	} else {
+		delete(s.readinessCachedChecks, check.Name)
+	}
+}
+
+func (s *Server) cachedReadinessCheckWithinGrace(name string, now time.Time, window time.Duration) (SystemReadinessCheck, bool) {
+	if s == nil || window <= 0 || strings.TrimSpace(name) == "" {
+		return SystemReadinessCheck{}, false
+	}
+	s.readinessCacheMu.Lock()
+	defer s.readinessCacheMu.Unlock()
+	entry, ok := s.readinessCachedChecks[name]
+	if !ok || now.Sub(entry.observedAt) > window {
+		return SystemReadinessCheck{}, false
+	}
+	if entry.check.Status != readinessStatusReady && entry.check.Status != readinessStatusDegraded {
+		return SystemReadinessCheck{}, false
+	}
+	copied := entry.check
+	details := cloneReadinessDetails(entry.check.Details)
+	if details == nil {
+		details = make(map[string]any, 2)
+	}
+	details["cached_grace"] = true
+	details["cached_age_ms"] = now.Sub(entry.observedAt).Milliseconds()
+	copied.Details = details
+	return copied, true
+}
+
 // systemReadinessWithin runs independent probes concurrently under one response
 // deadline. Individual dependency timeouts remain useful failure categories, but
 // they can no longer add together or let the ten-second generator RPC timeout
@@ -470,12 +530,21 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 				continue
 			}
 			checks[result.index] = result.check
+			s.recordReadinessProbeResult(result.check, time.Now().UTC())
 			completed[result.index] = true
 			remaining--
 		case <-probeCtx.Done():
 			reason := readinessProbeFailureReason(probeCtx.Err())
+			now := time.Now().UTC()
+			allowGrace := reason == "probe_timeout" && !s.shutdownRequested() && !s.isRetiringController()
 			for index, probe := range probes {
 				if !completed[index] {
+					if allowGrace {
+						if cached, ok := s.cachedReadinessCheckWithinGrace(probe.name, now, readinessProbeGraceWindow); ok {
+							checks[index] = cached
+							continue
+						}
+					}
 					checks[index] = s.incompleteReadinessCheck(probe.name, reason)
 				}
 			}

@@ -24,11 +24,23 @@ const (
 	scaleOutAutoscalerEvalTimeout = 4 * time.Second
 	scaleOutDemandRecentWindow    = 30 * time.Second
 	scaleOutMaxSlotsCap           = 64
+	maxScaleStateCASRetries       = 4
 	orphanRecoveryCacheTTL        = time.Second
 	podDeletionCostAnnotationKey  = "controller.kubernetes.io/pod-deletion-cost"
 	podDeletionCostRetiringValue  = "-2147483647"
 	defaultControllerPodSelector  = "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller"
 )
+
+func validateScaleOutMaxSlotsCeiling(scaleOutEnabled bool, deployedMaxSlots, configuredMaxSlots int) error {
+	if !scaleOutEnabled || deployedMaxSlots < 1 || configuredMaxSlots <= 0 {
+		return nil
+	}
+	capped := min(64, deployedMaxSlots)
+	if configuredMaxSlots > capped {
+		return fmt.Errorf("controller_scaling.max_slots (%d) cannot exceed deployed scale-out max slots (%d)", configuredMaxSlots, capped)
+	}
+	return nil
+}
 
 type orphanRecoveryCacheEntry struct {
 	needed    bool
@@ -41,6 +53,22 @@ type controllerScaleStateReader interface {
 
 type controllerScaleStateWriter interface {
 	SaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, state storage.ControllerScaleState) (bool, storage.ControllerScaleState, error)
+}
+
+type controllerScaleStateCASWriter interface {
+	CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, expectedVersion int64, state storage.ControllerScaleState) (held bool, casMatched bool, saved storage.ControllerScaleState, err error)
+}
+
+func saveControllerScaleStateWithCAS(ctx context.Context, store any, primaryOwnerID string, primaryGeneration uint64, expectedVersion int64, state storage.ControllerScaleState) (held bool, casMatched bool, saved storage.ControllerScaleState, err error) {
+	if casWriter, ok := store.(controllerScaleStateCASWriter); ok && casWriter != nil {
+		return casWriter.CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(ctx, primaryOwnerID, primaryGeneration, expectedVersion, state)
+	}
+	writer, ok := store.(controllerScaleStateWriter)
+	if !ok || writer == nil {
+		return false, false, storage.ControllerScaleState{}, errors.New("controller scale state writer is unavailable")
+	}
+	held, saved, err = writer.SaveControllerScaleStateIfPrimaryLeaseHeld(ctx, primaryOwnerID, primaryGeneration, state)
+	return held, true, saved, err
 }
 
 type workerSlotEmptinessReader interface {
@@ -192,10 +220,13 @@ func (s *Server) refreshScaleOutStateCache(ctx context.Context) (storage.Control
 }
 
 func (s *Server) isRetiringController() bool {
-	if s == nil || !s.scaleOutEnabled || strings.TrimSpace(s.controllerID) == "" {
+	if s == nil || !s.scaleOutEnabled || !s.haExecution || strings.TrimSpace(s.controllerID) == "" {
 		return false
 	}
-	if s.leadership != nil && s.leadership.IsLeader() {
+	if s.leadership != nil && s.leadership.leader.Load() && s.leadership.IsLeader() {
+		return false
+	}
+	if s.runner != nil && s.runner.leadership != nil && s.runner.leadership.leader.Load() && s.runner.holdsExecutionLeadership() {
 		return false
 	}
 	st, ok := s.cachedScaleOutState()
@@ -531,7 +562,7 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 		// Keep a newly acquired slot until startup adoption/recovery admission settles.
 		return true
 	}
-	if s.hostedSessionCount() > 0 {
+	if s.hostedSessionCount() > 0 || s.hasLocalRetainedSessionWork() {
 		return true
 	}
 	if s.runner == nil {
@@ -577,6 +608,22 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 	return false
 }
 
+func (s *Server) hasLocalRetainedSessionWork() bool {
+	if s == nil {
+		return false
+	}
+	now := time.Now()
+	s.replaySessionMu.Lock()
+	for _, res := range s.replaySessionReservations {
+		if res.state == replaySessionReservationRetained && (res.expiresAt.IsZero() || res.expiresAt.After(now)) {
+			s.replaySessionMu.Unlock()
+			return true
+		}
+	}
+	s.replaySessionMu.Unlock()
+	return false
+}
+
 func (s *Server) controllerPodNameHint() string {
 	for _, key := range []string{"APEXLOAD_POD_NAME", "POD_NAME", "HOSTNAME"} {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
@@ -597,11 +644,11 @@ func (s *Server) reconcileRetiringPodDeletionCost(ctx context.Context, retiring 
 	s.retiringPodCostMu.Lock()
 	defer s.retiringPodCostMu.Unlock()
 
-	if retiring == s.retiringPodCostPatched {
-		return
-	}
 	podName := s.retiringPodCostName
-	if podName == "" {
+	resolvePodName := func() string {
+		if podName != "" {
+			return podName
+		}
 		podName = s.controllerPodNameHint()
 		if podName == "" {
 			host := hostOnlyFromAddr(s.controllerInternalAddress())
@@ -611,7 +658,29 @@ func (s *Server) reconcileRetiringPodDeletionCost(ctx context.Context, retiring 
 				}
 			}
 		}
+		return podName
 	}
+
+	// On startup while not retiring, clear any stale pod-deletion-cost left on
+	// this pod by an earlier container restart before advertising steady readiness.
+	needsPatch := retiring != s.retiringPodCostPatched
+	if !retiring && !s.retiringPodCostInitChecked {
+		s.retiringPodCostInitChecked = true
+		if candidate := resolvePodName(); candidate != "" {
+			if pods, listErr := s.kubeRestarter.ListPods(ctx, s.k8sRestart.Namespace, s.controllerPodSelector()); listErr == nil {
+				for _, pod := range pods {
+					if pod.Name == candidate && strings.TrimSpace(pod.Annotations[podDeletionCostAnnotationKey]) != "" {
+						needsPatch = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if !needsPatch {
+		return
+	}
+	podName = resolvePodName()
 	if podName == "" {
 		return
 	}
@@ -625,6 +694,23 @@ func (s *Server) reconcileRetiringPodDeletionCost(ctx context.Context, retiring 
 	}); err != nil {
 		slog.Warn("failed to update controller pod-deletion-cost annotation", "pod", podName, "retiring", retiring, "err", err)
 		return
+	}
+	// Verify via readback when ListPods includes pod metadata/annotations.
+	if pods, listErr := s.kubeRestarter.ListPods(ctx, s.k8sRestart.Namespace, s.controllerPodSelector()); listErr == nil {
+		for _, pod := range pods {
+			if pod.Name != podName || pod.Annotations == nil {
+				continue
+			}
+			gotVal, hasKey := pod.Annotations[podDeletionCostAnnotationKey]
+			if retiring && (!hasKey || strings.TrimSpace(gotVal) != podDeletionCostRetiringValue) {
+				slog.Warn("controller pod-deletion-cost annotation missing after patch readback", "pod", podName, "got", gotVal)
+				return
+			}
+			if !retiring && hasKey && strings.TrimSpace(gotVal) != "" {
+				slog.Warn("controller pod-deletion-cost annotation still present after clear readback", "pod", podName, "got", gotVal)
+				return
+			}
+		}
 	}
 	s.retiringPodCostPatched = retiring
 	s.retiringPodCostName = podName
@@ -877,7 +963,7 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 		return s.refreshScaleOutStateCache(ctx)
 	}
 	reader, okR := s.store.(controllerScaleStateReader)
-	writer, okW := s.store.(controllerScaleStateWriter)
+	_, okW := s.store.(controllerScaleStateWriter)
 	emptinessReader, okE := s.store.(workerSlotEmptinessReader)
 	if !okR || !okW || !okE {
 		return s.refreshScaleOutStateCache(ctx)
@@ -886,148 +972,234 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 	if termErr != nil {
 		return s.refreshScaleOutStateCache(ctx)
 	}
-	state, err := reader.GetControllerScaleStateContext(ctx)
-	if err != nil {
-		return state, err
-	}
 	maxSlots := s.effectiveMaxSlots()
-	origBytes, _ := json.Marshal(state)
-	if maxSlots >= 1 {
-		scanCeiling := max(maxSlots, max(s.scaleOutMaxSlots, state.DesiredSlots))
-		if instReader, okI := s.store.(controllerInstanceReader); okI {
-			if instances, instErr := instReader.ListLiveControllerInstancesContext(ctx); instErr == nil {
-				for _, inst := range instances {
-					if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= maxSlots && *inst.ExecutionSlot+1 > scanCeiling && *inst.ExecutionSlot+1 <= 64 {
-						scanCeiling = *inst.ExecutionSlot + 1
+	var finalState storage.ControllerScaleState
+	for casAttempt := 0; casAttempt < maxScaleStateCASRetries; casAttempt++ {
+		state, err := reader.GetControllerScaleStateContext(ctx)
+		if err != nil {
+			return state, err
+		}
+		origBytes, _ := json.Marshal(state)
+		if maxSlots >= 1 {
+			scanCeiling := max(maxSlots, max(s.scaleOutMaxSlots, state.DesiredSlots))
+			if instReader, okI := s.store.(controllerInstanceReader); okI {
+				if instances, instErr := instReader.ListLiveControllerInstancesContext(ctx); instErr == nil {
+					for _, inst := range instances {
+						if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= maxSlots && *inst.ExecutionSlot+1 > scanCeiling && *inst.ExecutionSlot+1 <= 64 {
+							scanCeiling = *inst.ExecutionSlot + 1
+						}
 					}
 				}
 			}
-		}
-		if slotReader, okS := s.store.(highestActiveWorkerSlotReader); okS && slotReader != nil {
-			if highestSlot, slotErr := slotReader.HighestActiveWorkerSlotContext(ctx); slotErr == nil && highestSlot >= maxSlots && highestSlot+1 > scanCeiling {
-				scanCeiling = min(64, highestSlot+1)
+			if slotReader, okS := s.store.(highestActiveWorkerSlotReader); okS && slotReader != nil {
+				if highestSlot, slotErr := slotReader.HighestActiveWorkerSlotContext(ctx); slotErr == nil && highestSlot >= maxSlots && highestSlot+1 > scanCeiling {
+					scanCeiling = min(64, highestSlot+1)
+				}
+			}
+			if scanCeiling > 64 {
+				scanCeiling = 64
+			}
+			for slot := maxSlots; slot < scanCeiling; slot++ {
+				if slot < 1 || slices.Contains(state.DrainingSlots, slot) || slices.Contains(state.RetiredSlots, slot) {
+					continue
+				}
+				emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+				if checkErr == nil && (!emptiness.WorkEmpty() || emptiness.LiveLease) {
+					state.DrainingSlots = append(state.DrainingSlots, slot)
+				}
 			}
 		}
-		if scanCeiling > 64 {
-			scanCeiling = 64
-		}
-		for slot := maxSlots; slot < scanCeiling; slot++ {
-			if slot < 1 || slices.Contains(state.DrainingSlots, slot) || slices.Contains(state.RetiredSlots, slot) {
+		for _, slot := range state.ManualDrainSlots {
+			if slot < 1 || slices.Contains(state.RetiredSlots, slot) {
 				continue
 			}
 			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-			if checkErr == nil && (!emptiness.WorkEmpty() || emptiness.LiveLease) {
-				state.DrainingSlots = append(state.DrainingSlots, slot)
-			}
-		}
-	}
-	for _, slot := range state.ManualDrainSlots {
-		if slot < 1 || slices.Contains(state.RetiredSlots, slot) {
-			continue
-		}
-		emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-		if checkErr == nil && emptiness.WorkEmpty() {
-			state.RetiredSlots = append(state.RetiredSlots, slot)
-		}
-	}
-	remainingDraining := make([]int, 0, len(state.DrainingSlots))
-	for _, slot := range state.DrainingSlots {
-		if slot < 1 {
-			continue
-		}
-		if maxSlots >= 1 && slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) {
-			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
-			continue
-		}
-		emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-		if checkErr == nil && emptiness.WorkEmpty() {
-			if !slices.Contains(state.RetiredSlots, slot) {
+			if checkErr == nil && emptiness.WorkEmpty() {
 				state.RetiredSlots = append(state.RetiredSlots, slot)
 			}
-			continue
 		}
-		remainingDraining = append(remainingDraining, slot)
-	}
-	state.DrainingSlots = remainingDraining
-	remainingRetired := make([]int, 0, len(state.RetiredSlots))
-	for _, slot := range state.RetiredSlots {
-		if slot < 1 {
-			continue
-		}
-		if maxSlots >= 1 && slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) {
-			continue
-		}
-		if slot >= maxSlots || !slices.Contains(state.ManualDrainSlots, slot) {
-			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-			if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease {
-				state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
-				continue
-			}
-		}
-		remainingRetired = append(remainingRetired, slot)
-	}
-	state.RetiredSlots = remainingRetired
-	if maxSlots >= 1 {
-		remainingManual := make([]int, 0, len(state.ManualDrainSlots))
-		for _, slot := range state.ManualDrainSlots {
+		remainingDraining := make([]int, 0, len(state.DrainingSlots))
+		for _, slot := range state.DrainingSlots {
 			if slot < 1 {
 				continue
 			}
-			if slot >= maxSlots {
+			if maxSlots >= 1 && slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) {
+				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+				continue
+			}
+			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+			if checkErr == nil && emptiness.WorkEmpty() {
+				if !slices.Contains(state.RetiredSlots, slot) {
+					state.RetiredSlots = append(state.RetiredSlots, slot)
+				}
+				continue
+			}
+			remainingDraining = append(remainingDraining, slot)
+		}
+		state.DrainingSlots = remainingDraining
+		remainingRetired := make([]int, 0, len(state.RetiredSlots))
+		for _, slot := range state.RetiredSlots {
+			if slot < 1 {
+				continue
+			}
+			if maxSlots >= 1 && slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) {
+				continue
+			}
+			if slot >= maxSlots || !slices.Contains(state.ManualDrainSlots, slot) {
 				emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
 				if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease {
+					state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
 					continue
 				}
 			}
-			remainingManual = append(remainingManual, slot)
+			remainingRetired = append(remainingRetired, slot)
 		}
-		state.ManualDrainSlots = remainingManual
-		if state.DesiredSlots > maxSlots {
-			hasAboveMax := false
-			for _, sl := range state.DrainingSlots {
-				if sl >= maxSlots {
-					hasAboveMax = true
-					break
+		state.RetiredSlots = remainingRetired
+		if maxSlots >= 1 {
+			remainingManual := make([]int, 0, len(state.ManualDrainSlots))
+			for _, slot := range state.ManualDrainSlots {
+				if slot < 1 {
+					continue
 				}
+				if slot >= maxSlots {
+					emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+					if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease {
+						continue
+					}
+				}
+				remainingManual = append(remainingManual, slot)
 			}
-			if !hasAboveMax {
-				for _, sl := range state.RetiredSlots {
+			state.ManualDrainSlots = remainingManual
+			if state.DesiredSlots > maxSlots {
+				hasAboveMax := false
+				for _, sl := range state.DrainingSlots {
 					if sl >= maxSlots {
 						hasAboveMax = true
 						break
 					}
 				}
+				if !hasAboveMax {
+					for _, sl := range state.RetiredSlots {
+						if sl >= maxSlots {
+							hasAboveMax = true
+							break
+						}
+					}
+				}
+				if !hasAboveMax {
+					state.DesiredSlots = maxSlots
+				}
 			}
-			if !hasAboveMax {
-				state.DesiredSlots = maxSlots
+		}
+		newBytes, _ := json.Marshal(state)
+		if string(origBytes) != string(newBytes) {
+			held, casMatched, saved, saveErr := saveControllerScaleStateWithCAS(ctx, s.store, term.ownerID, term.generation, state.Revision, state)
+			if saveErr != nil {
+				return state, saveErr
 			}
+			if !held {
+				return s.refreshScaleOutStateCache(ctx)
+			}
+			if !casMatched {
+				finalState = saved
+				continue
+			}
+			s.setCachedScaleOutState(saved)
+			s.broadcastScaleStateToPeers(ctx, saved)
+			finalState = saved
+		} else {
+			s.setCachedScaleOutState(state)
+			finalState = state
 		}
-	}
-	newBytes, _ := json.Marshal(state)
-	if string(origBytes) != string(newBytes) {
-		held, saved, saveErr := writer.SaveControllerScaleStateIfPrimaryLeaseHeld(ctx, term.ownerID, term.generation, state)
-		if saveErr != nil {
-			return state, saveErr
-		}
-		if !held {
-			return s.refreshScaleOutStateCache(ctx)
-		}
-		s.setCachedScaleOutState(saved)
-		s.broadcastScaleStateToPeers(ctx, saved)
-		if maxSlots == 1 && saved.DesiredSlots <= 1 && len(saved.DrainingSlots) == 0 && len(saved.ManualDrainSlots) == 0 && len(saved.RetiredSlots) == 0 {
+		if maxSlots == 1 && finalState.DesiredSlots <= 1 && len(finalState.DrainingSlots) == 0 && len(finalState.ManualDrainSlots) == 0 && len(finalState.RetiredSlots) == 0 {
 			if resetter, ok := s.store.(interface{ ResetUnboundIntendedSlotsContext(context.Context) error }); ok {
 				_ = resetter.ResetUnboundIntendedSlotsContext(ctx)
 			}
 		}
-		return saved, nil
+		return finalState, nil
 	}
-	s.setCachedScaleOutState(state)
-	if maxSlots == 1 && state.DesiredSlots <= 1 && len(state.DrainingSlots) == 0 && len(state.ManualDrainSlots) == 0 && len(state.RetiredSlots) == 0 {
-		if resetter, ok := s.store.(interface{ ResetUnboundIntendedSlotsContext(context.Context) error }); ok {
-			_ = resetter.ResetUnboundIntendedSlotsContext(ctx)
+	return s.refreshScaleOutStateCache(ctx)
+}
+
+func (s *Server) rememberSlotInstanceRecord(slot int, inst storage.ControllerInstanceRecord) {
+	if s == nil || slot < 0 || strings.TrimSpace(inst.ID) == "" {
+		return
+	}
+	s.scaleOutSlotInstanceMu.Lock()
+	defer s.scaleOutSlotInstanceMu.Unlock()
+	if s.scaleOutLastSlotInstances == nil {
+		s.scaleOutLastSlotInstances = make(map[int]storage.ControllerInstanceRecord)
+	}
+	copied := inst
+	copied.LoadComponents = cloneLoadComponentsMap(inst.LoadComponents)
+	s.scaleOutLastSlotInstances[slot] = copied
+}
+
+func (s *Server) cachedSlotInstanceRecord(slot int, holderID string) (storage.ControllerInstanceRecord, bool) {
+	if s == nil || slot < 0 || strings.TrimSpace(holderID) == "" {
+		return storage.ControllerInstanceRecord{}, false
+	}
+	s.scaleOutSlotInstanceMu.Lock()
+	defer s.scaleOutSlotInstanceMu.Unlock()
+	if s.scaleOutLastSlotInstances == nil {
+		return storage.ControllerInstanceRecord{}, false
+	}
+	cached, ok := s.scaleOutLastSlotInstances[slot]
+	if !ok || strings.TrimSpace(cached.ID) != strings.TrimSpace(holderID) {
+		return storage.ControllerInstanceRecord{}, false
+	}
+	copied := cached
+	copied.LoadComponents = cloneLoadComponentsMap(cached.LoadComponents)
+	return copied, true
+}
+
+func cloneLoadComponentsMap(src map[string]float64) map[string]float64 {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]float64, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func (s *Server) listLiveExecutionSlotLeaseOwners(ctx context.Context, scanCeiling int) (bySlot map[int]string, slotByHolder map[string]int) {
+	bySlot = make(map[int]string)
+	slotByHolder = make(map[string]int)
+	if s == nil || s.store == nil {
+		return bySlot, slotByHolder
+	}
+	leaseReader, ok := s.store.(executionLeaseStateStore)
+	if !ok || leaseReader == nil {
+		return bySlot, slotByHolder
+	}
+	if scanCeiling < 1 {
+		scanCeiling = 1
+	}
+	if scanCeiling > scaleOutMaxSlotsCap {
+		scanCeiling = scaleOutMaxSlotsCap
+	}
+	for slot := 0; slot < scanCeiling; slot++ {
+		leaseName := storage.ExecutionLeaseName
+		if slot >= 1 {
+			var err error
+			leaseName, err = storage.ExecutionLeaseNameForSlot(slot)
+			if err != nil {
+				continue
+			}
+		}
+		row, found, readErr := leaseReader.SchedulerLeaseStateContext(ctx, leaseName)
+		if readErr != nil || !found || row.Expired {
+			continue
+		}
+		holderID := executionLeaseHolderIdentity(row.OwnerID)
+		if holderID != "" {
+			bySlot[slot] = holderID
+			slotByHolder[holderID] = slot
 		}
 	}
-	return state, nil
+	return bySlot, slotByHolder
 }
 
 func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (storage.ControllerScaleState, error) {
@@ -1063,7 +1235,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		return st, err
 	}
 	reader, ok := s.store.(controllerScaleStateReader)
-	writer, okW := s.store.(controllerScaleStateWriter)
+	_, okW := s.store.(controllerScaleStateWriter)
 	instReader, okI := s.store.(controllerInstanceReader)
 	if !ok || !okW || !okI {
 		return storage.DefaultControllerScaleState(), nil
@@ -1072,421 +1244,476 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	if termErr != nil {
 		return s.refreshScaleOutStateCache(ctx)
 	}
-	state, err := reader.GetControllerScaleStateContext(ctx)
-	if err != nil {
-		return state, err
-	}
-	instances, err := instReader.ListLiveControllerInstancesContext(ctx)
-	if err != nil {
-		return state, err
-	}
-
-	origBytes, _ := json.Marshal(state)
-	pinnedSlots, highestPinnedSlot, pinErr := s.pinnedPendingWorkerSlots(maxSlots, state.ManualDrainSlots)
-	if pinErr != nil {
-		return state, pinErr
-	}
-	settings := s.runner.GetSystemSettings().ControllerScaling
-	if settings.PlacementThreshold <= 0 {
-		settings = defaultControllerScalingSettings()
-	}
-	standbys := s.effectiveStandbys()
-
-	// 1. Advance draining and manually drained worker slots to retired once empty,
-	// pop top retired slots monotonically from DesiredSlots, and drop clean retired
-	// slots without live leases.
-	emptinessReader, hasEmptinessReader := s.store.(workerSlotEmptinessReader)
-	if hasEmptinessReader {
-		remainingDraining := make([]int, 0, len(state.DrainingSlots))
-		for _, slot := range state.DrainingSlots {
-			if slot < 1 {
-				continue
-			}
-			if slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) && pinnedSlots[slot] {
-				remainingDraining = append(remainingDraining, slot)
-				continue
-			}
-			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-			if checkErr == nil && emptiness.WorkEmpty() {
-				if !slices.Contains(state.RetiredSlots, slot) {
-					state.RetiredSlots = append(state.RetiredSlots, slot)
-				}
-				continue
-			}
-			remainingDraining = append(remainingDraining, slot)
+	for casAttempt := 0; casAttempt < maxScaleStateCASRetries; casAttempt++ {
+		state, err := reader.GetControllerScaleStateContext(ctx)
+		if err != nil {
+			return state, err
 		}
-		state.DrainingSlots = remainingDraining
-
-		for _, slot := range state.ManualDrainSlots {
-			if slot < 1 || slices.Contains(state.RetiredSlots, slot) {
-				continue
-			}
-			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-			if checkErr == nil && emptiness.WorkEmpty() {
-				state.RetiredSlots = append(state.RetiredSlots, slot)
-			}
+		instances, err := instReader.ListLiveControllerInstancesContext(ctx)
+		if err != nil {
+			return state, err
 		}
 
-		for state.DesiredSlots > 1 {
-			topSlot := state.DesiredSlots - 1
-			if pinnedSlots[topSlot] && !slices.Contains(state.ManualDrainSlots, topSlot) {
-				break
-			}
-			if slices.Contains(state.DrainingSlots, topSlot) || !slices.Contains(state.RetiredSlots, topSlot) {
-				break
-			}
-			state.DesiredSlots--
-			t := now.UTC()
-			state.LastScaleInAt = &t
+		origBytes, _ := json.Marshal(state)
+		pinnedSlots, highestPinnedSlot, pinErr := s.pinnedPendingWorkerSlots(maxSlots, state.ManualDrainSlots)
+		if pinErr != nil {
+			return state, pinErr
 		}
-
-		remainingRetired := make([]int, 0, len(state.RetiredSlots))
-		for _, slot := range state.RetiredSlots {
-			if slot < 1 {
-				continue
-			}
-			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-			if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease && slot >= state.DesiredSlots &&
-				(!slices.Contains(state.ManualDrainSlots, slot) || slot >= maxSlots) {
-				state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
-				continue
-			}
-			remainingRetired = append(remainingRetired, slot)
+		settings := s.runner.GetSystemSettings().ControllerScaling
+		if settings.PlacementThreshold <= 0 {
+			settings = defaultControllerScalingSettings()
 		}
-		state.RetiredSlots = remainingRetired
+		standbys := s.effectiveStandbys()
 
-		// Prune clean out-of-range manual drain entries after max_slots is lowered so they
-		// do not become unresumable blockers once their slot work and lease finish.
-		remainingManual := make([]int, 0, len(state.ManualDrainSlots))
-		for _, slot := range state.ManualDrainSlots {
-			if slot < 1 {
-				continue
-			}
-			if slot >= maxSlots {
-				emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
-				if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease {
+		// 1. Advance draining and manually drained worker slots to retired once empty,
+		// pop top retired slots monotonically from DesiredSlots, and drop clean retired
+		// slots without live leases.
+		emptinessReader, hasEmptinessReader := s.store.(workerSlotEmptinessReader)
+		if hasEmptinessReader {
+			remainingDraining := make([]int, 0, len(state.DrainingSlots))
+			for _, slot := range state.DrainingSlots {
+				if slot < 1 {
 					continue
 				}
-			}
-			remainingManual = append(remainingManual, slot)
-		}
-		state.ManualDrainSlots = remainingManual
-	}
-
-	// Build live slot map for load and queued-demand checks.
-	liveBySlot := make(map[int]storage.ControllerInstanceRecord, len(instances))
-	for _, inst := range instances {
-		if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= 0 {
-			liveBySlot[*inst.ExecutionSlot] = inst
-		}
-	}
-
-	openSlots := make([]int, 0, state.DesiredSlots)
-	for slot := 0; slot < state.DesiredSlots; slot++ {
-		if slot >= 1 && (slices.Contains(state.DrainingSlots, slot) ||
-			slices.Contains(state.ManualDrainSlots, slot) ||
-			slices.Contains(state.RetiredSlots, slot)) {
-			continue
-		}
-		openSlots = append(openSlots, slot)
-	}
-
-	allOpenAboveScaleOut := len(openSlots) > 0
-	allOpenAbovePlacement := len(openSlots) > 0
-	allOpenBelowScaleIn := len(openSlots) > 0
-	lowThreshold := settings.PlacementThreshold - settings.ReleaseHysteresis
-	for _, slot := range openSlots {
-		inst, present := liveBySlot[slot]
-		if !present {
-			allOpenAboveScaleOut = false
-			allOpenAbovePlacement = false
-			allOpenBelowScaleIn = false
-			break
-		}
-		score := float64(inst.LoadScoreMilli) / 1000.0
-		if score < settings.ScaleOutThreshold {
-			allOpenAboveScaleOut = false
-		}
-		if score < settings.PlacementThreshold && strings.TrimSpace(inst.State) != "saturated" {
-			allOpenAbovePlacement = false
-		}
-		if score >= lowThreshold {
-			allOpenBelowScaleIn = false
-		}
-	}
-
-	hasDueUnboundQueuedRun := s.hasDueUnboundQueuedRun(now)
-	s.scaleOutDemandMu.Lock()
-	recentPlacementDemand := !s.scaleOutPlacementDemand.IsZero() && now.Sub(s.scaleOutPlacementDemand) <= scaleOutDemandRecentWindow
-	recentSessionRefusal := !s.scaleOutSessionRefusalAt.IsZero() && now.Sub(s.scaleOutSessionRefusalAt) <= scaleOutDemandRecentWindow
-	if allOpenAboveScaleOut {
-		s.scaleOutHighLoadTicks++
-	} else {
-		s.scaleOutHighLoadTicks = 0
-	}
-	sustainedHighLoad := s.scaleOutHighLoadTicks >= 2
-	if s.scaleOutEmptyTicks == nil {
-		s.scaleOutEmptyTicks = make(map[int]int)
-	}
-	targetInSlot := state.DesiredSlots - 1
-	if allOpenBelowScaleIn && targetInSlot >= 1 && !slices.Contains(state.ManualDrainSlots, targetInSlot) && !pinnedSlots[targetInSlot] {
-		s.scaleOutEmptyTicks[targetInSlot]++
-	} else if targetInSlot >= 1 {
-		s.scaleOutEmptyTicks[targetInSlot] = 0
-	}
-	sustainedLowLoad := targetInSlot >= 1 && !pinnedSlots[targetInSlot] && s.scaleOutEmptyTicks[targetInSlot] >= 2
-	s.scaleOutDemandMu.Unlock()
-
-	scaleOutCooldownElapsed := state.LastScaleOutAt == nil || now.Sub(*state.LastScaleOutAt) >= time.Duration(settings.ScaleOutCooldownSeconds)*time.Second
-	scaleInCooldownElapsed := (state.LastScaleInAt == nil || now.Sub(*state.LastScaleInAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second) &&
-		(state.LastScaleOutAt == nil || now.Sub(*state.LastScaleOutAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second)
-
-	var pinnedRestoreSlots []int
-	for slot := range pinnedSlots {
-		if slot < 1 || slot >= maxSlots || slices.Contains(state.ManualDrainSlots, slot) {
-			continue
-		}
-		if slices.Contains(state.DrainingSlots, slot) || (slot < state.DesiredSlots && slices.Contains(state.RetiredSlots, slot)) {
-			pinnedRestoreSlots = append(pinnedRestoreSlots, slot)
-		}
-	}
-	sort.Ints(pinnedRestoreSlots)
-	pinnedNeedsNextSlot := highestPinnedSlot >= 1 && highestPinnedSlot < maxSlots && highestPinnedSlot >= state.DesiredSlots
-
-	demandNeedsScaleOut := sustainedHighLoad ||
-		((hasDueUnboundQueuedRun || recentPlacementDemand || recentSessionRefusal) && allOpenAbovePlacement)
-
-	// 2. Scale-out: restore any pinned draining or retired slots first, then
-	// cancel auto-drain if active below maxSlots, or increment desired_slots up
-	// to maxSlots (or highestPinnedSlot).
-	restorableDraining := false
-	for _, d := range state.DrainingSlots {
-		if d >= 1 && d < maxSlots && !slices.Contains(state.ManualDrainSlots, d) {
-			restorableDraining = true
-			break
-		}
-	}
-	nextOpenSlot := -1
-	for c := state.DesiredSlots; c < maxSlots; c++ {
-		if !slices.Contains(state.ManualDrainSlots, c) {
-			nextOpenSlot = c
-			break
-		}
-	}
-	canOpenNextSlot := nextOpenSlot >= 1
-	clearScaleOutDemandSignals := false
-	if len(pinnedRestoreSlots) > 0 {
-		clearScaleOutDemandSignals = true
-		for _, pinnedSlot := range pinnedRestoreSlots {
-			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, pinnedSlot)
-			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, pinnedSlot)
-		}
-		t := now.UTC()
-		state.LastScaleOutAt = &t
-	}
-	if (pinnedNeedsNextSlot && canOpenNextSlot && scaleOutCooldownElapsed) ||
-		(len(pinnedRestoreSlots) == 0 && demandNeedsScaleOut && (restorableDraining || (canOpenNextSlot && scaleOutCooldownElapsed))) {
-		clearScaleOutDemandSignals = true
-		if len(pinnedRestoreSlots) == 0 && !pinnedNeedsNextSlot && demandNeedsScaleOut && restorableDraining {
-			slices.Sort(state.DrainingSlots)
-			restored := -1
-			for i := len(state.DrainingSlots) - 1; i >= 0; i-- {
-				if state.DrainingSlots[i] >= 1 && state.DrainingSlots[i] < maxSlots && !slices.Contains(state.ManualDrainSlots, state.DrainingSlots[i]) {
-					restored = state.DrainingSlots[i]
-					state.DrainingSlots = append(state.DrainingSlots[:i], state.DrainingSlots[i+1:]...)
-					break
+				if slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) && pinnedSlots[slot] {
+					remainingDraining = append(remainingDraining, slot)
+					continue
 				}
-			}
-			if restored >= 1 {
-				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, restored)
-				t := now.UTC()
-				state.LastScaleOutAt = &t
-			}
-		} else if canOpenNextSlot {
-			openedNonManual := false
-			for state.DesiredSlots < maxSlots {
-				newSlot := state.DesiredSlots
-				if slices.Contains(state.ManualDrainSlots, newSlot) {
-					state.DesiredSlots++
-					state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, newSlot)
-					if hasEmptinessReader {
-						if emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, newSlot); checkErr == nil && emptiness.WorkEmpty() {
-							if !slices.Contains(state.RetiredSlots, newSlot) {
-								state.RetiredSlots = append(state.RetiredSlots, newSlot)
-							}
-						}
+				emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+				if checkErr == nil && emptiness.WorkEmpty() {
+					if !slices.Contains(state.RetiredSlots, slot) {
+						state.RetiredSlots = append(state.RetiredSlots, slot)
 					}
 					continue
 				}
-				state.DesiredSlots++
-				state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, newSlot)
-				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, newSlot)
-				openedNonManual = true
-				if (!pinnedNeedsNextSlot && newSlot >= nextOpenSlot) || (pinnedNeedsNextSlot && newSlot >= highestPinnedSlot) {
-					break
+				remainingDraining = append(remainingDraining, slot)
+			}
+			state.DrainingSlots = remainingDraining
+
+			for _, slot := range state.ManualDrainSlots {
+				if slot < 1 || slices.Contains(state.RetiredSlots, slot) {
+					continue
+				}
+				emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+				if checkErr == nil && emptiness.WorkEmpty() {
+					state.RetiredSlots = append(state.RetiredSlots, slot)
 				}
 			}
-			if openedNonManual {
+
+			for state.DesiredSlots > 1 {
+				topSlot := state.DesiredSlots - 1
+				if pinnedSlots[topSlot] && !slices.Contains(state.ManualDrainSlots, topSlot) {
+					break
+				}
+				if slices.Contains(state.DrainingSlots, topSlot) || !slices.Contains(state.RetiredSlots, topSlot) {
+					break
+				}
+				state.DesiredSlots--
 				t := now.UTC()
-				state.LastScaleOutAt = &t
+				state.LastScaleInAt = &t
+			}
+
+			remainingRetired := make([]int, 0, len(state.RetiredSlots))
+			for _, slot := range state.RetiredSlots {
+				if slot < 1 {
+					continue
+				}
+				emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+				if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease && slot >= state.DesiredSlots &&
+					(!slices.Contains(state.ManualDrainSlots, slot) || slot >= maxSlots) {
+					state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
+					continue
+				}
+				remainingRetired = append(remainingRetired, slot)
+			}
+			state.RetiredSlots = remainingRetired
+
+			// Prune clean out-of-range manual drain entries after max_slots is lowered so they
+			// do not become unresumable blockers once their slot work and lease finish.
+			remainingManual := make([]int, 0, len(state.ManualDrainSlots))
+			for _, slot := range state.ManualDrainSlots {
+				if slot < 1 {
+					continue
+				}
+				if slot >= maxSlots {
+					emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+					if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease {
+						continue
+					}
+				}
+				remainingManual = append(remainingManual, slot)
+			}
+			state.ManualDrainSlots = remainingManual
+		}
+
+		// Cross-check durable scheduler_leases so standbys that just won a slot
+		// are never marked retiring (SO-47) and slot holders missing registry
+		// heartbeats during DB contention keep their last-known state (SO-48).
+		leaseScanCeiling := max(s.maxTrackedScaleOutSlots(), max(state.DesiredSlots, maxSlots))
+		liveSlotLeaseOwners, liveLeaseHolders := s.listLiveExecutionSlotLeaseOwners(ctx, leaseScanCeiling)
+
+		// Build live slot map for load and queued-demand checks.
+		liveBySlot := make(map[int]storage.ControllerInstanceRecord, len(instances))
+		for _, inst := range instances {
+			if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= 0 {
+				liveBySlot[*inst.ExecutionSlot] = inst
+				s.rememberSlotInstanceRecord(*inst.ExecutionSlot, inst)
 			}
 		}
-	}
-
-	clearEmptyTicksForSlot := 0
-	if state.DesiredSlots > maxSlots && maxSlots >= 1 {
-		// 3a. Admin lowered max_slots: initiate drain for every worker slot >= maxSlots.
-		for targetSlot := maxSlots; targetSlot < state.DesiredSlots; targetSlot++ {
-			if targetSlot >= 1 && !slices.Contains(state.DrainingSlots, targetSlot) && !slices.Contains(state.RetiredSlots, targetSlot) {
-				state.DrainingSlots = append(state.DrainingSlots, targetSlot)
+		for slot, holderID := range liveSlotLeaseOwners {
+			if _, present := liveBySlot[slot]; present {
+				continue
+			}
+			if cached, ok := s.cachedSlotInstanceRecord(slot, holderID); ok {
+				slotCopy := slot
+				cached.ExecutionSlot = &slotCopy
+				liveBySlot[slot] = cached
+			} else {
+				slotCopy := slot
+				liveBySlot[slot] = storage.ControllerInstanceRecord{
+					ID:            holderID,
+					ExecutionSlot: &slotCopy,
+					State:         "accepting",
+				}
 			}
 		}
-	} else if !demandNeedsScaleOut && sustainedLowLoad && scaleInCooldownElapsed && state.DesiredSlots > 1 && len(state.DrainingSlots) == 0 && state.RetiringInstanceID == "" && !slices.Contains(state.ManualDrainSlots, targetInSlot) && !pinnedSlots[targetInSlot] {
-		// 3b. Sustained low load across all open slots: enter DrainingSlots first
-		// so in-flight placements/grants observe drain before transitioning to RetiredSlots.
-		state.DrainingSlots = append(state.DrainingSlots, targetInSlot)
-		clearEmptyTicksForSlot = targetInSlot
-	}
 
-	activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
-	if activeErr != nil {
-		return state, activeErr
-	}
-	clearScaleOutDemandNow := func() {
+		openSlots := make([]int, 0, state.DesiredSlots)
+		for slot := 0; slot < state.DesiredSlots; slot++ {
+			if slot >= 1 && (slices.Contains(state.DrainingSlots, slot) ||
+				slices.Contains(state.ManualDrainSlots, slot) ||
+				slices.Contains(state.RetiredSlots, slot)) {
+				continue
+			}
+			openSlots = append(openSlots, slot)
+		}
+
+		allOpenAboveScaleOut := len(openSlots) > 0
+		allOpenAbovePlacement := len(openSlots) > 0
+		allOpenBelowScaleIn := len(openSlots) > 0
+		lowThreshold := settings.PlacementThreshold - settings.ReleaseHysteresis
+		for _, slot := range openSlots {
+			inst, present := liveBySlot[slot]
+			if !present {
+				allOpenAboveScaleOut = false
+				allOpenAbovePlacement = false
+				allOpenBelowScaleIn = false
+				break
+			}
+			score := float64(inst.LoadScoreMilli) / 1000.0
+			if score < settings.ScaleOutThreshold {
+				allOpenAboveScaleOut = false
+			}
+			if score < settings.PlacementThreshold && strings.TrimSpace(inst.State) != "saturated" {
+				allOpenAbovePlacement = false
+			}
+			if score >= lowThreshold {
+				allOpenBelowScaleIn = false
+			}
+		}
+
+		hasDueUnboundQueuedRun := s.hasDueUnboundQueuedRun(now)
 		s.scaleOutDemandMu.Lock()
-		if clearScaleOutDemandSignals {
-			s.scaleOutHighLoadTicks = 0
-			s.scaleOutPlacementDemand = time.Time{}
-			s.scaleOutSessionRefusalAt = time.Time{}
+		recentPlacementDemand := !s.scaleOutPlacementDemand.IsZero() && now.Sub(s.scaleOutPlacementDemand) <= scaleOutDemandRecentWindow
+		recentSessionRefusal := !s.scaleOutSessionRefusalAt.IsZero() && now.Sub(s.scaleOutSessionRefusalAt) <= scaleOutDemandRecentWindow
+		nextHighLoadTicks := 0
+		if allOpenAboveScaleOut {
+			nextHighLoadTicks = s.scaleOutHighLoadTicks + 1
 		}
-		if clearEmptyTicksForSlot >= 1 {
-			s.scaleOutEmptyTicks[clearEmptyTicksForSlot] = 0
+		sustainedHighLoad := nextHighLoadTicks >= 2
+		targetInSlot := state.DesiredSlots - 1
+		nextTargetEmptyTicks := 0
+		if allOpenBelowScaleIn && targetInSlot >= 1 && !slices.Contains(state.ManualDrainSlots, targetInSlot) && !pinnedSlots[targetInSlot] {
+			curEmpty := 0
+			if s.scaleOutEmptyTicks != nil {
+				curEmpty = s.scaleOutEmptyTicks[targetInSlot]
+			}
+			nextTargetEmptyTicks = curEmpty + 1
 		}
+		sustainedLowLoad := targetInSlot >= 1 && !pinnedSlots[targetInSlot] && nextTargetEmptyTicks >= 2
 		s.scaleOutDemandMu.Unlock()
-	}
-	for slot := range activeSlots {
-		if slot >= state.DesiredSlots &&
-			!slices.Contains(state.DrainingSlots, slot) &&
-			!slices.Contains(state.ManualDrainSlots, slot) &&
-			!slices.Contains(state.RetiredSlots, slot) {
-			state.DrainingSlots = append(state.DrainingSlots, slot)
+
+		scaleOutCooldownElapsed := state.LastScaleOutAt == nil || now.Sub(*state.LastScaleOutAt) >= time.Duration(settings.ScaleOutCooldownSeconds)*time.Second
+		scaleInCooldownElapsed := (state.LastScaleInAt == nil || now.Sub(*state.LastScaleInAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second) &&
+			(state.LastScaleOutAt == nil || now.Sub(*state.LastScaleOutAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second)
+
+		var pinnedRestoreSlots []int
+		for slot := range pinnedSlots {
+			if slot < 1 || slot >= maxSlots || slices.Contains(state.ManualDrainSlots, slot) {
+				continue
+			}
+			if slices.Contains(state.DrainingSlots, slot) || (slot < state.DesiredSlots && slices.Contains(state.RetiredSlots, slot)) {
+				pinnedRestoreSlots = append(pinnedRestoreSlots, slot)
+			}
 		}
-	}
-	// 4. Standby pod retirement and Q2 readiness release gate.
-	prevRetiringID := state.RetiringInstanceID
-	prevHeldDesired := state.HeldDesiredReplicas
-	hasActiveDrain := len(state.DrainingSlots) > 0
-	if !hasActiveDrain {
-		for _, ms := range state.ManualDrainSlots {
-			if ms >= 1 && !slices.Contains(state.RetiredSlots, ms) {
-				hasActiveDrain = true
+		sort.Ints(pinnedRestoreSlots)
+		pinnedNeedsNextSlot := highestPinnedSlot >= 1 && highestPinnedSlot < maxSlots && highestPinnedSlot >= state.DesiredSlots
+
+		demandNeedsScaleOut := sustainedHighLoad ||
+			((hasDueUnboundQueuedRun || recentPlacementDemand || recentSessionRefusal) && allOpenAbovePlacement)
+
+		// 2. Scale-out: restore any pinned draining or retired slots first, then
+		// cancel auto-drain if active below maxSlots, or increment desired_slots up
+		// to maxSlots (or highestPinnedSlot).
+		restorableDraining := false
+		for _, d := range state.DrainingSlots {
+			if d >= 1 && d < maxSlots && !slices.Contains(state.ManualDrainSlots, d) {
+				restorableDraining = true
 				break
 			}
 		}
-	}
-	requiredReplicas := computeRequiredControllerReplicasWithActiveSlots(state, standbys, instances, activeSlots)
-	liveCount := len(instances)
-	observedPods := liveCount
-	var kubePods []KubePodRef
-	var k8sEnabled bool
-	var k8sErr error
-	runningObservedPods := liveCount
-	activeKubePods := 0
-	pendingKubePods := false
-	if liveCount > requiredReplicas || hasActiveDrain || state.RetiringInstanceID != "" {
-		kubePods, k8sEnabled, k8sErr = s.listControllerKubePodsForQ2(ctx)
-		if k8sEnabled && k8sErr == nil {
-			runningKubePods := 0
-			for i := range kubePods {
-				if !kubePods[i].Terminating {
+		nextOpenSlot := -1
+		for c := state.DesiredSlots; c < maxSlots; c++ {
+			if !slices.Contains(state.ManualDrainSlots, c) {
+				nextOpenSlot = c
+				break
+			}
+		}
+		canOpenNextSlot := nextOpenSlot >= 1
+		clearScaleOutDemandSignals := false
+		if len(pinnedRestoreSlots) > 0 {
+			clearScaleOutDemandSignals = true
+			for _, pinnedSlot := range pinnedRestoreSlots {
+				state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, pinnedSlot)
+				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, pinnedSlot)
+			}
+			t := now.UTC()
+			state.LastScaleOutAt = &t
+		}
+		if (pinnedNeedsNextSlot && canOpenNextSlot && scaleOutCooldownElapsed) ||
+			(len(pinnedRestoreSlots) == 0 && demandNeedsScaleOut && (restorableDraining || (canOpenNextSlot && scaleOutCooldownElapsed))) {
+			clearScaleOutDemandSignals = true
+			if len(pinnedRestoreSlots) == 0 && !pinnedNeedsNextSlot && demandNeedsScaleOut && restorableDraining {
+				slices.Sort(state.DrainingSlots)
+				restored := -1
+				for i := len(state.DrainingSlots) - 1; i >= 0; i-- {
+					if state.DrainingSlots[i] >= 1 && state.DrainingSlots[i] < maxSlots && !slices.Contains(state.ManualDrainSlots, state.DrainingSlots[i]) {
+						restored = state.DrainingSlots[i]
+						state.DrainingSlots = append(state.DrainingSlots[:i], state.DrainingSlots[i+1:]...)
+						break
+					}
+				}
+				if restored >= 1 {
+					state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, restored)
+					t := now.UTC()
+					state.LastScaleOutAt = &t
+				}
+			} else if canOpenNextSlot {
+				openedNonManual := false
+				for state.DesiredSlots < maxSlots {
+					newSlot := state.DesiredSlots
+					if slices.Contains(state.ManualDrainSlots, newSlot) {
+						state.DesiredSlots++
+						state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, newSlot)
+						if hasEmptinessReader {
+							if emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, newSlot); checkErr == nil && emptiness.WorkEmpty() {
+								if !slices.Contains(state.RetiredSlots, newSlot) {
+									state.RetiredSlots = append(state.RetiredSlots, newSlot)
+								}
+							}
+						}
+						continue
+					}
+					state.DesiredSlots++
+					state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, newSlot)
+					state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, newSlot)
+					openedNonManual = true
+					if (!pinnedNeedsNextSlot && newSlot >= nextOpenSlot) || (pinnedNeedsNextSlot && newSlot >= highestPinnedSlot) {
+						break
+					}
+				}
+				if openedNonManual {
+					t := now.UTC()
+					state.LastScaleOutAt = &t
+				}
+			}
+		}
+
+		clearEmptyTicksForSlot := 0
+		if state.DesiredSlots > maxSlots && maxSlots >= 1 {
+			// 3a. Admin lowered max_slots: initiate drain for every worker slot >= maxSlots.
+			for targetSlot := maxSlots; targetSlot < state.DesiredSlots; targetSlot++ {
+				if targetSlot >= 1 && !slices.Contains(state.DrainingSlots, targetSlot) && !slices.Contains(state.RetiredSlots, targetSlot) {
+					state.DrainingSlots = append(state.DrainingSlots, targetSlot)
+				}
+			}
+		} else if !demandNeedsScaleOut && sustainedLowLoad && scaleInCooldownElapsed && state.DesiredSlots > 1 && len(state.DrainingSlots) == 0 && state.RetiringInstanceID == "" && !slices.Contains(state.ManualDrainSlots, targetInSlot) && !pinnedSlots[targetInSlot] {
+			// 3b. Sustained low load across all open slots: enter DrainingSlots first
+			// so in-flight placements/grants observe drain before transitioning to RetiredSlots.
+			state.DrainingSlots = append(state.DrainingSlots, targetInSlot)
+			clearEmptyTicksForSlot = targetInSlot
+		}
+
+		activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
+		if activeErr != nil {
+			return state, activeErr
+		}
+		commitDemandState := func() {
+			s.scaleOutDemandMu.Lock()
+			if clearScaleOutDemandSignals {
+				s.scaleOutHighLoadTicks = 0
+				s.scaleOutPlacementDemand = time.Time{}
+				s.scaleOutSessionRefusalAt = time.Time{}
+			} else {
+				s.scaleOutHighLoadTicks = nextHighLoadTicks
+			}
+			if s.scaleOutEmptyTicks == nil {
+				s.scaleOutEmptyTicks = make(map[int]int)
+			}
+			if clearEmptyTicksForSlot >= 1 {
+				s.scaleOutEmptyTicks[clearEmptyTicksForSlot] = 0
+			} else if targetInSlot >= 1 {
+				s.scaleOutEmptyTicks[targetInSlot] = nextTargetEmptyTicks
+			}
+			s.scaleOutDemandMu.Unlock()
+		}
+		for slot := range activeSlots {
+			if slot >= state.DesiredSlots &&
+				!slices.Contains(state.DrainingSlots, slot) &&
+				!slices.Contains(state.ManualDrainSlots, slot) &&
+				!slices.Contains(state.RetiredSlots, slot) {
+				state.DrainingSlots = append(state.DrainingSlots, slot)
+			}
+		}
+		// 4. Standby pod retirement and Q2 readiness release gate.
+		prevRetiringID := state.RetiringInstanceID
+		prevHeldDesired := state.HeldDesiredReplicas
+		hasActiveDrain := len(state.DrainingSlots) > 0
+		if !hasActiveDrain {
+			for _, ms := range state.ManualDrainSlots {
+				if ms >= 1 && !slices.Contains(state.RetiredSlots, ms) {
+					hasActiveDrain = true
+					break
+				}
+			}
+		}
+		requiredReplicas := computeRequiredControllerReplicasWithActiveSlots(state, standbys, instances, activeSlots)
+		liveCount := len(instances)
+		observedPods := liveCount
+		var kubePods []KubePodRef
+		var k8sEnabled bool
+		var k8sErr error
+		runningObservedPods := liveCount
+		activeKubePods := 0
+		pendingKubePods := false
+		rollingUpdateInProgress := false
+		if liveCount > requiredReplicas || hasActiveDrain || state.RetiringInstanceID != "" {
+			kubePods, k8sEnabled, k8sErr = s.listControllerKubePodsForQ2(ctx)
+			if k8sEnabled && k8sErr == nil {
+				runningKubePods := 0
+				replicaSets := make(map[string]struct{})
+				for i := range kubePods {
+					phase := strings.TrimSpace(kubePods[i].Phase)
+					if strings.EqualFold(phase, "Failed") || strings.EqualFold(phase, "Succeeded") {
+						continue
+					}
+					if kubePods[i].Terminating {
+						continue
+					}
 					activeKubePods++
-					if strings.EqualFold(strings.TrimSpace(kubePods[i].Phase), "Pending") {
+					if rs := firstNonEmpty(strings.TrimSpace(kubePods[i].OwnerReplicaSetUID), strings.TrimSpace(kubePods[i].OwnerReplicaSetName)); rs != "" {
+						replicaSets[rs] = struct{}{}
+					}
+					if strings.EqualFold(phase, "Pending") {
 						pendingKubePods = true
 					} else {
 						runningKubePods++
 					}
 				}
-			}
-			if runningKubePods > runningObservedPods {
-				runningObservedPods = runningKubePods
-			}
-			if activeKubePods > observedPods {
-				observedPods = activeKubePods
-			}
-		}
-	}
-
-	if state.RetiringInstanceID != "" {
-		retiringInst, found := findControllerInstanceByID(instances, state.RetiringInstanceID)
-		if !found || retiringInst.ExecutionSlot != nil || hasActiveDrain || observedPods <= requiredReplicas {
-			state.RetiringInstanceID = ""
-		}
-	}
-
-	if observedPods > requiredReplicas && !hasActiveDrain {
-		if state.RetiringInstanceID == "" && liveCount > requiredReplicas && runningObservedPods > requiredReplicas {
-			if candidate := selectRetiringStandbyCandidate(instances, s.controllerID); candidate != "" {
-				state.RetiringInstanceID = candidate
-			}
-		}
-		if state.RetiringInstanceID != "" {
-			if s.retiringPodReadyToTerminateQ2(state.RetiringInstanceID, instances, kubePods, k8sEnabled, k8sErr) {
-				state.HeldDesiredReplicas = max(requiredReplicas, observedPods-1)
-			} else if prevRetiringID != "" && state.RetiringInstanceID == prevRetiringID &&
-				prevHeldDesired >= requiredReplicas && prevHeldDesired < observedPods &&
-				k8sEnabled && k8sErr == nil && !pendingKubePods && activeKubePods <= prevHeldDesired {
-				// Q2 already released this standby and Kubernetes deleted its pod
-				// while the controller_instances heartbeat TTL is still expiring.
-				// Never re-inflate HeldDesiredReplicas back to observedPods.
-				state.HeldDesiredReplicas = max(requiredReplicas, activeKubePods)
-			} else {
-				hold := max(requiredReplicas+1, observedPods)
-				if state.HeldDesiredReplicas < hold {
-					state.HeldDesiredReplicas = hold
+				if len(replicaSets) > 1 {
+					rollingUpdateInProgress = true
+				}
+				if runningKubePods > runningObservedPods {
+					runningObservedPods = runningKubePods
+				}
+				if activeKubePods > observedPods {
+					observedPods = activeKubePods
 				}
 			}
-		} else {
+		}
+
+		if state.RetiringInstanceID != "" {
+			retiringInst, found := findControllerInstanceByID(instances, state.RetiringInstanceID)
+			_, holdsLiveSlot := liveLeaseHolders[retiringInst.ID]
+			if !found || retiringInst.ExecutionSlot != nil || holdsLiveSlot || hasActiveDrain || observedPods <= requiredReplicas || rollingUpdateInProgress {
+				state.RetiringInstanceID = ""
+			}
+		}
+
+		if rollingUpdateInProgress {
 			hold := max(requiredReplicas, observedPods)
 			if state.HeldDesiredReplicas < hold {
 				state.HeldDesiredReplicas = hold
 			}
+		} else if observedPods > requiredReplicas && !hasActiveDrain {
+			if state.RetiringInstanceID == "" && liveCount > requiredReplicas && runningObservedPods > requiredReplicas {
+				if candidate := selectRetiringStandbyCandidate(instances, s.controllerID, liveLeaseHolders); candidate != "" {
+					state.RetiringInstanceID = candidate
+				}
+			}
+			if state.RetiringInstanceID != "" {
+				if s.retiringPodReadyToTerminateQ2(state.RetiringInstanceID, instances, kubePods, k8sEnabled, k8sErr) {
+					state.HeldDesiredReplicas = max(requiredReplicas, observedPods-1)
+				} else if prevRetiringID != "" && state.RetiringInstanceID == prevRetiringID &&
+					prevHeldDesired >= requiredReplicas && prevHeldDesired < observedPods &&
+					k8sEnabled && k8sErr == nil && !pendingKubePods && activeKubePods <= prevHeldDesired {
+					// Q2 already released this standby and Kubernetes deleted its pod
+					// while the controller_instances heartbeat TTL is still expiring.
+					// Never re-inflate HeldDesiredReplicas back to observedPods.
+					state.HeldDesiredReplicas = max(requiredReplicas, activeKubePods)
+				} else {
+					hold := max(requiredReplicas+1, observedPods)
+					if state.HeldDesiredReplicas < hold {
+						state.HeldDesiredReplicas = hold
+					}
+				}
+			} else {
+				hold := max(requiredReplicas, observedPods)
+				if state.HeldDesiredReplicas < hold {
+					state.HeldDesiredReplicas = hold
+				}
+			}
+		} else if hasActiveDrain {
+			hold := max(requiredReplicas, observedPods)
+			if state.HeldDesiredReplicas < hold {
+				state.HeldDesiredReplicas = hold
+			}
+		} else {
+			state.HeldDesiredReplicas = 0
 		}
-	} else if hasActiveDrain {
-		hold := max(requiredReplicas, observedPods)
-		if state.HeldDesiredReplicas < hold {
-			state.HeldDesiredReplicas = hold
-		}
-	} else {
-		state.HeldDesiredReplicas = 0
-	}
 
-	newBytes, _ := json.Marshal(state)
-	if string(origBytes) != string(newBytes) {
-		held, saved, saveErr := writer.SaveControllerScaleStateIfPrimaryLeaseHeld(ctx, term.ownerID, term.generation, state)
-		if saveErr != nil {
-			return state, saveErr
+		newBytes, _ := json.Marshal(state)
+		if string(origBytes) != string(newBytes) {
+			held, casMatched, saved, saveErr := saveControllerScaleStateWithCAS(ctx, s.store, term.ownerID, term.generation, state.Revision, state)
+			if saveErr != nil {
+				return state, saveErr
+			}
+			if !held {
+				return s.refreshScaleOutStateCache(ctx)
+			}
+			if !casMatched {
+				continue
+			}
+			commitDemandState()
+			s.setCachedScaleOutState(saved)
+			s.broadcastScaleStateToPeers(ctx, saved)
+			if s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest() {
+				s.launchBackground(func() {
+					s.runner.promotePendingTests()
+				})
+			}
+			return saved, nil
 		}
-		if !held {
-			return s.refreshScaleOutStateCache(ctx)
-		}
-		clearScaleOutDemandNow()
-		s.setCachedScaleOutState(saved)
-		s.broadcastScaleStateToPeers(ctx, saved)
+		commitDemandState()
+		s.setCachedScaleOutState(state)
 		if s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest() {
 			s.launchBackground(func() {
 				s.runner.promotePendingTests()
 			})
 		}
-		return saved, nil
+		return state, nil
 	}
-	clearScaleOutDemandNow()
-	s.setCachedScaleOutState(state)
-	if s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest() {
-		s.launchBackground(func() {
-			s.runner.promotePendingTests()
-		})
-	}
-	return state, nil
+	return s.refreshScaleOutStateCache(ctx)
 }
 
 func (s *Server) listControllerKubePodsForQ2(ctx context.Context) ([]KubePodRef, bool, error) {
@@ -1514,20 +1741,31 @@ func (s *Server) retiringPodReadyToTerminateQ2(retiringID string, instances []st
 		var matchedRetiringPod *KubePodRef
 		for i := range pods {
 			pod := pods[i]
-			if strings.EqualFold(strings.TrimSpace(pod.Phase), "Pending") {
-				return false
+			phase := strings.TrimSpace(pod.Phase)
+			if strings.EqualFold(phase, "Failed") || strings.EqualFold(phase, "Succeeded") {
+				continue
 			}
-			if pod.Name == retiringID ||
+			isMatch := pod.Name == retiringID ||
 				(pod.Name != "" && strings.HasPrefix(retiringID, pod.Name+"/")) ||
-				(retiringHost != "" && strings.TrimSpace(pod.IP) == retiringHost) {
-				matchedRetiringPod = &pod
+				(retiringHost != "" && strings.TrimSpace(pod.IP) == retiringHost)
+			if isMatch {
+				podCopy := pod
+				matchedRetiringPod = &podCopy
+				continue
+			}
+			if !pod.Terminating && (strings.EqualFold(phase, "Pending") || !pod.Ready) {
+				return false
 			}
 		}
 		if matchedRetiringPod == nil {
 			// Retiring instance still has a live controller heartbeat; fail closed until matched or expired.
 			return false
 		}
-		return !matchedRetiringPod.Ready || matchedRetiringPod.Terminating
+		if matchedRetiringPod.Terminating {
+			return true
+		}
+		return !matchedRetiringPod.Ready &&
+			strings.TrimSpace(matchedRetiringPod.Annotations[podDeletionCostAnnotationKey]) == podDeletionCostRetiringValue
 	}
 	return strings.TrimSpace(retiringInst.State) == "retiring"
 }
@@ -1541,10 +1779,13 @@ func findControllerInstanceByID(instances []storage.ControllerInstanceRecord, id
 	return storage.ControllerInstanceRecord{}, false
 }
 
-func selectRetiringStandbyCandidate(instances []storage.ControllerInstanceRecord, primaryID string) string {
+func selectRetiringStandbyCandidate(instances []storage.ControllerInstanceRecord, primaryID string, liveLeaseHolders map[string]int) string {
 	var candidates []storage.ControllerInstanceRecord
 	for _, inst := range instances {
 		if inst.ID == "" || inst.ID == primaryID || inst.ExecutionSlot != nil {
+			continue
+		}
+		if _, holdsSlot := liveLeaseHolders[inst.ID]; holdsSlot {
 			continue
 		}
 		candidates = append(candidates, inst)
@@ -1717,7 +1958,7 @@ func (s *Server) controllerLifecycleStateForMetrics() string {
 	if s == nil {
 		return "standby"
 	}
-	snap := s.sampleControllerLoad()
+	snap := s.sampleControllerLoadForMetrics()
 	var slot *int
 	if !s.haExecution || (s.leadership != nil && s.leadership.IsLeader()) {
 		held := 0
@@ -1849,7 +2090,7 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		return
 	}
 	reader, okR := s.store.(controllerScaleStateReader)
-	writer, okW := s.store.(controllerScaleStateWriter)
+	_, okW := s.store.(controllerScaleStateWriter)
 	if !okR || !okW {
 		writeError(w, http.StatusServiceUnavailable, "controller scale state store is unavailable")
 		return
@@ -1858,89 +2099,101 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 	if !termOK {
 		return
 	}
-	state, err := reader.GetControllerScaleStateContext(r.Context())
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "failed to load controller scale state")
-		return
-	}
-	var (
-		emptiness    storage.WorkerSlotEmptiness
-		hasEmptiness bool
-	)
-	if draining {
-		if emptinessReader, okE := s.store.(workerSlotEmptinessReader); okE {
-			if emp, empErr := emptinessReader.CheckWorkerSlotEmptinessContext(r.Context(), slot); empErr == nil {
-				emptiness = emp
-				hasEmptiness = true
-			}
+	var saved storage.ControllerScaleState
+	for casAttempt := 0; casAttempt < maxScaleStateCASRetries; casAttempt++ {
+		state, err := reader.GetControllerScaleStateContext(r.Context())
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "failed to load controller scale state")
+			return
 		}
-	}
-	if slot >= maxSlots {
-		if !draining {
-			if !slices.Contains(state.ManualDrainSlots, slot) && !slices.Contains(state.DrainingSlots, slot) {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
-				return
-			}
-		} else {
-			allowedOutOfRange := slot < max(s.scaleOutMaxSlots, state.DesiredSlots) ||
-				slices.Contains(state.ManualDrainSlots, slot) ||
-				slices.Contains(state.DrainingSlots, slot) ||
-				slices.Contains(state.RetiredSlots, slot) ||
-				(hasEmptiness && (!emptiness.WorkEmpty() || emptiness.LiveLease))
-			if !allowedOutOfRange {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
-				return
-			}
-		}
-	}
-	if draining {
-		if slot >= maxSlots && hasEmptiness && emptiness.WorkEmpty() && !emptiness.LiveLease {
-			state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
-			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, slot)
-			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
-			hasAboveMax := false
-			for _, sl := range state.DrainingSlots {
-				if sl >= maxSlots {
-					hasAboveMax = true
-					break
+		var (
+			emptiness    storage.WorkerSlotEmptiness
+			hasEmptiness bool
+		)
+		if draining {
+			if emptinessReader, okE := s.store.(workerSlotEmptinessReader); okE {
+				if emp, empErr := emptinessReader.CheckWorkerSlotEmptinessContext(r.Context(), slot); empErr == nil {
+					emptiness = emp
+					hasEmptiness = true
 				}
 			}
-			if !hasAboveMax {
-				for _, sl := range state.RetiredSlots {
+		}
+		if slot >= maxSlots {
+			if !draining {
+				if !slices.Contains(state.ManualDrainSlots, slot) && !slices.Contains(state.DrainingSlots, slot) {
+					writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
+					return
+				}
+			} else {
+				allowedOutOfRange := slot < max(s.scaleOutMaxSlots, state.DesiredSlots) ||
+					slices.Contains(state.ManualDrainSlots, slot) ||
+					slices.Contains(state.DrainingSlots, slot) ||
+					slices.Contains(state.RetiredSlots, slot) ||
+					(hasEmptiness && (!emptiness.WorkEmpty() || emptiness.LiveLease))
+				if !allowedOutOfRange {
+					writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
+					return
+				}
+			}
+		}
+		if draining {
+			if slot >= maxSlots && hasEmptiness && emptiness.WorkEmpty() && !emptiness.LiveLease {
+				state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
+				state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, slot)
+				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+				hasAboveMax := false
+				for _, sl := range state.DrainingSlots {
 					if sl >= maxSlots {
 						hasAboveMax = true
 						break
 					}
 				}
-			}
-			if !hasAboveMax && state.DesiredSlots > maxSlots {
-				state.DesiredSlots = maxSlots
+				if !hasAboveMax {
+					for _, sl := range state.RetiredSlots {
+						if sl >= maxSlots {
+							hasAboveMax = true
+							break
+						}
+					}
+				}
+				if !hasAboveMax && state.DesiredSlots > maxSlots {
+					state.DesiredSlots = maxSlots
+				}
+			} else {
+				if !slices.Contains(state.ManualDrainSlots, slot) {
+					state.ManualDrainSlots = append(state.ManualDrainSlots, slot)
+				}
+				if hasEmptiness && emptiness.WorkEmpty() && !slices.Contains(state.RetiredSlots, slot) {
+					state.RetiredSlots = append(state.RetiredSlots, slot)
+				}
 			}
 		} else {
-			if !slices.Contains(state.ManualDrainSlots, slot) {
-				state.ManualDrainSlots = append(state.ManualDrainSlots, slot)
-			}
-			if hasEmptiness && emptiness.WorkEmpty() && (!s.scaleOutAutoscaling || slot >= maxSlots) && !slices.Contains(state.RetiredSlots, slot) {
-				state.RetiredSlots = append(state.RetiredSlots, slot)
-			}
-		}
-	} else {
-		state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
-		if slot < maxSlots {
-			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, slot)
-			if slot < state.DesiredSlots || !s.scaleOutAutoscaling {
-				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+			state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
+			if slot < maxSlots {
+				state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, slot)
+				if slot < state.DesiredSlots || !s.scaleOutAutoscaling {
+					state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+				}
 			}
 		}
-	}
-	held, saved, saveErr := writer.SaveControllerScaleStateIfPrimaryLeaseHeld(r.Context(), term.ownerID, term.generation, state)
-	if saveErr != nil {
-		writeError(w, http.StatusServiceUnavailable, "failed to update controller scale state")
-		return
-	}
-	if !held {
-		writeScaleOutFencedMutationNotHeld(w)
-		return
+		held, casMatched, nextSaved, saveErr := saveControllerScaleStateWithCAS(r.Context(), s.store, term.ownerID, term.generation, state.Revision, state)
+		if saveErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "failed to update controller scale state")
+			return
+		}
+		if !held {
+			writeScaleOutFencedMutationNotHeld(w)
+			return
+		}
+		if !casMatched {
+			if casAttempt+1 == maxScaleStateCASRetries {
+				writeError(w, http.StatusConflict, "controller scale state changed concurrently; retry slot transition")
+				return
+			}
+			continue
+		}
+		saved = nextSaved
+		break
 	}
 	s.setCachedScaleOutState(saved)
 	s.broadcastScaleStateToPeers(r.Context(), saved)

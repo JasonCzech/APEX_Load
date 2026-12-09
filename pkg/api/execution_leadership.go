@@ -125,6 +125,7 @@ type executionLeadership struct {
 	leaseNameValue  atomic.Value
 	targetSlot      atomic.Int32
 	maxSlots        int
+	maxSlotsValue   atomic.Int32
 	scaleOutEnabled bool
 	ownerID         string
 	ttl             time.Duration
@@ -456,6 +457,7 @@ func (l *executionLeadership) setMaxSlots(maxSlots int) {
 	}
 	l.mu.Lock()
 	l.maxSlots = maxSlots
+	l.maxSlotsValue.Store(int32(maxSlots))
 	l.mu.Unlock()
 }
 
@@ -500,6 +502,7 @@ func newSlotRangeExecutionLeadership(store executionLeaseStore, ownerID string, 
 	}
 	l.leaseNameValue.Store(leaseName)
 	l.targetSlot.Store(int32(initialSlot))
+	l.maxSlotsValue.Store(int32(maxSlots))
 	l.lossDone = sync.NewCond(&l.mu)
 	return l
 }
@@ -527,11 +530,27 @@ func (l *executionLeadership) effectiveLeaseNameLocked() string {
 	return l.leaseName
 }
 
+func (l *executionLeadership) effectiveMaxSlots() int {
+	if l == nil {
+		return 1
+	}
+	if v := int(l.maxSlotsValue.Load()); v >= 1 {
+		return v
+	}
+	l.mu.Lock()
+	v := l.maxSlots
+	l.mu.Unlock()
+	if v < 1 {
+		return 1
+	}
+	return v
+}
+
 func (l *executionLeadership) slot() int {
 	if l == nil {
 		return 0
 	}
-	if l.maxSlots > 1 && !l.leader.Load() {
+	if l.effectiveMaxSlots() > 1 && !l.leader.Load() {
 		return 0
 	}
 	slot, ok := storage.ExecutionSlotForLeaseName(l.effectiveLeaseName())
@@ -1375,7 +1394,7 @@ func (l *executionLeadership) relinquish() {
 	if err := l.releaseLeaseToken(leaseName, leaseOwnerID); err != nil {
 		slog.Warn("failed to release execution leadership lease", "lease", leaseName, "owner", leaseOwnerID, "err", err)
 	}
-	if l.maxSlots > 1 {
+	if l.effectiveMaxSlots() > 1 {
 		l.mu.Lock()
 		if !l.leader.Load() && l.pendingLoss == 0 && l.pendingReleases == 0 {
 			l.setTargetSlotLocked(0)

@@ -140748,6 +140748,7 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "autoscaling_enabled": boolean;
             "controllers": Array<{
               "build_commit": string;
               "build_version": string;
@@ -140763,6 +140764,7 @@ export interface operations {
               "wrapping_key_status": string;
             }>;
             "generated_at": string;
+            "scale_out_enabled": boolean;
             "scale_state"?: ({
               "desired_replicas": number;
               "desired_slots": number;

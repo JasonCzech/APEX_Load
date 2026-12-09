@@ -471132,6 +471132,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  autoscaling_enabled:
+                    type: boolean
                   controllers:
                     type: array
                     items:
@@ -471185,6 +471187,8 @@ paths:
                   generated_at:
                     type: string
                     format: date-time
+                  scale_out_enabled:
+                    type: boolean
                   scale_state:
                     type: object
                     properties:
@@ -471242,8 +471246,10 @@ paths:
                       - standbys
                     nullable: true
                 required:
+                  - autoscaling_enabled
                   - controllers
                   - generated_at
+                  - scale_out_enabled
         "401":
           description: Authentication required or invalid.
           content:

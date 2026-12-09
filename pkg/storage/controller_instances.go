@@ -31,6 +31,11 @@ type ControllerInstanceRecord struct {
 	UpdatedAt         time.Time          `json:"updated_at"`
 }
 
+// ErrDuplicateControllerInstanceID indicates two distinct live controller pods
+// (different process nonce and internal address) attempted to register with
+// the same controller ID before the existing heartbeat expired.
+var ErrDuplicateControllerInstanceID = errors.New("duplicate live controller instance ID")
+
 // UpsertControllerInstanceContext records or refreshes a live controller
 // instance row using the database clock for heartbeat and expiration times, and
 // removes a bounded batch of expired rows.
@@ -96,12 +101,15 @@ func (s *SQLiteStore) UpsertControllerInstanceContext(ctx context.Context, recor
 		return ControllerInstanceRecord{}, fmt.Errorf("prune expired controller instances: %w", err)
 	}
 
-	var existingNonce string
-	var existingStarted time.Time
-	err = tx.QueryRowContext(ctx, `SELECT process_nonce, started_at FROM controller_instances WHERE id = ?`, record.ID).
-		Scan(&existingNonce, &existingStarted)
+	var existingNonce, existingAddr string
+	var existingStarted, existingExpires time.Time
+	err = tx.QueryRowContext(ctx, `SELECT process_nonce, internal_addr, started_at, expires_at FROM controller_instances WHERE id = ?`, record.ID).
+		Scan(&existingNonce, &existingAddr, &existingStarted, &existingExpires)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return ControllerInstanceRecord{}, fmt.Errorf("read existing controller instance: %w", err)
+	}
+	if err == nil && existingExpires.After(now) && existingNonce != "" && existingNonce != record.ProcessNonce && existingAddr != "" && record.InternalAddr != "" && existingAddr != record.InternalAddr {
+		return ControllerInstanceRecord{}, fmt.Errorf("%w: id=%q already active at %s until %s", ErrDuplicateControllerInstanceID, record.ID, existingAddr, existingExpires.UTC().Format(time.RFC3339))
 	}
 	startedAt := now
 	if err == nil && existingNonce == record.ProcessNonce && !existingStarted.IsZero() {

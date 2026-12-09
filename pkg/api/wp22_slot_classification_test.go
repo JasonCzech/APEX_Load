@@ -34,9 +34,10 @@ type multiSlotSessionLeaseEntry struct {
 
 type multiSlotMemoryLeaseStore struct {
 	*storage.SQLiteStore
-	mu           sync.Mutex
-	leases       map[string]storage.SchedulerLease
-	sessionSlots map[string]multiSlotSessionLeaseEntry
+	mu              sync.Mutex
+	leases          map[string]storage.SchedulerLease
+	sessionSlots    map[string]multiSlotSessionLeaseEntry
+	sweptTombstones map[string]storage.SweptReplaySessionTombstone
 }
 
 func newMultiSlotMemoryLeaseStore(t *testing.T, dbName string) *multiSlotMemoryLeaseStore {
@@ -47,9 +48,10 @@ func newMultiSlotMemoryLeaseStore(t *testing.T, dbName string) *multiSlotMemoryL
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return &multiSlotMemoryLeaseStore{
-		SQLiteStore:  store,
-		leases:       make(map[string]storage.SchedulerLease),
-		sessionSlots: make(map[string]multiSlotSessionLeaseEntry),
+		SQLiteStore:     store,
+		leases:          make(map[string]storage.SchedulerLease),
+		sessionSlots:    make(map[string]multiSlotSessionLeaseEntry),
+		sweptTombstones: make(map[string]storage.SweptReplaySessionTombstone),
 	}
 }
 
@@ -69,6 +71,7 @@ func (m *multiSlotMemoryLeaseStore) TryAcquireReplaySessionLeaseWithSlot(
 		return res, err
 	}
 	m.mu.Lock()
+	delete(m.sweptTombstones, strings.TrimSpace(sessionID))
 	m.sessionSlots[strings.TrimSpace(sessionID)] = multiSlotSessionLeaseEntry{
 		OwnerToken:          strings.TrimSpace(ownerToken),
 		ProjectID:           strings.TrimSpace(projectID),
@@ -145,6 +148,11 @@ func (m *multiSlotMemoryLeaseStore) LookupReplaySessionLeaseContext(ctx context.
 }
 
 func (m *multiSlotMemoryLeaseStore) SweepDeadSlotReplaySessionLeasesContext(ctx context.Context) (int64, error) {
+	swept, err := m.SweepDeadSlotReplaySessionLeasesDetailedContext(ctx)
+	return int64(len(swept)), err
+}
+
+func (m *multiSlotMemoryLeaseStore) SweepDeadSlotReplaySessionLeasesDetailedContext(ctx context.Context) ([]storage.SweptReplaySessionTombstone, error) {
 	now := time.Now().UTC()
 	type sweepCandidate struct {
 		id    string
@@ -159,7 +167,7 @@ func (m *multiSlotMemoryLeaseStore) SweepDeadSlotReplaySessionLeasesContext(ctx 
 	}
 	m.mu.Unlock()
 
-	var swept int64
+	var swept []storage.SweptReplaySessionTombstone
 	for _, c := range candidates {
 		leaseName := storage.ExecutionLeaseName
 		if c.entry.ExecutionSlot >= 1 {
@@ -174,13 +182,42 @@ func (m *multiSlotMemoryLeaseStore) SweepDeadSlotReplaySessionLeasesContext(ctx 
 			continue
 		}
 		if ok, err := m.SQLiteStore.ReleaseReplaySessionLease(ctx, c.id, c.entry.OwnerToken, c.entry.ProjectID); err == nil && ok {
+			tomb := storage.SweptReplaySessionTombstone{
+				SessionID:     c.id,
+				ProjectID:     normalizeProjectID(c.entry.ProjectID),
+				ExecutionSlot: c.entry.ExecutionSlot,
+				ExpiresAt:     now.Add(2 * time.Hour),
+			}
 			m.mu.Lock()
 			delete(m.sessionSlots, c.id)
+			if m.sweptTombstones == nil {
+				m.sweptTombstones = make(map[string]storage.SweptReplaySessionTombstone)
+			}
+			m.sweptTombstones[c.id] = tomb
 			m.mu.Unlock()
-			swept++
+			swept = append(swept, tomb)
 		}
 	}
 	return swept, nil
+}
+
+func (m *multiSlotMemoryLeaseStore) LookupSweptReplaySessionTombstone(sessionID string) (storage.SweptReplaySessionTombstone, bool) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return storage.SweptReplaySessionTombstone{}, false
+	}
+	now := time.Now().UTC()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sweptTombstones != nil {
+		if tomb, ok := m.sweptTombstones[sessionID]; ok {
+			if tomb.ExpiresAt.After(now) {
+				return tomb, true
+			}
+			delete(m.sweptTombstones, sessionID)
+		}
+	}
+	return m.SQLiteStore.LookupSweptReplaySessionTombstone(sessionID)
 }
 
 func (m *multiSlotMemoryLeaseStore) TryAcquireSchedulerLease(name, ownerID string, now time.Time, ttl time.Duration) (bool, error) {
@@ -409,6 +446,29 @@ func TestWP22ClassificationCoversAllLeaseAndPredicateFiles(t *testing.T) {
 		"requireScaleOutPrimaryLeader":  true,
 	}
 
+	docRows := make(map[string]map[string]bool)
+	for _, line := range strings.Split(docText, "\n") {
+		if !strings.HasPrefix(line, "| `pkg/") {
+			continue
+		}
+		parts := strings.Split(line, "|")
+		if len(parts) < 4 {
+			continue
+		}
+		repoRel := strings.Trim(strings.TrimSpace(parts[1]), "`")
+		symCol := strings.TrimSpace(parts[2])
+		docSyms := make(map[string]bool)
+		for _, tok := range strings.FieldsFunc(symCol, func(r rune) bool {
+			return r == ',' || r == '`' || r == ' ' || r == '\t'
+		}) {
+			if targets[tok] {
+				docSyms[tok] = true
+			}
+		}
+		docRows[repoRel] = docSyms
+	}
+
+	seenCode := make(map[string]bool)
 	for _, relDir := range []string{".", filepath.Join("..", "storage")} {
 		files, err := filepath.Glob(filepath.Join(relDir, "*.go"))
 		if err != nil {
@@ -423,16 +483,15 @@ func TestWP22ClassificationCoversAllLeaseAndPredicateFiles(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse %s: %v", file, err)
 			}
-			used := false
+			foundSyms := make(map[string]bool)
 			ast.Inspect(parsed, func(node ast.Node) bool {
 				ident, ok := node.(*ast.Ident)
 				if ok && targets[ident.Name] {
-					used = true
-					return false
+					foundSyms[ident.Name] = true
 				}
 				return true
 			})
-			if !used {
+			if len(foundSyms) == 0 {
 				continue
 			}
 			clean := filepath.ToSlash(filepath.Clean(file))
@@ -442,9 +501,27 @@ func TestWP22ClassificationCoversAllLeaseAndPredicateFiles(t *testing.T) {
 			} else {
 				repoRel = "pkg/api/" + filepath.Base(clean)
 			}
-			if !strings.Contains(docText, "`"+repoRel+"`") {
+			seenCode[repoRel] = true
+			docSyms, exists := docRows[repoRel]
+			if !exists {
 				t.Errorf("unclassified lease/predicate reference in %s: add entry to %s", repoRel, docPath)
+				continue
 			}
+			for sym := range foundSyms {
+				if !docSyms[sym] {
+					t.Errorf("%s uses %s in Go AST, but %s does not list it", repoRel, sym, docPath)
+				}
+			}
+			for sym := range docSyms {
+				if !foundSyms[sym] {
+					t.Errorf("%s lists stale symbol %s for %s", docPath, sym, repoRel)
+				}
+			}
+		}
+	}
+	for repoRel := range docRows {
+		if !seenCode[repoRel] {
+			t.Errorf("%s lists %s, which has no matching target predicate/lease symbol", docPath, repoRel)
 		}
 	}
 }

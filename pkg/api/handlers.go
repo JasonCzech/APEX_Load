@@ -2340,6 +2340,10 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
+	if ceilingErr := validateScaleOutMaxSlotsCeiling(s.scaleOutEnabled, s.scaleOutMaxSlots, decoded.Settings.ControllerScaling.MaxSlots); ceilingErr != nil {
+		writeError(w, http.StatusBadRequest, ceilingErr.Error())
+		return
+	}
 	ifMatchRevision, err := parseSystemSettingsIfMatch(r.Header.Get("If-Match"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

@@ -2377,17 +2377,21 @@ func (tr *TestRunner) effectiveScaleOutMaxSlots() int {
 	if tr == nil || !tr.scaleOutEnabled {
 		return 1
 	}
+	deployedCap := tr.scaleOutMaxSlots
+	if deployedCap > 64 {
+		deployedCap = 64
+	}
 	if configured := tr.GetSystemSettings().ControllerScaling.MaxSlots; configured >= 1 {
 		if configured > 64 {
-			return 64
+			configured = 64
+		}
+		if deployedCap >= 1 && configured > deployedCap {
+			return deployedCap
 		}
 		return configured
 	}
-	if tr.scaleOutMaxSlots >= 1 {
-		if tr.scaleOutMaxSlots > 64 {
-			return 64
-		}
-		return tr.scaleOutMaxSlots
+	if deployedCap >= 1 {
+		return deployedCap
 	}
 	return 8
 }

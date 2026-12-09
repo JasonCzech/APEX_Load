@@ -1,10 +1,7 @@
 package api
 
-import "github.com/jasonczech/apexload/pkg/recordbridge"
-
-import "github.com/jasonczech/apexload/pkg/internal/importreview"
-
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +10,8 @@ import (
 	"github.com/jasonczech/apexload/pkg/convert/correlate"
 	"github.com/jasonczech/apexload/pkg/convert/sample"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/internal/importreview"
+	"github.com/jasonczech/apexload/pkg/recordbridge"
 	"github.com/jasonczech/apexload/pkg/recorder"
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -277,6 +276,16 @@ func (s *Server) attestRecordingBaselineCapture(
 				return nil, errRecordingCaptureSourceNotFound
 			}
 			return nil, fmt.Errorf("%w: headed-browser drafts must be saved through the server-side browser conversion endpoint", errRecordingCaptureUnattested)
+		}
+	}
+	if s.scaleOutEnabled {
+		for _, recording := range s.listPeerBrowserRecordings(context.Background(), "") {
+			if recording != nil && recording.ID == sessionID {
+				if normalizeProjectID(recording.ProjectID) != normalizeProjectID(scriptProjectID) {
+					return nil, errRecordingCaptureSourceNotFound
+				}
+				return nil, fmt.Errorf("%w: headed-browser drafts must be saved through the server-side browser conversion endpoint", errRecordingCaptureUnattested)
+			}
 		}
 	}
 	if s.recorder == nil {

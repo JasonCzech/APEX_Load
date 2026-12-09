@@ -2,26 +2,32 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol/browser"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
-const deadSlotReplaySessionSweepInterval = 5 * time.Second
+const (
+	deadSlotReplaySessionSweepInterval    = 5 * time.Second
+	deadReplaySessionTombstoneCacheTTL    = 2 * time.Hour
+	deadReplaySessionTombstoneCachePrefix = "replay-session-host-lost:"
+)
 
 type deadSlotReplaySessionSweeper interface {
 	SweepDeadSlotReplaySessionLeasesContext(ctx context.Context) (int64, error)
 }
 
+type detailedDeadSlotReplaySessionSweeper interface {
+	SweepDeadSlotReplaySessionLeasesDetailedContext(ctx context.Context) ([]storage.SweptReplaySessionTombstone, error)
+}
+
 func (s *Server) sweepDeadSlotReplaySessionLeases(ctx context.Context) (int64, error) {
 	if s == nil || s.store == nil || !s.scaleOutEnabled || !s.isPrimaryExecutionLeader() {
-		return 0, nil
-	}
-	sweeper, ok := s.store.(deadSlotReplaySessionSweeper)
-	if !ok {
 		return 0, nil
 	}
 	if ctx == nil {
@@ -29,6 +35,27 @@ func (s *Server) sweepDeadSlotReplaySessionLeases(ctx context.Context) (int64, e
 	}
 	sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if detailed, ok := s.store.(detailedDeadSlotReplaySessionSweeper); ok && detailed != nil {
+		swept, err := detailed.SweepDeadSlotReplaySessionLeasesDetailedContext(sweepCtx)
+		if err != nil {
+			return 0, err
+		}
+		if s.cache != nil {
+			for _, item := range swept {
+				if item.SessionID == "" {
+					continue
+				}
+				if encoded, mErr := json.Marshal(item); mErr == nil {
+					_ = s.cache.SetCollectorSnapshot(sweepCtx, deadReplaySessionTombstoneCachePrefix+item.SessionID, encoded, deadReplaySessionTombstoneCacheTTL)
+				}
+			}
+		}
+		return int64(len(swept)), nil
+	}
+	sweeper, ok := s.store.(deadSlotReplaySessionSweeper)
+	if !ok {
+		return 0, nil
+	}
 	return sweeper.SweepDeadSlotReplaySessionLeasesContext(sweepCtx)
 }
 

@@ -331,20 +331,27 @@ func (s *BrowserRecordingSession) takeRemovalCleanupLocked() browserRecordingCle
 }
 
 func (c browserRecordingCleanup) finishLiveStop(retention time.Duration) {
-	if c.leaseCancel != nil {
-		c.leaseCancel()
-	}
-	if c.releaseExecCtx != nil {
-		c.releaseExecCtx()
-	}
 	if c.reservation != nil && retention > 0 {
-		if err := c.reservation.retainForTerminal(retention); err != nil {
+		retainErr := c.reservation.retainForTerminal(retention)
+		if c.leaseCancel != nil {
+			c.leaseCancel()
+		}
+		if c.releaseExecCtx != nil {
+			c.releaseExecCtx()
+		}
+		if retainErr != nil {
 			c.reservation.releaseAll()
 			if c.releaseID != nil {
 				c.releaseID()
 			}
 		}
 		return
+	}
+	if c.leaseCancel != nil {
+		c.leaseCancel()
+	}
+	if c.releaseExecCtx != nil {
+		c.releaseExecCtx()
 	}
 	if c.reservation != nil {
 		c.reservation.releaseAll()
