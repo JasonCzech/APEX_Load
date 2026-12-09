@@ -389,14 +389,11 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 				rsl.state = ?
 				OR (
 					rsl.state = ?
-					AND (
-						rsl.execution_lease_owner = ''
-						OR EXISTS (
-							SELECT 1 FROM scheduler_leases sl
-							WHERE sl.name = ?
-							  AND sl.expires_at > ?
-							  AND ` + sqlLeaseOwnerProcessKey("sl.owner_id") + ` = ` + sqlLeaseOwnerProcessKey("rsl.execution_lease_owner") + `
-						)
+					AND EXISTS (
+						SELECT 1 FROM scheduler_leases sl
+						WHERE sl.name = ?
+						  AND sl.expires_at > ?
+						  AND (rsl.execution_lease_owner = '' OR ` + sqlLeaseOwnerProcessKey("sl.owner_id") + ` = ` + sqlLeaseOwnerProcessKey("rsl.execution_lease_owner") + `)
 					)
 				)
 			  )),
@@ -503,14 +500,11 @@ func (s *SQLiteStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, 
 			rsl.state = ?
 			OR (
 				rsl.state = ?
-				AND (
-					rsl.execution_lease_owner = ''
-					OR EXISTS (
-						SELECT 1 FROM scheduler_leases sl
-						WHERE sl.name = (? || CAST(rsl.execution_slot AS TEXT))
-						  AND sl.expires_at > ?
-						  AND `+sqlLeaseOwnerProcessKey("sl.owner_id")+` = `+sqlLeaseOwnerProcessKey("rsl.execution_lease_owner")+`
-					)
+				AND EXISTS (
+					SELECT 1 FROM scheduler_leases sl
+					WHERE sl.name = (? || CAST(rsl.execution_slot AS TEXT))
+					  AND sl.expires_at > ?
+					  AND (rsl.execution_lease_owner = '' OR `+sqlLeaseOwnerProcessKey("sl.owner_id")+` = `+sqlLeaseOwnerProcessKey("rsl.execution_lease_owner")+`)
 				)
 			)
 		  )`, now, replaySessionStateActive, replaySessionStateRetained, WorkerExecutionLeasePrefix, now); err != nil {

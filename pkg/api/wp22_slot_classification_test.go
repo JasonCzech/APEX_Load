@@ -177,7 +177,7 @@ func (m *multiSlotMemoryLeaseStore) SweepDeadSlotReplaySessionLeasesDetailedCont
 		if err != nil {
 			continue
 		}
-		alive := found && !state.Expired && state.ExpiresAt.After(now) && (c.entry.ExecutionLeaseOwner == "" || state.OwnerID == c.entry.ExecutionLeaseOwner)
+		alive := found && !state.Expired && state.ExpiresAt.After(now) && (c.entry.ExecutionLeaseOwner == "" || storage.SameExecutionLeaseProcess(state.OwnerID, c.entry.ExecutionLeaseOwner))
 		if alive {
 			continue
 		}

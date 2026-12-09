@@ -400,10 +400,11 @@ func TestR6SO35PeerCommandTimeout(t *testing.T) {
 		t.Fatal("expected peerKeyRing on primary")
 	}
 
+	slowPeerAddr := strings.TrimPrefix(slowPeer.URL, "http://")
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	code, _, err := primary.srv.postInternalPeerCommandToControllerAddr(ctx, "slow-peer", slowPeer.URL, "ping", map[string]any{}, nil, 4096)
+	code, _, err := primary.srv.postInternalPeerCommandToControllerAddr(ctx, "slow-peer", slowPeerAddr, "ping", map[string]any{}, nil, 4096)
 	elapsed := time.Since(start)
 	if err == nil || code != http.StatusServiceUnavailable {
 		t.Fatalf("postInternalPeerCommandToControllerAddr(slow) = (%d, %v), want 503 + timeout error", code, err)

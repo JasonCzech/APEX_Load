@@ -186,7 +186,7 @@ func (s *Server) websocketBoundedScopedAuthorizerDetailed(r *http.Request) func(
 			defer cancel()
 			current, err := s.revalidateEntraRequest(r.WithContext(ctx), settings)
 			if err != nil {
-				if isTransientWSStoreAuthError(ctx, nil) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				if isTransientWSStoreAuthError(ctx, err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 					return false, true
 				}
 				return false, false

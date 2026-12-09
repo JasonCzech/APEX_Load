@@ -212,12 +212,9 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 		}
 	}
 	for slot := range candidateSlots {
-		obs := s.observeExecutionLeaseForSlot(slot)
 		_, inInst := instanceSlots[slot]
 		if strictLiveWorkers {
-			if obs == nil || obs.State == executionLeaseStateUnavailable || (inInst && obs.State != executionLeaseStateHeld) {
-				obs = s.observeExecutionLeaseForSlotFresh(slot)
-			}
+			obs := s.observeExecutionLeaseForSlotFresh(slot)
 			if obs == nil || obs.State == executionLeaseStateUnavailable {
 				return nil, fmt.Errorf("observe worker slot %d execution lease for recording verification: lease state unavailable", slot)
 			}
@@ -227,6 +224,7 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 			}
 			continue
 		}
+		obs := s.observeExecutionLeaseForSlot(slot)
 		if obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
 			slots[slot] = struct{}{}
 			liveWorkerSlots[slot] = struct{}{}
