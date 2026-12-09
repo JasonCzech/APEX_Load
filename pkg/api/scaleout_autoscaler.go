@@ -1724,7 +1724,7 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusConflict, "controller scale-out mode is disabled")
 		return
 	}
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	slotText := strings.TrimSpace(r.PathValue("slot"))
@@ -1748,9 +1748,8 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusServiceUnavailable, "controller scale state store is unavailable")
 		return
 	}
-	term, termErr := s.runner.captureExecutionLeaseTerm()
-	if termErr != nil {
-		writeNotExecutionLeader(w, "", termErr)
+	term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+	if !termOK {
 		return
 	}
 	state, err := reader.GetControllerScaleStateContext(r.Context())
@@ -1834,7 +1833,7 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		return
 	}
 	if !held {
-		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		writeScaleOutFencedMutationNotHeld(w)
 		return
 	}
 	s.setCachedScaleOutState(saved)

@@ -53,7 +53,7 @@ func (tr *TestRunner) countActiveVUsersForProjectLocked(projectID string) int {
 			continue
 		}
 		if testReservesRuntimeCapacity(test) {
-			total = saturatingAddNonNegative(total, reservedRuntimeCapacityVUsers(test))
+			total = saturatingAddNonNegative(total, tr.reservedRuntimeCapacityVUsers(test))
 		}
 	}
 	return total
@@ -113,10 +113,20 @@ func (tr *TestRunner) countActiveVUsersOnPoolForProjectLocked(poolID, projectID 
 			continue
 		}
 		if testReservesRuntimeCapacity(test) {
-			total = saturatingAddNonNegative(total, reservedRuntimeCapacityVUsers(test))
+			total = saturatingAddNonNegative(total, tr.reservedRuntimeCapacityVUsers(test))
 		}
 	}
 	return total
+}
+
+func (tr *TestRunner) reservedRuntimeCapacityVUsers(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	if tr != nil && !tr.scaleOutEnabled {
+		return managedTestCapacityVUsers(test)
+	}
+	return reservedRuntimeCapacityVUsers(test)
 }
 
 func (tr *TestRunner) evaluatePoolQuotaBlockWithQuotaLocked(test *ManagedTest, excludeTestID string, quota storage.PoolProjectQuota, ok bool) (bool, string) {
@@ -133,7 +143,7 @@ func (tr *TestRunner) evaluatePoolQuotaBlockWithQuotaLocked(test *ManagedTest, e
 		if existing, ok := tr.tests[excludeTestID]; ok && testReservesRuntimeCapacity(existing) &&
 			testAssignedPoolID(existing) == poolID && normalizeProjectID(existing.ProjectID) == normalizeProjectID(test.ProjectID) {
 			activeTests--
-			activeVUsers -= reservedRuntimeCapacityVUsers(existing)
+			activeVUsers -= tr.reservedRuntimeCapacityVUsers(existing)
 		}
 	}
 	if quota.MaxConcurrentTests > 0 && activeTests >= quota.MaxConcurrentTests {
@@ -267,7 +277,7 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacement
 		if existing, ok := tr.tests[excludeTestID]; ok && testReservesRuntimeCapacity(existing) {
 			globalActiveTests--
 			projectActiveTests--
-			projectActiveVUsers -= reservedRuntimeCapacityVUsers(existing)
+			projectActiveVUsers -= tr.reservedRuntimeCapacityVUsers(existing)
 		}
 	}
 	maxConcurrent := tr.settings.General.MaxConcurrentTests

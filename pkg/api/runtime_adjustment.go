@@ -454,7 +454,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
 	windowExtended := targetWindowEnd != nil && (previousWindowEnd == nil || targetWindowEnd.After(*previousWindowEnd))
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, projection, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
 	tr.mu.RUnlock()
 
 	var quotaAdj runtimeQuotaAdjustment

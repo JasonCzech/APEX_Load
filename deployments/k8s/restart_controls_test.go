@@ -45,7 +45,7 @@ func TestRestartControlsGrantOnlyScopedRBAC(t *testing.T) {
 				got[key] = verbs
 			}
 			want := map[string][]string{
-				"/pods":                                {"delete", "get", "list", "patch"},
+				"/pods":                                {"delete", "get", "list"},
 				"/resourcequotas":                      {"get", "list"},
 				"keda.sh/scaledobjects":                {"list"},
 				"autoscaling/horizontalpodautoscalers": {"list"},
@@ -677,7 +677,7 @@ func assertRenderedRestartRBAC(t *testing.T, docs []workloadManifest, serviceAcc
 		got[key] = verbs
 	}
 	want := map[string][]string{
-		"/pods":                                {"delete", "get", "list", "patch"},
+		"/pods":                                {"delete", "get", "list"},
 		"/resourcequotas":                      {"get", "list"},
 		"keda.sh/scaledobjects":                {"list"},
 		"autoscaling/horizontalpodautoscalers": {"list"},

@@ -40,12 +40,12 @@ func TestLoadControllerScaleOutConfig(t *testing.T) {
 		env  map[string]string
 	}{
 		{"invalid bool", map[string]string{"APEXLOAD_CONTROLLER_SCALE_OUT": "maybe"}},
-		{"zero slots", map[string]string{"APEXLOAD_CONTROLLER_MAX_SLOTS": "0"}},
-		{"too many slots", map[string]string{"APEXLOAD_CONTROLLER_MAX_SLOTS": "65"}},
-		{"non-int slots", map[string]string{"APEXLOAD_CONTROLLER_MAX_SLOTS": "abc"}},
-		{"negative standbys", map[string]string{"APEXLOAD_CONTROLLER_STANDBYS": "-1"}},
-		{"too many standbys", map[string]string{"APEXLOAD_CONTROLLER_STANDBYS": "65"}},
-		{"invalid peer scheme", map[string]string{"APEXLOAD_CONTROLLER_PEER_SCHEME": "ftp"}},
+		{"zero slots", map[string]string{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_CONTROLLER_MAX_SLOTS": "0"}},
+		{"too many slots", map[string]string{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_CONTROLLER_MAX_SLOTS": "65"}},
+		{"non-int slots", map[string]string{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_CONTROLLER_MAX_SLOTS": "abc"}},
+		{"negative standbys", map[string]string{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_CONTROLLER_STANDBYS": "-1"}},
+		{"too many standbys", map[string]string{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_CONTROLLER_STANDBYS": "65"}},
+		{"invalid peer scheme", map[string]string{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_CONTROLLER_PEER_SCHEME": "ftp"}},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,6 +53,23 @@ func TestLoadControllerScaleOutConfig(t *testing.T) {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
+	}
+
+	// With scale-out disabled (or unset), unused scale-out env typos must not block startup.
+	ignoredWhenDisabled := map[string]string{
+		"APEXLOAD_CONTROLLER_SCALE_OUT":            "false",
+		"APEXLOAD_CONTROLLER_AUTOSCALING":          "not-a-bool",
+		"APEXLOAD_CONTROLLER_MAX_SLOTS":            "0",
+		"APEXLOAD_CONTROLLER_STANDBYS":             "-1",
+		"APEXLOAD_CONTROLLER_PEER_SCHEME":          "ftp",
+		"APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME": "https://bad host/path",
+	}
+	cfg, err = LoadControllerScaleOutConfig(func(k string) string { return ignoredWhenDisabled[k] })
+	if err != nil {
+		t.Fatalf("LoadControllerScaleOutConfig with scale-out disabled returned unexpected error: %v", err)
+	}
+	if cfg.Enabled {
+		t.Fatalf("expected cfg.Enabled=false, got %+v", cfg)
 	}
 }
 
@@ -139,10 +156,14 @@ func TestValidateStartupPrerequisitesAndPeerKeyRing(t *testing.T) {
 
 func TestControllerScaleOutPeerTLSServerName(t *testing.T) {
 	cfg, err := LoadControllerScaleOutConfig(func(k string) string {
-		if k == "APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME" {
+		switch k {
+		case "APEXLOAD_CONTROLLER_SCALE_OUT":
+			return "true"
+		case "APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME":
 			return " apexload-controller.prod.svc.cluster.local "
+		default:
+			return ""
 		}
-		return ""
 	})
 	if err != nil {
 		t.Fatalf("valid PeerTLSServerName returned error: %v", err)
@@ -152,10 +173,14 @@ func TestControllerScaleOutPeerTLSServerName(t *testing.T) {
 	}
 	for _, bad := range []string{"https://ctrl.local", "ctrl.local:8080", "bad name", "ctrl/path"} {
 		if _, err := LoadControllerScaleOutConfig(func(k string) string {
-			if k == "APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME" {
+			switch k {
+			case "APEXLOAD_CONTROLLER_SCALE_OUT":
+				return "true"
+			case "APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME":
 				return bad
+			default:
+				return ""
 			}
-			return ""
 		}); err == nil {
 			t.Fatalf("expected invalid APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME=%q to fail", bad)
 		}

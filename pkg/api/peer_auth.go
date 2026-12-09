@@ -559,7 +559,16 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 	if !sawAny {
 		return r.WithContext(context.WithValue(r.Context(), peerVerifyCheckedContextKey{}, true)), true
 	}
-	if s == nil || !s.scaleOutEnabled || s.peerKeyRing == nil {
+	if s == nil || !s.scaleOutEnabled {
+		// With scale-out disabled, strip any spoofed X-APEXLoad-Peer-* headers
+		// without changing normal API error behavior; internal commands still fail closed.
+		if isInternalPeerCommandRequest(r) {
+			writePeerAuthFailure(w)
+			return r, false
+		}
+		return r.WithContext(context.WithValue(r.Context(), peerVerifyCheckedContextKey{}, true)), true
+	}
+	if s.peerKeyRing == nil {
 		writePeerAuthFailure(w)
 		return r, false
 	}

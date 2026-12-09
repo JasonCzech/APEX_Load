@@ -438,6 +438,10 @@ type TestRunner struct {
 	// add contention without improving liveness.
 	pendingPromotionRetryActive bool
 	pendingPromotionRetryTerm   executionLeaseTerm
+	reconcilePendingMu          sync.Mutex
+	reconcilePendingActive      bool
+	reconcilePendingDirty       bool
+	reconcilePendingPassHook    func(pass int)
 	// scriptShakeoutFingerprintKey authenticates exact executable inputs only
 	// inside this controller process. Durable evidence receives a separately
 	// disclosure-safe digest so low-entropy credentials never become a public

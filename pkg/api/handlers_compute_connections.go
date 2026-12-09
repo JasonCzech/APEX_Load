@@ -111,7 +111,7 @@ func (s *Server) requireCloudStore(w http.ResponseWriter) (storage.CloudConnecti
 }
 
 func (s *Server) handleCreateCloudConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireCloudStore(w)
@@ -140,10 +140,9 @@ func (s *Server) handleCreateCloudConnection(w http.ResponseWriter, r *http.Requ
 	}
 	if fencedStore, ok := store.(interface {
 		CreateCloudConnectionIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection) (bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		held, createErr := fencedStore.CreateCloudConnectionIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection)
@@ -152,7 +151,7 @@ func (s *Server) handleCreateCloudConnection(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else if err := store.CreateCloudConnection(connection); err != nil {
@@ -188,7 +187,7 @@ func (s *Server) handleGetCloudConnection(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireCloudStore(w)
@@ -223,16 +222,15 @@ func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Requ
 	)
 	if fencedStore, ok := store.(interface {
 		UpdateCloudConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection, time.Time) (bool, bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		var held bool
 		held, updated, updErr = fencedStore.UpdateCloudConnectionIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection, req.UpdatedAt)
 		if updErr == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -250,7 +248,7 @@ func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteCloudConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireCloudStore(w)
@@ -264,16 +262,15 @@ func (s *Server) handleDeleteCloudConnection(w http.ResponseWriter, r *http.Requ
 	)
 	if fencedStore, ok := store.(interface {
 		DeleteCloudConnectionIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		var held bool
 		held, deleted, err = fencedStore.DeleteCloudConnectionIfUnreferencedIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
 		if err == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -467,7 +464,7 @@ func (s *Server) validateExecutionTargetSlotRequest(reqSlot *int) error {
 }
 
 func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireExecutionTargetStore(w)
@@ -516,11 +513,10 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	}
 	if fencedStore, ok := store.(interface {
 		CreateExecutionTargetIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget) (bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			s.slotTopologyMu.Unlock()
-			writeNotExecutionLeader(w, "", termErr)
 			return
 		}
 		held, createErr := fencedStore.CreateExecutionTargetIfLeaseHeld(r.Context(), term.ownerID, term.generation, target)
@@ -530,7 +526,7 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -589,7 +585,7 @@ func (s *Server) handleGetExecutionTarget(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireExecutionTargetStore(w)
@@ -656,18 +652,17 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	)
 	if fencedStore, ok := store.(interface {
 		UpdateExecutionTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget, time.Time) (bool, bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			s.slotTopologyMu.Unlock()
-			writeNotExecutionLeader(w, "", termErr)
 			return
 		}
 		var held bool
 		held, updated, updErr = fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, target, req.UpdatedAt)
 		s.slotTopologyMu.Unlock()
 		if updErr == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -697,7 +692,7 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireExecutionTargetStore(w)
@@ -713,18 +708,17 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 	)
 	if fencedStore, ok := store.(interface {
 		DeleteExecutionTargetIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			s.slotTopologyMu.Unlock()
-			writeNotExecutionLeader(w, "", termErr)
 			return
 		}
 		var held bool
 		held, deleted, err = fencedStore.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
 		s.slotTopologyMu.Unlock()
 		if err == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -864,7 +858,7 @@ func (s *Server) handleGetExecutionTargetCapabilities(w http.ResponseWriter, r *
 }
 
 func (s *Server) handleTestExecutionTarget(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	target, ok := s.loadExecutionTarget(w, r.PathValue("id"))
@@ -875,10 +869,9 @@ func (s *Server) handleTestExecutionTarget(w http.ResponseWriter, r *http.Reques
 	if s.executionTargetStore != nil {
 		if fencedStore, ok := s.executionTargetStore.(interface {
 			UpdateExecutionTargetHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time, storage.TargetCapabilities) (bool, error)
-		}); ok && s.runner != nil && s.runner.durableExecutionFence {
-			term, termErr := s.runner.captureExecutionLeaseTerm()
-			if termErr != nil {
-				writeNotExecutionLeader(w, "", termErr)
+		}); ok && s.scaleOutPrimaryFencingEnabled() {
+			term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+			if !termOK {
 				return
 			}
 			held, healthErr := fencedStore.UpdateExecutionTargetHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
@@ -891,7 +884,7 @@ func (s *Server) handleTestExecutionTarget(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			if !held {
-				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+				writeScaleOutFencedMutationNotHeld(w)
 				return
 			}
 		} else {

@@ -1291,7 +1291,7 @@ func (s *Server) generatorRPCReadinessWithBackend(ctx context.Context, backend t
 		executionMode = "distributed"
 	}
 	transport := generatorrpc.TransportSecurityFromEnv()
-	if s != nil && s.haExecution && s.leadership != nil {
+	if s != nil && s.scaleOutEnabled && s.haExecution && s.leadership != nil {
 		if !s.leadership.IsLeader() {
 			return SystemReadinessCheck{
 				Name:    "generator_rpc",

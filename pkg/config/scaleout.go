@@ -59,6 +59,9 @@ func LoadControllerScaleOutConfig(getenv func(string) string) (ControllerScaleOu
 	if cfg.Enabled, err = parseStrictBoolEnv("APEXLOAD_CONTROLLER_SCALE_OUT", getenv("APEXLOAD_CONTROLLER_SCALE_OUT")); err != nil {
 		return ControllerScaleOutConfig{}, err
 	}
+	if !cfg.Enabled {
+		return cfg, nil
+	}
 	if cfg.Autoscaling, err = parseStrictBoolEnv("APEXLOAD_CONTROLLER_AUTOSCALING", getenv("APEXLOAD_CONTROLLER_AUTOSCALING")); err != nil {
 		return ControllerScaleOutConfig{}, err
 	}

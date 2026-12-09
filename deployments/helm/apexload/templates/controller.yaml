@@ -218,7 +218,7 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ .Values.controller.serviceAccountName }}
-      terminationGracePeriodSeconds: 90
+      terminationGracePeriodSeconds: {{ ternary 90 45 $scaleOut.enabled }}
       automountServiceAccountToken: {{ or $restartControls.enabled $scaleOutQ2Kube }}
       securityContext:
         runAsNonRoot: true

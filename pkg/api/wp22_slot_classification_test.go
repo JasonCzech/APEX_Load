@@ -406,6 +406,7 @@ func TestWP22ClassificationCoversAllLeaseAndPredicateFiles(t *testing.T) {
 		"holdsExecutionLeadership":      true,
 		"requireExecutionLeader":        true,
 		"requirePrimaryExecutionLeader": true,
+		"requireScaleOutPrimaryLeader":  true,
 	}
 
 	for _, relDir := range []string{".", filepath.Join("..", "storage")} {
