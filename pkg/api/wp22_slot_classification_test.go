@@ -801,13 +801,19 @@ func TestWP22WorkerSlotStartsNoGlobalOrGeneratorLoopsAndReadinessIsRoleAware(t *
 		t.Fatalf("proxy recorder start on slot 1 = %d, want 409 Conflict", recResp.Code)
 	}
 
-	// Reverse generator gateway must refuse worker slot 1 (503 retryable).
+	// Reverse generator gateway must refuse an unauthenticated legacy-path
+	// dial on worker slot 1 without upgrading and without revealing a slot:
+	// with scale-out on, the slot redirect (409 wrong_execution_slot) is
+	// given only after authentication (SO-71).
 	srv.executionTargetStore = store
 	gwReq := httptest.NewRequest(http.MethodGet, "/api/v1/generator-gateway/connect", nil)
 	gwResp := httptest.NewRecorder()
 	srv.handleGeneratorGatewayConnect(gwResp, gwReq)
-	if gwResp.Code != http.StatusServiceUnavailable {
-		t.Fatalf("generator gateway on slot 1 = %d, want 503", gwResp.Code)
+	if gwResp.Code < 400 || gwResp.Code == http.StatusConflict {
+		t.Fatalf("generator gateway on slot 1 = %d, want an unauthenticated refusal (4xx, not 409)", gwResp.Code)
+	}
+	if strings.Contains(gwResp.Body.String(), "execution_slot") {
+		t.Fatalf("unauthenticated gateway refusal revealed a slot: %s", gwResp.Body.String())
 	}
 
 	// Worker readiness must return ready without calling SystemInventory even when backend is distributed.

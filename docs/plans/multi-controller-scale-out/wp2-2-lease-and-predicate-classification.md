@@ -130,6 +130,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/storage/deployment_lease.go` | `executionLeaseName` | `infra` | Slot-matching parameter for fenced storage mutations. |
 | `pkg/storage/live_tables.go` | `ExecutionLeaseName` | `slot` | Live table `ClaimLiveTable` dead-worker slot-0 adoption & revived-worker reclaim. |
 | `pkg/storage/preparations.go` | `ExecutionLeaseName` | `primary` | Preparations explicitly fence on slot `0` (`execution_slot = 0` check + update). |
+| `pkg/storage/scheduler_lease_state.go` | `ExecutionLeaseName` | `infra` | Read-only listing of live execution-slot lease generations (`LiveExecutionLeaseGenerationsContext`) used by generator ownership checks (SO-55). |
 | `pkg/storage/scaleout_state.go` | `ExecutionLeaseName` | `primary` | Startup guard rejecting scale-out disable while worker state exists. |
 | `pkg/storage/sqlite.go` | `ExecutionLeaseName` | `infra` | Canonical constant definition and reserved `leaseDB` routing. |
 | `pkg/storage/sqlite_cloud_connections.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced cloud connection create/update/health/delete (`CreateCloudConnectionIfLeaseHeld`, `UpdateCloudConnectionIfUnchangedIfLeaseHeld`, `UpdateCloudConnectionHealthIfLeaseHeld`, `DeleteCloudConnectionIfUnreferencedIfLeaseHeld`). |
