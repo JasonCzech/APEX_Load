@@ -59,8 +59,8 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/handlers_deployment_lease.go` | `isPrimaryExecutionLeader` | `primary` | Deployment lease release wakes pending queue promotion locally on Primary slot 0 (or sends `promotion-wake` to slot 0). |
 | `pkg/api/handlers_domain_deployment_target.go` | `requireScaleOutPrimaryLeader` | `primary` | Domain deployment target update/delete gated on slot 0 in scale-out mode (`UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld`, `DeleteDomainDeploymentTargetIfLeaseHeld`). |
 | `pkg/api/handlers_database_orphans.go` | `isPrimaryExecutionLeader` | `primary` | Database orphan inspection/cleanup on slot 0. |
-| `pkg/api/handlers_execution_plan_approvals.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan approvals on slot 0. |
-| `pkg/api/handlers_execution_plan_schedules.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan schedule CRUD on slot 0. |
+| `pkg/api/handlers_execution_plan_approvals.go` | `requireScaleOutPrimaryLeader` | `primary` | Execution plan approvals on slot 0 in scale-out mode; without scale-out the service's lease term decides, as before. |
+| `pkg/api/handlers_execution_plan_schedules.go` | `requireScaleOutPrimaryLeader` | `primary` | Execution plan schedule CRUD on slot 0 in scale-out mode; without scale-out the service's lease term decides, as before. |
 | `pkg/api/handlers_execution_plans.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan CRUD and control on slot 0. |
 | `pkg/api/handlers_fleet.go` | `isPrimaryExecutionLeader`, `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | Pool list & fleet alerts (`isPrimaryExecutionLeader` / `requirePrimaryExecutionLeader`); pool allocation preflight (`requireExecutionLeader`). |
 | `pkg/api/handlers_fleet_allocation.go` | `requirePrimaryExecutionLeader` | `primary` | Fleet capacity allocation API on slot 0. |
@@ -68,7 +68,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/handlers_live_tables.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Terminal run live-table finalization on owning slot or slot 0 dead-worker adoption. |
 | `pkg/api/handlers_live_transactions.go` | `requireExecutionLeader` | `slot` | Active live transaction detail read gated to owning slot. |
 | `pkg/api/handlers_projects.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` | Project delete (`DeleteProjectIfLeaseHeld`) and live table routes gated to slot 0 (`A4`). |
-| `pkg/api/handlers_recorder.go` | `requirePrimaryExecutionLeader` | `primary` | Proxy recorder start pinned to slot 0 (`P6`; standalone bridge unaffected). |
+| `pkg/api/handlers_recorder.go` | `requireScaleOutPrimaryLeader` | `primary` | Proxy recorder start pinned to slot 0 in scale-out mode (`P6`); HA without scale-out and the standalone bridge are unaffected. |
 | `pkg/api/handlers_recorder_import.go` | `requireExecutionLeader` | `session` | Recorder conversion replay allowed on held slot. |
 | `pkg/api/handlers_replay.go` | `requireExecutionLeader` | `session` | Scripted HTTP replay allowed on held slot (`0` or `>= 1`). |
 | `pkg/api/handlers_schedule_occurrence_resolution.go` | `requirePrimaryExecutionLeader` | `primary` | Schedule occurrence resolution on slot 0. |

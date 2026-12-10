@@ -10,6 +10,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol/browsercontract"
 	recbrowser "github.com/jasonczech/apexload/pkg/recorder/browser"
 	"github.com/jasonczech/apexload/pkg/scrub"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -881,27 +882,27 @@ func (s *Service) HandleExportBrowserRecordingStorageState(w http.ResponseWriter
 		}
 	}
 	persisted := false
-	confinedPath := ""
+	shared := false
 	if len(artifact.StorageState) <= maxExportBrowserStorageStateBytes {
 		if confined, err := resolveConfinedExportPath(exportBaseDir(), filepath.Dir(relativePath), filepath.Base(relativePath)); err == nil {
 			if mkErr := os.MkdirAll(filepath.Dir(confined), 0o700); mkErr == nil {
 				if writeErr := writeAtomicStorageStateFile(confined, artifact.StorageState); writeErr == nil {
 					_ = os.Chtimes(confined, savedAt, savedAt)
-					confinedPath = confined
 					persisted = true
 				}
 			}
 		}
+		// Replication (scale-out only) shares the state with the other
+		// controllers. It is best effort on top of the local save: a refusal or
+		// failure leaves the local copy in place and reports the state as not
+		// shared, never fails the save that already succeeded.
 		if s.ReplicateBrowserStorageState != nil {
-			if repOK, repErr := s.ReplicateBrowserStorageState(r.Context(), browserStorageStateProjectDir(info.ProjectID), stateFile, artifact.StorageState, savedAt); repErr != nil {
-				if confinedPath != "" {
-					_ = os.Remove(confinedPath)
-				}
-				if persisted {
-					s.logServerError(w, http.StatusInternalServerError, repErr, "action", "replicate_browser_storage_state", "recording_id", info.ID)
-				}
-				persisted = false
-			} else if repOK {
+			repOK, repErr := s.ReplicateBrowserStorageState(r.Context(), browserStorageStateProjectDir(info.ProjectID), stateFile, artifact.StorageState, savedAt)
+			switch {
+			case repErr != nil:
+				slog.Warn("browser storage state was saved locally but not shared with other controllers", "recording_id", info.ID, "error", repErr)
+			case repOK:
+				shared = true
 				persisted = true
 			}
 		}
@@ -909,13 +910,20 @@ func (s *Service) HandleExportBrowserRecordingStorageState(w http.ResponseWriter
 	if persisted {
 		w.Header().Set("X-APEXLoad-StorageState-Path", relativePath)
 	}
+	if s.ReplicateBrowserStorageState != nil {
+		w.Header().Set("X-APEXLoad-StorageState-Shared", strconv.FormatBool(shared))
+	}
 	if persistOnly {
 		if !persisted {
 			s.writeError(w, http.StatusInternalServerError, "the login state could not be kept on this recorder")
 			return
 		}
 		// The path in the form the saved-state list and a recording start use.
-		writeJSON(w, http.StatusOK, map[string]any{"path": browserStorageStateProjectDir(info.ProjectID) + "/" + stateFile})
+		body := map[string]any{"path": browserStorageStateProjectDir(info.ProjectID) + "/" + stateFile}
+		if s.ReplicateBrowserStorageState != nil {
+			body["shared"] = shared
+		}
+		writeJSON(w, http.StatusOK, body)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

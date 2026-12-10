@@ -119,6 +119,22 @@ func (tr *TestRunner) countActiveVUsersOnPoolForProjectLocked(poolID, projectID 
 	return total
 }
 
+// admissionQuotaVUsers is the VUser figure a start is admitted on. With
+// scale-out on, the durable quota ledger reserves admissionVUserCeiling, so
+// the in-memory gate uses the same ceiling (never a smaller one): a run the
+// ledger would refuse forever is blocked, or failed as over the limit, here.
+// Without scale-out the baseline capacity figure is unchanged.
+func (tr *TestRunner) admissionQuotaVUsers(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	need := managedTestCapacityVUsers(test)
+	if tr != nil && tr.scaleOutEnabled {
+		need = max(need, admissionVUserCeiling(test))
+	}
+	return need
+}
+
 func (tr *TestRunner) reservedRuntimeCapacityVUsers(test *ManagedTest) int {
 	if test == nil {
 		return 0
@@ -149,8 +165,8 @@ func (tr *TestRunner) evaluatePoolQuotaBlockWithQuotaLocked(test *ManagedTest, e
 	if quota.MaxConcurrentTests > 0 && activeTests >= quota.MaxConcurrentTests {
 		return true, fmt.Sprintf("waiting for a pool test slot on %q (%d max concurrent tests)", poolID, quota.MaxConcurrentTests)
 	}
-	if quota.MaxVUsers > 0 && nonNegativeSumExceedsLimit(activeVUsers, managedTestCapacityVUsers(test), quota.MaxVUsers) {
-		if need := managedTestCapacityVUsers(test); need > quota.MaxVUsers {
+	if quota.MaxVUsers > 0 && nonNegativeSumExceedsLimit(activeVUsers, tr.admissionQuotaVUsers(test), quota.MaxVUsers) {
+		if need := tr.admissionQuotaVUsers(test); need > quota.MaxVUsers {
 			return true, overCapacityLimitReason(need, quota.MaxVUsers, fmt.Sprintf("pool %q", poolID))
 		}
 		return true, fmt.Sprintf("waiting for pool VUser capacity on %q (%d max vusers)", poolID, quota.MaxVUsers)
@@ -289,8 +305,8 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacement
 		return true, fmt.Sprintf("waiting for a project test slot (%d max concurrent tests)", projectMaxConcurrent)
 	}
 	projectMaxVUsers := quota.maxVUsers
-	if projectMaxVUsers > 0 && nonNegativeSumExceedsLimit(projectActiveVUsers, managedTestCapacityVUsers(test), projectMaxVUsers) && !hasApprovedExecutionPlanQuotaBurst(test) {
-		if need := managedTestCapacityVUsers(test); need > projectMaxVUsers {
+	if projectMaxVUsers > 0 && nonNegativeSumExceedsLimit(projectActiveVUsers, tr.admissionQuotaVUsers(test), projectMaxVUsers) && !hasApprovedExecutionPlanQuotaBurstForNeed(test, tr.admissionQuotaVUsers(test)) {
+		if need := tr.admissionQuotaVUsers(test); need > projectMaxVUsers {
 			return true, overCapacityLimitReason(need, projectMaxVUsers, "project")
 		}
 		return true, fmt.Sprintf("waiting for project VUser capacity (%d max vusers)", projectMaxVUsers)
@@ -323,7 +339,11 @@ func (tr *TestRunner) evaluateQuotaBlockWithLaunchEvidenceForPlacementLocked(tes
 	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, excludeTestID, now, activeSlots, reservationErr, quota)
 }
 
-func hasApprovedExecutionPlanQuotaBurst(test *ManagedTest) bool {
+// hasApprovedExecutionPlanQuotaBurstForNeed checks an approved burst against
+// the admission figure the caller enforces (TestRunner.admissionQuotaVUsers).
+// With scale-out on the durable ledger bypasses the project cap only when its
+// ceiling fits the approved peak, so the in-memory gate judges the same figure.
+func hasApprovedExecutionPlanQuotaBurstForNeed(test *ManagedTest, need int) bool {
 	if test == nil || test.ExecutionPlanApproval == nil {
 		return false
 	}
@@ -334,7 +354,7 @@ func hasApprovedExecutionPlanQuotaBurst(test *ManagedTest) bool {
 		approval.Policy == "quota_burst" &&
 		approval.Status == "approved" &&
 		approval.ApprovedPeakVUsers > 0 &&
-		managedTestCapacityVUsers(test) <= approval.ApprovedPeakVUsers
+		need <= approval.ApprovedPeakVUsers
 }
 
 func approvedExecutionPlanPeakForTest(test *ManagedTest) int {
@@ -920,6 +940,7 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 		if test.Status != "PENDING" {
 			test.PendingReason = ""
 			test.QueuePosition = 0
+			test.promotionQuotaDeferralReason = ""
 			continue
 		}
 		if test.PendingSince == nil || test.PendingSince.IsZero() {
@@ -937,12 +958,22 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 		if quotaOK {
 			blocked, reason = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, "", now, activeSlots, reservationErr, projectQuota)
 		}
-		if !pendingPromotionReasonMustRemainVisible(test.PendingReason) {
-			if blocked {
-				test.PendingReason = reason
-			} else {
-				test.PendingReason = "ready to start when the queue advances"
-			}
+		// Baseline order: a current block wins, otherwise a protected
+		// promotion reason stays until the next promotion attempt replaces
+		// it. With scale-out on a protected reason (a peer or generator
+		// wait) also outranks the local block, which cannot see that state.
+		// A quota-ledger refusal is not protected: it is shown only while
+		// no block exists.
+		protected := pendingPromotionReasonMustRemainVisible(test.PendingReason)
+		switch {
+		case protected && tr.scaleOutEnabled:
+		case blocked:
+			test.PendingReason = reason
+		case protected:
+		case strings.TrimSpace(test.promotionQuotaDeferralReason) != "":
+			test.PendingReason = test.promotionQuotaDeferralReason
+		default:
+			test.PendingReason = "ready to start when the queue advances"
 		}
 	}
 }
@@ -956,15 +987,66 @@ func pendingPromotionReasonMustRemainVisible(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	return strings.HasPrefix(reason, "pending test promotion ") ||
 		strings.HasPrefix(reason, "waiting for peak pod capacity:") ||
-		strings.HasPrefix(reason, "waiting for controller capacity")
+		strings.HasPrefix(reason, "waiting for controller capacity") ||
+		reason == pendingNoUsableGeneratorReason ||
+		reason == pendingDeploymentLeaseReason ||
+		reason == pendingPromotionDeferredReason
 }
 
-func formatPendingPromotionDeferralReason(reason string) string {
+// User-facing reasons for a deferred promotion. A deferral never shows raw
+// error text: the error is logged, and the queue shows one of these.
+const (
+	pendingNoUsableGeneratorReason = "waiting for a usable load generator"
+	pendingDeploymentLeaseReason   = "waiting for the active deployment to finish"
+	pendingPromotionDeferredReason = "start deferred; details are in the controller log"
+)
+
+// formatPendingPromotionDeferralReason maps the cause of a deferred promotion
+// to the user-facing pending reason. Reasons that are already user-facing
+// (including ones a peer forwarded) pass through unchanged.
+func formatPendingPromotionDeferralReason(testID, reason string) string {
 	trimmed := strings.TrimSpace(reason)
 	if trimmed == "" || pendingPromotionReasonMustRemainVisible(trimmed) {
 		return trimmed
 	}
-	return "pending test promotion deferred: " + trimmed
+	lower := strings.ToLower(trimmed)
+	switch {
+	case strings.Contains(lower, errNoUsableGenerator.Error()):
+		return pendingNoUsableGeneratorReason
+	case strings.Contains(lower, storage.ErrDeploymentLeaseActive.Error()):
+		return pendingDeploymentLeaseReason
+	default:
+		// The cause is not shown to users (it can be raw peer or storage
+		// text), so it must reach the operator log.
+		slog.Warn("pending test start deferred", "test_id", testID, "cause", trimmed)
+		return pendingPromotionDeferredReason
+	}
+}
+
+// pendingQuotaDeferralReason maps a durable quota-ledger refusal to the queue's
+// own quota wording, without the ledger's point-in-time counts. It is a plain
+// reason: never persisted, and replaced by the queue projection's current
+// quota block.
+func pendingQuotaDeferralReason(quotaErr *storage.TestQuotaExceededError) string {
+	if quotaErr == nil {
+		return ""
+	}
+	if reason := strings.TrimSpace(quotaErr.Reason); strings.HasPrefix(reason, "waiting for ") {
+		return reason
+	}
+	switch quotaErr.Scope {
+	case "global_concurrency":
+		return "waiting for a global test slot"
+	case "project_concurrency":
+		return "waiting for a project test slot"
+	case "project_vusers":
+		return "waiting for project VUser capacity"
+	case "pool_concurrency":
+		return "waiting for a pool test slot"
+	case "pool_vusers":
+		return "waiting for pool VUser capacity"
+	}
+	return "waiting for quota capacity"
 }
 
 func buildCapacityShortfallStartError(id string, advisory *CapacityAdvisory, opts StartTestOptions) error {

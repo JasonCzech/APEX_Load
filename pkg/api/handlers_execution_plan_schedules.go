@@ -15,7 +15,8 @@ import (
 //
 // OpenAPI-Responses: 409, 503
 func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	var req CreateExecutionPlanScheduleRequest
@@ -89,7 +90,8 @@ func (s *Server) handleListExecutionPlanSchedules(w http.ResponseWriter, r *http
 
 // OpenAPI-Responses: 409, 503
 func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	var req CreateExecutionPlanScheduleRequest
@@ -143,7 +145,8 @@ func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 
 // OpenAPI-Responses: 409, 503
 func (s *Server) handleDeleteExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	planID := r.PathValue("id")

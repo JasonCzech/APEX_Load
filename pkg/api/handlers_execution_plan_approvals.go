@@ -32,7 +32,8 @@ func (s *Server) handleRejectExecutionPlanApproval(w http.ResponseWriter, r *htt
 }
 
 func (s *Server) resolveExecutionPlanApproval(w http.ResponseWriter, r *http.Request, approve bool, action string) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	planID := r.PathValue("id")

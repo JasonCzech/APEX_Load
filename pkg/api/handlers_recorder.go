@@ -16,8 +16,10 @@ import (
 )
 
 func (s *Server) handleStartRecording(w http.ResponseWriter, r *http.Request) {
+	// Scale-out keeps the proxy recorder on the primary slot. Without it every
+	// controller, HA followers included, serves the recorder as before.
 	if s != nil && !s.bridgeMode && s.runner != nil {
-		if !s.requirePrimaryExecutionLeader(w) {
+		if !requireScaleOutPrimaryLeader(s, w) {
 			return
 		}
 	}
