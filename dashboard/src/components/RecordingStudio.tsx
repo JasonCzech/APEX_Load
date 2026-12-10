@@ -2775,6 +2775,12 @@ export default function RecordingStudio({
         showFeedback(
           `Saved the login state from "${session.name}", but the saved login states could not be listed. Open Advanced options to try again.`,
         );
+      } else if (saved?.shared === false) {
+        // Several controllers, but the state stayed on this one (for
+        // example, no wrapping key to share it encrypted).
+        showFeedback(
+          `Saved the login state from "${session.name}" on this controller only. Recordings that start on another controller can't use it.`,
+        );
       } else {
         showFeedback(
           `Saved the login state from "${session.name}". Choose it under Start signed in to record signed in.`,

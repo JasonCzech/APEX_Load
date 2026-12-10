@@ -285,12 +285,9 @@ func managedTestCapacityVUsers(test *ManagedTest) int {
 	if peak <= 0 {
 		peak = test.TotalVUsers
 	}
-	if test.TrafficProfile == nil && test.GoalConfig != nil && test.GoalConfig.MaxVUsers != nil && *test.GoalConfig.MaxVUsers > 0 {
-		goalPeak := saturatingAddNonNegative(*test.GoalConfig.MaxVUsers, separateObserverPeakVUsers(stagePeakGroupsForPlacement(test.Groups, "vuser_driven"), test.Duration))
-		if goalPeak > peak {
-			peak = goalPeak
-		}
-	}
+	// A goal run's max_vusers is not counted here (baseline): each goal
+	// scale-up passes the quota check itself. Scale-out admission counts it
+	// through admissionVUserCeiling (TestRunner.admissionQuotaVUsers).
 	return saturatingAddNonNegative(peak, recoverySpareVUsers(test))
 }
 
@@ -582,7 +579,7 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 		warnings = append(warnings, poolWarnings...)
 	}
 
-	if conflicts := tr.launchWindowConflictsWithEvidenceOptionsLocked(preview, window, now, "", "", evidence, !scheduledRequested); len(conflicts) > 0 {
+	if conflicts := tr.launchWindowConflictsWithEvidenceOptionsLocked(preview, window, now, "", "", evidence, !scheduledRequested || !tr.scaleOutEnabled); len(conflicts) > 0 {
 		blocking = append(blocking, conflicts...)
 	}
 
@@ -1086,7 +1083,10 @@ func maxGroupRampDown(groups []TestGroup) time.Duration {
 }
 
 func (tr *TestRunner) launchWindowConflictsWithEvidenceLocked(test *ManagedTest, window LaunchWindow, now time.Time, excludeTestID string, excludeScheduleID string, evidence launchWindowEvidence) []LaunchConflict {
-	return tr.launchWindowConflictsWithEvidenceOptionsLocked(test, window, now, excludeTestID, excludeScheduleID, evidence, true)
+	// Without scale-out a scheduled start keeps the baseline rule: its
+	// immediate capacity conflict fails the start instead of queueing it.
+	suppressImmediateBaseline := excludeScheduleID == "" || tr.scaleOutEnabled
+	return tr.launchWindowConflictsWithEvidenceOptionsLocked(test, window, now, excludeTestID, excludeScheduleID, evidence, suppressImmediateBaseline)
 }
 
 func (tr *TestRunner) launchWindowConflictsWithEvidenceOptionsLocked(test *ManagedTest, window LaunchWindow, now time.Time, excludeTestID string, excludeScheduleID string, evidence launchWindowEvidence, suppressImmediateBaseline bool) []LaunchConflict {
@@ -1108,7 +1108,7 @@ func (tr *TestRunner) launchWindowConflictsWithEvidenceOptionsLocked(test *Manag
 	}
 	conflicts := make([]LaunchConflict, 0)
 	conflicts = append(conflicts, tr.launchGovernanceWindowConflictsLocked(test, window)...)
-	conflicts = append(conflicts, launchVUserCapConflicts(test, evidence)...)
+	conflicts = append(conflicts, launchVUserCapConflictsForNeed(test, evidence, tr.admissionQuotaVUsers(test))...)
 
 	proposalGroups := launchGroupCapacities(test, window.StartAt, now)
 	proposal := launchCapacityEvent{
@@ -1120,7 +1120,7 @@ func (tr *TestRunner) launchWindowConflictsWithEvidenceOptionsLocked(test *Manag
 		EndAt:              window.EndAt,
 		Generators:         recommendedGeneratorCountForTest(test),
 		VUsers:             launchEventPeakVUsers(proposalGroups, test.TotalVUsers),
-		ApprovedQuotaBurst: hasApprovedExecutionPlanQuotaBurst(test),
+		ApprovedQuotaBurst: hasApprovedExecutionPlanQuotaBurstForNeed(test, tr.admissionQuotaVUsers(test)),
 		GroupProfileKnown:  true,
 		Groups:             proposalGroups,
 	}
@@ -1172,6 +1172,15 @@ func (tr *TestRunner) launchWindowConflictsWithEvidenceOptionsLocked(test *Manag
 // exempt from both: changes to it (including reductions after a cap was
 // lowered) are judged by the projected-capacity checks instead.
 func launchVUserCapConflicts(test *ManagedTest, evidence launchWindowEvidence) []LaunchConflict {
+	if test == nil {
+		return nil
+	}
+	return launchVUserCapConflictsForNeed(test, evidence, managedTestCapacityVUsers(test))
+}
+
+// launchVUserCapConflictsForNeed is launchVUserCapConflicts for an explicit
+// admission VUser figure (see TestRunner.admissionQuotaVUsers).
+func launchVUserCapConflictsForNeed(test *ManagedTest, evidence launchWindowEvidence, need int) []LaunchConflict {
 	if test == nil || launchHasStarted(test) {
 		return nil
 	}
@@ -1180,9 +1189,8 @@ func launchVUserCapConflicts(test *ManagedTest, evidence launchWindowEvidence) [
 		// Missing quota evidence is reported by the capacity checks.
 		return nil
 	}
-	need := managedTestCapacityVUsers(test)
 	conflicts := make([]LaunchConflict, 0, 2)
-	if quota.maxVUsers > 0 && need > quota.maxVUsers && !hasApprovedExecutionPlanQuotaBurst(test) {
+	if quota.maxVUsers > 0 && need > quota.maxVUsers && !hasApprovedExecutionPlanQuotaBurstForNeed(test, need) {
 		conflicts = append(conflicts, LaunchConflict{
 			Code:       "exceeds_project_vuser_cap",
 			Severity:   "blocking",

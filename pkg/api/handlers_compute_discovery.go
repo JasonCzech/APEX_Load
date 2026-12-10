@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -125,6 +126,12 @@ func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Reques
 			if !held {
 				writeScaleOutFencedMutationNotHeld(w)
 				return
+			}
+		} else if !s.scaleOutEnabled {
+			// Without scale-out the stored health is a best-effort cache of
+			// this answer, as before: a failed write does not fail the test.
+			if healthErr := s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt); healthErr != nil {
+				slog.Warn("failed to record cloud connection health", "cloud_connection_id", connection.ID, "error", healthErr)
 			}
 		} else {
 			if healthErr := s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt); healthErr != nil {

@@ -908,7 +908,12 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 				authSnap := cloneQueuedStartAuthorization(cur.StartAuthorization)
 				actorSnap, actorChanged := applyTestStartedByActor(cur, opts.actor)
 				applyRequestedStartAuthorizations(cur, opts, now)
-				if err := tr.markTestPendingLockedWithExpectedTerm(cur, qErr.Reason, &primaryTerm); err != nil {
+				// Show the queue's plain quota wording, not the ledger's
+				// point-in-time counts; the raw refusal goes to the log.
+				deferReason := pendingQuotaDeferralReason(qErr)
+				slog.Info("start grant deferred by the quota ledger", "test_id", id, "reason", qErr.Reason)
+				cur.promotionQuotaDeferralReason = deferReason
+				if err := tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm); err != nil {
 					cur.StartAuthorization = authSnap
 					if actorChanged {
 						restoreTestStartedByActor(cur, actorSnap)
@@ -1357,7 +1362,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				case errors.Is(refusalErr, errNoUsableGenerator):
 					s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 					deferFn := func() error {
-						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(refusalErr.Error()), primaryTerm)
+						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(req.TestID, refusalErr.Error()), primaryTerm)
 					}
 					pendingErr = deferFn()
 					enqueueDeferRetry("pending-void-defer:"+req.TestID, deferFn, pendingErr)
@@ -1404,7 +1409,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				default:
 					s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 					deferFn := func() error {
-						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(refusalErr.Error()), primaryTerm)
+						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(req.TestID, refusalErr.Error()), primaryTerm)
 					}
 					pendingErr = deferFn()
 					enqueueDeferRetry("pending-void-default:"+req.TestID, deferFn, pendingErr)
@@ -2170,7 +2175,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			case strings.HasPrefix(trimmedReason, pendingSecretRequirementsReasonPrefix):
 				resp.ErrorCode = "retryable_secret_requirement"
 				resp.ErrorMessage = firstNonEmpty(strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingSecretRequirementsReasonPrefix)), trimmedReason)
-			case strings.Contains(lowerReason, errNoUsableGenerator.Error()):
+			case strings.Contains(lowerReason, errNoUsableGenerator.Error()) || trimmedReason == pendingNoUsableGeneratorReason:
 				resp.ErrorCode = "no_usable_generator"
 				resp.ErrorMessage = trimmedReason
 			default:
@@ -2945,7 +2950,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			case retryableStartSecretRequirement(failureErr):
 				pendingReason = pendingSecretRequirementsReasonPrefix + " " + failureErr.Error()
 			default:
-				pendingReason = formatPendingPromotionDeferralReason(failureErr.Error())
+				pendingReason = formatPendingPromotionDeferralReason(req.TestID, failureErr.Error())
 			}
 			if isTerminalPendingRemotePromotionError(failureErr) {
 				terminalWakeErr = failureErr.Error()
@@ -3794,7 +3799,7 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 							s.runner.mu.Lock()
 							latest := s.runner.tests[row.testID]
 							if latest == latestCur && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
-								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason("re-queuing scheduled run after worker slot lease expiry"), &primaryTerm)
+								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason(row.testID, "re-queuing scheduled run after worker slot lease expiry"), &primaryTerm)
 							}
 							s.runner.mu.Unlock()
 							if pendingErr != nil {

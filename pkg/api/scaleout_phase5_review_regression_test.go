@@ -285,8 +285,16 @@ func TestPhase5Rev2H1GoalOrientedMaxVUsersIncludedInCapacity(t *testing.T) {
 		TotalVUsers: 5,
 		GoalConfig:  &GoalConfig{MaxVUsers: &max50},
 	}
-	if got := managedTestCapacityVUsers(test); got != 50 {
-		t.Fatalf("managedTestCapacityVUsers = %d, want 50", got)
+	// SO-64 (user decision 12/09): scale-out admission counts a goal run's
+	// max_vusers; without scale-out the baseline figure is kept, because each
+	// goal scale-up passes the quota check itself.
+	scaleOut := &TestRunner{scaleOutEnabled: true}
+	if got := scaleOut.admissionQuotaVUsers(test); got != 50 {
+		t.Fatalf("scale-out admissionQuotaVUsers = %d, want 50", got)
+	}
+	flagOff := &TestRunner{}
+	if got := flagOff.admissionQuotaVUsers(test); got != 5 {
+		t.Fatalf("flag-off admissionQuotaVUsers = %d, want the baseline 5", got)
 	}
 }
 
@@ -666,6 +674,16 @@ func TestPhase5Rev3H3LongReplayForwardNoQuarantineAndHop1Deadline(t *testing.T) 
 	var blackholeMu sync.Mutex
 	blackholeAll := false
 	origHandler := worker.http.Config.Handler
+	// The stand-in routes answer through the peer verify/sign middleware, as a
+	// real peer does: the sender verifies the response signature.
+	slowStandIn := worker.srv.withPeerEnvelope(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		if r.URL.Path == "/api/v1/scripts/replay" {
+			writeJSON(w, http.StatusOK, map[string]any{"status": "completed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}))
 	worker.http.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		blackholeMu.Lock()
 		blackholed := blackholeAll
@@ -675,13 +693,8 @@ func TestPhase5Rev3H3LongReplayForwardNoQuarantineAndHop1Deadline(t *testing.T) 
 			return
 		}
 		switch r.URL.Path {
-		case "/api/v1/scripts/replay":
-			time.Sleep(150 * time.Millisecond)
-			writeJSON(w, http.StatusOK, map[string]any{"status": "completed"})
-			return
-		case "/api/v1/tests/slow-nonlong-probe":
-			time.Sleep(150 * time.Millisecond)
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case "/api/v1/scripts/replay", "/api/v1/tests/slow-nonlong-probe":
+			slowStandIn.ServeHTTP(w, r)
 			return
 		}
 		origHandler.ServeHTTP(w, r)
@@ -7032,6 +7045,13 @@ func TestPhase5Round18ReviewRegressions(t *testing.T) {
 
 		worker1 := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
 		primary := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		// SO-58: login states are shared only sealed under a wrapping key.
+		r18SharedWrapper, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{Key: bytes.Repeat([]byte("s"), 32), KeyID: "r18-bss"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		worker1.clusterSecretWrapper = r18SharedWrapper
+		primary.clusterSecretWrapper = r18SharedWrapper
 
 		rawState := []byte(`{"cookies":[{"name":"sid","value":"secret-cookie"}],"origins":[]}`)
 		savedAt := time.Now().UTC().Truncate(time.Second)
@@ -9637,8 +9657,10 @@ func TestPhase5Round24ReviewRegressions(t *testing.T) {
 		if err := srv.materializeBrowserStorageState(context.Background(), "proj-r24-exp", "stale-state.json", destPath, defaultBrowserRecordingRetention); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("materializeBrowserStorageState err = %v, want os.ErrNotExist", err)
 		}
-		if _, statErr := os.Stat(mirrorPath); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("expected expired envSavedAt mirror file deleted, statErr=%v", statErr)
+		// SO-58: a read never mutates the shared store; expired states are
+		// pruned on the save path instead.
+		if _, statErr := os.Stat(mirrorPath); statErr != nil {
+			t.Fatalf("expected expired envSavedAt mirror file left in place by a read, statErr=%v", statErr)
 		}
 	})
 
@@ -10104,7 +10126,8 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 		}
 		genRetry := tr.pendingPromotionRetryActive
 		tr.mu.RUnlock()
-		if genCur == nil || !strings.Contains(genReason, "no usable generator on slot 1") || strings.Contains(strings.ToLower(genReason), "controller capacity") {
+		// SO-63: the shown reason is the plain generator reason, not the peer's raw text.
+		if genCur == nil || genReason != pendingNoUsableGeneratorReason || strings.Contains(strings.ToLower(genReason), "controller capacity") {
 			t.Fatalf("generator wait PendingReason = (%v, %q), want visible non-pod generator reason", genCur != nil, genReason)
 		}
 		if !genRetry {
@@ -10133,7 +10156,9 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 		tr.mu.Unlock()
 		retryBody, _ := json.Marshal(promotionWakeRequest{
 			TestID: secTest.ID, GrantID: "g-r25-2", ExecutionSlot: 1,
-			Reason: "post_shakeout_pending", WaitKind: "retry", PendingReason: "project secret unavailable; retry",
+			// SO-63: a worker forwards an already user-facing reason (raw error
+			// text is mapped on the worker); this one keeps its secret prefix.
+			Reason: "post_shakeout_pending", WaitKind: "retry", PendingReason: pendingSecretRequirementsReasonPrefix + " project secret unavailable; retry",
 		})
 		retryRec := httptest.NewRecorder()
 		srv.handleInternalPromotionWake(retryRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(retryBody)))
@@ -10155,6 +10180,40 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 		if !secRetry {
 			t.Fatal("expected non-backoff retry wake to arm pendingPromotionRetryActive")
 		}
+
+		// Sub-case B2 (SO-63/F10): an unprefixed raw worker reason through the
+		// retry wake is shown as a plain reason, never the raw text.
+		_ = tr.failPendingPromotionGateWithTerm(secTest.ID, "cleanup subcase B", term)
+		rawTest, err := tr.CreateTest(CreateTestRequest{
+			Name: "R25 Raw Wait", ProjectID: storage.DefaultProjectID, ScriptID: "sc-r25-wake", VUsers: 1, Duration: "1m",
+		})
+		if err != nil {
+			t.Fatalf("CreateTest(raw): %v", err)
+		}
+		tr.mu.Lock()
+		if err := tr.markTestPendingLockedWithExpectedTerm(tr.tests[rawTest.ID], "queued", &term); err != nil {
+			tr.mu.Unlock()
+			t.Fatal(err)
+		}
+		tr.tests[rawTest.ID].lastGrantID = "g-r25-raw"
+		tr.mu.Unlock()
+		rawBody, _ := json.Marshal(promotionWakeRequest{
+			TestID: rawTest.ID, GrantID: "g-r25-raw", ExecutionSlot: 1,
+			Reason: "post_shakeout_pending", WaitKind: "retry", PendingReason: "dial tcp 10.9.8.7:8443: connect: connection refused",
+		})
+		rawRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(rawRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(rawBody)))
+		srv.backgroundWG.Wait()
+		tr.mu.RLock()
+		rawReason := ""
+		if cur := tr.tests[rawTest.ID]; cur != nil {
+			rawReason = cur.PendingReason
+		}
+		tr.mu.RUnlock()
+		if rawReason != pendingPromotionDeferredReason {
+			t.Fatalf("raw retry wait PendingReason = %q, want the plain %q", rawReason, pendingPromotionDeferredReason)
+		}
+		secTest = rawTest
 
 		// Sub-case C: "pod" wake with idle Slot 2 promotes onto Slot 2 immediately via ReconcilePendingTests.
 		_ = tr.failPendingPromotionGateWithTerm(secTest.ID, "cleanup subcase B", term)
@@ -10802,7 +10861,7 @@ func TestPhase5Round26ReviewRegressions(t *testing.T) {
 		tr.tests[mt.ID] = mt
 		tr.mu.Unlock()
 
-		reason := formatPendingPromotionDeferralReason(errNoUsableGenerator.Error())
+		reason := formatPendingPromotionDeferralReason("t-round", errNoUsableGenerator.Error())
 		if !pendingPromotionReasonMustRemainVisible(reason) {
 			t.Fatalf("expected formatted reason %q to remain visible", reason)
 		}
@@ -10813,7 +10872,7 @@ func TestPhase5Round26ReviewRegressions(t *testing.T) {
 		tr.refreshPendingQueueMetadataWithTimeslotsLocked(time.Now().UTC(), nil, nil, nil)
 		gotReason := tr.tests[mt.ID].PendingReason
 		tr.mu.Unlock()
-		if !strings.Contains(gotReason, errNoUsableGenerator.Error()) {
+		if gotReason != pendingNoUsableGeneratorReason {
 			t.Fatalf("expected refreshed PendingReason to retain generator reason, got %q", gotReason)
 		}
 	})
@@ -11179,10 +11238,10 @@ func TestPhase5Round27ReviewRegressions(t *testing.T) {
 		tr.projectStore = store
 		tr.scenarioStore = store
 
-		if got := formatPendingPromotionDeferralReason(storage.ErrDeploymentLeaseActive.Error()); !pendingPromotionReasonMustRemainVisible(got) {
+		if got := formatPendingPromotionDeferralReason("t-round", storage.ErrDeploymentLeaseActive.Error()); !pendingPromotionReasonMustRemainVisible(got) {
 			t.Fatalf("expected formatted lease error %q to remain visible", got)
 		}
-		if got := formatPendingPromotionDeferralReason("re-queuing scheduled run after worker slot lease expiry"); !pendingPromotionReasonMustRemainVisible(got) {
+		if got := formatPendingPromotionDeferralReason("t-round", "re-queuing scheduled run after worker slot lease expiry"); !pendingPromotionReasonMustRemainVisible(got) {
 			t.Fatalf("expected formatted expiry reason %q to remain visible", got)
 		}
 

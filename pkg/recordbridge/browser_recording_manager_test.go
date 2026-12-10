@@ -1570,7 +1570,9 @@ func TestBrowserHTTPServiceAndConversionScrubSensitiveContract(t *testing.T) {
 	}
 }
 
-func TestHandleExportBrowserRecordingStorageStateDeletesLocalCopyOnReplicationFailure(t *testing.T) {
+// SO-58: a replication failure keeps the local save (the request succeeds) and
+// reports the state as not shared.
+func TestHandleExportBrowserRecordingStorageStateKeepsLocalCopyOnReplicationFailure(t *testing.T) {
 	exportDir := t.TempDir()
 	t.Setenv("APEXLOAD_EXPORT_DIR", exportDir)
 
@@ -1603,19 +1605,32 @@ func TestHandleExportBrowserRecordingStorageStateDeletesLocalCopyOnReplicationFa
 	req.SetPathValue("id", started.ID)
 	rec := httptest.NewRecorder()
 	svc.HandleExportBrowserRecordingStorageState(rec, req)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("persist_only status on replication failure = %d, want 500 body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("persist_only status on replication failure = %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Path   string `json:"path"`
+		Shared *bool  `json:"shared"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Path == "" || body.Shared == nil || *body.Shared {
+		t.Fatalf("persist_only body = %s, want a path and shared=false", rec.Body.String())
+	}
+	if got := rec.Header().Get("X-APEXLoad-StorageState-Shared"); got != "false" {
+		t.Fatalf("X-APEXLoad-StorageState-Shared = %q, want false", got)
 	}
 
-	var leftover []string
+	var kept []string
 	storageDir := filepath.Join(exportDir, browserStorageStateDir)
 	_ = filepath.WalkDir(storageDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr == nil && d != nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".json") {
-			leftover = append(leftover, path)
+			kept = append(kept, path)
 		}
 		return nil
 	})
-	if len(leftover) != 0 {
-		t.Fatalf("expected local storage state copy deleted on replication failure, found %v", leftover)
+	if len(kept) != 1 {
+		t.Fatalf("expected the local storage state copy kept on replication failure, found %v", kept)
 	}
 }

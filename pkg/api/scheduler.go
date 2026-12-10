@@ -2629,9 +2629,9 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(testI
 					return nil
 				}
 				if isRetryableScheduledRemoteRefusal(dispatchErr) {
-					reason := formatPendingPromotionDeferralReason("re-queuing scheduled run after remote worker handoff")
+					reason := formatPendingPromotionDeferralReason(cur.ID, "re-queuing scheduled run after remote worker handoff")
 					if dispatchErr != nil {
-						reason = formatPendingPromotionDeferralReason(dispatchErr.Error())
+						reason = formatPendingPromotionDeferralReason(cur.ID, dispatchErr.Error())
 					}
 					if pErr := tr.markTestPendingLockedWithExpectedTerm(cur, reason, &leaseTerm); pErr != nil {
 						tr.mu.Unlock()

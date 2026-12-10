@@ -14,9 +14,6 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 	service := &recordbridge.Service{
 		Recording:                       s.browserRecording,
 		ListPeerBrowserRecordings:       s.listPeerBrowserRecordings,
-		ReplicateBrowserStorageState:    s.replicateBrowserStorageState,
-		ListSharedBrowserStorageStates:  s.listSharedBrowserStorageStates,
-		MaterializeBrowserStorageState:  s.materializeBrowserStorageState,
 		StartPeerBrowserRecorderInstall: s.startPeerBrowserRecorderInstall,
 		AggregateBrowserRecorderInstall: s.aggregateBrowserRecorderInstall,
 		BrowserHARArtifactDir: func() string {
@@ -53,6 +50,13 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 			}
 			s.recordReplaySupportRedaction(sessionID, primary, secondary, nil, secretMap, nil)
 		},
+	}
+	// Saved browser login states are shared between controllers only with
+	// scale-out on. Without it a state stays where it was saved, as before.
+	if s.browserStorageStateSharingEnabled() {
+		service.ReplicateBrowserStorageState = s.replicateBrowserStorageState
+		service.ListSharedBrowserStorageStates = s.listSharedBrowserStorageStates
+		service.MaterializeBrowserStorageState = s.materializeBrowserStorageState
 	}
 	if s.replayArtifacts != nil {
 		service.RetainedReplay = s.replayArtifacts

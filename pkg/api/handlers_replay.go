@@ -788,7 +788,9 @@ func (s *Server) configureReplaySessionReservations() {
 	if s.browserReplay != nil {
 		s.browserReplay.setSessionIDReserver(s.reserveReplaySessionIDContext)
 	}
-	if s.browserRecording != nil && (s.haExecution || s.scaleOutEnabled) {
+	// Only scale-out leases browser recording sessions durably (SO-04): HA
+	// without scale-out keeps recordings process-local, as before.
+	if s.browserRecording != nil && s.scaleOutEnabled {
 		s.browserRecording.SetSessionIDReserver(func(ctx context.Context, requested, projectID string) (string, func(), recordbridge.SessionLease, error) {
 			id, release, signal, err := s.reserveReplaySessionIDContext(ctx, requested, projectID)
 			if signal == nil {

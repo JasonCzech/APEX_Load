@@ -3118,6 +3118,61 @@ describe("RecordingStudio", () => {
     );
   });
 
+  it("says a saved login state stayed on this controller when it was not shared", async () => {
+    apiMock.listBrowserRecordings.mockResolvedValue({
+      sessions: [
+        {
+          id: "brec-local",
+          name: "Local Browser",
+          status: "stopped",
+          start_url: "https://shop.example/login",
+          capture_har: true,
+          started_at: "2026-05-13T08:00:00Z",
+          stopped_at: "2026-05-13T08:05:00Z",
+          step_count: 2,
+          navigation_count: 1,
+          network_request_count: 3,
+          websocket_count: 0,
+          warning_count: 0,
+          har_available: true,
+          storage_state_available: true,
+        },
+      ],
+      count: 1,
+    });
+    const saved = {
+      path: "proj-1/local-browser-brec-local-state.json",
+      recording_id: "brec-local",
+      recording_name: "Local Browser",
+      saved_at: "2026-05-13T08:06:00Z",
+    };
+    apiMock.listBrowserRecordingStorageStates.mockResolvedValue({ states: [], count: 0 });
+    await act(async () => {
+      root.render(<RecordingStudio activeProject={{ id: "proj-1", name: "Web" } as any} />);
+    });
+    await flushPromises();
+    const advanced = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Advanced options",
+    );
+    await act(async () => {
+      advanced!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+    apiMock.listBrowserRecordingStorageStates.mockResolvedValue({ states: [saved], count: 1 });
+    apiMock.saveBrowserRecordingStorageState.mockResolvedValue({ path: saved.path, shared: false });
+    const save = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Save login state",
+    )!;
+    await act(async () => {
+      save.click();
+    });
+    await flushPromises();
+    expect(apiMock.saveBrowserRecordingStorageState).toHaveBeenCalledWith("brec-local");
+    expect(container.textContent).toContain(
+      'Saved the login state from "Local Browser" on this controller only.',
+    );
+  });
+
   it("reports a login state the recorder could not keep, and hides the choice when it cannot list them", async () => {
     apiMock.listBrowserRecordings.mockResolvedValue({
       sessions: [
