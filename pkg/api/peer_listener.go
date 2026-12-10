@@ -217,8 +217,12 @@ func checkAdvertisedInternalAddrMatchesPeerListener(peerBound string) error {
 	if configured == "" {
 		return nil
 	}
-	_, peerPort, err := net.SplitHostPort(peerBound)
-	if err != nil {
+	// A bound address that is not host:port leaves nothing to compare.
+	peerPort := ""
+	if _, port, splitErr := net.SplitHostPort(peerBound); splitErr == nil {
+		peerPort = port
+	}
+	if peerPort == "" {
 		return nil
 	}
 	advertisedHost, advertisedPort, err := net.SplitHostPort(configured)
