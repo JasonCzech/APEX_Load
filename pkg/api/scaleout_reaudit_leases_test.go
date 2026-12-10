@@ -46,8 +46,8 @@ func TestReauditSO61StandbyNeverReportsSlotZero(t *testing.T) {
 	if _, err := standby.runner.createTest(CreateTestRequest{Name: "so61"}, false); err != errPrimarySlotRequired {
 		t.Fatalf("standby createTest err = %v, want errPrimarySlotRequired", err)
 	}
-	if role, slot, gen := standby.currentPeerSenderEnvelopeFields(); slot != "" || gen != "" {
-		t.Fatalf("standby peer envelope = (%q, %q, %q), want no slot", role, slot, gen)
+	if role, slot, gen, owner := standby.currentPeerSenderEnvelopeFields(); slot != "" || gen != "" || owner != "" {
+		t.Fatalf("standby peer envelope = (%q, %q, %q, %q), want no slot", role, slot, gen, owner)
 	}
 }
 
