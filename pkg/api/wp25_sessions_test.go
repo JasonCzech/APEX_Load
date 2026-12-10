@@ -263,6 +263,7 @@ func TestWP25SessionPlacementLoadTieBreakerAndHopAvoidance(t *testing.T) {
 	})
 	hopReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/scripts/debug/sessions", bytes.NewReader(hopBody))
 	hopReq.Header.Set("Content-Type", "application/json")
+	hopReq.Header.Set(peerTargetControllerHeader, primary.srv.controllerID)
 	if err := worker.srv.signPeerRequest(hopReq, "10.0.0.5", "http", time.Now().UTC()); err != nil {
 		t.Fatalf("signPeerRequest: %v", err)
 	}

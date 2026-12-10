@@ -40,6 +40,11 @@ const CONTROLLER_COMPONENT_METRICS: ReadonlyArray<{
   { key: 'sessions', metricId: 'controllerSessions' },
 ]
 
+const LIVE_EVENT_FLAG_LABELS = {
+  publishFailing: 'Live events: publishing to other controllers is failing',
+  notSubscribed: 'Live events: not receiving other controllers\' events',
+} as const
+
 const CONTROLLER_STATE_LABELS: Record<string, string> = {
   accepting: 'Accepting',
   saturated: 'Saturated',
@@ -214,6 +219,13 @@ function controllerLoadSummary(inst: ControllerInstanceView): string {
       const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0
       parts.push(`${label}: ${Math.round(clamped * 100)}${unit}`)
     }
+  }
+  // Live-event fan-out health flags (1/0), not ratios: only a problem is shown.
+  if (components.fanout_publish_failing === 1) {
+    parts.push(LIVE_EVENT_FLAG_LABELS.publishFailing)
+  }
+  if (components.fanout_subscribed === 0) {
+    parts.push(LIVE_EVENT_FLAG_LABELS.notSubscribed)
   }
   return parts.length > 0 ? parts.join(' · ') : '—'
 }

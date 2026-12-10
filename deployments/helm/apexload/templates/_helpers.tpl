@@ -52,11 +52,12 @@ chart default while explicit false values remain false.
       "peerCASecretName" ""
       "peerCASecretKey" "ca.crt"
       "peerTLSSecretName" ""
-      "peerTLSServerName" "" -}}
+      "peerTLSServerName" ""
+      "peerPort" 8090 -}}
 {{- range $key := keys $effective -}}
 {{- if hasKey $configured $key -}}
 {{- $val := get $configured $key -}}
-{{- if eq $key "maxSlots" -}}
+{{- if or (eq $key "maxSlots") (eq $key "peerPort") -}}
 {{- if not (kindIs "invalid" $val) -}}
 {{- $_ := set $effective $key (int $val) -}}
 {{- end -}}

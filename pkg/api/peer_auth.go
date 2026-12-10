@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/textproto"
@@ -34,6 +35,7 @@ const (
 	peerSenderRoleHeader       = "X-APEXLoad-Peer-Sender-Role"
 	peerSenderSlotHeader       = "X-APEXLoad-Peer-Sender-Slot"
 	peerSenderGenerationHeader = "X-APEXLoad-Peer-Sender-Generation"
+	peerSenderOwnerHeader      = "X-APEXLoad-Peer-Sender-Owner"
 	peerOrigRemoteAddrHeader   = "X-APEXLoad-Peer-Orig-Remote-Addr"
 	peerOrigProtoHeader        = "X-APEXLoad-Peer-Orig-Proto"
 	peerNonceHeader            = "X-APEXLoad-Peer-Nonce"
@@ -43,13 +45,25 @@ const (
 	peerAuthFailedHeader         = "X-APEXLoad-Peer-Auth-Failed"
 	peerResponseControllerHeader = "X-APEXLoad-Peer-Responder-Controller"
 	peerResponseSignatureHeader  = "X-APEXLoad-Peer-Response-Signature"
+	// peerResponseKeyIDHeader echoes the request's key id: the responder signs
+	// with the exact key that verified the request, which is the key the
+	// sender signed with, so the sender verifies with that key and not with
+	// whatever its own ring calls active (SO-59).
+	peerResponseKeyIDHeader = "X-APEXLoad-Peer-Response-Key-ID"
 
 	peerHeaderPrefix       = "x-apexload-peer-"
 	peerClockSkewTolerance = 60 * time.Second
 	peerKeyReloadThrottle  = time.Second
 	peerKeyIDActive        = "active"
 	peerKeyIDPrevious      = "previous"
-	maxPeerNonceCacheSize  = 8192
+	// maxPeerNonceCacheSize bounds the replay cache. An entry lives only as
+	// long as its timestamp is acceptable (peerClockSkewTolerance past the
+	// signed time), so this admits about 2,000 verified peer requests per
+	// second per controller. Only HMAC-verified requests reach the cache, and
+	// when it is full new requests are refused rather than evicting a nonce
+	// that could still be replayed (SO-34).
+	maxPeerNonceCacheSize  = 1 << 17
+	peerNonceSweepInterval = time.Second
 )
 
 type verifiedPeerContextKey struct{}
@@ -64,9 +78,16 @@ type verifiedPeerInfo struct {
 	SenderSlot       int
 	HasSenderSlot    bool
 	SenderGeneration uint64
-	OrigRemoteAddr   string
-	OrigProto        string
-	Nonce            string
+	// SenderOwner is the sender's full execution lease owner token, signed in
+	// the envelope; empty when the sender holds no lease term.
+	SenderOwner    string
+	OrigRemoteAddr string
+	OrigProto      string
+	Nonce          string
+	// KeyID is the request's key id; verifyingKey is the exact key that
+	// verified the request and signs the response.
+	KeyID        string
+	verifyingKey []byte
 }
 
 func verifiedPeerFromContext(ctx context.Context) (verifiedPeerInfo, bool) {
@@ -253,7 +274,25 @@ func (s *Server) effectivePeerForwardedSignedHeaders() []string {
 	if s == nil || s.runner == nil {
 		return peerForwardedSignedHeaders
 	}
-	auth := s.authSettingsForPeerSigning()
+	return peerForwardedSignedHeadersFor(s.authSettingsForPeerSigning())
+}
+
+// effectivePeerForwardedSignedHeadersCached is the receiver's first guess at
+// the signed header list: it uses the runner's cached settings, so an
+// unverified envelope costs no forced database read. A mismatch is retried
+// after a throttled durable refresh (see ensurePeerVerified).
+func (s *Server) effectivePeerForwardedSignedHeadersCached() []string {
+	if s == nil || s.runner == nil {
+		return peerForwardedSignedHeaders
+	}
+	current := s.authSettingsForRuntime(s.runner.GetSystemSettings().Auth)
+	if productionMode() && isAuthBypassMode(current.Mode) {
+		return s.effectivePeerForwardedSignedHeaders()
+	}
+	return peerForwardedSignedHeadersFor(current)
+}
+
+func peerForwardedSignedHeadersFor(auth AuthSettings) []string {
 	seen := make(map[string]struct{}, len(peerForwardedSignedHeaders)+8)
 	for _, h := range peerForwardedSignedHeaders {
 		seen[textproto.CanonicalMIMEHeaderKey(h)] = struct{}{}
@@ -400,10 +439,10 @@ func computePeerForwardBodySHA256ForSigning(r *http.Request) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func peerCanonicalMessage(method, pathAndQuery, host, hop, timestamp, keyID, sourceController, targetController, senderRole, senderSlot, senderGeneration, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest string) string {
+func peerCanonicalMessage(method, pathAndQuery, host, hop, timestamp, keyID, sourceController, targetController, senderRole, senderSlot, senderGeneration, senderOwner, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest string) string {
 	var b strings.Builder
-	b.Grow(320 + len(pathAndQuery) + len(host))
-	b.WriteString("apexload-peer-v3\n")
+	b.Grow(384 + len(pathAndQuery) + len(host) + len(senderOwner))
+	b.WriteString("apexload-peer-v4\n")
 	appendLenPrefixed(&b, method)
 	appendLenPrefixed(&b, pathAndQuery)
 	appendLenPrefixed(&b, host)
@@ -415,6 +454,7 @@ func peerCanonicalMessage(method, pathAndQuery, host, hop, timestamp, keyID, sou
 	appendLenPrefixed(&b, senderRole)
 	appendLenPrefixed(&b, senderSlot)
 	appendLenPrefixed(&b, senderGeneration)
+	appendLenPrefixed(&b, senderOwner)
 	appendLenPrefixed(&b, origRemoteAddr)
 	appendLenPrefixed(&b, origProto)
 	appendLenPrefixed(&b, nonce)
@@ -434,6 +474,15 @@ func peerResponseCanonicalMessage(nonce, responderControllerID string, statusCod
 }
 
 func verifyPeerResponseSignatureWithRing(ring config.PeerKeyRing, nonce, expectedControllerID, actualControllerID string, statusCode int, signatureHex string) bool {
+	return verifyPeerResponseSignatureWithKeys(nonce, expectedControllerID, actualControllerID, statusCode, signatureHex, ring.Active, ring.Previous)
+}
+
+// verifyPeerResponseSignatureWithKeys checks a responder signature against
+// each candidate key in order. Senders pass the exact key they signed the
+// request with first: a responder signs with the key that verified the
+// request, so the pair agrees even while the two controllers' rings are
+// mid-rotation and name different keys active (SO-59).
+func verifyPeerResponseSignatureWithKeys(nonce, expectedControllerID, actualControllerID string, statusCode int, signatureHex string, keys ...[]byte) bool {
 	actualControllerID = strings.TrimSpace(actualControllerID)
 	expectedControllerID = strings.TrimSpace(expectedControllerID)
 	if nonce == "" || actualControllerID == "" || strings.TrimSpace(signatureHex) == "" {
@@ -443,8 +492,12 @@ func verifyPeerResponseSignatureWithRing(ring config.PeerKeyRing, nonce, expecte
 		return false
 	}
 	msg := peerResponseCanonicalMessage(nonce, actualControllerID, statusCode)
-	return verifyPeerCanonicalSignature(ring.Active, msg, signatureHex) ||
-		verifyPeerCanonicalSignature(ring.Previous, msg, signatureHex)
+	for _, key := range keys {
+		if verifyPeerCanonicalSignature(key, msg, signatureHex) {
+			return true
+		}
+	}
+	return false
 }
 
 func signPeerCanonicalMessage(key []byte, message string) string {
@@ -479,15 +532,21 @@ func peerKeyForID(ring config.PeerKeyRing, keyID string) []byte {
 }
 
 func verifyPeerSignatureWithRing(ring config.PeerKeyRing, keyID, canonical, signatureHex string) bool {
-	if verifyPeerCanonicalSignature(peerKeyForID(ring, keyID), canonical, signatureHex) {
-		return true
+	return verifyingPeerKeyWithRing(ring, keyID, canonical, signatureHex) != nil
+}
+
+// verifyingPeerKeyWithRing returns the exact key that verifies signatureHex,
+// or nil. The responder signs its response with that key (SO-59).
+func verifyingPeerKeyWithRing(ring config.PeerKeyRing, keyID, canonical, signatureHex string) []byte {
+	if key := peerKeyForID(ring, keyID); verifyPeerCanonicalSignature(key, canonical, signatureHex) {
+		return key
 	}
 	// An unrotated peer always stamps X-APEXLoad-Peer-Key-ID=active while signing
 	// with its active key, which becomes ring.Previous on receivers that rotated first.
-	if keyID == peerKeyIDActive && len(ring.Previous) > 0 {
-		return verifyPeerCanonicalSignature(ring.Previous, canonical, signatureHex)
+	if keyID == peerKeyIDActive && len(ring.Previous) > 0 && verifyPeerCanonicalSignature(ring.Previous, canonical, signatureHex) {
+		return ring.Previous
 	}
-	return false
+	return nil
 }
 
 func (s *Server) signPeerRequest(req *http.Request, origRemoteAddr, origProto string, now time.Time) error {
@@ -505,29 +564,33 @@ func (s *Server) signPeerRequestWithActiveKey(req *http.Request, activeKey []byt
 	return s.signPeerRequestWithKey(req, activeKey, peerKeyIDActive, origRemoteAddr, origProto, now)
 }
 
-func (s *Server) currentPeerSenderEnvelopeFields() (role, slotStr, genStr string) {
+// currentPeerSenderEnvelopeFields returns the sender identity the envelope
+// signs: role, slot, and, while this controller holds an execution lease term,
+// that term's exact generation and full owner token. Receivers compare the
+// last two with the lease row for the claimed slot (SO-15).
+func (s *Server) currentPeerSenderEnvelopeFields() (role, slotStr, genStr, owner string) {
 	if s == nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	role = s.controllerInstanceRole()
 	if s.haExecution && s.leadership != nil {
 		if !s.leadership.IsLeader() {
-			return role, "", ""
+			return role, "", "", ""
 		}
-		if gen, _, _, valid := s.leadership.executionGeneratorClaim(); valid && gen > 0 {
+		if gen, ownerID, _, valid := s.leadership.executionGeneratorClaim(); valid && gen > 0 {
 			slot := s.leadership.slot()
 			if s.runner != nil {
 				slot = s.runner.runnerExecutionSlot()
 			}
-			return role, strconv.Itoa(slot), strconv.FormatUint(gen, 10)
+			return role, strconv.Itoa(slot), strconv.FormatUint(gen, 10), strings.TrimSpace(ownerID)
 		}
-		return role, strconv.Itoa(s.leadership.slot()), ""
+		return role, strconv.Itoa(s.leadership.slot()), "", ""
 	}
 	slot := 0
 	if s.runner != nil {
 		slot = s.runner.runnerExecutionSlot()
 	}
-	return role, strconv.Itoa(slot), ""
+	return role, strconv.Itoa(slot), "", ""
 }
 
 func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, origRemoteAddr, origProto string, now time.Time) error {
@@ -539,7 +602,12 @@ func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, or
 		controllerID = s.controllerID
 	}
 	targetController := strings.TrimSpace(req.Header.Get(peerTargetControllerHeader))
-	senderRole, senderSlot, senderGeneration := s.currentPeerSenderEnvelopeFields()
+	if targetController == "" {
+		// Every envelope names the controller it is for, so a captured
+		// request cannot be replayed against another controller (SO-34).
+		return fmt.Errorf("peer request has no target controller")
+	}
+	senderRole, senderSlot, senderGeneration, senderOwner := s.currentPeerSenderEnvelopeFields()
 	if origProto != "http" && origProto != "https" {
 		origProto = "http"
 	}
@@ -568,18 +636,14 @@ func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, or
 		signedHeaders = s.effectivePeerForwardedSignedHeaders()
 	}
 	headersDigest := peerForwardedHeadersDigestForHeaders(req.Header, signedHeaders)
-	msg := peerCanonicalMessage(req.Method, urlPathAndQuery(req.URL), peerRequestHost(req), hop, ts, keyID, controllerID, targetController, senderRole, senderSlot, senderGeneration, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest)
+	msg := peerCanonicalMessage(req.Method, urlPathAndQuery(req.URL), peerRequestHost(req), hop, ts, keyID, controllerID, targetController, senderRole, senderSlot, senderGeneration, senderOwner, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest)
 	sig := signPeerCanonicalMessage(key, msg)
 
 	req.Header.Set(peerHopHeader, hop)
 	req.Header.Set(peerTimestampHeader, ts)
 	req.Header.Set(peerKeyIDHeader, keyID)
 	req.Header.Set(peerSourceControllerHeader, controllerID)
-	if targetController != "" {
-		req.Header.Set(peerTargetControllerHeader, targetController)
-	} else {
-		req.Header.Del(peerTargetControllerHeader)
-	}
+	req.Header.Set(peerTargetControllerHeader, targetController)
 	if senderRole != "" {
 		req.Header.Set(peerSenderRoleHeader, senderRole)
 	} else {
@@ -594,6 +658,11 @@ func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, or
 		req.Header.Set(peerSenderGenerationHeader, senderGeneration)
 	} else {
 		req.Header.Del(peerSenderGenerationHeader)
+	}
+	if senderOwner != "" {
+		req.Header.Set(peerSenderOwnerHeader, senderOwner)
+	} else {
+		req.Header.Del(peerSenderOwnerHeader)
 	}
 	req.Header.Set(peerOrigRemoteAddrHeader, origRemoteAddr)
 	req.Header.Set(peerOrigProtoHeader, origProto)
@@ -617,6 +686,7 @@ type peerEnvelopeHeaders struct {
 	senderRole       string
 	senderSlot       string
 	senderGeneration string
+	senderOwner      string
 	origRemoteAddr   string
 	origProto        string
 	nonce            string
@@ -637,6 +707,7 @@ func stripAndExtractPeerEnvelope(r *http.Request) peerEnvelopeHeaders {
 	env.senderRole = strings.TrimSpace(r.Header.Get(peerSenderRoleHeader))
 	env.senderSlot = strings.TrimSpace(r.Header.Get(peerSenderSlotHeader))
 	env.senderGeneration = strings.TrimSpace(r.Header.Get(peerSenderGenerationHeader))
+	env.senderOwner = strings.TrimSpace(r.Header.Get(peerSenderOwnerHeader))
 	env.origRemoteAddr = strings.TrimSpace(r.Header.Get(peerOrigRemoteAddrHeader))
 	env.origProto = strings.TrimSpace(r.Header.Get(peerOrigProtoHeader))
 	env.nonce = strings.TrimSpace(r.Header.Get(peerNonceHeader))
@@ -684,49 +755,100 @@ func stripAndExtractPeerEnvelope(r *http.Request) peerEnvelopeHeaders {
 	return env
 }
 
-func (s *Server) checkAndRecordPeerNonce(keyID, nonce string, now time.Time) bool {
+// peerNonceSeen reports whether nonce is already recorded and unexpired,
+// without recording it. Verified replays are refused before their body is
+// hashed.
+func (s *Server) peerNonceSeen(nonce string, now time.Time) bool {
 	if s == nil || nonce == "" {
-		return false
+		return true
 	}
-	cacheKey := keyID + ":" + nonce
+	s.peerNonceMu.Lock()
+	defer s.peerNonceMu.Unlock()
+	exp, ok := s.peerSeenNonces[nonce]
+	return ok && now.Before(exp)
+}
+
+type peerNonceResult int
+
+const (
+	peerNonceAccepted peerNonceResult = iota
+	peerNonceReplayed
+	// peerNonceCacheFull: the cache holds only unexpired nonces. The request
+	// is refused as a retryable overload, not as an authentication failure.
+	peerNonceCacheFull
+)
+
+// recordPeerNonce records a verified request's nonce for as long as its
+// signed timestamp stays acceptable. It refuses a nonce already recorded, and
+// refuses new nonces while the cache is full of unexpired entries instead of
+// evicting one that could still be replayed (SO-34). Expired entries are swept
+// at most once per peerNonceSweepInterval, also while the cache is full, so a
+// full cache does not cost a full sweep per request.
+func (s *Server) recordPeerNonce(nonce string, signedAt, now time.Time) peerNonceResult {
+	if s == nil || nonce == "" {
+		return peerNonceReplayed
+	}
 	s.peerNonceMu.Lock()
 	defer s.peerNonceMu.Unlock()
 	if s.peerSeenNonces == nil {
 		s.peerSeenNonces = make(map[string]time.Time)
 	}
-	for k, exp := range s.peerSeenNonces {
-		if !now.Before(exp) {
-			delete(s.peerSeenNonces, k)
+	if now.Sub(s.peerNonceLastSweep) >= peerNonceSweepInterval || now.Before(s.peerNonceLastSweep) {
+		for k, exp := range s.peerSeenNonces {
+			if !now.Before(exp) {
+				delete(s.peerSeenNonces, k)
+			}
 		}
+		s.peerNonceLastSweep = now
 	}
-	if _, exists := s.peerSeenNonces[cacheKey]; exists {
+	if exp, exists := s.peerSeenNonces[nonce]; exists && now.Before(exp) {
+		return peerNonceReplayed
+	}
+	if len(s.peerSeenNonces) >= maxPeerNonceCacheSize {
+		return peerNonceCacheFull
+	}
+	// The timestamp is accepted while |now - signedAt| <= tolerance, so the
+	// nonce must be remembered until signedAt + tolerance (plus a second for
+	// the timestamp's whole-second truncation).
+	expiry := signedAt.Add(peerClockSkewTolerance + time.Second)
+	if !expiry.After(now) {
+		expiry = now.Add(time.Second)
+	}
+	s.peerSeenNonces[nonce] = expiry
+	return peerNonceAccepted
+}
+
+// checkAndRecordPeerNonce reports whether the nonce was accepted.
+func (s *Server) checkAndRecordPeerNonce(nonce string, signedAt, now time.Time) bool {
+	return s.recordPeerNonce(nonce, signedAt, now) == peerNonceAccepted
+}
+
+// peerSettingsRefreshInterval bounds the forced settings re-reads that an
+// unverified peer envelope on a forwarded (non-command) request can trigger.
+const peerSettingsRefreshInterval = time.Second
+
+func (s *Server) allowUnverifiedPeerSettingsRefresh(now time.Time) bool {
+	if s == nil {
 		return false
 	}
-	// Compact order slice both on overflow and whenever dead expired entries reach
-	// maxPeerNonceCacheSize so steady-state traffic cannot grow peerNonceOrder unboundedly.
-	if len(s.peerSeenNonces) >= maxPeerNonceCacheSize || len(s.peerNonceOrder) >= maxPeerNonceCacheSize {
-		compacted := make([]string, 0, min(len(s.peerSeenNonces)+1, maxPeerNonceCacheSize))
-		for _, k := range s.peerNonceOrder {
-			if _, ok := s.peerSeenNonces[k]; ok {
-				compacted = append(compacted, k)
-			}
-		}
-		if len(s.peerSeenNonces) >= maxPeerNonceCacheSize {
-			targetLen := maxPeerNonceCacheSize / 2
-			drop := 0
-			for len(s.peerSeenNonces) > targetLen && drop < len(compacted) {
-				delete(s.peerSeenNonces, compacted[drop])
-				drop++
-			}
-			remaining := copy(compacted, compacted[drop:])
-			clear(compacted[remaining:])
-			compacted = compacted[:remaining]
-		}
-		s.peerNonceOrder = compacted
+	last := s.peerSettingsRefreshAt.Load()
+	if last != 0 && now.UnixNano()-last < int64(peerSettingsRefreshInterval) && now.UnixNano() >= last {
+		return false
 	}
-	s.peerSeenNonces[cacheKey] = now.Add(2 * peerClockSkewTolerance)
-	s.peerNonceOrder = append(s.peerNonceOrder, cacheKey)
-	return true
+	return s.peerSettingsRefreshAt.CompareAndSwap(last, now.UnixNano())
+}
+
+// peerBusyHeader marks a retryable refusal of a correctly signed peer request
+// (the replay cache is full). The sender must not treat it as a key mismatch.
+const peerBusyHeader = "X-APEXLoad-Peer-Busy"
+
+func writePeerBusy(w http.ResponseWriter) {
+	w.Header().Set(peerBusyHeader, "1")
+	w.Header().Set("Retry-After", "1")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+		"error": "controller peer replay cache is full; retry shortly",
+		"code":  "peer_replay_cache_full",
+	})
 }
 
 func writePeerAuthFailure(w http.ResponseWriter) {
@@ -737,6 +859,14 @@ func writePeerAuthFailure(w http.ResponseWriter) {
 		"error": "invalid peer request signature",
 		"code":  "invalid_peer_signature",
 	})
+}
+
+func isPeerBodySHA256Hex(v string) bool {
+	if len(v) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(v)
+	return err == nil
 }
 
 func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
@@ -763,9 +893,11 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 		writePeerAuthFailure(w)
 		return r, false
 	}
+	// The envelope must name this controller as its target (SO-34): an
+	// envelope without one could be replayed against any controller.
 	if env.hop != "1" || (env.keyID != peerKeyIDActive && env.keyID != peerKeyIDPrevious) ||
 		env.sourceController == "" || env.sourceController == s.controllerID ||
-		(env.targetController != "" && env.targetController != s.controllerID) ||
+		env.targetController == "" || env.targetController != s.controllerID ||
 		(env.origProto != "http" && env.origProto != "https") || env.origRemoteAddr == "" || env.nonce == "" || env.sig == "" {
 		writePeerAuthFailure(w)
 		return r, false
@@ -802,47 +934,80 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 		return r, false
 	}
 	now := time.Now().UTC()
-	skew := now.Sub(time.Unix(tsUnix, 0).UTC())
+	signedAt := time.Unix(tsUnix, 0).UTC()
+	skew := now.Sub(signedAt)
 	if skew < -peerClockSkewTolerance || skew > peerClockSkewTolerance {
 		writePeerAuthFailure(w)
 		return r, false
 	}
 	isCommand := isInternalPeerCommandRequest(r)
-	if isCommand || env.bodySHA256 != "" {
+	checkBody := isCommand || env.bodySHA256 != ""
+	if checkBody && !isPeerBodySHA256Hex(env.bodySHA256) {
+		writePeerAuthFailure(w)
+		return r, false
+	}
+	// SO-66: the signature covers the CLAIMED body digest, so the HMAC,
+	// timestamp and nonce are all checked before a single body byte is read.
+	// An unauthenticated client sending dummy peer headers is refused without
+	// making this controller buffer its body.
+	signedHeaders := peerForwardedSignedHeaders
+	if !isCommand {
+		signedHeaders = s.effectivePeerForwardedSignedHeadersCached()
+	}
+	headersDigest := peerForwardedHeadersDigestForHeaders(r.Header, signedHeaders)
+	canonicalFor := func(digest string) string {
+		return peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), env.hop, env.ts, env.keyID, env.sourceController, env.targetController, env.senderRole, env.senderSlot, env.senderGeneration, env.senderOwner, env.origRemoteAddr, env.origProto, env.nonce, env.bodySHA256, digest)
+	}
+	canonical := canonicalFor(headersDigest)
+	var verifyingKey []byte
+	ring, ringErr := s.peerKeyRing.currentRing()
+	if ringErr == nil {
+		verifyingKey = verifyingPeerKeyWithRing(ring, env.keyID, canonical, env.sig)
+	}
+	if verifyingKey == nil {
+		if reloaded, ok := s.peerKeyRing.forceReload(); ok {
+			ring = reloaded
+			verifyingKey = verifyingPeerKeyWithRing(ring, env.keyID, canonical, env.sig)
+		}
+	}
+	if verifyingKey == nil && !isCommand && s.runner != nil && s.allowUnverifiedPeerSettingsRefresh(now) {
+		// The forwarded-header list may have changed on another controller;
+		// re-read it, at most once per second for all unverified envelopes so
+		// forged peer headers cannot turn every request into a database read.
+		s.runner.refreshSystemSettingsFromStore(true)
+		refreshedHeaders := s.effectivePeerForwardedSignedHeadersCached()
+		refreshedDigest := peerForwardedHeadersDigestForHeaders(r.Header, refreshedHeaders)
+		if refreshedDigest != headersDigest {
+			verifyingKey = verifyingPeerKeyWithRing(ring, env.keyID, canonicalFor(refreshedDigest), env.sig)
+		}
+	}
+	if verifyingKey == nil {
+		writePeerAuthFailure(w)
+		return r, false
+	}
+	// A verified replay is refused before its body is read.
+	if s.peerNonceSeen(env.nonce, now) {
+		writePeerAuthFailure(w)
+		return r, false
+	}
+	if checkBody {
 		actualBodySHA, bodyErr := computePeerBodySHA256AndRewind(r)
-		if bodyErr != nil || env.bodySHA256 == "" || actualBodySHA != env.bodySHA256 {
+		if bodyErr != nil || actualBodySHA != env.bodySHA256 {
 			writePeerAuthFailure(w)
 			return r, false
 		}
 	}
-	signedHeaders := peerForwardedSignedHeaders
-	if !isCommand {
-		signedHeaders = s.effectivePeerForwardedSignedHeaders()
-	}
-	headersDigest := peerForwardedHeadersDigestForHeaders(r.Header, signedHeaders)
-	canonical := peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), env.hop, env.ts, env.keyID, env.sourceController, env.targetController, env.senderRole, env.senderSlot, env.senderGeneration, env.origRemoteAddr, env.origProto, env.nonce, env.bodySHA256, headersDigest)
-	ring, ringErr := s.peerKeyRing.currentRing()
-	verified := ringErr == nil && verifyPeerSignatureWithRing(ring, env.keyID, canonical, env.sig)
-	if !verified {
-		if reloaded, ok := s.peerKeyRing.forceReload(); ok {
-			ring = reloaded
-			verified = verifyPeerSignatureWithRing(ring, env.keyID, canonical, env.sig)
+	// Recorded only once the body matched: a tampered copy racing the real
+	// request cannot burn the real request's nonce.
+	switch s.recordPeerNonce(env.nonce, signedAt, now) {
+	case peerNonceAccepted:
+	case peerNonceCacheFull:
+		if last := s.peerBusyWarnAt.Load(); now.UnixNano()-last >= int64(time.Minute) && s.peerBusyWarnAt.CompareAndSwap(last, now.UnixNano()) {
+			slog.Warn("controller peer replay cache full; refusing signed peer requests as retryable", "source_controller", env.sourceController, "capacity", maxPeerNonceCacheSize)
 		}
-	}
-	if !verified && !isCommand && s.runner != nil {
-		s.runner.refreshSystemSettingsFromStore(true)
-		refreshedHeaders := s.effectivePeerForwardedSignedHeaders()
-		refreshedDigest := peerForwardedHeadersDigestForHeaders(r.Header, refreshedHeaders)
-		if refreshedDigest != headersDigest {
-			canonical = peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), env.hop, env.ts, env.keyID, env.sourceController, env.targetController, env.senderRole, env.senderSlot, env.senderGeneration, env.origRemoteAddr, env.origProto, env.nonce, env.bodySHA256, refreshedDigest)
-			verified = verifyPeerSignatureWithRing(ring, env.keyID, canonical, env.sig)
-		}
-	}
-	if !verified {
-		writePeerAuthFailure(w)
+		writePeerBusy(w)
 		return r, false
-	}
-	if !s.checkAndRecordPeerNonce(env.keyID, env.nonce, now) {
+	default:
 		writePeerAuthFailure(w)
 		return r, false
 	}
@@ -854,9 +1019,12 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 		SenderSlot:       senderSlot,
 		HasSenderSlot:    hasSenderSlot,
 		SenderGeneration: senderGen,
+		SenderOwner:      env.senderOwner,
 		OrigRemoteAddr:   env.origRemoteAddr,
 		OrigProto:        env.origProto,
 		Nonce:            env.nonce,
+		KeyID:            env.keyID,
+		verifyingKey:     verifyingKey,
 	})
 	return r.WithContext(ctx), true
 }
@@ -865,7 +1033,12 @@ type peerSignedResponseWriter struct {
 	w     http.ResponseWriter
 	srv   *Server
 	nonce string
-	wrote bool
+	// key is the exact key that verified the request; keyID is the request's
+	// key id, echoed so the sender knows which of its keys signed (SO-59).
+	key      []byte
+	keyID    string
+	wrote    bool
+	hijacked bool
 }
 
 func (rw *peerSignedResponseWriter) Header() http.Header {
@@ -880,16 +1053,28 @@ func (rw *peerSignedResponseWriter) stampResponseHeaders(statusCode int) {
 }
 
 func (rw *peerSignedResponseWriter) upgradeResponseHeaders(statusCode int) http.Header {
-	if rw == nil || rw.srv == nil || rw.srv.peerKeyRing == nil || rw.nonce == "" || strings.TrimSpace(rw.srv.controllerID) == "" {
+	if rw == nil || rw.srv == nil || rw.nonce == "" || strings.TrimSpace(rw.srv.controllerID) == "" {
 		return nil
 	}
-	ring, err := rw.srv.peerKeyRing.currentRing()
-	if err != nil || len(ring.Active) == 0 {
-		return nil
+	key := rw.key
+	if len(key) == 0 {
+		// Only a writer built without a verified request (tests) lacks the
+		// verifying key; fall back to this controller's active key.
+		if rw.srv.peerKeyRing == nil {
+			return nil
+		}
+		ring, err := rw.srv.peerKeyRing.currentRing()
+		if err != nil || len(ring.Active) == 0 {
+			return nil
+		}
+		key = ring.Active
 	}
-	hdr := make(http.Header, 2)
+	hdr := make(http.Header, 3)
 	hdr.Set(peerResponseControllerHeader, rw.srv.controllerID)
-	hdr.Set(peerResponseSignatureHeader, signPeerCanonicalMessage(ring.Active, peerResponseCanonicalMessage(rw.nonce, rw.srv.controllerID, statusCode)))
+	if rw.keyID != "" {
+		hdr.Set(peerResponseKeyIDHeader, rw.keyID)
+	}
+	hdr.Set(peerResponseSignatureHeader, signPeerCanonicalMessage(key, peerResponseCanonicalMessage(rw.nonce, rw.srv.controllerID, statusCode)))
 	return hdr
 }
 
@@ -923,11 +1108,25 @@ func (rw *peerSignedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error
 	if !ok {
 		return nil, nil, http.ErrNotSupported
 	}
-	return hijacker.Hijack()
+	conn, brw, err := hijacker.Hijack()
+	if err == nil {
+		rw.hijacked = true
+	}
+	return conn, brw, err
 }
 
 func (rw *peerSignedResponseWriter) Unwrap() http.ResponseWriter {
 	return rw.w
+}
+
+// finish stamps the implicit 200 net/http sends when a handler returns
+// without writing anything, so the sender does not report a 503 for a
+// handler that ran.
+func (rw *peerSignedResponseWriter) finish() {
+	if rw == nil || rw.wrote || rw.hijacked {
+		return
+	}
+	rw.WriteHeader(http.StatusOK)
 }
 
 func peerUpgradeResponseHeaders(w http.ResponseWriter) http.Header {
@@ -946,19 +1145,28 @@ func peerUpgradeResponseHeaders(w http.ResponseWriter) http.Header {
 
 func (s *Server) peerVerifyMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, public := s.guardPublicListener(w, r)
+		if !public {
+			return
+		}
 		verifiedReq, ok := s.ensurePeerVerified(w, r)
 		if !ok {
 			return
 		}
 		outW := w
+		var signed *peerSignedResponseWriter
 		if peer, isPeer := verifiedPeerFromContext(verifiedReq.Context()); isPeer && peer.Nonce != "" {
-			outW = &peerSignedResponseWriter{
+			signed = &peerSignedResponseWriter{
 				w:     w,
 				srv:   s,
 				nonce: peer.Nonce,
+				key:   peer.verifyingKey,
+				keyID: peer.KeyID,
 			}
+			outW = signed
 		}
 		next.ServeHTTP(outW, verifiedReq)
+		signed.finish()
 		if verifiedReq != r && r.Pattern == "" && verifiedReq.Pattern != "" {
 			r.Pattern = verifiedReq.Pattern
 		}

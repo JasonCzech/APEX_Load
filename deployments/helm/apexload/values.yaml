@@ -121,8 +121,11 @@ controller:
       maxReplicaCount: null
       prometheusServerAddress: ""
     # Out-of-band Secret required when controller.scaleOut.enabled=true (key
-    # defaults to peer.key with a 32-byte key or peer keyring JSON). The chart
-    # does not generate it so all controller replicas share one immutable HMAC key.
+    # defaults to peer.key with a 32-byte key or a peer key ring JSON
+    # {"active": ..., "previous": ...}). The chart does not generate it, so
+    # every controller replica reads the same key ring. Controllers hot-reload
+    # the file, so keys rotate without a restart: see "Peer key rotation" in
+    # docs/ENTERPRISE_PLATFORM_RUNBOOK.md.
     peerSecretName: apexload-controller-peer
     peerSecretKey: peer.key
     peerScheme: ""
@@ -136,6 +139,12 @@ controller:
     # Optional TLS ServerName override verified by peers connecting to Pod IPs
     # (defaults to apexload-controller.<namespace>.svc.cluster.local when peerTLSSecretName is set).
     peerTLSServerName: ""
+    # Dedicated controller-to-controller port (APEXLOAD_CONTROLLER_PEER_ADDR).
+    # Internal commands and forwarded requests travel only on this port, which
+    # no Service exposes and the NetworkPolicy opens only to controller pods;
+    # the API port refuses /internal/ and ignores peer headers. Must differ
+    # from the controller.addr port and 9091 (metrics).
+    peerPort: 8090
   # Startup probe on /api/v1/system/health (the liveness endpoint). Until it
   # succeeds, Kubernetes runs neither the liveness nor the readiness probe.
   # The first start on an empty PostgreSQL schema builds the whole baseline in

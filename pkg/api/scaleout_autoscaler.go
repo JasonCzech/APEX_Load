@@ -804,6 +804,12 @@ func (s *Server) handleInternalReportScaleOutDemand(w http.ResponseWriter, r *ht
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	// Only the demand signal a controller actually reports is accepted, so a
+	// peer cannot inject placement demand under another name (SO-15).
+	if strings.TrimSpace(req.Reason) != "session_refusal" {
+		writeError(w, http.StatusBadRequest, "unsupported scale-out demand reason")
+		return
+	}
 	s.noteScaleOutDemand(req.Reason)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

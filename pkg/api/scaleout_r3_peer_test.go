@@ -296,16 +296,17 @@ func TestR3InternalCommandRoleAndTermFencing(t *testing.T) {
 		t.Fatalf("worker sent stop-test: status=%d, want 403; body=%s", rrWorkerStop.Code, rrWorkerStop.Body.String())
 	}
 
-	// Sender lease fencing fails closed on store error, missing lease, or generation == 0 under haExecution.
-	if primary.srv.verifyPeerSenderLeaseNotSuperseded(context.Background(), 0, primary.srv.controllerID, 0) {
-		t.Fatal("expected verifyPeerSenderLeaseNotSuperseded to fail closed on senderGeneration == 0")
+	// Sender lease fencing fails closed on store error, missing lease, generation == 0, or a
+	// missing owner token under haExecution (SO-15: identity is proven by the signed owner token).
+	if primary.srv.verifyPeerSenderHoldsLease(context.Background(), 0, verifiedPeerInfo{SourceController: primary.srv.controllerID, SenderOwner: "x/y/1"}) {
+		t.Fatal("expected verifyPeerSenderHoldsLease to fail closed on senderGeneration == 0")
 	}
-	if primary.srv.verifyPeerSenderLeaseNotSuperseded(context.Background(), 3, "missing-ctrl", 1) {
-		t.Fatal("expected verifyPeerSenderLeaseNotSuperseded to fail closed on missing lease")
+	if primary.srv.verifyPeerSenderHoldsLease(context.Background(), 3, verifiedPeerInfo{SourceController: "missing-ctrl", SenderGeneration: 1, SenderOwner: "missing-ctrl/n/1"}) {
+		t.Fatal("expected verifyPeerSenderHoldsLease to fail closed on missing lease")
 	}
 	errLeaseSrv := &Server{haExecution: true, store: nil}
-	if errLeaseSrv.verifyPeerSenderLeaseNotSuperseded(context.Background(), 0, "c", 1) {
-		t.Fatal("expected verifyPeerSenderLeaseNotSuperseded to fail closed on nil store under haExecution")
+	if errLeaseSrv.verifyPeerSenderHoldsLease(context.Background(), 0, verifiedPeerInfo{SourceController: "c", SenderGeneration: 1, SenderOwner: "c/n/1"}) {
+		t.Fatal("expected verifyPeerSenderHoldsLease to fail closed on nil store under haExecution")
 	}
 
 	// Worker trying to invoke release-run-quota claiming WorkerSlot=2 while holding slot 1 -> 403.
@@ -587,31 +588,53 @@ func TestR3Section45ForwardingLows(t *testing.T) {
 		t.Fatalf("oversized forward GetBody = (%q, %v), want (\"\", nil)", digest, dErr)
 	}
 
-	// 7. Peer nonce cache evicts oldest nonces FIFO on overflow (Low 1).
+	// 7. Peer nonce cache (SO-34): when full of unexpired nonces it refuses new requests
+	// instead of evicting a nonce that could still be replayed, and entries expire with
+	// their signed timestamp so steady-state traffic stays bounded. (Rewritten: this
+	// previously asserted FIFO eviction of live nonces, the defect.)
 	nonceSrv := &Server{}
 	baseNow := time.Now().UTC()
-	if !nonceSrv.checkAndRecordPeerNonce("k", "newest-keep", baseNow) {
+	if !nonceSrv.checkAndRecordPeerNonce("oldest-keep", baseNow, baseNow) {
 		t.Fatal("failed initial nonce")
 	}
-	for i := 0; i < maxPeerNonceCacheSize; i++ {
-		_ = nonceSrv.checkAndRecordPeerNonce("k", "fill-"+strconv.Itoa(i), baseNow.Add(time.Duration(i)*time.Millisecond))
+	for i := 1; i < maxPeerNonceCacheSize; i++ {
+		if !nonceSrv.checkAndRecordPeerNonce("fill-"+strconv.Itoa(i), baseNow, baseNow) {
+			t.Fatalf("fill nonce %d refused below capacity", i)
+		}
 	}
-	if !nonceSrv.checkAndRecordPeerNonce("k", "very-latest", baseNow.Add(20*time.Second)) {
-		t.Fatal("failed post-overflow nonce")
+	if got := nonceSrv.recordPeerNonce("overflow", baseNow, baseNow.Add(time.Millisecond)); got != peerNonceCacheFull {
+		t.Fatalf("SO-34: full nonce cache answered %v for a new nonce, want peerNonceCacheFull (retryable, not an auth failure)", got)
 	}
-	if nonceSrv.checkAndRecordPeerNonce("k", "very-latest", baseNow.Add(21*time.Second)) {
-		t.Fatal("SO-34: newest nonce was unexpectedly evicted on overflow")
+	// Review L7: a full cache is swept at most once per sweep interval, not
+	// on every refused request.
+	for i := 0; i < 50; i++ {
+		_ = nonceSrv.recordPeerNonce("overflow-"+strconv.Itoa(i), baseNow, baseNow.Add(time.Duration(10+i)*time.Millisecond))
 	}
-	// Steady-state expiration below map cap must also compact peerNonceOrder so it stays bounded.
+	nonceSrv.peerNonceMu.Lock()
+	lastSweep := nonceSrv.peerNonceLastSweep
+	nonceSrv.peerNonceMu.Unlock()
+	if !lastSweep.Equal(baseNow) {
+		t.Fatalf("full nonce cache re-swept within the sweep interval (last sweep %v, want %v)", lastSweep, baseNow)
+	}
+	if nonceSrv.checkAndRecordPeerNonce("oldest-keep", baseNow, baseNow.Add(2*time.Millisecond)) {
+		t.Fatal("SO-34: oldest unexpired nonce was evicted and became replayable")
+	}
+	afterWindow := baseNow.Add(peerClockSkewTolerance + 2*time.Second)
+	if !nonceSrv.checkAndRecordPeerNonce("after-window", afterWindow, afterWindow) {
+		t.Fatal("nonce cache did not free expired entries once their timestamps aged out")
+	}
 	steadySrv := &Server{}
-	for i := 0; i < 2*maxPeerNonceCacheSize+100; i++ {
-		ts := baseNow.Add(time.Duration(i) * (3 * peerClockSkewTolerance))
-		if !steadySrv.checkAndRecordPeerNonce("k", "steady-"+strconv.Itoa(i), ts) {
+	for i := 0; i < 3*maxPeerNonceCacheSize/2; i++ {
+		ts := baseNow.Add(time.Duration(i) * time.Millisecond)
+		if !steadySrv.checkAndRecordPeerNonce("steady-"+strconv.Itoa(i), ts, ts) {
 			t.Fatalf("steady nonce %d failed unexpectedly", i)
 		}
 	}
-	if len(steadySrv.peerNonceOrder) > maxPeerNonceCacheSize || cap(steadySrv.peerNonceOrder) > maxPeerNonceCacheSize {
-		t.Fatalf("SO-34: steady-state peerNonceOrder grew unboundedly: len=%d cap=%d (max=%d)", len(steadySrv.peerNonceOrder), cap(steadySrv.peerNonceOrder), maxPeerNonceCacheSize)
+	steadySrv.peerNonceMu.Lock()
+	steadyLen := len(steadySrv.peerSeenNonces)
+	steadySrv.peerNonceMu.Unlock()
+	if steadyLen > maxPeerNonceCacheSize {
+		t.Fatalf("SO-34: steady-state nonce cache grew past its bound: %d > %d", steadyLen, maxPeerNonceCacheSize)
 	}
 
 	// 8. resolveSlotOwner rejects loopback addresses in production mode before caching (Low 2).
