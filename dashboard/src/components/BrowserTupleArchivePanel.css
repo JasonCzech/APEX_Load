@@ -1,2 +1,7 @@
 .browser-tuple-archive-panel { min-width: 0; overflow-wrap: anywhere; }
-.browser-tuple-table { max-width: 100%; overflow-x: auto; }
+.browser-tuple-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; margin-top: 8px; }
+.browser-tuple-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.browser-tuple-table th,
+.browser-tuple-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+.browser-tuple-table th { background: var(--bg-secondary); color: var(--text-secondary); font-weight: 600; }
+.browser-tuple-table tbody tr:last-child td { border-bottom: 0; }

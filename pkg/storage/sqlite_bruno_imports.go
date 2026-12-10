@@ -184,7 +184,7 @@ func upsertBrunoImportScriptTx(tx *storeTx, script *dsl.Script, encoded storedSc
 	}
 	var currentCreatedAt, currentUpdatedAt time.Time
 	var currentUpdatedRaw, currentProjectID string
-	err := tx.QueryRow(`SELECT created_at, updated_at, CAST(updated_at AS TEXT), COALESCE(project_id, '') FROM scripts WHERE id = ?`, script.ID).
+	err := tx.QueryRow(`SELECT created_at, updated_at, CAST(updated_at AS TEXT), project_id FROM scripts WHERE id = ?`, script.ID).
 		Scan(&currentCreatedAt, &currentUpdatedAt, &currentUpdatedRaw, &currentProjectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		if expectedUpdatedAt != nil && !expectedUpdatedAt.IsZero() {
@@ -198,16 +198,11 @@ func upsertBrunoImportScriptTx(tx *storeTx, script *dsl.Script, encoded storedSc
 			script.CreatedAt = now
 		}
 		script.UpdatedAt = now
-		if _, err := tx.Exec(`INSERT INTO scripts (
-			id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from,
-			metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			script.ID, script.RefKey, script.Name, script.Protocol, script.Version, script.ProjectID, script.FolderID,
-			script.GeneratedBy, script.GeneratedFrom, encoded.metadata, encoded.goals, encoded.config, encoded.dataSources,
-			encoded.parameters, encoded.init, encoded.actions, encoded.teardown, script.CreatedAt, script.UpdatedAt); err != nil {
+		if _, err := tx.Exec(`INSERT INTO scripts (`+scriptRowColumns+`) VALUES (`+scriptRowPlaceholders+`)`,
+			scriptRowValues(script, encoded)...); err != nil {
 			return false, err
 		}
-		return true, nil
+		return true, syncWrittenScriptDerivedRowsTx(tx, script, encoded)
 	}
 	if err != nil {
 		return false, err
@@ -220,15 +215,9 @@ func upsertBrunoImportScriptTx(tx *storeTx, script *dsl.Script, encoded storedSc
 	}
 	script.CreatedAt = currentCreatedAt
 	script.UpdatedAt = versionTimestamp()
-	result, err := tx.Exec(`UPDATE scripts SET
-		ref_key = CASE WHEN TRIM(COALESCE(?, '')) = '' THEN ref_key ELSE ? END,
-		name = ?, protocol = ?, version = ?, folder_id = ?, generated_by = ?, generated_from = ?,
-		metadata_json = ?, goal_config_json = ?, config = ?, data_sources = ?, parameters = ?, init = ?, actions = ?, teardown = ?, updated_at = ?
+	result, err := tx.Exec(`UPDATE scripts SET `+scriptBodyFromArgs+`
 		WHERE id = ? AND project_id = ? AND CAST(updated_at AS TEXT) = ?`,
-		script.RefKey, script.RefKey, script.Name, script.Protocol, script.Version, script.FolderID,
-		script.GeneratedBy, script.GeneratedFrom, encoded.metadata, encoded.goals, encoded.config, encoded.dataSources,
-		encoded.parameters, encoded.init, encoded.actions, encoded.teardown, script.UpdatedAt,
-		script.ID, script.ProjectID, currentUpdatedRaw)
+		append(scriptBodyUpdateValues(script, encoded), script.ID, script.ProjectID, currentUpdatedRaw)...)
 	if err != nil {
 		return false, err
 	}
@@ -239,7 +228,7 @@ func upsertBrunoImportScriptTx(tx *storeTx, script *dsl.Script, encoded storedSc
 	if affected != 1 {
 		return false, ErrBrunoImportConcurrentChange
 	}
-	return false, nil
+	return false, syncWrittenScriptDerivedRowsTx(tx, script, encoded)
 }
 
 func normalizeBrunoArtifact(artifact *ImportSourceArtifact, projectID, kind string) error {
@@ -481,6 +470,9 @@ func (s *SQLiteStore) activateImportSourceRevision(scriptID string, projectID st
 			return nil, nil, err
 		}
 		return nil, nil, ErrBrunoImportConcurrentChange
+	}
+	if err := syncScriptDerivedRowsTx(tx, scriptID); err != nil {
+		return nil, nil, err
 	}
 	if _, err := tx.Exec(`UPDATE bruno_source_revisions SET active_flag = 0 WHERE script_id = ? AND project_id = ?`, scriptID, projectID); err != nil {
 		return nil, nil, err

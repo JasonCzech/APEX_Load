@@ -1,6 +1,7 @@
 import { request } from '../../hooks/apiClient'
 import type { ReportAnnotations, ReportAnnotationsInput, ReportAnnotationsResponse, ReportFinding } from '../../types'
 import type { RcaAssessment, RcaHypothesis } from '../../types/rca'
+import { expectedVerdictRevision } from '../runReport/verdictRevision'
 import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaSeriesLabel, rcaSignatureLabel } from './rcaModel'
 
 // The relation words of a hypothesis chain, as the panel prints them.
@@ -43,13 +44,35 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
 // finding names its hypothesis and analysis in its root cause.
 const sameFinding = (a: ReportFinding, b: ReportFinding) => a.title === b.title && a.root_cause === b.root_cause
 
+/** What a finding save refused with 503 says when the server gave no reason of its own. */
+export const REPORT_ARCHIVE_UNAVAILABLE_MESSAGE = 'The finding was not added: the run\'s archived report could not be read just now. Try again shortly.'
+
+/** The code of a save refused, with nothing saved, because the run's archive could not be read just now. */
+export const REPORT_ARCHIVE_UNAVAILABLE_CODE = 'report_archive_unavailable'
+
+// reportArchiveUnavailableMessage is what a finding save refused with 503
+// says: the server's own reason for a report_archive_unavailable refusal
+// (which also says when refusals stop if the archive keeps failing),
+// otherwise the fixed message.
+function reportArchiveUnavailableMessage(error: unknown): string {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown }
+  const reason = typeof message === 'string' ? message.trim().replace(/\.$/, '') : ''
+  return code === REPORT_ARCHIVE_UNAVAILABLE_CODE && reason ? `The finding was not added: ${reason}.` : REPORT_ARCHIVE_UNAVAILABLE_MESSAGE
+}
+
 // appendReportFinding adds a finding to a report audience's annotations,
 // keeping every other annotation as it stands; a concurrent save is read
 // again and retried, at most three times. A save the server kept before it
 // refused (the verdict changed meanwhile) is not added twice.
-export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding): Promise<ReportAnnotations> {
-  const path = `/tests/${encodeURIComponent(testId)}/report/annotations?profile=${encodeURIComponent(lens)}`
-  let latest = (await request<ReportAnnotationsResponse>(path)).annotations
+// population is the page's metric population, so the narrative read (and
+// resent) is the one the page shows, with the population it was written for.
+// The verdict is resent as read (a combined save that omits it clears it)
+// with the revision it was read at, the zero revision when there was none, so
+// a verdict saved since conflicts and is read again instead of reverted.
+export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding, population?: string): Promise<ReportAnnotations> {
+  const path = `/tests/${encodeURIComponent(testId)}/report/annotations?profile=${encodeURIComponent(lens)}${population ? `&population=${encodeURIComponent(population)}` : ''}`
+  let read = await request<ReportAnnotationsResponse>(path)
+  let latest = read.annotations
   for (let attempt = 0; ; attempt += 1) {
     if (attempt > 0 && (latest.findings || []).some(existing => sameFinding(existing, finding))) return latest
     const body: ReportAnnotationsInput = {
@@ -60,15 +83,24 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       section_comments: latest.section_comments || {},
       verdict_override: latest.verdict_override || '',
       verdict_explanation: latest.verdict_explanation || '',
-      expected_verdict_updated_at: latest.verdict_updated_at,
+      expected_verdict_updated_at: expectedVerdictRevision(latest.verdict_updated_at),
       findings: [...(latest.findings || []), finding],
+      narrative_population: latest.narrative_population,
     }
+    // The read's generated basis: the generated text resent unedited is
+    // recognised without the run's archive. The section the finding changes
+    // is not touched here; a finding never matches.
+    if (read.generated_basis) body.generated_basis = read.generated_basis
     try {
       return (await request<ReportAnnotationsResponse>(path, { method: 'PUT', body: JSON.stringify(body) })).annotations
     } catch (error: unknown) {
       const status = (error as { status?: number })?.status
+      // The run's archive could not be read just now to tell the report's
+      // generated text from the analyst's: nothing was saved.
+      if (status === 503) throw new Error(reportArchiveUnavailableMessage(error))
       if (status !== 409 || attempt >= 2) throw error
-      latest = (await request<ReportAnnotationsResponse>(path)).annotations
+      read = await request<ReportAnnotationsResponse>(path)
+      latest = read.annotations
     }
   }
 }

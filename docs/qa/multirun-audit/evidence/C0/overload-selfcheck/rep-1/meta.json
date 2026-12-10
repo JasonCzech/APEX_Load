@@ -1,0 +1,38 @@
+{
+  "env": {
+    "docker_api_max": 0.068,
+    "docker_api_p50": 0.0515,
+    "docker_api_p95": 0.0636,
+    "max_total_cpu_pct": 72.43,
+    "reason": "Docker VM aggregate CPU \u003e= 5.0% for 22s",
+    "stalls": 0,
+    "status": "INVALID",
+    "ticks": 24,
+    "vm_cpu_saturated_streak_s": 22
+  },
+  "experiment": "C0/overload-selfcheck",
+  "rep": 1,
+  "timeline_summary": {
+    "controller1_cpu_p50_pct": 1.77,
+    "controller2_cpu_p50_pct": 8.89,
+    "leader_cpu_max_pct": 12.99,
+    "leader_cpu_p50_pct": 8.89,
+    "leader_cpu_p95_pct": 12.39,
+    "leader_mem_max_mib": 141.7,
+    "pg_conns_max": 31,
+    "pg_lock_waits_max": 0,
+    "pg_lock_waits_ticks": 0,
+    "pg_xact_rate_max": 325.35,
+    "pg_xact_rate_p50": 65.8,
+    "prom_fanout_lag_max_ms": 750.862,
+    "prom_hub_bcast_drops": 0,
+    "prom_hub_client_drops": 0,
+    "prom_sub_batch_drops": 0,
+    "prom_test_count_max": 16,
+    "prom_transport_lag_max_ms": 11.793766999999999,
+    "prom_ws_clients_max": 0,
+    "redis_ops_max": 41,
+    "total_cpu_max_pct": 72.43,
+    "total_cpu_p95_pct": 38.8
+  }
+}

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -257,49 +256,6 @@ func TestHandleDataPoolAndRowWritesAuditEvents(t *testing.T) {
 		"data_pool.update",
 		"data_pool.create",
 	})
-}
-
-func TestHandleScenarioDataPoolBindingWritesAuditEvent(t *testing.T) {
-	server, store := newAuditTestServer(t)
-	defer store.Close()
-
-	project := &storage.Project{ID: "project-scenario-pool", Name: "Scenario Pool", CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	if err := store.SaveProject(project); err != nil {
-		t.Fatalf("SaveProject returned error: %v", err)
-	}
-	if err := store.SaveDataPool(&storage.SharedDataPool{ID: "pool-bind", Name: "Customers", ProjectID: project.ID, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
-		t.Fatalf("SaveDataPool returned error: %v", err)
-	}
-	server.runner.StoreScript(&dsl.Script{
-		ID:        "script-scenario-pool",
-		Name:      "Checkout Script",
-		ProjectID: project.ID,
-		Protocol:  "http",
-		Version:   "1.0.0",
-		Config:    dsl.ScriptConfig{BaseURL: "https://example.com"},
-		Actions:   []dsl.Action{{Name: "Open", Type: "request", Target: "/"}},
-	})
-	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
-		Name:     "Checkout Scenario",
-		Duration: "2m",
-		Groups: []CreateGroupEntry{{
-			ScriptID: "script-scenario-pool",
-			VUsers:   1,
-		}},
-	})
-	if err != nil {
-		t.Fatalf("StoreScenario returned error: %v", err)
-	}
-
-	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/data-pools", bytes.NewBufferString(`{"data_pools":[{"pool_id":"pool-bind","alias":"customers","access_mode":"read_only","selection_strategy":"sequential"}]}`))
-	updateReq.Header.Set("Content-Type", "application/json")
-	updateResp := httptest.NewRecorder()
-	server.mux.ServeHTTP(updateResp, updateReq)
-	if updateResp.Code != http.StatusOK {
-		t.Fatalf("scenario data pool update status = %d, want %d body=%s", updateResp.Code, http.StatusOK, updateResp.Body.String())
-	}
-
-	requireAuditActions(t, store, project.ID, []string{"scenario.data_pools.update"})
 }
 
 func TestHandleScriptCRUDWritesAuditEvents(t *testing.T) {

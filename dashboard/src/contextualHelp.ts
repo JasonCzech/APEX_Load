@@ -10,6 +10,7 @@ const SETTINGS_HELP_BY_ID: Record<string, HelpTarget> = Object.assign(
   Object.create(null) as Record<string, HelpTarget>,
   {
     clusters: adminGuide('clusters'),
+    controllers: adminGuide('platform', 'multi-controller-horizontal-scale-out'),
     database: adminGuide('data-model'),
     analysis: userGuide('root-cause'),
     'prometheus-capture': userGuide('prometheus-monitoring'),
@@ -51,12 +52,12 @@ function helpTarget(view: AppView, scriptsSubView?: string): HelpTarget | undefi
     return userGuide(view.mode === 'import' || scriptsSubView?.endsWith('import') ? 'imports' : 'authoring')
   }
   if (view.page === 'tests' && view.scenarioView === 'plans') return userGuide('execution', 'chaining-runs-with-execution-plans')
-  if (view.page === 'tests' && view.scenarioView === 'builder') return userGuide('scenarios', 'building-a-scenario')
+  if (view.page === 'tests' && (view.scenarioView === 'builder' || view.scenarioView === 'inspect')) return userGuide('scenarios', 'building-a-scenario')
   if (view.page === 'test' && isArchiveTestWorkspaceTab(view.tab)) return userGuide('results')
   // Test data on its live tables, or opened on one (table ids carry this prefix).
   if (view.page === 'shared-assets' && (view.section ?? 'test-data') === 'test-data' && (view.kind === 'live' || view.resourceId?.startsWith('project-table-'))) return userGuide('project-live-tables')
-  // A report's Diagnostics section leads with the root-cause panel.
-  if (view.page === 'report' && view.section === 'diagnostics') return userGuide('root-cause')
+  // A report's Where time goes section leads with the root-cause panel.
+  if (view.page === 'report' && view.section === 'time') return userGuide('root-cause')
   if (view.page === 'report' && view.section === 'browser') return userGuide('browser-intelligence', 'the-browser-area-of-a-run-report')
   if (view.page === 'monitoring' && view.category === 'telemetry') return userGuide('monitoring-governance')
   if (view.page === 'settings' && view.setting && SETTINGS_HELP_BY_ID[view.setting]) return SETTINGS_HELP_BY_ID[view.setting]

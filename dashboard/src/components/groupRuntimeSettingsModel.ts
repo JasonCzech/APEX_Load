@@ -13,6 +13,7 @@ export const EDITABLE_RUNTIME_FIELD_KEYS = [
   'pacing',
   'think_time',
   'error_handling',
+  'transaction_sla',
   'browser',
   'log_level',
   'auto_transactions',

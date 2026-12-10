@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState, type ReactNode } from 'react'
 import type { ScriptActionDefinition, ScriptAssertionDefinition } from '../types/scripts'
 import { ForEachSourceContext } from './forEachSourceContext'
+import { CatalogFieldDraftContext } from './catalogFieldDrafts'
+import { ReferenceFieldContext } from './referenceFieldContext'
 import { ActionEditor, ControlBranchEditor, ControlFlowFields } from './ScriptEditorActionEditor'
 import { CODE_LINE_WRAP_STORAGE_KEY } from './codeLineWrapPreference'
 
@@ -926,5 +928,317 @@ describe('ControlFlowFields for_each data source picker', () => {
     } finally {
       promptSpy.mockRestore()
     }
+  })
+
+  it('renders inline bodyEditor slot on POST, + Add body bar on GET, collapsible Headers preview, and two-way Query params with {{...}} templates', () => {
+    const noop = () => {}
+    const onUpdate = vi.fn()
+    let currentAction: ScriptActionDefinition = {
+      name: 'Search Orders',
+      type: 'GET',
+      target: '/orders?customer={{param.customer}}&page=1',
+      header_list: [
+        { name: 'Authorization', value: 'Bearer {{var.token}}' },
+        { name: 'Content-Type', value: 'application/json; charset=utf-8' },
+        { name: 'X-Trace', value: 'abc' },
+      ],
+    }
+
+    const renderAction = () => {
+      root.render(
+        <ActionEditor
+          inspector
+          action={currentAction}
+          index={0}
+          parameters={[]}
+          onUpdate={(idx, field, val) => {
+            onUpdate(idx, field, val)
+            currentAction = { ...currentAction, [field]: val }
+            renderAction()
+          }}
+          onAddExtractor={noop}
+          onUpdateExtractor={noop}
+          onRemoveExtractor={noop}
+          onAddAssertion={noop}
+          onUpdateAssertion={noop}
+          onRemoveAssertion={noop}
+          onUpdateHeader={noop}
+          onRemoveHeader={noop}
+          onUpdateMetadata={noop}
+          onRemoveMetadata={noop}
+          onBeginParameterEdit={noop}
+          methodColor={() => '#000'}
+          protocol="http"
+          isBrowserScript={false}
+          isJmsScript={false}
+          isSoapScript={false}
+          issues={[]}
+          bodyEditor={<div data-testid="inline-body-slot">Inline body workspace</div>}
+        />,
+      )
+    }
+    const rerender = () => {
+      act(() => renderAction())
+    }
+
+    rerender()
+
+    // No legacy 'Edit request body in center' stub; GET without body shows compact + Add body bar.
+    expect(Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Edit request body in center')).toBeUndefined()
+    expect(container.querySelector('[data-testid="inline-body-slot"]')).toBeNull()
+    expect(container.querySelector('.body-empty-bar')?.textContent).toContain('Request body · None')
+
+    // Two-way Query params (2) disclosure preserves {{param.customer}} verbatim when editing sibling param.
+    const queryToggle = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Query params'))!
+    expect(queryToggle.textContent).toContain('2')
+    act(() => queryToggle.click())
+    const param1Val = container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 value"]')!
+    const param2Val = container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 2 value"]')!
+    expect(param1Val.value).toBe('{{param.customer}}')
+    expect(param2Val.value).toBe('1')
+    act(() => setForEachInput(param2Val, '2'))
+    expect(onUpdate).toHaveBeenLastCalledWith(0, 'target', '/orders?customer={{param.customer}}&page=2')
+    rerender()
+
+    // Collapsible Headers (3) shows prioritized collapsed summary and re-expands on + Add.
+    const headersToggle = Array.from(container.querySelectorAll<HTMLButtonElement>('.sub-header-toggle')).find(b => b.textContent?.includes('Headers'))!
+    expect(headersToggle.getAttribute('aria-expanded')).toBe('true')
+    act(() => headersToggle.click())
+    expect(headersToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.sub-header-preview')?.textContent).toBe('Content-Type: application/json · Authorization · +1 more')
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Add header"]')!.click())
+    expect(headersToggle.getAttribute('aria-expanded')).toBe('true')
+
+    // Clicking + Add body seeds body: '' and reveals the inline bodyEditor slot directly in Request.
+    const addBodyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.body-empty-bar button')).find(b => b.textContent === '+ Add body')!
+    act(() => addBodyBtn.click())
+    expect(onUpdate).toHaveBeenCalledWith(0, 'body', '')
+    rerender()
+    expect(container.querySelector('[data-testid="inline-body-slot"]')?.textContent).toBe('Inline body workspace')
+  })
+
+  it('keeps stable Query params row identity across multi-row + Add, clearing committed rows, and external target swaps', () => {
+    const noop = () => {}
+    const onUpdate = vi.fn()
+    let currentAction: ScriptActionDefinition = {
+      name: 'MultiParam',
+      type: 'GET',
+      target: '/search',
+    }
+    let rejectUpdates = false
+    const renderAction = () => {
+      root.render(
+        <ActionEditor
+          inspector
+          action={currentAction}
+          index={0}
+          parameters={[]}
+          onUpdate={(idx, field, val) => {
+            onUpdate(idx, field, val)
+            if (rejectUpdates) return
+            currentAction = { ...currentAction, [field]: val }
+            renderAction()
+          }}
+          onAddExtractor={noop}
+          onUpdateExtractor={noop}
+          onRemoveExtractor={noop}
+          onAddAssertion={noop}
+          onUpdateAssertion={noop}
+          onRemoveAssertion={noop}
+          onUpdateHeader={noop}
+          onRemoveHeader={noop}
+          onUpdateMetadata={noop}
+          onRemoveMetadata={noop}
+          onBeginParameterEdit={noop}
+          methodColor={() => '#000'}
+          protocol="http"
+          isBrowserScript={false}
+          isJmsScript={false}
+          isSoapScript={false}
+          issues={[]}
+        />,
+      )
+    }
+    const rerender = () => {
+      act(() => renderAction())
+    }
+    rerender()
+
+    const queryToggle = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Query params'))!
+    act(() => queryToggle.click())
+    const addQueryBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Add query parameter"]')!
+
+    // Click + Add twice, type 'a' then 'b' into row 2: focus must remain on row 2 producing key 'ab' (not teleport to row 1).
+    act(() => { addQueryBtn().click() })
+    act(() => { addQueryBtn().click() })
+    const row2Key = container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 2 name"]')!
+    row2Key.focus()
+    act(() => { setForEachInput(row2Key, 'a') })
+    rerender()
+    expect(document.activeElement).toBe(row2Key)
+    act(() => { setForEachInput(row2Key, 'ab') })
+    rerender()
+    expect(document.activeElement).toBe(row2Key)
+    expect(currentAction.target).toBe('/search?ab=')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 name"]')?.value).toBe('')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 2 name"]')?.value).toBe('ab')
+
+    // Clearing committed row 1 keeps focus on row 1 in place while stripping it from serialized target.
+    currentAction = { name: 'TwoParams', type: 'GET', target: '/search?a=1&b=2' }
+    rerender()
+    const key1 = container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 name"]')!
+    const val1 = container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 value"]')!
+    key1.focus()
+    act(() => {
+      setForEachInput(key1, '')
+      setForEachInput(val1, '')
+    })
+    rerender()
+    expect(document.activeElement).toBe(key1)
+    expect(currentAction.target).toBe('/search?b=2')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 2 name"]')?.value).toBe('b')
+
+    // External target replacement clears stale uncommitted blank rows.
+    currentAction = { name: 'UndoAction', type: 'GET', target: '/other?x=9' }
+    rerender()
+    expect(container.querySelectorAll('input[aria-label$="name"]')).toHaveLength(1)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 name"]')?.value).toBe('x')
+
+    // Removing an uncommitted blank row added via + Add does not emit a redundant onUpdate.
+    const callsBeforeBlankRemove = onUpdate.mock.calls.length
+    act(() => { addQueryBtn().click() })
+    expect(container.querySelectorAll('input[aria-label$="name"]')).toHaveLength(2)
+    const removeButtons = container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Remove query parameter"]')
+    act(() => { removeButtons[1].click() })
+    expect(container.querySelectorAll('input[aria-label$="name"]')).toHaveLength(1)
+    expect(onUpdate.mock.calls.length).toBe(callsBeforeBlankRemove)
+
+    // Collapsible Headers wraps button inside <h4> (never <h4> inside <button>) and preserves bare flags in Query params.
+    expect(container.querySelector('button h4')).toBeNull()
+    expect(container.querySelector('h4.sub-header-heading > button.sub-header-toggle')).not.toBeNull()
+    currentAction = { name: 'BareFlag', type: 'GET', target: '/flags?debug' }
+    rerender()
+    const flagKey = container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 name"]')!
+    act(() => { setForEachInput(flagKey, 'verbose') })
+    expect(currentAction.target).toBe('/flags?verbose')
+
+    // Rejected parent update (even without CatalogFieldDraftContext) snaps rows back to action.target instead of desyncing.
+    rejectUpdates = true
+    act(() => { setForEachInput(flagKey, 'blocked') })
+    expect(currentAction.target).toBe('/flags?verbose')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 name"]')?.value).toBe('verbose')
+    rejectUpdates = false
+
+    // Pending Source edits (CatalogFieldDraftContext disabled) block mutations without desyncing local rows.
+    rerender()
+    act(() => {
+      root.render(
+        <ReferenceFieldContext.Provider value={{
+          scope: {
+            items: [{ group: 'parameters', expression: 'param.foo', detail: 'foo' }],
+            byExpression: new Map(),
+            laterVariables: new Map(),
+            parameterNames: new Set(['foo']),
+            dataSources: new Map(),
+            rowPrefixes: new Map(),
+          },
+        }}>
+          <CatalogFieldDraftContext.Provider value={{
+            drafts: {},
+            disabled: true,
+            sourcePending: true,
+            change: noop,
+          }}>
+            <ActionEditor
+              inspector
+              action={currentAction}
+              index={0}
+              parameters={[]}
+              onUpdate={onUpdate}
+              onAddExtractor={noop}
+              onUpdateExtractor={noop}
+              onRemoveExtractor={noop}
+              onAddAssertion={noop}
+              onUpdateAssertion={noop}
+              onRemoveAssertion={noop}
+              onUpdateHeader={noop}
+              onRemoveHeader={noop}
+              onUpdateMetadata={noop}
+              onRemoveMetadata={noop}
+              onBeginParameterEdit={noop}
+              methodColor={() => '#000'}
+              protocol="http"
+              isBrowserScript={false}
+              isJmsScript={false}
+              isSoapScript={false}
+              issues={[]}
+              bodyEditor={<div data-testid="inline-body-slot">Inline</div>}
+            />
+          </CatalogFieldDraftContext.Provider>
+        </ReferenceFieldContext.Provider>,
+      )
+    })
+    const remountedQueryToggle = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Query params'))!
+    act(() => remountedQueryToggle.click())
+    const callsBefore = onUpdate.mock.calls.length
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Query parameter 1 name"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Insert a reference into Query parameter 1 value"]')?.disabled).toBe(true)
+    expect(addQueryBtn().disabled).toBe(true)
+    const addBodyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === '+ Add body')!
+    expect(addBodyBtn.disabled).toBe(true)
+    act(() => {
+      addQueryBtn().click()
+      addBodyBtn.click()
+    })
+    expect(onUpdate.mock.calls.length).toBe(callsBefore)
+  })
+
+  it('honors initialSection on remount even with stale sectionRequest.seq and only switches on seq increment', () => {
+    const noop = () => {}
+    const stepAction: ScriptActionDefinition = {
+      name: 'ReplayStep',
+      type: 'GET',
+      target: '/checkout',
+    }
+    const renderAt = (key: string, initialSection: string, sectionRequest: { section: string; seq: number }) => {
+      act(() => {
+        root.render(
+          <ActionEditor
+            key={key}
+            inspector
+            initialSection={initialSection}
+            sectionRequest={sectionRequest}
+            action={stepAction}
+            index={0}
+            parameters={[]}
+            onUpdate={noop}
+            onAddExtractor={noop}
+            onUpdateExtractor={noop}
+            onRemoveExtractor={noop}
+            onAddAssertion={noop}
+            onUpdateAssertion={noop}
+            onRemoveAssertion={noop}
+            onUpdateHeader={noop}
+            onRemoveHeader={noop}
+            onUpdateMetadata={noop}
+            onRemoveMetadata={noop}
+            onBeginParameterEdit={noop}
+            methodColor={() => '#000'}
+            protocol="http"
+            isBrowserScript={false}
+            isJmsScript={false}
+            isSoapScript={false}
+            issues={[]}
+          />,
+        )
+      })
+    }
+
+    renderAt('script.actions[1]', 'checks', { section: 'request', seq: 4 })
+    const selectedTab = () => container.querySelector('[role="tablist"][aria-label="Action property sections"] [aria-selected="true"]')?.textContent
+    expect(selectedTab()).toContain('Correlation & checks')
+
+    renderAt('script.actions[1]', 'checks', { section: 'timing', seq: 5 })
+    expect(selectedTab()).toContain('Timing')
   })
 })

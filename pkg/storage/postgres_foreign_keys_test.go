@@ -12,7 +12,9 @@ func TestPostgresForeignKeySpecsCoverDeclaredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("postgresForeignKeySpecs returned error: %v", err)
 	}
-	if got, want := len(specs), 159; got != want {
+	// WP5.6 added script_data_pool_links' three keys (229 before); the
+	// 2026-11-25 reseal added browser_recording_save_locators.project_id.
+	if got, want := len(specs), 233; got != want {
 		t.Fatalf("foreign key count = %d, want %d", got, want)
 	}
 

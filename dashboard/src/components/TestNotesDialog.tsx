@@ -1,9 +1,8 @@
 import { confirmAction } from './ux/confirmAction'
-import DialogLayer from './ux/DialogLayer'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import ModalDialog from './ux/ModalDialog'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useTestApi } from '../hooks/api/useTestApi'
-import { useModalDialog } from '../hooks/useModalDialog'
 import { getErrorMessage } from '../utils/errorUtils'
 import { TestNote } from '../types'
 import MarkdownRenderer from './MarkdownRenderer'
@@ -25,11 +24,7 @@ type NoteMode = 'preview' | 'edit' | 'new'
 
 export default function TestNotesDialog({ testId, testName, onClose, initialDraft }: Props) {
   const api = useTestApi()
-  const dialogRef = useRef<HTMLDivElement | null>(null)
-  const closeButtonRef = useRef<HTMLButtonElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const titleId = useId()
-  const descriptionId = useId()
   const [notes, setNotes] = useState<TestNote[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
   const [mode, setMode] = useState<NoteMode>('preview')
@@ -49,18 +44,6 @@ export default function TestNotesDialog({ testId, testName, onClose, initialDraf
     if (!isDirty) return true
     return (await confirmAction('Discard unsaved note?', { title: 'Discard note', confirmLabel: 'Discard', destructive: true }))
   }, [isDirty])
-
-  const requestClose = useCallback(async () => {
-    if (saving) return
-    if (!(await confirmDiscard())) return
-    onClose()
-  }, [confirmDiscard, onClose, saving])
-
-  useModalDialog({
-    dialogRef,
-    initialFocusRef: closeButtonRef,
-    onClose: saving ? undefined : requestClose,
-  })
 
   useEffect(() => {
     let cancelled = false
@@ -179,119 +162,109 @@ export default function TestNotesDialog({ testId, testName, onClose, initialDraf
   }, [api, notes, selectedId, testId])
 
   return (
-    <DialogLayer><div
-      className="modal-overlay test-notes-overlay"
-      role="presentation"
-      onPointerDown={event => {
-        if (event.target === event.currentTarget) requestClose()
-      }}
+    <ModalDialog
+      open
+      size="md"
+      headerTag="h3"
+      title="Run notes"
+      subtitle={testName || testId}
+      busy={saving}
+      hasUnsavedChanges={isDirty}
+      discardMessage="Discard unsaved note?"
+      discardTitle="Discard note"
+      discardConfirmLabel="Discard"
+      className="test-notes-dialog"
+      onClose={onClose}
     >
-      <div
-        ref={dialogRef}
-        className="modal test-notes-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-      >
-        <div className="modal-header test-notes-header">
-          <div>
-            <h3 id={titleId}>Run notes</h3>
-            <p id={descriptionId} className="page-subtitle">{testName || testId}</p>
+      {error && <p className="form-error test-notes-message" role="alert">{error}</p>}
+      {status && !error && <p className="test-notes-status" role="status" aria-live="polite">{status}</p>}
+
+      <div className="test-notes-grid">
+        <aside className="test-notes-list-pane" aria-label="Saved test notes">
+          <div className="test-notes-list-header">
+            <span>{notes.length} {notes.length === 1 ? 'note' : 'notes'}</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={startNewNote} disabled={saving}>
+              New note
+            </button>
           </div>
-          <button ref={closeButtonRef} type="button" className="btn btn-secondary btn-sm" onClick={requestClose} disabled={saving}>Close</button>
-        </div>
-
-        {error && <p className="form-error test-notes-message" role="alert">{error}</p>}
-        {status && !error && <p className="test-notes-status" role="status" aria-live="polite">{status}</p>}
-
-        <div className="test-notes-grid">
-          <aside className="test-notes-list-pane" aria-label="Saved test notes">
-            <div className="test-notes-list-header">
-              <span>{notes.length} {notes.length === 1 ? 'note' : 'notes'}</span>
-              <button type="button" className="btn btn-primary btn-sm" onClick={startNewNote} disabled={saving}>
-                New Note
+          <div className="test-notes-list">
+            {loading && <p className="test-notes-empty">Loading…</p>}
+            {!loading && notes.length === 0 && (
+              <p className="test-notes-empty">No notes yet. Add the first observation.</p>
+            )}
+            {notes.map((note) => (
+              <button
+                key={note.id}
+                type="button"
+                className={`test-notes-list-item${note.id === selectedId ? ' selected' : ''}`}
+                aria-current={note.id === selectedId ? 'true' : undefined}
+                onClick={() => selectNote(note)}
+              >
+                <strong>{noteTitle(note)}</strong>
+                <span>Created {formatNoteTime(note.created_at)}</span>
+                <span>Updated {formatNoteTime(note.updated_at)}</span>
               </button>
-            </div>
-            <div className="test-notes-list">
-              {loading && <p className="test-notes-empty">Loading…</p>}
-              {!loading && notes.length === 0 && (
-                <p className="test-notes-empty">No notes yet. Add the first observation.</p>
-              )}
-              {notes.map((note) => (
-                <button
-                  key={note.id}
-                  type="button"
-                  className={`test-notes-list-item${note.id === selectedId ? ' selected' : ''}`}
-                  aria-current={note.id === selectedId ? 'true' : undefined}
-                  onClick={() => selectNote(note)}
-                >
-                  <strong>{noteTitle(note)}</strong>
-                  <span>Created {formatNoteTime(note.created_at)}</span>
-                  <span>Updated {formatNoteTime(note.updated_at)}</span>
+            ))}
+          </div>
+        </aside>
+
+        <section className="test-notes-editor-pane" aria-label="Selected test note">
+          {mode === 'preview' && selectedNote && (
+            <>
+              <NoteMeta note={selectedNote} />
+              <div className="test-notes-preview markdown-body">
+                <MarkdownRenderer source={selectedNote.body} blockKeyPrefix={`note-${selectedNote.id}`} />
+              </div>
+              <div className="test-notes-actions">
+                <button type="button" className="btn btn-secondary" onClick={startEditNote} disabled={saving}>
+                  Edit
                 </button>
-              ))}
-            </div>
-          </aside>
+                <button type="button" className="btn btn-danger" onClick={() => { void deleteNote(selectedNote) }} disabled={saving}>
+                  Delete
+                </button>
+              </div>
+            </>
+          )}
 
-          <section className="test-notes-editor-pane" aria-label="Selected test note">
-            {mode === 'preview' && selectedNote && (
-              <>
-                <NoteMeta note={selectedNote} />
-                <div className="test-notes-preview markdown-body">
-                  <MarkdownRenderer source={selectedNote.body} blockKeyPrefix={`note-${selectedNote.id}`} />
+          {(mode === 'new' || mode === 'edit') && (
+            <>
+              {mode === 'edit' && selectedNote ? <NoteMeta note={selectedNote} /> : (
+                <div className="test-notes-meta">
+                  <span>Unsaved draft</span>
                 </div>
+              )}
+              <label className="test-notes-textarea-label">
+                <span>Note</span>
+                <textarea
+                  ref={textareaRef}
+                  value={draftBody}
+                  onChange={(event) => setDraftBody(event.target.value)}
+                  maxLength={NOTE_BODY_MAX_LENGTH}
+                  rows={12}
+                  disabled={saving}
+                />
+              </label>
+              <div className="test-notes-edit-footer">
+                <span>{draftBody.length.toLocaleString()} / {NOTE_BODY_MAX_LENGTH.toLocaleString()}</span>
                 <div className="test-notes-actions">
-                  <button type="button" className="btn btn-secondary" onClick={startEditNote} disabled={saving}>
-                    Edit
+                  <button type="button" className="btn btn-secondary" onClick={cancelEdit} disabled={saving}>
+                    Cancel
                   </button>
-                  <button type="button" className="btn btn-danger" onClick={() => { void deleteNote(selectedNote) }} disabled={saving}>
-                    Delete
+                  <button type="button" className="btn btn-primary" onClick={() => { void saveNote() }} disabled={!canSave}>
+                    {saving ? 'Saving…' : 'Save'}
                   </button>
                 </div>
-              </>
-            )}
-
-            {(mode === 'new' || mode === 'edit') && (
-              <>
-                {mode === 'edit' && selectedNote ? <NoteMeta note={selectedNote} /> : (
-                  <div className="test-notes-meta">
-                    <span>Unsaved draft</span>
-                  </div>
-                )}
-                <label className="test-notes-textarea-label">
-                  <span>Note</span>
-                  <textarea
-                    ref={textareaRef}
-                    value={draftBody}
-                    onChange={(event) => setDraftBody(event.target.value)}
-                    maxLength={NOTE_BODY_MAX_LENGTH}
-                    rows={12}
-                    disabled={saving}
-                  />
-                </label>
-                <div className="test-notes-edit-footer">
-                  <span>{draftBody.length.toLocaleString()} / {NOTE_BODY_MAX_LENGTH.toLocaleString()}</span>
-                  <div className="test-notes-actions">
-                    <button type="button" className="btn btn-secondary" onClick={cancelEdit} disabled={saving}>
-                      Cancel
-                    </button>
-                    <button type="button" className="btn btn-primary" onClick={() => { void saveNote() }} disabled={!canSave}>
-                      {saving ? 'Saving…' : 'Save'}
-                    </button>
-                  </div>
+              </div>
+              {draftBody.trim().length > 0 && (
+                <div className="test-notes-edit-preview markdown-body">
+                  <MarkdownRenderer source={draftBody} blockKeyPrefix="draft-note" />
                 </div>
-                {draftBody.trim().length > 0 && (
-                  <div className="test-notes-edit-preview markdown-body">
-                    <MarkdownRenderer source={draftBody} blockKeyPrefix="draft-note" />
-                  </div>
-                )}
-              </>
-            )}
-          </section>
-        </div>
+              )}
+            </>
+          )}
+        </section>
       </div>
-    </div></DialogLayer>
+    </ModalDialog>
   )
 }
 

@@ -99,6 +99,7 @@ export function importSourceName(launcher: string): string {
 
 /** The page title for an import surface. The Oracle surface reviews rather than imports. */
 export function importSurfaceTitle(launcher: string): string {
+  if (launcher === 'yaml_chooser') return 'Choose YAML importer'
   const name = IMPORT_SOURCE_NAMES[launcher]
   if (!name) return 'Import from source'
   return launcher === 'oracle_ebusiness_review' ? name : `Import ${name}`

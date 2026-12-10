@@ -51,14 +51,15 @@ type CIExecution struct {
 }
 
 type CIGoals struct {
-	MonitorRules             []analysis.MonitorRule `json:"monitor_rules,omitempty"`
-	P95LatencyMs             *float64               `json:"p95_latency_ms,omitempty"`
-	MaxErrorPct              *float64               `json:"max_error_pct,omitempty"`
-	MaxAvgServerProcessingMs *float64               `json:"max_avg_server_processing_ms,omitempty"`
-	MaxAvgTransferMs         *float64               `json:"max_avg_transfer_ms,omitempty"`
-	MaxErrorCount            *int                   `json:"max_error_count,omitempty"`
-	RequireSLA               bool                   `json:"require_sla"`
-	RequireResults           bool                   `json:"require_results"`
+	MonitorRules             []analysis.MonitorRule    `json:"monitor_rules,omitempty"`
+	MetricSLAs               *analysis.MetricSLAConfig `json:"metric_slas,omitempty"`
+	P95LatencyMs             *float64                  `json:"p95_latency_ms,omitempty"`
+	MaxErrorPct              *float64                  `json:"max_error_pct,omitempty"`
+	MaxAvgServerProcessingMs *float64                  `json:"max_avg_server_processing_ms,omitempty"`
+	MaxAvgTransferMs         *float64                  `json:"max_avg_transfer_ms,omitempty"`
+	MaxErrorCount            *int                      `json:"max_error_count,omitempty"`
+	RequireSLA               bool                      `json:"require_sla"`
+	RequireResults           bool                      `json:"require_results"`
 }
 
 type CISource struct {
@@ -119,22 +120,24 @@ type CIMetrics struct {
 // CIRunResponse is returned by both create and status. Fields unavailable at
 // creation are omitted until the controller reaches a terminal state.
 type CIRunResponse struct {
-	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
-	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
-	SchemaVersion      int                          `json:"schema_version"`
-	TestID             string                       `json:"test_id"`
-	Status             string                       `json:"status"`
-	Outcome            string                       `json:"outcome,omitempty"`
-	StatusURL          string                       `json:"status_url,omitempty"`
-	ReportURL          string                       `json:"report_url,omitempty"`
-	CheckURL           string                       `json:"check_url,omitempty"`
-	SLAEvaluated       bool                         `json:"sla_evaluated"`
-	SLABreached        bool                         `json:"sla_breached"`
-	SLADetails         []string                     `json:"sla_details,omitempty"`
-	Transactions       int64                        `json:"transactions"`
-	Errors             int64                        `json:"errors"`
-	TPS                float64                      `json:"tps"`
-	DurationMS         int64                        `json:"duration_ms"`
+	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
+	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
+	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`
+	SchemaVersion                     int                                            `json:"schema_version"`
+	TestID                            string                                         `json:"test_id"`
+	Status                            string                                         `json:"status"`
+	Outcome                           string                                         `json:"outcome,omitempty"`
+	StatusURL                         string                                         `json:"status_url,omitempty"`
+	ReportURL                         string                                         `json:"report_url,omitempty"`
+	CheckURL                          string                                         `json:"check_url,omitempty"`
+	SLAEvaluated                      bool                                           `json:"sla_evaluated"`
+	SLABreached                       bool                                           `json:"sla_breached"`
+	SLADetails                        []string                                       `json:"sla_details,omitempty"`
+	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
+	Transactions                      int64                                          `json:"transactions"`
+	Errors                            int64                                          `json:"errors"`
+	TPS                               float64                                        `json:"tps"`
+	DurationMS                        int64                                          `json:"duration_ms"`
 	// Metrics accepts early v1 controller builds that nested the same fields.
 	Metrics CIMetrics `json:"metrics,omitempty"`
 	Error   string    `json:"error,omitempty"`
@@ -349,7 +352,7 @@ func (c *ApiClient) CreateCIRun(ctx context.Context, request CIRunRequest, idemp
 		headers.Set("X-APEXLoad-Deployment-Lease-Token", leaseToken)
 	}
 	var out CIRunResponse
-	if err := c.ciJSON(ctx, http.MethodPost, "/api/v1/ci/runs", request, headers, http.StatusAccepted, &out); err != nil {
+	if err := c.ciJSONWithTimeout(ctx, http.MethodPost, "/api/v1/ci/runs", request, headers, http.StatusAccepted, &out, longSyncRequestTimeout); err != nil {
 		return nil, err
 	}
 	if err := validateCIRunAPIResponse(&out, ""); err != nil {
@@ -447,6 +450,10 @@ func validateCIAbortAPIResponse(response *CIAbortResponse, expectedTestID string
 }
 
 func (c *ApiClient) ciJSON(ctx context.Context, method, path string, payload any, headers http.Header, wantStatus int, out any) error {
+	return c.ciJSONWithTimeout(ctx, method, path, payload, headers, wantStatus, out, 0)
+}
+
+func (c *ApiClient) ciJSONWithTimeout(ctx context.Context, method, path string, payload any, headers http.Header, wantStatus int, out any, minTimeout time.Duration) error {
 	var body io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
@@ -459,7 +466,7 @@ func (c *ApiClient) ciJSON(ctx context.Context, method, path string, payload any
 	if payload != nil {
 		contentType = "application/json"
 	}
-	response, err := c.doContextWithHeaders(ctx, method, path, body, contentType, headers)
+	response, err := c.doContextWithHeadersAndTimeout(ctx, method, path, body, contentType, headers, minTimeout)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,5 @@
 {{- $upgradeValues := include "apexload.upgradeValues" . | fromJson -}}
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson -}}
 {{- if and $upgradeValues.networkPolicy.egress.enabled (not $upgradeValues.networkPolicy.enabled) }}
 {{- fail "networkPolicy.egress.enabled requires networkPolicy.enabled" }}
 {{- end }}
@@ -50,6 +51,21 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $controllerHTTPPortInt }}
+{{- if $scaleOut.enabled }}
+    # The peer hop (internal commands, forwarded requests) uses its own port,
+    # open only to controller pods; the ingress namespace reaches the API
+    # port alone (SO-67).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-controller
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: {{ $controllerHTTPPortInt }}
+        - protocol: TCP
+          port: {{ int $scaleOut.peerPort }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -87,7 +103,11 @@ metadata:
 spec:
   podSelector:
     matchLabels:
+{{- if $scaleOut.enabled }}
+      app.kubernetes.io/component: generator
+{{- else }}
       app.kubernetes.io/name: apexload-generator
+{{- end }}
   policyTypes:
     - Ingress
   ingress:
@@ -120,7 +140,11 @@ spec:
     - to:
         - podSelector:
             matchLabels:
+{{- if $scaleOut.enabled }}
+              app.kubernetes.io/component: generator
+{{- else }}
               app.kubernetes.io/name: apexload-generator
+{{- end }}
       ports:
         - protocol: TCP
           port: 9090
@@ -131,6 +155,10 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $controllerHTTPPortInt }}
+{{- if $scaleOut.enabled }}
+        - protocol: TCP
+          port: {{ int $scaleOut.peerPort }}
+{{- end }}
 {{- with $upgradeValues.networkPolicy.egress.controllerExtraRules }}
 {{ toYaml . | indent 4 }}
 {{- end }}
@@ -147,7 +175,11 @@ metadata:
 spec:
   podSelector:
     matchLabels:
+{{- if $scaleOut.enabled }}
+      app.kubernetes.io/component: generator
+{{- else }}
       app.kubernetes.io/name: apexload-generator
+{{- end }}
   policyTypes:
     - Egress
   egress:

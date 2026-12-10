@@ -2,10 +2,11 @@
 // with a section per kind. The order is the order of use: data first, then
 // secrets, then what authoring reuses.
 
-export type SharedAssetsSection = 'test-data' | 'secrets' | 'correlation-rules' | 'object-repositories' | 'saved-blocks'
+export type SharedAssetsSection = 'test-data' | 'secrets' | 'correlation-rules' | 'object-repositories' | 'saved-blocks' | 'recording-profiles'
 
 /** Valid hash origins allowed for `returnTo` handoff links across Settings, Access, Shared assets, and operational workspaces. */
-export const RETURN_TO_ORIGIN_PATTERN = /^#\/(access|settings|repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/
+export const RETURN_TO_ORIGIN_PATTERN =
+  /^#\/(access|settings|repository|shared-assets|scripts|results|activity|monitoring|fleet|dashboard|schedules|command-center(?:\/[^?#]+)?|new-test|tests|test\/[^?#]+|report\/[^?#]+|docs|swagger)(\?|$)/
 
 /** Validates a `returnTo` hash origin and prevents self-referential loops back into `excludedOwner`. */
 export function sanitizeReturnToOrigin(
@@ -43,6 +44,7 @@ export const SHARED_ASSET_SECTIONS: ReadonlyArray<{ id: SharedAssetsSection; tit
   { id: 'correlation-rules', title: 'Correlation rules' },
   { id: 'object-repositories', title: 'Object repositories' },
   { id: 'saved-blocks', title: 'Saved blocks' },
+  { id: 'recording-profiles', title: 'Recording profiles', usage: 'Manage reusable host filters, correlation rules, and HTTP capture defaults applied by Recording Studio.' },
 ]
 
 export const DEFAULT_SHARED_ASSETS_SECTION: SharedAssetsSection = 'test-data'
@@ -51,7 +53,25 @@ export function isSharedAssetsSection(value: string | null | undefined): value i
   return SHARED_ASSET_SECTIONS.some(section => section.id === value)
 }
 
-function buildSharedAssetsHref(
+export interface SharedAssetsHrefOptions {
+  section: SharedAssetsSection
+  currentHash?: string
+  resourceId?: string
+  kind?: TestDataKind
+  includeReturnTo?: boolean
+}
+
+export function buildSharedAssetsHref({
+  section,
+  currentHash = typeof window === 'undefined' ? '' : window.location.hash,
+  resourceId,
+  kind,
+  includeReturnTo = false,
+}: SharedAssetsHrefOptions): string {
+  return buildSharedAssetsHrefInternal(section, currentHash, resourceId, kind, includeReturnTo)
+}
+
+function buildSharedAssetsHrefInternal(
   section: SharedAssetsSection,
   currentHash: string,
   resourceId: string | undefined,
@@ -85,7 +105,7 @@ function buildSharedAssetsHref(
  * are the same string.
  */
 export function sharedAssetsHref(section: SharedAssetsSection, resourceId?: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash, kind?: TestDataKind): string {
-  return buildSharedAssetsHref(section, currentHash, resourceId, kind, false)
+  return buildSharedAssetsHrefInternal(section, currentHash, resourceId, kind, false)
 }
 
 /**
@@ -98,5 +118,5 @@ export function sharedAssetsHrefWithReturn(
   resourceId?: string,
   kind?: TestDataKind,
 ): string {
-  return buildSharedAssetsHref(section, currentHash, resourceId, kind, true)
+  return buildSharedAssetsHrefInternal(section, currentHash, resourceId, kind, true)
 }

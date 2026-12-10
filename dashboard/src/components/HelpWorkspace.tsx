@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { helpArticles, helpArticleHash, loadHelpSource, searchHelp, type HelpArticle } from '../helpContent'
 import type { HelpAreaID } from '../apiGuideNavigation'
 import { useHelpHash } from '../hooks/useHelpHash'
-import { formatHelpBuildTime, helpAreaLabel, helpRouteKey } from './helpRouteKey'
+import { formatHelpBuildTime, helpAreaLabel, helpRouteKey, preserveWorkspaceScopeHref } from './helpRouteKey'
 import './HelpWorkspace.css'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 
@@ -77,15 +77,15 @@ export default function HelpWorkspace({
           </div>)}
           {area === 'general' && <div className="help-article-group">
             <h3>Interactive reference</h3>
-            <ul><li><a href="#/swagger" aria-current={activeArticle === 'api-reference' ? 'page' : undefined}>API Reference (OpenAPI)</a></li></ul>
+            <ul><li><a href={preserveWorkspaceScopeHref('#/swagger', hash)} aria-current={activeArticle === 'api-reference' ? 'page' : undefined}>API Reference (OpenAPI)</a></li></ul>
           </div>}
         </nav>
         <nav aria-label="Help utilities" className="help-utilities">
           <h3>More help</h3>
           <ul>
-            <li><a href="#/docs?guide=user-guide&article=capabilities" aria-current={activeArticle === 'capabilities' ? 'page' : undefined}>Capabilities &amp; limitations</a></li>
-            <li><a href="#/docs?article=changes" aria-current={activeArticle === 'changes' ? 'page' : undefined}>Changes &amp; version</a></li>
-            <li><a href="#/docs?guide=troubleshooting&article=support" aria-current={activeArticle === 'support' ? 'page' : undefined}>Contact support</a></li>
+            <li><a href={preserveWorkspaceScopeHref('#/docs?guide=user-guide&article=capabilities', hash)} aria-current={activeArticle === 'capabilities' ? 'page' : undefined}>Capabilities &amp; limitations</a></li>
+            <li><a href={preserveWorkspaceScopeHref('#/docs?article=changes', hash)} aria-current={activeArticle === 'changes' ? 'page' : undefined}>Changes &amp; version</a></li>
+            <li><a href={preserveWorkspaceScopeHref('#/docs?guide=troubleshooting&article=support', hash)} aria-current={activeArticle === 'support' ? 'page' : undefined}>Contact support</a></li>
           </ul>
         </nav>
       </aside>
@@ -94,7 +94,7 @@ export default function HelpWorkspace({
     </div>
     <footer className="help-version">
       Documentation bundled with dashboard {__APEXLOAD_UX_VERSION__} · {formatHelpBuildTime(__APEXLOAD_UX_BUILD_TIME__)}. Compare the controller version using the sidebar build information.
-      <a href="#/docs?article=changes">Review dates, ownership &amp; changes</a>
+      <a href={preserveWorkspaceScopeHref('#/docs?article=changes', hash)}>Review dates, ownership &amp; changes</a>
     </footer>
   </div>
 }
@@ -180,7 +180,7 @@ function HelpSearch({ hash, isAdmin }: { hash: string; isAdmin: boolean }) {
     </div>
     {hasQuery && <div className="help-search-results">
       <p role="status">{statusText}</p>
-      {failed > 0 && <p role="alert">Some articles could not be searched. <button type="button" onClick={() => setAttempt(value => value + 1)}>Retry search</button></p>}
+      {failed > 0 && <p role="alert">Some articles could not be searched. <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAttempt(value => value + 1)}>Retry search</button></p>}
       {!awaitingResults && visibleIndex.length > 0 && results.length === 0 && <p>No matching articles. Try a shorter phrase or use the article navigation.</p>}
       <ul>{visibleResults.map((result, idx) => <li key={result.article.id}>
         <div className="help-search-result-header">
@@ -194,7 +194,7 @@ function HelpSearch({ hash, isAdmin }: { hash: string; isAdmin: boolean }) {
           Show all {results.length} matching articles
         </button>
       )}
-      <a href={`#/swagger?search=${encodeURIComponent(query)}`}>Search API operations for “{query}”</a>
+      <a href={preserveWorkspaceScopeHref(`#/swagger?search=${encodeURIComponent(query)}`, hash)}>Search API operations for “{query}”</a>
     </div>}
   </section>
 }

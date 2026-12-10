@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -78,7 +77,7 @@ func openRunPinnedSecrets(ctx context.Context, wrapper keywrap.KeyWrapper, testI
 	aad := runSecretSnapshotAAD(testID)
 	key, err := wrapper.UnwrapKey(ctx, *wrapped, aad)
 	if err != nil {
-		return nil, fmt.Errorf("%w: unwrap run secret snapshot: %w", errRunAdoptionKeyAccess, err)
+		return nil, runAdoptionUnwrapError("unwrap run secret snapshot", err)
 	}
 	defer clearRunSnapshotBytes(key)
 	block, err := aes.NewCipher(key)

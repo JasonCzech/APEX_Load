@@ -1,4 +1,5 @@
 import type { RunArchiveActionStats, RunArchiveReport, TestSummary } from '../types'
+import { reportPopulationActions, type MetricPopulation } from './runReport/reportPresentation'
 
 export interface ComparisonCsvCard {
   test: TestSummary
@@ -11,7 +12,8 @@ const HEADERS = [
   'avg_ms_delta_vs_baseline', 'p95_ms_delta_vs_baseline', 'error_pct_delta_vs_baseline',
 ]
 
-function actionStats(report?: RunArchiveReport | null): Record<string, RunArchiveActionStats> {
+function actionStats(report?: RunArchiveReport | null, population?: MetricPopulation): Record<string, RunArchiveActionStats> {
+  if (population && report?.metric_populations) return reportPopulationActions(report, population)
   return (report?.metric_populations ? report.by_request : report?.by_action) || {}
 }
 
@@ -30,15 +32,15 @@ function delta(value: number | undefined, baseline: number | undefined) {
 }
 
 /** The on-screen run comparison as CSV: one row per action and run, first card is the baseline. */
-export function buildComparisonActionCsv(cards: ComparisonCsvCard[]): string {
+export function buildComparisonActionCsv(cards: ComparisonCsvCard[], population?: MetricPopulation): string {
   const [baseline] = cards
-  const baselineStats = actionStats(baseline?.report)
-  const actions = Array.from(new Set(cards.flatMap(card => Object.keys(actionStats(card.report))))).sort()
+  const baselineStats = actionStats(baseline?.report, population)
+  const actions = Array.from(new Set(cards.flatMap(card => Object.keys(actionStats(card.report, population))))).sort()
   const rows = [HEADERS.join(',')]
   for (const action of actions) {
     const base = baselineStats[action]
     cards.forEach((card, index) => {
-      const stats = actionStats(card.report)[action]
+      const stats = actionStats(card.report, population)[action]
       rows.push([
         action, card.test.ref_key || card.test.id, card.test.name, index === 0 ? 'true' : 'false',
         stats?.transactions, stats?.errors, stats?.error_pct, stats?.avg_response_ms, stats?.p50_ms, stats?.p90_ms, stats?.p95_ms, stats?.p99_ms, stats?.peak_tps,

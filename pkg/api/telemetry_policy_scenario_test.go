@@ -334,9 +334,10 @@ func TestScenarioTelemetryAcceptancePolicySaveStatuses(t *testing.T) {
 	}
 }
 
-// A kept choice is judged again when the scenario's project, derived from
-// its scripts, differs from the one the runner has for it (a cached project
-// gone stale): the choice names the old project's policy.
+// A scenario's project is stored (scenarios.project_id, WP4.2) and never
+// changes, so a kept choice is never judged against another project: a
+// cached project that disagrees with the scenario's scripts (a cache gone
+// stale) refuses the save instead of keeping the old project's choice.
 func TestScenarioTelemetryAcceptancePolicyKeptChoiceIsJudgedAfterAProjectChange(t *testing.T) {
 	server, store := newAuditTestServer(t)
 	defer store.Close()
@@ -360,7 +361,7 @@ func TestScenarioTelemetryAcceptancePolicyKeptChoiceIsJudgedAfterAProjectChange(
 	server.runner.scenarios[scenario.ID].ProjectID = "another-project"
 	server.runner.mu.Unlock()
 	keep.Duration = "3m"
-	if _, _, err := server.runner.UpdateScenario(scenario.ID, keep); err == nil || !strings.Contains(err.Error(), "project-gate") {
+	if _, _, err := server.runner.UpdateScenario(scenario.ID, keep); err == nil || !strings.Contains(err.Error(), `not the scenario's project "another-project"`) {
 		t.Fatalf("a kept choice after a project change: %v", err)
 	}
 }

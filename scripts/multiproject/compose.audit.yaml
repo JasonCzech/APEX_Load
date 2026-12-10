@@ -1,0 +1,66 @@
+# Audit overlay for scripts/multiproject/compose.yaml.
+# Applies deterministic cgroup CPU/memory limits (generators and controllers
+# read GOMAXPROCS/GOMEMLIMIT from the cgroup), publishes controller Prometheus
+# metrics on 127.0.0.1::9091, and provides an internal audit-tools helper for
+# persistent psql/diagnostics streams without spawning per-second docker execs.
+#
+# Total CPU ceiling across active services: 7.65 CPUs (inside 8-CPU VM)
+# Total memory ceiling across active services: ~11.9 GiB (inside 15.6 GiB VM)
+
+services:
+  postgres:
+    cpus: 0.75
+    mem_limit: 1536m
+
+  redis:
+    cpus: 0.25
+    mem_limit: 512m
+
+  s3:
+    cpus: 0.25
+    mem_limit: 1024m
+
+  target:
+    cpus: 1.0
+    mem_limit: 1024m
+
+  generator-1:
+    cpus: 1.0
+    mem_limit: 1536m
+
+  generator-2:
+    cpus: 1.0
+    mem_limit: 1536m
+
+  generator-3:
+    cpus: 1.0
+    mem_limit: 1536m
+
+  controller-1:
+    cpus: 1.0
+    mem_limit: 1536m
+    ports:
+      - "127.0.0.1::9091"
+
+  controller-2:
+    cpus: 1.0
+    mem_limit: 1536m
+    ports:
+      - "127.0.0.1::9091"
+
+  router:
+    cpus: 0.25
+    mem_limit: 256m
+
+  audit-tools:
+    image: ${MP_POSTGRES_IMAGE:?}
+    init: true
+    restart: unless-stopped
+    cpus: 0.15
+    mem_limit: 128m
+    environment:
+      PGPASSWORD: ${MP_POSTGRES_PASSWORD:?}
+    entrypoint: ["sh", "-ec", "trap 'exit 0' TERM INT; while true; do sleep 3600 & wait $!; done"]
+    depends_on:
+      postgres:
+        condition: service_healthy

@@ -1,0 +1,1160 @@
+# Headless Services and static scale-out worker generator StatefulSets for slots 1..7.
+# onprem-scaleout omits KEDA ScaledObjects intentionally: on-prem deployments do
+# not assume a Prometheus+KEDA autoscaling stack. Worker slot StatefulSets default
+# to replicas: 2 (slot 1, matching MAX_SLOTS=2 [slots 0 and 1]) and replicas: 0 on slots 2..7;
+# when raising APEXLOAD_CONTROLLER_MAX_SLOTS on onprem-scaleout, scale up the
+# corresponding slot StatefulSet replicas manually (for example kubectl scale).
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-generator-slot-1
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-1
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "1"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: apexload-generator-slot-1
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apexload-generator-slot-1
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-1
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "1"
+spec:
+  serviceName: apexload-generator-slot-1
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apexload-generator-slot-1
+        app.kubernetes.io/component: generator
+        apexload.io/execution-slot: "1"
+    spec:
+      serviceAccountName: apexload-generator
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      # Recommended: a dedicated node pool for load generation so spikes never
+      # starve the controller or other tenants. Label/taint your nodes with
+      # apexload.io/node-pool=generators and uncomment:
+      # nodeSelector:
+      #   apexload.io/node-pool: generators
+      # tolerations:
+      #   - key: apexload.io/dedicated
+      #     operator: Equal
+      #     value: generators
+      #     effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-generator-slot-1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: generator
+          image: apexload-generator:0.1.0 # rewritten to your registry by kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # This pod has its own network namespace, so its UDP drop
+            # counters are attributable to it in run reports.
+            - name: APEXLOAD_UDP_COUNTER_SCOPE
+              value: pod
+            # Warn loudly if the gRPC transport is left plaintext/tokenless.
+            - name: APEXLOAD_ENV
+              value: production
+            - name: APEXLOAD_GENERATOR_MAX_VUSERS
+              value: "10000"
+            - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
+              value: "60s"
+            - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
+              value: "5s"
+            - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
+              value: "false"
+            # Persist the fencing high-water per StatefulSet ordinal so a pod
+            # replacement cannot revive work from a displaced controller.
+            - name: APEXLOAD_GENERATOR_STATE_DIR
+              value: /var/lib/apexload-generator
+            # Keep completed/per-crash generator evidence on the per-ordinal PVC
+            # until the controller has durably ingested it.
+            - name: APEXLOAD_ARCHIVE_DIR
+              value: /var/lib/apexload-generator/archives
+            # Server certificate + client-CA: requires mTLS from controllers.
+            - name: APEXLOAD_GRPC_TLS_CERT
+              value: /etc/apexload/grpc-tls/tls.crt
+            - name: APEXLOAD_GRPC_TLS_KEY
+              value: /etc/apexload/grpc-tls/tls.key
+            - name: APEXLOAD_GRPC_TLS_CA
+              value: /etc/apexload/grpc-tls/ca.crt
+            - name: APEXLOAD_GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: apexload-data-platform
+                  key: APEXLOAD_GRPC_AUTH_TOKEN
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: generator-state
+              mountPath: /var/lib/apexload-generator
+            - name: grpc-tls
+              mountPath: /etc/apexload/grpc-tls
+              readOnly: true
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 6Gi
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: grpc-tls
+          secret:
+            secretName: apexload-generator-grpc-tls
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: generator-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-generator-slot-2
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-2
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "2"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: apexload-generator-slot-2
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apexload-generator-slot-2
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-2
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "2"
+spec:
+  serviceName: apexload-generator-slot-2
+  replicas: 0
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apexload-generator-slot-2
+        app.kubernetes.io/component: generator
+        apexload.io/execution-slot: "2"
+    spec:
+      serviceAccountName: apexload-generator
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      # Recommended: a dedicated node pool for load generation so spikes never
+      # starve the controller or other tenants. Label/taint your nodes with
+      # apexload.io/node-pool=generators and uncomment:
+      # nodeSelector:
+      #   apexload.io/node-pool: generators
+      # tolerations:
+      #   - key: apexload.io/dedicated
+      #     operator: Equal
+      #     value: generators
+      #     effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-generator-slot-2
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: generator
+          image: apexload-generator:0.1.0 # rewritten to your registry by kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # This pod has its own network namespace, so its UDP drop
+            # counters are attributable to it in run reports.
+            - name: APEXLOAD_UDP_COUNTER_SCOPE
+              value: pod
+            # Warn loudly if the gRPC transport is left plaintext/tokenless.
+            - name: APEXLOAD_ENV
+              value: production
+            - name: APEXLOAD_GENERATOR_MAX_VUSERS
+              value: "10000"
+            - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
+              value: "60s"
+            - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
+              value: "5s"
+            - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
+              value: "false"
+            # Persist the fencing high-water per StatefulSet ordinal so a pod
+            # replacement cannot revive work from a displaced controller.
+            - name: APEXLOAD_GENERATOR_STATE_DIR
+              value: /var/lib/apexload-generator
+            # Keep completed/per-crash generator evidence on the per-ordinal PVC
+            # until the controller has durably ingested it.
+            - name: APEXLOAD_ARCHIVE_DIR
+              value: /var/lib/apexload-generator/archives
+            # Server certificate + client-CA: requires mTLS from controllers.
+            - name: APEXLOAD_GRPC_TLS_CERT
+              value: /etc/apexload/grpc-tls/tls.crt
+            - name: APEXLOAD_GRPC_TLS_KEY
+              value: /etc/apexload/grpc-tls/tls.key
+            - name: APEXLOAD_GRPC_TLS_CA
+              value: /etc/apexload/grpc-tls/ca.crt
+            - name: APEXLOAD_GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: apexload-data-platform
+                  key: APEXLOAD_GRPC_AUTH_TOKEN
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: generator-state
+              mountPath: /var/lib/apexload-generator
+            - name: grpc-tls
+              mountPath: /etc/apexload/grpc-tls
+              readOnly: true
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 6Gi
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: grpc-tls
+          secret:
+            secretName: apexload-generator-grpc-tls
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: generator-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-generator-slot-3
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-3
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "3"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: apexload-generator-slot-3
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apexload-generator-slot-3
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-3
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "3"
+spec:
+  serviceName: apexload-generator-slot-3
+  replicas: 0
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apexload-generator-slot-3
+        app.kubernetes.io/component: generator
+        apexload.io/execution-slot: "3"
+    spec:
+      serviceAccountName: apexload-generator
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      # Recommended: a dedicated node pool for load generation so spikes never
+      # starve the controller or other tenants. Label/taint your nodes with
+      # apexload.io/node-pool=generators and uncomment:
+      # nodeSelector:
+      #   apexload.io/node-pool: generators
+      # tolerations:
+      #   - key: apexload.io/dedicated
+      #     operator: Equal
+      #     value: generators
+      #     effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-generator-slot-3
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: generator
+          image: apexload-generator:0.1.0 # rewritten to your registry by kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # This pod has its own network namespace, so its UDP drop
+            # counters are attributable to it in run reports.
+            - name: APEXLOAD_UDP_COUNTER_SCOPE
+              value: pod
+            # Warn loudly if the gRPC transport is left plaintext/tokenless.
+            - name: APEXLOAD_ENV
+              value: production
+            - name: APEXLOAD_GENERATOR_MAX_VUSERS
+              value: "10000"
+            - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
+              value: "60s"
+            - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
+              value: "5s"
+            - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
+              value: "false"
+            # Persist the fencing high-water per StatefulSet ordinal so a pod
+            # replacement cannot revive work from a displaced controller.
+            - name: APEXLOAD_GENERATOR_STATE_DIR
+              value: /var/lib/apexload-generator
+            # Keep completed/per-crash generator evidence on the per-ordinal PVC
+            # until the controller has durably ingested it.
+            - name: APEXLOAD_ARCHIVE_DIR
+              value: /var/lib/apexload-generator/archives
+            # Server certificate + client-CA: requires mTLS from controllers.
+            - name: APEXLOAD_GRPC_TLS_CERT
+              value: /etc/apexload/grpc-tls/tls.crt
+            - name: APEXLOAD_GRPC_TLS_KEY
+              value: /etc/apexload/grpc-tls/tls.key
+            - name: APEXLOAD_GRPC_TLS_CA
+              value: /etc/apexload/grpc-tls/ca.crt
+            - name: APEXLOAD_GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: apexload-data-platform
+                  key: APEXLOAD_GRPC_AUTH_TOKEN
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: generator-state
+              mountPath: /var/lib/apexload-generator
+            - name: grpc-tls
+              mountPath: /etc/apexload/grpc-tls
+              readOnly: true
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 6Gi
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: grpc-tls
+          secret:
+            secretName: apexload-generator-grpc-tls
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: generator-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-generator-slot-4
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-4
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "4"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: apexload-generator-slot-4
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apexload-generator-slot-4
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-4
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "4"
+spec:
+  serviceName: apexload-generator-slot-4
+  replicas: 0
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-4
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apexload-generator-slot-4
+        app.kubernetes.io/component: generator
+        apexload.io/execution-slot: "4"
+    spec:
+      serviceAccountName: apexload-generator
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      # Recommended: a dedicated node pool for load generation so spikes never
+      # starve the controller or other tenants. Label/taint your nodes with
+      # apexload.io/node-pool=generators and uncomment:
+      # nodeSelector:
+      #   apexload.io/node-pool: generators
+      # tolerations:
+      #   - key: apexload.io/dedicated
+      #     operator: Equal
+      #     value: generators
+      #     effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-generator-slot-4
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: generator
+          image: apexload-generator:0.1.0 # rewritten to your registry by kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # This pod has its own network namespace, so its UDP drop
+            # counters are attributable to it in run reports.
+            - name: APEXLOAD_UDP_COUNTER_SCOPE
+              value: pod
+            # Warn loudly if the gRPC transport is left plaintext/tokenless.
+            - name: APEXLOAD_ENV
+              value: production
+            - name: APEXLOAD_GENERATOR_MAX_VUSERS
+              value: "10000"
+            - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
+              value: "60s"
+            - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
+              value: "5s"
+            - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
+              value: "false"
+            # Persist the fencing high-water per StatefulSet ordinal so a pod
+            # replacement cannot revive work from a displaced controller.
+            - name: APEXLOAD_GENERATOR_STATE_DIR
+              value: /var/lib/apexload-generator
+            # Keep completed/per-crash generator evidence on the per-ordinal PVC
+            # until the controller has durably ingested it.
+            - name: APEXLOAD_ARCHIVE_DIR
+              value: /var/lib/apexload-generator/archives
+            # Server certificate + client-CA: requires mTLS from controllers.
+            - name: APEXLOAD_GRPC_TLS_CERT
+              value: /etc/apexload/grpc-tls/tls.crt
+            - name: APEXLOAD_GRPC_TLS_KEY
+              value: /etc/apexload/grpc-tls/tls.key
+            - name: APEXLOAD_GRPC_TLS_CA
+              value: /etc/apexload/grpc-tls/ca.crt
+            - name: APEXLOAD_GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: apexload-data-platform
+                  key: APEXLOAD_GRPC_AUTH_TOKEN
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: generator-state
+              mountPath: /var/lib/apexload-generator
+            - name: grpc-tls
+              mountPath: /etc/apexload/grpc-tls
+              readOnly: true
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 6Gi
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: grpc-tls
+          secret:
+            secretName: apexload-generator-grpc-tls
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: generator-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-generator-slot-5
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-5
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "5"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: apexload-generator-slot-5
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apexload-generator-slot-5
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-5
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "5"
+spec:
+  serviceName: apexload-generator-slot-5
+  replicas: 0
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-5
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apexload-generator-slot-5
+        app.kubernetes.io/component: generator
+        apexload.io/execution-slot: "5"
+    spec:
+      serviceAccountName: apexload-generator
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      # Recommended: a dedicated node pool for load generation so spikes never
+      # starve the controller or other tenants. Label/taint your nodes with
+      # apexload.io/node-pool=generators and uncomment:
+      # nodeSelector:
+      #   apexload.io/node-pool: generators
+      # tolerations:
+      #   - key: apexload.io/dedicated
+      #     operator: Equal
+      #     value: generators
+      #     effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-generator-slot-5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: generator
+          image: apexload-generator:0.1.0 # rewritten to your registry by kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # This pod has its own network namespace, so its UDP drop
+            # counters are attributable to it in run reports.
+            - name: APEXLOAD_UDP_COUNTER_SCOPE
+              value: pod
+            # Warn loudly if the gRPC transport is left plaintext/tokenless.
+            - name: APEXLOAD_ENV
+              value: production
+            - name: APEXLOAD_GENERATOR_MAX_VUSERS
+              value: "10000"
+            - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
+              value: "60s"
+            - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
+              value: "5s"
+            - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
+              value: "false"
+            # Persist the fencing high-water per StatefulSet ordinal so a pod
+            # replacement cannot revive work from a displaced controller.
+            - name: APEXLOAD_GENERATOR_STATE_DIR
+              value: /var/lib/apexload-generator
+            # Keep completed/per-crash generator evidence on the per-ordinal PVC
+            # until the controller has durably ingested it.
+            - name: APEXLOAD_ARCHIVE_DIR
+              value: /var/lib/apexload-generator/archives
+            # Server certificate + client-CA: requires mTLS from controllers.
+            - name: APEXLOAD_GRPC_TLS_CERT
+              value: /etc/apexload/grpc-tls/tls.crt
+            - name: APEXLOAD_GRPC_TLS_KEY
+              value: /etc/apexload/grpc-tls/tls.key
+            - name: APEXLOAD_GRPC_TLS_CA
+              value: /etc/apexload/grpc-tls/ca.crt
+            - name: APEXLOAD_GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: apexload-data-platform
+                  key: APEXLOAD_GRPC_AUTH_TOKEN
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: generator-state
+              mountPath: /var/lib/apexload-generator
+            - name: grpc-tls
+              mountPath: /etc/apexload/grpc-tls
+              readOnly: true
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 6Gi
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: grpc-tls
+          secret:
+            secretName: apexload-generator-grpc-tls
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: generator-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-generator-slot-6
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-6
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "6"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: apexload-generator-slot-6
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apexload-generator-slot-6
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-6
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "6"
+spec:
+  serviceName: apexload-generator-slot-6
+  replicas: 0
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apexload-generator-slot-6
+        app.kubernetes.io/component: generator
+        apexload.io/execution-slot: "6"
+    spec:
+      serviceAccountName: apexload-generator
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      # Recommended: a dedicated node pool for load generation so spikes never
+      # starve the controller or other tenants. Label/taint your nodes with
+      # apexload.io/node-pool=generators and uncomment:
+      # nodeSelector:
+      #   apexload.io/node-pool: generators
+      # tolerations:
+      #   - key: apexload.io/dedicated
+      #     operator: Equal
+      #     value: generators
+      #     effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-generator-slot-6
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: generator
+          image: apexload-generator:0.1.0 # rewritten to your registry by kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # This pod has its own network namespace, so its UDP drop
+            # counters are attributable to it in run reports.
+            - name: APEXLOAD_UDP_COUNTER_SCOPE
+              value: pod
+            # Warn loudly if the gRPC transport is left plaintext/tokenless.
+            - name: APEXLOAD_ENV
+              value: production
+            - name: APEXLOAD_GENERATOR_MAX_VUSERS
+              value: "10000"
+            - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
+              value: "60s"
+            - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
+              value: "5s"
+            - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
+              value: "false"
+            # Persist the fencing high-water per StatefulSet ordinal so a pod
+            # replacement cannot revive work from a displaced controller.
+            - name: APEXLOAD_GENERATOR_STATE_DIR
+              value: /var/lib/apexload-generator
+            # Keep completed/per-crash generator evidence on the per-ordinal PVC
+            # until the controller has durably ingested it.
+            - name: APEXLOAD_ARCHIVE_DIR
+              value: /var/lib/apexload-generator/archives
+            # Server certificate + client-CA: requires mTLS from controllers.
+            - name: APEXLOAD_GRPC_TLS_CERT
+              value: /etc/apexload/grpc-tls/tls.crt
+            - name: APEXLOAD_GRPC_TLS_KEY
+              value: /etc/apexload/grpc-tls/tls.key
+            - name: APEXLOAD_GRPC_TLS_CA
+              value: /etc/apexload/grpc-tls/ca.crt
+            - name: APEXLOAD_GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: apexload-data-platform
+                  key: APEXLOAD_GRPC_AUTH_TOKEN
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: generator-state
+              mountPath: /var/lib/apexload-generator
+            - name: grpc-tls
+              mountPath: /etc/apexload/grpc-tls
+              readOnly: true
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 6Gi
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: grpc-tls
+          secret:
+            secretName: apexload-generator-grpc-tls
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: generator-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-generator-slot-7
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-7
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "7"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: apexload-generator-slot-7
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apexload-generator-slot-7
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-7
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "7"
+spec:
+  serviceName: apexload-generator-slot-7
+  replicas: 0
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-7
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apexload-generator-slot-7
+        app.kubernetes.io/component: generator
+        apexload.io/execution-slot: "7"
+    spec:
+      serviceAccountName: apexload-generator
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      # Recommended: a dedicated node pool for load generation so spikes never
+      # starve the controller or other tenants. Label/taint your nodes with
+      # apexload.io/node-pool=generators and uncomment:
+      # nodeSelector:
+      #   apexload.io/node-pool: generators
+      # tolerations:
+      #   - key: apexload.io/dedicated
+      #     operator: Equal
+      #     value: generators
+      #     effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-generator-slot-7
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: generator
+          image: apexload-generator:0.1.0 # rewritten to your registry by kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # This pod has its own network namespace, so its UDP drop
+            # counters are attributable to it in run reports.
+            - name: APEXLOAD_UDP_COUNTER_SCOPE
+              value: pod
+            # Warn loudly if the gRPC transport is left plaintext/tokenless.
+            - name: APEXLOAD_ENV
+              value: production
+            - name: APEXLOAD_GENERATOR_MAX_VUSERS
+              value: "10000"
+            - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
+              value: "60s"
+            - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
+              value: "5s"
+            - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
+              value: "false"
+            # Persist the fencing high-water per StatefulSet ordinal so a pod
+            # replacement cannot revive work from a displaced controller.
+            - name: APEXLOAD_GENERATOR_STATE_DIR
+              value: /var/lib/apexload-generator
+            # Keep completed/per-crash generator evidence on the per-ordinal PVC
+            # until the controller has durably ingested it.
+            - name: APEXLOAD_ARCHIVE_DIR
+              value: /var/lib/apexload-generator/archives
+            # Server certificate + client-CA: requires mTLS from controllers.
+            - name: APEXLOAD_GRPC_TLS_CERT
+              value: /etc/apexload/grpc-tls/tls.crt
+            - name: APEXLOAD_GRPC_TLS_KEY
+              value: /etc/apexload/grpc-tls/tls.key
+            - name: APEXLOAD_GRPC_TLS_CA
+              value: /etc/apexload/grpc-tls/ca.crt
+            - name: APEXLOAD_GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: apexload-data-platform
+                  key: APEXLOAD_GRPC_AUTH_TOKEN
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: generator-state
+              mountPath: /var/lib/apexload-generator
+            - name: grpc-tls
+              mountPath: /etc/apexload/grpc-tls
+              readOnly: true
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 6Gi
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: grpc-tls
+          secret:
+            secretName: apexload-generator-grpc-tls
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: generator-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi

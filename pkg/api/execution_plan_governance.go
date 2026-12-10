@@ -210,6 +210,9 @@ func (tr *TestRunner) ResolveExecutionPlanApproval(planID, approvalID string, ap
 	if tr.execPlanScheduleStore == nil {
 		return nil, false, nil
 	}
+	if tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, false, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, false, err

@@ -24,6 +24,10 @@ import (
 var errDomainTargetStoreUnavailable = errors.New("this controller's storage backend does not support domain deployment targets")
 
 func (s *Server) validatePoolExecutionTarget(pool *storage.FleetPool) (int, error) {
+	return s.validatePoolExecutionTargetWithOptions(pool, false)
+}
+
+func (s *Server) validatePoolExecutionTargetWithOptions(pool *storage.FleetPool, allowSlotMismatch bool) (int, error) {
 	if pool == nil || strings.TrimSpace(pool.ExecutionTargetID) == "" {
 		return http.StatusOK, nil
 	}
@@ -91,6 +95,9 @@ func (s *Server) validatePoolExecutionTarget(pool *storage.FleetPool) (int, erro
 	}
 	if (pool.LifecycleMode == storage.FleetLifecycleOnDemand || pool.LifecycleMode == storage.FleetLifecycleWarmBurst) && !target.Capabilities.CanLaunch {
 		return http.StatusConflict, fmt.Errorf("execution target %q does not support burst launches", target.Name)
+	}
+	if !allowSlotMismatch && pool.ExecutionSlot != target.ExecutionSlot {
+		return http.StatusConflict, fmt.Errorf("fleet pool execution_slot %d does not match execution target %q execution_slot %d", pool.ExecutionSlot, target.Name, target.ExecutionSlot)
 	}
 	return http.StatusOK, nil
 }

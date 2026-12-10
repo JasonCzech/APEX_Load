@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -494,8 +493,11 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 	}
 
 	for _, param := range parameters {
+		if len(param.Values) > 0 {
+			continue
+		}
 		canonicalType := dsl.CanonicalParameterType(param.Type)
-		if canonicalType != "file" && canonicalType != "list" {
+		if canonicalType != "" && canonicalType != "file" && canonicalType != "list" {
 			continue
 		}
 		ds := strings.TrimSpace(param.DataSource)
@@ -515,9 +517,13 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 			alias = strings.TrimSpace(sharedSource.Name)
 		}
 		if isBound && binding.AccessMode == "live" {
+			displayType := canonicalType
+			if displayType == "" {
+				displayType = "list"
+			}
 			return fmt.Errorf(
 				"parameter %q reads %q as a %s parameter, but the data binding %q is a live table; bind a read-only data pool or read the table with {{data.%s.<column>}}",
-				param.Name, param.DataSource, canonicalType, alias, alias,
+				param.Name, param.DataSource, displayType, alias, alias,
 			)
 		}
 		if inShared && len(sharedSource.Columns) > 0 && strings.TrimSpace(param.Column) != "" && !containsColumnExact(sharedSource.Columns, param.Column) {
@@ -550,38 +556,6 @@ func exactDataPoolColumns(poolStore dataPoolPersistence, poolID string, wanted, 
 		return nil, false, scan
 	}
 	return cols, true, scan
-}
-
-type scenarioBindingCheck struct {
-	name      string
-	script    *dsl.Script
-	overrides map[string]dsl.ParameterPatch
-}
-
-func (tr *TestRunner) scenarioBindingChecksLocked(groups []CreateGroupEntry, testGroups []TestGroup) []scenarioBindingCheck {
-	checks := make([]scenarioBindingCheck, 0, len(groups))
-	for i, grp := range groups {
-		var name string
-		if i < len(testGroups) {
-			name = testGroups[i].Name
-		}
-		var scriptCopy *dsl.Script
-		if stored, ok := tr.scripts[tr.resolveRefKeyLocked(grp.ScriptID)]; ok && stored != nil && stored.Script != nil {
-			sc := *stored.Script
-			sc.Parameters = cloneScriptParameters(stored.Script.Parameters)
-			sc.DataSources = cloneDataSources(stored.Script.DataSources)
-			scriptCopy = &sc
-			if name == "" {
-				name = stored.Name
-			}
-		}
-		checks = append(checks, scenarioBindingCheck{
-			name:      name,
-			script:    scriptCopy,
-			overrides: dsl.CloneParameterPatches(grp.ParameterOverrides),
-		})
-	}
-	return checks
 }
 
 // checkScenarioBindingReplacement applies the WS2-08 rules to one group
@@ -662,7 +636,7 @@ func (tr *TestRunner) planEntryParameterOverrideError(entry storage.ExecutionPla
 	}
 	sort.Strings(keys)
 
-	combinedAliases := slices.Concat(dataBindingAliases(scenario.DataPools), dataBindingAliases(entry.DataPools))
+	combinedAliases := dataBindingAliases(entry.DataPools)
 
 	for _, key := range keys {
 		target, exists := byNormName[normalizeEffectiveGroupName(key)]

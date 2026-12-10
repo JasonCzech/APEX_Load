@@ -1,3 +1,5 @@
+import { sanitizeReturnToOrigin } from './sharedAssetsNavigation'
+
 export const ACCESS_VIEWS = [
   'users',
   'onboard',
@@ -15,6 +17,8 @@ export function isAccessView(value: string | null | undefined): value is AccessV
 export function accessHref(view: AccessView = 'users', hash = typeof window === 'undefined' ? '' : window.location.hash): string {
   const current = new URLSearchParams(hash.split('?')[1] || '')
   const params = new URLSearchParams({ accessView: view })
+  const validReturn = sanitizeReturnToOrigin(current.get('returnTo'), 'access')
+  if (validReturn) params.set('returnTo', validReturn)
   for (const key of ['projectId', 'applicationId', 'releaseId']) {
     const value = current.get(key)
     if (value) params.set(key, value)

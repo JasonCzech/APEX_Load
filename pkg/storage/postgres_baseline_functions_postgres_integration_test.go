@@ -4,9 +4,7 @@ package storage
 
 import (
 	"database/sql"
-	"flag"
 	"fmt"
-	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -16,8 +14,6 @@ import (
 
 // The PostgreSQL baseline's trigger functions, index names and search_path
 // handling, checked against what PostgreSQL itself does.
-
-var updateBaselineIndexNames = flag.Bool("update-baseline-index-names", false, "rewrite baseline_postgres_index_names.txt from a fresh build")
 
 func pgEdgeSchemaNamed(t *testing.T, admin *sql.DB, label string) string {
 	t.Helper()
@@ -34,12 +30,16 @@ func pgRevisions(t *testing.T, admin *sql.DB, schema string) [2]int64 {
 	return [2]int64{scheduler, admission}
 }
 
-// The embedded list of baseline index names matches a fresh build.
+// The embedded list of baseline index names matches a fresh build. The
+// baseline is sealed (WP3.7), so the list is too: a mismatch means the
+// baseline's indexes changed, which must be a migration instead
+// (TestBaselineFingerprintIsFrozen). While the migration registry adds no
+// index, a fresh build at head has exactly the baseline's; the first
+// migration that adds one must make this test compare the baseline's names
+// only (the build-time check, requireBaselineObjectPlacement, already runs
+// before any migration).
 func TestPostgresBaselineIndexNamesAreCurrent(t *testing.T) {
-	if *updateBaselineIndexNames {
-		skipBaselineIndexNameCheck = true
-		t.Cleanup(func() { skipBaselineIndexNameCheck = false })
-	}
+	withSchemaMigrations(t)
 	store := openPostgresBootStore(t, postgresBootTestURL(t, "index_names"))
 	defer closePostgresStore(t, store)
 	rows, err := store.db.Query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
@@ -60,15 +60,10 @@ func TestPostgresBaselineIndexNamesAreCurrent(t *testing.T) {
 	}
 	rows.Close()
 	sort.Strings(names)
-	if *updateBaselineIndexNames {
-		if err := os.WriteFile("baseline_postgres_index_names.txt", []byte(strings.Join(names, "\n")+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("wrote %d index names", len(names))
-		return
-	}
 	if want := baselinePostgresIndexNames(); strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("baseline_postgres_index_names.txt is stale (run with -update-baseline-index-names): %d names built, %d listed", len(names), len(want))
+		t.Fatalf("a fresh PostgreSQL build has %d index names, the sealed baseline_postgres_index_names.txt lists %d: the baseline is sealed (WP3.7), "+
+			"so revert the edit to its indexes and add the index in a migration from version %d (schemaMigrations, pkg/storage/schema_migration_runner.go; "+
+			"AGENTS.md \"Schema Changes\"); never regenerate the list", len(names), len(want), firstSchemaMigrationVersion)
 	}
 }
 
@@ -77,7 +72,7 @@ func TestPostgresTriggerFunctionsPinTheirSchemaThenPgTemp(t *testing.T) {
 	admin, databaseURL := baselinePostgresAdmin(t)
 	schema := pgEdgeSchemaNamed(t, admin, "pin")
 	closePostgresStore(t, openPostgresBootStore(t, postgresURLWithSearchPath(t, databaseURL, schema+",public")))
-	for _, name := range postgresBaselineFunctionNames() {
+	for _, name := range postgresHeadFunctionNames() {
 		var config string
 		if err := admin.QueryRow(`SELECT array_to_string(proconfig, '|') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND proname = $2`, schema, name).Scan(&config); err != nil {
 			t.Fatal(err)
@@ -107,13 +102,13 @@ func TestPostgresRenamedSchemaIsRefusedUntilItsFunctionsArePinned(t *testing.T) 
 	if !strings.Contains(refusal.Detail, "apexload_bump_start_admission_revision") || !strings.Contains(refusal.Remedy, "ALTER FUNCTION") {
 		t.Fatalf("refusal = %q", refusal.Error())
 	}
-	for _, name := range postgresBaselineFunctionNames() {
+	for _, name := range postgresHeadFunctionNames() {
 		postgresEdgeExec(t, admin, "ALTER FUNCTION "+quotePostgresIdentifier(renamed)+"."+name+"() SET search_path = "+quotePostgresIdentifier(renamed)+", pg_temp")
 	}
 	store := openPostgresBootStore(t, renamedURL)
 	defer closePostgresStore(t, store)
 	beforeOld, beforeRenamed := pgRevisions(t, admin, old), pgRevisions(t, admin, renamed)
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('ren', 'x')`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, project_id) VALUES ('ren', 'x', 'unassigned')`); err != nil {
 		t.Fatalf("insert into the renamed schema: %v", err)
 	}
 	if afterOld, afterRenamed := pgRevisions(t, admin, old), pgRevisions(t, admin, renamed); afterOld != beforeOld || afterRenamed == beforeRenamed {

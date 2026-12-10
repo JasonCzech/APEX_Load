@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { setOverrideField } from '../runtimeSettingsModel'
+import { useRuntimeCompanionRail } from '../runtime-settings/RuntimeCompanionRailContext'
 import type { RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
 export interface TargetIdentityOverrideTabProps {
@@ -20,6 +21,7 @@ export interface TargetIdentityOverrideTabProps {
 
 /** The scenario editor's Target & identity tab: the base URL override (environment variables are their own panel). */
 export default function TargetIdentityOverrideTab({ ctx, baseURLApplicable, baseUrlLabel, inheritedBaseURL, browserEmulationApplicable, httpTransportApplicable = true, children }: TargetIdentityOverrideTabProps) {
+  const companionRail = useRuntimeCompanionRail()
   const { row, commit, resetPaths, overridden, overrideValue, field } = ctx
   const baseURLOverridden = overridden('base_url')
   return (
@@ -47,7 +49,7 @@ export default function TargetIdentityOverrideTab({ ctx, baseURLApplicable, base
           </label>
         ), true)}
       </div>}
-      {baseURLApplicable && <p className="form-hint">{httpTransportApplicable
+      {!companionRail && baseURLApplicable && <p className="form-hint">{httpTransportApplicable
         ? `Requests with relative URLs resolve against this base URL. User agent and language are under HTTP transport → Request defaults${browserEmulationApplicable ? '; the emulated browser identity is under Browser emulation' : ''}.`
         : 'Relative URLs resolve against this base URL.'}</p>}
       {children}

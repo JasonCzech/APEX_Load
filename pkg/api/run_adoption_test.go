@@ -589,7 +589,7 @@ func TestStoppingRunKeepsItsOutcomeAfterFailover(t *testing.T) {
 		{name: "evacuation failure", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED, wantStop: true, reason: "generator evacuation state is uncertain: replacement unreachable", wantStatus: "FAILED", wantError: "generator evacuation state is uncertain: replacement unreachable"},
 		{name: "scale failure", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED, wantStop: true, reason: "remote VUser state is uncertain: compensation failed", wantStatus: "FAILED", wantError: "remote VUser state is uncertain: compensation failed"},
 		{name: "duration failure", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED, wantStop: true, reason: "remote duration state is uncertain: compensation failed", wantStatus: "FAILED", wantError: "remote duration state is uncertain: compensation failed"},
-		{name: "pause failure", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED, wantStop: true, reason: "remote pause/resume state is uncertain: compensation failed", wantStatus: "FAILED", wantError: "remote pause/resume state is uncertain: compensation failed"},
+		{name: "pause failure", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED, wantStop: true, reason: "pause/resume state is uncertain: compensation failed", wantStatus: "FAILED", wantError: "pause/resume state is uncertain: compensation failed"},
 		{name: "start persistence failure", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED, wantStop: true, reason: "persist coordinated distributed start: database unavailable", wantStatus: "FAILED", wantError: "persist coordinated distributed start: database unavailable"},
 		{name: "distributed commit failure", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED, reason: "commit distributed work: generator rejected commit", wantStatus: "FAILED", wantError: "commit distributed work: generator rejected commit"},
 		{name: "prior failover still awaiting failed cleanup", outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED, reason: "unclassified cleanup failure; controller failover: pending FAILED cleanup proof: generator unavailable", wantStatus: "FAILED", wantError: "unclassified cleanup failure; controller failover: pending FAILED cleanup proof: generator unavailable"},
@@ -822,6 +822,9 @@ func TestDistributedUnprovableRunStaysStoppingUntilExternalFence(t *testing.T) {
 				t.Fatal(err)
 			}
 			slotID := "retained-capacity-slot"
+			if err := store.SaveCapacityReservation(&storage.CapacityReservation{ID: slotID, ProjectID: record.ProjectID, StartAt: time.Now().UTC(), EndAt: time.Now().UTC().Add(time.Hour), ApprovalState: "pending"}); err != nil {
+				t.Fatal(err)
+			}
 			record.TimeslotID = &slotID
 			if err := store.SaveTest(record); err != nil {
 				t.Fatal(err)
@@ -880,7 +883,11 @@ func TestStoppingRunWithUnprovableCheckpointDoesNotRetryForever(t *testing.T) {
 	}
 }
 
-func TestStoppingRunRetriesTransientAdoptionKeyFailure(t *testing.T) {
+// A stopping run whose key service is out through the preparation window
+// (the unwrap of its prior token, or the seal of its successor) is held,
+// keeping its operator stop's ABORTED outcome, and the pass completes: a key
+// fault never hands the term off (review round 8).
+func TestStoppingRunKeyOutageThroughTheWindowIsHeld(t *testing.T) {
 	for _, operation := range []string{"unwrap", "wrap"} {
 		t.Run(operation, func(t *testing.T) {
 			runner, store, _ := newAdoptionTestRunner(t)
@@ -901,22 +908,12 @@ func TestStoppingRunRetriesTransientAdoptionKeyFailure(t *testing.T) {
 				wrapper.failWrap.Store(true)
 			}
 			runner.continuityKeyWrapper = wrapper
-			if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionKeyAccess) {
-				t.Fatalf("key-service outage did not request acquisition retry: %v", err)
+			if err := runner.adoptOrphanedRuns(); err != nil {
+				t.Fatalf("a key-service outage through the window: %v", err)
 			}
 			record, err := store.GetTest(test.ID)
-			if err != nil || record.Status != "STOPPING" || record.EndTime != nil || test.adoptedResume != nil {
-				t.Fatalf("transient key failure changed run state: %+v, %v", record, err)
-			}
-			wrapper.failUnwrap.Store(false)
-			wrapper.failWrap.Store(false)
-			if err := runner.adoptOrphanedRuns(); err != nil {
-				t.Fatalf("same-leader adoption did not recover: %v", err)
-			}
-			runner.resumeAdoptedRuns()
-			record, err = store.GetTest(test.ID)
-			if err != nil || record.Status != "ABORTED" || record.EndTime == nil {
-				t.Fatalf("recovered stop did not finish: %+v, %v", record, err)
+			if err != nil || record.Status != "STOPPING" || !hasInterruptedDistributedStopReason(record.Error) || !strings.Contains(record.Error, "pending ABORTED cleanup proof") {
+				t.Fatalf("outage = %+v, %v; want held, to end ABORTED", record, err)
 			}
 		})
 	}

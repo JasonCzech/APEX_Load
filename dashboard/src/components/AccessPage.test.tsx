@@ -385,7 +385,14 @@ describe('AccessPage', () => {
     // first load); it is appended once, after the rows already shown.
     const older = { ...base.events[0], id: 'event-older', actor_subject: 'zed', actor_display_name: 'Zed Older', created_at: '2026-05-01T05:00:00Z' }
     apiMock.getAuthUserActivity.mockResolvedValueOnce({ ...base, events: [base.events[base.events.length - 1], older], has_more: false })
-    await clickButton(container, 'Load older events')
+    expect(container.querySelector('.access-table-wrap .access-load-older')?.textContent).toBe(`Showing ${base.events.length} matching events · scroll for older`)
+    const eventsTableWrap = container.querySelector('.access-table-wrap') as HTMLDivElement
+    Object.defineProperty(eventsTableWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(eventsTableWrap, 'clientHeight', { configurable: true, value: 200 })
+    eventsTableWrap.scrollTop = 900
+    await act(async () => {
+      eventsTableWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
     await flushPromises()
     expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({offset:base.events.length,created_before:firstQuery.created_before}))
     expect(container.querySelectorAll('.access-data-table tbody tr')).toHaveLength(base.events.length + 1)
@@ -417,14 +424,35 @@ describe('AccessPage', () => {
     expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({report:'usage',actor_subject:'alice',offset:0}))
   })
 
-  it('validates usage dates, recovers from errors, and pages matching run links', async () => {
+  it('validates usage dates, recovers from errors, and accumulates matching run links on scroll', async () => {
     const base = await apiMock.getAuthUserActivity()
-    apiMock.getAuthUserActivity.mockImplementation(async (query) => ({...base,has_more:true,usage_runs:[{id:'run-1',name:'Matching run',actor:'alice',project_id:'project-1',status:'COMPLETE',created_at:'2026-01-01T00:00:00Z'}],query}))
+    apiMock.getAuthUserActivity.mockImplementation(async (query) => ({
+      ...base,
+      has_more: true,
+      usage_runs: [
+        query?.offset
+          ? { id: 'run-2', name: 'Second matching run', actor: 'bob', project_id: 'project-1', status: 'COMPLETE', created_at: '2026-01-02T00:00:00Z' }
+          : { id: 'run-1', name: 'Matching run', actor: 'alice', project_id: 'project-1', status: 'COMPLETE', created_at: '2026-01-01T00:00:00Z' },
+      ],
+      query,
+    }))
     await act(async () => root.render(<AccessPage accessView="usage" projects={projects} domains={domains} canManageUserLifecycle={false} canManageUserBindings={false} canManageServiceAccounts={false} canViewUserActivity />))
     await flushPromises()
     expect(container.querySelector('a[href="#/test/run-1?projectId=project-1"]')?.textContent).toBe('Matching run')
-    await clickButton(container,'Next runs')
-    expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({report:'usage',offset:25}))
+    expect(container.textContent).toContain('Showing 1 matching run · scroll for more')
+    const tableWraps = container.querySelectorAll<HTMLDivElement>('.access-table-wrap')
+    expect(tableWraps[0]?.getAttribute('data-table-pagination')).toBe('off')
+    const runsWrap = tableWraps[1]!
+    Object.defineProperty(runsWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(runsWrap, 'clientHeight', { configurable: true, value: 200 })
+    runsWrap.scrollTop = 900
+    await act(async () => {
+      runsWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({ report: 'usage', limit: 25, offset: 1 }))
+    expect(container.querySelector('a[href="#/test/run-2?projectId=project-1"]')?.textContent).toBe('Second matching run')
+    expect(container.textContent).toContain('Showing 2 matching runs · scroll for more')
     const dates=container.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
     changeInput(dates[0],'2026-03-02T12:00'); changeInput(dates[1],'2026-03-01T12:00')
     expect(findButton(container,'Apply usage filters')?.disabled).toBe(true)
@@ -608,7 +636,7 @@ describe('AccessPage', () => {
     // Add a domain-scoped role in the center edit form (the Domain Roles section lists "Payments").
     const accountEditor = container.querySelector('#access-account-editor') as HTMLElement | null
     expect(accountEditor).toBeTruthy()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
     const domainCheckbox = Array.from(container.querySelectorAll('#access-account-editor input[type="checkbox"]')).find(input => {
       const row = input.closest('.access-project-role-row')
       return row?.textContent?.includes('Payments')
@@ -844,7 +872,7 @@ describe('AccessPage', () => {
     await flushPromises()
 
     expect(container.querySelector('#access-user-editor')).toBeNull()
-    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const userInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(userInspector).toBeTruthy()
     if (!userInspector) return
     await clickScopedButton(userInspector, 'Edit')
@@ -880,14 +908,14 @@ describe('AccessPage', () => {
       email: 'alice@example.com',
       display_name: 'Alice Draft',
     })
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
 
     await clickButton(container, 'Service accounts', true)
-    const accountInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const accountInspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(accountInspector).toBeTruthy()
     if (!accountInspector) return
     await clickScopedButton(accountInspector, 'Edit')
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
     const accountEditName = container.querySelector('#access-account-editor input') as HTMLInputElement | null
     expect(accountEditName).toBeTruthy()
     if (!accountEditName) return
@@ -896,7 +924,7 @@ describe('AccessPage', () => {
     await clickButton(container, 'API Reporter')
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain('Service-account editor has unsaved changes')
     await clickButton(container, 'Discard changes')
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
   })
 
   it('keeps a guard open when draft validation prevents saving', async () => {
@@ -998,14 +1026,14 @@ describe('AccessPage', () => {
       },
       api_key: 'srk_authoritative',
     })
-    const inspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const inspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(inspector).toBeTruthy()
     if (!inspector) return
     await clickScopedButton(inspector, 'Rotate key')
     await flushPromises()
     expect(tablePrimaryTexts(container)).toContain('Nightly CI Rotated')
 
-    const rotatedInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const rotatedInspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(rotatedInspector).toBeTruthy()
     if (!rotatedInspector) return
     await clickScopedButton(rotatedInspector, 'Delete')
@@ -1137,9 +1165,9 @@ describe('AccessPage', () => {
 
     await act(async () => changeSelect(projectSelect, 'project-1'))
     await flushPromises()
-    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1-1 of 1 user')
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1 of 1 user')
     await clickSortHeader(container, 'Status')
-    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1-1 of 1 user · sorted within loaded page')
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1 of 1 user · sorted within loaded page')
     const removeAccess = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === 'Disable access')
     expect(removeAccess).toBeTruthy()
@@ -1190,7 +1218,7 @@ describe('AccessPage', () => {
     await act(async () => {
       accountButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const inspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const inspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(inspector?.textContent).toContain('Account details')
     expect(inspector).toBeTruthy()
     if (!inspector) return
@@ -1230,7 +1258,7 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    const inspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const inspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     const rotateButton = inspector ? findButton(inspector, 'Rotate key') : undefined
     expect(rotateButton).toBeTruthy()
     if (!rotateButton) return
@@ -1364,7 +1392,7 @@ describe('AccessPage', () => {
       aliceButton.focus()
       aliceButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const inspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const inspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(inspector?.textContent).toContain('User details')
     expect(document.activeElement).toBe(inspector?.querySelector('h3'))
     expect(aliceButton.closest('td')?.hasAttribute('aria-label')).toBe(false)
@@ -1372,7 +1400,7 @@ describe('AccessPage', () => {
     expect(container.querySelector('[aria-label="Expand right sidebar"]')).not.toBeNull()
     await act(async () => aliceButton.click())
     // Collapsing unmounted the inspector; selecting the user opens a new one.
-    const reopened = container.querySelector<HTMLElement>('aside[aria-label="Selected user details"]')
+    const reopened = container.querySelector<HTMLElement>('section[aria-label="Selected user details"]')
     expect(reopened).toBeTruthy()
     if (!reopened) return
     expect(reopened).not.toBe(inspector)
@@ -1593,7 +1621,7 @@ describe('AccessPage', () => {
     expect(container.textContent).not.toContain('Create user')
 
     expect(container.querySelector('#access-user-editor')).toBeNull()
-    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const userInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(userInspector).toBeTruthy()
     if (!userInspector) return
     await clickScopedButton(userInspector, 'Edit')
@@ -1658,7 +1686,7 @@ describe('AccessPage', () => {
     await flushPromises()
 
     const editBinding = async () => {
-      const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+      const userInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
       expect(userInspector).toBeTruthy()
       if (!userInspector) return
       await clickScopedButton(userInspector, 'Edit')
@@ -1755,7 +1783,7 @@ describe('AccessPage', () => {
     await act(async () => {
       rotateEventActor.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.querySelector('aside[aria-label="Selected activity event details"]')?.textContent).toContain('expired key')
+    expect(container.querySelector('section[aria-label="Selected activity event details"]')?.textContent).toContain('expired key')
 
     await clickButton(container, 'Usage by user')
     await flushPromises()
@@ -1819,7 +1847,7 @@ describe('AccessPage', () => {
 
     // Topbar Save/Discard also operate cleanly on Edit User, Create service account, and Edit Account.
     await clickButton(container, 'Existing users')
-    const userInspect = container.querySelector('aside[aria-label="Selected user details"]')!
+    const userInspect = container.querySelector('section[aria-label="Selected user details"]')!
     await clickScopedButton(userInspect as HTMLElement, 'Edit')
     const userDisplayInput = container.querySelectorAll<HTMLInputElement>('#access-user-editor .access-form-grid input')[2]
     changeInput(userDisplayInput, 'Alice Topbar Edit')
@@ -1923,7 +1951,7 @@ describe('AccessPage', () => {
     expect(editor).toBeTruthy()
     expect(editor?.textContent).toContain('Edit account')
     expect(document.activeElement).toBe(editor?.querySelector('h4'))
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
 
     const nameInput = editor?.querySelector('input') as HTMLInputElement
     changeInput(nameInput, 'Nightly CI Center')
@@ -3248,7 +3276,7 @@ describe('AccessPage', () => {
     const joinDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthUser>>>()
     apiMock.updateAuthUser.mockReturnValueOnce(joinDeferred.promise)
 
-    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const userInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(userInspector).toBeTruthy()
     if (!userInspector) return
     await clickScopedButton(userInspector, 'Edit')
@@ -3281,13 +3309,13 @@ describe('AccessPage', () => {
     })
     await flushPromises()
     expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
 
     // 2. Superseded mid-flight discard suppressing late rejection banner
     const rejectDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthUser>>>()
     apiMock.updateAuthUser.mockReturnValueOnce(rejectDeferred.promise)
 
-    const bobInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const bobInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(bobInspector).toBeTruthy()
     if (!bobInspector) return
     await clickScopedButton(bobInspector, 'Edit')
@@ -3303,14 +3331,14 @@ describe('AccessPage', () => {
     if (!discardModal) return
     await clickScopedButton(discardModal, 'Discard changes')
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Alice Updated')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Alice Updated')
 
     await act(async () => {
       rejectDeferred.reject(new Error('late update user failure'))
       await Promise.resolve()
     })
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Alice Updated')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Alice Updated')
     expect(container.textContent).not.toContain('late update user failure')
     expect(container.textContent).not.toContain('Unable to update user')
 
@@ -3318,7 +3346,7 @@ describe('AccessPage', () => {
     const resolveDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthUser>>>()
     apiMock.updateAuthUser.mockReturnValueOnce(resolveDeferred.promise)
 
-    const aliceInspectorAgain = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const aliceInspectorAgain = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(aliceInspectorAgain).toBeTruthy()
     if (!aliceInspectorAgain) return
     await clickScopedButton(aliceInspectorAgain, 'Edit')
@@ -3334,7 +3362,7 @@ describe('AccessPage', () => {
     if (!secondDiscardModal) return
     await clickScopedButton(secondDiscardModal, 'Discard changes')
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
 
     await act(async () => {
       resolveDeferred.resolve({
@@ -3350,7 +3378,7 @@ describe('AccessPage', () => {
       await Promise.resolve()
     })
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
     expect(container.textContent).not.toContain('Updated Alice Superseded')
   })
 
@@ -3378,7 +3406,7 @@ describe('AccessPage', () => {
     const joinDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthServiceAccount>>>()
     apiMock.updateAuthServiceAccount.mockReturnValueOnce(joinDeferred.promise)
 
-    const accountInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const accountInspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(accountInspector).toBeTruthy()
     if (!accountInspector) return
     await clickScopedButton(accountInspector, 'Edit')
@@ -3416,13 +3444,13 @@ describe('AccessPage', () => {
     })
     await flushPromises()
     expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
 
     // 2. Superseded mid-flight discard suppressing late rejection banner
     const rejectDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthServiceAccount>>>()
     apiMock.updateAuthServiceAccount.mockReturnValueOnce(rejectDeferred.promise)
 
-    const reporterInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const reporterInspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(reporterInspector).toBeTruthy()
     if (!reporterInspector) return
     await clickScopedButton(reporterInspector, 'Edit')
@@ -3441,14 +3469,14 @@ describe('AccessPage', () => {
     if (!discardModal) return
     await clickScopedButton(discardModal, 'Discard changes')
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('Nightly CI Updated')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('Nightly CI Updated')
 
     await act(async () => {
       rejectDeferred.reject(new Error('late update account failure'))
       await Promise.resolve()
     })
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('Nightly CI Updated')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('Nightly CI Updated')
     expect(container.textContent).not.toContain('late update account failure')
     expect(container.textContent).not.toContain('Unable to update service account')
 
@@ -3456,7 +3484,7 @@ describe('AccessPage', () => {
     const resolveDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthServiceAccount>>>()
     apiMock.updateAuthServiceAccount.mockReturnValueOnce(resolveDeferred.promise)
 
-    const nightlyInspectorAgain = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const nightlyInspectorAgain = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(nightlyInspectorAgain).toBeTruthy()
     if (!nightlyInspectorAgain) return
     await clickScopedButton(nightlyInspectorAgain, 'Edit')
@@ -3475,7 +3503,7 @@ describe('AccessPage', () => {
     if (!secondDiscardModal) return
     await clickScopedButton(secondDiscardModal, 'Discard changes')
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
 
     await act(async () => {
       resolveDeferred.resolve({
@@ -3494,7 +3522,7 @@ describe('AccessPage', () => {
       await Promise.resolve()
     })
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
     expect(container.textContent).not.toContain('Updated Nightly CI Superseded')
   })
 
@@ -3536,7 +3564,7 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const userInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(userInspector).toBeTruthy()
     if (!userInspector) return
     await clickScopedButton(userInspector, 'Edit')
@@ -3588,7 +3616,7 @@ describe('AccessPage', () => {
     expect(apiMock.deleteAuthUserBinding).toHaveBeenCalledTimes(2)
     expect(apiMock.updateAuthUser).toHaveBeenCalledWith('user-1', expect.objectContaining({ display_name: 'Alice Partial' }))
     expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
   })
 
   it('never writes user updates to a deleted user or the next selected user when NavigationGuard Save changes awaits an in-flight delete', async () => {
@@ -3607,7 +3635,7 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const userInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(userInspector).toBeTruthy()
     if (!userInspector) return
     await clickScopedButton(userInspector, 'Edit')
@@ -3641,7 +3669,7 @@ describe('AccessPage', () => {
     expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
     expect(document.body.textContent).not.toContain('Save did not complete')
     expect(container.querySelector('#access-user-editor')).toBeNull()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
     expect(apiMock.updateAuthUser).not.toHaveBeenCalled()
   })
 
@@ -3661,7 +3689,7 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    const accountInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const accountInspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(accountInspector).toBeTruthy()
     if (!accountInspector) return
     await clickScopedButton(accountInspector, 'Edit')
@@ -3699,7 +3727,7 @@ describe('AccessPage', () => {
     expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
     expect(document.body.textContent).not.toContain('Save did not complete')
     expect(container.querySelector('#access-account-editor')).toBeNull()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
   })
 
   it('preserves a switched user selection when an in-flight delete for an earlier user settles after Discard changes', async () => {
@@ -3751,7 +3779,7 @@ describe('AccessPage', () => {
     await flushPromises()
 
     await clickButton(container, 'Bob Viewer')
-    const bobInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    const bobInspector = container.querySelector('section[aria-label="Selected user details"]') as HTMLElement | null
     expect(bobInspector).toBeTruthy()
     if (!bobInspector) return
     await clickScopedButton(bobInspector, 'Edit')
@@ -3771,7 +3799,7 @@ describe('AccessPage', () => {
     if (!discardModal) return
     await clickScopedButton(discardModal, 'Discard changes')
     await flushPromises()
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Charlie Ops')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Charlie Ops')
 
     apiMock.listAuthUsers.mockResolvedValueOnce({ users: [aliceUser, charlieUser], count: 2, total: 2 })
     await act(async () => {
@@ -3780,7 +3808,7 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Charlie Ops')
+    expect(container.querySelector('section[aria-label="Selected user details"]')?.textContent).toContain('Charlie Ops')
   })
 
   it('resolves NavigationGuard cleanly without Save did not complete when an out-of-band account reload drops the edited account', async () => {
@@ -3809,7 +3837,7 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    const accountInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    const accountInspector = container.querySelector('section[aria-label="Selected service account details"]') as HTMLElement | null
     expect(accountInspector).toBeTruthy()
     if (!accountInspector) return
     await clickScopedButton(accountInspector, 'Edit')
@@ -3848,6 +3876,68 @@ describe('AccessPage', () => {
     expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
     expect(document.body.textContent).not.toContain('Save did not complete')
     expect(container.querySelector('#access-account-editor')).toBeNull()
-    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+    expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+  })
+
+  it('accumulates users on scroll, resets on filter change, and opts service accounts out of DOM pagination', async () => {
+    const makeUser = (index: number) => ({
+      id: `user-${index}`,
+      subject: `user-${index}`,
+      email: `user-${index}@example.com`,
+      display_name: `User ${index}`,
+      active: true,
+      bindings: [],
+      created_at: '2026-05-16T00:00:00Z',
+      updated_at: '2026-05-16T00:00:00Z',
+    })
+    const firstBatch = Array.from({ length: 50 }, (_, index) => makeUser(index + 1))
+    const secondBatch = [makeUser(51), makeUser(52)]
+    apiMock.listAuthUsers
+      .mockResolvedValueOnce({ users: firstBatch, count: 50, total: 52, limit: 50, offset: 0 })
+      .mockResolvedValueOnce({ users: secondBatch, count: 2, total: 52, limit: 50, offset: 50 })
+      .mockResolvedValueOnce({ users: [makeUser(99)], count: 1, total: 1, limit: 50, offset: 0 })
+
+    await act(async () => {
+      root.render(
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          activeDomain={domains[0]}
+          activeProject={projects[0]}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity={false}
+          canManageServiceAccounts
+        />,
+      )
+    })
+    await flushPromises()
+
+    expect(container.querySelector('.access-pagination-toolbar')).toBeNull()
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 50 of 52 users')
+
+    const usersWrap = container.querySelector('.access-table-wrap') as HTMLDivElement
+    Object.defineProperty(usersWrap, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(usersWrap, 'clientHeight', { configurable: true, value: 300 })
+    usersWrap.scrollTop = 1000
+    await act(async () => {
+      usersWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(apiMock.listAuthUsers).toHaveBeenNthCalledWith(2, { limit: 50, offset: 50 })
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 52 of 52 users')
+    expect(container.querySelectorAll('.access-users-table tbody tr')).toHaveLength(52)
+
+    const searchInput = container.querySelector<HTMLInputElement>('form[aria-label="Filter users"] input[type="search"]')!
+    changeInput(searchInput, 'user-99')
+    await flushPromises()
+
+    expect(apiMock.listAuthUsers).toHaveBeenNthCalledWith(3, { limit: 50, offset: 0, q: 'user-99' })
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1 of 1 user')
+
+    await clickButton(container, 'Service accounts', true)
+    await flushPromises()
+    expect(container.querySelector('.access-accounts-table')?.closest('[data-table-pagination="off"]')).not.toBeNull()
   })
 })

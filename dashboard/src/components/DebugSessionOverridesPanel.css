@@ -2,10 +2,15 @@
    two-column .replay-options-grid; notes, the default-headers block and the
    list of other overrides take a whole row, and the header add row and the
    Clear / Promote actions lay out as wrapping rows. */
-.replay-options-grid.debug-session-override-fields {
+.replay-options-grid.debug-session-override-fields,
+.runtime-settings-detail fieldset.replay-options-grid.debug-session-override-fields {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 10px 16px;
   align-items: start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control, 6px);
+  background: var(--bg-card);
 }
 .debug-session-override-fields .runtime-override-field {
   display: grid;

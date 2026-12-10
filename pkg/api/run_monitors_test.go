@@ -31,7 +31,7 @@ func TestRunMonitoringAPIArtifactsAndRetry(t *testing.T) {
 		store.SaveScript(&dsl.Script{ID: "monitor-script", Name: "script", Protocol: "http", ProjectID: "proj-a", CreatedAt: now}),
 		store.SaveScenario(&storage.Scenario{ID: "monitor-scenario", Name: "scenario", Duration: "1m", CreatedAt: now}, []storage.ScenarioScript{{ScriptID: "monitor-script"}}),
 		store.SaveTest(&storage.TestRecord{ID: "monitor-run", Name: "run", ProjectID: "proj-a", ScenarioID: "monitor-scenario", Status: "RUNNING", StartedAt: &now, StartTime: now}),
-		store.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "monitor-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("monitor-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}),
+		store.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "monitor-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("monitor-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -245,6 +245,10 @@ func TestRunMonitoringAPIArtifactsAndRetry(t *testing.T) {
 	// The valid sample and the dropped one.
 	if manifest.MonitorEvidenceCount != 2 || len(manifest.MonitorCoverage) != 1 || manifest.MonitorCoverage[0].State != "stopped" {
 		t.Fatalf("archive coverage: %+v", manifest)
+	}
+	// Metric SLAs label and bucket series from the frozen job's source facts.
+	if coverage := manifest.MonitorCoverage[0]; coverage.SourceName != "runtime" || coverage.Pack != "go-runtime" || coverage.IntervalSeconds != 15 {
+		t.Fatalf("coverage source facts: %+v", coverage)
 	}
 	archived, err := os.ReadFile(filepath.Join(archiveRoot, manifest.MonitorEvidenceFile))
 	if err != nil {

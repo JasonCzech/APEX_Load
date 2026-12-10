@@ -113,7 +113,11 @@ func (s *Server) cachedGeneratorPods(ctx context.Context) ([]KubePodRef, error) 
 		return nil, nil
 	}
 	namespace := s.k8sRestart.Namespace
-	selector := s.k8sRestart.GeneratorSelector
+	slot := 0
+	if s.scaleOutEnabled && s.runner != nil && s.isExecutionLeader() {
+		slot = s.runner.runnerExecutionSlot()
+	}
+	selector := s.generatorSelectorForSlot(slot)
 	for {
 		now := time.Now()
 		s.kubePodsCacheMu.Lock()

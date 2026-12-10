@@ -14,6 +14,8 @@ import (
 // set while viewing the executive report must also appear in the engineer and
 // audit reports and in every export.
 type runReportVerdict struct {
+	// SchemaVersion versions the stored document (R13); it is set on write.
+	SchemaVersion      int       `json:"schema_version"`
 	VerdictOverride    string    `json:"verdict_override,omitempty"`
 	VerdictExplanation string    `json:"verdict_explanation,omitempty"`
 	Profile            string    `json:"profile,omitempty"`
@@ -21,26 +23,28 @@ type runReportVerdict struct {
 	UpdatedBy          string    `json:"updated_by,omitempty"`
 }
 
-func reportVerdictSettingKey(testID string) string {
-	return fmt.Sprintf("report:verdict:%s", strings.TrimSpace(testID))
-}
+// runReportVerdictSchemaVersion is the stored verdict document version.
+const runReportVerdictSchemaVersion = 1
 
 // loadRunReportVerdict returns the run's analyst verdict, or nil when none was
-// ever set. Runs annotated before the verdict moved to the run fall back to the
-// most recently updated profile record that carries a verdict.
+// ever set.
 func loadRunReportVerdict(store storage.Store, testID string) (*runReportVerdict, error) {
 	verdict, _, err := loadRunReportVerdictRecord(store, testID)
 	return verdict, err
 }
 
 // loadRunReportVerdictRecord also returns the stored run-level record exactly
-// as persisted (empty when only legacy profile verdicts exist); it is the
-// compare-and-swap witness for the next verdict write.
+// as persisted (empty when none is stored); it is the compare-and-swap witness
+// for the next verdict write.
 func loadRunReportVerdictRecord(store storage.Store, testID string) (*runReportVerdict, string, error) {
 	if store == nil {
 		return nil, "", nil
 	}
-	raw, err := store.GetSetting(reportVerdictSettingKey(testID))
+	records, err := reportRecordStore(store)
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := records.GetRunReportVerdict(strings.TrimSpace(testID))
 	if err != nil {
 		return nil, "", err
 	}
@@ -49,28 +53,12 @@ func loadRunReportVerdictRecord(store storage.Store, testID string) (*runReportV
 		if err := json.Unmarshal([]byte(raw), &verdict); err != nil {
 			return nil, "", fmt.Errorf("decode report verdict: %w", err)
 		}
+		if verdict.SchemaVersion != runReportVerdictSchemaVersion {
+			return nil, "", fmt.Errorf("unsupported report verdict schema version %d", verdict.SchemaVersion)
+		}
 		return &verdict, raw, nil
 	}
-	var latest *runReportVerdict
-	for _, profile := range buildRunArchiveReportProfiles() {
-		ann, err := loadReportAnnotations(store, testID, profile.ID)
-		if err != nil {
-			return nil, "", err
-		}
-		if ann == nil || strings.TrimSpace(ann.VerdictOverride) == "" {
-			continue
-		}
-		if latest == nil || ann.UpdatedAt.After(latest.UpdatedAt) {
-			latest = &runReportVerdict{
-				VerdictOverride:    ann.VerdictOverride,
-				VerdictExplanation: ann.VerdictExplanation,
-				Profile:            profile.ID,
-				UpdatedAt:          ann.UpdatedAt,
-				UpdatedBy:          ann.UpdatedBy,
-			}
-		}
-	}
-	return latest, "", nil
+	return nil, "", nil
 }
 
 // saveRunReportVerdictIfUnchanged writes the run's verdict only when the stored
@@ -80,15 +68,19 @@ func saveRunReportVerdictIfUnchanged(store storage.Store, testID string, verdict
 	if store == nil {
 		return false, fmt.Errorf("storage backend unavailable")
 	}
-	cas, ok := store.(settingsCompareAndSwapper)
-	if !ok {
-		return false, fmt.Errorf("storage backend does not support report verdict compare-and-swap")
+	records, err := reportRecordStore(store)
+	if err != nil {
+		return false, err
 	}
+	verdict.SchemaVersion = runReportVerdictSchemaVersion
 	data, err := json.Marshal(verdict)
 	if err != nil {
 		return false, fmt.Errorf("encode report verdict: %w", err)
 	}
-	return cas.CompareAndSwapSetting(reportVerdictSettingKey(testID), currentRaw, string(data))
+	return records.CompareAndSwapRunReportVerdict(storage.RunReportRecord{
+		TestID:      strings.TrimSpace(testID),
+		PayloadJSON: string(data),
+	}, currentRaw)
 }
 
 // applyRunReportVerdict overlays the run's verdict onto profile annotations.

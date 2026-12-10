@@ -121,7 +121,7 @@ grants the namespaced permissions:
 
 | Resource | Verbs | Used for |
 |---|---|---|
-| `pods` | get, list, delete | Generator inventory and restarts |
+| `pods` | get, list, delete, patch | Generator inventory, termination labeling (`patch`), and restarts |
 | `apps/deployments`, `apps/statefulsets` | get, patch | Scaling and allocation patches |
 | `resourcequotas` | get, list | Quota preflight |
 | `keda.sh/scaledobjects` | list | KEDA autoscaler ceiling and ownership discovery |
@@ -192,6 +192,13 @@ where a pod may land and cannot make placement unsatisfiable on their own.
 The check runs in two places so it cannot be bypassed: the allocation endpoint,
 and a decorator around the pool scaler, which covers both the provisioning
 create path and the retry path.
+
+#### Per-slot generator isolation (multi-controller scale-out)
+
+When `APEXLOAD_CONTROLLER_SCALE_OUT=true` is active:
+
+- **Execution slot binding and Q3 fenced rebind:** Static `execution_targets` and `fleet_pools` record an `execution_slot` (`0` for primary, `1..N-1` for workers). Pools inherit `execution_slot` from a referenced `execution_target_id` and reject mismatches with `409 Conflict`. Rebinding a pool or target across slots requires both the old and new worker slots (for `slot >= 1`) to hold no live lease and no active work; otherwise the controller refuses the rebind with `409 Conflict`.
+- **Disjoint generator fleets:** `APEXLOAD_GENERATORS` entries using `-slot-{slot}` expand to no suffix on slot `0` and `-slot-<N>` on slot `N >= 1` (`{slot}` expands directly to `<slot>`); plain addresses belong exclusively to slot `0`. Cross-slot overlap on static pool members or execution-target addresses is rejected with `409 Conflict`.
 
 ### Amazon EKS
 
@@ -351,12 +358,14 @@ The local, on-prem, AKS, and EKS Kustomize bases include their profile's
 `restartControls.enabled=true`, which is the default. The Role (`Role/apexload-restart-controls`) is scoped to the
 controller namespace and grants only:
 
-   - pods: `get`, `list`, `delete`
+   - pods: `get`, `list`, `delete`, `patch`
    - apps/deployments: `get`, `patch`
    - apps/statefulsets: `get`, `patch`
    - resourcequotas: `get`, `list`
    - keda.sh/scaledobjects: `list`
    - autoscaling/horizontalpodautoscalers: `list`
+
+When `restartControls.enabled=false` while `controller.scaleOut.enabled=true` and `controller.scaleOut.autoscaling.enabled=true`, the Helm chart instead renders `Role/apexload-scaleout-q2-pods` granting only namespaced `pods` `get`, `list`, `patch` so slot autoscaling can label terminating standbys without full workload restart permissions.
 
 Only the controller pod receives the default Kubernetes API token and restart
 RBAC. Generator pods explicitly disable that automatic token mount. AKS
@@ -685,6 +694,8 @@ PaaS generators, so the reference stacks mark that channel explicitly rather
 than requiring a second TLS handshake inside the WebSocket. That assertion is
 rejected for direct or dual-mode generator processes; those paths continue to
 require the existing gRPC TLS/mTLS configuration.
+
+In multi-controller scale-out mode (`APEXLOAD_CONTROLLER_SCALE_OUT=true`), reverse generators connect to their target's assigned execution slot via `GET /api/v1/generator-gateway/slots/{slot}/connect`. Any controller not currently owning `{slot}` rejects the handshake with retryable `503`, and an execution target bound to a different slot is rejected with `409 wrong_execution_slot`.
 
 Enrollment tokens are returned only during registration or rotation. Only a
 SHA-256 verifier is persisted. Provider-bound HTTP handshake identity remains

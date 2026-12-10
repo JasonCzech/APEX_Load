@@ -38,7 +38,8 @@ heartbeats without polling the monitored system until an execution commits.
 
 In **Monitoring → Telemetry → Run monitor sources**, project administrators
 create Linux host, Go runtime, or Prometheus sources. In an existing scenario's
-data step, editors select sources and save revisioned bindings. Required
+**Run settings › Monitoring** tab, editors select sources and save revisioned
+bindings. Required
 sources must have a recent healthy heartbeat and advertise support for the
 signed job and approved destination. Optional failures remain visible as
 incomplete coverage. Source edits affect subsequent runs.
@@ -50,6 +51,33 @@ publication; retries deduplicate by job, sequence and evidence digest. A run
 archive includes hashed `monitor_evidence.v1.jsonl` evidence and coverage
 metadata. The execution page overlays selected monitor measurements with run
 latency. Missing/stale evidence is not plotted as zero.
+
+Monitor evidence is also what monitored-metric SLAs are judged on. A
+[metric SLA](APPLICATION_USER_GUIDE.md#building-a-scenario) on a monitored metric matches the
+archived evidence by metric name and unit, by source when it is pinned to one, by
+pack when it names one, and by its dimension filters (a series matches when it
+carries every filter). Collector samples are judged per source, host and dimension
+set; provider series (Prometheus, Dynatrace, Elastic) per series. The Linux host,
+SSH/Linux and Go runtime packs have a fixed metric list with known units, which the
+editor offers as suggestions; the other packs (JMX, JDBC, Prometheus text, OTLP, the
+cloud and messaging packs) report whatever names the target exposes, so type the
+metric name and its unit as reported. A metric SLA is
+judged once, after collection finishes, over the part of the load window from its
+start offset to its end offset, both counted in seconds from the start of load
+(without an end offset the window runs to the end of the run). It needs samples in
+at least its minimum coverage (95% by default) of that window. A source pinned by the
+SLA whose collection was incomplete, any source cut off by the archive evidence
+budget, or a Prometheus query that did not complete over the window leaves its series
+not evaluated; otherwise series are judged on the samples that arrived, subject to
+minimum coverage. An SLA is also not evaluated when it matches more than 256 series
+(2,000 across the run's SLAs, 200,000 provider points), when a collector series is a
+counter, histogram or summary, or when it has no unit and the series comes from a
+provider. Not evaluated is Inconclusive for a fail-severity SLA.
+A system default that no attached source declares or reports is not applicable and is
+ignored. A scenario's own monitored-metric SLA needs run monitoring: a run cannot
+start with one while monitoring is off for the project, or while the source it is
+pinned to is not attached. While the run is active the same evidence gives a
+provisional status only; nothing here alerts or stops a run.
 
 The collector supports fixed SSH/Linux, bounded OTLP/HTTP JSON, and restricted
 JMX/JDBC packs in addition to Linux/runtime/Prometheus. CloudWatch and Azure
@@ -67,7 +95,7 @@ are rejected explicitly (currently Java Vuser and shakeout preparation).
 
 Readiness defaults to 30 minutes from the ready transition; API/CLI callers can choose 5 minutes to 4 hours. Renewal rechecks the execution revision, reservation, ownership and collector readiness. Provisioning itself also has the requested TTL deadline.
 
-Distributed preparation requires both `prepare_v1` and `prepare_readiness_v1` from every selected generator. Its durable allocation records the staged group/peer/VUser reservations before readiness is published. A separate control-plane RPC checks the immutable allocation, unstarted execution groups, execution generation, supervision lease and peak-capacity claim. Periodic checks refresh the existing generator stage deadline without runtime preflight, user code, protocol initialization or target probes. Missing, expired, drained or changed reservations fail readiness; an expired assignment cannot be recreated by a check. Start and renewal repeat the check. Revision or controller-ownership loss invalidates preparation and follows ordinary fenced cleanup. Older peers reject this requested preparation capability while ordinary Start remains compatible.
+Distributed preparation requires both `prepare_v1` and `prepare_readiness_v1` from every selected generator. Its durable allocation records the staged group/peer/VUser reservations before readiness is published. A separate control-plane RPC checks the immutable allocation, unstarted execution groups, execution generation, supervision lease and peak-capacity claim. Periodic checks refresh the existing generator stage deadline without runtime preflight, user code, protocol initialization or target probes. Missing, expired, drained or changed reservations fail readiness; an expired assignment cannot be recreated by a check. A storage failure while a ready preparation is checked, or while its prepared run reads it, fails nothing: the check is repeated, and the preparation still expires on time. Start and renewal repeat the check. Revision or controller-ownership loss invalidates preparation and follows ordinary fenced cleanup. Older peers reject this requested preparation capability while ordinary Start remains compatible.
 
 Local HTTP/TCP counters and real in-process gRPC transport test the preparation boundary, including HTTP init, gRPC reflection, WebSocket, SQL, network, browser navigation and Kafka staging (the native Kafka profile has its own build-tag check). Deterministic Kubernetes/Azure/ECS provider tests cover cancellation and cleanup. These tests do not establish live cloud production acceptance.
 
@@ -80,7 +108,58 @@ runs without preparations; while a preparation is in progress it answers 409
 window or a timeslot holds the run back, the preparation fails with 409 and the
 run stays queued for ordinary Start or a later Prepare. If peak pod capacity is
 unavailable once preparation has begun, the preparation and the run fail rather
-than waiting in the queue. Cancellation and expiry interrupt provisioning and
+than waiting in the queue. While no load generator accepts the controller's
+execution term, Prepare and Start answer 503 with code
+`load_generators_unavailable` and `Retry-After: 5`. Prepare also answers like
+Start for the other passing refusals of the start: 503 with code
+`start_admission_temporarily_unavailable` and `Retry-After: 1` when admission
+state changed or could not be read while the start was evaluated, when a
+required secret is missing or its provider is unavailable, when the start's
+write fell inside the controller's lease headroom, or when the controller's
+execution term changed while the request was evaluated and the controller
+leads under its next term (in an HA deployment, a term rotation of its own).
+If the controller does not lead when it answers (another controller took the
+lease mid-request, or an idle term release of its own ended the term and its
+next lease renewal, normally within 10 seconds, has not taken the lease back
+yet), Prepare and Start answer 503 with code `not_execution_leader` and
+`Retry-After: 1` instead: retry, against the active controller if another one
+leads. In each case the test is unchanged and startable, so retry after that
+delay. A preparation such an answer leaves behind is discarded while its term
+still holds the lease; when that term ended at the start's own write, its
+fence refuses the discard, and the preparation stays `preparing` until the next
+Prepare of the test under the term current then discards it (with the same
+`Idempotency-Key`, another one, or none, provided no run of that controller is
+bound to it). Either way the retry creates a fresh preparation. Other refusals
+of the start (409) fail the preparation. A
+storage failure in Prepare's own reads and writes before the start (the
+`Idempotency-Key` lookup, the execution revision, the capacity pool, creating
+or renewing the preparation) is answered the same 503, and reading or
+cancelling a preparation answers 503 with code `preparation_store_unavailable`
+and `Retry-After: 1`. A database error can hide a write that committed, so
+the 503 does not promise that nothing changed; the retry is safe all the same.
+A create retried with the same `Idempotency-Key` is answered with the
+preparation the first attempt created (without a key, the retry finds that
+preparation open and gets 409; read it with GET). A renewal retried with the
+same `revision` and `ttl_seconds` within a minute is answered 200 with the
+preparation the first attempt renewed, although its revision has moved on. A
+repeated cancel answers with the cancelled preparation. Conflicts, missing
+records and invalid requests keep their 4xx answers, and a stored record that
+cannot be decoded is an error retrying does not fix (409, or 500 when reading
+or cancelling), never a 503. If
+the controller's term changed meanwhile, the preparation stays `preparing`
+under the old term, and the retry with the same key still gets a fresh one
+(the controller discards the old term's preparation first). Only if the
+discard fails while the term is current (for example on a database error) is
+the preparation marked `failed` instead; that key then keeps answering with
+it, so retry with a new `Idempotency-Key`. See
+"Starts while no load generator accepts the execution term" in the Enterprise
+Platform Runbook for which start paths retry by themselves. In an HA
+deployment, when a load generator lets the controller's execution term lapse
+and the controller rotates the term, a ready
+preparation's run is failed so the rotation is not held up: its preparation
+moves to `failed`, and a Start that consumes it answers 409
+`preparation_aborted_term_rotation` (no `Retry-After`); create a new
+preparation. Cancellation and expiry interrupt provisioning and
 release capacity through the existing execution cleanup path; audit history is
 retained. Existing readiness and cancellation remain accessible through the API and CLI after the project preparation flag is disabled. Controller recovery fails closed when a reservation cannot be recovered.
 

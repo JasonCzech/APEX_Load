@@ -33,9 +33,12 @@ func (tr *TestRunner) validateLiveTablePolicy(projectID string) error {
 	if tr.projectStore == nil {
 		return errors.New("live table project policy is unavailable")
 	}
+	// A read the store could not serve keeps its cause, marked as a store
+	// outage (a run's adoption retries it); a missing project, and the
+	// policy's own answer, are definite.
 	project, err := tr.projectStore.GetProject(projectID)
 	if err != nil || project == nil {
-		return errors.New("live table project is unavailable")
+		return liveTableCheckReadError("live table project is unavailable", err)
 	}
 	policies, ok := tr.dataPoolStore.(storage.DomainFeaturePolicyStore)
 	if !ok {
@@ -43,7 +46,7 @@ func (tr *TestRunner) validateLiveTablePolicy(projectID string) error {
 	}
 	policy, err := policies.GetDomainFeaturePolicy(project.DomainID)
 	if err != nil {
-		return errors.New("live table domain policy is unavailable")
+		return liveTableCheckReadError("live table domain policy is unavailable", err)
 	}
 	for _, state := range domainFeatureResponse(policy).Features {
 		if state.ID == "data.live_tables" {
@@ -75,6 +78,12 @@ func (tr *TestRunner) authorizeLiveTablePersistence(test *ManagedTest) error {
 		var err error
 		auth, generation, err = resolveEntraAuthority(ctx, auth, tr.settingsStore)
 		if err != nil {
+			// Only the authority's own read is the store's; its answers
+			// (not activated, reset settings) are definite.
+			var read entraAuthorityReadError
+			if errors.As(err, &read) {
+				return liveTableCheckReadError("live table output authorization is unavailable", read.error)
+			}
 			return errors.New("live table output authorization is unavailable")
 		}
 		if isEntraAuth(auth) != isReservedEntraSubject(subject) {
@@ -91,7 +100,10 @@ func (tr *TestRunner) authorizeLiveTablePersistence(test *ManagedTest) error {
 	var user *AuthenticatedUser
 	if serviceAccount {
 		account, err := store.GetServiceAccount(accountID)
-		if err != nil || account == nil || !account.Active || (account.ExpiresAt != nil && !account.ExpiresAt.After(time.Now())) {
+		if err != nil {
+			return liveTableCheckReadError("live table output actor is no longer active", err)
+		}
+		if account == nil || !account.Active || (account.ExpiresAt != nil && !account.ExpiresAt.After(time.Now())) {
 			return errors.New("live table output actor is no longer active")
 		}
 		if !serviceAccountAllowsScopes(&AuthenticatedServiceAccount{ID: account.ID, Scopes: account.Scopes}, []string{liveTablePersistenceServiceAccountScope}) {
@@ -107,19 +119,28 @@ func (tr *TestRunner) authorizeLiveTablePersistence(test *ManagedTest) error {
 		}
 		stored, err := source.ResolveEntraSubjectAccess(ctx, entraDirectory(auth, generation), subject, time.Now().UTC())
 		if err != nil || stored == nil {
-			return errors.New("live table output actor is no longer active")
+			return liveTableCheckReadError("live table output actor is no longer active", err)
 		}
 		user = authenticatedUserFromStoredUser(stored)
 	} else {
 		stored, err := store.GetUserBySubject(subject)
-		if err != nil || stored == nil || !stored.Active {
+		if err != nil {
+			return liveTableCheckReadError("live table output actor is no longer active", err)
+		}
+		if stored == nil || !stored.Active {
 			return errors.New("live table output actor is no longer active")
 		}
 		user = authenticatedUserFromStoredUser(stored)
 		user.LocalScopeBoundViewer = auth.Mode == authModeLocal
 	}
-	if user.hasGlobalRole(RoleEditor, RoleProjectAdmin, RoleSystemAdmin) || userHasProjectOrParentRole(store, user, projectID, RoleEditor, RoleProjectAdmin) {
+	if user.hasGlobalRole(RoleEditor, RoleProjectAdmin, RoleSystemAdmin) {
 		return nil
 	}
-	return errors.New("live table output requires current permission to manage project data pools")
+	_, granted, grantErr := userProjectRoleGrantSourceChecked(store, user, projectID, RoleEditor, RoleProjectAdmin)
+	if granted {
+		return nil
+	}
+	// No grant was found. When a parent-scope read failed, that is the
+	// store's failure, not a denial; otherwise the denial is definite.
+	return liveTableCheckReadError("live table output requires current permission to manage project data pools", grantErr)
 }

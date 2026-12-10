@@ -141,8 +141,8 @@ export const MONITORING_CARD_HELP: Record<string, MonitoringCardHelp> = {
     scope: 'Active project',
     summary: 'Streams shared SLA incident evaluations, filterable by search query, acknowledgment state, severity, and time window.',
     whatItMonitors: 'Persisted SLA breach evaluations across test runs in the active project, including stop-requested escalations.',
-    operationalNote: 'Policy thresholds and automated stop actions are configured globally under Alert & stop policies.',
-    relatedSettings: [{ id: 'thresholds', label: 'Alert & stop policies' }],
+    operationalNote: 'Policy thresholds and automated stop actions are configured globally under Alert & stop policies. Metric SLAs never appear here: they are judged when a run ends and shown in its run report.',
+    relatedSettings: [{ id: 'thresholds', label: 'Alert & stop policies' }, { id: 'metric-slas', label: 'Metric SLAs' }],
   },
   'production-readiness': {
     key: 'production-readiness',
@@ -272,7 +272,7 @@ export const MONITORING_CARD_HELP: Record<string, MonitoringCardHelp> = {
     scope: 'Active project',
     summary: 'Registers, rotates credentials for, and inspects heartbeat freshness of external apexload-collector-agent instances.',
     whatItMonitors: 'Collector agent liveness, allowed metric packs, last heartbeat timestamp, and submitted metric snapshots.',
-    operationalNote: 'Registration and token rotation issue a one-time bearer token; copy it before closing the token modal.',
+    operationalNote: 'Registration and token rotation issue a one-time bearer token; copy it before closing the token modal. On the monitored host, configure apexload-collector-agent with APEXLOAD_CONTROLLER_URL, APEXLOAD_COLLECTOR_ID, APEXLOAD_COLLECTOR_TOKEN, and APEXLOAD_COLLECTOR_PACKS (15s default heartbeat).',
     relatedSettings: [{ id: 'platform', label: 'Controller settings' }],
   },
   'elk-connections': {
@@ -301,7 +301,7 @@ export const MONITORING_CARD_HELP: Record<string, MonitoringCardHelp> = {
     key: 'prometheus-test-connections',
     cardId: 'prometheus-test-connections',
     categoryId: 'telemetry',
-    title: 'Prometheus Test Monitoring',
+    title: 'Prometheus test monitoring',
     scope: 'Active project',
     summary: 'Summarizes target-system Prometheus HTTP API and Azure Monitor managed Prometheus connections for run metric ingestion.',
     whatItMonitors: 'Saved PromQL endpoint revision, verification state, and execution location (controller or assigned collector).',
@@ -407,10 +407,10 @@ export function resolveMonitoringFieldFromEventTarget(target: EventTarget | null
 
   if (actionEl) return null
 
-  const formControl = target.closest<HTMLElement>('input, select, textarea')
-  if (!formControl) return null
+  const focusableMonitorTarget = target.closest<HTMLElement>('input, select, textarea, summary, [role="region"][tabindex="0"]')
+  if (!focusableMonitorTarget) return null
 
-  const owningCard = formControl.closest<HTMLElement>('[data-card-id]')
+  const owningCard = focusableMonitorTarget.closest<HTMLElement>('[data-card-id]')
   if (owningCard?.dataset.cardId && MONITORING_CARD_HELP[owningCard.dataset.cardId]) {
     return { key: owningCard.dataset.cardId }
   }

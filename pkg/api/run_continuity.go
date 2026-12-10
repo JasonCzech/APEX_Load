@@ -66,8 +66,12 @@ type RunFailover struct {
 	PriorGeneration uint64    `json:"prior_generation"`
 	Generation      uint64    `json:"generation"`
 	AdoptedAt       time.Time `json:"adopted_at"`
-	// LastObservedAt is the newest live-metrics sample persisted before the
-	// failover; the controller has no observations between it and AdoptedAt.
+	// LastObservedAt is the latest durable observation of the run before the
+	// failover, normally the newest live-metrics sample the lost term
+	// persisted (failoverGapStart has the fallback order); the controller has
+	// no observations between it and AdoptedAt. Every adoption since HA-02
+	// sets it; GapSeconds is then AdoptedAt minus it, and is omitted from the
+	// JSON when it is zero. Records written before HA-02 may have neither.
 	LastObservedAt      *time.Time `json:"last_observed_at,omitempty"`
 	GapSeconds          float64    `json:"gap_seconds,omitempty"`
 	AdoptedGenerators   int        `json:"adopted_generators"`
@@ -272,11 +276,22 @@ func (tr *TestRunner) writeRunContinuity(ctx context.Context, test *ManagedTest,
 			return err
 		}
 	} else if _, _, err := decodeRunContinuityCheckpoint(expected); err != nil {
-		// A re-arm never overlaps an evacuation of this run, so a journal this
-		// leader left behind is dead and its prior topology is about to go
-		// stale. Keep it for fail-closed recovery, but never roll back to it.
-		tr.markRunEvacuationCheckpointAbandoned(test, expected, generation, leaseOwnerID)
-		return fmt.Errorf("cannot overwrite unresolved continuity checkpoint: %w", err)
+		// A clean rollback may have kept its journal while a rolled-back
+		// candidate's archive source retraction was pending: retry it and
+		// restore the journal, as the rollback would have, then re-arm.
+		tr.restoreKeptEvacuationJournal(test, generation, leaseOwnerID)
+		tr.mu.RLock()
+		expected = test.continuityCheckpoint
+		tr.mu.RUnlock()
+		if _, _, err := decodeRunContinuityCheckpoint(expected); err != nil {
+			// A re-arm never overlaps an evacuation of this run, so a journal
+			// this leader left behind is dead and its prior topology is about
+			// to go stale. Keep it for fail-closed recovery, but never roll
+			// back to it. A kept journal is still restored once its
+			// retraction commits (restoreKeptEvacuationJournal).
+			tr.markRunEvacuationCheckpointAbandoned(test, expected, generation, leaseOwnerID)
+			return fmt.Errorf("cannot overwrite unresolved continuity checkpoint: %w", err)
+		}
 	}
 	if !tr.durableExecutionFence || tr.leadership == nil || tr.continuityKeyWrapper == nil {
 		return fmt.Errorf("run continuity unavailable: %s", strings.Join(tr.runContinuityUnavailableReasons(true), "; "))
@@ -305,7 +320,7 @@ func (tr *TestRunner) writeRunContinuity(ctx context.Context, test *ManagedTest,
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
-		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(testID, expected, string(encoded), executionLeaseName, leaseOwnerID)
+		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(testID, expected, string(encoded), tr.executionLeaseName(), leaseOwnerID)
 		return writeErr
 	}); err != nil {
 		return fmt.Errorf("persist checkpoint: %w", err)
@@ -334,6 +349,13 @@ func runtimeRetiredTargetsLocked(test *ManagedTest) (completedTargets, archiveTa
 	}
 	for target := range test.remoteArchiveClientsByTarget {
 		archiveTargets = append(archiveTargets, target)
+	}
+	// A retired archive target an adoption could not redial stays one, so a
+	// later adoption still knows the generator was replaced (HA-17).
+	for target, state := range test.remoteTargetStates {
+		if _, retained := test.remoteArchiveClientsByTarget[target]; state == remoteTargetStateArchiveUnreachable && !retained {
+			archiveTargets = append(archiveTargets, target)
+		}
 	}
 	return completedTargets, archiveTargets
 }

@@ -46,7 +46,7 @@ func (s *SQLiteStore) CreateExternalResultImportIfAbsent(result *ExternalResultI
 	created, err := tx.Exec(`INSERT INTO external_result_imports (id, provider, name, project_id, application_id, release_id, scenario_id, source, summary_json, raw_json, archive_record_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
-		result.ID, result.Provider, result.Name, result.ProjectID, nullableString(result.ApplicationID), result.ReleaseID, result.ScenarioID,
+		result.ID, result.Provider, result.Name, result.ProjectID, nullableString(result.ApplicationID), nullableString(result.ReleaseID), nullableString(result.ScenarioID),
 		result.Source, summaryJSON, rawJSON, archiveRecordJSON, result.CreatedAt)
 	if err != nil {
 		return false, err
@@ -67,7 +67,7 @@ func (s *SQLiteStore) GetExternalResultImport(id string) (*ExternalResultImport,
 	if id == "" {
 		return nil, errors.New("external result import id is required")
 	}
-	return scanExternalResultImport(s.db.QueryRow(`SELECT id, provider, name, COALESCE(project_id, ''), COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at
+	return scanExternalResultImport(s.db.QueryRow(`SELECT id, provider, name, project_id, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at
 		FROM external_result_imports WHERE id = ?`, id))
 }
 
@@ -115,7 +115,7 @@ func (s *SQLiteStore) DeleteExternalResultImportIfUnchanged(expected *ExternalRe
 	var provider, name, projectID, applicationID, releaseID, scenarioID, source string
 	var summaryJSON, rawJSON, archiveRecordJSON, createdAtRaw string
 	var createdAt time.Time
-	if err := s.db.QueryRow(`SELECT provider, name, COALESCE(project_id, ''), COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at, CAST(created_at AS TEXT)
+	if err := s.db.QueryRow(`SELECT provider, name, project_id, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at, CAST(created_at AS TEXT)
 		FROM external_result_imports WHERE id = ?`, strings.TrimSpace(expected.ID)).Scan(
 		&provider, &name, &projectID, &applicationID, &releaseID, &scenarioID, &source, &summaryJSON, &rawJSON, &archiveRecordJSON, &createdAt, &createdAtRaw,
 	); err != nil {
@@ -159,7 +159,7 @@ func (s *SQLiteStore) DeleteExternalResultImportIfUnchanged(expected *ExternalRe
 		return false, nil
 	}
 	result, err := s.db.Exec(`DELETE FROM external_result_imports
-		WHERE id = ? AND provider = ? AND name = ? AND COALESCE(project_id, '') = ?
+		WHERE id = ? AND provider = ? AND name = ? AND project_id = ?
 		AND COALESCE(application_id, '') = ? AND COALESCE(release_id, '') = ? AND COALESCE(scenario_id, '') = ? AND COALESCE(source, '') = ?
 		AND COALESCE(summary_json, '') = ? AND COALESCE(raw_json, '') = ? AND COALESCE(archive_record_json, '') = ? AND CAST(created_at AS TEXT) = ?`,
 		strings.TrimSpace(expected.ID), provider, name, projectID, applicationID, releaseID, scenarioID, source, summaryJSON, rawJSON, archiveRecordJSON, createdAtRaw)
@@ -264,7 +264,7 @@ func validateExternalResultImportPlacement(executor testSaveExecutor, result *Ex
 	exists := affected == 1
 	if exists {
 		var existingProjectID string
-		if err := executor.QueryRow(`SELECT COALESCE(project_id, '') FROM external_result_imports WHERE id = ?`, result.ID).Scan(&existingProjectID); err != nil {
+		if err := executor.QueryRow(`SELECT project_id FROM external_result_imports WHERE id = ?`, result.ID).Scan(&existingProjectID); err != nil {
 			return false, err
 		}
 		if rejectRelocation && normalizeProjectID(existingProjectID) != result.ProjectID {
@@ -281,7 +281,7 @@ func validateExternalResultImportPlacement(executor testSaveExecutor, result *Ex
 			return false, err
 		}
 		var applicationProjectID string
-		if err := executor.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, result.ApplicationID).Scan(&applicationProjectID); err != nil {
+		if err := executor.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, result.ApplicationID).Scan(&applicationProjectID); err != nil {
 			return false, err
 		}
 		if normalizeProjectID(applicationProjectID) != result.ProjectID {
@@ -294,7 +294,7 @@ func validateExternalResultImportPlacement(executor testSaveExecutor, result *Ex
 			return false, err
 		}
 		var releaseProjectID, releaseApplicationID string
-		if err := executor.QueryRow(`SELECT COALESCE(project_id, ''), COALESCE(application_id, '') FROM releases WHERE id = ?`, result.ReleaseID).Scan(&releaseProjectID, &releaseApplicationID); err != nil {
+		if err := executor.QueryRow(`SELECT project_id, COALESCE(application_id, '') FROM releases WHERE id = ?`, result.ReleaseID).Scan(&releaseProjectID, &releaseApplicationID); err != nil {
 			return false, err
 		}
 		if normalizeProjectID(releaseProjectID) != result.ProjectID {

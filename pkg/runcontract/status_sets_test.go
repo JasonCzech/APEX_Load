@@ -71,11 +71,20 @@ func TestRunStatusSetRelationships(t *testing.T) {
 	}
 	subset(ExecutingRunStatuses, LoadGeneratingRunStatuses)
 	subset(LoadGeneratingRunStatuses, ActiveRunStatuses)
+	subset(PreExecutionRunStatuses, ActiveRunStatuses)
 	subset(CollectingRunStatuses, ExecutingRunStatuses)
 	subset(MonitorReferenceHoldingRunStatuses, ExecutingRunStatuses)
 	subset(TerminalRunStatuses, ThresholdIncidentClosingRunStatuses)
 	subset(TerminalRunStatuses, CapacityReleasingRunStatuses)
 	subset(TerminalRunStatuses, IdleLeaseReleasableRunStatuses)
+	for _, value := range PreExecutionRunStatuses.Values() {
+		if LoadGeneratingRunStatuses.Contains(value) {
+			t.Fatalf("pre-execution status %s overlaps load-generating", value)
+		}
+	}
+	if len(PreExecutionRunStatuses.Values())+len(LoadGeneratingRunStatuses.Values()) != len(ActiveRunStatuses.Values()) {
+		t.Fatal("ActiveRunStatuses must partition into PreExecutionRunStatuses + LoadGeneratingRunStatuses")
+	}
 	for _, value := range TerminalRunStatuses.Values() {
 		if ActiveRunStatuses.Contains(value) {
 			t.Fatalf("terminal status %s is also active", value)

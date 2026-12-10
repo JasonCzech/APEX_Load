@@ -52,3 +52,16 @@ func TestSidecarCredentialExposureRejectsSecretsWithoutValues(t *testing.T) {
 		t.Fatal("credential findings leaked a value")
 	}
 }
+
+func TestSidecarCredentialExposureRejectsControllerPeerKeyFile(t *testing.T) {
+	peerPath := "/var/run/secrets/apexload-peer/peer.key"
+	environment, files := sidecarCredentialExposure([]string{
+		"APEXLOAD_CONTROLLER_PEER_KEY_FILE=" + peerPath,
+	}, func(path string) bool { return path == peerPath })
+	if !slices.Equal(environment, []string{"APEXLOAD_CONTROLLER_PEER_KEY_FILE"}) {
+		t.Fatalf("environment findings = %v", environment)
+	}
+	if !slices.Equal(files, []string{peerPath}) {
+		t.Fatalf("file findings = %v", files)
+	}
+}

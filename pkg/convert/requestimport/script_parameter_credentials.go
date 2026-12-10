@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -388,6 +389,14 @@ func constantDataSourceParameterVariable(
 	parameter dsl.Parameter,
 	sourceProfile string,
 ) (credentialpolicy.SourceVariable, bool) {
+	if len(parameter.Values) > 0 {
+		return credentialpolicy.SourceVariable{}, false
+	}
+	switch dsl.CanonicalParameterType(parameter.Type) {
+	case "", "file", "list":
+	default:
+		return credentialpolicy.SourceVariable{}, false
+	}
 	sourceName := strings.TrimSpace(parameter.DataSource)
 	columnName := strings.TrimSpace(parameter.Column)
 	if script == nil || sourceName == "" || columnName == "" {
@@ -416,6 +425,11 @@ func constantDataSourceParameterVariable(
 	}
 	columnIndex := uniqueFoldedColumnIndex(columns, columnName)
 	if columnIndex < 0 {
+		return credentialpolicy.SourceVariable{}, false
+	}
+	activeRowCount := effectiveCredentialColumnRowCount(script.DataSources[sourceIndex], columns[columnIndex], len(rows))
+	rows = rows[:activeRowCount]
+	if len(rows) == 0 {
 		return credentialpolicy.SourceVariable{}, false
 	}
 	var value string
@@ -616,11 +630,60 @@ func removeCredentialDataSourceColumns(
 	script.Parameters = keptParameters
 }
 
+func writeCredentialCSVRecord(
+	output *bytes.Buffer,
+	writer *csv.Writer,
+	delimiter rune,
+	record []string,
+) error {
+	if len(record) == 1 && record[0] == "" {
+		writer.Flush()
+		if err := writer.Error(); err != nil {
+			return err
+		}
+		output.WriteString("\"\"\n")
+		return nil
+	}
+	if unicode.IsSpace(delimiter) {
+		hasEmpty := false
+		for _, cell := range record {
+			if cell == "" {
+				hasEmpty = true
+				break
+			}
+		}
+		if hasEmpty {
+			writer.Flush()
+			if err := writer.Error(); err != nil {
+				return err
+			}
+			for i, cell := range record {
+				if i > 0 {
+					output.WriteRune(delimiter)
+				}
+				if cell == "" {
+					output.WriteString("\"\"")
+				} else if strings.ContainsRune(cell, delimiter) || strings.ContainsAny(cell, "\"\r\n\t,") {
+					output.WriteByte('"')
+					output.WriteString(strings.ReplaceAll(cell, "\"", "\"\""))
+					output.WriteByte('"')
+				} else {
+					output.WriteString(cell)
+				}
+			}
+			output.WriteByte('\n')
+			return nil
+		}
+	}
+	return writer.Write(record)
+}
+
 func filterCredentialDataSourceColumns(
 	source dsl.DataSource,
 	protected map[string]struct{},
 ) (dsl.DataSource, bool) {
-	columns, _, ok := parseCredentialDataSource(source)
+	delimiter := dsl.ResolveDataSourceDelimiter(source, source.InlineData)
+	columns, dataRows, ok := parseCredentialDataSourceWithDelimiter(source, delimiter)
 	if !ok {
 		return dsl.DataSource{}, false
 	}
@@ -643,33 +706,66 @@ func filterCredentialDataSourceColumns(
 		return dsl.DataSource{}, false
 	}
 
-	reader := csv.NewReader(strings.NewReader(source.InlineData))
-	delimiter := dsl.ResolveDataSourceDelimiter(source, source.InlineData)
-	reader.Comma = delimiter
-	reader.FieldsPerRecord = -1
-	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
+	keptWidth := len(columns) - len(drop)
+	keptIndices := make([]int, 0, keptWidth)
+	keptHeader := make([]string, 0, keptWidth)
+	keptColumns := make([]string, 0, keptWidth)
+	droppedNames := make([]string, 0, len(drop))
+	for index, column := range columns {
+		if _, remove := drop[index]; remove {
+			if trimmed := strings.TrimSpace(column); trimmed != "" {
+				droppedNames = append(droppedNames, trimmed)
+			}
+		} else {
+			keptIndices = append(keptIndices, index)
+			keptHeader = append(keptHeader, column)
+			keptColumns = append(keptColumns, strings.TrimSpace(column))
+		}
+	}
+
+	keptColumnLimits := make([]int, keptWidth)
+	activeRowLimit := len(dataRows)
+	preserveZeroRowTable := false
+	if len(source.ColumnRowCounts) > 0 {
+		activeRowLimit = 0
+		for pos, col := range keptColumns {
+			limit := effectiveCredentialColumnRowCount(source, col, len(dataRows))
+			keptColumnLimits[pos] = limit
+			if limit > activeRowLimit {
+				activeRowLimit = limit
+			}
+		}
+		if activeRowLimit == 0 && len(dataRows) > 0 {
+			preserveZeroRowTable = true
+		}
+	}
+	activeDataRows := dataRows[:activeRowLimit]
+
 	var output bytes.Buffer
 	writer := csv.NewWriter(&output)
 	writer.Comma = delimiter
-	cellCount := 0
-	for {
-		record, err := reader.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil || len(record) > maxCredentialDataSourceCells-cellCount {
+	if source.FirstRowHeader {
+		if err := writeCredentialCSVRecord(&output, writer, delimiter, keptHeader); err != nil {
 			return dsl.DataSource{}, false
 		}
-		cellCount += len(record)
-		filtered := make([]string, 0, len(record)-len(drop))
-		for index, value := range record {
-			if _, remove := drop[index]; !remove {
-				filtered = append(filtered, value)
+	}
+	if preserveZeroRowTable {
+		if err := writeCredentialCSVRecord(&output, writer, delimiter, make([]string, keptWidth)); err != nil {
+			return dsl.DataSource{}, false
+		}
+	} else {
+		for rowIdx, record := range activeDataRows {
+			filtered := make([]string, keptWidth)
+			for pos, origIdx := range keptIndices {
+				if len(source.ColumnRowCounts) > 0 && rowIdx >= keptColumnLimits[pos] {
+					filtered[pos] = ""
+				} else if origIdx < len(record) {
+					filtered[pos] = record[origIdx]
+				}
 			}
-		}
-		if err := writer.Write(filtered); err != nil {
-			return dsl.DataSource{}, false
+			if err := writeCredentialCSVRecord(&output, writer, delimiter, filtered); err != nil {
+				return dsl.DataSource{}, false
+			}
 		}
 	}
 	writer.Flush()
@@ -677,8 +773,10 @@ func filterCredentialDataSourceColumns(
 		return dsl.DataSource{}, false
 	}
 	source.InlineData = output.String()
-	if len(source.Columns) > 0 {
-		filteredColumns := make([]string, 0, len(source.Columns)-len(drop))
+	if source.FirstRowHeader {
+		source.Columns = nil
+	} else if len(source.Columns) > 0 {
+		filteredColumns := make([]string, 0, max(0, len(source.Columns)-len(drop)))
 		for index, column := range source.Columns {
 			if _, remove := drop[index]; !remove {
 				filteredColumns = append(filteredColumns, column)
@@ -686,5 +784,101 @@ func filterCredentialDataSourceColumns(
 		}
 		source.Columns = filteredColumns
 	}
+	if source.InlineData != "" && dsl.ResolveDataSourceDelimiter(source, source.InlineData) != delimiter {
+		switch delimiter {
+		case '\t':
+			source.Delimiter = "tab"
+		case ',':
+			source.Delimiter = "comma"
+		default:
+			source.Delimiter = string(delimiter)
+		}
+	}
+	if len(source.ColumnRowCounts) > 0 {
+		dataRowCount := len(activeDataRows)
+		if preserveZeroRowTable {
+			dataRowCount = 1
+		}
+		keys := make([]string, 0, len(source.ColumnRowCounts))
+		for key := range source.ColumnRowCounts {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		filteredCounts := make(map[string]int, len(source.ColumnRowCounts))
+		for _, key := range keys {
+			trimmed := strings.TrimSpace(key)
+			if trimmed == "" {
+				continue
+			}
+			if _, hasExact := source.ColumnRowCounts[trimmed]; hasExact && key != trimmed {
+				continue
+			}
+			if _, exists := filteredCounts[trimmed]; exists {
+				continue
+			}
+			removed := false
+			for _, dropped := range droppedNames {
+				if strings.EqualFold(trimmed, dropped) {
+					removed = true
+					break
+				}
+			}
+			if removed {
+				continue
+			}
+			filteredCounts[trimmed] = min(max(0, source.ColumnRowCounts[key]), dataRowCount)
+		}
+		if preserveZeroRowTable {
+			for pos, col := range keptColumns {
+				if col != "" {
+					filteredCounts[col] = keptColumnLimits[pos]
+				}
+			}
+		}
+		allUniform := true
+		for _, col := range keptColumns {
+			if col == "" {
+				continue
+			}
+			if count, exists := filteredCounts[col]; exists && count != dataRowCount {
+				allUniform = false
+				break
+			}
+		}
+		if allUniform {
+			for _, count := range filteredCounts {
+				if count != dataRowCount {
+					allUniform = false
+					break
+				}
+			}
+		}
+		if len(filteredCounts) == 0 || allUniform {
+			source.ColumnRowCounts = nil
+		} else {
+			source.ColumnRowCounts = filteredCounts
+		}
+	}
 	return source, true
+}
+
+func effectiveCredentialColumnRowCount(source dsl.DataSource, column string, rowCount int) int {
+	trimmed := strings.TrimSpace(column)
+	if trimmed == "" || len(source.ColumnRowCounts) == 0 {
+		return rowCount
+	}
+	if count, ok := source.ColumnRowCounts[trimmed]; ok {
+		return min(max(0, count), rowCount)
+	}
+	keys := make([]string, 0, len(source.ColumnRowCounts))
+	for key := range source.ColumnRowCounts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if strings.TrimSpace(key) == trimmed {
+			return min(max(0, source.ColumnRowCounts[key]), rowCount)
+		}
+	}
+	return rowCount
 }

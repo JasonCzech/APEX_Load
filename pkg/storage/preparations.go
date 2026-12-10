@@ -1,14 +1,47 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/jasonczech/apexload/pkg/compute"
 	"time"
 )
 
 var ErrPreparationConflict = errors.New("preparation changed, expired, or was already consumed")
+
+// ErrPreparationOwnerFenceNotHeld is CreatePreparation's refusal when, in its
+// transaction, the execution lease no longer names the caller's owner fence:
+// the caller's term ended (a rotation, an idle release, a lost lease) after it
+// captured it. It matches ErrPreparationConflict, as before; a caller can tell
+// it apart, because a retry under the term current then may succeed.
+var ErrPreparationOwnerFenceNotHeld = fmt.Errorf("%w: the execution lease no longer names this controller's term", ErrPreparationConflict)
+
+// ErrPreparationRefused marks CreatePreparation's deterministic refusals of
+// the request itself (an invalid capacity policy, identity or TTL, a project
+// mismatch, a run that is not queued): retrying it unchanged cannot succeed.
+// Callers tell these apart from a storage failure, which may pass.
+var ErrPreparationRefused = errors.New("preparation refused")
+
+// preparationRefusedError is a CreatePreparation refusal that keeps its own
+// message (or its cause's) and matches ErrPreparationRefused.
+type preparationRefusedError struct {
+	message string
+	cause   error
+}
+
+func (e *preparationRefusedError) Error() string {
+	if e.message == "" && e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.message
+}
+
+func (e *preparationRefusedError) Is(target error) bool { return target == ErrPreparationRefused }
+
+func (e *preparationRefusedError) Unwrap() error { return e.cause }
 
 type Preparation struct {
 	Capacity          compute.CapacityPolicy      `json:"capacity,omitempty"`
@@ -37,27 +70,108 @@ type PreparationStore interface {
 	ConsumePreparation(string, int64, string, string, string) (*Preparation, error)
 }
 
+// PreparationIdempotencyKeyUsed reports whether a preparation of testID was
+// already created with idempotencyKey, so a create request with that key is a
+// replay CreatePreparation answers with the existing row.
+func (s *SQLiteStore) PreparationIdempotencyKeyUsed(testID, idempotencyKey string) (bool, error) {
+	if testID == "" || idempotencyKey == "" {
+		return false, nil
+	}
+	var existingID string
+	err := s.db.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND idempotency_key=?`, testID, idempotencyKey).Scan(&existingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// DiscardPreparation deletes a preparation that never prepared anything: it
+// is still "preparing" at exactly revision under owner, and no run is bound
+// to it (the caller checks the in-memory binding). It is used for a
+// preparation whose prepare-only start was refused before it began, and for
+// one left by an execution term that has ended, so neither blocks a new
+// preparation of the test nor holds monitor references until its TTL. It
+// reports whether the row was deleted.
+//
+// It is fenced by the caller's execution term (callerFence, the caller's
+// owner token): in the same transaction the caller must still hold the
+// execution lease, and the preparation must be the caller's own (owner equal
+// to callerFence) or belong to a term the lease no longer names. A replica
+// that captured an older term can therefore never discard a preparation the
+// live leader created and bound (review round 3, M1).
+func (s *SQLiteStore) DiscardPreparation(id string, revision int64, owner, callerFence string) (bool, error) {
+	if id == "" || (callerFence == "") != (owner == "") {
+		// An unfenced caller (no execution lease in use: a single
+		// controller) discards only unfenced preparations, and a fenced
+		// caller only fenced ones.
+		return false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if callerFence != "" {
+		row, found, err := lockSchedulerLeaseRowForFence(context.Background(), tx, s.db.dialect, ExecutionLeaseName, callerFence)
+		if err != nil || !found {
+			return false, err
+		}
+		if row.ownerID != callerFence || !row.expiresAt.After(row.databaseNow) {
+			// The caller's term has ended.
+			return false, nil
+		}
+		// The lease row names the caller, so a preparation of another owner
+		// belongs to a term the lease no longer names.
+	}
+	result, err := tx.Exec(`DELETE FROM preparations WHERE id=? AND state='preparing' AND revision=? AND owner_fence=?`, id, revision, owner)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n != 1 {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	if err := p.Capacity.Validate(); err != nil {
-		return nil, err
+		return nil, &preparationRefusedError{cause: err}
 	}
 	if p.ID == "" || p.TestID == "" || p.ProjectID == "" || len(p.ExecutionRevision) != 64 || len(p.IdempotencyKey) < 1 || len(p.IdempotencyKey) > 128 || p.ExpiresAt.Sub(p.CreatedAt) < 5*time.Minute || p.ExpiresAt.Sub(p.CreatedAt) > 4*time.Hour {
-		return nil, errors.New("invalid preparation identity or TTL")
+		return nil, &preparationRefusedError{message: "invalid preparation identity or TTL"}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	// Lock Rank 2 (scheduler_leases) BEFORE Rank 5 (projects) to obey Global Lock Order.
+	if p.OwnerFence != "" {
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, p.OwnerFence)
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			return nil, ErrPreparationOwnerFenceNotHeld
+		}
+	}
 	if _, err = lockProjectForOwnedMutation(tx, p.ProjectID); err != nil {
 		return nil, err
 	}
-	var owner, status string
-	if err = tx.QueryRow(`SELECT project_id,status FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status); err != nil {
+	var owner, status, placementState string
+	var executionSlot int
+	if err = tx.QueryRow(`SELECT project_id,status,COALESCE(execution_slot,0),COALESCE(placement_state,'unbound') FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status, &executionSlot, &placementState); err != nil {
 		return nil, err
 	}
 	if owner != p.ProjectID {
-		return nil, errors.New("preparation project mismatch")
+		return nil, &preparationRefusedError{message: "preparation project mismatch"}
+	}
+	if executionSlot != 0 {
+		return nil, &preparationRefusedError{message: "prepared runs require unbound primary execution slot 0"}
 	}
 	var existingID string
 	err = tx.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND idempotency_key=?`, p.TestID, p.IdempotencyKey).Scan(&existingID)
@@ -74,17 +188,11 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if status != "QUEUED" && status != "PENDING" {
-		return nil, errors.New("only queued runs may be prepared")
+	if placementState != "unbound" && placementState != "bound_idle" {
+		return nil, &preparationRefusedError{message: "prepared runs require unbound primary execution slot 0"}
 	}
-	if p.OwnerFence != "" {
-		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, "controller-execution-leader", p.OwnerFence)
-		if err != nil {
-			return nil, err
-		}
-		if !held {
-			return nil, ErrPreparationConflict
-		}
+	if status != "QUEUED" && status != "PENDING" {
+		return nil, &preparationRefusedError{message: "only queued runs may be prepared"}
 	}
 	if !p.ExpiresAt.After(time.Now()) {
 		return nil, ErrPreparationConflict
@@ -115,6 +223,19 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	}
 	return &p, nil
 }
+
+// OpenPreparation returns the test's open preparation (preparing or ready),
+// or sql.ErrNoRows when it has none. CreatePreparation keeps at most one open
+// per test; it does not depend on created_at, which each controller stamps
+// from its own clock.
+func (s *SQLiteStore) OpenPreparation(testID string) (*Preparation, error) {
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND state IN `+preparationOpenIn+` ORDER BY created_at DESC,id DESC LIMIT 1`, joinArgs([]any{testID}, preparationOpenArgs)...).Scan(&id); err != nil {
+		return nil, err
+	}
+	return s.GetPreparation(id)
+}
+
 func (s *SQLiteStore) GetPreparation(id string) (*Preparation, error) {
 	var body, owner string
 	if err := s.db.QueryRow(`SELECT payload,owner_fence FROM preparations WHERE id=?`, id).Scan(&body, &owner); err != nil {
@@ -235,11 +356,9 @@ func (s *SQLiteStore) transitionPreparation(id, from, to string, revision int64,
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err = lockProjectForOwnedMutation(tx, p.ProjectID); err != nil {
-		return nil, err
-	}
+	// Lock Rank 2 (scheduler_leases) BEFORE Rank 5 (projects) to obey Global Lock Order.
 	if owner != "" {
-		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, "controller-execution-leader", owner)
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -247,8 +366,11 @@ func (s *SQLiteStore) transitionPreparation(id, from, to string, revision int64,
 			return nil, ErrPreparationConflict
 		}
 	}
+	if _, err = lockProjectForOwnedMutation(tx, p.ProjectID); err != nil {
+		return nil, err
+	}
 	if actor != nil {
-		result, err := tx.Exec(`UPDATE tests SET started_by_subject=?,started_by_display_name=? WHERE id=? AND project_id=? AND status='INITIALIZING'`, actor[0], actor[1], p.TestID, p.ProjectID)
+		result, err := tx.Exec(`UPDATE tests SET started_by_subject=?,started_by_display_name=? WHERE id=? AND project_id=? AND execution_slot=0 AND status='INITIALIZING'`, actor[0], actor[1], p.TestID, p.ProjectID)
 		if err != nil {
 			return nil, err
 		}

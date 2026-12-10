@@ -136,23 +136,6 @@ func (s *Server) attachReleaseTrend(report *RunArchiveReport) {
 	}
 }
 
-// attachReleaseTrendForProfile attaches the release-trend summary only when the
-// named profile actually renders the release_trend section, sparing the multi-run
-// collection cost for profiles (engineer/audit) that never display it.
-func (s *Server) attachReleaseTrendForProfile(report *RunArchiveReport, profileID string) {
-	if !profileIncludesReleaseTrend(profileID) {
-		return
-	}
-	s.attachReleaseTrend(report)
-}
-
-// profileIncludesReleaseTrend reports whether the resolved report profile declares
-// the release_trend section. An empty/unknown id resolves through the same default
-// (engineer) the renderers use, which does not include the section.
-func profileIncludesReleaseTrend(profileID string) bool {
-	return profileIncludesSection(profileID, "release_trend")
-}
-
 // profileIncludesSection reports whether the resolved report profile declares the
 // given section. An empty/unknown id resolves through the same default the renderers
 // use.
@@ -164,21 +147,34 @@ func profileIncludesSection(profileID, section string) bool {
 	return slices.Contains(profile.IncludedSections, section)
 }
 
-// enrichArchiveReportForProfile attaches everything a profile's export
-// needs beyond the pure archive report: the release trend, identity names,
+// enrichArchiveReportForResolvedProfile attaches everything a report export
+// needs beyond the pure archive report: the release trend (sparing the
+// multi-run collection for profiles that never display it), identity names,
 // imported dashboard panels, the generated root cause, browser intelligence
-// results, and active timeline annotations, each only when the profile renders it.
-func (s *Server) enrichArchiveReportForProfile(ctx context.Context, report *RunArchiveReport, profileID string) {
-	s.attachReleaseTrendForProfile(report, profileID)
+// results, and active timeline annotations, each only when the resolved
+// profile renders it. The profile may be a built-in one or one resolved from
+// a report definition, whose sections decide what is attached.
+func (s *Server) enrichArchiveReportForResolvedProfile(ctx context.Context, report *RunArchiveReport, profile RunArchiveReportProfile) {
+	renders := func(section string) bool { return slices.Contains(profile.IncludedSections, section) }
+	if renders("release_trend") {
+		s.attachReleaseTrend(report)
+	}
 	s.attachIdentityNames(report)
-	s.attachDashboardPanelsForProfile(report, profileID)
-	s.attachRootCauseForProfile(report, profileID)
-	s.attachBrowserIntelligenceForProfile(ctx, report, profileID)
-	s.attachTimelineAnnotationsForProfile(report, profileID)
+	s.attachDashboardPanelsWhenRendered(report, renders("dashboard_panels"))
+	if renders("rca") {
+		s.attachRootCauseApplies(report)
+		if report.RootCauseApplies == nil || *report.RootCauseApplies {
+			s.attachRootCause(report)
+		}
+	}
+	s.attachBrowserIntelligenceForSections(ctx, report, renders)
+	s.attachTimelineAnnotationsWhenRendered(report, renders("graphs"))
 }
 
-func (s *Server) attachTimelineAnnotationsForProfile(report *RunArchiveReport, profileID string) {
-	if s == nil || s.store == nil || report == nil || report.Manifest == nil || !profileIncludesSection(profileID, "graphs") {
+// attachTimelineAnnotationsWhenRendered attaches the run's active timeline
+// annotations when the report renders the graphs section.
+func (s *Server) attachTimelineAnnotationsWhenRendered(report *RunArchiveReport, rendered bool) {
+	if s == nil || s.store == nil || report == nil || report.Manifest == nil || !rendered {
 		return
 	}
 	store, ok := s.store.(storage.RunAnnotationStore)

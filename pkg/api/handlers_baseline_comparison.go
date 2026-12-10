@@ -131,6 +131,9 @@ func (s *Server) handleGetBaselineComparisonPolicy(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
+	if s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	scenario, ok := s.runner.GetScenario(r.PathValue("id"))
 	if !ok {
 		writeError(w, 404, "scenario not found")

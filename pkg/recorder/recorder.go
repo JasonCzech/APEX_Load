@@ -871,6 +871,20 @@ func (r *Recorder) ActiveSessionSummary() *Session {
 	return r.activeSessionWithRequests(false)
 }
 
+// ActiveSessionCount returns 1 when an HTTP proxy recording session is active.
+func (r *Recorder) ActiveSessionCount() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	active := r.active != nil
+	r.mu.RUnlock()
+	if active {
+		return 1
+	}
+	return 0
+}
+
 func (r *Recorder) activeSessionWithRequests(includeRequests bool) *Session {
 	r.mu.RLock()
 	s := r.active

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 
@@ -420,7 +421,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       ? 'Unset (uses default)'
       : version.trim() === ''
         ? JSON.stringify(version)
-        : version
+        : (runtimeSelectOptionLabel('config.http.version', version) ?? version)
     expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe(expectedHelpValue)
     const select = Array.from(container.querySelectorAll<HTMLSelectElement>('select')).find(item => item.parentElement?.textContent?.includes('HTTP version'))!
     expect(select.value).toBe(selection)
@@ -443,9 +444,9 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     }
 
     const httpThink = await renderHelp({ name: 'Api', version: '1', protocol: 'http', config: { base_url: '', think_time: { type: 'gaussian', mean_ms: 3000 }, log: { level: 'extended' } }, actions: [] } as ScriptDefinition, 'config.think_time.type')
-    expect(httpThink).toContain('gaussian')
+    expect(httpThink).toContain('Gaussian')
     const httpLog = await renderHelp({ name: 'Api', version: '1', protocol: 'http', config: { base_url: '', log: { level: 'extended' } }, actions: [] } as ScriptDefinition, 'config.log.level')
-    expect(httpLog).toContain('extended')
+    expect(httpLog).toContain('Extended')
 
     const browserProxy = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '', browser: { proxy: { server: 'http://proxy:3128' } } }, actions: [] } as ScriptDefinition, 'config.browser.proxy.server')
     expect(browserProxy).toContain('http://proxy:3128')
@@ -1814,7 +1815,7 @@ describe('ScriptRuntimeSettingsView transaction and phase SLA rules', () => {
     const onUpdateField = renderErrorsSection(script)
     const group = container.querySelector<HTMLElement>('[data-testid="script-transaction-sla-rules"]')
     expect(group).not.toBeNull()
-    expect(group?.textContent).toContain('Transaction & phase SLA rules')
+    expect(group?.textContent).toContain('End-of-run aggregate SLA rules')
 
     const options = Array.from(group!.querySelectorAll<HTMLOptionElement>('datalist option')).map(option => option.value)
     expect(options).toEqual(['Login', 'Browse_Catalog', 'Place_Order', 'Logout'])
@@ -2933,6 +2934,23 @@ describe('ScriptRuntimeSettingsView section placement', () => {
     expect(proxyLink.classList.contains('runtime-override-action-link')).toBe(true)
     render(script, 'http', { activeHTTPTransportTab: 'proxy' })
     expect(container.querySelector('#http-transport-panel-proxy select[aria-label="Proxy mode"]')).toBeTruthy()
+  })
+
+  it('renders a single duration hint for retry_after_max_ms', () => {
+    const script: ScriptDefinition = {
+      name: 'Retry-After timing',
+      version: '1.0.0',
+      protocol: 'http',
+      config: {
+        base_url: 'https://shop.example.test',
+        error_handling: { max_retries: 1, retry_backoff: 'retry_after', retry_after_max_ms: 60000 },
+      },
+      actions: [],
+    }
+    render(script, 'errors')
+    const hints = container.querySelectorAll('[data-catalog-path="config.error_handling.retry_after_max_ms"] [data-duration-hint]')
+    expect(hints).toHaveLength(1)
+    expect(hints[0]?.textContent).toBe('60 s')
   })
 
   it('marks Errors modified only when its transaction rules differ from the saved script', () => {

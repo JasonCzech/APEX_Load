@@ -42,6 +42,10 @@ type publishedArchiveSourceReceipt struct {
 // Keep these lock inodes after retiring data. Replacing/unlinking a lock while a
 // waiter holds its descriptor would create two independent ownership domains.
 func lockArchivePublicationSource(ctx context.Context, testID string) (func(), error) {
+	return lockArchivePublicationSourceInRoot(ctx, resolveArchiveRoot(), testID)
+}
+
+func lockArchivePublicationSourceInRoot(ctx context.Context, archiveRoot, testID string) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -51,15 +55,25 @@ func lockArchivePublicationSource(ctx context.Context, testID string) (func(), e
 	if err := validateArchiveRunID(testID); err != nil {
 		return nil, err
 	}
-	return lockArchiveNamespace(ctx, "_source_locks", sha256BytesHex([]byte(testID))+".lock")
+	return lockArchiveNamespaceInRoot(ctx, archiveRoot, "_source_locks", sha256BytesHex([]byte(testID))+".lock")
 }
 
 // Separate namespaces prevent capacity locks from colliding with run locks.
 func lockArchiveNamespace(ctx context.Context, namespace, name string) (func(), error) {
+	return lockArchiveNamespaceInRoot(ctx, resolveArchiveRoot(), namespace, name)
+}
+
+func lockArchiveNamespaceInRoot(ctx context.Context, archiveRoot, namespace, name string) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rootPath, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), true)
+	if strings.TrimSpace(archiveRoot) == "" {
+		archiveRoot = resolveArchiveRoot()
+	}
+	rootPath, err := resolveArchiveDirectoryRoot(archiveRoot, true)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +149,13 @@ func managedArchiveSourceRelative(record *storage.RunArchiveRecord) (string, err
 		return "", err
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) >= 2 && parts[0] == "_slots" {
+		if _, ok := parseArchiveSlotDir(parts[1]); !ok {
+			return "", fmt.Errorf("archive path is not a managed publication source")
+		}
+		parts = parts[2:]
+		rel = filepath.Join(parts...)
+	}
 	if len(parts) == 2 && parts[0] == "remote" && parts[1] == record.TestID {
 		return rel, nil
 	}
@@ -193,7 +214,8 @@ func (tr *TestRunner) retirePublishedArchiveSource(ctx context.Context, candidat
 		return nil
 	}
 	testID := filepath.Base(candidate.path)
-	release, err := lockArchivePublicationSource(ctx, testID)
+	slotRoot := archiveSlotRootForPath(candidate.path)
+	release, err := lockArchivePublicationSourceInRoot(ctx, slotRoot, testID)
 	if err != nil {
 		return err
 	}
@@ -209,7 +231,7 @@ func (tr *TestRunner) retirePublishedArchiveSource(ctx context.Context, candidat
 	if pending != nil {
 		return nil
 	}
-	rootPath, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), false)
+	rootPath, err := resolveArchiveDirectoryRoot(slotRoot, false)
 	if err != nil {
 		return err
 	}
@@ -341,7 +363,11 @@ func (tr *TestRunner) recoverPublishedArchiveSourceReceipt(ctx context.Context, 
 // Traversal counts every directory entry, not just matching candidates. This
 // bounds work even when a staging directory contains many unfinished producers.
 func discoverPublishedArchiveSources(ctx context.Context) ([]orphanArchiveCandidate, error) {
-	rootPath, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), false)
+	return discoverPublishedArchiveSourcesInRoot(ctx, resolveArchiveRoot())
+}
+
+func discoverPublishedArchiveSourcesInRoot(ctx context.Context, archiveRoot string) ([]orphanArchiveCandidate, error) {
+	rootPath, err := resolveArchiveDirectoryRoot(archiveRoot, false)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -428,13 +454,74 @@ func discoverPublishedArchiveSources(ctx context.Context) ([]orphanArchiveCandid
 	return candidates, nil
 }
 
+func (tr *TestRunner) slotLeaseIdleOrExpiredForCleanup(slot int) bool {
+	if tr == nil || tr.leadership == nil || tr.leadership.store == nil || slot <= 0 {
+		return true
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+	if err != nil || leaseName == "" {
+		return false
+	}
+	if stateReader, ok := tr.leadership.store.(interface {
+		SchedulerLeaseStateContext(context.Context, string) (storage.SchedulerLeaseState, bool, error)
+	}); ok && stateReader != nil {
+		state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
+		if err != nil {
+			return false
+		}
+		if !found {
+			return true
+		}
+		return strings.TrimSpace(state.OwnerID) == "" || state.Expired
+	}
+	reader, ok := tr.leadership.store.(interface {
+		GetSchedulerLease(string) (*storage.SchedulerLease, error)
+	})
+	if !ok {
+		return false
+	}
+	lease, err := reader.GetSchedulerLease(leaseName)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && lease == nil) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(lease.OwnerID) == "" || !lease.ExpiresAt.After(time.Now().UTC())
+}
+
 func (tr *TestRunner) retirePublishedArchiveSources(ctx context.Context) error {
 	ttl := archiveSourceRetentionTTL()
 	if ttl == 0 || tr == nil || tr.archiveFinalizationOutbox() == nil || currentArchiveBackend().Backend == archiveBackendFilesystem {
 		return nil
 	}
-	candidates, scanErr := discoverPublishedArchiveSources(ctx)
-	failures := []error{scanErr}
+	if tr.leadership != nil && !tr.isExecutionLeader() {
+		return nil
+	}
+	scanRoots := []string{tr.runnerArchiveRoot()}
+	if tr.runnerExecutionSlot() == 0 {
+		slotsDir := filepath.Join(resolveArchiveRoot(), "_slots")
+		if entries, err := os.ReadDir(slotsDir); err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+					continue
+				}
+				if slot, ok := parseArchiveSlotDir(entry.Name()); ok && tr.slotLeaseIdleOrExpiredForCleanup(slot) {
+					scanRoots = append(scanRoots, filepath.Join(slotsDir, entry.Name()))
+				}
+			}
+		}
+	}
+	var candidates []orphanArchiveCandidate
+	var scanErrs []error
+	for _, scanRoot := range scanRoots {
+		found, err := discoverPublishedArchiveSourcesInRoot(ctx, scanRoot)
+		if err != nil {
+			scanErrs = append(scanErrs, err)
+		}
+		candidates = append(candidates, found...)
+	}
+	failures := append([]error(nil), scanErrs...)
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)

@@ -76,6 +76,9 @@ func (service *testRunnerObjectRepositoryService) DeleteRepositoryIfUnreferenced
 }
 
 func (service *testRunnerObjectRepositoryService) GetScript(id string) (*StoredScript, bool) {
+	if service.runner != nil {
+		service.runner.refreshScriptsForHARead(true)
+	}
 	return service.runner.GetScript(id)
 }
 
@@ -158,6 +161,9 @@ func (service *testRunnerCorrelationRulesetService) DeleteRulesetIfUnchanged(rul
 }
 
 func (service *testRunnerCorrelationRulesetService) GetScript(id string) (*StoredScript, bool) {
+	if service.runner != nil {
+		service.runner.refreshScriptsForHARead(true)
+	}
 	return service.runner.GetScript(id)
 }
 

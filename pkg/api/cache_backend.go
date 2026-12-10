@@ -2,20 +2,26 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
 	"github.com/redis/go-redis/v9"
 )
@@ -47,8 +53,8 @@ type CacheBackendInfo struct {
 }
 
 // cacheBackendIsRemote reports whether a backend is a remote, Redis-wire-compatible
-// store (Redis or Valkey) — the backends that support cross-controller fanout and
-// must fail readiness hard when unreachable.
+// store (Redis or Valkey) — the backends that support cross-controller fanout.
+// An unreachable one degrades readiness; it does not fail it (HA-08).
 func cacheBackendIsRemote(backend string) bool {
 	switch strings.ToLower(strings.TrimSpace(backend)) {
 	case cacheBackendRedis, cacheBackendValkey:
@@ -78,6 +84,11 @@ type LiveStateStore interface {
 	GetGeneratorInventory(ctx context.Context) ([]GeneratorInventoryEntry, error)
 }
 
+type slotGeneratorInventoryStore interface {
+	SetSlotGeneratorInventory(ctx context.Context, slot int, generators []GeneratorInventoryEntry, ttl time.Duration) error
+	GetSlotGeneratorInventory(ctx context.Context, slot int) ([]GeneratorInventoryEntry, error)
+}
+
 type IdempotencyStore interface {
 	ReserveIdempotencyKey(ctx context.Context, key, ownerToken string, ttl time.Duration) (bool, error)
 	ReleaseIdempotencyKey(ctx context.Context, key, ownerToken string) (bool, error)
@@ -105,12 +116,25 @@ type FanoutBus interface {
 	Subscribe(ctx context.Context, channel string) (FanoutSubscription, error)
 }
 
+type CollectorSnapshotCache interface {
+	SetCollectorSnapshot(ctx context.Context, collectorID string, payload []byte, ttl time.Duration) error
+	GetCollectorSnapshot(ctx context.Context, collectorID string) ([]byte, bool, error)
+	DeleteCollectorSnapshot(ctx context.Context, collectorID string) error
+}
+
+type AIAgentLimitStore interface {
+	AcquireAIAgentSlot(ctx context.Context, actorKey string, maxGlobal, maxActor, ratePerMin int, rateWindow, slotTTL time.Duration) (leaseToken string, limitStatus int, limitReason string, err error)
+	ReleaseAIAgentSlot(ctx context.Context, actorKey, leaseToken string) error
+}
+
 type CacheBackend interface {
 	LiveStateStore
 	IdempotencyStore
 	AtomicValueStore
 	RateLimitStore
 	FanoutBus
+	CollectorSnapshotCache
+	AIAgentLimitStore
 	Ping(ctx context.Context) error
 	Info() CacheBackendInfo
 	Close() error
@@ -130,6 +154,25 @@ type cacheRuntimeConfig struct {
 
 func NewCacheBackendFromEnv() (CacheBackend, error) {
 	return newCacheBackend(cacheRuntimeConfigFromEnv())
+}
+
+// ValidateRemoteCacheStartupFromEnv verifies that a remote cache backend
+// (redis or valkey) is configured and parses cleanly without falling back to
+// an unavailable cache backend.
+func ValidateRemoteCacheStartupFromEnv() error {
+	cfg := cacheRuntimeConfigFromEnv()
+	if cfg.Backend != cacheBackendRedis && cfg.Backend != cacheBackendValkey {
+		return fmt.Errorf("APEXLOAD_CONTROLLER_SCALE_OUT=true requires APEXLOAD_CACHE_BACKEND=redis or valkey (got %q)", cfg.Backend)
+	}
+	backend, err := newCacheBackend(cfg)
+	if err != nil {
+		return err
+	}
+	if !cacheBackendIsRemote(backend.Info().Backend) {
+		_ = backend.Close()
+		return fmt.Errorf("cache backend %q is not remote", backend.Info().Backend)
+	}
+	return backend.Close()
 }
 
 func configuredCacheBackend() CacheBackend {
@@ -191,10 +234,11 @@ func cacheRuntimeConfigFromEnv() cacheRuntimeConfig {
 		"APEXLOAD_REDIS_TIMEOUT",
 		"APEXLOAD_REDIS_TIMEOUT_SECONDS",
 	)
+	defaultPrefix := defaultCacheKeyPrefixFromEnv()
 	cfg := cacheRuntimeConfig{
 		Backend:       backend,
 		RedisURL:      strings.TrimSpace(os.Getenv("APEXLOAD_REDIS_URL")),
-		KeyPrefix:     cleanCacheKeyPart(firstNonEmpty(os.Getenv("APEXLOAD_REDIS_KEY_PREFIX"), defaultRedisKeyPrefix)),
+		KeyPrefix:     cleanCacheKeyPart(firstNonEmpty(os.Getenv("APEXLOAD_REDIS_KEY_PREFIX"), defaultPrefix)),
 		TLSEnabled:    envBool("APEXLOAD_REDIS_TLS"),
 		Timeout:       timeout,
 		DialTimeout:   firstConfiguredDuration(timeout, "APEXLOAD_REDIS_DIAL_TIMEOUT", "APEXLOAD_REDIS_DIAL_TIMEOUT_SECONDS"),
@@ -203,12 +247,40 @@ func cacheRuntimeConfigFromEnv() cacheRuntimeConfig {
 		FanoutChannel: cleanCacheKeyPart(firstNonEmpty(os.Getenv("APEXLOAD_REDIS_FANOUT_CHANNEL"), defaultFanoutChannel)),
 	}
 	if cfg.KeyPrefix == "" {
-		cfg.KeyPrefix = defaultRedisKeyPrefix
+		cfg.KeyPrefix = defaultPrefix
 	}
 	if cfg.FanoutChannel == "" {
 		cfg.FanoutChannel = defaultFanoutChannel
 	}
 	return cfg
+}
+
+func defaultCacheKeyPrefixFromEnv() string {
+	if inst := cleanCacheKeyPart(os.Getenv("APEXLOAD_INSTALLATION_ID")); inst != "" {
+		return cleanCacheKeyPart(defaultRedisKeyPrefix + ":" + inst)
+	}
+	for _, envName := range []string{"APEXLOAD_NAMESPACE", "POD_NAMESPACE", "KUBERNETES_NAMESPACE"} {
+		if ns := cleanCacheKeyPart(os.Getenv(envName)); ns != "" {
+			return cleanCacheKeyPart(defaultRedisKeyPrefix + ":" + ns)
+		}
+	}
+	for _, dsnEnv := range []string{"APEXLOAD_POSTGRES_URL", "APEXLOAD_POSTGRES_DSN", "APEXLOAD_DATABASE_URL", "DATABASE_URL"} {
+		if raw := strings.TrimSpace(os.Getenv(dsnEnv)); raw != "" {
+			fingerprintInput := raw
+			if u, err := url.Parse(raw); err == nil && u.Scheme != "" {
+				fingerprintInput = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + u.Path
+			}
+			sum := sha256.Sum256([]byte("dsn:" + fingerprintInput))
+			return defaultRedisKeyPrefix + ":" + hex.EncodeToString(sum[:6])
+		}
+	}
+	for _, pathEnv := range []string{"APEXLOAD_DB_PATH", "APEXLOAD_STORAGE_PATH"} {
+		if p := strings.TrimSpace(os.Getenv(pathEnv)); p != "" {
+			sum := sha256.Sum256([]byte("path:" + p))
+			return defaultRedisKeyPrefix + ":" + hex.EncodeToString(sum[:6])
+		}
+	}
+	return defaultRedisKeyPrefix
 }
 
 func firstConfiguredDuration(fallback time.Duration, names ...string) time.Duration {
@@ -325,19 +397,26 @@ type memoryFanoutSubscription struct {
 }
 
 type memoryCacheBackend struct {
-	mu          sync.Mutex
-	entries     map[string]memoryCacheEntry
-	rateLimits  map[string]memoryRateBucket
-	subscribers map[string]map[chan []byte]struct{}
-	info        CacheBackendInfo
-	writes      uint64
+	mu                sync.Mutex
+	entries           map[string]memoryCacheEntry
+	rateLimits        map[string]memoryRateBucket
+	aiGlobalSlots     map[string]time.Time
+	aiActorSlots      map[string]map[string]time.Time
+	aiActorRateWindow map[string][]time.Time
+	aiSlotSeq         atomic.Uint64
+	subscribers       map[string]map[chan []byte]struct{}
+	info              CacheBackendInfo
+	writes            uint64
 }
 
 func newMemoryCacheBackend(cfg cacheRuntimeConfig) *memoryCacheBackend {
 	return &memoryCacheBackend{
-		entries:     make(map[string]memoryCacheEntry),
-		rateLimits:  make(map[string]memoryRateBucket),
-		subscribers: make(map[string]map[chan []byte]struct{}),
+		entries:           make(map[string]memoryCacheEntry),
+		rateLimits:        make(map[string]memoryRateBucket),
+		aiGlobalSlots:     make(map[string]time.Time),
+		aiActorSlots:      make(map[string]map[string]time.Time),
+		aiActorRateWindow: make(map[string][]time.Time),
+		subscribers:       make(map[string]map[chan []byte]struct{}),
 		info: CacheBackendInfo{
 			Backend:       cacheBackendMemory,
 			KeyPrefix:     cfg.KeyPrefix,
@@ -389,6 +468,24 @@ func (m *memoryCacheBackend) SetGeneratorInventory(ctx context.Context, generato
 func (m *memoryCacheBackend) GetGeneratorInventory(ctx context.Context) ([]GeneratorInventoryEntry, error) {
 	var generators []GeneratorInventoryEntry
 	if err := m.getJSON(ctx, m.key("generators", "inventory"), &generators); err != nil {
+		return nil, err
+	}
+	return generators, nil
+}
+
+func (m *memoryCacheBackend) SetSlotGeneratorInventory(ctx context.Context, slot int, generators []GeneratorInventoryEntry, ttl time.Duration) error {
+	if slot <= 0 {
+		return m.SetGeneratorInventory(ctx, generators, ttl)
+	}
+	return m.setJSON(ctx, m.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), generators, ttl)
+}
+
+func (m *memoryCacheBackend) GetSlotGeneratorInventory(ctx context.Context, slot int) ([]GeneratorInventoryEntry, error) {
+	if slot <= 0 {
+		return m.GetGeneratorInventory(ctx)
+	}
+	var generators []GeneratorInventoryEntry
+	if err := m.getJSON(ctx, m.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), &generators); err != nil {
 		return nil, err
 	}
 	return generators, nil
@@ -471,6 +568,155 @@ func (m *memoryCacheBackend) AllowRateLimit(ctx context.Context, key string, lim
 		remaining = 0
 	}
 	return bucket.count <= limit, remaining, nil
+}
+
+func (m *memoryCacheBackend) SetCollectorSnapshot(ctx context.Context, collectorID string, payload []byte, ttl time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(collectorID)
+	if id == "" {
+		return errors.New("collector snapshot requires collector id")
+	}
+	if ttl <= 0 {
+		ttl = collectorSnapshotRetention
+	}
+	key := m.key("collectors", id, "metrics")
+	now := time.Now()
+	stored := append([]byte(nil), payload...)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sweepExpiredOnWriteLocked(now)
+	m.entries[key] = memoryCacheEntry{payload: stored, expiresAt: expiryForTTL(now, ttl)}
+	return nil
+}
+
+func (m *memoryCacheBackend) GetCollectorSnapshot(ctx context.Context, collectorID string) ([]byte, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	id := strings.TrimSpace(collectorID)
+	if id == "" {
+		return nil, false, nil
+	}
+	key := m.key("collectors", id, "metrics")
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.entries[key]
+	if !ok || (!entry.expiresAt.IsZero() && !entry.expiresAt.After(now)) {
+		if ok {
+			delete(m.entries, key)
+		}
+		return nil, false, nil
+	}
+	return append([]byte(nil), entry.payload...), true, nil
+}
+
+func (m *memoryCacheBackend) DeleteCollectorSnapshot(ctx context.Context, collectorID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(collectorID)
+	if id == "" {
+		return nil
+	}
+	key := m.key("collectors", id, "metrics")
+	m.mu.Lock()
+	delete(m.entries, key)
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *memoryCacheBackend) AcquireAIAgentSlot(ctx context.Context, actorKey string, maxGlobal, maxActor, ratePerMin int, rateWindow, slotTTL time.Duration) (string, int, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, "", err
+	}
+	actorKey = strings.TrimSpace(actorKey)
+	if actorKey == "" {
+		actorKey = "anonymous"
+	}
+	if maxGlobal <= 0 {
+		maxGlobal = aiAgentMaxConcurrentRequests
+	}
+	if maxActor <= 0 {
+		maxActor = 1
+	}
+	if ratePerMin <= 0 {
+		ratePerMin = aiAgentUserRateLimitCount
+	}
+	if rateWindow <= 0 {
+		rateWindow = aiAgentUserRateLimitWindow
+	}
+	if slotTTL <= 0 {
+		slotTTL = 2 * time.Minute
+	}
+	now := time.Now()
+	cutoff := now.Add(-rateWindow)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for tok, exp := range m.aiGlobalSlots {
+		if !exp.After(now) {
+			delete(m.aiGlobalSlots, tok)
+		}
+	}
+	actorSlots := m.aiActorSlots[actorKey]
+	for tok, exp := range actorSlots {
+		if !exp.After(now) {
+			delete(actorSlots, tok)
+		}
+	}
+	if len(actorSlots) >= maxActor {
+		return "", http.StatusTooManyRequests, "an AI agent request is already in progress for your session", nil
+	}
+	if len(m.aiGlobalSlots) >= maxGlobal {
+		return "", http.StatusTooManyRequests, "AI agent concurrency limit reached; retry shortly", nil
+	}
+	recent := m.aiActorRateWindow[actorKey]
+	kept := recent[:0]
+	for _, ts := range recent {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= ratePerMin {
+		m.aiActorRateWindow[actorKey] = kept
+		return "", http.StatusTooManyRequests, "AI agent request rate limit exceeded; retry in a minute", nil
+	}
+	token := fmt.Sprintf("ai-%d-%d", now.UnixNano(), m.aiSlotSeq.Add(1))
+	exp := now.Add(slotTTL)
+	m.aiActorRateWindow[actorKey] = append(kept, now)
+	m.aiGlobalSlots[token] = exp
+	if actorSlots == nil {
+		actorSlots = make(map[string]time.Time)
+		m.aiActorSlots[actorKey] = actorSlots
+	}
+	actorSlots[token] = exp
+	return token, 0, "", nil
+}
+
+func (m *memoryCacheBackend) ReleaseAIAgentSlot(ctx context.Context, actorKey, leaseToken string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(leaseToken) == "" {
+		return nil
+	}
+	actorKey = strings.TrimSpace(actorKey)
+	if actorKey == "" {
+		actorKey = "anonymous"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.aiGlobalSlots, leaseToken)
+	if actorSlots := m.aiActorSlots[actorKey]; actorSlots != nil {
+		delete(actorSlots, leaseToken)
+		if len(actorSlots) == 0 {
+			delete(m.aiActorSlots, actorKey)
+		}
+	}
+	return nil
 }
 
 func (m *memoryCacheBackend) Publish(ctx context.Context, channel string, payload []byte) error {
@@ -691,6 +937,24 @@ func (r *redisCacheBackend) GetGeneratorInventory(ctx context.Context) ([]Genera
 	return generators, nil
 }
 
+func (r *redisCacheBackend) SetSlotGeneratorInventory(ctx context.Context, slot int, generators []GeneratorInventoryEntry, ttl time.Duration) error {
+	if slot <= 0 {
+		return r.SetGeneratorInventory(ctx, generators, ttl)
+	}
+	return r.setJSON(ctx, r.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), generators, ttl)
+}
+
+func (r *redisCacheBackend) GetSlotGeneratorInventory(ctx context.Context, slot int) ([]GeneratorInventoryEntry, error) {
+	if slot <= 0 {
+		return r.GetGeneratorInventory(ctx)
+	}
+	var generators []GeneratorInventoryEntry
+	if err := r.getJSON(ctx, r.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), &generators); err != nil {
+		return nil, err
+	}
+	return generators, nil
+}
+
 func (r *redisCacheBackend) ReserveIdempotencyKey(ctx context.Context, key, ownerToken string, ttl time.Duration) (bool, error) {
 	if strings.TrimSpace(ownerToken) == "" {
 		return false, errors.New("idempotency reservation requires an owner token")
@@ -780,6 +1044,158 @@ func (r *redisCacheBackend) AllowRateLimit(ctx context.Context, key string, limi
 	return count <= int64(limit), remaining, nil
 }
 
+func (r *redisCacheBackend) SetCollectorSnapshot(ctx context.Context, collectorID string, payload []byte, ttl time.Duration) error {
+	id := strings.TrimSpace(collectorID)
+	if id == "" {
+		return errors.New("collector snapshot requires collector id")
+	}
+	if ttl <= 0 {
+		ttl = collectorSnapshotRetention
+	}
+	return r.client.Set(ctx, r.key("collectors", id, "metrics"), payload, ttl).Err()
+}
+
+func (r *redisCacheBackend) GetCollectorSnapshot(ctx context.Context, collectorID string) ([]byte, bool, error) {
+	id := strings.TrimSpace(collectorID)
+	if id == "" {
+		return nil, false, nil
+	}
+	payload, err := r.client.Get(ctx, r.key("collectors", id, "metrics")).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return payload, true, nil
+}
+
+func (r *redisCacheBackend) DeleteCollectorSnapshot(ctx context.Context, collectorID string) error {
+	id := strings.TrimSpace(collectorID)
+	if id == "" {
+		return nil
+	}
+	return r.client.Del(ctx, r.key("collectors", id, "metrics")).Err()
+}
+
+var redisAcquireAIAgentSlotScript = redis.NewScript(`
+if redis and redis.replicate_commands then
+  pcall(redis.replicate_commands)
+end
+local nowMs = tonumber(ARGV[1])
+local okTime, t = pcall(redis.call, "TIME")
+if okTime and type(t) == "table" and t[1] and t[2] then
+  local sec = tonumber(t[1])
+  local usec = tonumber(t[2])
+  if sec and usec then
+    nowMs = sec * 1000 + math.floor(usec / 1000)
+  end
+end
+local maxGlobal = tonumber(ARGV[2])
+local maxActor = tonumber(ARGV[3])
+local rateLimit = tonumber(ARGV[4])
+local slotTTLMs = tonumber(ARGV[5])
+local rateWindowMs = tonumber(ARGV[6])
+local token = ARGV[7]
+local expireMs = nowMs + slotTTLMs
+local rateCutoffMs = nowMs - rateWindowMs
+
+redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", nowMs)
+redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", nowMs)
+if redis.call("ZCARD", KEYS[2]) >= maxActor then
+  return {429, "an AI agent request is already in progress for your session"}
+end
+if redis.call("ZCARD", KEYS[1]) >= maxGlobal then
+  return {429, "AI agent concurrency limit reached; retry shortly"}
+end
+redis.call("ZREMRANGEBYSCORE", KEYS[3], "-inf", rateCutoffMs)
+if redis.call("ZCARD", KEYS[3]) >= rateLimit then
+  return {429, "AI agent request rate limit exceeded; retry in a minute"}
+end
+local function ensureMinTTL(key, minTTLMs)
+  local cur = tonumber(redis.call("PTTL", key)) or -1
+  if cur < 0 or cur < minTTLMs then
+    redis.call("PEXPIRE", key, minTTLMs)
+  end
+end
+
+redis.call("ZADD", KEYS[1], expireMs, token)
+ensureMinTTL(KEYS[1], slotTTLMs)
+redis.call("ZADD", KEYS[2], expireMs, token)
+ensureMinTTL(KEYS[2], slotTTLMs)
+redis.call("ZADD", KEYS[3], nowMs, token)
+ensureMinTTL(KEYS[3], rateWindowMs)
+return {0, ""}
+`)
+
+var redisReleaseAIAgentSlotScript = redis.NewScript(`
+redis.call("ZREM", KEYS[1], ARGV[1])
+redis.call("ZREM", KEYS[2], ARGV[1])
+return 1
+`)
+
+func (r *redisCacheBackend) AcquireAIAgentSlot(ctx context.Context, actorKey string, maxGlobal, maxActor, ratePerMin int, rateWindow, slotTTL time.Duration) (string, int, string, error) {
+	actorKey = strings.TrimSpace(actorKey)
+	if actorKey == "" {
+		actorKey = "anonymous"
+	}
+	if maxGlobal <= 0 {
+		maxGlobal = aiAgentMaxConcurrentRequests
+	}
+	if maxActor <= 0 {
+		maxActor = 1
+	}
+	if ratePerMin <= 0 {
+		ratePerMin = aiAgentUserRateLimitCount
+	}
+	if rateWindow <= 0 {
+		rateWindow = aiAgentUserRateLimitWindow
+	}
+	if slotTTL <= 0 {
+		slotTTL = 2 * time.Minute
+	}
+	nowMs := time.Now().UnixMilli()
+	slotTTLMs := maxInt64(1, int64(slotTTL/time.Millisecond))
+	rateWindowMs := maxInt64(1, int64(rateWindow/time.Millisecond))
+	token := "ai-" + uuid.NewString()
+	keys := []string{
+		r.key("ai-agent", "{ai-agent}", "global-slots"),
+		r.key("ai-agent", "{ai-agent}", "actor-slots", actorKey),
+		r.key("ai-agent", "{ai-agent}", "actor-rate", actorKey),
+	}
+	res, err := redisAcquireAIAgentSlotScript.Run(ctx, r.client, keys, nowMs, maxGlobal, maxActor, ratePerMin, slotTTLMs, rateWindowMs, token).Slice()
+	if err != nil {
+		return "", 0, "", err
+	}
+	if len(res) != 2 {
+		return "", 0, "", fmt.Errorf("redis AI agent slot acquire returned %d values, want 2", len(res))
+	}
+	statusCode, ok := res[0].(int64)
+	if !ok {
+		return "", 0, "", fmt.Errorf("redis AI agent slot acquire invalid status type %T", res[0])
+	}
+	if statusCode != 0 {
+		reason, _ := res[1].(string)
+		return "", int(statusCode), reason, nil
+	}
+	return token, 0, "", nil
+}
+
+func (r *redisCacheBackend) ReleaseAIAgentSlot(ctx context.Context, actorKey, leaseToken string) error {
+	if strings.TrimSpace(leaseToken) == "" {
+		return nil
+	}
+	actorKey = strings.TrimSpace(actorKey)
+	if actorKey == "" {
+		actorKey = "anonymous"
+	}
+	keys := []string{
+		r.key("ai-agent", "{ai-agent}", "global-slots"),
+		r.key("ai-agent", "{ai-agent}", "actor-slots", actorKey),
+	}
+	return redisReleaseAIAgentSlotScript.Run(ctx, r.client, keys, leaseToken).Err()
+}
+
 func (r *redisCacheBackend) Publish(ctx context.Context, channel string, payload []byte) error {
 	return r.client.Publish(ctx, r.key("fanout", cleanCacheKeyPart(channel)), payload).Err()
 }
@@ -799,16 +1215,63 @@ func (r *redisCacheBackend) Subscribe(ctx context.Context, channel string) (Fano
 }
 
 func (r *redisFanoutSubscription) run() {
-	defer close(r.ch)
-	for message := range r.pubsub.Channel() {
-		if message == nil {
-			continue
+	defer func() {
+		_ = r.Close()
+		close(r.ch)
+	}()
+	const (
+		receiveInterval = 3 * time.Second
+		pingTimeout     = 2 * time.Second
+	)
+	forward := func(msg *redis.Message) {
+		if msg == nil {
+			return
 		}
-		payload := []byte(message.Payload)
+		payload := []byte(msg.Payload)
 		select {
 		case r.ch <- payload:
 		default:
-			slog.Warn("dropping redis fanout message for slow subscriber", "channel", message.Channel)
+			slog.Warn("dropping redis fanout message for slow subscriber", "channel", msg.Channel)
+		}
+	}
+	for {
+		msg, err := r.pubsub.ReceiveTimeout(context.Background(), receiveInterval)
+		if err == nil {
+			switch m := msg.(type) {
+			case *redis.Message:
+				forward(m)
+			case *redis.Subscription, *redis.Pong:
+			}
+			continue
+		}
+		var netErr net.Error
+		if !errors.As(err, &netErr) || !netErr.Timeout() {
+			return
+		}
+		pingCtx, cancel := context.WithTimeout(context.Background(), pingTimeout)
+		pingErr := r.pubsub.Ping(pingCtx)
+		cancel()
+		if pingErr != nil {
+			return
+		}
+		deadline := time.Now().Add(pingTimeout)
+		gotPong := false
+		for !gotPong {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return
+			}
+			pmsg, perr := r.pubsub.ReceiveTimeout(context.Background(), rem)
+			if perr != nil {
+				return
+			}
+			switch m := pmsg.(type) {
+			case *redis.Message:
+				forward(m)
+			case *redis.Pong:
+				gotPong = true
+			case *redis.Subscription:
+			}
 		}
 	}
 }
@@ -905,6 +1368,26 @@ func (u *unavailableCacheBackend) Subscribe(context.Context, string) (FanoutSubs
 	return nil, u.err
 }
 
+func (u *unavailableCacheBackend) SetCollectorSnapshot(context.Context, string, []byte, time.Duration) error {
+	return u.err
+}
+
+func (u *unavailableCacheBackend) GetCollectorSnapshot(context.Context, string) ([]byte, bool, error) {
+	return nil, false, u.err
+}
+
+func (u *unavailableCacheBackend) DeleteCollectorSnapshot(context.Context, string) error {
+	return u.err
+}
+
+func (u *unavailableCacheBackend) AcquireAIAgentSlot(context.Context, string, int, int, int, time.Duration, time.Duration) (string, int, string, error) {
+	return "", 0, "", u.err
+}
+
+func (u *unavailableCacheBackend) ReleaseAIAgentSlot(context.Context, string, string) error {
+	return u.err
+}
+
 func expiryForTTL(now time.Time, ttl time.Duration) time.Time {
 	if ttl <= 0 {
 		return time.Time{}
@@ -965,4 +1448,113 @@ func joinCacheKey(prefix string, parts ...string) string {
 		}
 	}
 	return strings.Join(cleaned, ":")
+}
+
+// Readiness reasons for a Redis/Valkey that answers but refuses this
+// controller: retrying does not heal either, so readiness stays not_ready.
+const (
+	cacheRefusedAuthentication = "authentication_failed"
+	cacheRefusedTLS            = "tls_failed"
+)
+
+// cacheBackendRefusalReason classifies err as a refusal of this controller's
+// credentials (NOAUTH, WRONGPASS, NOPERM, an old server's invalid-password
+// reply) or of its TLS settings (an untrusted or mismatched certificate, a
+// handshake alert, or a server that does not speak TLS). Anything else, such
+// as a refused connection or a timeout, is an outage and returns "".
+func cacheBackendRefusalReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	// Only a server reply is judged by its text: the go-redis helpers fall
+	// back to err.Error(), which is not safe to call on every error (an x509
+	// error without its certificate panics) and could match a network error.
+	var reply redis.Error
+	if errors.As(err, &reply) {
+		if redis.IsAuthError(reply) || redis.IsPermissionError(reply) {
+			return cacheRefusedAuthentication
+		}
+		message := reply.Error()
+		for _, prefix := range []string{"NOAUTH ", "WRONGPASS ", "NOPERM ", "ERR invalid password", "ERR invalid username-password", "ERR AUTH", "ERR Client sent AUTH"} {
+			if strings.HasPrefix(message, prefix) {
+				return cacheRefusedAuthentication
+			}
+		}
+		return ""
+	}
+	var (
+		verification *tls.CertificateVerificationError
+		record       tls.RecordHeaderError
+		alert        tls.AlertError
+		unknownCA    x509.UnknownAuthorityError
+		hostname     x509.HostnameError
+		invalid      x509.CertificateInvalidError
+	)
+	if errors.As(err, &verification) || errors.As(err, &record) || errors.As(err, &alert) ||
+		errors.As(err, &unknownCA) || errors.As(err, &hostname) || errors.As(err, &invalid) {
+		return cacheRefusedTLS
+	}
+	// Over TCP, crypto/tls returns an alert the server sent (a client
+	// certificate it requires, a version it refuses) as a net.OpError whose
+	// Op is "remote error"; only crypto/tls uses that Op.
+	var remote *net.OpError
+	if errors.As(err, &remote) && remote.Op == "remote error" {
+		return cacheRefusedTLS
+	}
+	return ""
+}
+
+// localRateLimitWarnInterval spaces the warnings that a route is metered by
+// this controller alone while the shared cache is unreachable.
+const localRateLimitWarnInterval = time.Minute
+
+// allowSharedOrLocalRateLimit meters key in the shared cache and, while that
+// cache is unreachable, in this controller's own memory (HA-09). It is for the
+// limits that throttle churn rather than guard a secret, on routes an outage
+// must not close: a reverse generator's reconnect and the login routes. The
+// fallback budget is per controller, so across the fleet a caller gets at most
+// the limit once per controller until the shared cache returns. A request whose
+// own context has ended keeps the cache's error.
+func (s *Server) allowSharedOrLocalRateLimit(ctx context.Context, limiter, key string, limit int, window time.Duration) (bool, int, error) {
+	allowed, remaining, err := s.cache.AllowRateLimit(ctx, key, limit, window)
+	if err == nil || ctx.Err() != nil {
+		return allowed, remaining, err
+	}
+	return s.allowLocalRateLimit(ctx, limiter, key, limit, window, err)
+}
+
+// allowLocalRateLimit meters key in this controller's memory after the shared
+// cache failed with cause. Each limiter warns at most once per
+// localRateLimitWarnInterval, at DEBUG in between.
+func (s *Server) allowLocalRateLimit(ctx context.Context, limiter, key string, limit int, window time.Duration, cause error) (bool, int, error) {
+	s.localRateLimitsOnce.Do(func() {
+		s.localRateLimits = newMemoryCacheBackend(cacheRuntimeConfig{})
+	})
+	logCacheUnavailable("rate_limit:"+limiter, "shared cache rate limit unavailable; metering on this controller until it returns", "limiter", limiter, "err", cause)
+	return s.localRateLimits.AllowRateLimit(ctx, key, limit, window)
+}
+
+// cacheUnavailableWarnAt holds, per kind of shared-cache failure, when it was
+// last logged at WARN (a *atomic.Int64 of Unix nanoseconds).
+var cacheUnavailableWarnAt sync.Map
+
+// logCacheUnavailable logs a shared-cache failure of kind at WARN at most once
+// per localRateLimitWarnInterval, and at DEBUG in between, so an outage does
+// not write a WARN line per request.
+func logCacheUnavailable(kind, message string, args ...any) {
+	logCacheUnavailableAt(slog.Default(), time.Now(), kind, message, args...)
+}
+
+func logCacheUnavailableAt(logger *slog.Logger, at time.Time, kind, message string, args ...any) {
+	value, ok := cacheUnavailableWarnAt.Load(kind)
+	if !ok {
+		value, _ = cacheUnavailableWarnAt.LoadOrStore(kind, new(atomic.Int64))
+	}
+	warnAt := value.(*atomic.Int64)
+	now := at.UnixNano()
+	if last := warnAt.Load(); (last == 0 || now-last >= int64(localRateLimitWarnInterval)) && warnAt.CompareAndSwap(last, now) {
+		logger.Warn(message, args...)
+		return
+	}
+	logger.Debug(message, args...)
 }

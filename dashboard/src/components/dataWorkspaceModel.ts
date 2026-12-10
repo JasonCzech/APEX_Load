@@ -1,5 +1,7 @@
+import { isLiveTableDataset, liveTableDatasetSubtitle } from './liveTableDatasetLabels'
 import type { ScriptDefinition } from '../types/scripts'
-import { isDelimitedDataSource } from './inlineDataCodec'
+import { parameterReadsDataset } from './dslParameterCatalog'
+import { isDelimitedDataSource, summarizeColumnRowRange } from './inlineDataCodec'
 import { isLinkedDataset, linkedDatasetSubtitle } from './linkedDatasetModel'
 import { allParameterUsagesByCanonicalName } from './parameterIntegrity'
 import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
@@ -45,8 +47,9 @@ export interface ForEachSourceOption {
   columns?: string[]
 }
 
+/** Names the script uses but does not hold; a name its own live table declaration supplies is a dataset. */
 export function sharedDataUsage(usage: DataAliasUsage[]): DataAliasUsage[] {
-  return usage.filter(item => !item.suppliedByScript || usesTableSteps(item))
+  return usage.filter(item => !item.suppliedByLiveTable && (!item.suppliedByScript || usesTableSteps(item)))
 }
 
 export interface BuildDataWorkspaceNavOptions {
@@ -54,17 +57,17 @@ export interface BuildDataWorkspaceNavOptions {
   sharedUsage: DataAliasUsage[]
   unreviewedRawDatasets?: ReadonlySet<number>
   unboundAliases?: ReadonlySet<string>
-  mismatchAliases?: ReadonlySet<string>
 }
 
 function datasetSubtitle(script: ScriptDefinition, index: number): string {
   const source = script.data_sources?.[index]
   if (!source) return ''
   const mappedCount = (script.parameters || []).filter(
-    parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(source.name),
+    parameter => parameterReadsDataset(parameter) && normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(source.name),
   ).length
   const mappedSuffix = mappedCount > 0 ? ` · ${mappedCount} parameter${mappedCount === 1 ? '' : 's'}` : ''
   if (isLinkedDataset(source)) return linkedDatasetSubtitle(source, mappedCount)
+  if (isLiveTableDataset(source)) return `${liveTableDatasetSubtitle(source)}${mappedSuffix}`
   const sourceType = (source.type || 'csv').trim().toLowerCase()
   if (sourceType === 'file') {
     const assetName = source.file_name?.trim() || source.path?.trim() || 'File asset'
@@ -77,7 +80,11 @@ function datasetSubtitle(script: ScriptDefinition, index: number): string {
     return `External ${sourceType.toUpperCase()} file${mappedSuffix}`
   }
   const summary = summarizeInlineData(source)
-  return `${groupThousands(summary.rows)} row${summary.rows === 1 ? '' : 's'} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
+  const range = summarizeColumnRowRange(source)
+  const rowsPart = range.jagged
+    ? `${groupThousands(range.min)}–${groupThousands(range.max)} rows`
+    : `${groupThousands(range.max)} row${range.max === 1 ? '' : 's'}`
+  return `${rowsPart} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
 }
 
 export function buildDataWorkspaceNav({
@@ -85,10 +92,8 @@ export function buildDataWorkspaceNav({
   sharedUsage,
   unreviewedRawDatasets,
   unboundAliases,
-  mismatchAliases,
 }: BuildDataWorkspaceNavOptions): DataWorkspaceNav {
   const unboundKeys = new Set(Array.from(unboundAliases || [], alias => normalizeParameterDataLookup(alias)))
-  const mismatchKeys = new Set(Array.from(mismatchAliases || [], alias => normalizeParameterDataLookup(alias)))
   const usagesByName = allParameterUsagesByCanonicalName(script)
 
   const parameters: DataWorkspaceNavItem[] = (script.parameters || []).map((parameter, index) => {
@@ -100,7 +105,7 @@ export function buildDataWorkspaceNav({
       ? '0 refs'
       : `${usages.length} ref${usages.length === 1 ? '' : 's'} · ${actionKeys.size} action${actionKeys.size === 1 ? '' : 's'}`
     const legacyRefSearch = `${usages.length} reference${usages.length === 1 ? '' : 's'}`
-    const sourceName = parameter.data_source?.trim() || ''
+    const sourceName = parameterReadsDataset(parameter) ? (parameter.data_source?.trim() || '') : ''
     const hasMissingDataset = Boolean(
       sourceName && findDataSourceIndexByName(script.data_sources, sourceName) === null,
     )
@@ -157,13 +162,11 @@ export function buildDataWorkspaceNav({
     const subtitle = [modeSummary, opsSummary || (modeSummary ? '' : 'Shared alias'), colsSummary].filter(Boolean).join(' · ')
     const aliasKey = normalizeParameterDataLookup(item.alias)
     const isUnbound = unboundKeys.has(aliasKey)
-    const hasMismatch = mismatchKeys.has(aliasKey)
     const badges: string[] = []
-    if (isUnbound) badges.push('Not bound')
-    if (hasMismatch) badges.push('Binding mismatch')
+    if (isUnbound) badges.push('Not supplied')
     if (item.suppliedByScript) badges.push('Also a dataset in this script')
     const badge = badges[0]
-    const badgeTone = isUnbound || hasMismatch ? 'warning' : badges.length > 0 ? 'info' : undefined
+    const badgeTone = isUnbound ? 'warning' : badges.length > 0 ? 'info' : undefined
     return {
       section: 'shared',
       key: `shared:${item.alias}`,

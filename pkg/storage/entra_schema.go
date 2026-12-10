@@ -79,7 +79,8 @@ func entraSchemaStatements() []string {
 			attempted_at DATETIME NOT NULL,
 			next_attempt_at DATETIME NOT NULL,
 			error_code TEXT NOT NULL,
-			PRIMARY KEY(generation, user_id)
+			PRIMARY KEY(generation, user_id),
+			FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS entra_graph_sync_requests (
 			generation BIGINT PRIMARY KEY,

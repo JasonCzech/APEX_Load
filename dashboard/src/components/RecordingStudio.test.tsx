@@ -3118,6 +3118,61 @@ describe("RecordingStudio", () => {
     );
   });
 
+  it("says a saved login state stayed on this controller when it was not shared", async () => {
+    apiMock.listBrowserRecordings.mockResolvedValue({
+      sessions: [
+        {
+          id: "brec-local",
+          name: "Local Browser",
+          status: "stopped",
+          start_url: "https://shop.example/login",
+          capture_har: true,
+          started_at: "2026-05-13T08:00:00Z",
+          stopped_at: "2026-05-13T08:05:00Z",
+          step_count: 2,
+          navigation_count: 1,
+          network_request_count: 3,
+          websocket_count: 0,
+          warning_count: 0,
+          har_available: true,
+          storage_state_available: true,
+        },
+      ],
+      count: 1,
+    });
+    const saved = {
+      path: "proj-1/local-browser-brec-local-state.json",
+      recording_id: "brec-local",
+      recording_name: "Local Browser",
+      saved_at: "2026-05-13T08:06:00Z",
+    };
+    apiMock.listBrowserRecordingStorageStates.mockResolvedValue({ states: [], count: 0 });
+    await act(async () => {
+      root.render(<RecordingStudio activeProject={{ id: "proj-1", name: "Web" } as any} />);
+    });
+    await flushPromises();
+    const advanced = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Advanced options",
+    );
+    await act(async () => {
+      advanced!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+    apiMock.listBrowserRecordingStorageStates.mockResolvedValue({ states: [saved], count: 1 });
+    apiMock.saveBrowserRecordingStorageState.mockResolvedValue({ path: saved.path, shared: false });
+    const save = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Save login state",
+    )!;
+    await act(async () => {
+      save.click();
+    });
+    await flushPromises();
+    expect(apiMock.saveBrowserRecordingStorageState).toHaveBeenCalledWith("brec-local");
+    expect(container.textContent).toContain(
+      'Saved the login state from "Local Browser" on this controller only.',
+    );
+  });
+
   it("reports a login state the recorder could not keep, and hides the choice when it cannot list them", async () => {
     apiMock.listBrowserRecordings.mockResolvedValue({
       sessions: [
@@ -12596,27 +12651,27 @@ describe("RecordingStudio", () => {
     expect(container.querySelector(".recording-studio-layout.has-recording-right-rail")).not.toBeNull();
     expect(container.querySelector('[data-testid="recording-right-rail"]')).not.toBeNull();
 
-    // Opening a help popover updates selectedHelpField in the rail while keeping focus in the popover dialog.
+    // Focusing a tagged control updates selectedHelpField in the rail without stealing DOM focus.
     const advButton = container.querySelector<HTMLButtonElement>('button[aria-controls="rec-browser-options"]')!;
     expect(advButton).not.toBeNull();
     await act(async () => {
       advButton.click();
     });
 
-    const quicTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="About disable HTTP/3 (QUIC)"]')!;
-    expect(quicTrigger).not.toBeNull();
-    expect(quicTrigger.closest("label")).toBeNull();
+    const quicLabel = container.querySelector<HTMLLabelElement>('[data-help-topic="disable_quic"]')!;
+    const quicInput = quicLabel.querySelector<HTMLInputElement>('input')!;
+    expect(quicLabel).not.toBeNull();
+    expect(container.querySelector('#rec-browser-options button[aria-label^="About "]')).toBeNull();
     await act(async () => {
-      quicTrigger.click();
+      quicInput.focus();
+      quicInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     });
     await flushPromises();
 
     const fieldHelp = container.querySelector('[data-testid="recording-field-help"]');
     expect(fieldHelp).not.toBeNull();
     expect(fieldHelp!.textContent).toContain("Disable HTTP/3 (QUIC)");
-    const popoverDialog = document.body.querySelector<HTMLElement>(".ux-info-popover-panel");
-    expect(popoverDialog).not.toBeNull();
-    expect(document.activeElement).toBe(popoverDialog);
+    expect(document.activeElement).toBe(quicInput);
 
     // Selecting a proxy request updates the Details tab read-only without stealing focus.
     await clickRecordingControl("Select recording session Rail Proxy Session");
@@ -12634,12 +12689,11 @@ describe("RecordingStudio", () => {
     expect(detailsPanel!.textContent).toContain("GET");
     expect(detailsPanel!.textContent).toContain("https://shop.example.com/Cart");
 
-    // Collapsing via Help & context persists across remount.
-    const toggleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-stage-header button"))
-      .find((b) => b.textContent?.includes("Help & context"))!;
-    expect(toggleBtn).toBeDefined();
+    // Collapsing via the right rail PanelToggle persists across remount.
+    const toggleBtn = container.querySelector<HTMLButtonElement>('[data-testid="recording-right-rail"] .ux-panel-toggle');
+    expect(toggleBtn).not.toBeNull();
     await act(async () => {
-      toggleBtn.click();
+      toggleBtn!.click();
     });
     expect(window.localStorage.getItem("apexload.recording.rightRailCollapsed")).toBe("true");
     expect(container.querySelector('[data-testid="recording-right-rail"]')).toBeNull();

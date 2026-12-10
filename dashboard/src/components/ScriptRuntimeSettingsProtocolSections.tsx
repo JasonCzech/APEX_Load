@@ -35,6 +35,7 @@ import {
   type RuntimeSettingsSectionId,
 } from './scriptEditorRuntimeSettingsModel'
 import SoapInactiveBadge, { SoapNamespacesBodyModeBadge } from './runtime-settings/SoapInactiveBadge'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
 
 /**
  * Protocol-scoped Runtime Settings sections, split out of ScriptRuntimeSettingsView
@@ -617,7 +618,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 ...script.config.web_runtime,
                 content_checks: [...(script.config.web_runtime?.content_checks || []), { text: '', scope: 'any_response', fail_if_found: true }],
               })}
-              rowClassName="form-grid"
+              rowClassName="form-grid runtime-repeat-card"
               addButtonClassName="btn btn-secondary"
             />
           </div>
@@ -709,6 +710,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               One IP per line. VUsers bind outgoing connections round-robin across this pool so the test presents many client addresses. The generator host must own these addresses.
             </div>
             <ParsedDraftTextarea
+              className="settings-input"
               aria-label="Source IP pool"
               rows={3}
               value={script.config.web_runtime?.source_ips}
@@ -734,7 +736,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 ...script.config.web_runtime,
                 network_profiles: next,
               })}
-              rowClassName="form-grid"
+              rowClassName="form-grid runtime-repeat-card"
               addButtonClassName="btn btn-secondary"
               removeButtonClassName="btn btn-ghost"
             />
@@ -886,6 +888,7 @@ export function ImportedSourceRuntimeSection({
   onNavigateConfigField,
   onOpenSourceMapping,
 }: ImportedSourceRuntimeSectionProps) {
+  const companionRail = useRuntimeCompanionRail()
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const groupCounts = new Map<string, number>()
@@ -938,15 +941,15 @@ export function ImportedSourceRuntimeSection({
           {runLogic?.blocks?.length ? (
             <section className="imported-runtime-run-order" aria-label="Imported run logic">
               <h4>Imported run logic</h4>
-              <p><strong>Drives execution.</strong> Each iteration runs these blocks in order: a sequential block runs its children in order, a random block runs one child, and a percentage block runs one child by weight. Each child names an imported action group.</p>
+              {!companionRail && <p><strong>Drives execution.</strong> Each iteration runs these blocks in order: a sequential block runs its children in order, a random block runs one child, and a percentage block runs one child by weight. Each child names an imported action group.</p>}
               <ul className="imported-run-logic-blocks">{runLogic.blocks.map((block, index) => <RunLogicBlockItem key={index} block={block} />)}</ul>
             </section>
           ) : (
             <section className="imported-runtime-run-order" aria-label="Preserved run order">
               <h4>Preserved run order</h4>
-              <p><strong>Preserved only — does not affect execution.</strong> The engine runs init, the authored action list, and teardown in that order. These imported values are migration evidence.</p>
+              <p><strong>Preserved only — does not affect execution.</strong>{!companionRail && ' The engine runs init, the authored action list, and teardown in that order. These imported values are migration evidence.'}</p>
               <dl><dt>Block scheduling</dt><dd>{runLogic?.block_scheduling || 'Not specified'}</dd><dt>Action sequence</dt><dd>{runLogic?.action_sequence?.join(', ') || 'Not specified'}</dd></dl>
-              <p>Implement branching or repetition in executable control-flow actions. Change action order in the Action editor.</p>
+              {!companionRail && <p>Implement branching or repetition in executable control-flow actions. Change action order in the Action editor.</p>}
             </section>
           )}
           {onOpenSourceMapping ? (

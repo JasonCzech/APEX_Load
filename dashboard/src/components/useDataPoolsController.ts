@@ -607,9 +607,9 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
     setDataPoolImportMode('append')
   }
 
-  const confirmDataPoolImport = async () => {
+  const confirmDataPoolImport = async (): Promise<boolean> => {
     const draft = dataPoolImportDraft
-    if (!draft) return
+    if (!draft) return true
     const mode = dataPoolImportMode
     const poolName = dataPools.find(candidate => candidate.id === draft.poolId)?.name || draft.poolId
     setDataPoolImportBusy(true)
@@ -621,7 +621,7 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
         if (selectedDataPoolIdRef.current === draft.poolId) {
           setDataPoolActionError(getErrorMessage(error, `Unable to import rows into "${poolName}"`))
         }
-        return
+        return false
       }
       if (selectedDataPoolIdRef.current === draft.poolId) {
         setDataPoolImportDraft(null)
@@ -629,13 +629,13 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
       }
       try {
         const refreshed = await refreshDataPoolRows(draft.poolId)
-        if (!refreshed) return
+        if (!refreshed) return true
       } catch {
         if (selectedDataPoolIdRef.current === draft.poolId) {
           setDataPoolActionError('')
           setDataPoolActionNotice(`Imported ${groupThousands(result.imported ?? 0)} row(s) in ${mode} mode, but the row list could not be reloaded. The import succeeded—do not import the file again. Refresh the list to verify it.`)
         }
-        return
+        return true
       }
       // Only speak for the pool the user is still looking at; the import
       // itself is done either way.
@@ -643,6 +643,7 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
         setDataPoolActionError('')
         setDataPoolActionNotice(`Imported ${groupThousands(result.imported ?? 0)} row(s) in ${mode} mode; the data pool now holds ${groupThousands(result.total ?? 0)} row(s).`)
       }
+      return true
     } finally {
       setDataPoolImportBusy(false)
     }

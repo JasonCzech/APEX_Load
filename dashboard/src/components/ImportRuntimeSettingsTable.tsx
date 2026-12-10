@@ -178,38 +178,7 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
  }
  return <div className="import-runtime-workspace"><ImportReviewSectionHeader title={scriptLabel ? `Runtime settings for ${scriptLabel}` : 'Runtime settings'} description="Compare source and draft values. Applying changes refreshes checks; replay still needs verification." />
   {onReviewTLSMigration && <div className="import-runtime-repair-notice"><p>Legacy TLS requires an intentional migration. Use the guided repair to preview, acknowledge, and apply the replacement.</p><button type="button" className="btn btn-secondary" onClick={onReviewTLSMigration}>Review TLS migration</button></div>}
-  <div className="import-provenance-filter-bar" role="group" aria-label="Import provenance filter">
-   {PROVENANCE_FILTERS.map(option => {
-    const count = provenanceCounts[option]
-    return (
-     <button
-      type="button"
-      key={option}
-      className="btn btn-secondary btn-sm"
-      aria-pressed={provenanceFilter === option}
-      onClick={() => handleProvenanceFilter(option)}
-     >
-      {option} <small>({count})</small>
-     </button>
-    )
-   })}
-  </div>
-  <p className="import-settings-hint">Mapping status totals across all sections</p>
-  <div className="import-runtime-summary" role="group" aria-label="Overall runtime setting counts">{orderedGroups.map(([name, rows]) => <label key={name} className={hiddenStatuses.includes(name) ? 'is-hidden' : undefined}><input type="checkbox" aria-label={name === 'Mapped for replay' ? 'Mapped' : name} aria-describedby={`${countsId}-runtime-count-${name.replace(/ /g, '-')}`} checked={!hiddenStatuses.includes(name)} onChange={() => { setProvenanceFilter('custom'); setHiddenStatuses(previous => previous.includes(name) ? previous.filter(value => value !== name) : [...previous, name]) }} /><span>{name === 'Mapped for replay' ? 'Mapped' : name}</span><strong aria-hidden="true">{rows.length}</strong><span className="import-review-count-description" id={`${countsId}-runtime-count-${name.replace(/ /g, '-')}`}>{rows.length} settings across all sections</span></label>)}</div>
-  {mappedCount > 0 && hiddenStatuses.includes('Mapped for replay') && (
-   <button
-    type="button"
-    className="btn btn-secondary btn-sm"
-    onClick={() => {
-     setProvenanceFilter('custom')
-     setHiddenStatuses(previous => previous.filter(value => value !== 'Mapped for replay'))
-    }}
-   >
-    Show {mappedCount} mapped setting{mappedCount === 1 ? '' : 's'}
-   </button>
-  )}
-  {unconfiguredCount > 0 && <label className="import-settings-hint"><input type="checkbox" checked={showUnconfigured} onChange={event => { setProvenanceFilter('custom'); setShowUnconfigured(event.target.checked) }} /> Show {unconfiguredCount} unconfigured APEX setting{unconfiguredCount === 1 ? '' : 's'}</label>}
-  <nav className="import-canonical-group-nav" aria-label="Imported runtime settings sections">
+  <nav className="import-canonical-group-nav" aria-label="Imported runtime settings sections" data-help-topic="import.runtime_filters">
    <button
     type="button"
     aria-pressed={selectedCanonicalGroup === 'All groups' && !query}
@@ -231,7 +200,55 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
     )
    })}
   </nav>
-  <div className="import-review-toolbar"><label>Find a setting<input type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search all sections" /></label></div>
+  <div className="import-runtime-filter-controls" data-help-topic="import.runtime_filters">
+   <div className="import-review-toolbar import-runtime-search-bar">
+    <label>Find a setting<input type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search all sections" /></label>
+   </div>
+   <div className="import-provenance-filter-bar" role="group" aria-label="Import provenance filter">
+    {PROVENANCE_FILTERS.map(option => {
+     const count = provenanceCounts[option]
+     return (
+      <button
+       type="button"
+       key={option}
+       className="btn btn-secondary btn-sm"
+       aria-pressed={provenanceFilter === option}
+       onClick={() => handleProvenanceFilter(option)}
+      >
+       {option}{' '}<small>({count})</small>
+      </button>
+     )
+    })}
+   </div>
+   <div className="import-runtime-summary" role="group" aria-label="Overall runtime setting counts">
+    {orderedGroups.map(([name, rows]) => (
+     <label key={name} className={hiddenStatuses.includes(name) ? 'is-hidden' : undefined}>
+      <input type="checkbox" aria-label={name === 'Mapped for replay' ? 'Mapped' : name} aria-describedby={`${countsId}-runtime-count-${name.replace(/ /g, '-')}`} checked={!hiddenStatuses.includes(name)} onChange={() => { setProvenanceFilter('custom'); setHiddenStatuses(previous => previous.includes(name) ? previous.filter(value => value !== name) : [...previous, name]) }} />
+      <span>{name === 'Mapped for replay' ? 'Mapped' : name}</span>
+      <strong aria-hidden="true">{rows.length}</strong>
+      <span className="import-review-count-description sr-only" id={`${countsId}-runtime-count-${name.replace(/ /g, '-')}`}>{rows.length} settings across all sections</span>
+     </label>
+    ))}
+   </div>
+   {mappedCount > 0 && hiddenStatuses.includes('Mapped for replay') && (
+    <button
+     type="button"
+     className="btn btn-secondary btn-sm"
+     onClick={() => {
+      setProvenanceFilter('custom')
+      setHiddenStatuses(previous => previous.filter(value => value !== 'Mapped for replay'))
+     }}
+    >
+     Show {mappedCount} mapped setting{mappedCount === 1 ? '' : 's'}
+    </button>
+   )}
+   {unconfiguredCount > 0 && (
+    <label className="import-runtime-unconfigured-toggle">
+     <input type="checkbox" checked={showUnconfigured} onChange={event => { setProvenanceFilter('custom'); setShowUnconfigured(event.target.checked) }} />
+     <span>Show {unconfiguredCount} unconfigured APEX setting{unconfiguredCount === 1 ? '' : 's'}</span>
+    </label>
+   )}
+  </div>
   <div className="import-runtime-content">
     <p className="import-settings-hint" role="status">{statusText} · {shownGroups.reduce((count, [, rows]) => count + rows.length, 0)} settings shown</p>
     {pending.length > 0 && <div className="import-category-editbar" aria-label="Pending runtime setting edits">{pending.map(category => <span key={category}>{reviewEdits(category)}<CategoryActions category={category} /></span>)}</div>}

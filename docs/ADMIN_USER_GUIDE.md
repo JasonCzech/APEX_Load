@@ -186,12 +186,60 @@ Use the task navigation and destination search in [Settings](#/settings). System
 writes require the relevant administrative capability. Common destinations include:
 
 - [Controller & runtime](#/settings?setting=platform), [Edition & deployment limits](#/settings?setting=entitlements), and the [Database browser](#/settings?setting=database).
-- [Alert & stop policies](#/settings?setting=thresholds), [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications), and [Admin support channel](#/settings?setting=admin-support).
+- [Alert & stop policies](#/settings?setting=thresholds), [Metric SLAs](#/settings?setting=metric-slas), [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications), and [Admin support channel](#/settings?setting=admin-support).
 - [Kubernetes clusters](#/settings?setting=clusters), [Generator pools](#/settings?setting=pools), and [Standing allocations](#/settings?setting=allocations).
 - [Domains & placement defaults](#/settings?setting=domains), [Projects](#/settings?setting=projects), and [Applications & releases](#/settings?setting=applications).
 - [Project limits & quotas](#/settings?setting=limits) and [Archive & HAR retention](#/settings?setting=retention).
 - [Access → Authentication](#/access?setting=authentication), [Import credential policy](#/access?setting=imports), and [Project redaction rules](#/access?setting=redaction); project and application secrets are in [Shared assets → Secrets](#/shared-assets?section=secrets).
 - [Shared assets → Test data](#/shared-assets?section=test-data) for reusable input rows (data pools) and, in the same list, [project live tables](#/shared-assets?section=test-data&kind=live) for rows runs share and change.
+
+### Metric SLA defaults
+
+[Settings → Metric SLAs](#/settings?setting=metric-slas) holds the deployment's default
+metric SLAs: pass/fail limits on route latency and monitored metrics that are judged
+when a run ends and shown in its report. They never alert or stop a run; that is what
+[Alert & stop policies](#/settings?setting=thresholds) are for. The user guide's
+[Metric SLAs](APPLICATION_USER_GUIDE.md#building-a-scenario) section covers what scenario
+authors see.
+
+Defaults are deployment-wide. Before adding or tightening one, keep in mind:
+
+- **Every project is judged.** A default applies to any run, in any project, where
+  the metric is reported in the default's unit. A run where no attached monitor
+  declares or reports it is unaffected: the default is not applicable there. A run
+  whose monitor declares the metric but reports nothing is not: see the next point.
+- **Thin evidence makes runs Inconclusive.** A default set to **Fail the run** that a
+  run declares or reports but cannot judge (too little coverage, a declared metric
+  that stayed silent, a monitor cut off by the archive evidence budget) makes that run
+  Inconclusive. So does a default that matches too much: more than 256 series for one
+  SLA, 2,000 series across a run's SLAs or 200,000 provider points leaves it not
+  evaluated, so give a default on a high-cardinality metric a filter. A pipeline gate
+  on an Inconclusive run fails: `apexctl ci run` exits 3 (`monitoring_incomplete`);
+  `apexctl run --api`, `wait` and `status` exit 1. Start a
+  new default as **Warning only**, read a few run reports, then raise it to fail.
+  A scenario's Metric SLAs editor also shows, before any run, whether each default
+  applies to that scenario.
+- **Pipelines are judged too.** A default can fail a CI run that supplied no
+  thresholds of its own, but a default alone never satisfies a pipeline's
+  `require_sla`.
+- **A saved default's family, metric and unit are locked.** To judge a different
+  metric, add a new SLA and remove the old one. Its statistic, comparison, limit,
+  severity, filters and window can still change.
+- **Reusing an id re-attaches old overrides.** Scenarios store their **Override** and
+  **Off** choices by the default's id. Removing a default leaves those choices behind
+  as "Default removed" rows, which are harmless. A default later created under the
+  same id picks them up again. The controller gives a new default a fresh id, so
+  this happens only when an API client writes a default with an id it chose.
+- **Running and finished runs do not change.** A run's metric SLAs are fixed when it
+  starts. An edit here affects runs started afterwards, re-runs included.
+- **Route latency SLAs do not apply to distributed runs** until generators probe
+  routes themselves; only the controller probes today.
+
+Up to 64 defaults can be stored. The section saves with the page's Save, and
+**Reset All Settings to Defaults** clears it along with every other system setting. A change is recorded
+in the `system.settings.update` audit event with the ids added, changed and removed.
+Any project viewer can read the defaults (the scenario editor shows them); changing
+them is a system-level settings write.
 
 ### Authentication
 
@@ -237,6 +285,12 @@ to related rows.
   in the [governance audit](#/access?setting=audit) as `system.database.browse`, with
   the filter column but not the filter value. If the audit trail cannot be written,
   the rows are withheld.
+- **Schema differences.** The page lists how the database differs from this build's
+  schema (an index or trigger dropped by hand, say), as the controller found it at its
+  start, even while the browser itself is off. Differences marked repairable are
+  re-created by starting the controller once with `APEXLOAD_SCHEMA_REPAIR=1` (with a
+  login that owns the schema on PostgreSQL); fix the others by hand. See the
+  [runbook](ENTERPRISE_PLATFORM_RUNBOOK.md) for what repair mode does.
 
 **Export CSV** saves the open table with its applied filter and order as
 `apexload-<table>-<UTC date>.csv`: a header row of column names, then the rows.
@@ -463,7 +517,7 @@ providers for reading and rotating values that administrators provision there:
 
 | Provider | Configuration | Persistence |
 |---|---|---|
-| Encrypted database | Configure `APEXLOAD_WRAPPING_MASTER_KEY` (local AES key), a versioned Azure Key Vault key in `APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID`, or an AWS KMS key in `APEXLOAD_WRAPPING_KMS_KEY_ID`. Set at most one of the Key Vault and KMS ids; setting both is a startup error. | Encrypted value records in the configured SQLite/PostgreSQL store. |
+| Encrypted database | Configure `APEXLOAD_WRAPPING_MASTER_KEY` (local AES key), a versioned Azure Key Vault key in `APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID`, or an AWS KMS key in `APEXLOAD_WRAPPING_KMS_KEY_ID`. Set at most one of the Key Vault and KMS ids; setting both is a startup error. To rotate, roll out twice on every controller (see the Enterprise Platform Runbook, Operating run continuity): first keep the old key active and set the new key as the previous key in one of `APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY`, `APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID` or `APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID` (at most one previous key may be configured; more than one is a configuration error); check that the `metadata_store` readiness of every controller is `ready`, not `degraded` with `wrapping_key_previous_unrecorded`, `wrapping_key_unverified`, `wrapping_key_canary_set_full` or `wrapping_key_rebind_set`, then make the new key active with the old key as the previous key. Keep the old key configured as previous for as long as data it sealed exists: there is no rewrap tool. | Encrypted value records in the configured SQLite/PostgreSQL store. |
 | Azure Key Vault | Set `APEXLOAD_AZURE_KEY_VAULT_WRITE_ENABLED=true` and `APEXLOAD_AZURE_KEY_VAULT_URL`; use workload/managed identity. | Values in Key Vault; managed logical-name metadata in the APEX Load database. |
 | AWS Secrets Manager | Set `APEXLOAD_AWS_SECRETS_MANAGER_WRITE_ENABLED=true` and `APEXLOAD_AWS_SECRETS_MANAGER_REGION`; use an IAM role or another supported AWS credential source. | Values in Secrets Manager; managed logical-name metadata in the APEX Load database. |
 
@@ -550,6 +604,15 @@ debugger shows them either way. Moving literal credentials into
 and is recommended when you want centralized secret rotation or separation
 between script authors and secret administrators. See
 [Parameters, data & secrets](APPLICATION_USER_GUIDE.md#parameterizing-and-data).
+
+#### Saved debug run evidence at rest
+
+When an editor clicks **Save run** on a finished debugger run (single-user or multi-VUser) of a stored script, the controller stores a persistent snapshot in `script_debug_runs` for 90 days (up to 20 saved runs per script across both modes; expired rows are pruned by the leader janitor):
+
+- **What single-user saves contain:** Single-user saved runs persist what the debugger displayed, including runtime values and request/response evidence, while values bound from project or application secrets (`{{secret.NAME}}`) remain masked. The script body, variable values in client context, and override values are never stored (revision/hash, seed variable names, and override paths only).
+- **What multi-VUser saves contain:** Multi-VUser (`concurrency`) saved runs persist the run configuration header, the aggregate summary (bounded to 1 MiB), retained sampled-VUser events, failure records (prioritizing up to 32 failure records), and retained engine logs re-scrubbed at save time with the session's redaction configuration. Raw HAR archives and full unsampled logs remain available only from live session export while the session stays in controller memory.
+- **Evidence cap:** `APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES` defaults to 4 MiB (`4194304` bytes) with a 16 MiB ceiling (`16777216` bytes). Single-user saves trim media and oldest passing detail before failed events; multi-VUser saves drop sampled passing events first, then info/debug logs, then non-sample failures, before error/warn logs and sample failure events.
+- **Access control and auditing:** Only project editors and project/system administrators can save (`POST /api/v1/script-debug/sessions/{session_id}/save`), read saved evidence (`/evidence`), export JSON/CSV (`/export`), or delete saved runs. Project viewers can list runs and inspect viewer-safe headers/summaries only — evidence payloads, client context, single-user error messages, and targets are withheld. Save (`script_debug.run.save`), single-user `/evidence` reads and saved-run exports (`script_debug.run.evidence_read`), and deletes (`script_debug.run.delete`) are recorded in the audit log.
 
 ### Distributed execution
 

@@ -73,6 +73,13 @@ func buildPowerBIRunRow(report *RunArchiveReport, publishID string, publishedAt 
 		row["sla_warned"] = int64(0)
 		row["sla_failed"] = int64(0)
 	}
+	// Metric SLAs (route latency and monitored metrics): judged means pass,
+	// fail or warning; not-evaluated and not-applicable ones are not counted.
+	row["metric_sla_evaluated"], row["metric_sla_failed"] = int64(0), int64(0)
+	if rollup := report.MetricSLARollup; rollup != nil {
+		row["metric_sla_evaluated"] = int64(rollup.Passed + rollup.Failed + rollup.Warned)
+		row["metric_sla_failed"] = int64(rollup.Failed)
+	}
 	return row
 }
 
@@ -125,7 +132,7 @@ func buildPowerBITransactionRows(report *RunArchiveReport, publishID string, pub
 			if sla, ok := report.SLARows[name]; ok {
 				row["has_sla"] = sla.HasSLA
 				row["sla_ms"] = sla.SLAMs
-				row["sla_result"] = sla.ResultKind
+				row["sla_result"] = legacySLAResultKind(sla.ResultKind)
 			}
 			mix = report.NetworkPhases.VersionMixByAction[name]
 		}

@@ -306,6 +306,8 @@ type distributedExecutionBackend struct {
 	targets                 []generatorTargetSpec
 	discoveredTargets       []generatorTargetSpec
 	enrolledTargets         map[string]generatorTargetSpec
+	slotTargetsBound        bool
+	boundSlot               int
 	timeout                 time.Duration
 	stopGrace               time.Duration
 	dial                    generatorDial
@@ -318,9 +320,24 @@ type distributedExecutionBackend struct {
 	identityMu              sync.RWMutex
 	targetIDs               map[string]string
 	idTargets               map[string]string
+	placementMu             sync.Mutex
+	pendingTargetVUsers     map[string]int
 	evacuationMu            sync.Mutex
 	inventoryProbeOnce      sync.Once
 	inventoryProbeGate      chan struct{}
+	// epochFleet is the epoch keeper's latest renewal outcome (HA-20 start gate).
+	epochFleet generatorEpochFleetState
+	// ownershipFaults are generators held by another live slot's lineage; this
+	// slot neither claims nor places on them (SO-55).
+	ownershipFaults generatorOwnershipFaults
+	// otherSlotOwners maps a canonical generator target key to the other
+	// slots configured with it (setOtherSlotTargetOwners); SO-55 faults a
+	// generator only when one of them holds a live lease that could own it.
+	ownershipMu        sync.Mutex
+	otherSlotOwners    map[string][]int
+	visibleConfigSlots map[int]bool
+	ownershipSlot      int
+	ownershipApplied   bool
 	// onIdentityRecorded, if set, is invoked (outside all backend locks) the first
 	// time a generator's id↔target mapping is established or changes — i.e. when a
 	// generator (re)connects. The Server uses it to apply a persisted metadata
@@ -331,6 +348,7 @@ type distributedExecutionBackend struct {
 	runSupervisionRenew   time.Duration
 	ensureRunCapacity     func(context.Context, *ManagedTest) error
 	releaseRunCapacity    func(*ManagedTest, bool)
+	executionSlot         func() int
 	// clockProbeInterval re-measures generator clocks during a run; zero
 	// means clockProbeInterval() (30 s by default). Tests shorten it before
 	// starting a run.
@@ -339,9 +357,95 @@ type distributedExecutionBackend struct {
 	// generator still finalizes its terminal outcome; zero means
 	// defaultRunAdoptionFinalizingWait. Tests shorten it.
 	runAdoptionFinalizingWait time.Duration
+	activeMetricStreams       atomic.Int64
+}
+
+func (b *distributedExecutionBackend) ActiveMetricStreamCount() int64 {
+	if b == nil {
+		return 0
+	}
+	return b.activeMetricStreams.Load()
 }
 
 func (*distributedExecutionBackend) requiresInitialRampReadinessProbe() {}
+
+func stagePeakGroupsForPlacement(groups []TestGroup, scenarioMode string) []TestGroup {
+	if normalizeScenarioMode(scenarioMode) == "goal_oriented" {
+		return groups
+	}
+	out := append([]TestGroup(nil), groups...)
+	for i := range out {
+		for _, stage := range out[i].Stages {
+			if stage.TargetVUsers > out[i].VUsers {
+				out[i].VUsers = stage.TargetVUsers
+			}
+		}
+	}
+	return out
+}
+
+// reserveInitialPlacement accounts for concurrently launching runs that have
+// already selected generator targets before their AssignWork RPCs commit,
+// preventing simultaneous starts with PodReservationsEnabled=false from
+// piling onto the same generator and exhausting its cap.
+func (b *distributedExecutionBackend) reserveInitialPlacement(
+	groups []TestGroup,
+	loadByTarget map[string]generatorLoadSnapshot,
+	allowedTargets []string,
+	allTargets []string,
+	assignment *GeneratorAssignmentSettings,
+	targetSpecs []generatorTargetSpec,
+) (map[string][]GeneratorShardSummary, map[string]generatorLoadSnapshot, func()) {
+	adjusted := make(map[string]generatorLoadSnapshot, len(loadByTarget))
+	b.placementMu.Lock()
+	for target, snapshot := range loadByTarget {
+		snapshot.RuntimeCapacities = cloneProtocolRuntimeCapacities(snapshot.RuntimeCapacities)
+		if pending := b.pendingTargetVUsers[target]; pending > 0 {
+			snapshot.AvailableCapacity = max(int32(0), snapshot.AvailableCapacity-int32(pending))
+			snapshot.Stats.ActiveVUsers += int32(pending)
+		}
+		adjusted[target] = snapshot
+	}
+	defaultLoad := loadSnapshotsForTargets(adjusted, allowedTargets)
+	shards := planDistributedGroupShardsForCandidates(groups, adjusted, defaultLoad, allTargets, allowedTargets, assignment, targetSpecs)
+	reservedByTarget := make(map[string]int)
+	for _, groupShards := range shards {
+		for _, shard := range groupShards {
+			if shard.Target != "" && shard.VUsers > 0 {
+				reservedByTarget[shard.Target] += shard.VUsers
+			}
+		}
+	}
+	if len(reservedByTarget) > 0 {
+		if b.pendingTargetVUsers == nil {
+			b.pendingTargetVUsers = make(map[string]int, len(reservedByTarget))
+		}
+		for target, count := range reservedByTarget {
+			b.pendingTargetVUsers[target] += count
+		}
+	}
+	b.placementMu.Unlock()
+
+	var releaseOnce sync.Once
+	release := func() {
+		if len(reservedByTarget) == 0 {
+			return
+		}
+		releaseOnce.Do(func() {
+			b.placementMu.Lock()
+			for target, count := range reservedByTarget {
+				remaining := b.pendingTargetVUsers[target] - count
+				if remaining <= 0 {
+					delete(b.pendingTargetVUsers, target)
+				} else {
+					b.pendingTargetVUsers[target] = remaining
+				}
+			}
+			b.placementMu.Unlock()
+		})
+	}
+	return shards, adjusted, release
+}
 
 // setOnIdentityRecorded registers a hook fired when a generator (re)connects.
 func (b *distributedExecutionBackend) setOnIdentityRecorded(hook func(generatorID string)) {
@@ -406,7 +510,7 @@ func (b *distributedExecutionBackend) configuredTargets() []string {
 	specs := b.configuredTargetSpecs()
 	targets := make([]string, 0, len(specs))
 	for _, target := range specs {
-		if b.generatorDrainState(target.Address) != "active" {
+		if b.generatorDrainState(target.Address) != "active" || b.ownershipFaults.faulted(target.Address) {
 			continue
 		}
 		targets = append(targets, target.Address)
@@ -447,6 +551,7 @@ func (b *distributedExecutionBackend) SetTargets(targets []string) {
 	for _, spec := range b.targets {
 		configured[spec.Address] = struct{}{}
 	}
+	b.ownershipFaults.retain(configured)
 
 	b.identityMu.Lock()
 	for target, id := range b.targetIDs {
@@ -458,6 +563,115 @@ func (b *distributedExecutionBackend) SetTargets(targets []string) {
 		}
 	}
 	b.identityMu.Unlock()
+}
+
+// ActivateSlotBinding binds the controller execution slot on the backend without
+// clearing previously discovered dns:// targets; it returns true when the bound
+// slot changed (requiring an initial static seed + DNS rediscovery).
+func (b *distributedExecutionBackend) ActivateSlotBinding(slot int) bool {
+	if b == nil {
+		return false
+	}
+	b.targetsMu.Lock()
+	changed := !b.slotTargetsBound || b.boundSlot != slot
+	b.slotTargetsBound = true
+	b.boundSlot = slot
+	if changed {
+		// SO-42: drop reverse-enrolled targets bound under the prior slot/role.
+		b.enrolledTargets = make(map[string]generatorTargetSpec)
+		b.rebuildTargetsLocked()
+		b.ownershipFaults.clear()
+	}
+	configured := make(map[string]struct{}, len(b.targets))
+	for _, spec := range b.targets {
+		configured[spec.Address] = struct{}{}
+	}
+	b.targetsMu.Unlock()
+	if changed {
+		b.identityMu.Lock()
+		for target, id := range b.targetIDs {
+			if _, ok := configured[target]; !ok {
+				delete(b.targetIDs, target)
+				if b.idTargets[id] == target {
+					delete(b.idTargets, id)
+				}
+			}
+		}
+		b.identityMu.Unlock()
+	}
+	return changed
+}
+
+// BindSlotTargets activates and replaces the static/discovered targets for an
+// admitted controller execution slot, enabling generator epoch claims for it.
+func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string) {
+	if b == nil {
+		return
+	}
+	b.targetsMu.Lock()
+	changed := !b.slotTargetsBound || b.boundSlot != slot
+	b.slotTargetsBound = true
+	b.boundSlot = slot
+	if changed {
+		b.enrolledTargets = make(map[string]generatorTargetSpec)
+		b.ownershipFaults.clear()
+	}
+	b.targetsMu.Unlock()
+	b.SetTargets(targets)
+}
+
+// ClearSlotTargets clears static/discovered and enrolled reverse targets when
+// stepping down to standby so a non-owning instance never dials or claims any
+// generator across slot boundaries.
+func (b *distributedExecutionBackend) ClearSlotTargets() {
+	if b == nil {
+		return
+	}
+	b.targetsMu.Lock()
+	b.slotTargetsBound = false
+	b.boundSlot = -1
+	b.enrolledTargets = make(map[string]generatorTargetSpec)
+	b.targetsMu.Unlock()
+	b.ownershipFaults.clear()
+	b.clearSlotTargetOwnership()
+	b.SetTargets(nil)
+}
+
+// ClearEnrolledTargets drops all reverse-enrolled generator targets without
+// disturbing static discovery targets (used on HA standby transitions when
+// multi-controller scale-out is disabled).
+func (b *distributedExecutionBackend) ClearEnrolledTargets() {
+	if b == nil {
+		return
+	}
+	b.targetsMu.Lock()
+	b.enrolledTargets = make(map[string]generatorTargetSpec)
+	b.rebuildTargetsLocked()
+	configured := make(map[string]struct{}, len(b.targets))
+	for _, spec := range b.targets {
+		configured[spec.Address] = struct{}{}
+	}
+	b.targetsMu.Unlock()
+
+	b.identityMu.Lock()
+	for target, id := range b.targetIDs {
+		if _, ok := configured[target]; !ok {
+			delete(b.targetIDs, target)
+			if b.idTargets[id] == target {
+				delete(b.idTargets, id)
+			}
+		}
+	}
+	b.identityMu.Unlock()
+}
+
+func (b *distributedExecutionBackend) hasBoundSlotTargets(slot int) bool {
+	if b == nil {
+		return false
+	}
+	b.targetsMu.RLock()
+	defer b.targetsMu.RUnlock()
+	return len(b.targets) > 0 && b.slotTargetsBound && b.boundSlot == slot
 }
 
 func (b *distributedExecutionBackend) AddTarget(target string) {
@@ -999,6 +1213,19 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		tr.failTestBeforeRunAndLog(test, err.Error())
 		return
 	}
+	if assignment != nil && strings.TrimSpace(assignment.PoolID) != "" && tr.fleetStore != nil {
+		pool, poolErr := tr.fleetStore.GetFleetPool(strings.TrimSpace(assignment.PoolID))
+		if poolErr != nil {
+			tr.mu.Unlock()
+			tr.failTestBeforeRunAndLog(test, fmt.Sprintf("fleet pool %q not found", strings.TrimSpace(assignment.PoolID)))
+			return
+		}
+		if domainErr := tr.validateFleetPoolForProject(pool, test.ProjectID); domainErr != nil {
+			tr.mu.Unlock()
+			tr.failTestBeforeRunAndLog(test, domainErr.Error())
+			return
+		}
+	}
 	test.Assignment = assignment
 	requireTestExecutionLease := assignmentToleratesGeneratorLoss(assignment)
 	// Only a supervised continue-policy run may outlive this controller.
@@ -1293,20 +1520,21 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		return
 	}
 	configurePodLoads(podSettings, loadByTarget)
-	defaultLoadByTarget := loadSnapshotsForTargets(loadByTarget, allowedTargets)
 	reservationGroups, err := runtimeReservationGroups(test, podSettings.CapacityPlanning.PodReservationsEnabled)
 	if err != nil {
 		cleanup(false)
 		tr.failTestBeforeRunAndLog(test, err.Error())
 		return
 	}
-	peakGroupShards := planDistributedGroupShardsForCandidates(reservationGroups, loadByTarget, defaultLoadByTarget, allTargets, allowedTargets, assignment, targetSpecs)
+	placementGroups := stagePeakGroupsForPlacement(reservationGroups, test.ScenarioMode)
+	peakGroupShards, adjustedLoadByTarget, releasePendingPlacement := b.reserveInitialPlacement(placementGroups, loadByTarget, allowedTargets, allTargets, assignment, targetSpecs)
+	defer releasePendingPlacement()
 	// Validate the complete discovered placement before staging any group. A
 	// later unplaceable group must not start earlier groups and then abort them.
 	if !podSettings.CapacityPlanning.PodReservationsEnabled {
-		for _, group := range reservationGroups {
+		for _, group := range placementGroups {
 			if len(peakGroupShards[group.Name]) == 0 {
-				failStartup("insufficient compatible generator capacity for complete placement: " + generatorPlacementRejectionMessage(group, loadByTarget, targetSpecs, assignment))
+				failStartup("insufficient compatible generator capacity for complete placement: " + generatorPlacementRejectionMessage(group, adjustedLoadByTarget, targetSpecs, assignment))
 				return
 			}
 		}
@@ -1356,8 +1584,8 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}()
 	activeGroupShards := make(map[string][]GeneratorShardSummary, len(peakGroupShards))
-	initialLoadByTarget := make(map[string]generatorLoadSnapshot, len(loadByTarget))
-	for target, snapshot := range loadByTarget {
+	initialLoadByTarget := make(map[string]generatorLoadSnapshot, len(adjustedLoadByTarget))
+	for target, snapshot := range adjustedLoadByTarget {
 		snapshot.RuntimeCapacities = cloneProtocolRuntimeCapacities(snapshot.RuntimeCapacities)
 		initialLoadByTarget[target] = snapshot
 	}
@@ -1671,6 +1899,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}
 	tr.recordScriptSourcedRedactionDropped(test, redactionDroppedGroups...)
+	releasePendingPlacement()
 
 	assignedClients := make(map[string]generatorClient, len(startedTargets))
 	for target, client := range clientsByTarget {
@@ -1774,7 +2003,6 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 		return
 	}
-	test.initBrowserClockTracker()
 	if err := b.commitDistributedWork(executionCtx, test.ID, executionGeneration, commitStartAt, assignedClients, runSupervisionToken[:]); err != nil {
 		message := fmt.Sprintf("commit distributed work: %v", err)
 		if terminalErr := b.failClosedDistributedCommit(tr, test, message); terminalErr != nil {
@@ -1790,7 +2018,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	if len(podClaims) > 0 {
 		store := tr.testStore.(podCapacityStore)
 		for _, claim := range podClaims {
-			_ = tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", executionLeaseName, executionLeaseOwnerID, executionGeneration)
+			_ = tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", tr.executionLeaseName(), executionLeaseOwnerID, executionGeneration)
 		}
 		go func() {
 			<-remoteLifecycleCtx.Done()
@@ -2035,6 +2263,15 @@ func (b *distributedExecutionBackend) assignDistributedGroupTargets(ctx context.
 			rpcCtx, rpcCancel := context.WithTimeout(ctx, assignmentTimeout)
 			result, assignErr := plan.client.AssignWork(rpcCtx, assignment)
 			rpcCancel()
+			if assignErr == nil && !result.Accepted && len(assignment.ScriptContent) == 0 && len(script.Content) > 0 &&
+				strings.Contains(strings.ToLower(result.ErrorMessage), "script") {
+				// Retry once with inline script content if a concurrent run replaced or
+				// evicted the unpinned cache entry between DistributeScript and AssignWork.
+				assignment.ScriptContent = script.Content
+				retryCtx, retryCancel := context.WithTimeout(ctx, assignmentTimeout)
+				result, assignErr = plan.client.AssignWork(retryCtx, assignment)
+				retryCancel()
+			}
 			if assignErr != nil {
 				outcome.err = fmt.Errorf("assign work for group %q on %q: %v", template.GroupName, plan.target, assignErr)
 				return
@@ -2323,6 +2560,12 @@ func (b *distributedExecutionBackend) failClosedDistributedCommit(tr *TestRunner
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	stopAndFinalize := func() error {
+		tr.mu.RLock()
+		stillSame := tr.tests[test.ID] == test
+		tr.mu.RUnlock()
+		if !stillSame {
+			return nil
+		}
 		if err := b.StopTestContext(context.Background(), tr, test); err != nil {
 			return err
 		}
@@ -2334,7 +2577,7 @@ func (b *distributedExecutionBackend) failClosedDistributedCommit(tr *TestRunner
 		cancel()
 	}
 	if stopErr != nil {
-		tr.enqueueTerminalRetry("commit-stop:"+test.ID, "distributed startup commit teardown", stopAndFinalize)
+		tr.enqueueTermFencedRetry("commit-stop:"+test.ID, "distributed startup commit teardown", stopAndFinalize)
 	}
 	var persistWrapped error
 	if persistErr != nil {

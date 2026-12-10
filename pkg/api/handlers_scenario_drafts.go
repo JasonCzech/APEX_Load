@@ -100,6 +100,9 @@ func (s *Server) handleListScenarioDrafts(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to list scenario drafts: "+err.Error())
 		return
 	}
+	if s.runner != nil && len(drafts) > 0 {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	response := ScenarioDraftListResponse{Drafts: make([]ScenarioDraftSummary, 0, len(drafts))}
 	for _, draft := range drafts {
 		response.Drafts = append(response.Drafts, s.scenarioDraftSummary(draft))
@@ -124,6 +127,9 @@ func (s *Server) handleGetScenarioDraft(w http.ResponseWriter, r *http.Request) 
 	}
 	// A draft stored before drafts refused typed credentials keeps them out of
 	// the read: project viewers can open drafts.
+	if s.runner != nil && draft != nil && draft.ScenarioID != "" {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	writeJSON(w, http.StatusOK, ScenarioDraftResponse{ScenarioDraftSummary: s.scenarioDraftSummary(draft), Document: json.RawMessage(withholdScenarioDraftCredentials(draft.Document))})
 }
 
@@ -152,6 +158,9 @@ func (s *Server) scenarioDraftFromRequest(r *http.Request, projectID string, req
 	}
 	scenarioID := strings.TrimSpace(req.ScenarioID)
 	if scenarioID != "" {
+		if s.runner != nil {
+			s.runner.refreshScenariosForHARead(true)
+		}
 		scenario, found := s.runner.GetScenario(scenarioID)
 		switch {
 		case !found || scenario == nil:
@@ -186,6 +195,9 @@ func (s *Server) handleCreateScenarioDraft(w http.ResponseWriter, r *http.Reques
 	if err := store.CreateScenarioDraft(draft); errors.Is(err, storage.ErrScenarioDraftProjectNotFound) {
 		writeError(w, http.StatusNotFound, "project not found")
 		return
+	} else if errors.Is(err, storage.ErrScenarioDraftScenarioProject) {
+		writeError(w, http.StatusBadRequest, storage.ErrScenarioDraftScenarioProject.Error())
+		return
 	} else if writeScenarioDeletedConflict(w, err) {
 		return
 	} else if err != nil {
@@ -217,6 +229,10 @@ func (s *Server) handleUpdateScenarioDraft(w http.ResponseWriter, r *http.Reques
 	}
 	draft.ID = r.PathValue("draftID")
 	updated, err := store.UpdateScenarioDraftIfRevision(draft, req.Revision)
+	if errors.Is(err, storage.ErrScenarioDraftScenarioProject) {
+		writeError(w, http.StatusBadRequest, storage.ErrScenarioDraftScenarioProject.Error())
+		return
+	}
 	if writeScenarioDeletedConflict(w, err) {
 		return
 	}

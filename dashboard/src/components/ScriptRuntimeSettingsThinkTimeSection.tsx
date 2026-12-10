@@ -17,6 +17,7 @@ import {
   thinkTimeUsesStdDeviation,
 } from './thinkTimeConfig'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
 import { THINK_TIME_TYPE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 
 // The DSL think-time type carries every field this editor sets (distribution included).
@@ -92,6 +93,7 @@ export function ThinkTimeRuntimeSection({
   readOnly = false,
   onFocusStep,
 }: ThinkTimeRuntimeSectionProps) {
+  const companionRail = useRuntimeCompanionRail()
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -122,7 +124,7 @@ export function ThinkTimeRuntimeSection({
       {runtimeSectionIsActive('think') && (
         <div className="section-body">
           <label className="checkbox-label" data-catalog-path="config.think_time.ignore"><input type="checkbox" aria-label="Enable think time" checked={!script.config.think_time?.ignore && thinkTimeType !== 'none'} onChange={event => updateField('config.think_time', { ...script.config.think_time, ignore: !event.target.checked, type: thinkTimeType === 'none' ? 'fixed' : thinkTimeType })} />Enable think time</label>
-          <p>{effectiveThinkTimeLabel(script.config)}. Think time occurs between actions; iteration pacing controls when the next iteration begins.</p>
+          {!companionRail && <p>{effectiveThinkTimeLabel(script.config)}. Think time occurs between actions; iteration pacing controls when the next iteration begins.</p>}
           <fieldset disabled={script.config.think_time?.ignore || thinkTimeType === 'none'}><legend className="sr-only">Think time settings</legend><div className="form-grid">
             <label data-catalog-path="config.think_time.type">
               <span>{runtimeConfigFieldDisplayLabel('config.think_time.type')}</span>

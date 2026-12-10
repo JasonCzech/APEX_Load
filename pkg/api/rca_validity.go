@@ -140,7 +140,8 @@ func archiveValidityInput(manifest *RunArchiveManifest, intervals []rca.Validity
 			// container's CPU against its limit.
 			CPUPct: math.Max(sample.CPUProcessPct, sample.ContainerCPUUsagePct), StealPct: sample.CPUStealPct,
 			ThrottledPeriods: sample.ContainerCPUThrottledPeriodsDelta, Periods: sample.ContainerCPUPeriodsDelta,
-			OOMKills: sample.ContainerOOMKillCountDelta,
+			OOMKills:        sample.ContainerOOMKillCountDelta,
+			CoScheduledRuns: sample.CoScheduledRuns,
 		})
 	}
 	if distributed && input.GeneratorIdentityRecorded {

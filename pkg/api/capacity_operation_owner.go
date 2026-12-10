@@ -112,7 +112,7 @@ func (o *capacityOperationOwner) transition(request *storage.ProvisioningRequest
 	}
 	leaseName := ""
 	if o.server.runner != nil && o.server.runner.durableExecutionFence {
-		leaseName = executionLeaseName
+		leaseName = o.server.runner.executionLeaseName()
 	}
 	commitWarmSize := request.Status == "success" && !isAutomaticRunCapacityRequest(request)
 	changed, err := store.CommitCapacityOperation(request, revision, token, leaseName, o.term.ownerID, o.term.generation, commitWarmSize)
@@ -140,7 +140,7 @@ func (o *capacityOperationOwner) updateIntent(intent *storage.CapacityInstanceIn
 	}
 	leaseName := ""
 	if o.server.runner != nil && o.server.runner.durableExecutionFence {
-		leaseName = executionLeaseName
+		leaseName = o.server.runner.executionLeaseName()
 	}
 	return store.UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(intent, expected, o.requestID, o.attemptToken, leaseName, o.term.ownerID, o.term.generation)
 }
@@ -148,6 +148,36 @@ func (o *capacityOperationOwner) updateIntent(intent *storage.CapacityInstanceIn
 func updateOwnedCapacityIntent(store storage.CapacityInstanceIntentStore, intent *storage.CapacityInstanceIntent, expected time.Time, owners []*capacityOperationOwner) (bool, error) {
 	if len(owners) > 0 {
 		return owners[0].updateIntent(intent, expected)
+	}
+	return store.UpdateCapacityInstanceIntentIfUnchanged(intent, expected)
+}
+
+func (s *Server) updateCapacityIntentUnderExecutionTerm(store storage.CapacityInstanceIntentStore, intent *storage.CapacityInstanceIntent, expected time.Time, owners ...*capacityOperationOwner) (bool, error) {
+	if len(owners) > 0 && owners[0] != nil {
+		return owners[0].updateIntent(intent, expected)
+	}
+	if s != nil && s.runner != nil && s.runner.durableExecutionFence {
+		fencedStore, ok := store.(interface {
+			UpdateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, time.Time, string, string, uint64) (bool, error)
+		})
+		if !ok {
+			return false, errors.New("storage does not support lease-term fenced capacity intents")
+		}
+		if s.runner.leadership == nil {
+			return false, errNotExecutionLeader
+		}
+		ownerID, generation := s.runner.leadership.executionLeaseTerm()
+		if ownerID == "" || generation == 0 || !s.runner.holdsExecutionLeadership() {
+			return false, errNotExecutionLeader
+		}
+		updated, err := fencedStore.UpdateCapacityInstanceIntentIfLeaseTermHeld(intent, expected, s.runner.executionLeaseName(), ownerID, generation)
+		if err != nil {
+			return false, err
+		}
+		if !updated && !s.runner.holdsExecutionLeadership() {
+			return false, errNotExecutionLeader
+		}
+		return updated, nil
 	}
 	return store.UpdateCapacityInstanceIntentIfUnchanged(intent, expected)
 }
@@ -204,7 +234,7 @@ func (o *capacityOperationOwner) patchGeneratorMetadata(generatorID string, patc
 	}
 	leaseName := ""
 	if o.server.runner != nil && o.server.runner.durableExecutionFence {
-		leaseName = executionLeaseName
+		leaseName = o.server.runner.executionLeaseName()
 	}
 	_, err := store.PatchGeneratorMetadataIfCapacityAttemptHeld(generatorID, patch, o.requestID, o.attemptToken, leaseName, o.term.ownerID, o.term.generation)
 	return err

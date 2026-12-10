@@ -178,6 +178,23 @@ func cloneSingleIterationScript(script *dsl.Script) *dsl.Script {
 	return &clone
 }
 
+type arrivalLagObserverKey struct{}
+
+func withArrivalLagObserver(ctx context.Context, observer func(time.Duration)) context.Context {
+	if observer == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, arrivalLagObserverKey{}, observer)
+}
+
+func arrivalLagObserverFromContext(ctx context.Context) func(time.Duration) {
+	if ctx == nil {
+		return nil
+	}
+	observer, _ := ctx.Value(arrivalLagObserverKey{}).(func(time.Duration))
+	return observer
+}
+
 func runArrivalScheduler(
 	ctx context.Context,
 	tps float64,
@@ -225,6 +242,7 @@ func runArrivalSchedulerFromOrigin(
 		}
 		return elapsed
 	}
+	arrivalLagObserver := arrivalLagObserverFromContext(ctx)
 	for arrival := 0; totalArrivals <= 0 || arrival < totalArrivals; {
 		if waitIfPaused != nil {
 			if err := waitIfPaused(ctx); err != nil {
@@ -247,6 +265,11 @@ func runArrivalSchedulerFromOrigin(
 				return
 			}
 			continue
+		}
+		if arrivalLagObserver != nil {
+			if lag := now - deadline; lag > time.Millisecond {
+				arrivalLagObserver(lag)
+			}
 		}
 
 		// Credit every arrival whose absolute active-time deadline has passed.

@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -228,9 +231,20 @@ type authMiddlewareOptions struct {
 	recorder            authAuditRecorder
 	localAuthGeneration func() string
 	debugAuthSettings   func(context.Context) (AuthSettings, error)
+	rateLimitFallback   localRateLimitFunc
 }
 
 type authMiddlewareOption func(*authMiddlewareOptions)
+
+// localRateLimitFunc meters key on this controller after the shared cache
+// failed with cause (Server.allowLocalRateLimit).
+type localRateLimitFunc func(ctx context.Context, limiter, key string, limit int, window time.Duration, cause error) (bool, int, error)
+
+// withRateLimitFallback lets a run stop by a service account be metered on
+// this controller while the shared rate-limit store is unreachable (HA-09).
+func withRateLimitFallback(fallback localRateLimitFunc) authMiddlewareOption {
+	return func(o *authMiddlewareOptions) { o.rateLimitFallback = fallback }
+}
 
 func withAuthAuditRecorder(recorder authAuditRecorder) authMiddlewareOption {
 	return func(o *authMiddlewareOptions) { o.recorder = recorder }
@@ -250,12 +264,30 @@ func isRawScriptDebugRequest(r *http.Request) bool {
 	if r == nil || r.URL == nil {
 		return false
 	}
-	path := r.URL.Path
-	if strings.HasPrefix(path, "/api/v1/script-debug/sessions/") || strings.HasPrefix(path, "/api/v1/replay/sessions/") {
+	segments, _, ok := splitEscapedPathString(r.URL.EscapedPath())
+	if !ok {
+		path := r.URL.Path
+		return strings.HasPrefix(path, "/api/v1/script-debug/sessions/") || strings.HasPrefix(path, "/api/v1/replay/sessions/")
+	}
+	if len(segments) >= 5 && segments[0] == "api" && segments[1] == "v1" &&
+		(segments[2] == "script-debug" || segments[2] == "replay") && segments[3] == "sessions" {
 		return true
 	}
-	return r.Method == http.MethodPost && strings.HasPrefix(path, "/api/v1/scripts/") &&
-		(strings.HasSuffix(path, "/debug/sessions") || strings.HasSuffix(path, "/replay/sessions"))
+	if r.Method == http.MethodPost && len(segments) >= 5 && segments[0] == "api" && segments[1] == "v1" && segments[2] == "scripts" {
+		if len(segments) == 5 && (segments[3] == "debug" || segments[3] == "replay") && segments[4] == "sessions" {
+			return true
+		}
+		if len(segments) == 6 && (segments[4] == "debug" || segments[4] == "replay") && segments[5] == "sessions" {
+			return true
+		}
+	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && len(segments) == 8 &&
+		segments[0] == "api" && segments[1] == "v1" && segments[2] == "scripts" &&
+		segments[4] == "debug" && segments[5] == "runs" &&
+		(segments[7] == "evidence" || segments[7] == "export") {
+		return true
+	}
+	return false
 }
 
 func (o authMiddlewareOptions) requestSettings(r *http.Request, fallback func() AuthSettings, store storage.Store) (AuthSettings, error) {
@@ -354,7 +386,7 @@ func authMiddleware(settings func() AuthSettings, store storage.Store, coordinat
 			if websocketRequest && resolution.AuthSettings != nil {
 				r = r.WithContext(context.WithValue(r.Context(), websocketAuthSettingsContextKey{}, *resolution.AuthSettings))
 			}
-			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount) {
+			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount, options.rateLimitFallback) {
 				return
 			}
 			if resolution.User != nil {
@@ -365,10 +397,10 @@ func authMiddleware(settings func() AuthSettings, store storage.Store, coordinat
 				if !ok {
 					return
 				}
-				if options.recorder != nil && current.Mode == authModeTrustedHeaders {
+				serveReservedMutation(w, withAuthenticatedContext(r, resolution), coordination, reservation, next)
+				if options.recorder != nil && current.Mode == authModeTrustedHeaders && !ownerMismatchIntercepted(w, r) {
 					options.recorder.recordAuthLogin(r, resolution)
 				}
-				serveReservedMutation(w, withAuthenticatedContext(r, resolution), coordination, reservation, next)
 				return
 			}
 			// authorizeAccessRequirement already wrote the response; mirror its
@@ -400,6 +432,13 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 				// unbounded audit write to the store whose admission just failed.
 				writeError(w, http.StatusServiceUnavailable, "authentication settings unavailable")
 				return
+			}
+			websocketRequest := r.Method == http.MethodGet && (r.URL.Path == "/api/v1/ws" ||
+				routePathTemplateMatches("/api/v1/tests/{id}/stream", r.URL.Path) ||
+				routePathTemplateMatches("/api/v1/script-debug/sessions/{session_id}/events", r.URL.Path) ||
+				routePathTemplateMatches("/api/v1/replay/sessions/{session_id}/events", r.URL.Path))
+			if websocketRequest {
+				r = r.WithContext(context.WithValue(r.Context(), websocketAuthSettingsContextKey{}, current))
 			}
 			requirement := accessRequirement{
 				GlobalRoles:  globalRoles,
@@ -436,7 +475,10 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 				writeError(w, http.StatusUnauthorized, err.Error())
 				return
 			}
-			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount) {
+			if websocketRequest && resolution.AuthSettings != nil {
+				r = r.WithContext(context.WithValue(r.Context(), websocketAuthSettingsContextKey{}, *resolution.AuthSettings))
+			}
+			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount, options.rateLimitFallback) {
 				return
 			}
 			if resolution.User != nil {
@@ -459,17 +501,41 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 	}
 }
 
-func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, store RateLimitStore, account *AuthenticatedServiceAccount) bool {
+func ownerMismatchIntercepted(w http.ResponseWriter, r *http.Request) bool {
+	if r != nil {
+		if state := ownerRouteAttemptStateFromContext(r.Context()); state != nil && state.mismatchCaught {
+			return true
+		}
+	}
+	return w != nil && w.Header().Get(ownerMismatchHeader) == "1"
+}
+
+func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, store RateLimitStore, account *AuthenticatedServiceAccount, fallback localRateLimitFunc) bool {
 	if store == nil || account == nil {
 		return true
+	}
+	if r != nil {
+		if _, isPeer := verifiedPeerFromContext(r.Context()); isPeer {
+			return true
+		}
+		if state := ownerRouteAttemptStateFromContext(r.Context()); state != nil && state.rateLimitChecked {
+			applyOwnerRouteRateLimitHeaders(w.Header(), state)
+			return true
+		}
 	}
 	limit := configuredAPIKeyRateLimitPerMinute()
 	if limit <= 0 {
 		return true
 	}
-	allowed, remaining, err := store.AllowRateLimit(r.Context(), "service-account:"+account.ID, limit, time.Minute)
+	key := "service-account:" + account.ID
+	allowed, remaining, err := store.AllowRateLimit(r.Context(), key, limit, time.Minute)
+	if err != nil && fallback != nil && r.Context().Err() == nil && isRunStopRequest(r) {
+		// A run must stay stoppable while Redis/Valkey is down (HA-09): its
+		// stop is metered by this controller alone until the store returns.
+		allowed, remaining, err = fallback(r.Context(), "service_account_run_stop", key, limit, time.Minute, err)
+	}
 	if err != nil {
-		slog.Warn("service account rate-limit check failed", "service_account_id", account.ID, "err", err)
+		logCacheUnavailable("service_account_rate_limit", "service account rate-limit check failed", "service_account_id", account.ID, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "service account rate-limit store unavailable")
 		return false
 	}
@@ -478,6 +544,13 @@ func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, stor
 	if !allowed {
 		writeError(w, http.StatusTooManyRequests, "service account rate limit exceeded")
 		return false
+	}
+	if r != nil {
+		if state := ownerRouteAttemptStateFromContext(r.Context()); state != nil {
+			state.rateLimitChecked = true
+			state.rateLimitHeader = strconv.Itoa(limit)
+			state.rateRemainHeader = strconv.Itoa(remaining)
+		}
 	}
 	return true
 }
@@ -503,6 +576,16 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 			strings.HasSuffix(r.URL.Path, "/convert"))) {
 		return nil, true
 	}
+	// A run stop or abort is idempotent on its run: repeating one on a
+	// stopping or ended run changes nothing and answers 200 with the run's
+	// status (a plan run stop answers 409 once every test of the plan run has
+	// ended, as this layer would for a repeated key), which a retry needs more
+	// than this layer's 409. Skipping the reservation also keeps a run
+	// stoppable while Redis/Valkey is down (HA-09), without waiting out the
+	// cache timeout first.
+	if isRunStopRequest(r) {
+		return nil, true
+	}
 	rawKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if rawKey == "" {
 		return nil, true
@@ -515,7 +598,7 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 	ownerToken := uuid.NewString()
 	reserved, err := store.ReserveIdempotencyKey(r.Context(), scope, ownerToken, configuredIdempotencyKeyTTL())
 	if err != nil {
-		slog.Warn("idempotency-key reservation failed", "actor", actor, "path", r.URL.Path, "err", err)
+		logCacheUnavailable("idempotency_reservation", "idempotency-key reservation failed", "actor", actor, "path", r.URL.Path, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "idempotency store unavailable")
 		return nil, false
 	}
@@ -524,6 +607,37 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 		return nil, false
 	}
 	return &idempotencyReservation{key: scope, ownerToken: ownerToken}, true
+}
+
+// runStopRoutePatterns are the routes that stop or abort a test run: the
+// test's own stop and abort, the CI abort, a linked remote run's stop and
+// abort, and an execution-plan run's stop. Each is idempotent on its run, so
+// none needs the shared cache. (A plan run stop only moves the plan run to
+// stopped, marking its pending entries skipped, and stops or aborts its tests
+// that have not ended; repeating it changes nothing new.)
+var runStopRoutePatterns = []string{
+	"/api/v1/tests/{id}/stop",
+	"/api/v1/tests/{id}/abort",
+	"/api/v1/ci/runs/{id}/abort",
+	"/api/v1/remotes/{id}/runs/{remote_test_id}/stop",
+	"/api/v1/remotes/{id}/runs/{remote_test_id}/abort",
+	"/api/v1/execution-plans/{id}/runs/{runId}/stop",
+}
+
+// isRunStopRequest reports whether r stops or aborts a run, the requests that
+// are served without the shared cache when Redis/Valkey is unreachable: they
+// reserve no Idempotency-Key, and a service account's rate limit for them is
+// metered by this controller alone while the shared store is down.
+func isRunStopRequest(r *http.Request) bool {
+	if r == nil || r.Method != http.MethodPost || r.URL == nil {
+		return false
+	}
+	for _, pattern := range runStopRoutePatterns {
+		if routePathTemplateMatches(pattern, r.URL.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 func serveReservedMutation(w http.ResponseWriter, r *http.Request, store IdempotencyStore, reservation *idempotencyReservation, next http.Handler) {
@@ -705,28 +819,41 @@ func userHasProjectOrParentRole(store storage.Store, user *AuthenticatedUser, pr
 // Local Test Login identities so adding the test personas cannot alter OIDC,
 // trusted-header, or service-account authorization semantics.
 func userProjectRoleGrantSource(store storage.Store, user *AuthenticatedUser, projectID string, roles ...string) (string, bool) {
+	source, ok, _ := userProjectRoleGrantSourceChecked(store, user, projectID, roles...)
+	return source, ok
+}
+
+// userProjectRoleGrantSourceChecked is userProjectRoleGrantSource that also
+// returns, when no grant was found, the store failure (other than a missing
+// row) that kept a parent-scope grant from being checked. The grant decision
+// is the same.
+func userProjectRoleGrantSourceChecked(store storage.Store, user *AuthenticatedUser, projectID string, roles ...string) (string, bool, error) {
 	if user == nil || len(roles) == 0 {
-		return "", false
+		return "", false, nil
 	}
 	projectID = normalizeProjectID(projectID)
 	if user.hasProjectRole(projectID, roles...) {
-		return "project", true
+		return "project", true, nil
 	}
 	if store == nil || (!user.LocalScopeBoundViewer && !user.EntraIdentity) {
-		return "", false
+		return "", false, nil
 	}
 	project, err := store.GetProject(projectID)
 	if err != nil || project == nil {
-		return "", false
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		return "", false, err
 	}
 	domainID := normalizeDomainID(project.DomainID)
 	if user.hasDomainRole(domainID, roles...) {
-		return "domain", true
+		return "domain", true, nil
 	}
-	if repositoryID := repositoryIDForProject(store, project); user.hasRepositoryRole(repositoryID, roles...) {
-		return "application_repository", true
+	repositoryID, err := repositoryIDForProjectChecked(store, project)
+	if user.hasRepositoryRole(repositoryID, roles...) {
+		return "application_repository", true, nil
 	}
-	return "", false
+	return "", false, err
 }
 
 func resolveRequirementProject(w http.ResponseWriter, r *http.Request, store storage.Store, requirement accessRequirement) (string, bool, bool) {
@@ -889,7 +1016,7 @@ func applyCORSOriginHeadersWithAuth(w http.ResponseWriter, r *http.Request, allo
 	if origin == "" {
 		return decision
 	}
-	w.Header().Add("Vary", "Origin")
+	appendVaryOriginOnce(w.Header())
 	if !decision.allowed {
 		return decision
 	}
@@ -902,6 +1029,20 @@ func applyCORSOriginHeadersWithAuth(w http.ResponseWriter, r *http.Request, allo
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	return decision
+}
+
+func appendVaryOriginOnce(h http.Header) {
+	if h == nil {
+		return
+	}
+	for _, existing := range h.Values("Vary") {
+		for _, tok := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "Origin") {
+				return
+			}
+		}
+	}
+	h.Add("Vary", "Origin")
 }
 
 // desktopCapabilityMiddleware protects the full desktop REST/WebSocket surface
@@ -1059,10 +1200,12 @@ func bodyLimitMiddleware(next http.Handler) http.Handler {
 // is authenticated and before authorization, whose project lookup may read
 // the whole body; anonymous requests keep the server's ReadTimeout.
 func grantLargeUploadWindow(w http.ResponseWriter, r *http.Request) {
-	if r.Body == nil || !isMutatingMethod(r.Method) || requestMaxBodyBytes(r) <= defaultMaxRequestBodyBytes {
-		return
+	if r.Body != nil && isMutatingMethod(r.Method) && requestMaxBodyBytes(r) > defaultMaxRequestBodyBytes {
+		extendLargeUploadDeadlines(w, r)
 	}
-	extendLargeUploadDeadlines(w, r)
+	if isLongSyncExecutionRequest(r) {
+		extendLongSyncWriteDeadline(w, r)
+	}
 }
 
 // extendLargeUploadDeadlines gives a request largeUploadReadWindow to deliver
@@ -1079,15 +1222,38 @@ func extendLargeUploadDeadlines(w http.ResponseWriter, r *http.Request) {
 	_ = controller.SetWriteDeadline(deadline.Add(largeUploadWriteGrace))
 }
 
+func isMultipartFormDataContentType(headerValue string) bool {
+	if strings.TrimSpace(headerValue) == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(headerValue)
+	if err == nil {
+		return strings.EqualFold(mediaType, "multipart/form-data")
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValue)), "multipart/form-data")
+}
+
 func requestMaxBodyBytes(r *http.Request) int64 {
 	limit := defaultMaxRequestBodyBytes
+	if r != nil && r.Method == http.MethodPost && r.URL != nil &&
+		routePathTemplateMatches("/api/v1/monitoring/collectors/{id}/heartbeat", r.URL.Path) {
+		return maxCollectorHeartbeatBytes
+	}
+	if r != nil && r.Method == http.MethodPost && r.URL != nil && strings.HasPrefix(r.URL.Path, "/internal/v1/commands/") {
+		cmd := strings.TrimPrefix(r.URL.Path, "/internal/v1/commands/")
+		return internalPeerCommandMaxBodyBytes(cmd)
+	}
 	// An explicit per-route MaxBodyBytes is authoritative — it may tighten the
 	// default (most import routes) OR raise it for a route that legitimately needs
 	// a larger body (e.g. streamed library archive imports up to ~512 MiB).
 	// Per-route limits are code-defined constants, not attacker-controlled.
 	if requirement, ok := accessRequirementForRequest(r); ok && requirement.MaxBodyBytes > 0 {
 		limit = requirement.MaxBodyBytes
-		if requirement.NonMultipartMaxBodyBytes > 0 && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		multipart := isMultipartFormDataContentType(r.Header.Get("Content-Type"))
+		if r.URL != nil && r.URL.Path == "/api/v1/tests/import" && multipart {
+			limit = runDatasetImportRequestMaxBodyBytes()
+		}
+		if requirement.NonMultipartMaxBodyBytes > 0 && !multipart {
 			limit = requirement.NonMultipartMaxBodyBytes
 		}
 	}
@@ -1117,7 +1283,7 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", csp)
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		if requestDirectOrPeerTLS(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		next.ServeHTTP(w, r)

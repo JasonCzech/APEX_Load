@@ -1,0 +1,20 @@
+[
+  {"name": "pg", "listen": "0.0.0.0:5432", "upstream": "postgres:5432", "enabled": true},
+  {"name": "redis", "listen": "0.0.0.0:6379", "upstream": "redis:6379", "enabled": true},
+  {"name": "gen-1", "listen": "0.0.0.0:9091", "upstream": "generator-1:9090", "enabled": true},
+  {"name": "gen-2", "listen": "0.0.0.0:9092", "upstream": "generator-2:9090", "enabled": true},
+  {"name": "gen-3", "listen": "0.0.0.0:9093", "upstream": "generator-3:9090", "enabled": true},
+  {"name": "gen-4", "listen": "0.0.0.0:9094", "upstream": "generator-4:9090", "enabled": true},
+  {"name": "peer-1", "listen": "0.0.0.0:18081", "upstream": "controller-1:8080", "enabled": true},
+  {"name": "peer-2", "listen": "0.0.0.0:18082", "upstream": "controller-2:8080", "enabled": true},
+  {"name": "peer-3", "listen": "0.0.0.0:18083", "upstream": "controller-3:8080", "enabled": true},
+  {"name": "peer-4", "listen": "0.0.0.0:18084", "upstream": "controller-4:8080", "enabled": true},
+  {"name": "slot-0-a", "listen": "0.0.0.0:19001", "upstream": "generator-1:9090", "enabled": true},
+  {"name": "slot-0-b", "listen": "0.0.0.0:19002", "upstream": "generator-2:9090", "enabled": true},
+  {"name": "slot-1-a", "listen": "0.0.0.0:19011", "upstream": "generator-3:9090", "enabled": true},
+  {"name": "slot-1-b", "listen": "0.0.0.0:19012", "upstream": "generator-4:9090", "enabled": true},
+  {"name": "slot-0-only", "listen": "0.0.0.0:19100", "upstream": "generator-1:9090", "enabled": true},
+  {"name": "slot-1-only", "listen": "0.0.0.0:19101", "upstream": "generator-2:9090", "enabled": true},
+  {"name": "slot-2-only", "listen": "0.0.0.0:19102", "upstream": "generator-3:9090", "enabled": true},
+  {"name": "slot-3-only", "listen": "0.0.0.0:19103", "upstream": "generator-4:9090", "enabled": true}
+]

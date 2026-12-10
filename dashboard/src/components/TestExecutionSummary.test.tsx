@@ -91,9 +91,9 @@ describe('TestExecutionSummary', () => {
 			)
 		})
 
-		expect(container.textContent).toContain('Live Server Telemetry')
+		expect(container.textContent).toContain('Live server telemetry')
 		expect(container.textContent).toContain('Baseline: Checkout Run - Previous (latest successful)')
-		expect(container.textContent).toContain('Server Telemetry')
+		expect(container.textContent).toContain('Server telemetry')
 		expect(container.textContent).toContain('Server 48.0 ms (+6.0 ms vs prev)')
 		expect(container.textContent).toContain('Transfer 14.0 ms (-4.0 ms vs prev)')
 		expect(container.textContent).toContain('First event 125.0 ms / max 180.0 ms (-25.0 ms vs prev)')
@@ -144,7 +144,7 @@ describe('TestExecutionSummary', () => {
 		const name = container.querySelector('.server-telemetry-name')
 		const target = container.querySelector('.server-telemetry-target')
 
-		expect(container.textContent).toContain('Live Server Telemetry')
+		expect(container.textContent).toContain('Live server telemetry')
 		expect(container.textContent).toContain('Live HTTP Response Decomposition')
 		expect(card).not.toBeNull()
 		expect(name).not.toBeNull()
@@ -1003,4 +1003,54 @@ it('explains statistical evidence without presenting an SLA failure', async () =
     expect(container.textContent).toContain('advisory (live)')
     expect(container.textContent).toContain('Baseline:')
   } finally { await act(async () => root.unmount()) }
+})
+
+it('wraps summary tables in table-viewport-wrap with data-table-pagination="off"', async () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  try {
+    const tx: TxMetrics = {
+      name: 'GET /items',
+      dependency_type: 'http',
+      dependency_target: 'api.example.test',
+      count: 10,
+      errors: 0,
+      avg_ms: 80,
+      p50_ms: 70,
+      p90_ms: 110,
+      p95_ms: 120,
+      p99_ms: 140,
+      avg_dns_ms: 5,
+      avg_connect_ms: 10,
+      avg_tls_ms: 15,
+      avg_ttfb_ms: 50,
+      server_telemetry: { samples: 10, avg_server_processing_ms: 25, avg_transfer_ms: 10 },
+    }
+    await act(async () => {
+      root.render(
+        <TestExecutionSummary
+          transactions={[tx]}
+          metrics={{
+            p50_ms: 70,
+            p90_ms: 110,
+            p95_ms: 120,
+            p99_ms: 140,
+            properties: {
+              'http.status.2xx': { name: 'http.status.2xx', count: 10, errors: 0, avg_ms: 80, p50_ms: 70, p90_ms: 110, p95_ms: 120, p99_ms: 140 },
+            },
+            dependency_health: { 'api.example.test': tx },
+            soap_operations: { GetItems: tx },
+          }}
+        />,
+      )
+    })
+    const tables = Array.from(container.querySelectorAll('table'))
+    expect(tables.length).toBeGreaterThanOrEqual(5)
+    for (const table of tables) {
+      expect(table.parentElement?.classList.contains('table-viewport-wrap')).toBe(true)
+      expect(table.getAttribute('data-table-pagination')).toBe('off')
+    }
+  } finally {
+    await act(async () => root.unmount())
+  }
 })

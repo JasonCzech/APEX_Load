@@ -36,9 +36,9 @@ func saveExecutionPlanLocked(executor testSaveExecutor, plan *ExecutionPlan) err
 			entries_json=excluded.entries_json, run_mode=excluded.run_mode, timeslot_id=excluded.timeslot_id,
 			application_id=excluded.application_id, release_id=excluded.release_id, overlap_policy=excluded.overlap_policy,
 			status=excluded.status, updated_at=excluded.updated_at, revision=execution_plans.revision+1
-			WHERE COALESCE(NULLIF(execution_plans.project_id, ''), ?) = excluded.project_id`,
+			WHERE execution_plans.project_id = excluded.project_id`,
 		plan.ID, plan.ProjectID, plan.Revision, plan.Name, plan.Description, string(entriesJSON), plan.RunMode,
-		plan.TimeslotID, plan.ApplicationID, plan.ReleaseID, plan.OverlapPolicy, plan.Status, plan.CreatedAt, plan.UpdatedAt, DefaultProjectID)
+		nullableStringPointer(plan.TimeslotID), nullableString(plan.ApplicationID), nullableString(plan.ReleaseID), plan.OverlapPolicy, plan.Status, plan.CreatedAt, plan.UpdatedAt)
 	if err != nil {
 		plan.Revision = originalRevision
 		return err
@@ -105,7 +105,7 @@ func createExecutionPlanIfAbsentLocked(executor testSaveExecutor, plan *Executio
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO NOTHING`,
 		plan.ID, plan.ProjectID, 1, plan.Name, plan.Description, string(entriesJSON), plan.RunMode,
-		plan.TimeslotID, plan.ApplicationID, plan.ReleaseID, plan.OverlapPolicy, plan.Status, plan.CreatedAt, plan.UpdatedAt)
+		nullableStringPointer(plan.TimeslotID), nullableString(plan.ApplicationID), nullableString(plan.ReleaseID), plan.OverlapPolicy, plan.Status, plan.CreatedAt, plan.UpdatedAt)
 	if err != nil {
 		plan.Revision = originalRevision
 		return false, err
@@ -134,9 +134,9 @@ func compareAndSwapExecutionPlanLocked(executor testSaveExecutor, plan *Executio
 	result, err := executor.Exec(`UPDATE execution_plans SET
 			name = ?, description = ?, entries_json = ?, run_mode = ?,
 			timeslot_id = ?, application_id = ?, release_id = ?, overlap_policy = ?, status = ?, updated_at = ?, revision = revision + 1
-			WHERE id = ? AND revision = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?`,
+			WHERE id = ? AND revision = ? AND project_id = ?`,
 		plan.Name, plan.Description, string(entriesJSON), plan.RunMode,
-		plan.TimeslotID, plan.ApplicationID, plan.ReleaseID, plan.OverlapPolicy, plan.Status, plan.UpdatedAt, plan.ID, expectedRevision, DefaultProjectID, plan.ProjectID)
+		nullableStringPointer(plan.TimeslotID), nullableString(plan.ApplicationID), nullableString(plan.ReleaseID), plan.OverlapPolicy, plan.Status, plan.UpdatedAt, plan.ID, expectedRevision, plan.ProjectID)
 	if err != nil {
 		return false, err
 	}
@@ -195,7 +195,7 @@ func (s *SQLiteStore) CompareAndSwapExecutionPlanIfLeaseTermHeld(plan *Execution
 	return changed, err
 }
 
-const executionPlanSelect = `SELECT id, COALESCE(project_id, ''), COALESCE(revision, 1), name, COALESCE(description, ''),
+const executionPlanSelect = `SELECT id, project_id, COALESCE(revision, 1), name, COALESCE(description, ''),
 	COALESCE(entries_json, ''), COALESCE(run_mode, 'parallel'), timeslot_id, COALESCE(application_id, ''),
 	COALESCE(release_id, ''), COALESCE(overlap_policy, ''), COALESCE(status, 'draft'),
 	created_at, updated_at FROM execution_plans`
@@ -615,7 +615,7 @@ func bindExecutionPlanRunParent(executor testSaveExecutor, run *ExecutionPlanRun
 	// run transient, in-memory plans, so absence alone cannot reject a new run.
 	var planProjectID string
 	planFound := true
-	if err := executor.QueryRow(`SELECT COALESCE(project_id, '') FROM execution_plans WHERE id = ?`, run.PlanID).Scan(&planProjectID); err != nil {
+	if err := executor.QueryRow(`SELECT project_id FROM execution_plans WHERE id = ?`, run.PlanID).Scan(&planProjectID); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -628,7 +628,7 @@ func bindExecutionPlanRunParent(executor testSaveExecutor, run *ExecutionPlanRun
 	// parent plan was transient and has no durable row. This prevents an upsert
 	// or CAS from relocating an existing run across aggregate/tenant boundaries.
 	var existingPlanID, existingProjectID string
-	err := executor.QueryRow(`SELECT COALESCE(plan_id, ''), COALESCE(project_id, '')
+	err := executor.QueryRow(`SELECT COALESCE(plan_id, ''), project_id
 		FROM execution_plan_runs WHERE id = ?`, run.ID).Scan(&existingPlanID, &existingProjectID)
 	switch {
 	case err == nil:
@@ -653,7 +653,7 @@ func bindExecutionPlanRunParent(executor testSaveExecutor, run *ExecutionPlanRun
 	return nil
 }
 
-const executionPlanRunSelect = `SELECT id, COALESCE(plan_id, ''), COALESCE(project_id, ''),
+const executionPlanRunSelect = `SELECT id, COALESCE(plan_id, ''), project_id,
 	COALESCE(run_mode, 'sequential'), COALESCE(status, 'running'), COALESCE(entries_json, ''),
 	COALESCE(transition_token, ''), COALESCE(revision, 1), created_at, updated_at, completed_at FROM execution_plan_runs`
 
@@ -736,12 +736,66 @@ func (s *SQLiteStore) ListRunningExecutionPlanRuns() ([]*ExecutionPlanRun, error
 // entries_json, with no foreign key: each holds the scenario use locks
 // (scenario_use_locks.go) while it writes.
 
+// ErrExecutionPlanTimeslotInvalid refuses an execution plan whose timeslot
+// (the plan's or an entry's) is another project's reservation, as
+// ErrScheduleTimeslotInvalid does for schedules.
+var ErrExecutionPlanTimeslotInvalid = errors.New("invalid execution plan timeslot")
+
+// executionPlanTimeslotIDs names the plan's timeslot and its entries'. A
+// missing reservation is left to the plan's timeslot_id key (a reference
+// conflict) or, for an entry (inside entries_json, no key), to the run's own
+// bind.
+func executionPlanTimeslotIDs(plan *ExecutionPlan) []string {
+	var ids []string
+	if id := strings.TrimSpace(derefString(plan.TimeslotID)); id != "" {
+		ids = append(ids, id)
+	}
+	for _, entry := range plan.Entries {
+		if id := strings.TrimSpace(derefString(entry.TimeslotID)); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// withExecutionPlanWriteLocks is withProjectAndScenarioUseLocks for a plan
+// write that also checks, in storage, that every timeslot it names is a
+// reservation of the plan's project: the project is key-shared first, then
+// each reservation (FOR KEY SHARE on PostgreSQL, the lock the plan's
+// timeslot_id key takes) before any scenario row, as schedules do.
+func withExecutionPlanWriteLocks(executor testSaveExecutor, plan *ExecutionPlan, write func(testSaveExecutor) error) error {
+	return withProjectAndScenarioUseLocksThen(executor, plan.ProjectID, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+		return checkExecutionPlanTimeslotsIn(e, normalizeProjectID(plan.ProjectID), executionPlanTimeslotIDs(plan))
+	}, write)
+}
+
+func checkExecutionPlanTimeslotsIn(executor testSaveExecutor, projectID string, ids []string) error {
+	query := `SELECT project_id FROM capacity_reservations WHERE id = ?`
+	if tx, ok := executor.(*storeTx); ok && tx.dialect == storeDialectPostgres {
+		query += ` FOR KEY SHARE`
+	}
+	for _, id := range ids {
+		var owner string
+		err := executor.QueryRow(query, id).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if normalizeProjectID(owner) != projectID {
+			return fmt.Errorf("%w: timeslot %q is another project's reservation", ErrExecutionPlanTimeslotInvalid, id)
+		}
+	}
+	return nil
+}
+
 func saveExecutionPlanWithExecutor(executor testSaveExecutor, plan *ExecutionPlan) error {
 	if plan == nil {
 		return saveExecutionPlanLocked(executor, plan)
 	}
 	original := plan.Revision
-	err := withScenarioUseLocks(executor, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+	err := withExecutionPlanWriteLocks(executor, plan, func(e testSaveExecutor) error {
 		return saveExecutionPlanLocked(e, plan)
 	})
 	if err != nil {
@@ -756,7 +810,7 @@ func createExecutionPlanIfAbsentWithExecutor(executor testSaveExecutor, plan *Ex
 	}
 	original := plan.Revision
 	var created bool
-	err := withScenarioUseLocks(executor, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+	err := withExecutionPlanWriteLocks(executor, plan, func(e testSaveExecutor) error {
 		var err error
 		created, err = createExecutionPlanIfAbsentLocked(e, plan)
 		return err
@@ -774,7 +828,7 @@ func compareAndSwapExecutionPlanWithExecutor(executor testSaveExecutor, plan *Ex
 	}
 	original := plan.Revision
 	var swapped bool
-	err := withScenarioUseLocks(executor, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+	err := withExecutionPlanWriteLocks(executor, plan, func(e testSaveExecutor) error {
 		var err error
 		swapped, err = compareAndSwapExecutionPlanLocked(e, plan, expectedRevision)
 		return err
@@ -791,7 +845,7 @@ func saveExecutionPlanRunWithExecutor(executor testSaveExecutor, run *ExecutionP
 		return saveExecutionPlanRunLocked(executor, run)
 	}
 	original := run.Revision
-	err := withScenarioUseLocks(executor, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
+	err := withProjectAndScenarioUseLocks(executor, run.ProjectID, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
 		return saveExecutionPlanRunLocked(e, run)
 	})
 	if err != nil {
@@ -806,7 +860,7 @@ func createExecutionPlanRunIfAbsentWithExecutor(executor testSaveExecutor, run *
 	}
 	original := run.Revision
 	var created bool
-	err := withScenarioUseLocks(executor, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
+	err := withProjectAndScenarioUseLocks(executor, run.ProjectID, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
 		var err error
 		created, err = createExecutionPlanRunIfAbsentLocked(e, run)
 		return err
@@ -824,7 +878,7 @@ func compareAndSwapExecutionPlanRunWithExecutor(executor testSaveExecutor, run *
 	}
 	original := run.Revision
 	var swapped bool
-	err := withScenarioUseLocks(executor, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
+	err := withProjectAndScenarioUseLocks(executor, run.ProjectID, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
 		var err error
 		swapped, err = compareAndSwapExecutionPlanRunLocked(e, run, expectedRevision)
 		return err

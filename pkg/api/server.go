@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"regexp"
@@ -81,7 +83,11 @@ const maxDesktopBrowserCapabilities = 32
 
 type Server struct {
 	archiveCacheOwner archiveCacheOwner
-	prometheusClient  func(prometheus.Config, prometheus.Credentials) (*prometheus.Client, error)
+	// archiveUnavailable bounds how long a run's archive that keeps failing
+	// with a transient error of its own (errRunArchiveFailing) refuses
+	// commentary saves.
+	archiveUnavailable archiveUnavailableTracker
+	prometheusClient   func(prometheus.Config, prometheus.Credentials) (*prometheus.Client, error)
 	// elasticHTTPClient replaces the allowlisted Elasticsearch query client in tests.
 	elasticHTTPClient *http.Client
 
@@ -134,7 +140,16 @@ type Server struct {
 	importAssets              storage.ImportAssetStore
 	cache                     CacheBackend
 	controllerID              string
+	processNonce              string
+	controllerStartedAt       time.Time
+	controllerLoad            *controllerLoadSampler
+	metricsControllerLoad     *controllerLoadSampler
+	controllerHeartbeatMu     sync.Mutex
+	controllerHeartbeatCancel context.CancelFunc
+	controllerHeartbeatDone   chan struct{}
+	controllerHeartbeatWake   chan struct{}
 	haExecution               bool
+	slotTopologyMu            sync.Mutex
 	authoringMu               sync.Mutex
 	// authoringMutationMu serializes session edits, deletion, correlation
 	// write-back, and approval within one controller. The storage CAS used by
@@ -220,6 +235,14 @@ type Server struct {
 	capacityHeartbeatProbe            func(string) bool
 	reverseGenerators                 *generatorrpc.ReverseRegistry
 	reverseLifecycleMu                sync.Mutex
+	slotTargetBindMu                  sync.Mutex
+	slotTargetBindSeq                 atomic.Uint64
+	slotTargetClearSeq                uint64
+	slotTargetAppliedSeqs             map[int]uint64
+	slotPartitionFlightMu             sync.Mutex
+	slotPartitionFlights              map[int]chan struct{}
+	generatorNames                    generatorNameCache
+	generatorConfigMismatch           generatorConfigMismatchLog
 	reverseTargetMu                   sync.RWMutex
 	reverseTargetSessions             map[string]map[string]struct{}
 	reverseEnrollmentMu               sync.Mutex
@@ -237,11 +260,11 @@ type Server struct {
 	fleetCapacityOwners               map[string]*capacityOperationOwner
 	leadership                        *executionLeadership
 	activeEndpointPublisher           ExecutionEndpointPublisher
+	activeEndpointPublisherFactory    func(int) ExecutionEndpointPublisher
 	activeEndpointMu                  sync.RWMutex
-	activeEndpointPublished           bool
-	activeEndpointOwnerID             string
-	activeEndpointGeneration          uint64
-	activeEndpointLastAttempt         time.Time
+	activeEndpointSlots               map[int]*activeEndpointSlotState
+	slotEndpointPublishers            map[int]ExecutionEndpointPublisher
+	rawGeneratorTargets               []string
 	mux                               *http.ServeMux
 	backgroundMu                      sync.Mutex
 	backgroundStopping                bool
@@ -252,10 +275,15 @@ type Server struct {
 	auditRetentionCancel              context.CancelFunc
 	timeslotRetentionCancel           context.CancelFunc
 	scheduleOccurrenceRetentionCancel context.CancelFunc
+	runChangeLogPruneCancel           context.CancelFunc
+	intervalRowRetentionCancel        context.CancelFunc
 	archiveCleanupCancel              context.CancelFunc
 	archiveCleanupDone                chan struct{}
 	providerMonitoringCancel          context.CancelFunc
 	archiveFinalizationCancel         context.CancelFunc
+	testMirrorWakeCh                  chan struct{}
+	grantWakeCh                       chan struct{}
+	testMirrorCancel                  context.CancelFunc
 	archiveFinalizationWake           chan struct{}
 	archiveOrphanWake                 chan struct{}
 	archiveFinalizationDone           chan struct{}
@@ -283,7 +311,9 @@ type Server struct {
 	orphanBootAuditCancel             context.CancelFunc
 	aiAgentRequests                   *aiAgentLimiter
 	fanoutCancel                      context.CancelFunc
-	fanoutSub                         FanoutSubscription
+	localRateLimitsOnce               sync.Once // see allowSharedOrLocalRateLimit
+	localRateLimits                   *memoryCacheBackend
+	cacheProbeSucceeded               atomic.Bool // the cache was reached; see cacheBackendProbeFailureVerdict
 	generatorInventoryCancel          context.CancelFunc
 	generatorDiscovery                *generatorDiscovery
 	discoveryCancel                   context.CancelFunc
@@ -308,6 +338,11 @@ type Server struct {
 	metricsServer                     *http.Server
 	metricsServerStopped              bool
 	metricsBoundAddr                  string
+	peerListenAddr                    string
+	peerServer                        *http.Server
+	peerGate                          *startupGateListener
+	peerServerStopped                 bool
+	peerBoundAddr                     string
 	desktopMode                       bool
 	desktopCapability                 string
 	desktopLocalSessionToken          string
@@ -369,6 +404,9 @@ type Server struct {
 	// post-takeover provider sweep (execution_recovery.go).
 	executionRecovery executionRecoveryState
 	capacitySweep     capacityTakeoverSweep
+	// executionLeaseView shares the bounded lease-row read behind the
+	// execution-readiness holder and the lease metrics (HA-13).
+	executionLeaseView executionLeaseObserver
 	// executionRecoveryGiveUp and executionRecoveryStep are private fixture
 	// seams; production leaves them zero (executionRecoveryGiveUpAfter and
 	// runExecutionRecoverySteps).
@@ -406,6 +444,94 @@ type Server struct {
 
 	semaphoresOnce sync.Once
 	semaphores     serverSemaphores
+
+	// interruptedRunResolution tracks this term's interrupted-run settle loop
+	// (runInterruptedRunResolution); interruptedRunResolutionSettle, when
+	// set, replaces its first delay (tests only).
+	interruptedRunResolution       interruptedRunResolutionLoop
+	interruptedRunResolutionSettle time.Duration
+
+	// wrappingKey is the outcome of the start-up check of this controller's
+	// wrapping key against the installation (wrapping_key_check.go).
+	wrappingKey wrappingKeyCheck
+
+	scaleOutEnabled            bool
+	scaleOutAutoscaling        bool
+	scaleOutMaxSlots           int
+	scaleOutStandbys           int
+	scaleOutPeerKeyFile        string
+	scaleOutPeerScheme         string
+	scaleOutPeerCAFile         string
+	scaleOutPeerTLSServerName  string
+	tlsCertFile                string
+	tlsKeyFile                 string
+	peerKeyRing                *peerKeyRingStore
+	executionLeaseViewsMu      sync.Mutex
+	executionLeaseViews        map[int]*executionLeaseObserver
+	slotPeerCacheMu            sync.Mutex
+	slotPeerCache              map[int]slotPeerCacheEntry
+	peerUnreachableMu          sync.RWMutex
+	peerUnreachableUntil       map[string]time.Time
+	fanoutSubscribed           atomic.Bool
+	fanoutLossMu               sync.Mutex
+	fanoutLossTimer            *time.Timer
+	fanoutLossGrace            time.Duration
+	peerTransportOnce          sync.Once
+	peerTransport              *http.Transport
+	peerTransportErr           error
+	peerWSTransportOnce        sync.Once
+	peerWSTransport            *http.Transport
+	peerWSTransportErr         error
+	peerLongTransportOnce      sync.Once
+	peerLongTransport          *http.Transport
+	peerLongTransportErr       error
+	peerNonceMu                sync.Mutex
+	peerLiveControllerMu       sync.Mutex
+	peerBusyWarnAt             atomic.Int64
+	peerSettingsRefreshAt      atomic.Int64
+	peerLiveControllerSeen     map[string]time.Time
+	peerSeenNonces             map[string]time.Time
+	peerNonceLastSweep         time.Time
+	scaleOutStateMu            sync.RWMutex
+	scaleOutState              storage.ControllerScaleState
+	scaleOutStateLoaded        bool
+	maxObservedScaleOutSlots   int
+	scaleOutAutoscalerCancel   context.CancelFunc
+	scaleOutDemandMu           sync.Mutex
+	scaleOutSessionRefusalAt   time.Time
+	scaleOutPlacementDemand    time.Time
+	scaleOutHighLoadTicks      int
+	scaleOutEmptyTicks         map[int]int
+	fixedModeReserveMu         sync.Mutex
+	fixedModeReserveCache      *fixedModeReserveInputs
+	orphanRecoveryCacheMu      sync.Mutex
+	orphanRecoveryCache        map[int]orphanRecoveryCacheEntry
+	retiringStandbyID          string
+	retiringStandbySince       time.Time
+	retireBackoffUntil         time.Time
+	retireFailures             int
+	retireStopped              bool
+	retireStoppedAt            time.Time
+	retireStoppedKey           retireFloorKey
+	releaseConfirmMisses       atomic.Int32
+	retiringPodCostMu          sync.Mutex
+	retiringPodCostPatched     bool
+	retiringPodCostName        string
+	retiringPodCostInitChecked bool
+	readinessCacheMu           sync.Mutex
+	readinessCachedChecks      map[string]cachedReadinessCheck
+	scaleOutSlotInstanceMu     sync.Mutex
+	scaleOutLastSlotInstances  map[int]storage.ControllerInstanceRecord
+	pendingSweptTombstonesMu   sync.Mutex
+	pendingSweptTombstones     map[string]storage.SweptReplaySessionTombstone
+
+	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
+	// read the whole pool (data_pool_row_query.go).
+	dataPoolRowQuerySlotsOnce sync.Once
+	dataPoolRowQuerySlots     chan struct{}
+	// dataPoolRowQueryWait overrides how long a row query waits for a slot
+	// (tests only; zero means dataPoolRowQueryGateWait).
+	dataPoolRowQueryWait time.Duration
 }
 
 type serverSemaphores struct {
@@ -597,11 +723,29 @@ type ServerConfig struct {
 	// performs test execution. Requires a store that supports scheduler leases
 	// (SQLite or PostgreSQL). Off by default (single-active controller).
 	HAExecutionLeadership bool
+	// ScaleOutEnabled enables multi-controller execution slots, request
+	// forwarding, and worker session hosting when HA + PostgreSQL + Redis/Valkey
+	// + peer authentication key are configured.
+	ScaleOutEnabled           bool
+	ScaleOutAutoscaling       bool
+	ScaleOutMaxSlots          int
+	ScaleOutStandbys          int
+	ScaleOutPeerKeyFile       string
+	ScaleOutPeerScheme        string
+	ScaleOutPeerCAFile        string
+	ScaleOutPeerTLSServerName string
+	// ScaleOutPeerListenAddr (APEXLOAD_CONTROLLER_PEER_ADDR, e.g. ":8090")
+	// serves the peer hop on a separate listener that no ingress-facing
+	// Service exposes. Empty keeps the peer hop on the API listener.
+	ScaleOutPeerListenAddr string
+	TLSCertFile            string
+	TLSKeyFile             string
 	// ActiveEndpointPublisher maintains the selectorless Kubernetes Service used
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
 	// all-replica Service.
-	ActiveEndpointPublisher ExecutionEndpointPublisher
+	ActiveEndpointPublisher        ExecutionEndpointPublisher
+	ActiveEndpointPublisherFactory func(slot int) ExecutionEndpointPublisher
 	// TracingStatus reports whether process-level OTLP export was successfully
 	// initialized. The zero value is the deliberately disabled default.
 	TracingStatus telemetry.Status
@@ -615,7 +759,7 @@ type scriptRecordingLeadershipRepairStore interface {
 }
 
 func (s *Server) repairScriptRecordingsOnLeadershipAcquire() error {
-	if s == nil || s.store == nil {
+	if s == nil || s.store == nil || (s.runner != nil && s.runner.runnerExecutionSlot() != 0) {
 		return nil
 	}
 	repairStore, ok := s.store.(scriptRecordingLeadershipRepairStore)
@@ -657,6 +801,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	controllerID := controllerInstanceID()
 	if cacheBackendIsRemote(cache.Info().Backend) {
+		hub.ConfigureRemoteFanout(true)
 		hub.SetFanout(cache, controllerID, cache.Info().FanoutChannel)
 	}
 	// Under HA leader election, build the coordinator BEFORE the runner so its
@@ -666,15 +811,30 @@ func NewServer(cfg ServerConfig) *Server {
 	var runnerOpts []TestRunnerOption
 	if cfg.HAExecutionLeadership {
 		if leaseStore, ok := cfg.Store.(executionLeaseStore); ok && leaseStore != nil {
-			leadership = newExecutionLeadership(leaseStore, controllerID)
+			maxSlots := 1
+			if cfg.ScaleOutEnabled {
+				if cfg.ScaleOutMaxSlots > 1 {
+					maxSlots = cfg.ScaleOutMaxSlots
+				} else if cfg.ScaleOutMaxSlots == 0 {
+					maxSlots = 8
+				}
+			}
+			leadership = newMultiSlotExecutionLeadership(leaseStore, controllerID, maxSlots)
+			leadership.scaleOutEnabled = cfg.ScaleOutEnabled
 			runnerOpts = append(runnerOpts, WithExecutionLeadership(leadership))
 		} else {
 			slog.Warn("HA execution leadership requested but the store does not support scheduler leases; running single-active")
 		}
 	}
+	rawGeneratorTargets := append([]string(nil), cfg.GeneratorTargets...)
 	staticTargets, discoverySpecs := splitGeneratorTargets(cfg.GeneratorTargets)
+	if cfg.ScaleOutEnabled {
+		// Wait for slot acquisition + disjointness validation before binding targets.
+		staticTargets = nil
+		discoverySpecs = nil
+	}
 	var distributedBackend *distributedExecutionBackend
-	if cfg.EnableDynamicGenerators || len(staticTargets) > 0 || len(discoverySpecs) > 0 {
+	if cfg.EnableDynamicGenerators || len(cfg.GeneratorTargets) > 0 || cfg.ScaleOutEnabled {
 		distributedBackend = newDistributedExecutionBackend(staticTargets, cfg.GeneratorTimeout, nil)
 		distributedBackend.enableRunSupervision(cfg.GeneratorRunSupervisionTTL, cfg.GeneratorRunSupervisionRenew)
 		distributedBackend.ApplyGeneratorDrainStates(loadGeneratorDrainStates(cfg.Store))
@@ -686,11 +846,18 @@ func NewServer(cfg ServerConfig) *Server {
 		records = candidate
 	}
 	wrapper := cfg.BrunoArtifactWrapper
+	// A wrapping key that is configured but cannot be built (a malformed or
+	// conflicting active or previous key) keeps this controller from leading
+	// and fails readiness; with no key configured at all it is only a warning.
+	var wrappingConfigErr error
 	if wrapper == nil && records != nil && projectSecretStore == nil {
 		if configured, wrapperErr := keywrap.NewConfiguredKeyWrapper(cfg.DesktopMode); wrapperErr == nil {
 			wrapper = configured
 		} else {
 			slog.Warn("encrypted project secret store is unavailable", "error", wrapperErr)
+			if keywrap.WrappingKeyConfigured() {
+				wrappingConfigErr = wrapperErr
+			}
 		}
 	}
 	if projectSecretStore == nil {
@@ -728,6 +895,7 @@ func NewServer(cfg ServerConfig) *Server {
 	secretReferenceMutations := &projectMutationCoordinator{}
 	secretReferenceMutations.configureDurableLease(cfg.Store)
 	runnerOpts = append(runnerOpts,
+		WithScaleOut(cfg.ScaleOutEnabled, cfg.ScaleOutMaxSlots),
 		WithProjectSecretStore(projectSecretStore),
 		WithApplicationSecretStore(applicationSecretStore),
 		withSecretReferenceMutationCoordinator(secretReferenceMutations),
@@ -740,7 +908,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.setLiveStateStore(cache)
 	startupAuthSettings := normalizeAuthSettings(runner.GetSystemSettings().Auth)
 	var discovery *generatorDiscovery
-	if distributedBackend != nil && len(discoverySpecs) > 0 {
+	if distributedBackend != nil && (len(discoverySpecs) > 0 || cfg.ScaleOutEnabled) {
 		discovery = newGeneratorDiscovery(staticTargets, discoverySpecs, distributedBackend)
 	}
 	proxyAddr := strings.TrimSpace(cfg.ProxyAddr)
@@ -756,72 +924,94 @@ func NewServer(cfg ServerConfig) *Server {
 		RequireLoopback:  cfg.DesktopMode,
 	})
 	browserRecording := NewBrowserRecordingManager(hub)
-	browserRecording.SetHARArtifactDir(runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	browserRecording.SetHARArtifactDir(runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
 
 	scheduler := newScenarioScheduler(runner)
 	startupCtx, startupCancel := context.WithCancel(context.Background())
 	s := &Server{
-		hub:                         hub,
-		runner:                      runner,
-		archiveCacheOwner:           archiveCacheOwner{caches: runner.archiveReadCaches()},
-		startupAuthSettings:         startupAuthSettings,
-		startupAuthSettingsSet:      true,
-		settingsService:             newTestRunnerSystemSettingsService(runner),
-		archiveService:              newTestRunnerArchiveService(runner, cfg.Store),
-		schedulingService:           newTestRunnerSchedulingService(runner, scheduler),
-		executionPlanService:        newTestRunnerExecutionPlanService(runner, cfg.Store),
-		objectRepositoryService:     newTestRunnerObjectRepositoryService(runner, cfg.Store),
-		correlationRulesetService:   newTestRunnerCorrelationRulesetService(runner, cfg.Store),
-		scheduler:                   scheduler,
-		browserReplay:               NewBrowserReplayManager(hub),
-		replayArtifacts:             newReplayArtifactRuntime(cfg.Store, currentArchiveBackend()),
-		scriptDebug:                 NewScriptDebugManager(hub),
-		replaySessionReservations:   make(map[string]replaySessionReservation),
-		replaySessionLeaseTTL:       defaultReplaySessionLeaseTTL,
-		browserRecording:            browserRecording,
-		browserInstall:              newBrowserInstallState(),
-		recorder:                    rec,
-		store:                       cfg.Store,
-		nativeReconciliationStore:   cfg.Store,
-		cache:                       cache,
-		controllerID:                controllerID,
-		haExecution:                 cfg.HAExecutionLeadership,
-		authoring:                   make(map[string]*storage.AuthoringSession),
-		importDraftOwner:            importreview.NewMemoryDraftOwner(),
-		libraryRemotes:              make(map[string]*LibraryRemote),
-		libraryLinks:                make(map[string]*librarySyncLink),
-		libraryCreds:                cfg.LibraryCredentials,
-		slaWaivers:                  make(map[string][]*storage.ReleaseSLAWaiver),
-		resultImports:               make(map[string]*storage.ExternalResultImport),
-		githubTokens:                make(map[string]githubCachedToken),
-		ciOIDCProviders:             make(map[string]*ciOIDCProviderRuntime),
-		ciOIDCExchanges:             make(map[string]ciOIDCExchangeCacheEntry),
-		collectorMetrics:            newCollectorMetricStore(),
-		fleetProvisioningActive:     make(map[string]string),
-		leadership:                  leadership,
-		activeEndpointPublisher:     cfg.ActiveEndpointPublisher,
-		mux:                         http.NewServeMux(),
-		desktopMode:                 cfg.DesktopMode,
-		desktopCapability:           desktopCapability,
-		desktopBootstrapNonces:      make(map[string]desktopBrowserBootstrap),
-		desktopBrowserCapabilities:  make(map[string]desktopBrowserCapability),
-		desktopBrowserDownloads:     make(map[string]desktopBrowserDownloadGrant),
-		desktopOIDCStates:           make(map[string]desktopOIDCStateGrant),
-		desktopGitHubStates:         make(map[string]desktopGitHubStateGrant),
-		bridgeMode:                  cfg.BridgeMode,
-		desktopAppData:              cfg.DesktopAppDataPath,
-		desktopLogPath:              cfg.DesktopLogPath,
-		importAssetDir:              resolveImportAssetDir(cfg),
-		brunoImportSessions:         make(map[string]*brunoImportSession),
-		brunoArtifactDir:            strings.TrimSpace(cfg.BrunoArtifactDir),
-		brunoArtifactWrapper:        cfg.BrunoArtifactWrapper,
-		projectSecretStore:          projectSecretStore,
-		applicationSecretStore:      applicationSecretStore,
-		secretReferenceMutations:    secretReferenceMutations,
-		protectedSourceSessions:     protectedSourceSessions,
-		sourceSecretSessions:        make(map[string]*sourceSecretSession),
-		sourceSecretSessionLifetime: sourceSecretSessionTTL,
-		bindScope:                   cfg.BindScope,
+		hub:                            hub,
+		runner:                         runner,
+		archiveCacheOwner:              archiveCacheOwner{caches: runner.archiveReadCaches()},
+		startupAuthSettings:            startupAuthSettings,
+		startupAuthSettingsSet:         true,
+		settingsService:                newTestRunnerSystemSettingsService(runner),
+		archiveService:                 newTestRunnerArchiveService(runner, cfg.Store),
+		schedulingService:              newTestRunnerSchedulingService(runner, scheduler),
+		executionPlanService:           newTestRunnerExecutionPlanService(runner, cfg.Store),
+		objectRepositoryService:        newTestRunnerObjectRepositoryService(runner, cfg.Store),
+		correlationRulesetService:      newTestRunnerCorrelationRulesetService(runner, cfg.Store),
+		scheduler:                      scheduler,
+		browserReplay:                  NewBrowserReplayManager(hub),
+		replayArtifacts:                newReplayArtifactRuntime(cfg.Store, currentArchiveBackend()),
+		scriptDebug:                    NewScriptDebugManager(hub),
+		replaySessionReservations:      make(map[string]replaySessionReservation),
+		replaySessionLeaseTTL:          defaultReplaySessionLeaseTTL,
+		browserRecording:               browserRecording,
+		browserInstall:                 newBrowserInstallState(),
+		recorder:                       rec,
+		store:                          cfg.Store,
+		nativeReconciliationStore:      cfg.Store,
+		cache:                          cache,
+		controllerID:                   controllerID,
+		processNonce:                   newControllerProcessNonce(),
+		controllerStartedAt:            time.Now().UTC(),
+		controllerLoad:                 newControllerLoadSampler(),
+		metricsControllerLoad:          newControllerLoadSampler(),
+		haExecution:                    cfg.HAExecutionLeadership,
+		scaleOutEnabled:                cfg.ScaleOutEnabled,
+		scaleOutAutoscaling:            cfg.ScaleOutAutoscaling,
+		scaleOutMaxSlots:               cfg.ScaleOutMaxSlots,
+		scaleOutStandbys:               cfg.ScaleOutStandbys,
+		scaleOutPeerKeyFile:            strings.TrimSpace(cfg.ScaleOutPeerKeyFile),
+		scaleOutPeerScheme:             strings.ToLower(strings.TrimSpace(cfg.ScaleOutPeerScheme)),
+		scaleOutPeerCAFile:             strings.TrimSpace(cfg.ScaleOutPeerCAFile),
+		scaleOutPeerTLSServerName:      strings.TrimSpace(cfg.ScaleOutPeerTLSServerName),
+		tlsCertFile:                    strings.TrimSpace(cfg.TLSCertFile),
+		tlsKeyFile:                     strings.TrimSpace(cfg.TLSKeyFile),
+		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
+		peerListenAddr:                 strings.TrimSpace(cfg.ScaleOutPeerListenAddr),
+		executionLeaseViews:            make(map[int]*executionLeaseObserver),
+		slotPeerCache:                  make(map[int]slotPeerCacheEntry),
+		authoring:                      make(map[string]*storage.AuthoringSession),
+		importDraftOwner:               importreview.NewMemoryDraftOwner(),
+		libraryRemotes:                 make(map[string]*LibraryRemote),
+		libraryLinks:                   make(map[string]*librarySyncLink),
+		libraryCreds:                   cfg.LibraryCredentials,
+		slaWaivers:                     make(map[string][]*storage.ReleaseSLAWaiver),
+		resultImports:                  make(map[string]*storage.ExternalResultImport),
+		githubTokens:                   make(map[string]githubCachedToken),
+		ciOIDCProviders:                make(map[string]*ciOIDCProviderRuntime),
+		ciOIDCExchanges:                make(map[string]ciOIDCExchangeCacheEntry),
+		collectorMetrics:               newCollectorMetricStore(),
+		fleetProvisioningActive:        make(map[string]string),
+		leadership:                     leadership,
+		activeEndpointPublisher:        cfg.ActiveEndpointPublisher,
+		activeEndpointPublisherFactory: cfg.ActiveEndpointPublisherFactory,
+		activeEndpointSlots:            make(map[int]*activeEndpointSlotState),
+		slotEndpointPublishers:         make(map[int]ExecutionEndpointPublisher),
+		rawGeneratorTargets:            rawGeneratorTargets,
+		mux:                            http.NewServeMux(),
+		desktopMode:                    cfg.DesktopMode,
+		desktopCapability:              desktopCapability,
+		desktopBootstrapNonces:         make(map[string]desktopBrowserBootstrap),
+		desktopBrowserCapabilities:     make(map[string]desktopBrowserCapability),
+		desktopBrowserDownloads:        make(map[string]desktopBrowserDownloadGrant),
+		desktopOIDCStates:              make(map[string]desktopOIDCStateGrant),
+		desktopGitHubStates:            make(map[string]desktopGitHubStateGrant),
+		bridgeMode:                     cfg.BridgeMode,
+		desktopAppData:                 cfg.DesktopAppDataPath,
+		desktopLogPath:                 cfg.DesktopLogPath,
+		importAssetDir:                 resolveImportAssetDir(cfg),
+		brunoImportSessions:            make(map[string]*brunoImportSession),
+		brunoArtifactDir:               strings.TrimSpace(cfg.BrunoArtifactDir),
+		brunoArtifactWrapper:           cfg.BrunoArtifactWrapper,
+		projectSecretStore:             projectSecretStore,
+		applicationSecretStore:         applicationSecretStore,
+		secretReferenceMutations:       secretReferenceMutations,
+		protectedSourceSessions:        protectedSourceSessions,
+		sourceSecretSessions:           make(map[string]*sourceSecretSession),
+		sourceSecretSessionLifetime:    sourceSecretSessionTTL,
+		bindScope:                      cfg.BindScope,
 
 		generatorDiscovery:      discovery,
 		k8sRestart:              normalizeK8sRestartSettings(cfg.K8sRestart),
@@ -841,40 +1031,86 @@ func NewServer(cfg ServerConfig) *Server {
 		semaphores:              newServerSemaphores(),
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
+	runner.scaleOutEnabled = cfg.ScaleOutEnabled
+	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
+	runner.slotCandidateProvider = s.listSlotPlacementCandidates
+	runner.boundSlotCandidateProvider = s.listSlotPlacementCandidatesForBoundSlot
+	runner.scaleOutDemandHook = s.noteScaleOutDemand
+	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
+	runner.peerCommandCaller = s.postInternalPeerCommand
+	if hub != nil {
+		runner.fanoutStateChanged = func() {
+			s.launchBackground(func() {
+				hub.ReconcileFanoutBackedClients()
+			})
+		}
+	}
+	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
+	s.configureSavedScriptDebugRunPruner(cfg.Store)
 	runner.prometheusPrepare = s.verifyPreparedPrometheus
 	runner.dynatracePrepare = s.verifyPreparedDynatrace
 	runner.elasticPrepare = s.verifyPreparedElastic
 	hub.SetOriginAuthProvider(s.authSettingsForOrigin)
 	if leadership != nil {
-		leadership.setOnLoss(func() {
+		leadership.setOnTermLoss(func(lostGeneration uint64) {
 			s.clearActiveExecutionEndpoint()
+			s.clearBoundSlotGeneratorTargets()
+			s.triggerControllerInstanceHeartbeat()
+			if s.hub != nil {
+				s.launchBackground(func() {
+					s.hub.ReconcileFanoutBackedClients()
+				})
+			}
 			// The epoch cancellation stops the scan; closing a slow directory
 			// stream must not delay generator teardown on lease loss.
 			go runner.closeOrphanArchiveScanner()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx); err != nil {
+			// Continue-policy runs the ended term could hand over are detached
+			// without a stop on every loss path, not only a graceful one (HA-01).
+			if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx, lostGeneration); err != nil {
 				slog.Error("failed to tear down stale runtimes after execution leadership loss", "err", err)
 			}
 		})
 		leadership.setOnAcquire(s.recoverExecutionLeadership)
+		leadership.setOnFastForward(func(slot int) {
+			if err := s.bindAndValidateSlotGeneratorTargets(slot); err != nil {
+				slog.Warn("failed to rebind generator targets after Q3 lease fast-forward", "slot", slot, "error", err)
+			}
+		})
 		leadership.setOnAdmit(func() {
 			// Restore adopted runtimes before publishing normal execution readiness.
 			runner.resumeAdoptedRuns()
+			isPrimary := runner.runnerExecutionSlot() == 0
 			s.publishActiveExecutionEndpoint()
+			s.triggerControllerInstanceHeartbeat()
+			s.generatorDiscovery.trigger()
 			_, generation := leadership.executionLeaseTerm()
 			s.launchBackground(func() {
-				runner.ReconcilePendingTests()
+				if isPrimary {
+					runner.ReconcilePendingTests()
+				} else if s.scaleOutEnabled {
+					runner.notifyPrimaryPromotionWake("", "worker_slot_admitted")
+				}
 				s.wakeArchiveFinalizationRetry()
 			})
 			s.launchBackground(func() {
 				s.runCapacityTakeoverRecovery(generation)
 			})
-			s.launchBackground(func() {
-				s.runInterruptedRunResolution(generation)
-			})
+			s.startInterruptedRunResolution(generation)
 		})
+		// A run held as interrupted after the settle loop finished (a late
+		// hold) restarts it for the term.
+		wake := s.wakeInterruptedRunResolution
+		runner.interruptedRunHeldHook.Store(&wake)
+		if cfg.ScaleOutEnabled {
+			leadership.setSlotContendFilter(s.isControllerSlotContentionAllowed)
+			leadership.setMaxSlots(s.effectiveMaxSlots())
+		}
+	}
+	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
+		s.generatorDiscovery.shouldRun = runner.holdsExecutionLeadership
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -971,7 +1207,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	s.httpServer = &http.Server{
 		Addr:           cfg.Addr,
-		Handler:        telemetry.HTTPMiddleware(securityHeadersMiddleware(handler)),
+		Handler:        s.peerVerifyMiddleware(telemetry.HTTPMiddleware(securityHeadersMiddleware(handler))),
 		ReadTimeout:    apiServerReadTimeout,
 		WriteTimeout:   apiServerWriteTimeout,
 		IdleTimeout:    120 * time.Second,
@@ -1004,6 +1240,24 @@ func (s *Server) authSettingsForRequest() AuthSettings {
 		return normalizeAuthSettings(AuthSettings{})
 	}
 	current := s.authSettingsForRuntime(s.runner.GetSystemSettings().Auth)
+	if productionMode() && isAuthBypassMode(current.Mode) {
+		durable, _, err := resolveEntraAuthority(context.Background(), current, s.store)
+		if err != nil {
+			return normalizeAuthSettings(AuthSettings{Mode: authModeTrustedHeaders})
+		}
+		return durable
+	}
+	return current
+}
+
+// authSettingsForPeerSigning resolves authentication settings from the durable
+// store so forwarded-header HMAC canonicalization stays consistent across
+// replicas immediately after an admin updates custom auth.*_header names.
+func (s *Server) authSettingsForPeerSigning() AuthSettings {
+	if s == nil || s.runner == nil {
+		return normalizeAuthSettings(AuthSettings{})
+	}
+	current := s.authSettingsForRuntime(s.runner.GetSystemSettingsDurable().Auth)
 	if productionMode() && isAuthBypassMode(current.Mode) {
 		durable, _, err := resolveEntraAuthority(context.Background(), current, s.store)
 		if err != nil {
@@ -1067,8 +1321,8 @@ func (s *Server) specializedProjectScopedAuth(
 	extraOpts ...authMiddlewareOption,
 ) func(http.Handler) http.Handler {
 	access := mustSpecializedRouteAccessProfile(profileName)
-	opts := make([]authMiddlewareOption, 0, 2+len(extraOpts))
-	opts = append(opts, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration))
+	opts := make([]authMiddlewareOption, 0, 3+len(extraOpts))
+	opts = append(opts, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withRateLimitFallback(s.allowLocalRateLimit))
 	opts = append(opts, extraOpts...)
 	mw := s.projectMutationCoordinatedAuth(projectScopedAuthMiddleware(
 		s.authSettingsForRequest,
@@ -1091,14 +1345,18 @@ func (s *Server) routes(allowedOrigins []string) {
 	// sentinel) before auth, inside CORS so a browser can read the 400.
 	cors := func(next http.Handler) http.Handler { return baseCORS(rejectAllProjectsSentinelQuery(next)) }
 	log := loggingMiddleware
-	baseAuth := authMiddleware(s.authSettingsForRequest, s.store, s.cache, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withDebugAuthSettings(s.debugHTTPAuthSettings))
+	baseAuth := authMiddleware(s.authSettingsForRequest, s.store, s.cache, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withDebugAuthSettings(s.debugHTTPAuthSettings), withRateLimitFallback(s.allowLocalRateLimit))
 	auth := s.projectMutationCoordinatedAuth(baseAuth)
 	ciAuth := s.ciAuthMiddleware(baseAuth)
 	ciMutationAuth := s.projectMutationCoordinatedAuth(ciAuth)
 	const browserRecordingFeature = "script_builder.browser_recording"
 	recorderSessionLookup := resolveRecorderSessionProjectID(s.recorder)
-	browserReplaySessionLookup := resolveBrowserReplaySessionProjectID(s.browserReplay, s.replayArtifacts)
-	scriptDebugSessionLookup := resolveScriptDebugSessionProjectID(s.scriptDebug)
+	var lookupStore storage.Store
+	if s.scaleOutEnabled {
+		lookupStore = s.store
+	}
+	browserReplaySessionLookup := resolveBrowserReplaySessionProjectIDWithStore(s.browserReplay, s.replayArtifacts, lookupStore)
+	scriptDebugSessionLookup := resolveScriptDebugSessionProjectID(s.scriptDebug, lookupStore)
 	browserRecordingSessionLookup := resolveBrowserRecordingSessionProjectID(s)
 	recorderViewAuth := s.specializedProjectScopedAuth("recorderViewAuth", resolveRecorderListProjectID, browserRecordingFeature)
 	recorderCreateAuth := s.specializedProjectScopedAuth("recorderCreateAuth", resolveRecorderCreateProjectID, browserRecordingFeature)
@@ -1112,9 +1370,10 @@ func (s *Server) routes(allowedOrigins []string) {
 	browserRecordingSessionViewAuth := s.specializedProjectScopedAuth("browserRecordingSessionViewAuth", browserRecordingSessionLookup, browserRecordingFeature)
 	browserRecordingSessionEditAuth := s.specializedProjectScopedAuth("browserRecordingSessionEditAuth", browserRecordingSessionLookup, browserRecordingFeature)
 	standardRouteMiddleware := apiRouteMiddlewareStack{
-		cors: cors,
-		log:  log,
-		auth: auth,
+		cors:      cors,
+		log:       log,
+		auth:      auth,
+		routeWrap: s.wrapCatalogRoute,
 		specialized: map[string]func(http.Handler) http.Handler{
 			"recorderViewAuth":                recorderViewAuth,
 			"recorderCreateAuth":              recorderCreateAuth,
@@ -1131,160 +1390,163 @@ func (s *Server) routes(allowedOrigins []string) {
 	}
 
 	// Controller-native GitHub Actions discovery, authentication, and run API.
-	s.mux.Handle("GET /.well-known/apexload-ci", cors(log(http.HandlerFunc(s.handleCIWellKnown))))
-	s.mux.Handle("POST /api/v1/auth/ci/github/exchange", cors(log(http.HandlerFunc(s.handleGitHubCIExchange))))
-	s.mux.Handle("POST /api/v1/ci/runs", cors(log(ciMutationAuth(http.HandlerFunc(s.handleCreateCIRun)))))
-	s.mux.Handle("GET /api/v1/ci/runs/{id}", cors(log(ciAuth(http.HandlerFunc(s.handleGetCIRun)))))
-	s.mux.Handle("GET /api/v1/ci/runs/{id}/agent-brief", cors(log(ciAuth(http.HandlerFunc(s.handleGetCIRunAgentBrief)))))
-	s.mux.Handle("POST /api/v1/ci/runs/{id}/abort", cors(log(ciMutationAuth(http.HandlerFunc(s.handleAbortCIRun)))))
+	s.mux.Handle("GET /.well-known/apexload-ci", cors(log(s.withOwnerRouting("GET /.well-known/apexload-ci", http.HandlerFunc(s.handleCIWellKnown)))))
+	s.mux.Handle("POST /api/v1/auth/ci/github/exchange", cors(log(s.withOwnerRouting("POST /api/v1/auth/ci/github/exchange", http.HandlerFunc(s.handleGitHubCIExchange)))))
+	s.mux.Handle("POST /api/v1/ci/runs", cors(log(s.withOwnerRouting("POST /api/v1/ci/runs", ciMutationAuth(http.HandlerFunc(s.handleCreateCIRun))))))
+	s.mux.Handle("GET /api/v1/ci/runs/{id}", cors(log(s.withOwnerRouting("GET /api/v1/ci/runs/{id}", ciAuth(http.HandlerFunc(s.handleGetCIRun))))))
+	s.mux.Handle("GET /api/v1/ci/runs/{id}/agent-brief", cors(log(s.withOwnerRouting("GET /api/v1/ci/runs/{id}/agent-brief", ciAuth(http.HandlerFunc(s.handleGetCIRunAgentBrief))))))
+	s.mux.Handle("POST /api/v1/ci/runs/{id}/abort", cors(log(s.withOwnerRouting("POST /api/v1/ci/runs/{id}/abort", ciMutationAuth(http.HandlerFunc(s.handleAbortCIRun))))))
 
 	// Test lifecycle and archive endpoints.
-	s.mux.Handle("POST /api/v1/domains", cors(log(auth(http.HandlerFunc(s.handleCreateDomain)))))
-	s.mux.Handle("GET /api/v1/domains", cors(log(auth(http.HandlerFunc(s.handleListDomains)))))
-	s.mux.Handle("GET /api/v1/domains/{id}", cors(log(auth(http.HandlerFunc(s.handleGetDomain)))))
-	s.mux.Handle("GET /api/v1/domains/{id}/features", cors(log(auth(http.HandlerFunc(s.handleGetDomainFeatures)))))
-	s.mux.Handle("PUT /api/v1/domains/{id}/features", cors(log(auth(http.HandlerFunc(s.handleUpdateDomainFeatures)))))
-	s.mux.Handle("PUT /api/v1/domains/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateDomain)))))
-	s.mux.Handle("DELETE /api/v1/domains/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteDomain)))))
-	s.mux.Handle("GET /api/v1/domains/{id}/application-repository", cors(log(auth(http.HandlerFunc(s.handleGetApplicationRepository)))))
-	s.mux.Handle("PUT /api/v1/domains/{id}/application-repository", cors(log(auth(http.HandlerFunc(s.handleUpdateApplicationRepository)))))
-	s.mux.Handle("GET /api/v1/domains/{id}/application-repository/categories", cors(log(auth(http.HandlerFunc(s.handleListRepositoryCategories)))))
-	s.mux.Handle("POST /api/v1/domains/{id}/application-repository/categories", cors(log(auth(http.HandlerFunc(s.handleCreateRepositoryCategory)))))
-	s.mux.Handle("PUT /api/v1/application-repository/categories/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateRepositoryCategory)))))
-	s.mux.Handle("DELETE /api/v1/application-repository/categories/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteRepositoryCategory)))))
+	s.mux.Handle("POST /api/v1/domains", cors(log(s.withOwnerRouting("POST /api/v1/domains", auth(http.HandlerFunc(s.handleCreateDomain))))))
+	s.mux.Handle("GET /api/v1/domains", cors(log(s.withOwnerRouting("GET /api/v1/domains", auth(http.HandlerFunc(s.handleListDomains))))))
+	s.mux.Handle("GET /api/v1/domains/{id}", cors(log(s.withOwnerRouting("GET /api/v1/domains/{id}", auth(http.HandlerFunc(s.handleGetDomain))))))
+	s.mux.Handle("GET /api/v1/domains/{id}/features", cors(log(s.withOwnerRouting("GET /api/v1/domains/{id}/features", auth(http.HandlerFunc(s.handleGetDomainFeatures))))))
+	s.mux.Handle("PUT /api/v1/domains/{id}/features", cors(log(s.withOwnerRouting("PUT /api/v1/domains/{id}/features", auth(http.HandlerFunc(s.handleUpdateDomainFeatures))))))
+	s.mux.Handle("PUT /api/v1/domains/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/domains/{id}", auth(http.HandlerFunc(s.handleUpdateDomain))))))
+	s.mux.Handle("DELETE /api/v1/domains/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/domains/{id}", auth(http.HandlerFunc(s.handleDeleteDomain))))))
+	s.mux.Handle("GET /api/v1/domains/{id}/application-repository", cors(log(s.withOwnerRouting("GET /api/v1/domains/{id}/application-repository", auth(http.HandlerFunc(s.handleGetApplicationRepository))))))
+	s.mux.Handle("PUT /api/v1/domains/{id}/application-repository", cors(log(s.withOwnerRouting("PUT /api/v1/domains/{id}/application-repository", auth(http.HandlerFunc(s.handleUpdateApplicationRepository))))))
+	s.mux.Handle("GET /api/v1/domains/{id}/application-repository/categories", cors(log(s.withOwnerRouting("GET /api/v1/domains/{id}/application-repository/categories", auth(http.HandlerFunc(s.handleListRepositoryCategories))))))
+	s.mux.Handle("POST /api/v1/domains/{id}/application-repository/categories", cors(log(s.withOwnerRouting("POST /api/v1/domains/{id}/application-repository/categories", auth(http.HandlerFunc(s.handleCreateRepositoryCategory))))))
+	s.mux.Handle("PUT /api/v1/application-repository/categories/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/application-repository/categories/{id}", auth(http.HandlerFunc(s.handleUpdateRepositoryCategory))))))
+	s.mux.Handle("DELETE /api/v1/application-repository/categories/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/application-repository/categories/{id}", auth(http.HandlerFunc(s.handleDeleteRepositoryCategory))))))
 
-	s.mux.Handle("POST /api/v1/applications", cors(log(auth(http.HandlerFunc(s.handleCreateApplication)))))
-	s.mux.Handle("GET /api/v1/applications", cors(log(auth(http.HandlerFunc(s.handleListApplications)))))
-	s.mux.Handle("GET /api/v1/applications/{id}", cors(log(auth(http.HandlerFunc(s.handleGetApplication)))))
-	s.mux.Handle("PUT /api/v1/applications/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateApplication)))))
-	s.mux.Handle("DELETE /api/v1/applications/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteApplication)))))
-	s.mux.Handle("GET /api/v1/applications/{id}/secrets", cors(log(auth(http.HandlerFunc(s.handleListApplicationSecrets)))))
-	s.mux.Handle("POST /api/v1/applications/{id}/secrets", cors(log(auth(http.HandlerFunc(s.handleCreateApplicationSecrets)))))
-	s.mux.Handle("POST /api/v1/applications/{id}/secrets/status", cors(log(auth(http.HandlerFunc(s.handleApplicationSecretStatus)))))
-	s.mux.Handle("GET /api/v1/applications/{id}/secrets/{name}/usage", cors(log(auth(http.HandlerFunc(s.handleApplicationSecretUsage)))))
-	s.mux.Handle("PUT /api/v1/applications/{id}/secrets/{name}", cors(log(auth(http.HandlerFunc(s.handleRotateApplicationSecret)))))
-	s.mux.Handle("PUT /api/v1/applications/{id}/secrets/{name}/bound-values", cors(log(auth(http.HandlerFunc(s.handleUpdateApplicationSecretBoundValues)))))
-	s.mux.Handle("GET /api/v1/applications/{id}/load-comparison", cors(log(auth(http.HandlerFunc(s.handleGetApplicationLoadComparison)))))
-	s.mux.Handle("POST /api/v1/applications/{id}/releases", cors(log(auth(http.HandlerFunc(s.handleCreateRelease)))))
-	s.mux.Handle("GET /api/v1/applications/{id}/releases", cors(log(auth(http.HandlerFunc(s.handleListReleases)))))
-	s.mux.Handle("GET /api/v1/releases/{id}", cors(log(auth(http.HandlerFunc(s.handleGetRelease)))))
-	s.mux.Handle("PUT /api/v1/releases/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateRelease)))))
-	s.mux.Handle("POST /api/v1/releases/{id}/archive", cors(log(auth(http.HandlerFunc(s.handleArchiveRelease)))))
-	s.mux.Handle("GET /api/v1/releases/{id}/trend", cors(log(auth(http.HandlerFunc(s.handleGetReleaseTrend)))))
-	s.mux.Handle("GET /api/v1/releases/{id}/trend/export", cors(log(auth(http.HandlerFunc(s.handleGetReleaseTrendExport)))))
-	s.mux.Handle("GET /api/v1/releases/{id}/sla-governance", cors(log(auth(http.HandlerFunc(s.handleGetReleaseSLAGovernance)))))
-	s.mux.Handle("POST /api/v1/releases/{id}/sla-governance/waivers", cors(log(auth(http.HandlerFunc(s.handleCreateReleaseSLAWaiver)))))
-	s.mux.Handle("DELETE /api/v1/releases/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteRelease)))))
+	s.mux.Handle("POST /api/v1/applications", cors(log(s.withOwnerRouting("POST /api/v1/applications", auth(http.HandlerFunc(s.handleCreateApplication))))))
+	s.mux.Handle("GET /api/v1/applications", cors(log(s.withOwnerRouting("GET /api/v1/applications", auth(http.HandlerFunc(s.handleListApplications))))))
+	s.mux.Handle("GET /api/v1/applications/{id}", cors(log(s.withOwnerRouting("GET /api/v1/applications/{id}", auth(http.HandlerFunc(s.handleGetApplication))))))
+	s.mux.Handle("PUT /api/v1/applications/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/applications/{id}", auth(http.HandlerFunc(s.handleUpdateApplication))))))
+	s.mux.Handle("DELETE /api/v1/applications/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/applications/{id}", auth(http.HandlerFunc(s.handleDeleteApplication))))))
+	s.mux.Handle("GET /api/v1/applications/{id}/secrets", cors(log(s.withOwnerRouting("GET /api/v1/applications/{id}/secrets", auth(http.HandlerFunc(s.handleListApplicationSecrets))))))
+	s.mux.Handle("POST /api/v1/applications/{id}/secrets", cors(log(s.withOwnerRouting("POST /api/v1/applications/{id}/secrets", auth(http.HandlerFunc(s.handleCreateApplicationSecrets))))))
+	s.mux.Handle("POST /api/v1/applications/{id}/secrets/status", cors(log(s.withOwnerRouting("POST /api/v1/applications/{id}/secrets/status", auth(http.HandlerFunc(s.handleApplicationSecretStatus))))))
+	s.mux.Handle("GET /api/v1/applications/{id}/secrets/{name}/usage", cors(log(s.withOwnerRouting("GET /api/v1/applications/{id}/secrets/{name}/usage", auth(http.HandlerFunc(s.handleApplicationSecretUsage))))))
+	s.mux.Handle("PUT /api/v1/applications/{id}/secrets/{name}", cors(log(s.withOwnerRouting("PUT /api/v1/applications/{id}/secrets/{name}", auth(http.HandlerFunc(s.handleRotateApplicationSecret))))))
+	s.mux.Handle("PUT /api/v1/applications/{id}/secrets/{name}/bound-values", cors(log(s.withOwnerRouting("PUT /api/v1/applications/{id}/secrets/{name}/bound-values", auth(http.HandlerFunc(s.handleUpdateApplicationSecretBoundValues))))))
+	s.mux.Handle("GET /api/v1/applications/{id}/load-comparison", cors(log(s.withOwnerRouting("GET /api/v1/applications/{id}/load-comparison", auth(http.HandlerFunc(s.handleGetApplicationLoadComparison))))))
+	s.mux.Handle("POST /api/v1/applications/{id}/releases", cors(log(s.withOwnerRouting("POST /api/v1/applications/{id}/releases", auth(http.HandlerFunc(s.handleCreateRelease))))))
+	s.mux.Handle("GET /api/v1/applications/{id}/releases", cors(log(s.withOwnerRouting("GET /api/v1/applications/{id}/releases", auth(http.HandlerFunc(s.handleListReleases))))))
+	s.mux.Handle("GET /api/v1/releases/{id}", cors(log(s.withOwnerRouting("GET /api/v1/releases/{id}", auth(http.HandlerFunc(s.handleGetRelease))))))
+	s.mux.Handle("PUT /api/v1/releases/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/releases/{id}", auth(http.HandlerFunc(s.handleUpdateRelease))))))
+	s.mux.Handle("POST /api/v1/releases/{id}/archive", cors(log(s.withOwnerRouting("POST /api/v1/releases/{id}/archive", auth(http.HandlerFunc(s.handleArchiveRelease))))))
+	s.mux.Handle("GET /api/v1/releases/{id}/trend", cors(log(s.withOwnerRouting("GET /api/v1/releases/{id}/trend", auth(http.HandlerFunc(s.handleGetReleaseTrend))))))
+	s.mux.Handle("GET /api/v1/releases/{id}/trend/export", cors(log(s.withOwnerRouting("GET /api/v1/releases/{id}/trend/export", auth(http.HandlerFunc(s.handleGetReleaseTrendExport))))))
+	s.mux.Handle("GET /api/v1/releases/{id}/sla-governance", cors(log(s.withOwnerRouting("GET /api/v1/releases/{id}/sla-governance", auth(http.HandlerFunc(s.handleGetReleaseSLAGovernance))))))
+	s.mux.Handle("POST /api/v1/releases/{id}/sla-governance/waivers", cors(log(s.withOwnerRouting("POST /api/v1/releases/{id}/sla-governance/waivers", auth(http.HandlerFunc(s.handleCreateReleaseSLAWaiver))))))
+	s.mux.Handle("DELETE /api/v1/releases/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/releases/{id}", auth(http.HandlerFunc(s.handleDeleteRelease))))))
 
-	s.mux.Handle("POST /api/v1/projects", cors(log(auth(http.HandlerFunc(s.handleCreateProject)))))
-	s.mux.Handle("GET /api/v1/projects", cors(log(auth(http.HandlerFunc(s.handleListProjects)))))
-	s.mux.Handle("GET /api/v1/projects/{id}", cors(log(auth(http.HandlerFunc(s.handleGetProject)))))
-	s.mux.Handle("PUT /api/v1/projects/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateProject)))))
-	s.mux.Handle("DELETE /api/v1/projects/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteProject)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/secrets", cors(log(auth(http.HandlerFunc(s.handleListProjectSecrets)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/secrets/{name}/usage", cors(log(auth(http.HandlerFunc(s.handleProjectSecretUsage)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/secrets/status", cors(log(auth(http.HandlerFunc(s.handleProjectSecretStatus)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/secrets", cors(log(auth(http.HandlerFunc(s.handleCreateProjectSecrets)))))
-	s.mux.Handle("PUT /api/v1/projects/{id}/secrets/{name}", cors(log(auth(http.HandlerFunc(s.handleRotateProjectSecret)))))
-	s.mux.Handle("PUT /api/v1/projects/{id}/secrets/{name}/bound-values", cors(log(auth(http.HandlerFunc(s.handleUpdateProjectSecretBoundValues)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/elk-connections", cors(log(auth(http.HandlerFunc(s.handleCreateELKConnection)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/elk-connections", cors(log(auth(http.HandlerFunc(s.handleListELKConnections)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", cors(log(auth(http.HandlerFunc(s.handleGetELKConnection)))))
-	s.mux.Handle("PUT /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", cors(log(auth(http.HandlerFunc(s.handleUpdateELKConnection)))))
-	s.mux.Handle("DELETE /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", cors(log(auth(http.HandlerFunc(s.handleDeleteELKConnection)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}/test", cors(log(auth(http.HandlerFunc(s.handleTestELKConnection)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/dynatrace-connections", cors(log(auth(http.HandlerFunc(s.handleCreateDynatraceConnection)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/dynatrace-connections", cors(log(auth(http.HandlerFunc(s.handleListDynatraceConnections)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", cors(log(auth(http.HandlerFunc(s.handleGetDynatraceConnection)))))
-	s.mux.Handle("PUT /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", cors(log(auth(http.HandlerFunc(s.handleUpdateDynatraceConnection)))))
-	s.mux.Handle("DELETE /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", cors(log(auth(http.HandlerFunc(s.handleDeleteDynatraceConnection)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}/test", cors(log(auth(http.HandlerFunc(s.handleTestDynatraceConnection)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/github/policy", cors(log(auth(http.HandlerFunc(s.handleGetProjectGitHubPolicy)))))
-	s.mux.Handle("PUT /api/v1/projects/{id}/github/policy", cors(log(auth(http.HandlerFunc(s.handleUpdateProjectGitHubPolicy)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/releases", cors(log(auth(http.HandlerFunc(s.handleCreateProjectRelease)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/releases", cors(log(auth(http.HandlerFunc(s.handleListProjectReleases)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/live-tables", cors(log(auth(http.HandlerFunc(s.handleListProjectLiveTables)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/live-tables", cors(log(auth(http.HandlerFunc(s.handleCreateProjectLiveTable)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/live-tables/{tableID}", cors(log(auth(http.HandlerFunc(s.handleGetProjectLiveTable)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/live-tables/{tableID}/rows", cors(log(auth(http.HandlerFunc(s.handleProjectLiveTableRows)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/live-tables/{tableID}/export", cors(log(auth(http.HandlerFunc(s.handleExportProjectLiveTable)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/mutations", cors(log(auth(http.HandlerFunc(s.handleMutateProjectLiveTable)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/lifecycle", cors(log(auth(http.HandlerFunc(s.handleProjectLiveTableLifecycle)))))
-	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/save-as-pool", cors(log(auth(http.HandlerFunc(s.handleSaveProjectLiveTableAsPool)))))
-	s.mux.Handle("POST /api/v1/projects/{pid}/folders", cors(log(auth(http.HandlerFunc(s.handleCreateFolder)))))
-	s.mux.Handle("GET /api/v1/projects/{pid}/folders", cors(log(auth(http.HandlerFunc(s.handleListFolders)))))
-	s.mux.Handle("PUT /api/v1/folders/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateFolder)))))
-	s.mux.Handle("DELETE /api/v1/folders/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteFolder)))))
+	s.mux.Handle("POST /api/v1/projects", cors(log(s.withOwnerRouting("POST /api/v1/projects", auth(http.HandlerFunc(s.handleCreateProject))))))
+	s.mux.Handle("GET /api/v1/projects", cors(log(s.withOwnerRouting("GET /api/v1/projects", auth(http.HandlerFunc(s.handleListProjects))))))
+	s.mux.Handle("GET /api/v1/projects/{id}", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}", auth(http.HandlerFunc(s.handleGetProject))))))
+	s.mux.Handle("PUT /api/v1/projects/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/projects/{id}", auth(http.HandlerFunc(s.handleUpdateProject))))))
+	s.mux.Handle("DELETE /api/v1/projects/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/projects/{id}", auth(http.HandlerFunc(s.handleDeleteProject))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/secrets", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/secrets", auth(http.HandlerFunc(s.handleListProjectSecrets))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/secrets/{name}/usage", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/secrets/{name}/usage", auth(http.HandlerFunc(s.handleProjectSecretUsage))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/secrets/status", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/secrets/status", auth(http.HandlerFunc(s.handleProjectSecretStatus))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/secrets", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/secrets", auth(http.HandlerFunc(s.handleCreateProjectSecrets))))))
+	s.mux.Handle("PUT /api/v1/projects/{id}/secrets/{name}", cors(log(s.withOwnerRouting("PUT /api/v1/projects/{id}/secrets/{name}", auth(http.HandlerFunc(s.handleRotateProjectSecret))))))
+	s.mux.Handle("PUT /api/v1/projects/{id}/secrets/{name}/bound-values", cors(log(s.withOwnerRouting("PUT /api/v1/projects/{id}/secrets/{name}/bound-values", auth(http.HandlerFunc(s.handleUpdateProjectSecretBoundValues))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/elk-connections", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/monitoring/elk-connections", auth(http.HandlerFunc(s.handleCreateELKConnection))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/elk-connections", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/monitoring/elk-connections", auth(http.HandlerFunc(s.handleListELKConnections))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", auth(http.HandlerFunc(s.handleGetELKConnection))))))
+	s.mux.Handle("PUT /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", cors(log(s.withOwnerRouting("PUT /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", auth(http.HandlerFunc(s.handleUpdateELKConnection))))))
+	s.mux.Handle("DELETE /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", cors(log(s.withOwnerRouting("DELETE /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}", auth(http.HandlerFunc(s.handleDeleteELKConnection))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}/test", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}/test", auth(http.HandlerFunc(s.handleTestELKConnection))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/dynatrace-connections", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/monitoring/dynatrace-connections", auth(http.HandlerFunc(s.handleCreateDynatraceConnection))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/dynatrace-connections", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/monitoring/dynatrace-connections", auth(http.HandlerFunc(s.handleListDynatraceConnections))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", auth(http.HandlerFunc(s.handleGetDynatraceConnection))))))
+	s.mux.Handle("PUT /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", cors(log(s.withOwnerRouting("PUT /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", auth(http.HandlerFunc(s.handleUpdateDynatraceConnection))))))
+	s.mux.Handle("DELETE /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", cors(log(s.withOwnerRouting("DELETE /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}", auth(http.HandlerFunc(s.handleDeleteDynatraceConnection))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}/test", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}/test", auth(http.HandlerFunc(s.handleTestDynatraceConnection))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/github/policy", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/github/policy", auth(http.HandlerFunc(s.handleGetProjectGitHubPolicy))))))
+	s.mux.Handle("PUT /api/v1/projects/{id}/github/policy", cors(log(s.withOwnerRouting("PUT /api/v1/projects/{id}/github/policy", auth(http.HandlerFunc(s.handleUpdateProjectGitHubPolicy))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/releases", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/releases", auth(http.HandlerFunc(s.handleCreateProjectRelease))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/releases", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/releases", auth(http.HandlerFunc(s.handleListProjectReleases))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/live-tables", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/live-tables", auth(http.HandlerFunc(s.handleListProjectLiveTables))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/live-tables", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/live-tables", auth(http.HandlerFunc(s.handleCreateProjectLiveTable))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/live-tables/{tableID}", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/live-tables/{tableID}", auth(http.HandlerFunc(s.handleGetProjectLiveTable))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/live-tables/{tableID}/rows", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/live-tables/{tableID}/rows", auth(http.HandlerFunc(s.handleProjectLiveTableRows))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/live-tables/{tableID}/export", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/live-tables/{tableID}/export", auth(http.HandlerFunc(s.handleExportProjectLiveTable))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/mutations", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/live-tables/{tableID}/mutations", auth(http.HandlerFunc(s.handleMutateProjectLiveTable))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/lifecycle", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/live-tables/{tableID}/lifecycle", auth(http.HandlerFunc(s.handleProjectLiveTableLifecycle))))))
+	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/save-as-pool", cors(log(s.withOwnerRouting("POST /api/v1/projects/{id}/live-tables/{tableID}/save-as-pool", auth(http.HandlerFunc(s.handleSaveProjectLiveTableAsPool))))))
+	s.mux.Handle("POST /api/v1/projects/{pid}/folders", cors(log(s.withOwnerRouting("POST /api/v1/projects/{pid}/folders", auth(http.HandlerFunc(s.handleCreateFolder))))))
+	s.mux.Handle("GET /api/v1/projects/{pid}/folders", cors(log(s.withOwnerRouting("GET /api/v1/projects/{pid}/folders", auth(http.HandlerFunc(s.handleListFolders))))))
+	s.mux.Handle("PUT /api/v1/folders/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/folders/{id}", auth(http.HandlerFunc(s.handleUpdateFolder))))))
+	s.mux.Handle("DELETE /api/v1/folders/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/folders/{id}", auth(http.HandlerFunc(s.handleDeleteFolder))))))
 
-	s.mux.Handle("POST /api/v1/tests", cors(log(auth(http.HandlerFunc(s.handleCreateTest)))))
-	s.mux.Handle("POST /api/v1/tests/estimate", cors(log(auth(http.HandlerFunc(s.handleEstimateTest)))))
-	s.mux.Handle("POST /api/v1/tests/preflight", cors(log(auth(http.HandlerFunc(s.handlePreflightTest)))))
-	s.mux.Handle("GET /api/v1/tests", cors(log(auth(http.HandlerFunc(s.handleListTests)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/live-tables", cors(log(auth(http.HandlerFunc(s.handleListLiveTables)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/live-tables/{tableID}/rows", cors(log(auth(http.HandlerFunc(s.handleLiveTableRows)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/live-tables/{tableID}/export", cors(log(auth(http.HandlerFunc(s.handleExportLiveTable)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/live-tables/{tableID}/finalize", cors(log(auth(http.HandlerFunc(s.handleFinalizeLiveTable)))))
-	s.mux.Handle("GET /api/v1/tests/{id}", cors(log(auth(http.HandlerFunc(s.handleGetTest)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/manifest", cors(log(auth(http.HandlerFunc(s.handleGetTestManifest)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/sla-status", cors(log(auth(http.HandlerFunc(s.handleGetTestSLAStatus)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/report", cors(log(auth(http.HandlerFunc(s.handleGetTestHTMLReport)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/report/annotations", cors(log(auth(http.HandlerFunc(s.handleGetReportAnnotations)))))
-	s.mux.Handle("PUT /api/v1/tests/{id}/report/annotations", cors(log(auth(http.HandlerFunc(s.handleSaveReportAnnotations)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/notes", cors(log(auth(http.HandlerFunc(s.handleListTestNotes)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/notes", cors(log(auth(http.HandlerFunc(s.handleCreateTestNote)))))
-	s.mux.Handle("PATCH /api/v1/tests/{id}/notes/{note_id}", cors(log(auth(http.HandlerFunc(s.handleUpdateTestNote)))))
-	s.mux.Handle("DELETE /api/v1/tests/{id}/notes/{note_id}", cors(log(auth(http.HandlerFunc(s.handleDeleteTestNote)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/start", cors(log(auth(http.HandlerFunc(s.handleStartTest)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/comparison-baseline/pin", cors(log(auth(http.HandlerFunc(s.handlePinComparisonBaseline)))))
-	s.mux.Handle("DELETE /api/v1/tests/{id}/comparison-baseline/pin", cors(log(auth(http.HandlerFunc(s.handleUnpinComparisonBaseline)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/stop", cors(log(auth(http.HandlerFunc(s.handleStopTest)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/abort", cors(log(auth(http.HandlerFunc(s.handleAbortTest)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/pause", cors(log(auth(http.HandlerFunc(s.handlePauseTest)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/resume", cors(log(auth(http.HandlerFunc(s.handleResumeTest)))))
-	s.mux.Handle("PATCH /api/v1/tests/{id}/vusers", cors(log(auth(http.HandlerFunc(s.handleScaleVUsers)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/groups/{group}/runtime-settings", cors(log(auth(http.HandlerFunc(s.handleGetTestGroupRuntimeSettings)))))
-	s.mux.Handle("PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings", cors(log(auth(http.HandlerFunc(s.handleUpdateTestGroupRuntimeSettings)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/groups/{group}/parameters", cors(log(auth(http.HandlerFunc(s.handleGetTestGroupParameters)))))
-	s.mux.Handle("PUT /api/v1/tests/{id}/groups/{group}/parameters", cors(log(auth(http.HandlerFunc(s.handleUpdateTestGroupParameters)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/inputs", cors(log(auth(http.HandlerFunc(s.handleGetTestInputs)))))
-	s.mux.Handle("PATCH /api/v1/tests/{id}/goal-targets", cors(log(auth(http.HandlerFunc(s.handleUpdateGoalTarget)))))
-	s.mux.Handle("PATCH /api/v1/tests/{id}/duration", cors(log(auth(http.HandlerFunc(s.handleAdjustDuration)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/runtime-adjustments/preview", cors(log(auth(http.HandlerFunc(s.handlePreviewRuntimeAdjustment)))))
-	s.mux.Handle("PATCH /api/v1/tests/{id}/runtime-adjustments", cors(log(auth(http.HandlerFunc(s.handleApplyRuntimeAdjustment)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/telemetry-policy-segments", cors(log(auth(http.HandlerFunc(s.handleListTelemetryPolicySegments)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/telemetry-policy-segments", cors(log(auth(http.HandlerFunc(s.handleAppendTelemetryPolicySegment)))))
-	s.mux.Handle("DELETE /api/v1/tests/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteTest)))))
-	s.mux.Handle("PATCH /api/v1/tests/{id}/move", cors(log(auth(http.HandlerFunc(s.handleMoveTest)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/metrics", cors(log(auth(http.HandlerFunc(s.handleGetMetrics)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/errors/evidence", cors(log(auth(http.HandlerFunc(s.handleGetLiveErrorEvidence)))))
-	s.mux.Handle("GET /api/v1/tests/{id}/transactions/live/{event_id}", cors(log(auth(http.HandlerFunc(s.handleGetLiveTransactionDetail)))))
+	s.mux.Handle("POST /api/v1/tests", cors(log(s.withOwnerRouting("POST /api/v1/tests", auth(http.HandlerFunc(s.handleCreateTest))))))
+	s.mux.Handle("POST /api/v1/tests/estimate", cors(log(s.withOwnerRouting("POST /api/v1/tests/estimate", auth(http.HandlerFunc(s.handleEstimateTest))))))
+	s.mux.Handle("POST /api/v1/tests/preflight", cors(log(s.withOwnerRouting("POST /api/v1/tests/preflight", auth(http.HandlerFunc(s.handlePreflightTest))))))
+	s.mux.Handle("GET /api/v1/tests", cors(log(s.withOwnerRouting("GET /api/v1/tests", auth(http.HandlerFunc(s.handleListTests))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/live-tables", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/live-tables", auth(http.HandlerFunc(s.handleListLiveTables))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/live-tables/{tableID}/rows", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/live-tables/{tableID}/rows", auth(http.HandlerFunc(s.handleLiveTableRows))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/live-tables/{tableID}/export", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/live-tables/{tableID}/export", auth(http.HandlerFunc(s.handleExportLiveTable))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/live-tables/{tableID}/finalize", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/live-tables/{tableID}/finalize", auth(http.HandlerFunc(s.handleFinalizeLiveTable))))))
+	s.mux.Handle("GET /api/v1/tests/{id}", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}", auth(http.HandlerFunc(s.handleGetTest))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/manifest", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/manifest", auth(http.HandlerFunc(s.handleGetTestManifest))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/sla-status", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/sla-status", auth(http.HandlerFunc(s.handleGetTestSLAStatus))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/report", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/report", auth(http.HandlerFunc(s.handleGetTestHTMLReport))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/report/annotations", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/report/annotations", auth(http.HandlerFunc(s.handleGetReportAnnotations))))))
+	s.mux.Handle("PUT /api/v1/tests/{id}/report/annotations", cors(log(s.withOwnerRouting("PUT /api/v1/tests/{id}/report/annotations", auth(http.HandlerFunc(s.handleSaveReportAnnotations))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/notes", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/notes", auth(http.HandlerFunc(s.handleListTestNotes))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/notes", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/notes", auth(http.HandlerFunc(s.handleCreateTestNote))))))
+	s.mux.Handle("PATCH /api/v1/tests/{id}/notes/{note_id}", cors(log(s.withOwnerRouting("PATCH /api/v1/tests/{id}/notes/{note_id}", auth(http.HandlerFunc(s.handleUpdateTestNote))))))
+	s.mux.Handle("DELETE /api/v1/tests/{id}/notes/{note_id}", cors(log(s.withOwnerRouting("DELETE /api/v1/tests/{id}/notes/{note_id}", auth(http.HandlerFunc(s.handleDeleteTestNote))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/start", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/start", auth(http.HandlerFunc(s.handleStartTest))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/comparison-baseline/pin", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/comparison-baseline/pin", auth(http.HandlerFunc(s.handlePinComparisonBaseline))))))
+	s.mux.Handle("DELETE /api/v1/tests/{id}/comparison-baseline/pin", cors(log(s.withOwnerRouting("DELETE /api/v1/tests/{id}/comparison-baseline/pin", auth(http.HandlerFunc(s.handleUnpinComparisonBaseline))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/stop", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/stop", auth(http.HandlerFunc(s.handleStopTest))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/abort", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/abort", auth(http.HandlerFunc(s.handleAbortTest))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/pause", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/pause", auth(http.HandlerFunc(s.handlePauseTest))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/resume", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/resume", auth(http.HandlerFunc(s.handleResumeTest))))))
+	s.mux.Handle("PATCH /api/v1/tests/{id}/vusers", cors(log(s.withOwnerRouting("PATCH /api/v1/tests/{id}/vusers", auth(http.HandlerFunc(s.handleScaleVUsers))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/groups/{group}/runtime-settings", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/groups/{group}/runtime-settings", auth(http.HandlerFunc(s.handleGetTestGroupRuntimeSettings))))))
+	s.mux.Handle("PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings", cors(log(s.withOwnerRouting("PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings", auth(http.HandlerFunc(s.handleUpdateTestGroupRuntimeSettings))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/groups/{group}/parameters", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/groups/{group}/parameters", auth(http.HandlerFunc(s.handleGetTestGroupParameters))))))
+	s.mux.Handle("PUT /api/v1/tests/{id}/groups/{group}/parameters", cors(log(s.withOwnerRouting("PUT /api/v1/tests/{id}/groups/{group}/parameters", auth(http.HandlerFunc(s.handleUpdateTestGroupParameters))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/inputs", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/inputs", auth(http.HandlerFunc(s.handleGetTestInputs))))))
+	s.mux.Handle("PATCH /api/v1/tests/{id}/goal-targets", cors(log(s.withOwnerRouting("PATCH /api/v1/tests/{id}/goal-targets", auth(http.HandlerFunc(s.handleUpdateGoalTarget))))))
+	s.mux.Handle("PATCH /api/v1/tests/{id}/duration", cors(log(s.withOwnerRouting("PATCH /api/v1/tests/{id}/duration", auth(http.HandlerFunc(s.handleAdjustDuration))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/runtime-adjustments/preview", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/runtime-adjustments/preview", auth(http.HandlerFunc(s.handlePreviewRuntimeAdjustment))))))
+	s.mux.Handle("PATCH /api/v1/tests/{id}/runtime-adjustments", cors(log(s.withOwnerRouting("PATCH /api/v1/tests/{id}/runtime-adjustments", auth(http.HandlerFunc(s.handleApplyRuntimeAdjustment))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/telemetry-policy-segments", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/telemetry-policy-segments", auth(http.HandlerFunc(s.handleListTelemetryPolicySegments))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/telemetry-policy-segments", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/telemetry-policy-segments", auth(http.HandlerFunc(s.handleAppendTelemetryPolicySegment))))))
+	s.mux.Handle("DELETE /api/v1/tests/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/tests/{id}", auth(http.HandlerFunc(s.handleDeleteTest))))))
+	s.mux.Handle("PATCH /api/v1/tests/{id}/move", cors(log(s.withOwnerRouting("PATCH /api/v1/tests/{id}/move", auth(http.HandlerFunc(s.handleMoveTest))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/metrics", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/metrics", auth(http.HandlerFunc(s.handleGetMetrics))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/errors/evidence", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/errors/evidence", auth(http.HandlerFunc(s.handleGetLiveErrorEvidence))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/transactions/live/{event_id}", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/transactions/live/{event_id}", auth(http.HandlerFunc(s.handleGetLiveTransactionDetail))))))
 	s.registerAPIRouteCatalog(runArchiveAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(archiveRetentionAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(powerBIAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(aiAgentAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(adminSupportAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(confluenceAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(reportsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(recordingProfileAPIRouteCatalog, standardRouteMiddleware)
 
 	// Reusable scenario definitions.
-	s.mux.Handle("POST /api/v1/scenarios", cors(log(auth(http.HandlerFunc(s.handleCreateScenario)))))
-	s.mux.Handle("GET /api/v1/scenarios", cors(log(auth(http.HandlerFunc(s.handleListScenarios)))))
-	s.mux.Handle("POST /api/v1/scenarios/validate-load-model", cors(log(auth(http.HandlerFunc(s.handleValidateScenarioLoadModel)))))
-	s.mux.Handle("POST /api/v1/scenarios/effective-inputs", cors(log(auth(http.HandlerFunc(s.handleEvaluateScenarioEffectiveInputs)))))
-	s.mux.Handle("POST /api/v1/scenarios/size-from-goal", cors(log(auth(http.HandlerFunc(s.handleSizeScenarioFromGoal)))))
-	s.mux.Handle("GET /api/v1/scenarios/traffic-profile/sources", cors(log(auth(http.HandlerFunc(s.handleTrafficProfileSources)))))
-	s.mux.Handle("POST /api/v1/scenarios/traffic-profile/analyze", cors(log(auth(http.HandlerFunc(s.handleAnalyzeTrafficProfile)))))
-	s.mux.Handle("POST /api/v1/scenarios/traffic-profile/derive", cors(log(auth(http.HandlerFunc(s.handleDeriveTrafficProfile)))))
-	s.mux.Handle("POST /api/v1/scenarios/csv-driven/analyze", cors(log(auth(http.HandlerFunc(s.handleAnalyzeCSVDriven)))))
-	s.mux.Handle("POST /api/v1/scenarios/csv-driven/derive", cors(log(auth(http.HandlerFunc(s.handleDeriveCSVDriven)))))
-	s.mux.Handle("GET /api/v1/scenarios/{id}", cors(log(auth(http.HandlerFunc(s.handleGetScenario)))))
-	s.mux.Handle("PUT /api/v1/scenarios/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateScenario)))))
-	s.mux.Handle("DELETE /api/v1/scenarios/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteScenario)))))
-	s.mux.Handle("GET /api/v1/scenarios/load-models/support-matrix", cors(log(auth(http.HandlerFunc(s.handleLoadModelSupportMatrix)))))
-	s.mux.Handle("GET /api/v1/scenarios/load-models/templates", cors(log(auth(http.HandlerFunc(s.handleLoadModelTemplates)))))
+	s.mux.Handle("POST /api/v1/scenarios", cors(log(s.withOwnerRouting("POST /api/v1/scenarios", auth(http.HandlerFunc(s.handleCreateScenario))))))
+	s.mux.Handle("GET /api/v1/scenarios", cors(log(s.withOwnerRouting("GET /api/v1/scenarios", auth(http.HandlerFunc(s.handleListScenarios))))))
+	s.mux.Handle("POST /api/v1/scenarios/validate-load-model", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/validate-load-model", auth(http.HandlerFunc(s.handleValidateScenarioLoadModel))))))
+	s.mux.Handle("POST /api/v1/scenarios/effective-inputs", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/effective-inputs", auth(http.HandlerFunc(s.handleEvaluateScenarioEffectiveInputs))))))
+	s.mux.Handle("POST /api/v1/scenarios/size-from-goal", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/size-from-goal", auth(http.HandlerFunc(s.handleSizeScenarioFromGoal))))))
+	s.mux.Handle("GET /api/v1/scenarios/traffic-profile/sources", cors(log(s.withOwnerRouting("GET /api/v1/scenarios/traffic-profile/sources", auth(http.HandlerFunc(s.handleTrafficProfileSources))))))
+	s.mux.Handle("POST /api/v1/scenarios/traffic-profile/analyze", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/traffic-profile/analyze", auth(http.HandlerFunc(s.handleAnalyzeTrafficProfile))))))
+	s.mux.Handle("POST /api/v1/scenarios/traffic-profile/derive", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/traffic-profile/derive", auth(http.HandlerFunc(s.handleDeriveTrafficProfile))))))
+	s.mux.Handle("POST /api/v1/scenarios/csv-driven/analyze", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/csv-driven/analyze", auth(http.HandlerFunc(s.handleAnalyzeCSVDriven))))))
+	s.mux.Handle("POST /api/v1/scenarios/csv-driven/derive", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/csv-driven/derive", auth(http.HandlerFunc(s.handleDeriveCSVDriven))))))
+	s.mux.Handle("GET /api/v1/scenarios/{id}", cors(log(s.withOwnerRouting("GET /api/v1/scenarios/{id}", auth(http.HandlerFunc(s.handleGetScenario))))))
+	s.mux.Handle("PUT /api/v1/scenarios/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/scenarios/{id}", auth(http.HandlerFunc(s.handleUpdateScenario))))))
+	s.mux.Handle("DELETE /api/v1/scenarios/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/scenarios/{id}", auth(http.HandlerFunc(s.handleDeleteScenario))))))
+	s.mux.Handle("GET /api/v1/scenarios/load-models/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scenarios/load-models/support-matrix", auth(http.HandlerFunc(s.handleLoadModelSupportMatrix))))))
+	s.mux.Handle("GET /api/v1/scenarios/load-models/templates", cors(log(s.withOwnerRouting("GET /api/v1/scenarios/load-models/templates", auth(http.HandlerFunc(s.handleLoadModelTemplates))))))
 	s.registerAPIRouteCatalog(scenarioSchedulingAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(baselineComparisonAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(scriptLoadRunsAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(scriptDebugConcurrencyAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(scriptDebugSavedRunsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(runMonitoringAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(prometheusAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(dynatraceNativeAPIRouteCatalog, standardRouteMiddleware)
@@ -1294,24 +1556,24 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(sharedAssetsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(scenarioDraftsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(executionRecoveryAPIRouteCatalog, standardRouteMiddleware)
-	s.mux.Handle("GET /api/v1/scenarios/{id}/results", cors(log(auth(http.HandlerFunc(s.handleScenarioResults)))))
-	s.mux.Handle("GET /api/v1/scenarios/{id}/runtime-settings/report", cors(log(auth(http.HandlerFunc(s.handleGetScenarioRuntimeSettingsReport)))))
-	s.mux.Handle("POST /api/v1/scenarios/{id}/runtime/apply-to-groups", cors(log(auth(http.HandlerFunc(s.handleApplyScenarioRuntimeToGroups)))))
-	s.mux.Handle("GET /api/v1/scenarios/{id}/data-pools", cors(log(auth(http.HandlerFunc(s.handleListScenarioDataPools)))))
-	s.mux.Handle("PUT /api/v1/scenarios/{id}/data-pools", cors(log(auth(http.HandlerFunc(s.handleUpdateScenarioDataPools)))))
+	s.mux.Handle("GET /api/v1/scenarios/{id}/results", cors(log(s.withOwnerRouting("GET /api/v1/scenarios/{id}/results", auth(http.HandlerFunc(s.handleScenarioResults))))))
+	s.mux.Handle("GET /api/v1/scenarios/{id}/runtime-settings/report", cors(log(s.withOwnerRouting("GET /api/v1/scenarios/{id}/runtime-settings/report", auth(http.HandlerFunc(s.handleGetScenarioRuntimeSettingsReport))))))
+	s.mux.Handle("POST /api/v1/scenarios/{id}/runtime/apply-to-groups", cors(log(s.withOwnerRouting("POST /api/v1/scenarios/{id}/runtime/apply-to-groups", auth(http.HandlerFunc(s.handleApplyScenarioRuntimeToGroups))))))
+	s.mux.Handle("GET /api/v1/scenarios/{id}/data-pools", cors(log(s.withOwnerRouting("GET /api/v1/scenarios/{id}/data-pools", auth(http.HandlerFunc(s.handleListScenarioDataPools))))))
+	s.mux.Handle("PUT /api/v1/scenarios/{id}/data-pools", cors(log(s.withOwnerRouting("PUT /api/v1/scenarios/{id}/data-pools", auth(http.HandlerFunc(s.handleUpdateScenarioDataPools))))))
 
 	// Shared data pools used across scripts in a scenario run.
-	s.mux.Handle("POST /api/v1/data-pools", cors(log(auth(http.HandlerFunc(s.handleCreateDataPool)))))
-	s.mux.Handle("GET /api/v1/data-pools", cors(log(auth(http.HandlerFunc(s.handleListDataPools)))))
-	s.mux.Handle("GET /api/v1/data-pools/{id}", cors(log(auth(http.HandlerFunc(s.handleGetDataPool)))))
-	s.mux.Handle("PUT /api/v1/data-pools/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateDataPool)))))
-	s.mux.Handle("DELETE /api/v1/data-pools/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteDataPool)))))
-	s.mux.Handle("GET /api/v1/data-pools/{id}/rows", cors(log(auth(http.HandlerFunc(s.handleListDataPoolRows)))))
-	s.mux.Handle("GET /api/v1/data-pools/{id}/rows/export", cors(log(auth(http.HandlerFunc(s.handleExportDataPoolRows)))))
-	s.mux.Handle("POST /api/v1/data-pools/{id}/rows", cors(log(auth(http.HandlerFunc(s.handleCreateDataPoolRow)))))
-	s.mux.Handle("POST /api/v1/data-pools/{id}/rows/import", cors(log(auth(http.HandlerFunc(s.handleImportDataPoolRows)))))
-	s.mux.Handle("PUT /api/v1/data-pools/{id}/rows/{row_id}", cors(log(auth(http.HandlerFunc(s.handleUpdateDataPoolRow)))))
-	s.mux.Handle("DELETE /api/v1/data-pools/{id}/rows/{row_id}", cors(log(auth(http.HandlerFunc(s.handleDeleteDataPoolRow)))))
+	s.mux.Handle("POST /api/v1/data-pools", cors(log(s.withOwnerRouting("POST /api/v1/data-pools", auth(http.HandlerFunc(s.handleCreateDataPool))))))
+	s.mux.Handle("GET /api/v1/data-pools", cors(log(s.withOwnerRouting("GET /api/v1/data-pools", auth(http.HandlerFunc(s.handleListDataPools))))))
+	s.mux.Handle("GET /api/v1/data-pools/{id}", cors(log(s.withOwnerRouting("GET /api/v1/data-pools/{id}", auth(http.HandlerFunc(s.handleGetDataPool))))))
+	s.mux.Handle("PUT /api/v1/data-pools/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/data-pools/{id}", auth(http.HandlerFunc(s.handleUpdateDataPool))))))
+	s.mux.Handle("DELETE /api/v1/data-pools/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/data-pools/{id}", auth(http.HandlerFunc(s.handleDeleteDataPool))))))
+	s.mux.Handle("GET /api/v1/data-pools/{id}/rows", cors(log(s.withOwnerRouting("GET /api/v1/data-pools/{id}/rows", auth(http.HandlerFunc(s.handleListDataPoolRows))))))
+	s.mux.Handle("GET /api/v1/data-pools/{id}/rows/export", cors(log(s.withOwnerRouting("GET /api/v1/data-pools/{id}/rows/export", auth(http.HandlerFunc(s.handleExportDataPoolRows))))))
+	s.mux.Handle("POST /api/v1/data-pools/{id}/rows", cors(log(s.withOwnerRouting("POST /api/v1/data-pools/{id}/rows", auth(http.HandlerFunc(s.handleCreateDataPoolRow))))))
+	s.mux.Handle("POST /api/v1/data-pools/{id}/rows/import", cors(log(s.withOwnerRouting("POST /api/v1/data-pools/{id}/rows/import", auth(http.HandlerFunc(s.handleImportDataPoolRows))))))
+	s.mux.Handle("PUT /api/v1/data-pools/{id}/rows/{row_id}", cors(log(s.withOwnerRouting("PUT /api/v1/data-pools/{id}/rows/{row_id}", auth(http.HandlerFunc(s.handleUpdateDataPoolRow))))))
+	s.mux.Handle("DELETE /api/v1/data-pools/{id}/rows/{row_id}", cors(log(s.withOwnerRouting("DELETE /api/v1/data-pools/{id}/rows/{row_id}", auth(http.HandlerFunc(s.handleDeleteDataPoolRow))))))
 
 	// Capacity reservations (timeslots) — forward-booking of future capacity windows.
 	s.registerAPIRouteCatalog(capacityAPIRouteCatalog, standardRouteMiddleware)
@@ -1324,370 +1586,372 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(correlationRulesetAPIRouteCatalog, standardRouteMiddleware)
 
 	// Monitoring collectors — restricted-network agent control plane.
-	s.mux.Handle("POST /api/v1/monitoring/collectors", cors(log(auth(http.HandlerFunc(s.handleCreateMonitoringCollector)))))
-	s.mux.Handle("GET /api/v1/monitoring/threshold-incidents", cors(log(auth(http.HandlerFunc(s.handleListThresholdIncidents)))))
-	s.mux.Handle("PATCH /api/v1/monitoring/threshold-incidents/{id}/ack", cors(log(auth(http.HandlerFunc(s.handleAcknowledgeThresholdIncident)))))
-	s.mux.Handle("GET /api/v1/monitoring/collectors", cors(log(auth(http.HandlerFunc(s.handleListMonitoringCollectors)))))
-	s.mux.Handle("GET /api/v1/monitoring/collectors/{id}", cors(log(auth(http.HandlerFunc(s.handleGetMonitoringCollector)))))
-	s.mux.Handle("PATCH /api/v1/monitoring/collectors/{id}", cors(log(auth(http.HandlerFunc(s.handlePatchMonitoringCollector)))))
-	s.mux.Handle("DELETE /api/v1/monitoring/collectors/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteMonitoringCollector)))))
-	s.mux.Handle("POST /api/v1/monitoring/collectors/{id}/rotate-token", cors(log(auth(http.HandlerFunc(s.handleRotateMonitoringCollectorToken)))))
+	s.mux.Handle("POST /api/v1/monitoring/collectors", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/collectors", auth(http.HandlerFunc(s.handleCreateMonitoringCollector))))))
+	s.mux.Handle("GET /api/v1/monitoring/threshold-incidents", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/threshold-incidents", auth(http.HandlerFunc(s.handleListThresholdIncidents))))))
+	s.mux.Handle("PATCH /api/v1/monitoring/threshold-incidents/{id}/ack", cors(log(s.withOwnerRouting("PATCH /api/v1/monitoring/threshold-incidents/{id}/ack", auth(http.HandlerFunc(s.handleAcknowledgeThresholdIncident))))))
+	s.mux.Handle("GET /api/v1/monitoring/collectors", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/collectors", auth(http.HandlerFunc(s.handleListMonitoringCollectors))))))
+	s.mux.Handle("GET /api/v1/monitoring/collectors/{id}", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/collectors/{id}", auth(http.HandlerFunc(s.handleGetMonitoringCollector))))))
+	s.mux.Handle("PATCH /api/v1/monitoring/collectors/{id}", cors(log(s.withOwnerRouting("PATCH /api/v1/monitoring/collectors/{id}", auth(http.HandlerFunc(s.handlePatchMonitoringCollector))))))
+	s.mux.Handle("DELETE /api/v1/monitoring/collectors/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/monitoring/collectors/{id}", auth(http.HandlerFunc(s.handleDeleteMonitoringCollector))))))
+	s.mux.Handle("POST /api/v1/monitoring/collectors/{id}/rotate-token", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/collectors/{id}/rotate-token", auth(http.HandlerFunc(s.handleRotateMonitoringCollectorToken))))))
 	// Agent-facing heartbeat — collector-token authenticated in-handler (no RBAC auth middleware).
-	s.mux.Handle("POST /api/v1/monitoring/collectors/{id}/heartbeat", cors(log(http.HandlerFunc(s.handleCollectorHeartbeat))))
-	s.mux.Handle("GET /api/v1/monitoring/collectors/{id}/metrics", cors(log(auth(http.HandlerFunc(s.handleGetCollectorMetrics)))))
+	s.mux.Handle("POST /api/v1/monitoring/collectors/{id}/heartbeat", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/collectors/{id}/heartbeat", http.HandlerFunc(s.handleCollectorHeartbeat)))))
+	s.mux.Handle("GET /api/v1/monitoring/collectors/{id}/metrics", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/collectors/{id}/metrics", auth(http.HandlerFunc(s.handleGetCollectorMetrics))))))
 
 	// Enterprise entitlements — read-only consumption vs limits.
 	s.registerAPIRouteCatalog(systemEntitlementsAPIRouteCatalog, standardRouteMiddleware)
-	s.mux.Handle("GET /api/v1/projects/{id}/entitlements/usage", cors(log(auth(http.HandlerFunc(s.handleGetProjectEntitlementsUsage)))))
+	s.mux.Handle("GET /api/v1/projects/{id}/entitlements/usage", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/entitlements/usage", auth(http.HandlerFunc(s.handleGetProjectEntitlementsUsage))))))
 
 	// Script CRUD, validation, import, and export endpoints.
-	s.mux.Handle("POST /api/v1/scripts", cors(log(auth(http.HandlerFunc(s.handleCreateScript)))))
-	s.mux.Handle("POST /api/v1/scripts/secret-bindings/apply", cors(log(auth(http.HandlerFunc(s.handleApplyScriptSecretBindings)))))
-	s.mux.Handle("POST /api/v1/scripts/secret-references/rebind", cors(log(auth(http.HandlerFunc(s.handleRebindScriptSecretReference)))))
-	s.mux.Handle("POST /api/v1/scripts/import/secrets/migrate", cors(log(auth(http.HandlerFunc(s.handleMigrateSourceSecrets)))))
-	s.mux.Handle("POST /api/v1/scripts/import/secrets/discard", cors(log(auth(http.HandlerFunc(s.handleDiscardSourceSecretSession)))))
-	s.mux.Handle("GET /api/v1/scripts", cors(log(auth(http.HandlerFunc(s.handleListScripts)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}", cors(log(auth(http.HandlerFunc(s.handleGetScript)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}/secret-status", cors(log(auth(http.HandlerFunc(s.handleScriptSecretStatus)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/clone-draft", cors(log(auth(http.HandlerFunc(s.handleCloneScriptDraft)))))
-	s.mux.Handle("PUT /api/v1/scripts/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateScript)))))
-	s.mux.Handle("DELETE /api/v1/scripts/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteScript)))))
-	s.mux.Handle("PUT /api/v1/scripts/{id}/library-assignment", cors(log(auth(http.HandlerFunc(s.handleScriptLibraryAssignment)))))
-	s.mux.Handle("PUT /api/v1/scenarios/{id}/library-assignment", cors(log(auth(http.HandlerFunc(s.handleScenarioLibraryAssignment)))))
-	s.mux.Handle("PATCH /api/v1/scripts/{id}/move", cors(log(auth(http.HandlerFunc(s.handleMoveScript)))))
+	s.mux.Handle("POST /api/v1/scripts", cors(log(s.withOwnerRouting("POST /api/v1/scripts", auth(http.HandlerFunc(s.handleCreateScript))))))
+	s.mux.Handle("POST /api/v1/scripts/secret-bindings/apply", cors(log(s.withOwnerRouting("POST /api/v1/scripts/secret-bindings/apply", auth(http.HandlerFunc(s.handleApplyScriptSecretBindings))))))
+	s.mux.Handle("POST /api/v1/scripts/secret-references/rebind", cors(log(s.withOwnerRouting("POST /api/v1/scripts/secret-references/rebind", auth(http.HandlerFunc(s.handleRebindScriptSecretReference))))))
+	s.mux.Handle("POST /api/v1/scripts/import/secrets/migrate", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/secrets/migrate", auth(http.HandlerFunc(s.handleMigrateSourceSecrets))))))
+	s.mux.Handle("POST /api/v1/scripts/import/secrets/discard", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/secrets/discard", auth(http.HandlerFunc(s.handleDiscardSourceSecretSession))))))
+	s.mux.Handle("GET /api/v1/scripts", cors(log(s.withOwnerRouting("GET /api/v1/scripts", auth(http.HandlerFunc(s.handleListScripts))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}", auth(http.HandlerFunc(s.handleGetScript))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/secret-status", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/secret-status", auth(http.HandlerFunc(s.handleScriptSecretStatus))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/clone-draft", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/clone-draft", auth(http.HandlerFunc(s.handleCloneScriptDraft))))))
+	s.mux.Handle("PUT /api/v1/scripts/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/scripts/{id}", auth(http.HandlerFunc(s.handleUpdateScript))))))
+	s.mux.Handle("DELETE /api/v1/scripts/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/scripts/{id}", auth(http.HandlerFunc(s.handleDeleteScript))))))
+	s.mux.Handle("PUT /api/v1/scripts/{id}/library-assignment", cors(log(s.withOwnerRouting("PUT /api/v1/scripts/{id}/library-assignment", auth(http.HandlerFunc(s.handleScriptLibraryAssignment))))))
+	s.mux.Handle("PUT /api/v1/scenarios/{id}/library-assignment", cors(log(s.withOwnerRouting("PUT /api/v1/scenarios/{id}/library-assignment", auth(http.HandlerFunc(s.handleScenarioLibraryAssignment))))))
+	s.mux.Handle("PATCH /api/v1/scripts/{id}/move", cors(log(s.withOwnerRouting("PATCH /api/v1/scripts/{id}/move", auth(http.HandlerFunc(s.handleMoveScript))))))
 	// Protected import source, revision history, and rollback. These serve every
 	// format that retains durable source, not just Bruno, so the canonical paths
 	// are format-neutral. The /bruno-imports/ paths are retained as permanent
 	// aliases: they are a published API surface, and released dashboards and the
 	// desktop client still request them. Both spellings must resolve to the same
 	// handler with the same authorization -- see TestImportRouteAliasesMatch.
-	s.mux.Handle("GET /api/v1/scripts/{id}/imports/source", cors(log(auth(http.HandlerFunc(s.handleGetImportSource)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}/imports/revisions", cors(log(auth(http.HandlerFunc(s.handleListImportSourceRevisions)))))
-	s.mux.Handle("GET /api/v1/projects/{id}/source-review/texts/{sha256}", cors(log(auth(http.HandlerFunc(s.handleGetSourceReviewText)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/imports/rollback", cors(log(auth(http.HandlerFunc(s.handleRollbackImportSource)))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/imports/source", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/imports/source", auth(http.HandlerFunc(s.handleGetImportSource))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/imports/revisions", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/imports/revisions", auth(http.HandlerFunc(s.handleListImportSourceRevisions))))))
+	s.mux.Handle("GET /api/v1/projects/{id}/source-review/texts/{sha256}", cors(log(s.withOwnerRouting("GET /api/v1/projects/{id}/source-review/texts/{sha256}", auth(http.HandlerFunc(s.handleGetSourceReviewText))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/imports/rollback", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/imports/rollback", auth(http.HandlerFunc(s.handleRollbackImportSource))))))
 	// The bruno-imports/* paths predate source retention generalizing to every
 	// importer. They stay as aliases for existing clients.
-	s.mux.Handle("GET /api/v1/scripts/{id}/bruno-imports/source", cors(log(auth(http.HandlerFunc(s.handleGetImportSource)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}/bruno-imports/revisions", cors(log(auth(http.HandlerFunc(s.handleListImportSourceRevisions)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/bruno-imports/rollback", cors(log(auth(http.HandlerFunc(s.handleRollbackImportSource)))))
-	s.mux.Handle("POST /api/v1/scripts/validate", cors(log(auth(http.HandlerFunc(s.handleValidateDraftScript)))))
-	s.mux.Handle("POST /api/v1/scripts/validation-context", cors(log(auth(http.HandlerFunc(s.handleValidationContext)))))
-	s.mux.Handle("POST /api/v1/scripts/replay", cors(log(auth(http.HandlerFunc(s.handleReplayDraftScript)))))
-	s.mux.Handle("POST /api/v1/scripts/replay/sessions", cors(log(auth(http.HandlerFunc(s.handleStartReplaySessionDraftScript)))))
-	s.mux.Handle("POST /api/v1/scripts/debug/sessions", cors(log(auth(http.HandlerFunc(s.handleStartScriptDebugDraftScript)))))
-	s.mux.Handle("POST /api/v1/scripts/browser-replay/sessions", cors(log(auth(http.HandlerFunc(s.handleStartBrowserReplayDraftScript)))))
-	s.mux.Handle("POST /api/v1/scripts/browser-to-http/preview", cors(log(auth(http.HandlerFunc(s.handlePreviewBrowserToHTTP)))))
-	s.mux.Handle("GET /api/v1/scripts/authoring/capabilities", cors(log(auth(http.HandlerFunc(s.handleAuthoringCapabilities)))))
-	s.mux.Handle("GET /api/v1/scripts/authoring/templates", cors(log(auth(http.HandlerFunc(s.handleAuthoringTemplates)))))
-	s.mux.Handle("GET /api/v1/scripts/authoring/components", cors(log(auth(http.HandlerFunc(s.handleAuthoringComponents)))))
-	s.mux.Handle("POST /api/v1/scripts/authoring/components", cors(log(auth(http.HandlerFunc(s.handleCreateReusableBlock)))))
-	s.mux.Handle("DELETE /api/v1/scripts/authoring/components/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteReusableBlock)))))
-	s.mux.Handle("POST /api/v1/scripts/authoring/sessions", cors(log(auth(http.HandlerFunc(s.handleCreateAuthoringSession)))))
-	s.mux.Handle("GET /api/v1/scripts/authoring/sessions", cors(log(auth(http.HandlerFunc(s.handleListAuthoringSessions)))))
-	s.mux.Handle("GET /api/v1/scripts/authoring/sessions/{id}", cors(log(auth(http.HandlerFunc(s.handleGetAuthoringSession)))))
-	s.mux.Handle("PUT /api/v1/scripts/authoring/sessions/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateAuthoringSession)))))
-	s.mux.Handle("DELETE /api/v1/scripts/authoring/sessions/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteAuthoringSession)))))
-	s.mux.Handle("POST /api/v1/scripts/authoring/sessions/{id}/approve", cors(log(auth(http.HandlerFunc(s.handleApproveAuthoringSession)))))
-	s.mux.Handle("POST /api/v1/scripts/authoring/sessions/{id}/correlations/preview", cors(log(auth(http.HandlerFunc(s.handlePreviewAuthoringCorrelation)))))
-	s.mux.Handle("GET /api/v1/correlations/rules", cors(log(auth(http.HandlerFunc(s.handleListCorrelationRules)))))
-	s.mux.Handle("GET /api/v1/dsl/actions", cors(log(auth(http.HandlerFunc(s.handleListDSLActions)))))
-	s.mux.Handle("POST /api/v1/dsl/parameter-preview", cors(log(auth(http.HandlerFunc(s.handlePreviewParameter)))))
-	s.mux.Handle("POST /api/v1/dsl/parameter-allocation-preview", cors(log(auth(http.HandlerFunc(s.handlePreviewParameterAllocation)))))
-	s.mux.Handle("GET /api/v1/dsl/config-defaults", cors(log(auth(http.HandlerFunc(s.handleConfigDefaults)))))
-	s.mux.Handle("GET /api/v1/dsl/config-catalog", cors(log(auth(http.HandlerFunc(s.handleConfigCatalog)))))
-	s.mux.Handle("GET /api/v1/dsl/parameter-catalog", cors(log(auth(http.HandlerFunc(s.handleParameterCatalog)))))
-	s.mux.Handle("GET /api/v1/dsl/browser-emulation-catalog", cors(log(auth(http.HandlerFunc(s.handleBrowserEmulationCatalog)))))
-	s.mux.Handle("GET /api/v1/dsl/help-catalog", cors(log(auth(http.HandlerFunc(s.handleDSLHelpCatalog)))))
-	s.mux.Handle("POST /api/v1/correlations/diagnose", cors(log(auth(http.HandlerFunc(s.handleDiagnoseCorrelations)))))
-	s.mux.Handle("POST /api/v1/correlations/diff", cors(log(auth(http.HandlerFunc(s.handleDiffCorrelations)))))
-	s.mux.Handle("POST /api/v1/selectors/diagnose", cors(log(auth(http.HandlerFunc(s.handleDiagnoseSelectors)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/validate", cors(log(auth(http.HandlerFunc(s.handleValidateScript)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/repairs/preview", cors(log(auth(http.HandlerFunc(s.handlePreviewScriptRepair)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/repairs/apply", cors(log(auth(http.HandlerFunc(s.handleApplyScriptRepair)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}/recording/status", cors(log(auth(http.HandlerFunc(s.handleGetScriptRecordingStatus)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/diagnose-replay", cors(log(auth(http.HandlerFunc(s.handleDiagnoseScriptReplay)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/replay", cors(log(auth(http.HandlerFunc(s.handleReplayScript)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/replay/sessions", cors(log(auth(http.HandlerFunc(s.handleStartReplaySessionScript)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/debug/sessions", cors(log(auth(http.HandlerFunc(s.handleStartScriptDebugScript)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/browser-replay/sessions", cors(log(auth(http.HandlerFunc(s.handleStartBrowserReplayScript)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/export", cors(log(auth(http.HandlerFunc(s.handleExportScript)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}/download", cors(log(auth(http.HandlerFunc(s.handleDownloadScript)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}/runtime-settings/report", cors(log(auth(http.HandlerFunc(s.handleGetScriptRuntimeSettingsReport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/enterprise-script-archive", cors(log(auth(http.HandlerFunc(s.handleImportEnterpriseArchive)))))
-	s.mux.Handle("POST /api/v1/scripts/import/enterprise-script-archive/save", cors(log(auth(http.HandlerFunc(s.handleSaveEnterpriseArchiveImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/repairs/preview", cors(log(auth(http.HandlerFunc(s.handlePreviewImportRepair)))))
-	s.mux.Handle("POST /api/v1/scripts/import/repairs/apply", cors(log(auth(http.HandlerFunc(s.handleApplyImportRepair)))))
-	s.mux.Handle("POST /api/v1/scripts/import/commit-batch", cors(log(auth(http.HandlerFunc(s.handleCommitGenericImportBatch)))))
-	s.mux.Handle("POST /api/v1/scripts/import/enterprise-script-archive/validate", cors(log(auth(http.HandlerFunc(s.handleValidateEnterpriseArchiveImport)))))
-	s.mux.Handle("GET /api/v1/scripts/import/enterprise-script-archive/support-matrix", cors(log(auth(http.HandlerFunc(s.handleEnterpriseArchiveSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/jmeter", cors(log(auth(http.HandlerFunc(s.handleImportJMeter)))))
-	s.mux.Handle("POST /api/v1/scripts/import/jmeter/save", cors(log(auth(http.HandlerFunc(s.handleSaveJMeterImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/jmeter/validate", cors(log(auth(http.HandlerFunc(s.handleValidateJMeterImport)))))
-	s.mux.Handle("GET /api/v1/scripts/import/jmeter/support-matrix", cors(log(auth(http.HandlerFunc(s.handleJMeterSupportMatrix)))))
-	s.mux.Handle("GET /api/v1/scripts/web-api/support-matrix", cors(log(auth(http.HandlerFunc(s.handleWebAPIExecutionSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/sample", cors(log(auth(http.HandlerFunc(s.handleImportSample)))))
-	s.mux.Handle("POST /api/v1/scripts/import/{id}/assets/upload", cors(log(auth(http.HandlerFunc(s.handleUploadImportAsset)))))
-	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-classpath/upload", cors(log(auth(http.HandlerFunc(s.handleUploadJavaClasspathJar)))))
-	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-compile", cors(log(auth(http.HandlerFunc(s.handleCompileJavaSource)))))
-	s.mux.Handle("POST /api/v1/scripts/import/k6", cors(log(auth(http.HandlerFunc(s.handleImportK6)))))
-	s.mux.Handle("POST /api/v1/scripts/export/k6", cors(log(auth(http.HandlerFunc(s.handleExportK6)))))
-	s.mux.Handle("GET /api/v1/scripts/import/k6/support-matrix", cors(log(auth(http.HandlerFunc(s.handleK6SupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/devweb", cors(log(auth(http.HandlerFunc(s.handleImportDevWeb)))))
-	s.mux.Handle("GET /api/v1/scripts/import/devweb/support-matrix", cors(log(auth(http.HandlerFunc(s.handleDevWebSupportMatrix)))))
-	s.mux.Handle("GET /api/v1/scripts/import/oracle-ebusiness/support-matrix", cors(log(auth(http.HandlerFunc(s.handleOracleEBusinessSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/oracle-ebusiness/review", cors(log(auth(http.HandlerFunc(s.handleReviewOracleEBusinessImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/har", cors(log(auth(http.HandlerFunc(s.handleImportHAR)))))
-	s.mux.Handle("POST /api/v1/scripts/import/salesforce", cors(log(auth(http.HandlerFunc(s.handleImportSalesforce)))))
-	s.mux.Handle("POST /api/v1/scripts/import/recorder", cors(log(auth(http.HandlerFunc(s.handleImportRecorder)))))
-	s.mux.Handle("POST /api/v1/scripts/import/recorder/validate", cors(log(auth(http.HandlerFunc(s.handleValidateRecorderImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/recorder/replay", cors(log(auth(http.HandlerFunc(s.handleReplayRecorderImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/browser-recorder/attest", cors(log(auth(http.HandlerFunc(s.handleAttestBridgedBrowserRecordingImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/openapi", cors(log(auth(http.HandlerFunc(s.handleImportOpenAPI)))))
-	s.mux.Handle("POST /api/v1/scripts/import/openapi/commit", cors(log(auth(http.HandlerFunc(s.handleCommitOpenAPIImport)))))
-	s.mux.Handle("GET /api/v1/scripts/import/openapi/support-matrix", cors(log(auth(http.HandlerFunc(s.handleOpenAPISupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/bruno/inspect", cors(log(auth(http.HandlerFunc(s.handleInspectBrunoImport)))))
-	s.mux.Handle("GET /api/v1/scripts/import/bruno/sessions/{id}/source", cors(log(auth(http.HandlerFunc(s.handleInspectBrunoImportSource)))))
-	s.mux.Handle("POST /api/v1/scripts/import/bruno/commit", cors(log(auth(http.HandlerFunc(s.handleCommitBrunoImport)))))
-	s.mux.Handle("GET /api/v1/scripts/import/bruno/support-matrix", cors(log(auth(http.HandlerFunc(s.handleBrunoSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/cloudtest", cors(log(auth(http.HandlerFunc(s.handleImportCloudTest)))))
-	s.mux.Handle("GET /api/v1/scripts/import/cloudtest/support-matrix", cors(log(auth(http.HandlerFunc(s.handleCloudTestSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/raml", cors(log(auth(http.HandlerFunc(s.handleImportRAML)))))
-	s.mux.Handle("GET /api/v1/scripts/import/raml/support-matrix", cors(log(auth(http.HandlerFunc(s.handleRAMLSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/postman", cors(log(auth(http.HandlerFunc(s.handleImportPostman)))))
-	s.mux.Handle("POST /api/v1/scripts/import/postman/validate", cors(log(auth(http.HandlerFunc(s.handleValidatePostmanImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/postman/save", cors(log(auth(http.HandlerFunc(s.handleSavePostmanImport)))))
-	s.mux.Handle("GET /api/v1/scripts/import/postman/support-matrix", cors(log(auth(http.HandlerFunc(s.handlePostmanSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/wsdl", cors(log(auth(http.HandlerFunc(s.handleImportWSDL)))))
-	s.mux.Handle("POST /api/v1/scripts/import/asyncapi", cors(log(auth(http.HandlerFunc(s.handleImportAsyncAPI)))))
-	s.mux.Handle("POST /api/v1/scripts/import/asyncapi/commit", cors(log(auth(http.HandlerFunc(s.handleCommitAsyncAPIImport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/asyncapi/commit-batch", cors(log(auth(http.HandlerFunc(s.handleCommitAsyncAPIImportBatch)))))
-	s.mux.Handle("GET /api/v1/scripts/import/asyncapi/support-matrix", cors(log(auth(http.HandlerFunc(s.handleAsyncAPISupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/eventhubs-capture", cors(log(auth(http.HandlerFunc(s.handleImportEventHubsCapture)))))
-	s.mux.Handle("GET /api/v1/scripts/import/eventhubs-capture/support-matrix", cors(log(auth(http.HandlerFunc(s.handleEventHubsCaptureSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/broker-config", cors(log(auth(http.HandlerFunc(s.handleImportBrokerConfig)))))
-	s.mux.Handle("GET /api/v1/scripts/import/broker-config/support-matrix", cors(log(auth(http.HandlerFunc(s.handleBrokerConfigSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/scripts/import/settings", cors(log(auth(http.HandlerFunc(s.handleImportSettings)))))
-	s.mux.Handle("GET /api/v1/scripts/import/settings/fields", cors(log(auth(http.HandlerFunc(s.handleImportSettingsFields)))))
-	s.mux.Handle("POST /api/v1/scripts/import/exclude-actions", cors(log(auth(http.HandlerFunc(s.handleExcludeImportDraftActions)))))
-	s.mux.Handle("POST /api/v1/scripts/import/parameterize/apply", cors(log(auth(http.HandlerFunc(s.handleApplyImportParameterization)))))
-	s.mux.Handle("POST /api/v1/scripts/import/transport/apply", cors(log(auth(http.HandlerFunc(s.handleApplyImportTransport)))))
-	s.mux.Handle("POST /api/v1/scripts/import/shared-values/apply", cors(log(auth(http.HandlerFunc(s.handleApplyImportSharedValues)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/parameterize/suggest", cors(log(auth(http.HandlerFunc(s.handleSuggestScriptParameterization)))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/bruno-imports/source", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/bruno-imports/source", auth(http.HandlerFunc(s.handleGetImportSource))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/bruno-imports/revisions", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/bruno-imports/revisions", auth(http.HandlerFunc(s.handleListImportSourceRevisions))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/bruno-imports/rollback", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/bruno-imports/rollback", auth(http.HandlerFunc(s.handleRollbackImportSource))))))
+	s.mux.Handle("POST /api/v1/scripts/validate", cors(log(s.withOwnerRouting("POST /api/v1/scripts/validate", auth(http.HandlerFunc(s.handleValidateDraftScript))))))
+	s.mux.Handle("POST /api/v1/scripts/validation-context", cors(log(s.withOwnerRouting("POST /api/v1/scripts/validation-context", auth(http.HandlerFunc(s.handleValidationContext))))))
+	s.mux.Handle("POST /api/v1/scripts/replay", cors(log(s.withOwnerRouting("POST /api/v1/scripts/replay", auth(http.HandlerFunc(s.handleReplayDraftScript))))))
+	s.mux.Handle("POST /api/v1/scripts/replay/sessions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/replay/sessions", auth(http.HandlerFunc(s.handleStartReplaySessionDraftScript))))))
+	s.mux.Handle("POST /api/v1/scripts/debug/sessions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/debug/sessions", auth(http.HandlerFunc(s.handleStartScriptDebugDraftScript))))))
+	s.mux.Handle("POST /api/v1/scripts/browser-replay/sessions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/browser-replay/sessions", auth(http.HandlerFunc(s.handleStartBrowserReplayDraftScript))))))
+	s.mux.Handle("POST /api/v1/scripts/browser-to-http/preview", cors(log(s.withOwnerRouting("POST /api/v1/scripts/browser-to-http/preview", auth(http.HandlerFunc(s.handlePreviewBrowserToHTTP))))))
+	s.mux.Handle("GET /api/v1/scripts/authoring/capabilities", cors(log(s.withOwnerRouting("GET /api/v1/scripts/authoring/capabilities", auth(http.HandlerFunc(s.handleAuthoringCapabilities))))))
+	s.mux.Handle("GET /api/v1/scripts/authoring/templates", cors(log(s.withOwnerRouting("GET /api/v1/scripts/authoring/templates", auth(http.HandlerFunc(s.handleAuthoringTemplates))))))
+	s.mux.Handle("GET /api/v1/scripts/authoring/components", cors(log(s.withOwnerRouting("GET /api/v1/scripts/authoring/components", auth(http.HandlerFunc(s.handleAuthoringComponents))))))
+	s.mux.Handle("POST /api/v1/scripts/authoring/components", cors(log(s.withOwnerRouting("POST /api/v1/scripts/authoring/components", auth(http.HandlerFunc(s.handleCreateReusableBlock))))))
+	s.mux.Handle("DELETE /api/v1/scripts/authoring/components/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/scripts/authoring/components/{id}", auth(http.HandlerFunc(s.handleDeleteReusableBlock))))))
+	s.mux.Handle("POST /api/v1/scripts/authoring/sessions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/authoring/sessions", auth(http.HandlerFunc(s.handleCreateAuthoringSession))))))
+	s.mux.Handle("GET /api/v1/scripts/authoring/sessions", cors(log(s.withOwnerRouting("GET /api/v1/scripts/authoring/sessions", auth(http.HandlerFunc(s.handleListAuthoringSessions))))))
+	s.mux.Handle("GET /api/v1/scripts/authoring/sessions/{id}", cors(log(s.withOwnerRouting("GET /api/v1/scripts/authoring/sessions/{id}", auth(http.HandlerFunc(s.handleGetAuthoringSession))))))
+	s.mux.Handle("PUT /api/v1/scripts/authoring/sessions/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/scripts/authoring/sessions/{id}", auth(http.HandlerFunc(s.handleUpdateAuthoringSession))))))
+	s.mux.Handle("DELETE /api/v1/scripts/authoring/sessions/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/scripts/authoring/sessions/{id}", auth(http.HandlerFunc(s.handleDeleteAuthoringSession))))))
+	s.mux.Handle("POST /api/v1/scripts/authoring/sessions/{id}/approve", cors(log(s.withOwnerRouting("POST /api/v1/scripts/authoring/sessions/{id}/approve", auth(http.HandlerFunc(s.handleApproveAuthoringSession))))))
+	s.mux.Handle("POST /api/v1/scripts/authoring/sessions/{id}/correlations/preview", cors(log(s.withOwnerRouting("POST /api/v1/scripts/authoring/sessions/{id}/correlations/preview", auth(http.HandlerFunc(s.handlePreviewAuthoringCorrelation))))))
+	s.mux.Handle("GET /api/v1/correlations/rules", cors(log(s.withOwnerRouting("GET /api/v1/correlations/rules", auth(http.HandlerFunc(s.handleListCorrelationRules))))))
+	s.mux.Handle("GET /api/v1/dsl/actions", cors(log(s.withOwnerRouting("GET /api/v1/dsl/actions", auth(http.HandlerFunc(s.handleListDSLActions))))))
+	s.mux.Handle("POST /api/v1/dsl/parameter-preview", cors(log(s.withOwnerRouting("POST /api/v1/dsl/parameter-preview", auth(http.HandlerFunc(s.handlePreviewParameter))))))
+	s.mux.Handle("POST /api/v1/dsl/parameter-allocation-preview", cors(log(s.withOwnerRouting("POST /api/v1/dsl/parameter-allocation-preview", auth(http.HandlerFunc(s.handlePreviewParameterAllocation))))))
+	s.mux.Handle("GET /api/v1/dsl/config-defaults", cors(log(s.withOwnerRouting("GET /api/v1/dsl/config-defaults", auth(http.HandlerFunc(s.handleConfigDefaults))))))
+	s.mux.Handle("GET /api/v1/dsl/config-catalog", cors(log(s.withOwnerRouting("GET /api/v1/dsl/config-catalog", auth(http.HandlerFunc(s.handleConfigCatalog))))))
+	s.mux.Handle("GET /api/v1/dsl/parameter-catalog", cors(log(s.withOwnerRouting("GET /api/v1/dsl/parameter-catalog", auth(http.HandlerFunc(s.handleParameterCatalog))))))
+	s.mux.Handle("GET /api/v1/dsl/browser-emulation-catalog", cors(log(s.withOwnerRouting("GET /api/v1/dsl/browser-emulation-catalog", auth(http.HandlerFunc(s.handleBrowserEmulationCatalog))))))
+	s.mux.Handle("GET /api/v1/dsl/help-catalog", cors(log(s.withOwnerRouting("GET /api/v1/dsl/help-catalog", auth(http.HandlerFunc(s.handleDSLHelpCatalog))))))
+	s.mux.Handle("POST /api/v1/correlations/diagnose", cors(log(s.withOwnerRouting("POST /api/v1/correlations/diagnose", auth(http.HandlerFunc(s.handleDiagnoseCorrelations))))))
+	s.mux.Handle("POST /api/v1/correlations/diff", cors(log(s.withOwnerRouting("POST /api/v1/correlations/diff", auth(http.HandlerFunc(s.handleDiffCorrelations))))))
+	s.mux.Handle("POST /api/v1/selectors/diagnose", cors(log(s.withOwnerRouting("POST /api/v1/selectors/diagnose", auth(http.HandlerFunc(s.handleDiagnoseSelectors))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/validate", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/validate", auth(http.HandlerFunc(s.handleValidateScript))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/repairs/preview", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/repairs/preview", auth(http.HandlerFunc(s.handlePreviewScriptRepair))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/repairs/apply", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/repairs/apply", auth(http.HandlerFunc(s.handleApplyScriptRepair))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/recording/status", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/recording/status", auth(http.HandlerFunc(s.handleGetScriptRecordingStatus))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/diagnose-replay", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/diagnose-replay", auth(http.HandlerFunc(s.handleDiagnoseScriptReplay))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/replay", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/replay", auth(http.HandlerFunc(s.handleReplayScript))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/replay/sessions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/replay/sessions", auth(http.HandlerFunc(s.handleStartReplaySessionScript))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/debug/sessions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/debug/sessions", auth(http.HandlerFunc(s.handleStartScriptDebugScript))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/browser-replay/sessions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/browser-replay/sessions", auth(http.HandlerFunc(s.handleStartBrowserReplayScript))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/export", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/export", auth(http.HandlerFunc(s.handleExportScript))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/download", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/download", auth(http.HandlerFunc(s.handleDownloadScript))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/runtime-settings/report", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/runtime-settings/report", auth(http.HandlerFunc(s.handleGetScriptRuntimeSettingsReport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/enterprise-script-archive", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/enterprise-script-archive", auth(http.HandlerFunc(s.handleImportEnterpriseArchive))))))
+	s.mux.Handle("POST /api/v1/scripts/import/enterprise-script-archive/save", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/enterprise-script-archive/save", auth(http.HandlerFunc(s.handleSaveEnterpriseArchiveImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/repairs/preview", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/repairs/preview", auth(http.HandlerFunc(s.handlePreviewImportRepair))))))
+	s.mux.Handle("POST /api/v1/scripts/import/repairs/apply", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/repairs/apply", auth(http.HandlerFunc(s.handleApplyImportRepair))))))
+	s.mux.Handle("POST /api/v1/scripts/import/commit-batch", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/commit-batch", auth(http.HandlerFunc(s.handleCommitGenericImportBatch))))))
+	s.mux.Handle("POST /api/v1/scripts/import/enterprise-script-archive/validate", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/enterprise-script-archive/validate", auth(http.HandlerFunc(s.handleValidateEnterpriseArchiveImport))))))
+	s.mux.Handle("GET /api/v1/scripts/import/enterprise-script-archive/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/enterprise-script-archive/support-matrix", auth(http.HandlerFunc(s.handleEnterpriseArchiveSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/jmeter", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/jmeter", auth(http.HandlerFunc(s.handleImportJMeter))))))
+	s.mux.Handle("POST /api/v1/scripts/import/jmeter/save", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/jmeter/save", auth(http.HandlerFunc(s.handleSaveJMeterImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/jmeter/validate", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/jmeter/validate", auth(http.HandlerFunc(s.handleValidateJMeterImport))))))
+	s.mux.Handle("GET /api/v1/scripts/import/jmeter/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/jmeter/support-matrix", auth(http.HandlerFunc(s.handleJMeterSupportMatrix))))))
+	s.mux.Handle("GET /api/v1/scripts/web-api/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/web-api/support-matrix", auth(http.HandlerFunc(s.handleWebAPIExecutionSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/sample", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/sample", auth(http.HandlerFunc(s.handleImportSample))))))
+	s.mux.Handle("POST /api/v1/scripts/import/{id}/assets/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/assets/upload", auth(http.HandlerFunc(s.handleUploadImportAsset))))))
+	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-classpath/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/java-classpath/upload", auth(http.HandlerFunc(s.handleUploadJavaClasspathJar))))))
+	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-compile", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/java-compile", auth(http.HandlerFunc(s.handleCompileJavaSource))))))
+	s.mux.Handle("POST /api/v1/scripts/import/k6", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/k6", auth(http.HandlerFunc(s.handleImportK6))))))
+	s.mux.Handle("POST /api/v1/scripts/export/k6", cors(log(s.withOwnerRouting("POST /api/v1/scripts/export/k6", auth(http.HandlerFunc(s.handleExportK6))))))
+	s.mux.Handle("GET /api/v1/scripts/import/k6/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/k6/support-matrix", auth(http.HandlerFunc(s.handleK6SupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/devweb", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/devweb", auth(http.HandlerFunc(s.handleImportDevWeb))))))
+	s.mux.Handle("GET /api/v1/scripts/import/devweb/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/devweb/support-matrix", auth(http.HandlerFunc(s.handleDevWebSupportMatrix))))))
+	s.mux.Handle("GET /api/v1/scripts/import/oracle-ebusiness/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/oracle-ebusiness/support-matrix", auth(http.HandlerFunc(s.handleOracleEBusinessSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/oracle-ebusiness/review", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/oracle-ebusiness/review", auth(http.HandlerFunc(s.handleReviewOracleEBusinessImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/har", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/har", auth(http.HandlerFunc(s.handleImportHAR))))))
+	s.mux.Handle("POST /api/v1/scripts/import/salesforce", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/salesforce", auth(http.HandlerFunc(s.handleImportSalesforce))))))
+	s.mux.Handle("POST /api/v1/scripts/import/recorder", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/recorder", auth(http.HandlerFunc(s.handleImportRecorder))))))
+	s.mux.Handle("POST /api/v1/scripts/import/recorder/validate", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/recorder/validate", auth(http.HandlerFunc(s.handleValidateRecorderImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/recorder/replay", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/recorder/replay", auth(http.HandlerFunc(s.handleReplayRecorderImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/browser-recorder/attest", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/browser-recorder/attest", auth(http.HandlerFunc(s.handleAttestBridgedBrowserRecordingImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/openapi", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/openapi", auth(http.HandlerFunc(s.handleImportOpenAPI))))))
+	s.mux.Handle("POST /api/v1/scripts/import/openapi/commit", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/openapi/commit", auth(http.HandlerFunc(s.handleCommitOpenAPIImport))))))
+	s.mux.Handle("GET /api/v1/scripts/import/openapi/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/openapi/support-matrix", auth(http.HandlerFunc(s.handleOpenAPISupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/bruno/inspect", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/bruno/inspect", auth(http.HandlerFunc(s.handleInspectBrunoImport))))))
+	s.mux.Handle("GET /api/v1/scripts/import/bruno/sessions/{id}/source", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/bruno/sessions/{id}/source", auth(http.HandlerFunc(s.handleInspectBrunoImportSource))))))
+	s.mux.Handle("POST /api/v1/scripts/import/bruno/commit", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/bruno/commit", auth(http.HandlerFunc(s.handleCommitBrunoImport))))))
+	s.mux.Handle("GET /api/v1/scripts/import/bruno/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/bruno/support-matrix", auth(http.HandlerFunc(s.handleBrunoSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/cloudtest", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/cloudtest", auth(http.HandlerFunc(s.handleImportCloudTest))))))
+	s.mux.Handle("GET /api/v1/scripts/import/cloudtest/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/cloudtest/support-matrix", auth(http.HandlerFunc(s.handleCloudTestSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/raml", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/raml", auth(http.HandlerFunc(s.handleImportRAML))))))
+	s.mux.Handle("GET /api/v1/scripts/import/raml/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/raml/support-matrix", auth(http.HandlerFunc(s.handleRAMLSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/postman", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/postman", auth(http.HandlerFunc(s.handleImportPostman))))))
+	s.mux.Handle("POST /api/v1/scripts/import/postman/validate", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/postman/validate", auth(http.HandlerFunc(s.handleValidatePostmanImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/postman/save", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/postman/save", auth(http.HandlerFunc(s.handleSavePostmanImport))))))
+	s.mux.Handle("GET /api/v1/scripts/import/postman/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/postman/support-matrix", auth(http.HandlerFunc(s.handlePostmanSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/wsdl", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/wsdl", auth(http.HandlerFunc(s.handleImportWSDL))))))
+	s.mux.Handle("POST /api/v1/scripts/import/asyncapi", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/asyncapi", auth(http.HandlerFunc(s.handleImportAsyncAPI))))))
+	s.mux.Handle("POST /api/v1/scripts/import/asyncapi/commit", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/asyncapi/commit", auth(http.HandlerFunc(s.handleCommitAsyncAPIImport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/asyncapi/commit-batch", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/asyncapi/commit-batch", auth(http.HandlerFunc(s.handleCommitAsyncAPIImportBatch))))))
+	s.mux.Handle("GET /api/v1/scripts/import/asyncapi/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/asyncapi/support-matrix", auth(http.HandlerFunc(s.handleAsyncAPISupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/eventhubs-capture", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/eventhubs-capture", auth(http.HandlerFunc(s.handleImportEventHubsCapture))))))
+	s.mux.Handle("GET /api/v1/scripts/import/eventhubs-capture/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/eventhubs-capture/support-matrix", auth(http.HandlerFunc(s.handleEventHubsCaptureSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/broker-config", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/broker-config", auth(http.HandlerFunc(s.handleImportBrokerConfig))))))
+	s.mux.Handle("GET /api/v1/scripts/import/broker-config/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/broker-config/support-matrix", auth(http.HandlerFunc(s.handleBrokerConfigSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/scripts/import/settings", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/settings", auth(http.HandlerFunc(s.handleImportSettings))))))
+	s.mux.Handle("GET /api/v1/scripts/import/settings/fields", cors(log(s.withOwnerRouting("GET /api/v1/scripts/import/settings/fields", auth(http.HandlerFunc(s.handleImportSettingsFields))))))
+	s.mux.Handle("POST /api/v1/scripts/import/exclude-actions", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/exclude-actions", auth(http.HandlerFunc(s.handleExcludeImportDraftActions))))))
+	s.mux.Handle("POST /api/v1/scripts/import/parameterize/apply", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/parameterize/apply", auth(http.HandlerFunc(s.handleApplyImportParameterization))))))
+	s.mux.Handle("POST /api/v1/scripts/import/transport/apply", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/transport/apply", auth(http.HandlerFunc(s.handleApplyImportTransport))))))
+	s.mux.Handle("POST /api/v1/scripts/import/shared-values/apply", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/shared-values/apply", auth(http.HandlerFunc(s.handleApplyImportSharedValues))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/parameterize/suggest", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/parameterize/suggest", auth(http.HandlerFunc(s.handleSuggestScriptParameterization))))))
 
 	// Governed AI-assisted authoring, repair, explanation, and analysis.
-	s.mux.Handle("GET /api/v1/ai/authoring/contract", cors(log(auth(http.HandlerFunc(s.handleAIAuthoringContract)))))
-	s.mux.Handle("GET /api/v1/ai/policy", cors(log(auth(http.HandlerFunc(s.handleAIPolicy)))))
-	s.mux.Handle("GET /api/v1/ai/review-queue", cors(log(auth(http.HandlerFunc(s.handleAIReviewQueue)))))
-	s.mux.Handle("POST /api/v1/ai/drafts", cors(log(auth(http.HandlerFunc(s.handleAIDraftGeneration)))))
-	s.mux.Handle("POST /api/v1/ai/repairs", cors(log(auth(http.HandlerFunc(s.handleAIRepairSuggestions)))))
-	s.mux.Handle("POST /api/v1/ai/explain", cors(log(auth(http.HandlerFunc(s.handleAIExplain)))))
-	s.mux.Handle("GET /api/v1/browser-replay/sessions/{session_id}", cors(log(browserReplaySessionViewAuth(s.bindBrowserReplayReadProject(http.HandlerFunc(s.handleGetBrowserReplaySession))))))
-	s.mux.Handle("GET /api/v1/browser-replay/sessions/{session_id}/har", cors(log(browserReplaySessionEditAuth(s.bindBrowserReplayReadProject(http.HandlerFunc(s.handleDownloadBrowserReplayHAR))))))
-	s.mux.Handle("GET /api/v1/browser-replay/sessions/{session_id}/evidence", cors(log(browserReplaySessionEditAuth(s.bindBrowserReplayReadProject(http.HandlerFunc(s.handleDownloadBrowserReplayEvidence))))))
-	s.mux.Handle("POST /api/v1/browser-replay/sessions/{session_id}/pause", cors(log(browserReplaySessionEditAuth(http.HandlerFunc(s.handlePauseBrowserReplaySession)))))
-	s.mux.Handle("POST /api/v1/browser-replay/sessions/{session_id}/resume", cors(log(browserReplaySessionEditAuth(http.HandlerFunc(s.handleResumeBrowserReplaySession)))))
-	s.mux.Handle("POST /api/v1/browser-replay/sessions/{session_id}/stop", cors(log(browserReplaySessionEditAuth(http.HandlerFunc(s.handleStopBrowserReplaySession)))))
-	s.mux.Handle("GET /api/v1/script-debug/sessions/{session_id}", cors(log(scriptDebugSessionViewAuth(http.HandlerFunc(s.handleGetScriptDebugSession)))))
-	s.mux.Handle("GET /api/v1/script-debug/sessions/{session_id}/export", cors(log(hideHARAccessDenials(scriptDebugSessionViewAuth(http.HandlerFunc(s.handleExportScriptDebugSession))))))
-	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/pause", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handlePauseScriptDebugSession)))))
-	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/resume", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleResumeScriptDebugSession)))))
-	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/step", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStepScriptDebugSession)))))
-	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/stop", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStopScriptDebugSession)))))
-	s.mux.Handle("PATCH /api/v1/script-debug/sessions/{session_id}/breakpoints", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugBreakpoints)))))
-	s.mux.Handle("PATCH /api/v1/script-debug/sessions/{session_id}/options", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugOptions)))))
-	s.mux.Handle("GET /api/v1/replay/sessions/{session_id}", cors(log(scriptDebugSessionViewAuth(http.HandlerFunc(s.handleGetScriptDebugSession)))))
-	s.mux.Handle("GET /api/v1/replay/sessions/{session_id}/export", cors(log(hideHARAccessDenials(scriptDebugSessionViewAuth(http.HandlerFunc(s.handleExportScriptDebugSession))))))
-	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/pause", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handlePauseScriptDebugSession)))))
-	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/resume", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleResumeScriptDebugSession)))))
-	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/step", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStepScriptDebugSession)))))
-	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/stop", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStopScriptDebugSession)))))
-	s.mux.Handle("PATCH /api/v1/replay/sessions/{session_id}/breakpoints", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugBreakpoints)))))
-	s.mux.Handle("PATCH /api/v1/replay/sessions/{session_id}/options", cors(log(scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugOptions)))))
+	s.mux.Handle("GET /api/v1/ai/authoring/contract", cors(log(s.withOwnerRouting("GET /api/v1/ai/authoring/contract", auth(http.HandlerFunc(s.handleAIAuthoringContract))))))
+	s.mux.Handle("GET /api/v1/ai/policy", cors(log(s.withOwnerRouting("GET /api/v1/ai/policy", auth(http.HandlerFunc(s.handleAIPolicy))))))
+	s.mux.Handle("GET /api/v1/ai/review-queue", cors(log(s.withOwnerRouting("GET /api/v1/ai/review-queue", auth(http.HandlerFunc(s.handleAIReviewQueue))))))
+	s.mux.Handle("POST /api/v1/ai/drafts", cors(log(s.withOwnerRouting("POST /api/v1/ai/drafts", auth(http.HandlerFunc(s.handleAIDraftGeneration))))))
+	s.mux.Handle("POST /api/v1/ai/repairs", cors(log(s.withOwnerRouting("POST /api/v1/ai/repairs", auth(http.HandlerFunc(s.handleAIRepairSuggestions))))))
+	s.mux.Handle("POST /api/v1/ai/explain", cors(log(s.withOwnerRouting("POST /api/v1/ai/explain", auth(http.HandlerFunc(s.handleAIExplain))))))
+	s.mux.Handle("GET /api/v1/browser-replay/sessions/{session_id}", cors(log(s.withOwnerRouting("GET /api/v1/browser-replay/sessions/{session_id}", browserReplaySessionViewAuth(s.bindBrowserReplayReadProject(http.HandlerFunc(s.handleGetBrowserReplaySession)))))))
+	s.mux.Handle("GET /api/v1/browser-replay/sessions/{session_id}/har", cors(log(s.withOwnerRouting("GET /api/v1/browser-replay/sessions/{session_id}/har", browserReplaySessionEditAuth(s.bindBrowserReplayReadProject(http.HandlerFunc(s.handleDownloadBrowserReplayHAR)))))))
+	s.mux.Handle("GET /api/v1/browser-replay/sessions/{session_id}/evidence", cors(log(s.withOwnerRouting("GET /api/v1/browser-replay/sessions/{session_id}/evidence", browserReplaySessionEditAuth(s.bindBrowserReplayReadProject(http.HandlerFunc(s.handleDownloadBrowserReplayEvidence)))))))
+	s.mux.Handle("POST /api/v1/browser-replay/sessions/{session_id}/pause", cors(log(s.withOwnerRouting("POST /api/v1/browser-replay/sessions/{session_id}/pause", browserReplaySessionEditAuth(http.HandlerFunc(s.handlePauseBrowserReplaySession))))))
+	s.mux.Handle("POST /api/v1/browser-replay/sessions/{session_id}/resume", cors(log(s.withOwnerRouting("POST /api/v1/browser-replay/sessions/{session_id}/resume", browserReplaySessionEditAuth(http.HandlerFunc(s.handleResumeBrowserReplaySession))))))
+	s.mux.Handle("POST /api/v1/browser-replay/sessions/{session_id}/stop", cors(log(s.withOwnerRouting("POST /api/v1/browser-replay/sessions/{session_id}/stop", browserReplaySessionEditAuth(http.HandlerFunc(s.handleStopBrowserReplaySession))))))
+	s.mux.Handle("GET /api/v1/script-debug/sessions/{session_id}", cors(log(s.withOwnerRouting("GET /api/v1/script-debug/sessions/{session_id}", scriptDebugSessionViewAuth(http.HandlerFunc(s.handleGetScriptDebugSession))))))
+	s.mux.Handle("GET /api/v1/script-debug/sessions/{session_id}/events", cors(log(s.withOwnerRouting("GET /api/v1/script-debug/sessions/{session_id}/events", scriptDebugSessionViewAuth(http.HandlerFunc(s.handleScriptDebugSessionEvents))))))
+	s.mux.Handle("GET /api/v1/script-debug/sessions/{session_id}/export", cors(log(s.withOwnerRouting("GET /api/v1/script-debug/sessions/{session_id}/export", hideHARAccessDenials(scriptDebugSessionViewAuth(http.HandlerFunc(s.handleExportScriptDebugSession)))))))
+	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/pause", cors(log(s.withOwnerRouting("POST /api/v1/script-debug/sessions/{session_id}/pause", scriptDebugSessionEditAuth(http.HandlerFunc(s.handlePauseScriptDebugSession))))))
+	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/resume", cors(log(s.withOwnerRouting("POST /api/v1/script-debug/sessions/{session_id}/resume", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleResumeScriptDebugSession))))))
+	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/step", cors(log(s.withOwnerRouting("POST /api/v1/script-debug/sessions/{session_id}/step", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStepScriptDebugSession))))))
+	s.mux.Handle("POST /api/v1/script-debug/sessions/{session_id}/stop", cors(log(s.withOwnerRouting("POST /api/v1/script-debug/sessions/{session_id}/stop", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStopScriptDebugSession))))))
+	s.mux.Handle("PATCH /api/v1/script-debug/sessions/{session_id}/breakpoints", cors(log(s.withOwnerRouting("PATCH /api/v1/script-debug/sessions/{session_id}/breakpoints", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugBreakpoints))))))
+	s.mux.Handle("PATCH /api/v1/script-debug/sessions/{session_id}/options", cors(log(s.withOwnerRouting("PATCH /api/v1/script-debug/sessions/{session_id}/options", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugOptions))))))
+	s.mux.Handle("GET /api/v1/replay/sessions/{session_id}", cors(log(s.withOwnerRouting("GET /api/v1/replay/sessions/{session_id}", scriptDebugSessionViewAuth(http.HandlerFunc(s.handleGetScriptDebugSession))))))
+	s.mux.Handle("GET /api/v1/replay/sessions/{session_id}/events", cors(log(s.withOwnerRouting("GET /api/v1/replay/sessions/{session_id}/events", scriptDebugSessionViewAuth(http.HandlerFunc(s.handleScriptDebugSessionEvents))))))
+	s.mux.Handle("GET /api/v1/replay/sessions/{session_id}/export", cors(log(s.withOwnerRouting("GET /api/v1/replay/sessions/{session_id}/export", hideHARAccessDenials(scriptDebugSessionViewAuth(http.HandlerFunc(s.handleExportScriptDebugSession)))))))
+	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/pause", cors(log(s.withOwnerRouting("POST /api/v1/replay/sessions/{session_id}/pause", scriptDebugSessionEditAuth(http.HandlerFunc(s.handlePauseScriptDebugSession))))))
+	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/resume", cors(log(s.withOwnerRouting("POST /api/v1/replay/sessions/{session_id}/resume", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleResumeScriptDebugSession))))))
+	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/step", cors(log(s.withOwnerRouting("POST /api/v1/replay/sessions/{session_id}/step", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStepScriptDebugSession))))))
+	s.mux.Handle("POST /api/v1/replay/sessions/{session_id}/stop", cors(log(s.withOwnerRouting("POST /api/v1/replay/sessions/{session_id}/stop", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleStopScriptDebugSession))))))
+	s.mux.Handle("PATCH /api/v1/replay/sessions/{session_id}/breakpoints", cors(log(s.withOwnerRouting("PATCH /api/v1/replay/sessions/{session_id}/breakpoints", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugBreakpoints))))))
+	s.mux.Handle("PATCH /api/v1/replay/sessions/{session_id}/options", cors(log(s.withOwnerRouting("PATCH /api/v1/replay/sessions/{session_id}/options", scriptDebugSessionEditAuth(http.HandlerFunc(s.handleUpdateScriptDebugOptions))))))
 
 	// Recording proxy control and artifact retrieval.
-	s.mux.Handle("POST /api/v1/recorder/start", cors(log(recorderCreateAuth(http.HandlerFunc(s.handleStartRecording)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/pause", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handlePauseRecording)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/resume", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleResumeRecording)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/transactions/start", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleStartRecordingTransaction)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/transactions/end", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleEndRecordingTransaction)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/notes", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleAddRecordingNote)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/stop", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleStopRecording)))))
-	s.mux.Handle("GET /api/v1/recorder/{id}", cors(log(recorderSessionViewAuth(http.HandlerFunc(s.handleGetRecording)))))
-	s.mux.Handle("GET /api/v1/recorder", cors(log(recorderViewAuth(http.HandlerFunc(s.handleListRecordings)))))
-	s.mux.Handle("DELETE /api/v1/recorder/{id}", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleDeleteRecording)))))
-	s.mux.Handle("PATCH /api/v1/recorder/{id}/requests/{seq}", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleUpdateRecordedRequest)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/convert/preview", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handlePreviewRecordingConversion)))))
-	s.mux.Handle("POST /api/v1/recorder/{id}/convert", cors(log(recorderSessionEditAuth(http.HandlerFunc(s.handleConvertRecording)))))
-	s.mux.Handle("GET /api/v1/recorder/{id}/export", cors(log(recorderSessionViewAuth(http.HandlerFunc(s.handleExportRecording)))))
-	s.mux.Handle("GET /api/v1/recorder/status", cors(log(auth(http.HandlerFunc(s.handleRecorderStatus)))))
-	s.mux.Handle("GET /api/v1/recorder/ca.pem", cors(log(auth(http.HandlerFunc(s.handleRecorderCACert)))))
+	s.mux.Handle("POST /api/v1/recorder/start", cors(log(s.withOwnerRouting("POST /api/v1/recorder/start", recorderCreateAuth(http.HandlerFunc(s.handleStartRecording))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/pause", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/pause", recorderSessionEditAuth(http.HandlerFunc(s.handlePauseRecording))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/resume", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/resume", recorderSessionEditAuth(http.HandlerFunc(s.handleResumeRecording))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/transactions/start", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/transactions/start", recorderSessionEditAuth(http.HandlerFunc(s.handleStartRecordingTransaction))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/transactions/end", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/transactions/end", recorderSessionEditAuth(http.HandlerFunc(s.handleEndRecordingTransaction))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/notes", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/notes", recorderSessionEditAuth(http.HandlerFunc(s.handleAddRecordingNote))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/stop", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/stop", recorderSessionEditAuth(http.HandlerFunc(s.handleStopRecording))))))
+	s.mux.Handle("GET /api/v1/recorder/{id}", cors(log(s.withOwnerRouting("GET /api/v1/recorder/{id}", recorderSessionViewAuth(http.HandlerFunc(s.handleGetRecording))))))
+	s.mux.Handle("GET /api/v1/recorder", cors(log(s.withOwnerRouting("GET /api/v1/recorder", recorderViewAuth(http.HandlerFunc(s.handleListRecordings))))))
+	s.mux.Handle("DELETE /api/v1/recorder/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/recorder/{id}", recorderSessionEditAuth(http.HandlerFunc(s.handleDeleteRecording))))))
+	s.mux.Handle("PATCH /api/v1/recorder/{id}/requests/{seq}", cors(log(s.withOwnerRouting("PATCH /api/v1/recorder/{id}/requests/{seq}", recorderSessionEditAuth(http.HandlerFunc(s.handleUpdateRecordedRequest))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/convert/preview", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/convert/preview", recorderSessionEditAuth(http.HandlerFunc(s.handlePreviewRecordingConversion))))))
+	s.mux.Handle("POST /api/v1/recorder/{id}/convert", cors(log(s.withOwnerRouting("POST /api/v1/recorder/{id}/convert", recorderSessionEditAuth(http.HandlerFunc(s.handleConvertRecording))))))
+	s.mux.Handle("GET /api/v1/recorder/{id}/export", cors(log(s.withOwnerRouting("GET /api/v1/recorder/{id}/export", recorderSessionViewAuth(http.HandlerFunc(s.handleExportRecording))))))
+	s.mux.Handle("GET /api/v1/recorder/status", cors(log(s.withOwnerRouting("GET /api/v1/recorder/status", auth(http.HandlerFunc(s.handleRecorderStatus))))))
+	s.mux.Handle("GET /api/v1/recorder/ca.pem", cors(log(s.withOwnerRouting("GET /api/v1/recorder/ca.pem", auth(http.HandlerFunc(s.handleRecorderCACert))))))
 
 	// Headed browser recording (local/desktop controllers): lifecycle control,
 	// conversion to the script library, and side-car HAR export.
-	s.mux.Handle("GET /api/v1/browser-recorder/sessions", cors(log(auth(http.HandlerFunc(s.handleListBrowserRecordings)))))
-	s.mux.Handle("GET /api/v1/browser-recorder/storage-states", cors(log(auth(http.HandlerFunc(s.handleListBrowserRecordingStorageStates)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions", cors(log(browserRecordingCreateAuth(http.HandlerFunc(s.handleStartBrowserRecording)))))
-	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}", cors(log(browserRecordingSessionViewAuth(http.HandlerFunc(s.handleGetBrowserRecording)))))
-	s.mux.Handle("DELETE /api/v1/browser-recorder/sessions/{id}", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleDeleteBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/stop", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleStopBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/force-stop", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleForceStopBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/pause", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handlePauseBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/resume", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleResumeBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/navigate", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleNavigateBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/focus", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleFocusBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/control-panel", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleOpenBrowserRecordingControlPanel)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/transactions/start", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleStartBrowserRecordingTransaction)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/transactions/end", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleEndBrowserRecordingTransaction)))))
-	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}/transactions/suggestions", cors(log(browserRecordingSessionViewAuth(http.HandlerFunc(s.handleSuggestBrowserRecordingTransactions)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/notes", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleAddBrowserRecordingNote)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/section", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleSetBrowserRecordingSection)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/pick-mode", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleSetBrowserRecordingPickMode)))))
-	s.mux.Handle("DELETE /api/v1/browser-recorder/sessions/{id}/steps/last", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleDeleteLastBrowserRecordingStep)))))
-	s.mux.Handle("PATCH /api/v1/browser-recorder/sessions/{id}/steps/{seq}", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleUpdateBrowserRecordingStep)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/verify", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleVerifyBrowserRecording)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/convert/preview", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handlePreviewBrowserRecordingConversion)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/convert", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleConvertBrowserRecording)))))
-	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}/export", cors(log(browserRecordingSessionViewAuth(http.HandlerFunc(s.handleExportBrowserRecording)))))
-	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}/storage-state", cors(log(browserRecordingSessionEditAuth(http.HandlerFunc(s.handleExportBrowserRecordingStorageState)))))
-	s.mux.Handle("GET /api/v1/browser-recorder/devices", cors(log(auth(http.HandlerFunc(s.handleListBrowserRecorderDevices)))))
-	s.mux.Handle("POST /api/v1/browser-recorder/install", cors(log(auth(http.HandlerFunc(s.handleBrowserRecorderInstall)))))
-	s.mux.Handle("GET /api/v1/browser-recorder/install", cors(log(auth(http.HandlerFunc(s.handleGetBrowserRecorderInstall)))))
+	s.mux.Handle("GET /api/v1/browser-recorder/sessions", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/sessions", auth(http.HandlerFunc(s.handleListBrowserRecordings))))))
+	s.mux.Handle("GET /api/v1/browser-recorder/storage-states", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/storage-states", auth(http.HandlerFunc(s.handleListBrowserRecordingStorageStates))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions", browserRecordingCreateAuth(http.HandlerFunc(s.handleStartBrowserRecording))))))
+	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/sessions/{id}", browserRecordingSessionViewAuth(http.HandlerFunc(s.handleGetBrowserRecording))))))
+	s.mux.Handle("DELETE /api/v1/browser-recorder/sessions/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/browser-recorder/sessions/{id}", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleDeleteBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/stop", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/stop", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleStopBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/force-stop", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/force-stop", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleForceStopBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/pause", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/pause", browserRecordingSessionEditAuth(http.HandlerFunc(s.handlePauseBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/resume", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/resume", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleResumeBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/navigate", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/navigate", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleNavigateBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/focus", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/focus", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleFocusBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/control-panel", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/control-panel", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleOpenBrowserRecordingControlPanel))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/transactions/start", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/transactions/start", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleStartBrowserRecordingTransaction))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/transactions/end", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/transactions/end", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleEndBrowserRecordingTransaction))))))
+	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}/transactions/suggestions", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/sessions/{id}/transactions/suggestions", browserRecordingSessionViewAuth(http.HandlerFunc(s.handleSuggestBrowserRecordingTransactions))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/notes", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/notes", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleAddBrowserRecordingNote))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/section", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/section", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleSetBrowserRecordingSection))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/pick-mode", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/pick-mode", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleSetBrowserRecordingPickMode))))))
+	s.mux.Handle("DELETE /api/v1/browser-recorder/sessions/{id}/steps/last", cors(log(s.withOwnerRouting("DELETE /api/v1/browser-recorder/sessions/{id}/steps/last", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleDeleteLastBrowserRecordingStep))))))
+	s.mux.Handle("PATCH /api/v1/browser-recorder/sessions/{id}/steps/{seq}", cors(log(s.withOwnerRouting("PATCH /api/v1/browser-recorder/sessions/{id}/steps/{seq}", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleUpdateBrowserRecordingStep))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/verify", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/verify", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleVerifyBrowserRecording))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/convert/preview", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/convert/preview", browserRecordingSessionEditAuth(http.HandlerFunc(s.handlePreviewBrowserRecordingConversion))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/sessions/{id}/convert", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/sessions/{id}/convert", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleConvertBrowserRecording))))))
+	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}/export", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/sessions/{id}/export", browserRecordingSessionViewAuth(http.HandlerFunc(s.handleExportBrowserRecording))))))
+	s.mux.Handle("GET /api/v1/browser-recorder/sessions/{id}/storage-state", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/sessions/{id}/storage-state", browserRecordingSessionEditAuth(http.HandlerFunc(s.handleExportBrowserRecordingStorageState))))))
+	s.mux.Handle("GET /api/v1/browser-recorder/devices", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/devices", auth(http.HandlerFunc(s.handleListBrowserRecorderDevices))))))
+	s.mux.Handle("POST /api/v1/browser-recorder/install", cors(log(s.withOwnerRouting("POST /api/v1/browser-recorder/install", auth(http.HandlerFunc(s.handleBrowserRecorderInstall))))))
+	s.mux.Handle("GET /api/v1/browser-recorder/install", cors(log(s.withOwnerRouting("GET /api/v1/browser-recorder/install", auth(http.HandlerFunc(s.handleGetBrowserRecorderInstall))))))
 
 	// System endpoints for health and global settings.
-	s.mux.Handle("GET /api/v1/auth/login", cors(log(http.HandlerFunc(s.handleOIDCLogin))))
-	s.mux.Handle("POST /api/v1/auth/login", cors(log(http.HandlerFunc(s.handleLocalLogin))))
-	s.mux.Handle("GET /api/v1/auth/callback", cors(log(http.HandlerFunc(s.handleOIDCCallback))))
-	s.mux.Handle("POST /api/v1/auth/callback", cors(log(http.HandlerFunc(s.handleOIDCCallback))))
-	s.mux.Handle("POST /api/v1/auth/logout", cors(log(http.HandlerFunc(s.handleAuthLogout))))
-	s.mux.Handle("GET /api/v1/auth/directory-mappings", cors(log(auth(http.HandlerFunc(s.handleListEntraDirectoryMappings)))))
-	s.mux.Handle("GET /api/v1/auth/directory-mappings/{id}", cors(log(auth(http.HandlerFunc(s.handleGetEntraDirectoryMapping)))))
-	s.mux.Handle("POST /api/v1/auth/directory-mappings", cors(log(auth(http.HandlerFunc(s.handleCreateEntraDirectoryMapping)))))
-	s.mux.Handle("PATCH /api/v1/auth/directory-mappings/{id}", cors(log(auth(http.HandlerFunc(s.handlePatchEntraDirectoryMapping)))))
-	s.mux.Handle("DELETE /api/v1/auth/directory-mappings/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteEntraDirectoryMapping)))))
-	s.mux.Handle("GET /api/v1/auth/directory/groups", cors(log(auth(http.HandlerFunc(s.handleSearchEntraGroups)))))
-	s.mux.Handle("GET /api/v1/auth/directory/users", cors(log(auth(http.HandlerFunc(s.handleSearchEntraUsers)))))
-	s.mux.Handle("GET /api/v1/auth/directory/status", cors(log(auth(http.HandlerFunc(s.handleGetEntraGraphStatus)))))
-	s.mux.Handle("POST /api/v1/auth/directory/sync", cors(log(auth(http.HandlerFunc(s.handleRequestEntraGraphSync)))))
-	s.mux.Handle("GET /api/v1/auth/me", cors(log(http.HandlerFunc(s.handleGetAuthStatus))))
-	s.mux.Handle("GET /api/v1/auth/diagnostics", cors(log(http.HandlerFunc(s.handleGetAuthDiagnostics))))
-	s.mux.Handle("GET /api/v1/auth/roles", cors(log(http.HandlerFunc(s.handleGetAuthRoleCatalog))))
-	s.mux.Handle("GET /api/v1/auth/access-matrix", cors(log(http.HandlerFunc(s.handleGetAuthAccessMatrix))))
-	s.mux.Handle("GET /api/v1/auth/policy", cors(log(http.HandlerFunc(s.handleGetAuthPolicy))))
-	s.mux.Handle("GET /api/v1/auth/effective-access", cors(log(http.HandlerFunc(s.handleGetAuthEffectiveAccess))))
-	s.mux.Handle("GET /api/v1/auth/effective-access/principal", cors(log(auth(http.HandlerFunc(s.handleGetAuthEffectiveAccessForPrincipal)))))
-	s.mux.Handle("GET /api/v1/auth/users", cors(log(auth(http.HandlerFunc(s.handleListUsers)))))
-	s.mux.Handle("POST /api/v1/auth/users", cors(log(auth(http.HandlerFunc(s.handleCreateUser)))))
-	s.mux.Handle("POST /api/v1/auth/users/onboard", cors(log(auth(http.HandlerFunc(s.handleOnboardUser)))))
-	s.mux.Handle("GET /api/v1/auth/users/{id}", cors(log(auth(http.HandlerFunc(s.handleGetUser)))))
-	s.mux.Handle("PATCH /api/v1/auth/users/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateUser)))))
-	s.mux.Handle("DELETE /api/v1/auth/users/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteUser)))))
-	s.mux.Handle("POST /api/v1/auth/users/{id}/entra-link", cors(log(auth(http.HandlerFunc(s.handleLinkEntraUser)))))
-	s.mux.Handle("POST /api/v1/auth/users/{id}/bindings/batch", cors(log(auth(http.HandlerFunc(s.handleBatchEntraUserBindings)))))
-	s.mux.Handle("POST /api/v1/auth/users/{id}/bindings", cors(log(auth(http.HandlerFunc(s.handleCreateUserBinding)))))
-	s.mux.Handle("DELETE /api/v1/auth/users/{id}/bindings/{binding_id}", cors(log(auth(http.HandlerFunc(s.handleDeleteUserBinding)))))
-	s.mux.Handle("POST /api/v1/auth/users/{id}/disable", cors(log(auth(http.HandlerFunc(s.handleDisableUser)))))
-	s.mux.Handle("POST /api/v1/auth/users/{id}/enable", cors(log(auth(http.HandlerFunc(s.handleEnableUser)))))
-	s.mux.Handle("POST /api/v1/auth/users/{id}/revoke-sessions", cors(log(auth(http.HandlerFunc(s.handleRevokeUserSessions)))))
-	s.mux.Handle("GET /api/v1/auth/user-activity", cors(log(auth(http.HandlerFunc(s.handleGetUserActivity)))))
-	s.mux.Handle("GET /api/v1/auth/user-activity/export", cors(log(auth(http.HandlerFunc(s.handleExportUserActivity)))))
-	s.mux.Handle("GET /api/v1/auth/access-review", cors(log(auth(http.HandlerFunc(s.handleGetAccessReview)))))
-	s.mux.Handle("GET /api/v1/auth/service-accounts", cors(log(auth(http.HandlerFunc(s.handleListServiceAccounts)))))
-	s.mux.Handle("POST /api/v1/auth/service-accounts", cors(log(auth(http.HandlerFunc(s.handleCreateServiceAccount)))))
-	s.mux.Handle("PATCH /api/v1/auth/service-accounts/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateServiceAccount)))))
-	s.mux.Handle("POST /api/v1/auth/service-accounts/{id}/rotate", cors(log(auth(http.HandlerFunc(s.handleRotateServiceAccount)))))
-	s.mux.Handle("DELETE /api/v1/auth/service-accounts/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteServiceAccount)))))
-	s.mux.Handle("GET /api/v1/auth/audit-events", cors(log(auth(http.HandlerFunc(s.handleListAuditEvents)))))
-	s.mux.Handle("GET /api/v1/auth/audit-events/export", cors(log(auth(http.HandlerFunc(s.handleExportAuditEvents)))))
+	s.mux.Handle("GET /api/v1/auth/login", cors(log(s.withOwnerRouting("GET /api/v1/auth/login", http.HandlerFunc(s.handleOIDCLogin)))))
+	s.mux.Handle("POST /api/v1/auth/login", cors(log(s.withOwnerRouting("POST /api/v1/auth/login", http.HandlerFunc(s.handleLocalLogin)))))
+	s.mux.Handle("GET /api/v1/auth/callback", cors(log(s.withOwnerRouting("GET /api/v1/auth/callback", http.HandlerFunc(s.handleOIDCCallback)))))
+	s.mux.Handle("POST /api/v1/auth/callback", cors(log(s.withOwnerRouting("POST /api/v1/auth/callback", http.HandlerFunc(s.handleOIDCCallback)))))
+	s.mux.Handle("POST /api/v1/auth/logout", cors(log(s.withOwnerRouting("POST /api/v1/auth/logout", http.HandlerFunc(s.handleAuthLogout)))))
+	s.mux.Handle("GET /api/v1/auth/directory-mappings", cors(log(s.withOwnerRouting("GET /api/v1/auth/directory-mappings", auth(http.HandlerFunc(s.handleListEntraDirectoryMappings))))))
+	s.mux.Handle("GET /api/v1/auth/directory-mappings/{id}", cors(log(s.withOwnerRouting("GET /api/v1/auth/directory-mappings/{id}", auth(http.HandlerFunc(s.handleGetEntraDirectoryMapping))))))
+	s.mux.Handle("POST /api/v1/auth/directory-mappings", cors(log(s.withOwnerRouting("POST /api/v1/auth/directory-mappings", auth(http.HandlerFunc(s.handleCreateEntraDirectoryMapping))))))
+	s.mux.Handle("PATCH /api/v1/auth/directory-mappings/{id}", cors(log(s.withOwnerRouting("PATCH /api/v1/auth/directory-mappings/{id}", auth(http.HandlerFunc(s.handlePatchEntraDirectoryMapping))))))
+	s.mux.Handle("DELETE /api/v1/auth/directory-mappings/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/auth/directory-mappings/{id}", auth(http.HandlerFunc(s.handleDeleteEntraDirectoryMapping))))))
+	s.mux.Handle("GET /api/v1/auth/directory/groups", cors(log(s.withOwnerRouting("GET /api/v1/auth/directory/groups", auth(http.HandlerFunc(s.handleSearchEntraGroups))))))
+	s.mux.Handle("GET /api/v1/auth/directory/users", cors(log(s.withOwnerRouting("GET /api/v1/auth/directory/users", auth(http.HandlerFunc(s.handleSearchEntraUsers))))))
+	s.mux.Handle("GET /api/v1/auth/directory/status", cors(log(s.withOwnerRouting("GET /api/v1/auth/directory/status", auth(http.HandlerFunc(s.handleGetEntraGraphStatus))))))
+	s.mux.Handle("POST /api/v1/auth/directory/sync", cors(log(s.withOwnerRouting("POST /api/v1/auth/directory/sync", auth(http.HandlerFunc(s.handleRequestEntraGraphSync))))))
+	s.mux.Handle("GET /api/v1/auth/me", cors(log(s.withOwnerRouting("GET /api/v1/auth/me", http.HandlerFunc(s.handleGetAuthStatus)))))
+	s.mux.Handle("GET /api/v1/auth/diagnostics", cors(log(s.withOwnerRouting("GET /api/v1/auth/diagnostics", http.HandlerFunc(s.handleGetAuthDiagnostics)))))
+	s.mux.Handle("GET /api/v1/auth/roles", cors(log(s.withOwnerRouting("GET /api/v1/auth/roles", http.HandlerFunc(s.handleGetAuthRoleCatalog)))))
+	s.mux.Handle("GET /api/v1/auth/access-matrix", cors(log(s.withOwnerRouting("GET /api/v1/auth/access-matrix", http.HandlerFunc(s.handleGetAuthAccessMatrix)))))
+	s.mux.Handle("GET /api/v1/auth/policy", cors(log(s.withOwnerRouting("GET /api/v1/auth/policy", http.HandlerFunc(s.handleGetAuthPolicy)))))
+	s.mux.Handle("GET /api/v1/auth/effective-access", cors(log(s.withOwnerRouting("GET /api/v1/auth/effective-access", http.HandlerFunc(s.handleGetAuthEffectiveAccess)))))
+	s.mux.Handle("GET /api/v1/auth/effective-access/principal", cors(log(s.withOwnerRouting("GET /api/v1/auth/effective-access/principal", auth(http.HandlerFunc(s.handleGetAuthEffectiveAccessForPrincipal))))))
+	s.mux.Handle("GET /api/v1/auth/users", cors(log(s.withOwnerRouting("GET /api/v1/auth/users", auth(http.HandlerFunc(s.handleListUsers))))))
+	s.mux.Handle("POST /api/v1/auth/users", cors(log(s.withOwnerRouting("POST /api/v1/auth/users", auth(http.HandlerFunc(s.handleCreateUser))))))
+	s.mux.Handle("POST /api/v1/auth/users/onboard", cors(log(s.withOwnerRouting("POST /api/v1/auth/users/onboard", auth(http.HandlerFunc(s.handleOnboardUser))))))
+	s.mux.Handle("GET /api/v1/auth/users/{id}", cors(log(s.withOwnerRouting("GET /api/v1/auth/users/{id}", auth(http.HandlerFunc(s.handleGetUser))))))
+	s.mux.Handle("PATCH /api/v1/auth/users/{id}", cors(log(s.withOwnerRouting("PATCH /api/v1/auth/users/{id}", auth(http.HandlerFunc(s.handleUpdateUser))))))
+	s.mux.Handle("DELETE /api/v1/auth/users/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/auth/users/{id}", auth(http.HandlerFunc(s.handleDeleteUser))))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/entra-link", cors(log(s.withOwnerRouting("POST /api/v1/auth/users/{id}/entra-link", auth(http.HandlerFunc(s.handleLinkEntraUser))))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/bindings/batch", cors(log(s.withOwnerRouting("POST /api/v1/auth/users/{id}/bindings/batch", auth(http.HandlerFunc(s.handleBatchEntraUserBindings))))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/bindings", cors(log(s.withOwnerRouting("POST /api/v1/auth/users/{id}/bindings", auth(http.HandlerFunc(s.handleCreateUserBinding))))))
+	s.mux.Handle("DELETE /api/v1/auth/users/{id}/bindings/{binding_id}", cors(log(s.withOwnerRouting("DELETE /api/v1/auth/users/{id}/bindings/{binding_id}", auth(http.HandlerFunc(s.handleDeleteUserBinding))))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/disable", cors(log(s.withOwnerRouting("POST /api/v1/auth/users/{id}/disable", auth(http.HandlerFunc(s.handleDisableUser))))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/enable", cors(log(s.withOwnerRouting("POST /api/v1/auth/users/{id}/enable", auth(http.HandlerFunc(s.handleEnableUser))))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/revoke-sessions", cors(log(s.withOwnerRouting("POST /api/v1/auth/users/{id}/revoke-sessions", auth(http.HandlerFunc(s.handleRevokeUserSessions))))))
+	s.mux.Handle("GET /api/v1/auth/user-activity", cors(log(s.withOwnerRouting("GET /api/v1/auth/user-activity", auth(http.HandlerFunc(s.handleGetUserActivity))))))
+	s.mux.Handle("GET /api/v1/auth/user-activity/export", cors(log(s.withOwnerRouting("GET /api/v1/auth/user-activity/export", auth(http.HandlerFunc(s.handleExportUserActivity))))))
+	s.mux.Handle("GET /api/v1/auth/access-review", cors(log(s.withOwnerRouting("GET /api/v1/auth/access-review", auth(http.HandlerFunc(s.handleGetAccessReview))))))
+	s.mux.Handle("GET /api/v1/auth/service-accounts", cors(log(s.withOwnerRouting("GET /api/v1/auth/service-accounts", auth(http.HandlerFunc(s.handleListServiceAccounts))))))
+	s.mux.Handle("POST /api/v1/auth/service-accounts", cors(log(s.withOwnerRouting("POST /api/v1/auth/service-accounts", auth(http.HandlerFunc(s.handleCreateServiceAccount))))))
+	s.mux.Handle("PATCH /api/v1/auth/service-accounts/{id}", cors(log(s.withOwnerRouting("PATCH /api/v1/auth/service-accounts/{id}", auth(http.HandlerFunc(s.handleUpdateServiceAccount))))))
+	s.mux.Handle("POST /api/v1/auth/service-accounts/{id}/rotate", cors(log(s.withOwnerRouting("POST /api/v1/auth/service-accounts/{id}/rotate", auth(http.HandlerFunc(s.handleRotateServiceAccount))))))
+	s.mux.Handle("DELETE /api/v1/auth/service-accounts/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/auth/service-accounts/{id}", auth(http.HandlerFunc(s.handleDeleteServiceAccount))))))
+	s.mux.Handle("GET /api/v1/auth/audit-events", cors(log(s.withOwnerRouting("GET /api/v1/auth/audit-events", auth(http.HandlerFunc(s.handleListAuditEvents))))))
+	s.mux.Handle("GET /api/v1/auth/audit-events/export", cors(log(s.withOwnerRouting("GET /api/v1/auth/audit-events/export", auth(http.HandlerFunc(s.handleExportAuditEvents))))))
 	s.registerAPIRouteCatalog(documentationAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(systemFoundationAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(generatorGatewayAPIRouteCatalog, standardRouteMiddleware)
-	s.mux.Handle("GET /api/v1/downloads/recording-agent/latest", cors(log(auth(http.HandlerFunc(s.handleDownloadRecordingAgent)))))
-	s.mux.Handle("GET /api/v1/downloads/recording-agent/latest/checksum", cors(log(auth(http.HandlerFunc(s.handleRecordingAgentChecksum)))))
-	s.mux.Handle("GET /api/v1/downloads/desktop/latest", cors(log(auth(http.HandlerFunc(s.handleDownloadDesktopApp)))))
-	s.mux.Handle("GET /api/v1/downloads/desktop/latest/checksum", cors(log(auth(http.HandlerFunc(s.handleDesktopAppChecksum)))))
+	s.mux.Handle("GET /api/v1/downloads/recording-agent/latest", cors(log(s.withOwnerRouting("GET /api/v1/downloads/recording-agent/latest", auth(http.HandlerFunc(s.handleDownloadRecordingAgent))))))
+	s.mux.Handle("GET /api/v1/downloads/recording-agent/latest/checksum", cors(log(s.withOwnerRouting("GET /api/v1/downloads/recording-agent/latest/checksum", auth(http.HandlerFunc(s.handleRecordingAgentChecksum))))))
+	s.mux.Handle("GET /api/v1/downloads/desktop/latest", cors(log(s.withOwnerRouting("GET /api/v1/downloads/desktop/latest", auth(http.HandlerFunc(s.handleDownloadDesktopApp))))))
+	s.mux.Handle("GET /api/v1/downloads/desktop/latest/checksum", cors(log(s.withOwnerRouting("GET /api/v1/downloads/desktop/latest/checksum", auth(http.HandlerFunc(s.handleDesktopAppChecksum))))))
 	// With a dedicated metrics listener (APEXLOAD_METRICS_ADDR) the scrape
 	// endpoint moves off the API port entirely, so NetworkPolicy can grant the
 	// monitoring namespace metrics access without exposing the API surface.
 	if s.metricsAddr == "" {
-		s.mux.Handle("GET /metrics", log(http.HandlerFunc(s.handlePrometheusMetricsWithAuth)))
+		s.mux.Handle("GET /metrics", log(s.withPeerEnvelope(http.HandlerFunc(s.handlePrometheusMetricsWithAuth))))
 	}
 	s.registerAPIRouteCatalog(systemObservabilityAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(systemAdministrationAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(databaseBrowserAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(databaseOrphanAuditAPIRouteCatalog, standardRouteMiddleware)
-	s.mux.Handle("GET /api/v1/desktop/status", cors(log(auth(http.HandlerFunc(s.handleDesktopStatus)))))
-	s.mux.Handle("GET /api/v1/runtime-settings/support-matrix", cors(log(auth(http.HandlerFunc(s.handleRuntimeSettingsSupportMatrix)))))
-	s.mux.Handle("GET /api/v1/protocol-bundles/support-matrix", cors(log(auth(http.HandlerFunc(s.handleProtocolBundleSupportMatrix)))))
-	s.mux.Handle("GET /api/v1/protocols/native-support-matrix", cors(log(auth(http.HandlerFunc(s.handleNativeProtocolSupportMatrix)))))
-	s.mux.Handle("GET /api/v1/integrations/apm/profiles", cors(log(auth(http.HandlerFunc(s.handleListAPMIntegrationProfiles)))))
-	s.mux.Handle("POST /api/v1/integrations/dynatrace/dry-run", cors(log(auth(http.HandlerFunc(s.handleDynatraceDryRun)))))
-	s.mux.Handle("GET /api/v1/integrations/github/config", cors(log(auth(http.HandlerFunc(s.handleGitHubConfig)))))
-	s.mux.Handle("GET /api/v1/integrations/github/diagnostics", cors(log(auth(http.HandlerFunc(s.handleGitHubDiagnostics)))))
-	s.mux.Handle("GET /api/v1/integrations/github/installations", cors(log(auth(http.HandlerFunc(s.handleGitHubInstallations)))))
-	s.mux.Handle("POST /api/v1/integrations/github/sync-jobs", cors(log(auth(http.HandlerFunc(s.handleCreateGitHubSyncJob)))))
-	s.mux.Handle("GET /api/v1/integrations/github/sync-jobs", cors(log(auth(http.HandlerFunc(s.handleListGitHubSyncJobs)))))
-	s.mux.Handle("GET /api/v1/integrations/github/sync-jobs/{id}", cors(log(auth(http.HandlerFunc(s.handleGetGitHubSyncJob)))))
-	s.mux.Handle("POST /api/v1/integrations/github/webhook", cors(log(http.HandlerFunc(s.handleGitHubWebhook))))
-	s.mux.Handle("GET /api/v1/integrations/github/webhooks", cors(log(auth(http.HandlerFunc(s.handleListGitHubWebhookDeliveries)))))
-	s.mux.Handle("GET /api/v1/integrations/github/check-links", cors(log(auth(http.HandlerFunc(s.handleListGitHubCheckLinks)))))
-	s.mux.Handle("GET /api/v1/integrations/github/login", cors(log(auth(http.HandlerFunc(s.handleGitHubLogin)))))
-	s.mux.Handle("GET /api/v1/integrations/github/callback", cors(log(s.desktopGitHubCallbackLanding(auth(http.HandlerFunc(s.handleGitHubCallback))))))
-	s.mux.Handle("POST /api/v1/integrations/github/callback", cors(log(auth(http.HandlerFunc(s.handleGitHubCallback)))))
-	s.mux.Handle("GET /api/v1/integrations/github/connection", cors(log(auth(http.HandlerFunc(s.handleGitHubConnection)))))
-	s.mux.Handle("DELETE /api/v1/integrations/github/connection", cors(log(auth(http.HandlerFunc(s.handleGitHubDisconnect)))))
-	s.mux.Handle("GET /api/v1/integrations/github/repos", cors(log(auth(http.HandlerFunc(s.handleGitHubRepos)))))
-	s.mux.Handle("GET /api/v1/integrations/github/branches", cors(log(auth(http.HandlerFunc(s.handleGitHubBranches)))))
-	s.mux.Handle("GET /api/v1/integrations/github/contents", cors(log(auth(http.HandlerFunc(s.handleGitHubContents)))))
-	s.mux.Handle("POST /api/v1/scripts/import/github", cors(log(auth(http.HandlerFunc(s.handleImportGitHub)))))
-	s.mux.Handle("POST /api/v1/scripts/{id}/github/push", cors(log(auth(http.HandlerFunc(s.handlePushScriptGitHub)))))
-	s.mux.Handle("GET /api/v1/scripts/{id}/github/status", cors(log(auth(http.HandlerFunc(s.handleScriptGitHubStatus)))))
-	s.mux.Handle("POST /api/v1/tests/{id}/github/check-run", cors(log(auth(http.HandlerFunc(s.handlePublishGitHubCheckRun)))))
-	s.mux.Handle("GET /api/v1/monitoring/packs", cors(log(auth(http.HandlerFunc(s.handleListInfrastructureMonitorPacks)))))
-	s.mux.Handle("GET /api/v1/monitoring/prometheus/graphs", cors(log(auth(http.HandlerFunc(s.handlePrometheusGraphs)))))
+	s.mux.Handle("GET /api/v1/desktop/status", cors(log(s.withOwnerRouting("GET /api/v1/desktop/status", auth(http.HandlerFunc(s.handleDesktopStatus))))))
+	s.mux.Handle("GET /api/v1/runtime-settings/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/runtime-settings/support-matrix", auth(http.HandlerFunc(s.handleRuntimeSettingsSupportMatrix))))))
+	s.mux.Handle("GET /api/v1/protocol-bundles/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/protocol-bundles/support-matrix", auth(http.HandlerFunc(s.handleProtocolBundleSupportMatrix))))))
+	s.mux.Handle("GET /api/v1/protocols/native-support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/protocols/native-support-matrix", auth(http.HandlerFunc(s.handleNativeProtocolSupportMatrix))))))
+	s.mux.Handle("GET /api/v1/integrations/apm/profiles", cors(log(s.withOwnerRouting("GET /api/v1/integrations/apm/profiles", auth(http.HandlerFunc(s.handleListAPMIntegrationProfiles))))))
+	s.mux.Handle("POST /api/v1/integrations/dynatrace/dry-run", cors(log(s.withOwnerRouting("POST /api/v1/integrations/dynatrace/dry-run", auth(http.HandlerFunc(s.handleDynatraceDryRun))))))
+	s.mux.Handle("GET /api/v1/integrations/github/config", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/config", auth(http.HandlerFunc(s.handleGitHubConfig))))))
+	s.mux.Handle("GET /api/v1/integrations/github/diagnostics", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/diagnostics", auth(http.HandlerFunc(s.handleGitHubDiagnostics))))))
+	s.mux.Handle("GET /api/v1/integrations/github/installations", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/installations", auth(http.HandlerFunc(s.handleGitHubInstallations))))))
+	s.mux.Handle("POST /api/v1/integrations/github/sync-jobs", cors(log(s.withOwnerRouting("POST /api/v1/integrations/github/sync-jobs", auth(http.HandlerFunc(s.handleCreateGitHubSyncJob))))))
+	s.mux.Handle("GET /api/v1/integrations/github/sync-jobs", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/sync-jobs", auth(http.HandlerFunc(s.handleListGitHubSyncJobs))))))
+	s.mux.Handle("GET /api/v1/integrations/github/sync-jobs/{id}", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/sync-jobs/{id}", auth(http.HandlerFunc(s.handleGetGitHubSyncJob))))))
+	s.mux.Handle("POST /api/v1/integrations/github/webhook", cors(log(s.withOwnerRouting("POST /api/v1/integrations/github/webhook", http.HandlerFunc(s.handleGitHubWebhook)))))
+	s.mux.Handle("GET /api/v1/integrations/github/webhooks", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/webhooks", auth(http.HandlerFunc(s.handleListGitHubWebhookDeliveries))))))
+	s.mux.Handle("GET /api/v1/integrations/github/check-links", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/check-links", auth(http.HandlerFunc(s.handleListGitHubCheckLinks))))))
+	s.mux.Handle("GET /api/v1/integrations/github/login", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/login", auth(http.HandlerFunc(s.handleGitHubLogin))))))
+	s.mux.Handle("GET /api/v1/integrations/github/callback", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/callback", s.desktopGitHubCallbackLanding(auth(http.HandlerFunc(s.handleGitHubCallback)))))))
+	s.mux.Handle("POST /api/v1/integrations/github/callback", cors(log(s.withOwnerRouting("POST /api/v1/integrations/github/callback", auth(http.HandlerFunc(s.handleGitHubCallback))))))
+	s.mux.Handle("GET /api/v1/integrations/github/connection", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/connection", auth(http.HandlerFunc(s.handleGitHubConnection))))))
+	s.mux.Handle("DELETE /api/v1/integrations/github/connection", cors(log(s.withOwnerRouting("DELETE /api/v1/integrations/github/connection", auth(http.HandlerFunc(s.handleGitHubDisconnect))))))
+	s.mux.Handle("GET /api/v1/integrations/github/repos", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/repos", auth(http.HandlerFunc(s.handleGitHubRepos))))))
+	s.mux.Handle("GET /api/v1/integrations/github/branches", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/branches", auth(http.HandlerFunc(s.handleGitHubBranches))))))
+	s.mux.Handle("GET /api/v1/integrations/github/contents", cors(log(s.withOwnerRouting("GET /api/v1/integrations/github/contents", auth(http.HandlerFunc(s.handleGitHubContents))))))
+	s.mux.Handle("POST /api/v1/scripts/import/github", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/github", auth(http.HandlerFunc(s.handleImportGitHub))))))
+	s.mux.Handle("POST /api/v1/scripts/{id}/github/push", cors(log(s.withOwnerRouting("POST /api/v1/scripts/{id}/github/push", auth(http.HandlerFunc(s.handlePushScriptGitHub))))))
+	s.mux.Handle("GET /api/v1/scripts/{id}/github/status", cors(log(s.withOwnerRouting("GET /api/v1/scripts/{id}/github/status", auth(http.HandlerFunc(s.handleScriptGitHubStatus))))))
+	s.mux.Handle("POST /api/v1/tests/{id}/github/check-run", cors(log(s.withOwnerRouting("POST /api/v1/tests/{id}/github/check-run", auth(http.HandlerFunc(s.handlePublishGitHubCheckRun))))))
+	s.mux.Handle("GET /api/v1/monitoring/packs", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/packs", auth(http.HandlerFunc(s.handleListInfrastructureMonitorPacks))))))
+	s.mux.Handle("GET /api/v1/monitoring/prometheus/graphs", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/prometheus/graphs", auth(http.HandlerFunc(s.handlePrometheusGraphs))))))
 
 	// Imported Grafana dashboards: two-phase import/commit, CRUD, and panel resolution.
-	s.mux.Handle("GET /api/v1/monitoring/dashboards/import/grafana/support-matrix", cors(log(auth(http.HandlerFunc(s.handleGrafanaDashboardSupportMatrix)))))
-	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana", cors(log(auth(http.HandlerFunc(s.handleImportGrafanaDashboard)))))
-	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/live", cors(log(auth(http.HandlerFunc(s.handleImportGrafanaDashboardByUID)))))
-	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/commit", cors(log(auth(http.HandlerFunc(s.handleCommitGrafanaDashboardImport)))))
-	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/preview", cors(log(auth(http.HandlerFunc(s.handlePreviewGrafanaDashboardImport)))))
-	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/label-values", cors(log(auth(http.HandlerFunc(s.handleGrafanaImportLabelValues)))))
-	s.mux.Handle("GET /api/v1/monitoring/dashboards", cors(log(auth(http.HandlerFunc(s.handleListGrafanaDashboards)))))
-	s.mux.Handle("GET /api/v1/monitoring/dashboards/graphs", cors(log(auth(http.HandlerFunc(s.handleImportedDashboardGraphs)))))
-	s.mux.Handle("GET /api/v1/monitoring/dashboards/{id}", cors(log(auth(http.HandlerFunc(s.handleGetGrafanaDashboard)))))
-	s.mux.Handle("PATCH /api/v1/monitoring/dashboards/{id}", cors(log(auth(http.HandlerFunc(s.handlePatchGrafanaDashboard)))))
-	s.mux.Handle("DELETE /api/v1/monitoring/dashboards/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteGrafanaDashboard)))))
-	s.mux.Handle("GET /api/v1/monitoring/dashboards/{id}/panels", cors(log(auth(http.HandlerFunc(s.handleQueryGrafanaDashboardPanels)))))
-	s.mux.Handle("POST /api/v1/monitoring/dashboard-definitions", cors(log(auth(http.HandlerFunc(s.handleCreateDashboardDefinition)))))
-	s.mux.Handle("GET /api/v1/monitoring/dashboard-definitions", cors(log(auth(http.HandlerFunc(s.handleListDashboardDefinitions)))))
-	s.mux.Handle("GET /api/v1/monitoring/dashboard-definitions/{id}", cors(log(auth(http.HandlerFunc(s.handleGetDashboardDefinition)))))
-	s.mux.Handle("PATCH /api/v1/monitoring/dashboard-definitions/{id}", cors(log(auth(http.HandlerFunc(s.handlePatchDashboardDefinition)))))
-	s.mux.Handle("DELETE /api/v1/monitoring/dashboard-definitions/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteDashboardDefinition)))))
-	s.mux.Handle("GET /api/v1/reports/profiles", cors(log(auth(http.HandlerFunc(s.handleListReportProfiles)))))
-	s.mux.Handle("GET /api/v1/library/capabilities", cors(log(auth(http.HandlerFunc(s.handleLibraryCapabilities)))))
-	s.mux.Handle("GET /api/v1/library/catalog", cors(log(auth(http.HandlerFunc(s.handleLibraryCatalog)))))
-	s.mux.Handle("POST /api/v1/library/export", cors(log(auth(http.HandlerFunc(s.handleLibraryExport)))))
-	s.mux.Handle("POST /api/v1/library/import", cors(log(auth(http.HandlerFunc(s.handleLibraryImport)))))
-	s.mux.Handle("POST /api/v1/library/import/archive", cors(log(auth(http.HandlerFunc(s.handleLibraryImportArchive)))))
-	s.mux.Handle("GET /api/v1/library/results/{id}/archive", cors(log(auth(http.HandlerFunc(s.handleLibraryResultArchive)))))
-	s.mux.Handle("GET /api/v1/library/remotes", cors(log(auth(http.HandlerFunc(s.handleLibraryListRemotes)))))
-	s.mux.Handle("POST /api/v1/library/remotes", cors(log(auth(http.HandlerFunc(s.handleLibraryCreateRemote)))))
-	s.mux.Handle("PUT /api/v1/library/remotes/{id}", cors(log(auth(http.HandlerFunc(s.handleLibraryUpdateRemote)))))
-	s.mux.Handle("DELETE /api/v1/library/remotes/{id}", cors(log(auth(http.HandlerFunc(s.handleLibraryDeleteRemote)))))
-	s.mux.Handle("POST /api/v1/library/remotes/{id}/probe", cors(log(auth(http.HandlerFunc(s.handleLibraryProbeRemote)))))
-	s.mux.Handle("GET /api/v1/library/remotes/{id}/catalog", cors(log(auth(http.HandlerFunc(s.handleLibraryRemoteCatalog)))))
-	s.mux.Handle("POST /api/v1/library/remotes/{id}/pull", cors(log(auth(http.HandlerFunc(s.handleLibraryRemotePull)))))
-	s.mux.Handle("POST /api/v1/library/remotes/{id}/push", cors(log(auth(http.HandlerFunc(s.handleLibraryRemotePush)))))
-	s.mux.Handle("POST /api/v1/library/remotes/{id}/diff", cors(log(auth(http.HandlerFunc(s.handleLibraryRemoteDiff)))))
-	s.mux.Handle("POST /api/v1/remotes/{id}/runs", cors(log(auth(http.HandlerFunc(s.handleCreateRemoteRun)))))
-	s.mux.Handle("GET /api/v1/remotes/{id}/runs/{remote_test_id}", cors(log(auth(http.HandlerFunc(s.handleGetRemoteRun)))))
-	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/start", cors(log(auth(s.handleRemoteRunAction("start")))))
-	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/stop", cors(log(auth(s.handleRemoteRunAction("stop")))))
-	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/abort", cors(log(auth(s.handleRemoteRunAction("abort")))))
-	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/pause", cors(log(auth(s.handleRemoteRunAction("pause")))))
-	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/resume", cors(log(auth(s.handleRemoteRunAction("resume")))))
-	s.mux.Handle("POST /api/v1/results/import", cors(log(auth(http.HandlerFunc(s.handleImportExternalResults)))))
-	s.mux.Handle("GET /api/v1/results/imports", cors(log(auth(http.HandlerFunc(s.handleListExternalResultImports)))))
+	s.mux.Handle("GET /api/v1/monitoring/dashboards/import/grafana/support-matrix", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/dashboards/import/grafana/support-matrix", auth(http.HandlerFunc(s.handleGrafanaDashboardSupportMatrix))))))
+	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/dashboards/import/grafana", auth(http.HandlerFunc(s.handleImportGrafanaDashboard))))))
+	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/live", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/dashboards/import/grafana/live", auth(http.HandlerFunc(s.handleImportGrafanaDashboardByUID))))))
+	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/commit", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/dashboards/import/grafana/commit", auth(http.HandlerFunc(s.handleCommitGrafanaDashboardImport))))))
+	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/preview", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/dashboards/import/grafana/preview", auth(http.HandlerFunc(s.handlePreviewGrafanaDashboardImport))))))
+	s.mux.Handle("POST /api/v1/monitoring/dashboards/import/grafana/label-values", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/dashboards/import/grafana/label-values", auth(http.HandlerFunc(s.handleGrafanaImportLabelValues))))))
+	s.mux.Handle("GET /api/v1/monitoring/dashboards", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/dashboards", auth(http.HandlerFunc(s.handleListGrafanaDashboards))))))
+	s.mux.Handle("GET /api/v1/monitoring/dashboards/graphs", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/dashboards/graphs", auth(http.HandlerFunc(s.handleImportedDashboardGraphs))))))
+	s.mux.Handle("GET /api/v1/monitoring/dashboards/{id}", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/dashboards/{id}", auth(http.HandlerFunc(s.handleGetGrafanaDashboard))))))
+	s.mux.Handle("PATCH /api/v1/monitoring/dashboards/{id}", cors(log(s.withOwnerRouting("PATCH /api/v1/monitoring/dashboards/{id}", auth(http.HandlerFunc(s.handlePatchGrafanaDashboard))))))
+	s.mux.Handle("DELETE /api/v1/monitoring/dashboards/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/monitoring/dashboards/{id}", auth(http.HandlerFunc(s.handleDeleteGrafanaDashboard))))))
+	s.mux.Handle("GET /api/v1/monitoring/dashboards/{id}/panels", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/dashboards/{id}/panels", auth(http.HandlerFunc(s.handleQueryGrafanaDashboardPanels))))))
+	s.mux.Handle("POST /api/v1/monitoring/dashboard-definitions", cors(log(s.withOwnerRouting("POST /api/v1/monitoring/dashboard-definitions", auth(http.HandlerFunc(s.handleCreateDashboardDefinition))))))
+	s.mux.Handle("GET /api/v1/monitoring/dashboard-definitions", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/dashboard-definitions", auth(http.HandlerFunc(s.handleListDashboardDefinitions))))))
+	s.mux.Handle("GET /api/v1/monitoring/dashboard-definitions/{id}", cors(log(s.withOwnerRouting("GET /api/v1/monitoring/dashboard-definitions/{id}", auth(http.HandlerFunc(s.handleGetDashboardDefinition))))))
+	s.mux.Handle("PATCH /api/v1/monitoring/dashboard-definitions/{id}", cors(log(s.withOwnerRouting("PATCH /api/v1/monitoring/dashboard-definitions/{id}", auth(http.HandlerFunc(s.handlePatchDashboardDefinition))))))
+	s.mux.Handle("DELETE /api/v1/monitoring/dashboard-definitions/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/monitoring/dashboard-definitions/{id}", auth(http.HandlerFunc(s.handleDeleteDashboardDefinition))))))
+	s.mux.Handle("GET /api/v1/reports/profiles", cors(log(s.withOwnerRouting("GET /api/v1/reports/profiles", auth(http.HandlerFunc(s.handleListReportProfiles))))))
+	s.mux.Handle("GET /api/v1/library/capabilities", cors(log(s.withOwnerRouting("GET /api/v1/library/capabilities", auth(http.HandlerFunc(s.handleLibraryCapabilities))))))
+	s.mux.Handle("GET /api/v1/library/catalog", cors(log(s.withOwnerRouting("GET /api/v1/library/catalog", auth(http.HandlerFunc(s.handleLibraryCatalog))))))
+	s.mux.Handle("POST /api/v1/library/export", cors(log(s.withOwnerRouting("POST /api/v1/library/export", auth(http.HandlerFunc(s.handleLibraryExport))))))
+	s.mux.Handle("POST /api/v1/library/import", cors(log(s.withOwnerRouting("POST /api/v1/library/import", auth(http.HandlerFunc(s.handleLibraryImport))))))
+	s.mux.Handle("POST /api/v1/library/import/archive", cors(log(s.withOwnerRouting("POST /api/v1/library/import/archive", auth(http.HandlerFunc(s.handleLibraryImportArchive))))))
+	s.mux.Handle("GET /api/v1/library/results/{id}/archive", cors(log(s.withOwnerRouting("GET /api/v1/library/results/{id}/archive", auth(http.HandlerFunc(s.handleLibraryResultArchive))))))
+	s.mux.Handle("GET /api/v1/library/remotes", cors(log(s.withOwnerRouting("GET /api/v1/library/remotes", auth(http.HandlerFunc(s.handleLibraryListRemotes))))))
+	s.mux.Handle("POST /api/v1/library/remotes", cors(log(s.withOwnerRouting("POST /api/v1/library/remotes", auth(http.HandlerFunc(s.handleLibraryCreateRemote))))))
+	s.mux.Handle("PUT /api/v1/library/remotes/{id}", cors(log(s.withOwnerRouting("PUT /api/v1/library/remotes/{id}", auth(http.HandlerFunc(s.handleLibraryUpdateRemote))))))
+	s.mux.Handle("DELETE /api/v1/library/remotes/{id}", cors(log(s.withOwnerRouting("DELETE /api/v1/library/remotes/{id}", auth(http.HandlerFunc(s.handleLibraryDeleteRemote))))))
+	s.mux.Handle("POST /api/v1/library/remotes/{id}/probe", cors(log(s.withOwnerRouting("POST /api/v1/library/remotes/{id}/probe", auth(http.HandlerFunc(s.handleLibraryProbeRemote))))))
+	s.mux.Handle("GET /api/v1/library/remotes/{id}/catalog", cors(log(s.withOwnerRouting("GET /api/v1/library/remotes/{id}/catalog", auth(http.HandlerFunc(s.handleLibraryRemoteCatalog))))))
+	s.mux.Handle("POST /api/v1/library/remotes/{id}/pull", cors(log(s.withOwnerRouting("POST /api/v1/library/remotes/{id}/pull", auth(http.HandlerFunc(s.handleLibraryRemotePull))))))
+	s.mux.Handle("POST /api/v1/library/remotes/{id}/push", cors(log(s.withOwnerRouting("POST /api/v1/library/remotes/{id}/push", auth(http.HandlerFunc(s.handleLibraryRemotePush))))))
+	s.mux.Handle("POST /api/v1/library/remotes/{id}/diff", cors(log(s.withOwnerRouting("POST /api/v1/library/remotes/{id}/diff", auth(http.HandlerFunc(s.handleLibraryRemoteDiff))))))
+	s.mux.Handle("POST /api/v1/remotes/{id}/runs", cors(log(s.withOwnerRouting("POST /api/v1/remotes/{id}/runs", auth(http.HandlerFunc(s.handleCreateRemoteRun))))))
+	s.mux.Handle("GET /api/v1/remotes/{id}/runs/{remote_test_id}", cors(log(s.withOwnerRouting("GET /api/v1/remotes/{id}/runs/{remote_test_id}", auth(http.HandlerFunc(s.handleGetRemoteRun))))))
+	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/start", cors(log(s.withOwnerRouting("POST /api/v1/remotes/{id}/runs/{remote_test_id}/start", auth(s.handleRemoteRunAction("start"))))))
+	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/stop", cors(log(s.withOwnerRouting("POST /api/v1/remotes/{id}/runs/{remote_test_id}/stop", auth(s.handleRemoteRunAction("stop"))))))
+	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/abort", cors(log(s.withOwnerRouting("POST /api/v1/remotes/{id}/runs/{remote_test_id}/abort", auth(s.handleRemoteRunAction("abort"))))))
+	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/pause", cors(log(s.withOwnerRouting("POST /api/v1/remotes/{id}/runs/{remote_test_id}/pause", auth(s.handleRemoteRunAction("pause"))))))
+	s.mux.Handle("POST /api/v1/remotes/{id}/runs/{remote_test_id}/resume", cors(log(s.withOwnerRouting("POST /api/v1/remotes/{id}/runs/{remote_test_id}/resume", auth(s.handleRemoteRunAction("resume"))))))
+	s.mux.Handle("POST /api/v1/results/import", cors(log(s.withOwnerRouting("POST /api/v1/results/import", auth(http.HandlerFunc(s.handleImportExternalResults))))))
+	s.mux.Handle("GET /api/v1/results/imports", cors(log(s.withOwnerRouting("GET /api/v1/results/imports", auth(http.HandlerFunc(s.handleListExternalResultImports))))))
 	s.registerAPIRouteCatalog(fleetObservabilityAPIRouteCatalog, standardRouteMiddleware)
 	// Fleet management: pools, generator metadata, and cloud provisioning.
 	s.registerAPIRouteCatalog(fleetAdministrationAPIRouteCatalog, standardRouteMiddleware)
@@ -1696,17 +1960,18 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(computeAdministrationAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(domainDeploymentTargetAPIRouteCatalog, standardRouteMiddleware)
 	// WebSocket — no CORS wrapper (handled by upgrade check)
-	s.mux.Handle("GET /api/v1/ws", log(auth(http.HandlerFunc(s.handleWebSocket))))
-	s.mux.Handle("GET /api/v1/tests/{id}/stream", log(auth(http.HandlerFunc(s.handleTestStream))))
+	s.mux.Handle("GET /api/v1/ws", log(s.withOwnerRouting("GET /api/v1/ws", auth(http.HandlerFunc(s.handleWebSocket)))))
+	s.mux.Handle("GET /api/v1/tests/{id}/stream", log(s.withOwnerRouting("GET /api/v1/tests/{id}/stream", auth(http.HandlerFunc(s.handleTestStream)))))
+	s.mux.Handle("POST /internal/v1/commands/{command}", s.peerVerifyMiddleware(log(http.HandlerFunc(s.handleInternalPeerCommand))))
 
 	// OPTIONS preflight for all API routes
 	s.mux.Handle("OPTIONS /api/", cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})))
 	if s.desktopCapability != "" {
-		s.mux.Handle("GET /desktop/bootstrap", http.HandlerFunc(s.handleDesktopBrowserBootstrap))
-		s.mux.Handle("POST /api/v1/desktop/browser-downloads", cors(log(auth(http.HandlerFunc(s.handleCreateDesktopBrowserDownload)))))
-		s.mux.Handle("GET /desktop/download", http.HandlerFunc(s.handleDesktopBrowserDownload))
+		s.mux.Handle("GET /desktop/bootstrap", s.withPeerEnvelope(http.HandlerFunc(s.handleDesktopBrowserBootstrap)))
+		s.mux.Handle("POST /api/v1/desktop/browser-downloads", cors(log(s.withOwnerRouting("POST /api/v1/desktop/browser-downloads", auth(http.HandlerFunc(s.handleCreateDesktopBrowserDownload))))))
+		s.mux.Handle("GET /desktop/download", s.withPeerEnvelope(http.HandlerFunc(s.handleDesktopBrowserDownload)))
 	}
 
 	// Dashboard static files — serve from embedded FS, fallback to index.html for SPA routing
@@ -1728,26 +1993,7 @@ func (s *Server) routes(allowedOrigins []string) {
 			serveDashboardBuildMissingOrNotFound(w, r)
 		}))
 	} else {
-		fileServer := http.FileServer(http.FS(staticSub))
-		s.mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if serveAPINotFound(w, r) {
-				return
-			}
-			setDashboardStaticHeaders(w)
-			// Serve real files directly. Only extensionless client routes fall back to the SPA shell.
-			path := strings.TrimPrefix(r.URL.Path, "/")
-			if path == "" {
-				path = "index.html"
-			}
-			if _, err := fs.Stat(staticSub, path); err != nil {
-				if path != "index.html" && strings.Contains(path, ".") {
-					http.NotFound(w, r)
-					return
-				}
-				r.URL.Path = "/"
-			}
-			fileServer.ServeHTTP(w, r)
-		}))
+		s.mux.Handle("GET /", dashboardStaticHandler(staticSub))
 	}
 }
 
@@ -1802,6 +2048,36 @@ func setDashboardStaticHeaders(w http.ResponseWriter) {
 	w.Header().Set("Permissions-Policy", "clipboard-write=(self)")
 }
 
+func dashboardStaticHandler(staticSub fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(staticSub))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveAPINotFound(w, r) {
+			return
+		}
+		setDashboardStaticHeaders(w)
+		// Serve real files directly. Only extensionless client routes fall back to the SPA shell.
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path == "" {
+			path = "index.html"
+		}
+		fallbackToSPA := false
+		if _, err := fs.Stat(staticSub, path); err != nil {
+			if path != "index.html" && strings.Contains(path, ".") {
+				http.NotFound(w, r)
+				return
+			}
+			r.URL.Path = "/"
+			fallbackToSPA = true
+		}
+		if fallbackToSPA || path == "index.html" {
+			w.Header().Set("Cache-Control", "no-cache")
+		} else if strings.HasPrefix(path, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+}
+
 // enforceAuthPosture fails closed when the server is configured for production
 // but the effective auth mode bypasses authentication. In non-production it
 // only warns loudly so operators know the API is unauthenticated.
@@ -1816,6 +2092,9 @@ func (s *Server) enforceAuthPosture() error {
 		}
 	}
 	mode := settings.Mode
+	if mode == authModeLocal && (s.haExecution || s.scaleOutEnabled) {
+		return fmt.Errorf("refusing to start: auth mode %q uses single-controller test sessions and cannot run with multi-controller HA or scale-out; configure %q, %q, or %q auth", authModeLocal, authModeDev, authModeTrustedHeaders, authModeOIDC)
+	}
 	if mode == authModeLocal && productionMode() {
 		return fmt.Errorf("refusing to start: auth mode %q uses fixed non-production credentials and cannot run with production authentication posture", authModeLocal)
 	}
@@ -1944,6 +2223,9 @@ func (s *Server) Start() (startErr error) {
 	s.startAuthoringReceiptOutcomeJanitor()
 	s.startProtectedSourceSecretSessionJanitor()
 	s.startCacheFanout()
+	if s.scaleOutEnabled {
+		s.startTestMirrorCadence()
+	}
 	s.startGeneratorDiscovery()
 
 	if err := s.startRecorderProxy(); err != nil {
@@ -1955,6 +2237,8 @@ func (s *Server) Start() (startErr error) {
 	s.startAuditRetentionCadence()
 	s.startTimeslotRetentionCadence()
 	s.startScheduleOccurrenceRetentionCadence()
+	s.startRunChangeLogPruneCadence()
+	s.startIntervalRowRetentionCadence()
 	s.startArchiveCleanupRetry()
 	s.startReplayArtifactCleanup()
 	s.startArchiveFinalizationRetry()
@@ -1970,6 +2254,27 @@ func (s *Server) Start() (startErr error) {
 		return err
 	}
 
+	if (s.tlsCertFile == "") != (s.tlsKeyFile == "") {
+		return errors.New("TLSCertFile and TLSKeyFile must both be set when enabling controller HTTPS listener")
+	}
+	if s.tlsCertFile != "" {
+		if _, err := tls.LoadX509KeyPair(s.tlsCertFile, s.tlsKeyFile); err != nil {
+			return fmt.Errorf("load controller TLS keypair: %w", err)
+		}
+	}
+
+	if err := s.startPeerListener(); err != nil {
+		return err
+	}
+	// The peer listener is gated until the API listener opens; if the API
+	// listener cannot start, the peer listener is closed with it.
+	peerStarted := false
+	defer func() {
+		if !peerStarted {
+			s.stopPeerListener()
+		}
+	}()
+
 	listener, err := net.Listen("tcp", s.httpServer.Addr)
 	if err != nil {
 		return err
@@ -1980,7 +2285,13 @@ func (s *Server) Start() (startErr error) {
 	}
 	gate := newStartupGateListener(listener)
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- s.httpServer.Serve(gate) }()
+	go func() {
+		if s.tlsCertFile != "" {
+			serveDone <- s.httpServer.ServeTLS(gate, s.tlsCertFile, s.tlsKeyFile)
+			return
+		}
+		serveDone <- s.httpServer.Serve(gate)
+	}()
 	select {
 	case <-gate.ready:
 	case err := <-serveDone:
@@ -2025,9 +2336,15 @@ func (s *Server) Start() (startErr error) {
 		}
 	}
 	s.setBoundAddr(listener.Addr().String())
+	if s.haExecution || s.scaleOutEnabled {
+		s.startControllerInstanceHeartbeat(startupCtx)
+	}
+	s.startScaleOutAutoscaler(startupCtx)
 	s.finishServerStartup()
 	slog.Info("apexload API server starting", "addr", s.httpServer.Addr, "bound_addr", s.BoundAddr())
 	gate.open()
+	s.openPeerListener()
+	peerStarted = true
 	s.lifecycleMu.Unlock()
 	if err := <-serveDone; err != http.ErrServerClosed {
 		return err
@@ -2148,8 +2465,10 @@ func (s *Server) handlePrometheusMetricsWithAuth(w http.ResponseWriter, r *http.
 			writeError(w, http.StatusUnauthorized, "metrics token required")
 			return
 		}
+		s.writePrometheusMetrics(w, r, true)
+		return
 	}
-	s.handlePrometheusMetrics(w, r)
+	s.writePrometheusMetrics(w, r, !productionMode())
 }
 
 // MetricsBoundAddr reports the dedicated metrics listener address, if any.
@@ -2175,6 +2494,7 @@ func (s *Server) clearBoundAddrs() {
 	s.boundAddrMu.Lock()
 	s.boundAddr = ""
 	s.metricsBoundAddr = ""
+	s.peerBoundAddr = ""
 	s.boundAddrMu.Unlock()
 }
 
@@ -2189,6 +2509,9 @@ func (s *Server) BoundAddr() string {
 	defer s.boundAddrMu.RUnlock()
 	if s.boundAddr != "" {
 		return s.boundAddr
+	}
+	if s.httpServer == nil {
+		return ""
 	}
 	return s.httpServer.Addr
 }
@@ -2349,7 +2672,11 @@ func (s *Server) BrowserURL() string {
 	if strings.HasPrefix(addr, "0.0.0.0:") {
 		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
 	}
-	return "http://" + addr
+	scheme := "http"
+	if s != nil && strings.TrimSpace(s.tlsCertFile) != "" {
+		scheme = "https"
+	}
+	return scheme + "://" + addr
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
@@ -2503,6 +2830,13 @@ func (s *Server) shutdown(ctx context.Context) error {
 	} else {
 		httpDone <- nil
 	}
+	// The slot this instance held when shutdown began: the elastic cleanup at
+	// the end of shutdown runs for it after the lease is released (SO-61: a
+	// released instance holds no slot and must not act as slot 0).
+	shutdownSlot := noExecutionSlot
+	if s.runner != nil {
+		shutdownSlot = s.runner.runnerExecutionSlot()
+	}
 	// Keep the hub, cache, and generator clients alive while active tests receive
 	// their stop request. This is also used by the HA lease-loss callback.
 	if s.runner != nil {
@@ -2570,6 +2904,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.auditRetentionCancel,
 		&s.timeslotRetentionCancel,
 		&s.scheduleOccurrenceRetentionCancel,
+		&s.runChangeLogPruneCancel,
+		&s.intervalRowRetentionCancel,
 		&s.brunoSessionCleanupCancel,
 		&s.grafanaSessionCleanupCancel,
 		&s.receiptOutcomeCleanupCancel,
@@ -2584,6 +2920,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 	)
 	stopBackgroundWorkerWithDone(ctx, &s.archiveFinalizationCancel, &s.archiveFinalizationDone)
 	s.stopRemoteRunCleanupRetry(ctx)
+	cancelBackgroundSlots(&s.scaleOutAutoscalerCancel)
+	s.stopControllerInstanceHeartbeat(ctx)
 	cancelBackgroundSlots(
 		&s.telemetryNotificationCancel,
 		&s.accessReviewNotifyCancel,
@@ -2591,18 +2929,19 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.entraGraphRefreshCancel,
 		&s.ciChecksCancel,
 		&s.fanoutCancel,
+		&s.testMirrorCancel,
 		&s.discoveryCancel,
 		&s.generatorInventoryCancel,
 	)
-	if s.fanoutSub != nil {
-		_ = s.fanoutSub.Close()
-		s.fanoutSub = nil
-	}
+	// The fan-out relay (runCacheFanout) closes its own subscription once
+	// fanoutCancel above ends it; waitForBackground below waits for it.
 	if s.hub != nil {
 		s.hub.Stop()
 	}
 	if s.runner != nil && s.runner.notifier != nil {
-		s.runner.notifier.Close()
+		// Let admitted webhook deliveries (the stop pass's test_aborted among
+		// them) finish, bounded by the shutdown deadline.
+		shutdownNotifications(ctx, s.runner.notifier)
 	}
 	if err := s.closeReplayManagers(ctx); err != nil {
 		shutdownErr = errors.Join(shutdownErr, err)
@@ -2622,7 +2961,22 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.metricsServerStopped = true
 	metricsServer := s.metricsServer
 	s.metricsServer = nil
+	s.peerServerStopped = true
+	peerServer := s.peerServer
+	peerGate := s.peerGate
+	s.peerServer = nil
+	s.peerGate = nil
 	s.metricsServerMu.Unlock()
+	if peerGate != nil {
+		// A peer listener whose controller never finished starting is still
+		// gated; release it so its Serve loop sees the closed listener.
+		peerGate.abort()
+	}
+	if peerServer != nil {
+		if err := peerServer.Shutdown(ctx); err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
+	}
 	if metricsServer != nil {
 		if err := metricsServer.Shutdown(ctx); err != nil && shutdownErr == nil {
 			shutdownErr = err
@@ -2631,7 +2985,12 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if err := s.waitForBackground(ctx); err != nil && shutdownErr == nil {
 		shutdownErr = err
 	}
-	s.closeElasticOnShutdown(ctx)
+	if s.runner != nil {
+		if err := s.runner.waitRunAdoptionHoldRetries(ctx); err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
+	}
+	s.closeElasticOnShutdown(ctx, shutdownSlot)
 	s.clearBoundAddrs()
 	return shutdownErr
 }
@@ -2665,6 +3024,16 @@ func stopBackgroundWorkerWithDone(ctx context.Context, cancelSlot *context.Cance
 // If the Server is nil, interval is non-positive, or shutdown has already begun,
 // it cancels the context immediately and returns nil.
 func (s *Server) startLeaderPeriodicTask(interval time.Duration, step func(now time.Time)) context.CancelFunc {
+	if step == nil {
+		return nil
+	}
+	return s.startLeaderPeriodicTaskContext(interval, func(_ context.Context, now time.Time) { step(now) })
+}
+
+// startLeaderPeriodicTaskContext is startLeaderPeriodicTask for a step that
+// takes the task's context, which the returned cancel func (and so server
+// shutdown) cancels, so a long step can stop part way.
+func (s *Server) startLeaderPeriodicTaskContext(interval time.Duration, step func(ctx context.Context, now time.Time)) context.CancelFunc {
 	if s == nil || interval <= 0 || step == nil {
 		return nil
 	}
@@ -2677,8 +3046,8 @@ func (s *Server) startLeaderPeriodicTask(interval time.Duration, step func(now t
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if s.isExecutionLeader() {
-					step(time.Now().UTC())
+				if s.isPrimaryExecutionLeader() {
+					step(ctx, time.Now().UTC())
 				}
 			}
 		}
@@ -2788,46 +3157,352 @@ func (s *Server) startCacheFanout() {
 	if !cacheBackendIsRemote(info.Backend) {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	sub, err := s.cache.Subscribe(ctx, info.FanoutChannel)
-	if err != nil {
-		cancel()
-		slog.Warn("redis fanout subscription unavailable", "err", err)
+	if info.ConfigError != "" {
+		// A configuration error does not heal by retrying; readiness reports
+		// it as not ready.
+		slog.Warn("redis fanout subscription unavailable: the cache configuration is invalid", "err", info.ConfigError)
 		return
 	}
-	if !s.launchBackground(func() {
-		for payload := range sub.Messages() {
-			var envelope websocketFanoutEnvelope
-			if err := json.Unmarshal(payload, &envelope); err != nil {
-				slog.Warn("dropping malformed cache fanout envelope", "err", err)
-				continue
-			}
-			if envelope.Origin == "" || envelope.Origin == s.controllerID {
-				continue
-			}
-			if len(envelope.Payload) == 0 {
-				continue
-			}
-			broadcast := newHubBroadcast(envelope.Payload)
-			// Backward compatibility during a rolling HA upgrade: an envelope from
-			// a not-yet-upgraded replica carries no top-level routing fields, so
-			// fall back to the scoping embedded in the message payload (the
-			// pre-envelope wire format) rather than dropping it for every scoped
-			// subscriber.
-			if envelope.TestID != "" || envelope.ProjectID != "" || envelope.BroadcastAll {
-				broadcast.testID = envelope.TestID
-				broadcast.projectID = envelope.ProjectID
-				broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
-			}
-			s.hub.broadcastLocal(broadcast)
-		}
-	}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if !s.launchBackground(func() { s.runCacheFanout(ctx, info.FanoutChannel, cacheFanoutRetryPolicy{}) }) {
 		cancel()
-		_ = sub.Close()
 		return
 	}
 	s.fanoutCancel = cancel
-	s.fanoutSub = sub
+}
+
+const (
+	cacheFanoutRetryInitial = 500 * time.Millisecond
+	cacheFanoutRetryMax     = 30 * time.Second
+	// cacheFanoutSubscribeTimeout bounds one subscribe attempt against a
+	// Redis/Valkey that accepts the connection but never answers.
+	cacheFanoutSubscribeTimeout = 10 * time.Second
+	// cacheFanoutRetryWarnInterval spaces the warnings after the first.
+	cacheFanoutRetryWarnInterval = 5 * time.Minute
+)
+
+// cacheFanoutRetryPolicy holds the subscription retry's timing; a zero field
+// takes the production constant, so tests can shorten it. stableAfter is how
+// long a subscription must have lived for its end to start a new outage
+// (default: max). onWait, when set, sees the attempt number of every backoff
+// wait (tests only).
+type cacheFanoutRetryPolicy struct {
+	initial, max, subscribeTimeout, warnInterval, stableAfter time.Duration
+	onWait                                                    func(attempt int)
+}
+
+func (p cacheFanoutRetryPolicy) withDefaults() cacheFanoutRetryPolicy {
+	if p.initial <= 0 {
+		p.initial = cacheFanoutRetryInitial
+	}
+	if p.max <= 0 {
+		p.max = cacheFanoutRetryMax
+	}
+	if p.max < p.initial {
+		p.max = p.initial
+	}
+	if p.subscribeTimeout <= 0 {
+		p.subscribeTimeout = cacheFanoutSubscribeTimeout
+	}
+	if p.warnInterval <= 0 {
+		p.warnInterval = cacheFanoutRetryWarnInterval
+	}
+	if p.stableAfter <= 0 {
+		p.stableAfter = p.max
+	}
+	return p
+}
+
+// fanoutWarnThrottle logs the first warning of an outage at WARN and later
+// ones at most once per interval, at DEBUG in between.
+type fanoutWarnThrottle struct {
+	interval time.Duration
+	last     time.Time
+}
+
+func (t *fanoutWarnThrottle) level(now time.Time) slog.Level {
+	if t.last.IsZero() || now.Sub(t.last) >= t.interval {
+		t.last = now
+		return slog.LevelWarn
+	}
+	return slog.LevelDebug
+}
+
+// cacheFanoutRetryDelay is attempt's capped exponential backoff with equal
+// jitter: half the step fixed, half random, so controllers that lost Redis
+// together do not resubscribe in step.
+func cacheFanoutRetryDelay(policy cacheFanoutRetryPolicy, attempt int) time.Duration {
+	step := policy.initial
+	for i := 1; i < attempt && step < policy.max; i++ {
+		step *= 2
+	}
+	if step > policy.max {
+		step = policy.max
+	}
+	half := step / 2
+	return half + mathrand.N(step-half+1)
+}
+
+// fanoutSubscriptionLossGrace is how long a lost fan-out subscription may stay
+// lost before this controller declares fan-out unhealthy and closes the
+// sockets that depend on it. A single missed pong ends the subscription, and
+// the relay normally resubscribes within a second; without this hysteresis
+// every fan-out-backed socket would be closed on each blip (SO-17).
+const fanoutSubscriptionLossGrace = 5 * time.Second
+
+// noteFanoutSubscriptionLost debounces a lost subscription when scale-out is
+// on: fan-out is declared unhealthy only if no new subscription is
+// established within the grace window. With scale-out off (HA only), or for a
+// controller that was not subscribed, the loss is applied at once, exactly as
+// before, so fan-out-backed sockets close and their clients resync.
+func (s *Server) noteFanoutSubscriptionLost() {
+	if s == nil {
+		return
+	}
+	if !s.scaleOutEnabled || !s.fanoutSubscribed.Load() {
+		s.setFanoutSubscribed(false)
+		return
+	}
+	grace := s.fanoutLossGrace
+	if grace <= 0 {
+		grace = fanoutSubscriptionLossGrace
+	}
+	s.fanoutLossMu.Lock()
+	defer s.fanoutLossMu.Unlock()
+	if s.fanoutLossTimer != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(grace, func() {
+		// The identity check and the apply happen under one lock, so a
+		// resubscription (setFanoutSubscribed(true), which takes the same
+		// lock) either cancels this loss first or is applied after it;
+		// a stale loss can never overwrite a newer subscription.
+		s.fanoutLossMu.Lock()
+		defer s.fanoutLossMu.Unlock()
+		if s.fanoutLossTimer != timer {
+			return
+		}
+		s.fanoutLossTimer = nil
+		slog.Warn("redis fanout subscription not restored within the grace window; live fan-out marked unhealthy", "grace", grace)
+		s.applyFanoutSubscribedLocked(false)
+	})
+	s.fanoutLossTimer = timer
+}
+
+// setFanoutSubscribed records the fan-out state immediately, cancelling any
+// pending debounced loss.
+func (s *Server) setFanoutSubscribed(active bool) {
+	if s == nil {
+		return
+	}
+	s.fanoutLossMu.Lock()
+	defer s.fanoutLossMu.Unlock()
+	if s.fanoutLossTimer != nil {
+		s.fanoutLossTimer.Stop()
+		s.fanoutLossTimer = nil
+	}
+	s.applyFanoutSubscribedLocked(active)
+}
+
+// applyFanoutSubscribedLocked publishes the state; the caller holds
+// fanoutLossMu so state changes are applied in the order they were decided.
+// The hub never calls back into the server, so holding the lock is safe.
+func (s *Server) applyFanoutSubscribedLocked(active bool) {
+	s.fanoutSubscribed.Store(active)
+	if s.hub != nil {
+		s.hub.SetFanoutActive(active)
+	}
+}
+
+// runCacheFanout relays the other controllers' WebSocket events from the
+// shared cache to this controller's clients until ctx ends (HA-10). A
+// controller that starts while Redis/Valkey is unreachable keeps trying to
+// subscribe, with capped exponential backoff and jitter, instead of never
+// relaying; a subscription whose message stream ends while ctx is live is
+// replaced the same way. (The go-redis subscription already reconnects and
+// resubscribes after a dropped connection on its own; events published while
+// no subscription is live are lost, as pub/sub always loses them.)
+func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cacheFanoutRetryPolicy) {
+	policy = policy.withDefaults()
+	// failures counts failed subscribe attempts and short-lived streams in a
+	// row; it sets the backoff.
+	failures := 0
+	throttle := fanoutWarnThrottle{interval: policy.warnInterval}
+	warn := func(message string, args ...any) {
+		slog.Log(ctx, throttle.level(time.Now()), message, args...)
+	}
+	for {
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, policy.subscribeTimeout)
+		sub, err := s.cache.Subscribe(attemptCtx, channel)
+		cancelAttempt()
+		if ctx.Err() != nil {
+			s.setFanoutSubscribed(false)
+			if err == nil {
+				_ = sub.Close()
+			}
+			return
+		}
+		if err != nil {
+			s.noteFanoutSubscriptionLost()
+			failures++
+			warn("redis fanout subscription unavailable; retrying", "attempt", failures, "err", err)
+		} else {
+			// This controller has reached the cache with its settings: a
+			// later refusal degrades readiness instead of failing it.
+			s.cacheProbeSucceeded.Store(true)
+			s.setFanoutSubscribed(true)
+			if failures > 0 {
+				slog.Info("redis fanout subscription established", "failed_attempts", failures)
+			}
+			started := time.Now()
+			continued := s.relayCacheFanout(ctx, sub)
+			if !continued {
+				s.setFanoutSubscribed(false)
+				return
+			}
+			s.noteFanoutSubscriptionLost()
+			// The stream ended under a live server. One that had been up
+			// for a while starts a new outage; one that keeps ending at
+			// once backs off like a failed subscribe.
+			if time.Since(started) >= policy.stableAfter {
+				failures = 0
+				throttle.last = time.Time{}
+			}
+			failures++
+			warn("redis fanout subscription ended; resubscribing", "attempt", failures)
+		}
+		if policy.onWait != nil {
+			policy.onWait(failures)
+		}
+		timer := time.NewTimer(cacheFanoutRetryDelay(policy, failures))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// relayCacheFanout relays sub's messages until ctx ends (false) or the
+// message stream closes (true). It always closes sub.
+func (s *Server) relayCacheFanout(ctx context.Context, sub FanoutSubscription) bool {
+	defer func() { _ = sub.Close() }()
+	messages := sub.Messages()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case payload, ok := <-messages:
+			if !ok {
+				return ctx.Err() == nil
+			}
+			s.relayCacheFanoutPayload(payload)
+		}
+	}
+}
+
+func (s *Server) relayCacheFanoutPayload(payload []byte) {
+	var envelope websocketFanoutEnvelope
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		slog.Warn("dropping malformed cache fanout envelope", "err", err)
+		return
+	}
+	if envelope.Origin == "" || envelope.Origin == s.controllerID {
+		return
+	}
+	if len(envelope.Payload) == 0 {
+		return
+	}
+	broadcast := newHubBroadcast(envelope.Payload)
+	// Backward compatibility during a rolling HA upgrade: an envelope from
+	// a not-yet-upgraded replica carries no top-level routing fields, so
+	// fall back to the scoping embedded in the message payload (the
+	// pre-envelope wire format) rather than dropping it for every scoped
+	// subscriber.
+	if envelope.TestID != "" || envelope.ProjectID != "" || envelope.BroadcastAll {
+		broadcast.testID = envelope.TestID
+		broadcast.projectID = envelope.ProjectID
+		broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
+	}
+	if envelope.TestID != "" || envelope.BroadcastAll {
+		if s.runner != nil {
+			s.runner.haTestRefresh.expire()
+		}
+		s.wakeTestMirror()
+	}
+	s.hub.broadcastLocal(broadcast)
+}
+
+const testMirrorCadenceInterval = time.Second
+
+func (s *Server) wakeTestMirror() {
+	if s == nil || s.testMirrorWakeCh == nil {
+		return
+	}
+	select {
+	case s.testMirrorWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) wakeGrantRunner() {
+	if s == nil || s.grantWakeCh == nil {
+		return
+	}
+	select {
+	case s.grantWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) startTestMirrorCadence() {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil || s.leadership == nil || s.testMirrorCancel != nil {
+		return
+	}
+	if s.testMirrorWakeCh == nil {
+		s.testMirrorWakeCh = make(chan struct{}, 1)
+	}
+	if s.grantWakeCh == nil {
+		s.grantWakeCh = make(chan struct{}, 1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if !s.launchBackground(func() {
+		ticker := time.NewTicker(testMirrorCadenceInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled {
+					if s.isPrimaryExecutionLeader() {
+						s.runner.reconcileSequentialExecutionPlansFromStore()
+					}
+					s.sweepGrantPlacementCycle(ctx, false)
+				}
+			case <-s.testMirrorWakeCh:
+				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled && s.isPrimaryExecutionLeader() {
+					s.runner.reconcileSequentialExecutionPlansFromStore()
+				}
+			case <-s.grantWakeCh:
+				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled {
+					if s.isPrimaryExecutionLeader() {
+						s.runner.reconcileSequentialExecutionPlansFromStore()
+					}
+					s.sweepGrantPlacementCycle(ctx, true)
+				}
+			}
+		}
+	}) {
+		cancel()
+		return
+	}
+	s.testMirrorCancel = cancel
 }
 
 func (s *Server) startUsageAccountingSnapshotCadence() {
@@ -2848,7 +3523,7 @@ func (s *Server) startUsageAccountingSnapshotCadence() {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				if !s.isExecutionLeader() {
+				if !s.isPrimaryExecutionLeader() {
 					wasLeader = false
 					continue
 				}
@@ -2958,6 +3633,9 @@ func (s *Server) refreshGeneratorInventory(ctx context.Context) {
 	if s == nil || s.runner == nil {
 		return
 	}
+	if s.scaleOutEnabled && !s.isExecutionLeader() {
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("generator inventory refresh panicked", "panic", r)
@@ -2968,6 +3646,8 @@ func (s *Server) refreshGeneratorInventory(ctx context.Context) {
 	inventory := s.systemInventory(probeCtx)
 	if s.runner.isExecutionLeader() {
 		s.runner.reconcilePodCapacity(probeCtx, inventory.Generators)
+	}
+	if s.runner.isPrimaryExecutionLeader() {
 		// A cold fleet can gain capacity without another test completing or an
 		// operator touching the queue. Wake the coalesced, term-bound promotion
 		// worker after refreshing its evidence; it rechecks every admission gate
@@ -3027,8 +3707,18 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 	}
 	s.leadershipRelease, s.leadershipDone = release, done
 	s.lifecycleMu.Unlock()
+	// HA-05: a controller does not contend while its active wrapping key opens
+	// none of the installation's key canaries (before the first canary is
+	// recorded: none of the sealed data it samples, see
+	// installationSealedDataProbe), or while it has no wrapping key and the
+	// installation uses one. The check proves the key is one the installation
+	// accepted, not that it opens every sealed item: data sealed under an
+	// older key that is no longer configured stays unreadable.
+	if !s.awaitInstallationWrappingKey(ctx) {
+		return
+	}
 	var activeEndpointDone chan struct{}
-	if s.activeEndpointPublisher != nil {
+	if s.hasAnyEndpointPublisherConfigured() {
 		activeEndpointDone = make(chan struct{})
 		go func() {
 			defer close(activeEndpointDone)
@@ -3088,4 +3778,13 @@ func (s *Server) isExecutionLeader() bool {
 		return true
 	}
 	return s.runner.isExecutionLeader()
+}
+
+// isPrimaryExecutionLeader reports whether this replica holds execution
+// leadership for primary slot 0.
+func (s *Server) isPrimaryExecutionLeader() bool {
+	if s == nil {
+		return true
+	}
+	return s.runner.isPrimaryExecutionLeader()
 }

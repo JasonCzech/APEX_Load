@@ -95,16 +95,16 @@ function LiveTableFinalization({ testId, projectId, table, onSaved }: { testId: 
   </div>
 }
 
-export default function LiveTablesPanel({ testId, projectId }: { testId: string; projectId?: string }) {
+export default function LiveTablesPanel({ testId, projectId, returnTo }: { testId: string; projectId?: string; returnTo?: string }) {
   const { current, error, connectionState, retry } = useLiveTablesSnapshot(testId)
-  return <section className="live-tables-panel" aria-label="Live data tables">
+  return <section className="live-tables-panel run-report-panel" aria-label="Live data tables">
     <div className="section-header"><h2>Live data tables</h2><button type="button" className="btn btn-secondary" onClick={retry}>Refresh tables</button></div>
     <p>Run tables share runtime data within this run. Project table references identify data shared across runs. Live notifications refresh counts, with a 2-second refresh to recover missed updates.</p>
     <p role="status">{connectionState === 'connected' ? 'Live updates connected.' : connectionState === 'connecting' ? 'Connecting live updates. Counts may be stale until refreshed.' : 'Reconnecting live updates. Counts may be stale; previous row previews have been cleared.'}{current?.updatedAt && <> Last sampled: <time dateTime={current.updatedAt}>{new Date(current.updatedAt).toLocaleTimeString()}</time>.</>}</p>
     {error && <p role="alert">{error}</p>}
     {!current && !error && <LoadingState what="live tables" inline />}
     {current?.tables.length === 0 && current.projectTables.length === 0 && <EmptyState compact title="No live tables yet." hint="Tables become available when the run starts." />}
-    <ProjectLiveTableReferences tables={current?.projectTables} projectId={projectId} />
+    <ProjectLiveTableReferences tables={current?.projectTables} projectId={projectId} returnTo={returnTo} />
     {current?.tables.map(table => <article key={table.id} aria-label={`Live table ${table.alias}`}>
       <h3>{table.alias}</h3><p>{table.profile === 'vts_columns' ? 'Shared columns' : 'Work queue'} · {table.durability === 'durable' ? 'Durable recovery' : 'Memory only'} · {liveTableStateLabel(table)} · Revision {table.revision ?? 'Unknown'}</p>
       <dl className="live-table-stats">{(['available', 'leased', 'acknowledged', 'popped', 'quarantined', 'discarded', 'delivery_attempts'] as const).map(key => <div key={key}><dt>{({ available: 'Available', leased: 'Leased', acknowledged: 'Acknowledged', popped: 'Removed', quarantined: 'Quarantined', discarded: 'Discarded', delivery_attempts: 'Delivery attempts' })[key]}</dt><dd>{table.counts?.[key] ?? 'Unknown'}</dd></div>)}</dl>

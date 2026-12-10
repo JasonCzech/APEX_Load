@@ -415,6 +415,9 @@ type scriptExportRequest struct {
 // Exports a script as a JSON DSL file to disk.
 func (s *Server) handleExportScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -499,6 +502,9 @@ func writePrivateScriptExport(path string, data []byte) error {
 // Returns the script JSON as a downloadable file.
 func (s *Server) handleDownloadScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -560,6 +566,9 @@ func (s *Server) handleUpdateScript(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := validateScriptPlacement(s.store, script); err != nil {
 		writeScriptPlacementError(w, err)
+		return
+	}
+	if !s.requireDataPoolManageForLiveOutputs(w, r, script, stored.Script) {
 		return
 	}
 	if err := validateJavaVMParameterSafety(script); err != nil {
@@ -657,6 +666,9 @@ func (s *Server) handleUpdateScript(w http.ResponseWriter, r *http.Request) {
 // handleDeleteScript handles DELETE /api/v1/scripts/{id}
 func (s *Server) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -682,7 +694,7 @@ func (s *Server) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 	}()
 	var importSourceArtifacts []storage.ImportSourceArtifact
 	if importSourceStore, ok := s.store.(storage.ImportSourceStore); ok {
-		revisions, listErr := importSourceStore.ListImportSourceRevisions(id, stored.ProjectID)
+		revisions, listErr := importSourceStore.ListImportSourceRevisions(stored.ID, stored.ProjectID)
 		if listErr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to prepare retained import source cleanup")
 			return

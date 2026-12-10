@@ -87,6 +87,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
   it('shows the active group overview by default without legacy checklists and preserves the imported parity link', async () => {
     const onOpenImportedSource = vi.fn()
     const targetGroup = RUNTIME_CONFIG_GROUPS.find(group => group.id === 'target_identity')!
+    const expectedDescription = 'Base URL, protocol identity, native service bindings, script metadata, and imported source context.'
 
     act(() => {
       root.render(
@@ -104,7 +105,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     const overview = container.querySelector('[data-testid="runtime-help-overview"]')
     expect(overview).toBeTruthy()
     expect(overview?.textContent).toContain(targetGroup.label)
-    expect(overview?.textContent).toContain(targetGroup.description)
+    expect(overview?.textContent).toContain(expectedDescription)
     expect(overview?.textContent).not.toContain('Ready for debug?')
     expect(container.querySelector('.utility-list-item')).toBeNull()
 
@@ -997,7 +998,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1.3')
 
     await renderDebugHelp('config.http.connect_timeout_ms')
-    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Script default')
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Script value')
     expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('15000 ms')
 
     await renderDebugHelp('config.http.request_timeout_ms')
@@ -1515,5 +1516,182 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     const summaryText = container.querySelector('[data-testid="runtime-configured-summary"]')?.textContent || ''
     expect(summaryText).toContain('9100 ms')
     expect(summaryText).toContain('Enabled')
+
+    // Multi-VUser pacing overrides in DebugRuntimeConfigHelpPanel and RuntimeSettingsAgentPanel.
+    const { setSessionOverride: setOverride } = await import('./debugSessionOverrides')
+    const pacingOverrides = setOverride(setOverride(undefined, 'pacing.type', 'fixed_delay', true), 'pacing.delay_ms', 500, true)
+    await act(async () => {
+      root.render(
+        <DebugRuntimeConfigHelpPanel
+          script={baseScript}
+          replayOptions={{
+            ignoreThinkTime: false,
+            afterFailure: 'test-run',
+            logLevel: 'info',
+            runtimeOverrides: pacingOverrides,
+          }}
+          multiVUser={true}
+          selectedFieldPath="config.pacing.delay_ms"
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('500 ms')
+
+    // In single-VUser mode, another un-overridden sibling pacing.* field still shows Debug skipped.
+    await act(async () => {
+      root.render(
+        <DebugRuntimeConfigHelpPanel
+          script={baseScript}
+          replayOptions={{
+            ignoreThinkTime: false,
+            afterFailure: 'test-run',
+            logLevel: 'info',
+            runtimeOverrides: pacingOverrides,
+          }}
+          multiVUser={false}
+          selectedFieldPath="config.pacing.interval_ms"
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Debug skipped')
+
+    // Persisted pacing overrides do not unlock on protocols without multi-VUser debug support.
+    await act(async () => {
+      root.render(
+        <DebugRuntimeConfigHelpPanel
+          script={{ ...baseScript, protocol: 'browser' }}
+          replayOptions={{
+            ignoreThinkTime: false,
+            afterFailure: 'test-run',
+            logLevel: 'info',
+            runtimeOverrides: pacingOverrides,
+          }}
+          selectedFieldPath="config.pacing.delay_ms"
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Debug skipped')
+
+    const { RuntimeSettingsAgentPanel } = await import('./RuntimeSettingsAgentPanel')
+    mockAgentApi.sendAIAgentChat.mockResolvedValueOnce({
+      reply: 'Add a pacing delay for concurrency trials.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      proposals: [{
+        path: 'config.pacing.delay_ms',
+        label: 'Pacing delay (ms)',
+        baseline_value: null,
+        proposed_value: 250,
+        reason: 'Space iterations cleanly under multi-VUser load.',
+      }],
+    })
+    const onApplySessionOverride = vi.fn()
+    await act(async () => {
+      root.render(
+        <RuntimeSettingsAgentPanel
+          active
+          workspaceMode="debug"
+          script={baseScript}
+          scriptId="script-pacing"
+          projectId="proj-1"
+          multiVUserSessionOverrides={true}
+          onApplySessionOverride={onApplySessionOverride}
+        />,
+      )
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const composer = container.querySelector('textarea[aria-label="Ask the AI agent about runtime settings"]') as HTMLTextAreaElement
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+    await act(async () => {
+      nativeSetter?.call(composer, 'How should we pace multi-VUser debug?')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const form = container.querySelector('form.runtime-agent-composer') as HTMLFormElement
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    const applySessionBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Apply to session')
+    expect(applySessionBtn).toBeTruthy()
+    await act(async () => { applySessionBtn!.click() })
+    expect(onApplySessionOverride).toHaveBeenCalledWith('pacing.delay_ms', 250)
+  })
+
+  it('formats enum labels in focused Help cards and Agent proposal value diffs', async () => {
+    await act(async () => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={{
+            ...baseScript,
+            config: {
+              ...baseScript.config,
+              error_handling: { retry_backoff: 'retry_after' },
+            },
+          }}
+          selectedFieldPath="config.error_handling.retry_backoff"
+        />,
+      )
+    })
+    await flushLazyHelp()
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Server Retry-After')
+    expect(container.querySelector('[data-testid="runtime-help-option-retry_after"] strong')?.textContent).toBe('Server Retry-After')
+
+    const { RuntimeSettingsAgentPanel } = await import('./RuntimeSettingsAgentPanel')
+    mockAgentApi.sendAIAgentChat.mockResolvedValueOnce({
+      reply: 'Use exponential backoff instead of Retry-After.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      proposals: [
+        {
+          path: 'config.error_handling.retry_backoff',
+          label: 'Retry backoff',
+          baseline_value: 'retry_after',
+          proposed_value: 'exponential',
+          reason: 'Avoid thundering herd retries.',
+        },
+      ],
+      usage: { total_tokens: 45 },
+    })
+    await act(async () => {
+      root.render(
+        <RuntimeSettingsAgentPanel
+          active
+          workspaceMode="author"
+          script={{
+            ...baseScript,
+            config: {
+              ...baseScript.config,
+              error_handling: { retry_backoff: 'retry_after' },
+            },
+          }}
+          scriptId="script-1"
+          projectId="proj-1"
+          onUpdateField={vi.fn()}
+        />,
+      )
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const composer = container.querySelector('textarea[aria-label="Ask the AI agent about runtime settings"]') as HTMLTextAreaElement
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+    await act(async () => {
+      nativeSetter?.call(composer, 'Should I change retry backoff?')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const form = container.querySelector('form.runtime-agent-composer') as HTMLFormElement
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    const cardText = container.querySelector('[data-testid="runtime-agent-proposal-card"]')?.textContent ?? ''
+    expect(cardText).toContain('Server Retry-After → Exponential')
   })
 })

@@ -1,0 +1,1542 @@
+{
+  "registered": [
+    "card.anatomy_stack",
+    "card.browser",
+    "card.browser_findings",
+    "card.connection",
+    "card.error_patterns",
+    "card.errors_state",
+    "card.errors_timeline",
+    "card.exemplar_scatter",
+    "card.exemplars",
+    "card.findings",
+    "card.group_breakdown",
+    "card.imported_dashboards",
+    "card.infrastructure_timeline",
+    "card.interaction_map",
+    "card.iteration_replay",
+    "card.journey_risk",
+    "card.kpi_scorecard",
+    "card.latency_distribution",
+    "card.llm",
+    "card.load_impact",
+    "card.network_phases",
+    "card.payload",
+    "card.phases_timeline",
+    "card.planned_observed_load",
+    "card.resource_peaks",
+    "card.root_cause",
+    "card.run_shape",
+    "card.scalability",
+    "card.setup",
+    "card.sla_margin",
+    "card.sla_scoreboard",
+    "card.soap_breakdown",
+    "card.system_under_test",
+    "card.targets",
+    "card.time_anatomy",
+    "card.timeline"
+  ],
+  "cases": {
+    "main": {
+      "card.kpi_scorecard": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "502 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 1,007 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 1,444 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "0.58%",
+            "tone": "bad"
+          },
+          {
+            "label": "Peak throughput",
+            "value": "8.0 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "12",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "script",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Checkout",
+            "1,000",
+            "520",
+            "≈ 1,007",
+            "≈ 1,450",
+            "800",
+            "0.30",
+            "Fail"
+          ],
+          [
+            "Search",
+            "400",
+            "95.3",
+            "≈ 299",
+            "≈ 640",
+            "800",
+            "1.50",
+            "Fail — error rate"
+          ],
+          [
+            "Login",
+            "150",
+            "411",
+            "≈ 753",
+            "≈ 980",
+            "800",
+            "0.00",
+            "Pass — near limit (94%)"
+          ],
+          [
+            "Group: Other requests (1) · 1 shown",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Login_POST_auth",
+            "600",
+            "301",
+            "≈ 610",
+            "≈ 900",
+            "800",
+            "0.00",
+            "Pass"
+          ]
+        ]
+      },
+      "card.targets": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Targets",
+            "value": "3",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "columns": [
+              "Target",
+              "Protocol",
+              "Requests",
+              "Share"
+            ],
+            "rows": [
+              [
+                "api.example.test:443",
+                "HTTP/2",
+                "1,500",
+                "69.8%"
+              ],
+              [
+                "auth.example.test:8443",
+                "HTTP/1.1",
+                "600",
+                "27.9%"
+              ],
+              [
+                "cdn.example.test",
+                "Not recorded",
+                "50",
+                "2.3%"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.error_patterns": {
+        "population": "script",
+        "facts": [],
+        "tables": [
+          {
+            "columns": [
+              "Pattern",
+              "Occurrences",
+              "First seen",
+              "Latest seen",
+              "Actions",
+              "Snapshot"
+            ],
+            "rows": [
+              [
+                "HTTP 500 Internal Server Error on /checkout",
+                "12",
+                "Nov 28, 2026, 9:04:10 PM UTC",
+                "Nov 28, 2026, 9:12:40 PM UTC",
+                "Checkout, Checkout_POST_pay",
+                "—"
+              ],
+              [
+                "Read timed out after 30000 ms",
+                "6",
+                "Nov 28, 2026, 9:05:00 PM UTC",
+                "Nov 28, 2026, 9:06:15 PM UTC",
+                "—",
+                "—"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.resource_peaks": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "CPU",
+            "value": "63.5%",
+            "tone": "neutral"
+          },
+          {
+            "label": "Memory",
+            "value": "512.3 MB",
+            "tone": "neutral"
+          },
+          {
+            "label": "Net egress",
+            "value": "1,834.7 KB/s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Disk write",
+            "value": "48.8 KB/s",
+            "tone": "neutral"
+          }
+        ],
+        "tables": []
+      },
+      "card.network_phases": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "DNS",
+            "value": "2.4 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Connect",
+            "value": "11.9 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "TLS",
+            "value": "24.3 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "TTFB",
+            "value": "313 ms",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "HTTP version mix",
+            "columns": [
+              "Version",
+              "Actions",
+              "Share"
+            ],
+            "rows": [
+              [
+                "HTTP/1.1",
+                "600",
+                "27.9%"
+              ],
+              [
+                "HTTP/2",
+                "1,500",
+                "69.8%"
+              ],
+              [
+                "Served from cache",
+                "50",
+                "2.3%"
+              ]
+            ]
+          },
+          {
+            "caption": "Network phases by HTTP version",
+            "columns": [
+              "Version",
+              "Samples",
+              "DNS",
+              "Connect",
+              "TLS",
+              "TTFB"
+            ],
+            "rows": [
+              [
+                "HTTP/1.1",
+                "600",
+                "3.1 ms",
+                "18.4 ms",
+                "31.8 ms",
+                "403 ms"
+              ],
+              [
+                "HTTP/2",
+                "1,500",
+                "2.2 ms",
+                "9.6 ms",
+                "21.9 ms",
+                "281 ms"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.soap_breakdown": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "SOAP faults",
+            "value": "9",
+            "tone": "bad"
+          },
+          {
+            "label": "Fault codes",
+            "value": "2",
+            "tone": "neutral"
+          },
+          {
+            "label": "SOAP operations",
+            "value": "2",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Fault codes",
+            "columns": [
+              "Code",
+              "Count"
+            ],
+            "rows": [
+              [
+                "soap:Server",
+                "7"
+              ],
+              [
+                "soap:Client",
+                "2"
+              ]
+            ]
+          },
+          {
+            "caption": "Fault categories",
+            "columns": [
+              "Category",
+              "Count"
+            ],
+            "rows": [
+              [
+                "server",
+                "7"
+              ],
+              [
+                "client",
+                "2"
+              ]
+            ]
+          },
+          {
+            "caption": "SOAP operation summary",
+            "columns": [
+              "Operation",
+              "Count",
+              "Errors",
+              "Error rate",
+              "Avg (ms)",
+              "Max (ms)"
+            ],
+            "rows": [
+              [
+                "GetQuote",
+                "980",
+                "2",
+                "0.20%",
+                "88.0",
+                "640.0"
+              ],
+              [
+                "SubmitOrder",
+                "420",
+                "7",
+                "1.67%",
+                "612.4",
+                "2,210.0"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.sla_margin": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Failed",
+            "value": "2",
+            "tone": "bad"
+          },
+          {
+            "label": "Near limit",
+            "value": "1",
+            "tone": "warn"
+          },
+          {
+            "label": "Passed",
+            "value": "3",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "SLA margin, worst first",
+            "columns": [
+              "Name",
+              "Criterion",
+              "Measured",
+              "Limit",
+              "Margin",
+              "Status"
+            ],
+            "rows": [
+              [
+                "Search",
+                "Error rate",
+                "1.50%",
+                "1.00%",
+                "50% over",
+                "Fail — error rate"
+              ],
+              [
+                "Checkout",
+                "P95 response time",
+                "1,007 ms",
+                "800 ms",
+                "26% over",
+                "Fail"
+              ],
+              [
+                "Login",
+                "P95 response time",
+                "753 ms",
+                "800 ms",
+                "6% under",
+                "Pass — near limit (94%)"
+              ],
+              [
+                "Search",
+                "P95 response time",
+                "299 ms",
+                "800 ms",
+                "63% under",
+                "Pass"
+              ],
+              [
+                "Checkout",
+                "Error rate",
+                "0.30%",
+                "1.00%",
+                "70% under",
+                "Pass"
+              ],
+              [
+                "Login",
+                "Error rate",
+                "0.00%",
+                "1.00%",
+                "100% under",
+                "Pass"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.scalability": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Knee",
+            "value": "8 VUsers",
+            "tone": "warn"
+          },
+          {
+            "label": "SLA crossed",
+            "value": "12 VUsers",
+            "tone": "bad"
+          },
+          {
+            "label": "P95 limit",
+            "value": "800 ms",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Scalability: throughput and P95 by VUsers",
+            "columns": [
+              "VUsers",
+              "Throughput (/s)",
+              "P95 (ms)",
+              "Stage"
+            ],
+            "rows": [
+              [
+                "4",
+                "5.2",
+                "410 (Shoppers)",
+                "Full"
+              ],
+              [
+                "8",
+                "9.9",
+                "690 (Shoppers)",
+                "Full"
+              ],
+              [
+                "12",
+                "10.4",
+                "1,007 (Shoppers)",
+                "Partial"
+              ],
+              [
+                "6",
+                "6.1",
+                "380",
+                "Ramp-down"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.group_breakdown": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Peak throughput",
+            "value": "8.0 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "12",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Results by group and transaction",
+            "columns": [
+              "Group / transaction",
+              "Count",
+              "Errors",
+              "Error rate (%)",
+              "Avg response time (ms)",
+              "P90 (ms)",
+              "P95 (ms)",
+              "Max (ms)",
+              "Run average throughput (/s)"
+            ],
+            "rows": [
+              [
+                "Whole run",
+                "1,550",
+                "9",
+                "0.58",
+                "502",
+                "790",
+                "≈ 1,007",
+                "2,400",
+                "—"
+              ],
+              [
+                "All groups (3 transactions)",
+                "Group totals are not in this report.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "Checkout",
+                "1,000",
+                "3",
+                "0.30",
+                "520",
+                "800",
+                "≈ 1,007",
+                "2,400",
+                "—"
+              ],
+              [
+                "Login",
+                "150",
+                "0",
+                "0.00",
+                "411",
+                "700",
+                "≈ 753",
+                "1,200",
+                "—"
+              ],
+              [
+                "Search",
+                "400",
+                "6",
+                "1.50",
+                "95.3",
+                "200",
+                "≈ 299",
+                "900",
+                "—"
+              ],
+              [
+                "Other requests (1)",
+                "Each row is counted in its own group's totals.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    "error_goal": {
+      "card.kpi_scorecard": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "231 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 420 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 650 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "1.60%",
+            "tone": "bad"
+          },
+          {
+            "label": "Throughput / target",
+            "value": "19.4 / 20.0 /s (3 of 24 10-second windows under target)",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "6",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "script",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Login",
+            "12,000",
+            "231",
+            "≈ 420",
+            "≈ 650",
+            "—",
+            "1.60",
+            "Pass"
+          ],
+          [
+            "Group: Other requests (1) · 1 shown",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Login_POST",
+            "12,000",
+            "211",
+            "≈ 400",
+            "≈ 610",
+            "—",
+            "0.00",
+            "Pass"
+          ]
+        ]
+      },
+      "card.run_shape": {
+        "population": "script",
+        "metric": "error_pct",
+        "sustained": [
+          [
+            1795899865000,
+            1795899904000
+          ]
+        ],
+        "raw": [
+          [
+            1795899860000,
+            1795899860000
+          ],
+          [
+            1795899862000,
+            1795899862000
+          ],
+          [
+            1795899864000,
+            1795899865000
+          ],
+          [
+            1795899867000,
+            1795899867000
+          ],
+          [
+            1795899869000,
+            1795899870000
+          ],
+          [
+            1795899872000,
+            1795899872000
+          ],
+          [
+            1795899874000,
+            1795899875000
+          ],
+          [
+            1795899877000,
+            1795899877000
+          ],
+          [
+            1795899879000,
+            1795899880000
+          ],
+          [
+            1795899882000,
+            1795899882000
+          ],
+          [
+            1795899884000,
+            1795899885000
+          ],
+          [
+            1795899887000,
+            1795899887000
+          ],
+          [
+            1795899889000,
+            1795899890000
+          ],
+          [
+            1795899892000,
+            1795899892000
+          ],
+          [
+            1795899894000,
+            1795899895000
+          ],
+          [
+            1795899897000,
+            1795899897000
+          ],
+          [
+            1795899899000,
+            1795899900000
+          ],
+          [
+            1795899902000,
+            1795899902000
+          ],
+          [
+            1795899904000,
+            1795899905000
+          ],
+          [
+            1795899907000,
+            1795899907000
+          ],
+          [
+            1795899909000,
+            1795899909000
+          ],
+          [
+            1795899953000,
+            1795899953000
+          ],
+          [
+            1795899955000,
+            1795899955000
+          ],
+          [
+            1795899957000,
+            1795899958000
+          ],
+          [
+            1795899960000,
+            1795899960000
+          ],
+          [
+            1795899962000,
+            1795899963000
+          ]
+        ]
+      },
+      "card.resource_peaks": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "CPU",
+            "value": "0.0%",
+            "tone": "neutral"
+          },
+          {
+            "label": "Memory",
+            "value": "0.0 MB",
+            "tone": "neutral"
+          },
+          {
+            "label": "Net egress",
+            "value": "0.0 KB/s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Disk write",
+            "value": "0.0 KB/s",
+            "tone": "neutral"
+          }
+        ],
+        "tables": []
+      },
+      "card.sla_margin": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Failed",
+            "value": "0",
+            "tone": "good"
+          },
+          {
+            "label": "Near limit",
+            "value": "0",
+            "tone": "neutral"
+          },
+          {
+            "label": "Passed",
+            "value": "1",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "SLA margin, worst first",
+            "columns": [
+              "Name",
+              "Criterion",
+              "Measured",
+              "Limit",
+              "Margin",
+              "Status"
+            ],
+            "rows": [
+              [
+                "Login",
+                "Error rate",
+                "1.60%",
+                "2.00%",
+                "20% under",
+                "Pass"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.group_breakdown": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Throughput / target",
+            "value": "19.4 / 20.0 /s (3 of 24 10-second windows under target vs baseline)",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "6",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Results by group and transaction",
+            "columns": [
+              "Group / transaction",
+              "Count",
+              "Errors",
+              "Error rate (%)",
+              "Avg response time (ms)",
+              "P90 (ms)",
+              "P95 (ms)",
+              "Max (ms)",
+              "Run average throughput (/s)"
+            ],
+            "rows": [
+              [
+                "Whole run",
+                "12,000",
+                "192",
+                "1.60",
+                "231",
+                "378",
+                "≈ 420",
+                "2,100",
+                "—"
+              ],
+              [
+                "All groups (1 transaction)",
+                "Group totals are not in this report.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "Login",
+                "12,000",
+                "192",
+                "1.60",
+                "231",
+                "378",
+                "≈ 420",
+                "2,100",
+                "—"
+              ],
+              [
+                "Other requests (1)",
+                "Each row is counted in its own group's totals.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ]
+            ]
+          }
+        ]
+      },
+      "card.load_impact": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Metrics",
+            "value": "7",
+            "tone": "neutral"
+          },
+          {
+            "label": "VUser load points",
+            "value": "3",
+            "tone": "neutral"
+          },
+          {
+            "label": "Telemetry intervals",
+            "value": "240",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Load impact: interval means by VUser load",
+            "columns": [
+              "Metric",
+              "2 VUsers",
+              "4 VUsers",
+              "6 VUsers"
+            ],
+            "rows": [
+              [
+                "ART (ms)",
+                "220 ms",
+                "220 ms",
+                "220 ms"
+              ],
+              [
+                "P50 (ms)",
+                "180 ms",
+                "180 ms",
+                "180 ms"
+              ],
+              [
+                "P90 (ms)",
+                "300 ms",
+                "300 ms",
+                "300 ms"
+              ],
+              [
+                "P95 (ms)",
+                "439 ms",
+                "440 ms",
+                "440 ms"
+              ],
+              [
+                "P99 (ms)",
+                "600 ms",
+                "600 ms",
+                "600 ms"
+              ],
+              [
+                "TPS",
+                "99",
+                "99",
+                "99"
+              ],
+              [
+                "Error rate (%)",
+                "0.7%",
+                "1.33%",
+                "0.14%"
+              ],
+              [
+                "Telemetry intervals",
+                "80",
+                "80",
+                "80"
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    "legacy": {
+      "card.kpi_scorecard": {
+        "population": "unknown",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "300 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 481 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 900 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "1.00%",
+            "tone": "bad"
+          },
+          {
+            "label": "Peak throughput",
+            "value": "12.5 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "4",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "unknown",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Search",
+            "300",
+            "380",
+            "≈ 521",
+            "≈ 990",
+            "500",
+            "2.00",
+            "Fail"
+          ],
+          [
+            "Home",
+            "600",
+            "211",
+            "≈ 420",
+            "≈ 700",
+            "500",
+            "0.50",
+            "Pass"
+          ]
+        ]
+      },
+      "card.resource_peaks": {
+        "population": "unknown",
+        "facts": [
+          {
+            "label": "CPU",
+            "value": "0.0%",
+            "tone": "neutral"
+          },
+          {
+            "label": "Memory",
+            "value": "0.0 MB",
+            "tone": "neutral"
+          },
+          {
+            "label": "Net egress",
+            "value": "0.0 KB/s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Disk write",
+            "value": "0.0 KB/s",
+            "tone": "neutral"
+          }
+        ],
+        "tables": []
+      },
+      "card.sla_margin": {
+        "population": "unknown",
+        "facts": [
+          {
+            "label": "Failed",
+            "value": "1",
+            "tone": "bad"
+          },
+          {
+            "label": "Near limit",
+            "value": "0",
+            "tone": "neutral"
+          },
+          {
+            "label": "Passed",
+            "value": "1",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "SLA margin, worst first",
+            "columns": [
+              "Name",
+              "Criterion",
+              "Measured",
+              "Limit",
+              "Margin",
+              "Status"
+            ],
+            "rows": [
+              [
+                "Search",
+                "P95 response time",
+                "521 ms",
+                "500 ms",
+                "4% over",
+                "Fail"
+              ],
+              [
+                "Home",
+                "P95 response time",
+                "420 ms",
+                "500 ms",
+                "16% under",
+                "Pass"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.group_breakdown": {
+        "population": "unknown",
+        "facts": [
+          {
+            "label": "Peak throughput",
+            "value": "12.5 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "4",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Results by group and record",
+            "columns": [
+              "Group / record",
+              "Count",
+              "Errors",
+              "Error rate (%)",
+              "Avg response time (ms)",
+              "P90 (ms)",
+              "P95 (ms)",
+              "Max (ms)",
+              "Run average throughput (/s)"
+            ],
+            "rows": [
+              [
+                "Whole run",
+                "900",
+                "9",
+                "1.00",
+                "300",
+                "—",
+                "≈ 481",
+                "2,100",
+                "—"
+              ],
+              [
+                "All groups (2 records)",
+                "Group totals are not in this report.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "Home",
+                "600",
+                "3",
+                "0.50",
+                "211",
+                "378",
+                "≈ 420",
+                "2,100",
+                "—"
+              ],
+              [
+                "Search",
+                "300",
+                "6",
+                "2.00",
+                "380",
+                "469",
+                "≈ 521",
+                "2,100",
+                "—"
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    "no_script": {
+      "card.kpi_scorecard": {
+        "population": "transaction",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "456 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 760 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 1,210 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "1.00%",
+            "tone": "bad"
+          },
+          {
+            "label": "Peak throughput",
+            "value": "7.4 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "6",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "transaction",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Checkout",
+            "500",
+            "521",
+            "≈ 790",
+            "≈ 1,251",
+            "800",
+            "0.20",
+            "Pass — near limit (99%)"
+          ],
+          [
+            "Browse",
+            "400",
+            "370",
+            "≈ 610",
+            "≈ 880",
+            "800",
+            "2.00",
+            "Pass"
+          ]
+        ]
+      },
+      "card.resource_peaks": {
+        "population": "transaction",
+        "facts": [
+          {
+            "label": "CPU",
+            "value": "0.0%",
+            "tone": "neutral"
+          },
+          {
+            "label": "Memory",
+            "value": "0.0 MB",
+            "tone": "neutral"
+          },
+          {
+            "label": "Net egress",
+            "value": "0.0 KB/s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Disk write",
+            "value": "0.0 KB/s",
+            "tone": "neutral"
+          }
+        ],
+        "tables": []
+      },
+      "card.sla_margin": {
+        "population": "transaction",
+        "facts": [
+          {
+            "label": "Failed",
+            "value": "0",
+            "tone": "good"
+          },
+          {
+            "label": "Near limit",
+            "value": "1",
+            "tone": "warn"
+          },
+          {
+            "label": "Passed",
+            "value": "3",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "SLA margin, worst first",
+            "columns": [
+              "Name",
+              "Criterion",
+              "Measured",
+              "Limit",
+              "Margin",
+              "Status"
+            ],
+            "rows": [
+              [
+                "Checkout",
+                "P95 response time",
+                "790 ms",
+                "800 ms",
+                "1% under",
+                "Pass — near limit (99%)"
+              ],
+              [
+                "Browse",
+                "Error rate",
+                "2.00%",
+                "2.00%",
+                "0% under",
+                "Pass"
+              ],
+              [
+                "Browse",
+                "P95 response time",
+                "610 ms",
+                "800 ms",
+                "24% under",
+                "Pass"
+              ],
+              [
+                "Checkout",
+                "Error rate",
+                "0.20%",
+                "2.00%",
+                "90% under",
+                "Pass"
+              ]
+            ]
+          }
+        ]
+      },
+      "card.group_breakdown": {
+        "population": "transaction",
+        "facts": [
+          {
+            "label": "Peak throughput",
+            "value": "7.4 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "6",
+            "tone": "neutral"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Results by group and transaction",
+            "columns": [
+              "Group / transaction",
+              "Count",
+              "Errors",
+              "Error rate (%)",
+              "Avg response time (ms)",
+              "P90 (ms)",
+              "P95 (ms)",
+              "Max (ms)",
+              "Run average throughput (/s)"
+            ],
+            "rows": [
+              [
+                "Whole run",
+                "900",
+                "9",
+                "1.00",
+                "456",
+                "684",
+                "≈ 760",
+                "2,100",
+                "—"
+              ],
+              [
+                "All groups (2 transactions)",
+                "Group totals are not in this report.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "Browse",
+                "400",
+                "8",
+                "2.00",
+                "370",
+                "549",
+                "≈ 610",
+                "2,100",
+                "—"
+              ],
+              [
+                "Checkout",
+                "500",
+                "1",
+                "0.20",
+                "521",
+                "711",
+                "≈ 790",
+                "2,100",
+                "—"
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

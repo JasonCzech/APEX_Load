@@ -153,6 +153,7 @@ type cliRuntimeSettingsOverride struct {
 	Pacing           *dsl.PacingConfig            `json:"pacing,omitempty"`
 	ThinkTime        *dsl.ThinkTimeConfig         `json:"think_time,omitempty"`
 	ErrorHandling    *dsl.ErrorHandlingConfig     `json:"error_handling,omitempty"`
+	TransactionSLA   *dsl.TransactionSLAConfig    `json:"transaction_sla,omitempty"`
 	Log              *dsl.LogConfig               `json:"log,omitempty"`
 	RunLogic         *dsl.RunLogicConfig          `json:"run_logic,omitempty"`
 	HTTP             *dsl.HTTPConfig              `json:"http,omitempty"`
@@ -898,7 +899,9 @@ func (c cliRuntimeOverrideCoverage) keeps(path string) bool {
 // for the map keys the CLI checks: an env or default header key may hold dots
 // and covers only itself, never a longer key that starts with it.
 func cliOverrideFieldIsMapKey(field string) bool {
-	return strings.HasPrefix(field, "env.") || strings.HasPrefix(field, "http.default_headers.")
+	return strings.HasPrefix(field, "env.") ||
+		strings.HasPrefix(field, "http.default_headers.") ||
+		strings.HasPrefix(field, "transaction_sla.transactions.")
 }
 
 // lists reports whether override_fields names path itself (canonically),

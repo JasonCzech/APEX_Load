@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { ApiError } from '../../hooks/apiClient'
 import type { DashboardPowerBIPublish, PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../../types/settings'
+import { settingsHref } from '../settingsNavigation'
 
 interface Props {
   testId: string
   publish: (id: string, options?: { force?: boolean }) => Promise<PowerBIPublishResponse>
   getStatus: (id: string) => Promise<PowerBIPublishStatusResponse>
+  embedded?: boolean
 }
 
 function formatPublishTime(value?: string) {
@@ -31,7 +33,7 @@ function describePublish(publish: DashboardPowerBIPublish) {
 // A 409 from the publish endpoint means the run's rows are already in the
 // dataset; the ApiError payload carries the prior publish record, and a
 // confirm row then offers the force re-publish path.
-export default function RunReportPowerBIPublish({ testId, publish, getStatus }: Props) {
+export default function RunReportPowerBIPublish({ testId, publish, getStatus, embedded = false }: Props) {
   const [enabled, setEnabled] = useState(false)
   // 'loading' until the first status answer; 'failed' when it could not be read.
   const [statusState, setStatusState] = useState<'loading' | 'loaded' | 'failed'>('loading')
@@ -88,18 +90,22 @@ export default function RunReportPowerBIPublish({ testId, publish, getStatus }: 
         ? 'Checking Power BI publishing…'
         : statusState === 'failed'
           ? 'Power BI publishing status could not be checked. Try again later.'
-          : 'Power BI publishing is not set up for this deployment. An administrator can configure it under Settings › Connections › Power BI.'}
+          : <>Power BI publishing is not set up for this deployment. An administrator can configure it under <a href={settingsHref('powerbi')}>Settings › Connections › Power BI</a>.</>}
     </p>
   }
 
   return (
-    <section className="run-report-panel run-report-export" data-testid="powerbi-publish-panel">
-      <div className="run-report-section-heading">
-        <div>
-          <h2>Power BI</h2>
-          <p>Push this run&apos;s KPIs and per-transaction stats to the shared Power BI dataset.</p>
+    <section className={embedded ? 'run-report-export' : 'run-report-panel run-report-export'} data-testid="powerbi-publish-panel">
+      {embedded ? (
+        <p className="run-report-muted">Push this run&apos;s KPIs and per-transaction stats to the shared Power BI dataset.</p>
+      ) : (
+        <div className="run-report-section-heading">
+          <div>
+            <h2>Power BI</h2>
+            <p>Push this run&apos;s KPIs and per-transaction stats to the shared Power BI dataset.</p>
+          </div>
         </div>
-      </div>
+      )}
       <div className="run-report-export-actions">
         <button
           className="btn btn-sm btn-secondary"

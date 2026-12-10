@@ -15,6 +15,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/api/testexec"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 	grpcCodes "google.golang.org/grpc/codes"
 	grpcStatus "google.golang.org/grpc/status"
@@ -54,6 +55,7 @@ func distributedMonitoringArtifacts(tr *TestRunner, test *ManagedTest) *runArtif
 
 type distributedPreparationRollback struct {
 	goalControl             *goalControllerState
+	browserClockTracker     *browserClockTracker
 	controlGeneration       uint64
 	remoteActivated         bool
 	remoteActivationPending bool
@@ -159,6 +161,7 @@ func (test *ManagedTest) prepareDistributedRuntimeState(
 ) distributedPreparationRollback {
 	rollback := distributedPreparationRollback{
 		goalControl:             test.goalControl,
+		browserClockTracker:     test.browserClockTracker,
 		controlGeneration:       test.remoteControlGeneration,
 		remoteActivated:         test.remoteActivated,
 		remoteActivationPending: test.remoteActivationPending,
@@ -168,6 +171,7 @@ func (test *ManagedTest) prepareDistributedRuntimeState(
 	test.multiEngine = nil
 	test.executionBackend = backend
 	test.GeneratorShards = flattenGroupShards(groupShards)
+	test.initBrowserClockTracker()
 	test.distributedTestRuntime.resetForPreparation(
 		firstTarget,
 		clientsByTarget,
@@ -202,6 +206,7 @@ func (test *ManagedTest) prepareDistributedRuntimeState(
 func (r distributedPreparationRollback) restore(test *ManagedTest) {
 	test.multiEngine = nil
 	test.executionBackend = nil
+	test.browserClockTracker = r.browserClockTracker
 	test.GeneratorShards = nil
 	test.distributedTestRuntime.restorePreparation(r)
 	test.goalControl = r.goalControl
@@ -316,13 +321,26 @@ func (b *distributedExecutionBackend) prepareDistributedTestRunWithLifecycle(tr 
 }
 
 func persistFreshDistributedScheduledStart(tr *TestRunner, test *ManagedTest, rpcTimeout time.Duration) (time.Time, error) {
+	return persistFreshDistributedScheduledStartWithMaxLead(tr, test, rpcTimeout, coordinatedStartLeadBound)
+}
+
+func persistFreshDistributedScheduledStartWithMaxLead(tr *TestRunner, test *ManagedTest, rpcTimeout, maxAllowedLead time.Duration) (time.Time, error) {
 	if tr == nil || test == nil {
 		return time.Time{}, fmt.Errorf("coordinated start is unavailable")
 	}
 	ackWindow := distributedCommitAckTimeout(rpcTimeout)
-	const maxBarrierPersistenceAttempts = 3
+	baseLead := distributedCommitStartLead(rpcTimeout)
+	maxLead := max(baseLead, maxAllowedLead)
+	const maxBarrierPersistenceAttempts = 4
+	var lastSaveElapsed time.Duration
 	for attempt := 1; attempt <= maxBarrierPersistenceAttempts; attempt++ {
-		startAt := atMicrosecond(time.Now().Add(distributedCommitStartLead(rpcTimeout)))
+		lead := baseLead
+		if attempt > 1 {
+			extra := max(lastSaveElapsed*2, time.Duration(attempt-1)*time.Second)
+			lead = min(baseLead+extra, maxLead)
+		}
+		attemptBegan := time.Now()
+		startAt := atMicrosecond(attemptBegan.Add(lead))
 		tr.mu.Lock()
 		if tr.tests[test.ID] != test || test.Status != "RUNNING" || test.remoteFinalizing || test.executionCtx == nil || test.executionCtx.Err() != nil {
 			tr.mu.Unlock()
@@ -335,6 +353,7 @@ func persistFreshDistributedScheduledStart(tr *TestRunner, test *ManagedTest, rp
 		if err != nil {
 			return time.Time{}, err
 		}
+		lastSaveElapsed = time.Since(attemptBegan)
 		// Leave a small dispatch margin beyond the complete ACK deadline. If a
 		// slow save consumed it, persist a new exact barrier before fanout.
 		if time.Until(startAt) > ackWindow+250*time.Millisecond {
@@ -760,6 +779,10 @@ func qualifyRemoteMetricsReceipt(tr *TestRunner, test *ManagedTest, target strin
 }
 
 func (b *distributedExecutionBackend) consumeMetrics(ctx context.Context, tr *TestRunner, test *ManagedTest, target string, stream *generatorrpc.MetricsStream) {
+	if b != nil {
+		b.activeMetricStreams.Add(1)
+		defer b.activeMetricStreams.Add(-1)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -774,6 +797,10 @@ receiveLoop:
 				return
 			}
 			slog.Warn("distributed metrics stream stopped", "test_id", test.ID, "error", err)
+			// A continue-policy run whose generation lapsed is rebound, not failed (HA-20).
+			if b.rebindFencedContinuityStream(ctx, tr, test, target, executionGeneration, err) || ctx.Err() != nil {
+				return
+			}
 			b.failDistributedTestOnStreamError(tr, test, target, err)
 			return
 		}
@@ -1535,6 +1562,8 @@ func (tr *TestRunner) scaleDistributedGoalVUsersNow(test *ManagedTest, groupName
 	if tr == nil || test == nil {
 		return fmt.Errorf("%w: managed test is unavailable", errStaleDistributedGoalScale)
 	}
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(test.ID)
+	defer unlockRuntimeAdj()
 	return tr.scaleVUsersNowWithAdmissionGuard(test.ID, groupName, target, false, func(current *ManagedTest) error {
 		if current != test ||
 			!tr.isExecutionLeader() ||
@@ -1582,13 +1611,17 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 	own := batch
 	tr.mu.Lock()
 	stored := false
+	terminal := isTerminalRemoteLifecycle(batch.LifecycleState)
 	defer func() {
 		tr.mu.Unlock()
 		if stored {
-			tr.persistTelemetryCheckpoint(test)
+			if terminal {
+				tr.persistTelemetryCheckpointImmediate(test)
+			} else {
+				tr.persistTelemetryCheckpoint(test)
+			}
 		}
 	}()
-	terminal := isTerminalRemoteLifecycle(batch.LifecycleState)
 	if len(fences) > 0 && !distributedMetricsConsumerFenceCurrentLocked(tr, test, target, fences[0], terminal) &&
 		(terminal || !distributedMetricsStoppingWindowLocked(tr, test, target, fences[0])) {
 		return false
@@ -1632,6 +1665,10 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 			}
 			if len(batch.TransactionResponseTimeSLA) == 0 {
 				batch.TransactionResponseTimeSLA = prior.TransactionResponseTimeSLA
+			}
+			if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
+				batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)
+				batch.SLAMissed = cloneInt64Ptr(prior.SLAMissed)
 			}
 		}
 	}
@@ -1772,8 +1809,8 @@ func rebuildRemoteTransactionResponseTimeSLA(test *ManagedTest) {
 		}
 		for _, row := range rows {
 			group, transaction := strings.TrimSpace(row.Group), strings.TrimSpace(row.Transaction)
-			threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, group)
-			if !configured || transaction == "" || math.IsNaN(row.ThresholdMs) || math.IsInf(row.ThresholdMs, 0) || math.Abs(row.ThresholdMs-threshold) > 0.000001 {
+			policy, configured := transactionSLAPolicyForTestGroup(test, group)
+			if !configured {
 				continue
 			}
 			if row.TotalCount < 0 || row.EligibleSuccessCount < 0 || row.ExcludedErrorCount < 0 || row.MissedCount < 0 ||
@@ -1781,13 +1818,31 @@ func rebuildRemoteTransactionResponseTimeSLA(test *ManagedTest) {
 				row.ExcludedErrorCount != row.TotalCount-row.EligibleSuccessCount {
 				continue
 			}
-			key := group + "\x00" + transaction
+			if transaction == "" {
+				if row.TotalCount == 0 && policy.DefaultThresholdMs != nil && !math.IsNaN(row.ThresholdMs) && !math.IsInf(row.ThresholdMs, 0) && math.Abs(row.ThresholdMs-*policy.DefaultThresholdMs) <= 0.000001 {
+					// Trailing unobserved group-default row; emitted by remoteTransactionResponseTimeSLAResults.
+					continue
+				}
+				continue
+			}
+			threshold, reqPct, _, _, active := policy.Lookup(transaction)
+			if !active || math.IsNaN(row.ThresholdMs) || math.IsInf(row.ThresholdMs, 0) || math.Abs(row.ThresholdMs-threshold) > 0.000001 {
+				continue
+			}
+			if row.RequiredMetPct > 0 && math.Abs(row.RequiredMetPct-reqPct) > 0.000001 {
+				continue
+			}
+			if row.TotalCount == 0 {
+				// Trailing unobserved configured transaction row from a shard; emitted when truly unobserved across all shards.
+				continue
+			}
+			key := group + "\x00" + strings.ToLower(transaction)
 			acc := test.remoteTransactionResponseTimeSLA[key]
 			if acc == nil {
 				if len(test.remoteTransactionResponseTimeSLA) >= maxDistributedMetricSeries {
 					continue
 				}
-				acc = &transactionResponseTimeSLAAccumulator{}
+				acc = &transactionResponseTimeSLAAccumulator{displayName: transaction, thresholdMs: threshold, requiredMetPct: reqPct}
 				test.remoteTransactionResponseTimeSLA[key] = acc
 			}
 			acc.total = saturatingMetricCountAdd(acc.total, row.TotalCount)
@@ -1810,18 +1865,28 @@ func mergeRemoteTransactionResponseTimeSLALegacyTarget(test *ManagedTest, target
 		if len(parts) != 2 {
 			continue
 		}
-		if _, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, parts[0]); !configured {
+		policy, configured := transactionSLAPolicyForTestGroup(test, parts[0])
+		if !configured {
 			continue
 		}
-		acc := test.remoteTransactionResponseTimeSLA[key]
+		thr, pct, _, _, active := policy.Lookup(parts[1])
+		if !active {
+			continue
+		}
+		source := legacy[key]
+		lowerKey := parts[0] + "\x00" + strings.ToLower(parts[1])
+		acc := test.remoteTransactionResponseTimeSLA[lowerKey]
 		if acc == nil {
 			if len(test.remoteTransactionResponseTimeSLA) >= maxDistributedMetricSeries {
 				continue
 			}
-			acc = &transactionResponseTimeSLAAccumulator{}
-			test.remoteTransactionResponseTimeSLA[key] = acc
+			displayTx := source.displayName
+			if displayTx == "" {
+				displayTx = parts[1]
+			}
+			acc = &transactionResponseTimeSLAAccumulator{displayName: displayTx, thresholdMs: thr, requiredMetPct: pct}
+			test.remoteTransactionResponseTimeSLA[lowerKey] = acc
 		}
-		source := legacy[key]
 		acc.total = saturatingMetricCountAdd(acc.total, source.total)
 		acc.eligible = saturatingMetricCountAdd(acc.eligible, source.eligible)
 		acc.excluded = saturatingMetricCountAdd(acc.excluded, source.excluded)
@@ -1841,12 +1906,54 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
 			continue
 		}
+		if test.Groups[index].ResolvedTransactionSLA != nil {
+			if test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+				return *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs, true
+			}
+			return 0, false
+		}
 		if test.Groups[index].TransactionResponseTimeSLAMs != nil {
 			return *test.Groups[index].TransactionResponseTimeSLAMs, true
 		}
 		return defaultMs, defaultMs > 0
 	}
 	return 0, false
+}
+
+func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.ResolvedTransactionSLAPolicy, bool) {
+	if test == nil {
+		return dsl.ResolvedTransactionSLAPolicy{}, false
+	}
+	var defaultMs *float64
+	if test.GoalConfig != nil && test.GoalConfig.TransactionResponseTimeSLAMs != nil {
+		defaultMs = test.GoalConfig.TransactionResponseTimeSLAMs
+	}
+	for index := range test.Groups {
+		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
+			continue
+		}
+		g := test.Groups[index]
+		if g.ResolvedTransactionSLA != nil && g.ResolvedTransactionSLA.ToScriptConfig() != nil {
+			return *g.ResolvedTransactionSLA, true
+		}
+		threshold := g.TransactionResponseTimeSLAMs
+		thrSrc := dsl.TransactionSLASourceGroupDefault
+		if threshold == nil {
+			threshold = defaultMs
+			thrSrc = dsl.TransactionSLASourceScenarioDefault
+		}
+		if threshold != nil && *threshold > 0 {
+			thr := *threshold
+			return dsl.ResolvedTransactionSLAPolicy{
+				DefaultThresholdMs:          &thr,
+				DefaultRequiredMetPct:       dsl.DefaultTransactionSLARequiredMetPct,
+				DefaultThresholdSource:      thrSrc,
+				DefaultRequiredMetPctSource: dsl.TransactionSLASourceBuiltin,
+			}, true
+		}
+		return dsl.ResolvedTransactionSLAPolicy{}, false
+	}
+	return dsl.ResolvedTransactionSLAPolicy{}, false
 }
 
 func accumulateRemoteTransactionResponseTimeSLALegacy(test *ManagedTest, target string, transactions []generatorrpc.TransactionMetric) {
@@ -1862,28 +1969,35 @@ func accumulateRemoteTransactionResponseTimeSLALegacy(test *ManagedTest, target 
 		test.remoteTransactionResponseTimeSLALegacyByTarget[target] = legacy
 	}
 	for _, transaction := range transactions {
-		threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, transaction.Group)
-		name := strings.TrimSpace(transaction.Name)
-		group := strings.TrimSpace(transaction.Group)
-		if !configured || name == "" {
+		policy, configured := transactionSLAPolicyForTestGroup(test, transaction.Group)
+		if !configured {
 			continue
 		}
-		key := group + "\x00" + name
+		judge := dsl.NewTransactionSLAJudgeFromResolved(policy, 0)
+		decision := judge.JudgeSample(true, transaction.Name, transaction.Success, transaction.DurationMs, nil)
+		if decision.Judgement != dsl.TransactionSLAExcludedError &&
+			decision.Judgement != dsl.TransactionSLAMet &&
+			decision.Judgement != dsl.TransactionSLAMissed {
+			continue
+		}
+		group := strings.TrimSpace(transaction.Group)
+		key := group + "\x00" + strings.ToLower(decision.Transaction)
 		acc := legacy[key]
 		if acc == nil {
 			if len(legacy) >= maxDistributedMetricSeries {
 				continue
 			}
-			acc = &transactionResponseTimeSLAAccumulator{}
+			acc = &transactionResponseTimeSLAAccumulator{displayName: decision.Transaction, thresholdMs: decision.ThresholdMs, requiredMetPct: decision.RequiredMetPct}
 			legacy[key] = acc
 		}
 		acc.total++
-		if !transaction.Success {
+		switch decision.Judgement {
+		case dsl.TransactionSLAExcludedError:
 			acc.excluded++
-			continue
-		}
-		acc.eligible++
-		if transaction.DurationMs > threshold {
+		case dsl.TransactionSLAMet:
+			acc.eligible++
+		case dsl.TransactionSLAMissed:
+			acc.eligible++
 			acc.missed++
 		}
 	}
@@ -1907,20 +2021,47 @@ func remoteTransactionResponseTimeSLAResults(test *ManagedTest) []TransactionRes
 	sort.Strings(keys)
 	results := make([]TransactionResponseTimeSLAResult, 0, len(keys))
 	observedGroups := make(map[string]bool)
+	observedTx := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		parts := strings.SplitN(key, "\x00", 2)
-		threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, parts[0])
+		acc := test.remoteTransactionResponseTimeSLA[key]
+		displayTx := acc.displayName
+		if displayTx == "" {
+			displayTx = parts[1]
+		}
+		policy, configured := transactionSLAPolicyForTestGroup(test, parts[0])
 		if !configured {
 			continue
 		}
+		thr, pct, thrSrc, pctSrc, active := policy.Lookup(displayTx)
+		if !active {
+			continue
+		}
 		observedGroups[parts[0]] = true
-		results = append(results, buildTransactionResponseTimeSLAResult(parts[0], parts[1], threshold, test.remoteTransactionResponseTimeSLA[key]))
+		observedTx[parts[0]+"\x00"+strings.ToLower(displayTx)] = true
+		results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(parts[0], displayTx, thr, pct, thrSrc, pctSrc, acc, false))
 	}
 	for _, group := range test.Groups {
 		name := strings.TrimSpace(group.Name)
-		threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, name)
-		if configured && !observedGroups[name] {
-			results = append(results, buildTransactionResponseTimeSLAResult(name, "", threshold, nil))
+		policy, configured := transactionSLAPolicyForTestGroup(test, name)
+		if !configured {
+			continue
+		}
+		for _, entry := range policy.ConfiguredTransactionTargets() {
+			normName := dsl.NormalizeTransactionSLAMetricName(entry.Name)
+			if normName == "" || observedTx[name+"\x00"+strings.ToLower(normName)] {
+				continue
+			}
+			pct := policy.DefaultRequiredMetPct
+			pctSrc := policy.DefaultRequiredMetPctSource
+			if entry.RequiredMetPct != nil && *entry.RequiredMetPct > 0 {
+				pct = *entry.RequiredMetPct
+				pctSrc = entry.RequiredMetPctSource
+			}
+			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
+		}
+		if !observedGroups[name] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
 		}
 	}
 	sort.Slice(results, func(i, j int) bool {
@@ -2080,6 +2221,13 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 				if len(batch.Groups) == 0 {
 					batch.Groups = prior.Groups
 				}
+				if len(batch.TransactionResponseTimeSLA) == 0 {
+					batch.TransactionResponseTimeSLA = prior.TransactionResponseTimeSLA
+				}
+				if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
+					batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)
+					batch.SLAMissed = cloneInt64Ptr(prior.SLAMissed)
+				}
 			}
 		}
 		if prior, ok := test.remoteMetricsBatchesByTarget[target]; ok && !remoteMetricsBatchSupersedes(prior, batch) {
@@ -2210,7 +2358,11 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 	observationValidUntil := distributedObservationValidUntilLocked(test, batches, time.Now())
 	tr.mu.Unlock()
 	if accepted && !alreadyStored {
-		tr.persistTelemetryCheckpoint(test)
+		if finalStatus != "" {
+			tr.persistTelemetryCheckpointImmediate(test)
+		} else {
+			tr.persistTelemetryCheckpoint(test)
+		}
 	}
 
 	// aggregateDistributedMetricsBatches only reads test.ID + the batches
@@ -2384,7 +2536,7 @@ func (b *distributedExecutionBackend) completeDistributedTestRun(tr *TestRunner,
 		// Commit terminality before creating/publishing the archive intent. If the
 		// controller crashes after staging, startup orphan recovery now sees the
 		// authoritative terminal row instead of reconciling the run as FAILED.
-		err := tr.persistStoredTestStatus(test.ID, test.executionFence, finalStatus, &completedAt, finalError)
+		err := tr.persistStoredTerminalTestStatusUnlocked(test, finalStatus, &completedAt, finalError)
 		if isStoredTestTransitionCancelled(err) {
 			// The durable row was deleted by the current owner; this stale remote
 			// completion must not publish an archive or enqueue publication retries.

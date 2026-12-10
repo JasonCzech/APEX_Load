@@ -1,0 +1,59 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "continuous",
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T20:02:21.696+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 120,
+  "fault_at": 25,
+  "groups": 4,
+  "quiet": 45,
+  "stages": [
+   {
+    "duration": "50s",
+    "target_vusers": 5,
+    "type": "ramp_up"
+   },
+   {
+    "duration": "70s",
+    "target_vusers": 5,
+    "type": "hold"
+   }
+  ],
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "B4",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T19:59:12.047+00:00",
+ "t0": 1795809566.082143,
+ "test_id": "bb4d9ae1-aeb7-4aa2-9cf0-22ccce2d40d5",
+ "title": "Leader SIGKILL during a controller-driven stage ramp",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "417341022bd70ab9"
+}

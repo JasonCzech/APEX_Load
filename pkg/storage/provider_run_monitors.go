@@ -130,7 +130,11 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,expires_at=?,payload=? WHERE id=?`, j.State, j.ExpiresAt, string(raw), j.ID); err != nil {
+		values, err := runMonitorJobPayloadValues(string(raw))
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,expires_at=?,`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs([]any{j.State, j.ExpiresAt}, values, []any{j.ID})...); err != nil {
 			return err
 		}
 	}
@@ -219,7 +223,36 @@ func (s *SQLiteStore) ListProviderObservationHeads(project, run, source, kind, a
 	return heads, rows.Err()
 }
 func (s *SQLiteStore) PollDirectRunMonitorJobs(now time.Time) ([]RunMonitorJob, error) {
-	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND state IN `+monitorJobLiveIn+s.elasticCleanupReadyPredicate("payload")+` ORDER BY next_sequence,id LIMIT 256`, monitorJobLiveArgs...)
+	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND state IN `+monitorJobLiveIn+elasticCleanupReadyPredicate("")+` ORDER BY next_sequence,id LIMIT 256`, monitorJobLiveArgs...)
+	if err != nil {
+		return nil, err
+	}
+	return readRunMonitorJobs(rows)
+}
+
+// PollDirectRunMonitorJobsForSlot polls direct run monitor jobs owned by the
+// given execution slot (worker slots poll active 'in_window' runs on their own
+// slot; Primary slot 0 polls slot-0 runs and post-window 'completed' runs).
+func (s *SQLiteStore) PollDirectRunMonitorJobsForSlot(now time.Time, slot int) ([]RunMonitorJob, error) {
+	if slot < 0 {
+		return nil, errors.New("slot must be non-negative")
+	}
+	var (
+		slotPred string
+		args     []any
+	)
+	if slot == 0 {
+		slotPred = ` AND (COALESCE(t.execution_slot, 0) = 0 OR COALESCE(t.placement_state, 'unbound') = 'completed')`
+		args = monitorJobLiveArgs
+	} else {
+		slotPred = ` AND t.execution_slot = ? AND COALESCE(t.placement_state, 'unbound') = 'in_window'`
+		args = joinArgs(monitorJobLiveArgs, []any{slot})
+	}
+	rows, err := s.db.Query(`SELECT j.payload, j.state, j.next_sequence
+		FROM run_monitor_jobs j
+		JOIN tests t ON t.id = j.test_id AND t.project_id = j.project_id
+		WHERE j.collector_id = '' AND j.state IN `+monitorJobLiveIn+elasticCleanupReadyPredicate("j")+slotPred+`
+		ORDER BY j.next_sequence, j.id LIMIT 256`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -229,9 +262,17 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 	if b.Sequence < 0 || len(b.Digest) != 64 || len(payload.Points) > 512 || len(payload.Evidence) > 100 || len(payload.CleanupContinuations) > 32 || b.SampleCount != len(payload.Points) {
 		return errors.New("invalid provider receipt")
 	}
-	var tx *storeTx
-	var err error
+	var (
+		slot int
+		tx   *storeTx
+		err  error
+	)
 	if leaseName != "" {
+		var slotErr error
+		slot, slotErr = resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return errors.New("monitor execution owner fence rejected")
+		}
 		tx, err = s.beginExecutionLeaseTermTransaction(leaseName, leaseOwner, leaseGeneration)
 		if err != nil {
 			return err
@@ -252,8 +293,12 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 	var raw, state, status string
 	var next int64
 	var expires time.Time
-	if err = tx.QueryRow(`SELECT j.payload,j.state,j.next_sequence,j.expires_at,t.status FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.id=? AND j.project_id=? AND j.collector_id=?`, b.JobID, project, collector).Scan(&raw, &state, &next, &expires, &status); err != nil {
+	var currentSlot int
+	if err = tx.QueryRow(`SELECT j.payload,j.state,j.next_sequence,j.expires_at,t.status,t.execution_slot FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.id=? AND j.project_id=? AND j.collector_id=?`, b.JobID, project, collector).Scan(&raw, &state, &next, &expires, &status, &currentSlot); err != nil {
 		return err
+	}
+	if leaseName != "" && currentSlot != slot {
+		return errors.New("monitor execution owner fence rejected")
 	}
 	var job RunMonitorJob
 	if err = json.Unmarshal([]byte(raw), &job); err != nil {
@@ -347,7 +392,11 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 			if e != nil {
 				return e
 			}
-			if _, e = tx.Exec(`UPDATE run_monitor_jobs SET state='incomplete',payload=? WHERE id=?`, string(raw), job.ID); e != nil {
+			values, e := runMonitorJobPayloadValues(string(raw))
+			if e != nil {
+				return e
+			}
+			if _, e = tx.Exec(`UPDATE run_monitor_jobs SET state='incomplete',`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs(values, []any{job.ID})...); e != nil {
 				return e
 			}
 			if e = tx.Commit(); e != nil {
@@ -719,7 +768,11 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`UPDATE run_monitor_jobs SET next_sequence=?,state=?,payload=? WHERE id=?`, job.NextSequence, job.State, string(rawBytes), job.ID)
+	values, err := runMonitorJobPayloadValues(string(rawBytes))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE run_monitor_jobs SET next_sequence=?,state=?,`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs([]any{job.NextSequence, job.State}, values, []any{job.ID})...)
 	if err != nil {
 		return err
 	}
@@ -806,7 +859,11 @@ func (s *SQLiteStore) CloseExpiredProviderMonitors(project, run string, now time
 		if e != nil {
 			return e
 		}
-		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,payload=? WHERE id=? AND project_id=?`, job.State, string(body), job.ID, project); err != nil {
+		values, e := runMonitorJobPayloadValues(string(body))
+		if e != nil {
+			return e
+		}
+		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,`+runMonitorJobPayloadSet+` WHERE id=? AND project_id=?`, joinArgs([]any{job.State}, values, []any{job.ID, project})...); err != nil {
 			return err
 		}
 	}

@@ -16,6 +16,7 @@ const SETTINGS_SEARCH_TERMS: Record<string, string> = {
   retention: 'archive har cleanup storage delete expiration',
   scheduling: 'timezone time zone recurring calendar cron',
   thresholds: 'sla p95 p99 response time error rate auto-stop autostop alert threshold',
+  'metric-slas': 'sla service level metric route network latency jitter probe success host cpu memory prometheus dynatrace elastic monitor criteria pass fail verdict default',
   notifications: 'webhook slack teams email mail alert notify',
   'admin-support': 'teams microsoft entra workflow support bug assistance helpdesk triage inbox escalation',
   entitlements: 'license licence edition limits seats',
@@ -49,6 +50,7 @@ const VALIDATION_ISSUE_FIELD_MAP: ReadonlyArray<readonly [RegExp, string]> = [
   [/^general\./, 'platform'],
   [/^auth\./, 'authentication'],
   [/^thresholds\./, 'thresholds'],
+  [/^metric_slas\./, 'metric-slas'],
   [/^archive_retention\./, 'retention'],
   [/^capacity_planning\.(?:generator\.|headroom_pct$)/, 'planning'],
   [/^capacity_planning\.reservations/, 'allocations'],
@@ -112,6 +114,7 @@ const READONLY_DESTINATIONS = new Set(['usage', 'entitlements', 'database', 'rol
 const PANEL_DESTINATIONS = new Set([
   'cloud',
   'clusters',
+  'controllers',
   'pools',
   'allocation',
   'generators',

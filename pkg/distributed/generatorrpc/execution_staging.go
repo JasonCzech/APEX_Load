@@ -85,6 +85,7 @@ type assignmentStagePlan struct {
 	hadCurrent              bool
 	currentGuard            [sha256.Size]byte
 	executionEnabled        bool
+	scriptID                string
 	scriptContent           []byte
 	protocol                string
 	persistentJavaLifecycle bool
@@ -424,7 +425,11 @@ func (coordinator *assignmentLifecycleCoordinator) reserveStageLocked(service *S
 			return rejectedAssignmentStage("cache inline script: "+err.Error(), available)
 		}
 	}
-	cached, ok := service.touchScriptLocked(request.GetScriptId())
+	lookupHash := strings.TrimSpace(request.GetExpectedScriptHash())
+	if lookupHash == "" && len(request.GetScriptContent()) > 0 {
+		lookupHash = scriptContentHash(request.GetScriptContent())
+	}
+	resolvedScriptID, cached, ok := service.touchScriptVersionLocked(request.GetScriptId(), lookupHash)
 	if !ok {
 		return rejectedAssignmentStage("script is not cached and no inline script content was provided", available)
 	}
@@ -541,7 +546,7 @@ func (coordinator *assignmentLifecycleCoordinator) reserveStageLocked(service *S
 		testID:                  request.GetTestId(),
 		groupName:               request.GetGroupName(),
 		executionGeneration:     request.GetExecutionGeneration(),
-		scriptID:                request.GetScriptId(),
+		scriptID:                resolvedScriptID,
 		protocol:                cached.protocol,
 		vusers:                  int32(additional),
 		persistentJavaLifecycle: request.GetJavaHost() == nil && cached.requiresPhaseLifecycle,
@@ -559,6 +564,7 @@ func (coordinator *assignmentLifecycleCoordinator) reserveStageLocked(service *S
 			hadCurrent:              currentExists,
 			currentGuard:            assignmentControlFingerprint(current, currentExists),
 			executionEnabled:        service.executionEnabled,
+			scriptID:                resolvedScriptID,
 			scriptContent:           append([]byte(nil), cached.content...),
 			protocol:                cached.protocol,
 			persistentJavaLifecycle: request.GetJavaHost() == nil && cached.requiresPhaseLifecycle,
@@ -771,7 +777,11 @@ func (coordinator *assignmentLifecycleCoordinator) commitStageLocked(service *Se
 	}
 	next.groupAssignments[request.GetGroupName()] = plan.validated.fingerprint
 	next.groupSecretBundleIDs[request.GetGroupName()] = request.GetSecretBundleId()
-	next.groupScripts[request.GetGroupName()] = request.GetScriptId()
+	stagedScriptID := plan.scriptID
+	if stagedScriptID == "" {
+		stagedScriptID = request.GetScriptId()
+	}
+	next.groupScripts[request.GetGroupName()] = stagedScriptID
 	if request.GetJavaHost() != nil {
 		next.groupJavaHosts[request.GetGroupName()] = request.GetJavaHost().PolicySha256
 		next.groupJavaHostPrepared[request.GetGroupName()] = request.GetJavaHost().PreparedVusers
@@ -1293,7 +1303,11 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 	for _, warning := range preflight.Warnings {
 		slog.Warn("assignment runtime preflight warning", "protocol", script.Protocol, "code", normalizedRuntimeWarningCode(warning))
 	}
-	results := &transactionBuffer{lastDrainAt: time.Now()}
+	slaJudge := dsl.NewTransactionSLAJudgeFromScriptConfig(script.Config.TransactionSLA, request.GetTransactionResponseTimeSlaMs())
+	results := &transactionBuffer{
+		slaJudge:    slaJudge,
+		lastDrainAt: time.Now(),
+	}
 	writer, created, archiveErr := service.archiveManager.ensureWriter(request.GetTestId(), script.Name)
 	if archiveErr != nil {
 		return nil, status.Errorf(codes.Internal, "initialize archive recorder: %v", archiveErr)
@@ -1493,6 +1507,12 @@ func requiredRuntimeFeature(script *dsl.Script) string {
 		}
 		base += dsl.FeaturePropertyAnalyticsV1
 	}
+	if script != nil && dsl.TransactionSLAConfigHasExtendedRules(script.Config.TransactionSLA) {
+		if base != "" {
+			base += "+"
+		}
+		base += dsl.FeatureTransactionSLAV1
+	}
 	if dsl.RequiresJMeterMessaging(script) {
 		if base != "" {
 			base += "+"
@@ -1648,7 +1668,7 @@ func requiredProtocolRuntimeFeature(script *dsl.Script) string {
 	external := []string{}
 	for _, feature := range strings.Split(required, "+") {
 		switch feature {
-		case "", dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureLRFidelityV1, FeatureControlParallelV1, FeatureMessageDetailCaptureV1, FeatureMessageDetailControlParallelV1,
+		case "", dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, dsl.FeatureLRFidelityV1, FeatureControlParallelV1, FeatureMessageDetailCaptureV1, FeatureMessageDetailControlParallelV1,
 			// Process-level: checked by http3StagingError, not by the
 			// protocol instance's runtime capabilities.
 			dsl.FeatureNativeHTTP3V1, dsl.FeatureHTTP3UpgradeV1:

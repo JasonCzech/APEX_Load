@@ -94,7 +94,7 @@ func BuildDraftScriptValidationResponseWithVariables(
 		scriptID,
 		script,
 		variables,
-		dsl.ValidateScriptIssues(script),
+		WithLiveTableDeclarationIssues(script, dsl.ValidateScriptIssues(script)),
 		resolvers...,
 	)
 }
@@ -178,6 +178,7 @@ func ValidationWarnings(script *dsl.Script) []string {
 	if warning := dsl.LegacyProtocolSpellingWarning(script); warning != "" {
 		warnings = append(warnings, warning)
 	}
+	warnings = append(warnings, dsl.TransactionSLAUnmatchedNameWarnings(script)...)
 
 	return warnings
 }

@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-const testShakeoutTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), COALESCE(project_id, ''), start_time,
+const testShakeoutTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), project_id, start_time,
 		UPPER(TRIM(COALESCE(status, ''))), pending_since, COALESCE(error, ''),
-		COALESCE(start_authorization_json, 'null') FROM tests WHERE id = ?`
+		COALESCE(start_authorization_json, 'null'), COALESCE(placement_state, 'unbound'), COALESCE(execution_slot, 0) FROM tests WHERE id = ?`
 
 func validShakeoutDestinationStatus(status string) bool {
 	switch status {
@@ -73,7 +73,13 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 	leaseRequested := strings.TrimSpace(transition.ExecutionLeaseName) != "" ||
 		strings.TrimSpace(transition.ExecutionLeaseOwnerID) != "" || transition.ExecutionLeaseGeneration != 0
 	var tx *storeTx
+	var fencedSlot int
 	if leaseRequested {
+		var slotErr error
+		fencedSlot, slotErr = resolveFencedExecutionSlot(transition.ExecutionLeaseName)
+		if slotErr != nil {
+			return TestStatusTransitionFenced, nil
+		}
 		tx, err = s.beginExecutionLeaseTermTransaction(
 			transition.ExecutionLeaseName,
 			transition.ExecutionLeaseOwnerID,
@@ -103,11 +109,12 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 			return TestStatusTransitionFenced, err
 		}
 	}
-	var refKey, projectID, status, durableError, durableAuthorization string
+	var refKey, projectID, status, durableError, durableAuthorization, placementState string
 	var startTime time.Time
 	var durablePendingSince sql.NullTime
+	var durableSlot int
 	if err := tx.QueryRow(identityQuery, transition.ID).Scan(
-		&refKey, &projectID, &startTime, &status, &durablePendingSince, &durableError, &durableAuthorization,
+		&refKey, &projectID, &startTime, &status, &durablePendingSince, &durableError, &durableAuthorization, &placementState, &durableSlot,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TestStatusTransitionMissing, nil
@@ -124,8 +131,13 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 		return TestStatusTransitionFenced, nil
 	}
 	status = strings.ToUpper(strings.TrimSpace(status))
+	releaseSlot := transition.ReleaseSlotPlacement && (transition.Status == "QUEUED" || transition.Status == "PENDING")
 	if status != "SHAKEOUT" {
+		placementMatches := !leaseRequested ||
+			(releaseSlot && durableSlot == 0 && placementState == "unbound") ||
+			(!releaseSlot && durableSlot == fencedSlot && ((fencedSlot == 0 && (placementState == "unbound" || placementState == "bound_idle")) || (fencedSlot >= 1 && placementState == "bound_idle")))
 		if status == transition.Status &&
+			placementMatches &&
 			shakeoutTransitionTimeEqual(durablePendingSince, transition.PendingSince, s.db.dialect) &&
 			strings.TrimSpace(durableError) == strings.TrimSpace(transition.Error) &&
 			shakeoutTransitionAuthorizationEqual(durableAuthorization, authorizationJSON) {
@@ -133,8 +145,32 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 		}
 		return TestStatusTransitionFenced, nil
 	}
+	if leaseRequested {
+		if durableSlot != fencedSlot || (fencedSlot != 0 && placementState != "in_window") {
+			return TestStatusTransitionFenced, nil
+		}
+	}
 
-	result, err := tx.Exec(`UPDATE tests SET status = ?, pending_since = ?, error = ?, start_authorization_json = ?
+	placementSQL := `CASE WHEN COALESCE(execution_generation, 0) > 0 OR execution_slot >= 1 THEN 'bound_idle' ELSE 'unbound' END`
+	slotResetSQL := ``
+	if releaseSlot {
+		placementSQL = `'unbound'`
+		slotResetSQL = `,
+			execution_slot = 0,
+			execution_generation = 0,
+			intended_slot = 0`
+	}
+	result, err := tx.Exec(`UPDATE tests
+		SET status = ?,
+			pending_since = ?,
+			error = ?,
+			start_authorization_json = ?,
+			placement_state = `+placementSQL+slotResetSQL+`,
+			grant_slot = 0,
+			grant_owner_id = '',
+			grant_generation = 0,
+			grant_id = '',
+			reserved_vusers = 0
 		WHERE id = ? AND ref_key = ? AND project_id = ? AND status = 'SHAKEOUT'`,
 		transition.Status, transition.PendingSince, strings.TrimSpace(transition.Error), authorizationJSON,
 		transition.ID, transition.RefKey, transition.ProjectID)
@@ -147,6 +183,9 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 	}
 	if affected != 1 {
 		return TestStatusTransitionFenced, nil
+	}
+	if _, err := tx.Exec(`DELETE FROM test_quota_reservations WHERE test_id = ?`, transition.ID); err != nil {
+		return TestStatusTransitionFenced, err
 	}
 	if err := tx.Commit(); err != nil {
 		return TestStatusTransitionFenced, err

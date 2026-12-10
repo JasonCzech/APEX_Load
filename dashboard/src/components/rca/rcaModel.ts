@@ -376,7 +376,8 @@ export function rcaTimelineRows(history: MetricsHistoryPoint[], window: RcaWindo
   const interval = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0
   return history
     .filter(point => typeof point.timestampMs === 'number' && Number.isFinite(point.timestampMs))
-    .map(point => ({ t: (point.timestampMs as number) - interval, tps: point.tps, p95: point.p95 ?? point.p90, vusers: point.vusers, errorPct: point.errorPct }))
+    // A value the interval did not measure (null) is left out, not drawn as 0.
+    .map(point => ({ t: (point.timestampMs as number) - interval, tps: point.tps ?? undefined, p95: point.p95 ?? point.p90 ?? undefined, vusers: point.vusers, errorPct: point.errorPct ?? undefined }))
     .filter(row => !window || (row.t >= window.start && row.t <= window.end))
     .sort((a, b) => a.t - b.t)
 }
@@ -397,7 +398,9 @@ export function rcaErrorPatterns(report: RunArchiveReport | null, names: string[
 }
 
 export function rcaPopulationStats(report: RunArchiveReport | null, population: 'transaction' | 'action', name: string): RunArchiveActionStats | undefined {
-  return population === 'transaction' ? report?.by_transaction?.[name] : report?.by_action?.[name]
+  return population === 'transaction'
+    ? report?.by_transaction?.[name]
+    : (report?.metric_populations ? report?.by_request?.[name] : report?.by_action?.[name])
 }
 
 // rcaLimitationLabel names a limitation code for people.

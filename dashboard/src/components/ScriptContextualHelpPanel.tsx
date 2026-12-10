@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { dataSourceColumns, summarizeInlineData } from './inlineDataCodec'
+import { dataSourceColumns, summarizeColumnRowRange } from './inlineDataCodec'
 import {
   runtimeConfigField,
   runtimeConfigFieldDisplayLabel,
@@ -23,7 +23,7 @@ import {
   useDslHelpCatalog,
   type DslHelpCatalogDoc,
 } from './dslHelpCatalog'
-import { canonicalParameterType, useDslParameterCatalog, type DslParameterCatalog } from './dslParameterCatalog'
+import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues, useDslParameterCatalog, type DslParameterCatalog } from './dslParameterCatalog'
 import {
   cursorOwnsOuterSelectedAction,
   isSensitiveFieldKey,
@@ -32,6 +32,7 @@ import {
   type DslCursorContext,
 } from './dslCursorContext'
 import type { DataWorkspaceSection } from './dataWorkspaceModel'
+import { liveTableDatasetSubtitle } from './liveTableDatasetLabels'
 import type { BrowserReplayEvent } from '../types/replay'
 import type {
   ScriptActionDefinition,
@@ -44,7 +45,6 @@ import './ScriptRuntimeSettingsSidebar.css'
 
 export type ContextualHelpSurface =
   | 'action-list'
-  | 'request-body'
   | 'source'
   | 'parameter-data'
   | 'imported-metadata'
@@ -73,8 +73,162 @@ export interface ScriptContextualHelpPanelProps {
   selectedSourceMapping?: SourceReviewMapping | null
   sourceMappingViewMode?: 'mapping' | 'runtime-archive'
   debugActiveSubTab?: string
+  focusedDebugOption?: string | null
+  concurrencySummary?: boolean
   onClearFieldSelection?: () => void
+  onClearDebugOption?: () => void
   onAskAgent?: (promptText: string) => void
+}
+
+const DEBUG_OPTION_HELP: Readonly<Record<string, {
+  title: string
+  badge: string
+  summary: string
+  tips: readonly string[]
+  askPrompt: string
+}>> = {
+  start_paused: {
+    title: 'Step through (start paused)',
+    badge: 'Debug option',
+    summary: 'Starts the debug session paused on the first eligible step so you can inspect requests and step one action at a time.',
+    tips: [
+      'Use Step (F10) to execute one step at a time or Continue (F5) to run until the next breakpoint or failure.',
+      'Only applies to single-VUser debug replay.',
+    ],
+    askPrompt: 'When should I use Step through (start paused) vs breakpoints during debug replay?',
+  },
+  break_on_failure: {
+    title: 'Break on failure',
+    badge: 'Debug option',
+    summary: 'Automatically pauses single-VUser debug execution on the first failed step so you can inspect variables and response evidence immediately.',
+    tips: [
+      'Once paused on the failing step, inspect Response, Headers, and Live variables before resuming.',
+      'Not available during multi-VUser runs.',
+    ],
+    askPrompt: 'Explain how Break on failure interacts with the After a failure setting.',
+  },
+  ignore_think_time: {
+    title: 'Ignore think time',
+    badge: 'Debug option',
+    summary: 'Skips authored think-time waits during debug runs so you can verify functional correlation and assertions without waiting.',
+    tips: [
+      'Disable this option when debugging session timeouts, token expiry, or pacing timing.',
+      'Does not mutate the script; test-run scenarios still use your authored think-time configuration.',
+    ],
+    askPrompt: 'When should I turn off Ignore think time during script debugging?',
+  },
+  after_failure: {
+    title: 'After a failure',
+    badge: 'Debug option',
+    summary: 'Controls whether single-VUser debug replay continues to the next action or stops the iteration when a step fails.',
+    tips: [
+      'Use "As a test run" to match your authored Runtime settings error-handling policy.',
+      'Switch temporarily to "Stop this iteration" to halt at downstream cascade failures.',
+    ],
+    askPrompt: 'How does After a failure in Debug options compare to Runtime settings error handling?',
+  },
+  log_level: {
+    title: 'Debugger log level',
+    badge: 'Debug option',
+    summary: 'Filters what detail level is captured in the debugger Output console for this session without changing the script config.',
+    tips: [
+      'Set Debug or Trace to capture parameter substitution and response header diagnostics.',
+      'Session overrides apply VUser engine log level separately if needed.',
+    ],
+    askPrompt: 'Which debugger log level captures parameter substitution and correlation details?',
+  },
+  capture: {
+    title: 'Evidence capture',
+    badge: 'Debug option',
+    summary: 'Choose whether debug replay captures bounded request/response payloads for every step, failures only, or defers to saved Runtime settings.',
+    tips: [
+      'Diagnostic captures up to 100 messages (64 KiB each, 4 MiB total) and per-action screenshots for browser scripts.',
+      'Switch to Failures only to keep large payloads lightweight.',
+    ],
+    askPrompt: 'How much request/response evidence is retained under Diagnostic vs Failures only capture?',
+  },
+  har_capture: {
+    title: 'HAR trace & payload capture',
+    badge: 'Debug option',
+    summary: 'Controls request/response body capture, redirect hops, and detailed network timings recorded into debug HAR exports.',
+    tips: [
+      'Enable request and/or response bodies when exporting a HAR for offline replay comparison.',
+      'Disable heavy body capture when debugging high-throughput multi-VUser runs.',
+    ],
+    askPrompt: 'When should I enable HAR request and response body capture during debugging?',
+  },
+  session_variables: {
+    title: 'Session variables',
+    badge: 'Debug option',
+    summary: 'Pre-seeds temporary {{var.*}} values at the start of this debug session without editing the saved script.',
+    tips: [
+      'Useful for injecting temporary session tokens or environment overrides during single-step debugging.',
+    ],
+    askPrompt: 'How do Session variables interact with script parameters and extractors?',
+  },
+  live_tables: {
+    title: 'Isolated live tables',
+    badge: 'Debug option',
+    summary: 'Seeds in-memory sandbox data for Shared columns / live-table actions so debug runs never mutate shared test data pools.',
+    tips: [
+      'Supply sandbox seed rows here to keep debug iterations deterministic and isolated.',
+    ],
+    askPrompt: 'How do Isolated live tables prevent debug runs from mutating shared data pools?',
+  },
+  run_identity: {
+    title: 'Run identity & profiles',
+    badge: 'Debug option',
+    summary: 'Customizes the debugger group name and {{run.id}} token value, or applies a debug execution profile for this session.',
+    tips: [
+      'Useful when correlated endpoints partition logs or server state by {{run.id}}.',
+    ],
+    askPrompt: 'When should I override Run identity {{run.id}} in Debug options?',
+  },
+  'inspector_tab.response': {
+    title: 'Response body inspector',
+    badge: 'Trace inspector',
+    summary: 'Inspects status code, response body formatting, matched assertions, and inline parameter/correlation creation directly from the captured payload.',
+    tips: [
+      'Highlight any server-returned dynamic ID in the response body to create a correlation extractor.',
+    ],
+    askPrompt: 'How do I create a correlation extractor from a captured Response body in the debugger?',
+  },
+  'inspector_tab.request': {
+    title: 'Request payload inspector',
+    badge: 'Trace inspector',
+    summary: 'Shows the exact resolved request target, method, and payload body sent on the wire with substituted parameter and variable tokens.',
+    tips: [
+      'Compare resolved template values against unresolved {{var.*}} references when diagnosing 4xx/5xx failures.',
+    ],
+    askPrompt: 'How can I verify that parameters and extracted variables resolved properly in the Request tab?',
+  },
+  'inspector_tab.headers': {
+    title: 'Headers & cookies inspector',
+    badge: 'Trace inspector',
+    summary: 'Compares sent request headers and received response headers (including Set-Cookie and sensitive header masking controls).',
+    tips: [
+      'Check Content-Type, Authorization, and cookie propagation between steps.',
+    ],
+    askPrompt: 'How should I debug missing cookies or authentication headers in the Headers tab?',
+  },
+  'inspector_tab.correlations': {
+    title: 'Correlations & checks inspector',
+    badge: 'Trace inspector',
+    summary: 'Shows every extractor and assertion evaluated for this step, including extracted variable values or boundary mismatch reasons.',
+    tips: [
+      'If an extractor returned empty, verify its Left/Right boundary, JSONPath, or Regex against the Response tab.',
+    ],
+    askPrompt: 'Why did an extractor or assertion fail in the Correlations & checks tab?',
+  },
+  'inspector_tab.timings': {
+    title: 'Step timings breakdown',
+    badge: 'Trace inspector',
+    summary: 'Displays DNS lookup, TCP connect, TLS handshake, TTFB, and content download breakdown for the selected HTTP step.',
+    tips: [
+      'Use high TTFB vs TLS/connect splits to separate backend latency from connection overhead.',
+    ],
+    askPrompt: 'How do I interpret DNS, TLS, and TTFB timings in the debugger?',
+  },
 }
 
 const HTTP_METHOD_FALLBACK_TYPES = new Set([
@@ -96,16 +250,9 @@ const SURFACE_GUIDES: Record<ContextualHelpSurface, SurfaceGuideTuple> = {
   'action-list': [
     'Action editor',
     'Actions',
-    'Edit init, main, and teardown steps, extractors, checks, and think time.',
+    'Edit init, main, and teardown steps, request payloads, extractors, checks, and think time.',
     ['Select a step in the outline for its DSL fields, or use {{var.name}} and {{param.name}} templates.'],
     'Summarize this script and flag fragile steps or missing checks.',
-  ],
-  'request-body': [
-    'Request body',
-    'Payload',
-    'Author payloads, multipart fields, or wire encodings with template substitution.',
-    ['Replace dynamic session or CSRF tokens with {{var.name}} captured from earlier responses.'],
-    'Review request bodies in this script for values to parameterize or correlate.',
   ],
   'source': [
     'DSL view',
@@ -203,8 +350,11 @@ function pickKeyFields(spec: DslCatalogAction | null, variant: DslCatalogVariant
 }
 
 function parameterSourceSummary(parameter: ScriptParameterDefinition): string {
-  if (parameter.values?.length) return `Inline list (${parameter.values.length} value${parameter.values.length === 1 ? '' : 's'})`
-  if (parameter.data_source) {
+  if (parameterUsesInlineValues(parameter)) {
+    const count = canonicalParameterType(parameter.type) === 'host' ? 1 : parameter.values!.length
+    return `Inline list (${count} value${count === 1 ? '' : 's'})`
+  }
+  if (parameterReadsDataset(parameter) && parameter.data_source) {
     const col = parameter.column?.trim()
     return col ? `${parameter.data_source}.${col}` : parameter.data_source
   }
@@ -247,7 +397,8 @@ function datasetRowDisplayValue(source: ScriptDataSource): ReactNode {
     const isExternal = sourceType === 'file' || Boolean(source.path || source.storage_ref || source.staged_asset)
     return isExternal ? 'External file' : 0
   }
-  return summarizeInlineData(source).rows
+  const range = summarizeColumnRowRange(source)
+  return range.jagged ? `${range.min}–${range.max}` : range.max
 }
 
 function AskAgentCta({
@@ -930,7 +1081,10 @@ export function ScriptContextualHelpPanel({
   selectedSourceMapping,
   sourceMappingViewMode,
   debugActiveSubTab,
+  focusedDebugOption,
+  concurrencySummary = false,
   onClearFieldSelection,
+  onClearDebugOption,
   onAskAgent,
 }: ScriptContextualHelpPanelProps) {
   const { catalog } = useDslActionCatalog()
@@ -952,7 +1106,7 @@ export function ScriptContextualHelpPanel({
     if (cursorCard) return cursorCard
   }
 
-  if (surface === 'request-body' && bodyTemplateToken) {
+  if (surface === 'action-list' && bodyTemplateToken) {
     const tplCard = renderTemplateHelpCard(
       bodyTemplateToken,
       helpCatalog,
@@ -963,7 +1117,7 @@ export function ScriptContextualHelpPanel({
     if (tplCard) return tplCard
   }
 
-  if ((surface === 'action-list' || surface === 'request-body') && focusedActionField) {
+  if (surface === 'action-list' && focusedActionField) {
     const fieldCard = renderActionFieldHelpCard({
       fieldPath: focusedActionField,
       actionTypeHint: focusedActionNested ? (focusedActionTypeHint ?? undefined) : undefined,
@@ -995,7 +1149,69 @@ export function ScriptContextualHelpPanel({
     if (mappingCard) return mappingCard
   }
 
+  if (surface === 'debug-replay' && focusedDebugOption) {
+    const optHelp = DEBUG_OPTION_HELP[focusedDebugOption]
+    if (optHelp) {
+      return (
+        <HelpCard
+          title={optHelp.title}
+          badge={optHelp.badge}
+          focused
+          onClear={onClearDebugOption}
+          askPrompt={optHelp.askPrompt}
+          onAskAgent={onAskAgent}
+        >
+          <p className="runtime-help-copy">{optHelp.summary}</p>
+          <HelpTips tips={optHelp.tips} />
+        </HelpCard>
+      )
+    }
+  }
+
+  if (surface === 'debug-replay' && debugActiveSubTab === 'saved-runs') {
+    return (
+      <HelpCard
+        title="Saved debug runs"
+        badge="Saved runs"
+        askPrompt="Explain how saved debug runs differ from live sessions, including retention, revision matching, and redaction."
+        onAskAgent={onAskAgent}
+      >
+        <p className="runtime-help-copy">
+          Browse, filter, inspect, export, and reopen up to 20 saved single-user and multi-VUser debug snapshots retained for 90 days.
+        </p>
+        <HelpTips
+          tips={[
+            'Select any row to inspect its full note, script revision alignment, trimmed-evidence counts, and expiry without replacing your live debug session.',
+            'Project editors can open saved runs in read-only Summary mode, export JSON or multi-VUser CSV directly, or delete snapshots; project viewers see header metadata only.',
+            'Single-user saves retain runtime values with secret-store bindings masked; multi-VUser saves retain aggregate metrics and re-scrubbed sampled traces and logs.',
+          ]}
+        />
+      </HelpCard>
+    )
+  }
+
   if (surface === 'debug-replay' && !replayEvent && debugActiveSubTab === 'debug-summary') {
+    if (concurrencySummary) {
+      return (
+        <HelpCard
+          title="Multi-VUser debug summary"
+          badge="Summary"
+          askPrompt="Interpret this multi-VUser debug summary, highlighting reconciliation notices, error groups, and any actions failing only under concurrency."
+          onAskAgent={onAskAgent}
+        >
+          <p className="runtime-help-copy">
+            Summarizes aggregate metrics across all VUsers alongside traces and engine logs captured for sampled VUsers.
+          </p>
+          <HelpTips
+            tips={[
+              'Counts, throughput, error rates, and latency percentiles (≈ marks sketch estimates within 0.5%) reflect every VUser, even when only a few VUsers are sampled.',
+              'Use Errors -> Inspect sample to jump directly to a retained request/response trace, or Filter logs and VUsers -> View in timeline to isolate a VUser.',
+              'Compare against a single-VUser run of the same script content under Recent runs to spot actions that fail only under concurrency.',
+            ]}
+          />
+        </HelpCard>
+      )
+    }
     return (
       <HelpCard
         title="Debug run summary"
@@ -1067,7 +1283,7 @@ export function ScriptContextualHelpPanel({
     )
   }
 
-  if ((surface === 'action-list' || surface === 'request-body' || surface === 'source' || surface === 'debug-replay' || surface === 'browser-replay') && selectedAction) {
+  if ((surface === 'action-list' || surface === 'source' || surface === 'debug-replay' || surface === 'browser-replay') && selectedAction) {
     const spec = resolveCatalogSpec(catalog, selectedAction.type, selectedAction.method)
     const variant = resolveActiveVariant(spec, selectedAction)
     const keyFields = pickKeyFields(spec, variant)
@@ -1135,7 +1351,23 @@ export function ScriptContextualHelpPanel({
               <HelpKvRow label="Columns" value={selectedDataSource.columns?.length ?? 0} />
             </dl>
             <p className="runtime-help-copy">
-              Links a project data pool without storing inline rows. Test creation snapshots active rows and replay reads initial active rows; missing, archived, empty, or unbound links block runs unless overridden by a scenario binding.
+              Links a project data pool without storing inline rows. Test creation snapshots active rows and replay reads initial active rows; missing, archived, empty, or unbound links block runs unless an execution plan entry or run binding of the same name overrides them.
+            </p>
+          </HelpCard>
+        )
+      }
+      if (sourceType === 'live_table') {
+        return (
+          <HelpCard
+            title={selectedDataSource.name}
+            subtitle={<code>{`{{data.${selectedDataSource.name}.<column>}}`}</code>}
+            badge="Live table link"
+            askPrompt={`Explain how live table link "${selectedDataSource.name}" behaves in runs and in Debug.`}
+            onAskAgent={onAskAgent}
+          >
+            <p className="runtime-help-copy">{liveTableDatasetSubtitle(selectedDataSource)}.</p>
+            <p className="runtime-help-copy">
+              A run provisions the table and shares it across groups; Debug replays an isolated copy. A plan entry or run binding of the same name overrides it.
             </p>
           </HelpCard>
         )
@@ -1192,7 +1424,7 @@ export function ScriptContextualHelpPanel({
           askPrompt={
             selectedSharedAlias
               ? `Explain how shared table alias "${selectedSharedAlias}" behaves across scenario groups during execution.`
-              : 'Explain shared data tables and FIFO queues in this script and how scenario bindings satisfy them.'
+              : 'Explain shared data tables and FIFO queues in this script and how live table links or run bindings satisfy them.'
           }
           onAskAgent={onAskAgent}
         >

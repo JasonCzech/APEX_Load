@@ -31,7 +31,7 @@ func confluenceReportURL(r *http.Request, testID string) (string, error) {
 		return "", errors.New("cannot derive a safe APEX Load report link")
 	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if requestDirectOrPeerTLS(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
 	return fmt.Sprintf("%s://%s/#/report/%s", scheme, strings.TrimSpace(r.Host), url.PathEscape(testID)), nil

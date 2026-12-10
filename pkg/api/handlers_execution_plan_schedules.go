@@ -10,7 +10,15 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
+// A store foreign-key refusal of the release the request names (removed
+// meanwhile) answers 409 (writeError, storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	var req CreateExecutionPlanScheduleRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -22,10 +30,16 @@ func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 		Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName,
 	})
 	if err != nil {
-		status := http.StatusBadRequest
 		if errors.Is(err, errNotExecutionLeader) {
-			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, errExecutionPlanNotFound) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
+		status := http.StatusBadRequest
+		if errors.Is(err, errExecutionPlanNotFound) {
 			status = http.StatusNotFound
 		} else if errors.Is(err, errExecutionPlanSchedulePersistence) {
 			status = http.StatusInternalServerError
@@ -74,7 +88,12 @@ func (s *Server) handleListExecutionPlanSchedules(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, map[string]any{"schedules": schedules, "count": len(schedules), "clock_changes": executionPlanScheduleClockChanges(schedules, time.Now().UTC())})
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	var req CreateExecutionPlanScheduleRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -97,10 +116,16 @@ func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 		Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName,
 	})
 	if err != nil {
-		status := http.StatusBadRequest
 		if errors.Is(err, errNotExecutionLeader) {
-			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, errScheduleConcurrentChange) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
+		status := http.StatusBadRequest
+		if errors.Is(err, errScheduleConcurrentChange) {
 			status = http.StatusConflict
 		} else if errors.Is(err, errScheduleHasActiveOccurrence) {
 			status = http.StatusConflict
@@ -118,15 +143,26 @@ func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 	writeJSON(w, http.StatusOK, schedule)
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleDeleteExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	planID := r.PathValue("id")
 	scheduleID := r.PathValue("schedule_id")
 	ok, err := s.executionPlanDomainService().DeleteSchedule(planID, scheduleID)
 	if err != nil {
-		status := http.StatusBadRequest
 		if errors.Is(err, errNotExecutionLeader) {
-			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, errScheduleHasActiveOccurrence) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
+		status := http.StatusBadRequest
+		if errors.Is(err, errScheduleHasActiveOccurrence) {
 			status = http.StatusConflict
 		} else if errors.Is(err, errExecutionPlanSchedulePersistence) {
 			status = http.StatusInternalServerError

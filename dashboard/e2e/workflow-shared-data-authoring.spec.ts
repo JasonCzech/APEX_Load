@@ -1,4 +1,4 @@
-import { test, expect, expectDebugOutcome, editScenarioFromRow, idOf, json, login, mutation, openInspectorTab } from './support/workflow'
+import { test, expect, expectDebugOutcome, idOf, json, login, mutation, openInspectorTab } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
 test('a linked lease workflow is inserted, replayed against sandbox rows and bound in a scenario without JSON', async ({ page }) => {
@@ -29,9 +29,9 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   expect(stored.script.actions[2]).toMatchObject({ control: { condition: { left: '{{var.leased.status}}', op: 'eq', right: 'ok' }, steps: [{ params: { operation: 'ack', lease_ref: 'leased' } }] } })
 
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Scenario data selection' }).getByRole('button').first().click()
-  const data = page.getByRole('region', { name: 'Data a scenario supplies' })
-  await expect(data).toContainText('Bind in a scenario before running')
+  await page.getByRole('navigation', { name: 'Run-time data selection' }).getByRole('button').first().click()
+  const data = page.getByRole('region', { name: 'Data supplied at run time' })
+  await expect(data).toContainText('Link a data pool or a live table for this name here, or let a plan entry or run supply it.')
 
   // Debug against sandbox rows made from the script, with no JSON.
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
@@ -59,27 +59,21 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   await expect(result).toContainText('saved as leased')
   await expect(result.getByRole('table', { name: 'Row for Lease a row from jobs' })).toContainText('seeded-job')
 
-  // Bind the alias in a scenario: a live table for this run, starting from a pool.
+  // Link the alias in the script: a live table for this run, starting from a
+  // pool. The scenario's Data step lists it, read-only.
   const pool = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Job seed', schema: { id: 'string' }, columns: ['id'] } })))
   await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: { id: 'pool-job' } } }))
+  const current = (await json(await request.get(`/api/v1/scripts/${scriptId}`))) as unknown as { script: Record<string, unknown> & { data_sources?: unknown[] } }
+  await json(await request.put(`/api/v1/scripts/${scriptId}`, { data: { script: {
+    ...current.script,
+    data_sources: [...(current.script.data_sources || []), { name: 'jobs', type: 'live_table', pool_id: pool, live_table: { scope: 'run', selection: 'lease' } }],
+  } } }))
   const scenario = idOf(await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Shared data authoring run', duration: '1m', groups: [{ name: 'Workers', script_id: scriptId, vusers: 1 }] } })))
-  await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
+  await page.goto(`/#/tests?view=builder&scenarioId=${scenario}&step=data&${scopeQuery(workspace)}`)
   await page.reload()
-  await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Shared data authoring run' }), 'Shared data authoring run')
-  await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Data/ }).click()
-  const needs = page.getByRole('region', { name: 'Inputs' })
-  await expect(needs).toContainText('Missing — nothing supplies this alias')
-  await needs.getByRole('button', { name: 'Bind jobs', exact: true }).click()
-  await expect(needs).toContainText('Live table for this run')
-  await expect(page.getByRole('radio', { name: /^Live table for this run/ })).toBeChecked()
-  await page.getByRole('combobox', { name: 'Data pool', exact: true }).selectOption(pool)
-  await expect(page.locator('.scenario-data-mismatch')).toHaveCount(0)
-  // A snapshot cannot run the lease, and says so before launch.
-  await page.getByRole('radio', { name: /^Read-only snapshot/ }).check()
-  await expect(page.locator('.scenario-data-mismatch')).toContainText('a read-only snapshot cannot run')
-  await page.getByRole('radio', { name: /^Live table for this run/ }).check()
-  await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Review/ }).click()
-  const savedScenario = mutation(page, 'PUT', `/api/v1/scenarios/${scenario}`)
-  await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
-  expect((await savedScenario).request().postDataJSON().data_pools[0]).toMatchObject({ alias: 'jobs', access_mode: 'live', scope: 'run', pool_id: pool, live_options: { seed_policy: 'current_at_start', profile: 'native_queue' } })
+  const review = page.getByRole('region', { name: 'Test data review', exact: true })
+  const jobs = review.locator('.scenario-data-row').filter({ hasText: 'jobs' }).first()
+  await expect(jobs.locator('summary').first()).toContainText('Live table for this run')
+  await expect(jobs.locator('summary').first()).toContainText('seeded from Job seed')
+  await expect(page.getByRole('radio', { name: /^Live table for this run/ })).toHaveCount(0)
 })

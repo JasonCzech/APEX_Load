@@ -100,7 +100,13 @@ func (s *SQLiteStore) AcceptRunEvidenceReceipt(r RunEvidenceReceipt) (string, er
 		return "", err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if r.LeaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(r.LeaseName)
+		if slotErr != nil {
+			return EvidenceReceiptTombstoned, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseTermHeldInTransaction(tx, s.db.dialect, r.LeaseName, r.LeaseOwner, r.ExecutionGeneration)
 		if err != nil {
 			return "", err
@@ -132,6 +138,15 @@ func (s *SQLiteStore) AcceptRunEvidenceReceipt(r RunEvidenceReceipt) (string, er
 	}
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM tests WHERE id = ?`, r.TestID).Scan(&tests); err != nil {
 		return "", err
+	}
+	if expectedSlot != nil && tests > 0 {
+		_, matched, slotErr := testMatchesExecutionSlotTx(tx, r.TestID, *expectedSlot)
+		if slotErr != nil {
+			return "", slotErr
+		}
+		if !matched {
+			return EvidenceReceiptTombstoned, nil
+		}
 	}
 	switch {
 	case found && existing.State != EvidenceReceiptAccepted:

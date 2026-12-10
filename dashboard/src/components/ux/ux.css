@@ -3,14 +3,28 @@
 /* Dialogs live in a body-level portal to escape app clipping and stacking
    contexts. Scale that portal with the dashboard while expanding its layout
    box by the reciprocal so backdrops still cover the physical viewport. */
-.ux-dialog-layer {
+.ux-dialog-layer,
+.ux-popover-layer {
   position: fixed; top: 0; left: 0;
   width: calc(100vw * var(--dashboard-zoom-inverse, 1));
   height: calc(100dvh * var(--dashboard-zoom-inverse, 1));
   zoom: var(--dashboard-zoom, 1);
-  z-index: var(--ux-dialog-layer); pointer-events: none;
+  pointer-events: none;
 }
-.ux-dialog-layer > * { pointer-events: auto; }
+.ux-dialog-layer {
+  z-index: var(--ux-dialog-layer);
+}
+.ux-popover-layer {
+  z-index: var(--z-popover, 120);
+}
+:is(.ux-dialog-layer, [aria-modal="true"]) > :is(.ux-info-popover-panel, .ux-row-actions-menu) {
+  z-index: var(--z-modal-nested, 240);
+}
+:is(.ux-dialog-layer, [aria-modal="true"]) > .ux-field-help-panel {
+  z-index: var(--z-modal-nested, 240);
+}
+.ux-dialog-layer > *,
+.ux-popover-layer > * { pointer-events: auto; }
 .ux-dialog-layer :is(.modal-overlay, .pp-modal-overlay, .project-modal-backdrop, .lr-modal-backdrop) {
   position: fixed; inset: 0; padding: calc(20px * var(--dashboard-zoom-inverse, 1)); overflow: auto; display: flex; align-items: center; justify-content: center;
   background: var(--modal-backdrop); backdrop-filter: blur(8px); z-index: auto;
@@ -27,7 +41,7 @@
 .ux-dialog-layer :is(.modal-actions, .pp-modal-actions, .project-modal-actions) {
   display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 20px;
 }
-.ux-dialog-layer button:not(.btn-icon):not(.test-notes-list-item) { min-height: var(--ux-control-height); }
+.ux-dialog-layer button:not(.btn-icon):not(.test-notes-list-item):not(.ux-field-help-tip) { min-height: var(--ux-control-height); }
 .ux-dialog-layer :is(.modal-actions, .pp-modal-actions, .project-modal-actions) button { white-space: nowrap; flex: 0 0 auto; }
 .ux-dialog-layer .test-notes-dialog { padding: 20px; overflow: hidden; }
 .ux-dialog-layer .test-notes-grid { overflow: auto; }
@@ -59,7 +73,6 @@
   .main-topbar.contextual:has(.topbar-page-section-toggle) .topbar-action-group { flex-wrap: wrap; min-width: 0; }
 }
 @media (max-width: 980px) {
-  .actions-sidebar-restore.ux-panel-toggle, .utility-sidebar-restore.ux-panel-toggle { writing-mode: horizontal-tb; flex-direction: row; justify-content: space-between; padding: 8px 12px; }
   .run-calendar-grid.month, .run-calendar-grid.week { grid-template-columns: minmax(0, 1fr); }
   .run-calendar-grid .run-calendar-day.outside { display: none; }
   .run-calendar-weekdays { display: none; }
@@ -68,34 +81,35 @@
 .ux-dialog-layer :is(.editor-dialog-backdrop, .generate-report-backdrop, .runtime-adjustment-backdrop, .snapshot-full-dialog-backdrop, .command-palette-backdrop) { position: fixed; inset: 0; padding: calc(20px * var(--dashboard-zoom-inverse, 1)); background: var(--modal-backdrop); backdrop-filter: blur(8px); z-index: auto; }
 .ux-dialog-layer :is(.editor-dialog, .generate-report-modal, .runtime-adjustment-dialog, .snapshot-full-dialog) { max-width: calc((100vw - 40px) * var(--dashboard-zoom-inverse, 1)); max-height: calc((100dvh - 40px) * var(--dashboard-zoom-inverse, 1)); border-radius: 12px; }
 .ux-dialog-layer :is(.editor-dialog-header, .generate-report-header) h3 { font-size: 18px; line-height: 1.4; }
-.main-topbar .topbar-page-section-toggle, .main-topbar .dashboard-section-tabs { border-radius: 8px; }
-.main-topbar .topbar-page-section-toggle button, .main-topbar .dashboard-section-tabs button { border-radius: 6px; }
+.main-topbar .dashboard-section-tabs { border-radius: var(--radius-control); }
+.main-topbar .dashboard-section-tabs button { border-radius: var(--radius-chip); }
 .library-source-toolbar { flex-wrap: wrap; gap: 12px; }
 .library-source-toolbar > label:has(input[type="search"]) { order: -1; }
 .repository-filter-row { flex-wrap: wrap; gap: 12px; }
 .ux-row-actions { display: inline-block; position: relative; text-align: left; }
 .ux-row-actions-toggle { cursor: pointer; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; }
 .ux-row-actions-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.ux-row-actions-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 4px; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); }
+.ux-row-actions-menu { position: fixed; z-index: var(--z-popover, 120); box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; width: max-content; min-width: min(180px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); max-width: min(320px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); max-height: calc((100dvh - 16px) * var(--dashboard-zoom-inverse, 1)); padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; white-space: normal; }
 .ux-row-actions-menu[hidden] { display: none; }
-.ux-row-actions-menu > button { display: block; width: 100%; margin: 0; text-align: left; }
+.ux-row-actions-menu > button { display: block; box-sizing: border-box; width: 100%; min-width: 0; margin: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .ux-info-popover { display: inline-flex; position: relative; vertical-align: middle; }
 .ux-info-popover-trigger { cursor: pointer; font: inherit; }
 .ux-info-popover-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.ux-info-popover-panel { position: fixed; z-index: 30; display: grid; gap: 8px; width: max-content; min-width: 220px; max-width: min(380px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); color: var(--text-primary); font-size: 13px; line-height: 1.4; text-align: left; white-space: normal; }
+.ux-info-popover-panel { position: fixed; z-index: var(--z-popover, 120); box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: max-content; min-width: min(220px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); max-width: min(380px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); max-height: calc((100dvh - 16px) * var(--dashboard-zoom-inverse, 1)); padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); color: var(--text-primary); font-size: 13px; line-height: 1.4; text-align: left; white-space: normal; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
+.ux-info-popover-panel > * { min-width: 0; }
 .ux-info-popover-panel:focus { outline: none; }
 .ux-info-popover-panel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ux-info-popover-title { margin: 0; font-weight: 700; }
-.ux-info-list { display: grid; gap: 6px; margin: 0; }
-.ux-info-list > div { display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 10px; align-items: baseline; }
-.ux-info-list dt { color: var(--text-secondary); font-size: var(--font-size-xs); font-weight: 600; }
-.ux-info-list dd { margin: 0; overflow-wrap: anywhere; }
+.ux-info-list { display: grid; gap: 6px; margin: 0; min-width: 0; }
+.ux-info-list > div { display: grid; grid-template-columns: minmax(min(84px, 42%), min(120px, 42%)) minmax(0, 1fr); gap: 10px; align-items: baseline; min-width: 0; }
+.ux-info-list dt { color: var(--text-secondary); font-size: var(--font-size-xs); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.ux-info-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ux-info-list dd .reference-key-badge { box-sizing: border-box; flex-wrap: wrap; max-width: 100%; min-width: 0; }
+.ux-info-list dd .reference-key-value { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .ux-badge-icon { flex: 0 0 auto; }
-.ux-row-actions-note { margin: 0; padding: 0 8px 4px; color: var(--text-secondary); font-size: var(--font-size-xs); white-space: normal; }
+.ux-row-actions-note { margin: 0; padding: 0 8px 4px; color: var(--text-secondary); font-size: var(--font-size-xs); min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 980px) {
   .run-calendar-grid .run-calendar-weekday { display: none; }
-  .scripts-library-table th:last-child, .scripts-library-table td:last-child { position: sticky; right: 0; background: var(--bg-secondary); z-index: 1; min-width: 100px; }
-  .scripts-library-table .cell-name { position: sticky; left: 0; background: var(--bg-secondary); z-index: 1; max-width: 210px; overflow-wrap: anywhere; }
   .repository-filter-row > * { min-width: 0; max-width: 100%; }
 }
 .ux-form-field { display: grid; gap: 8px; margin-top: 16px; }
@@ -111,26 +125,8 @@
 .inline-create-row .ux-form-field { flex: 1 1 200px; margin-top: 0; }
 .ux-dialog-layer .btn:disabled, .main-topbar .btn:disabled { box-shadow: none; background: var(--bg-secondary); color: var(--text-muted); border: 1px solid var(--border); }
 .settings-card .settings-group > .setting-row { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; }
-@media (max-width: 980px) {
-  .repository-asset-table td[aria-label="Repository asset"] { position: sticky; left: 0; background: var(--bg-secondary); z-index: 1; max-width: 210px; overflow-wrap: anywhere; }
-  .repository-asset-table tr > :last-child:not([colspan]) { position: sticky; right: 0; background: var(--bg-secondary); z-index: 1; min-width: 88px; }
-}
 .ux-save-status { font-size: 12px; color: var(--text-secondary); }
-@media (max-width: 980px) {
-  /* Keep identity, health and Edit visible; usage and dates remain available in
-     the expanded row instead of squeezing the script name into single letters. */
-  .scripts-library-table tr > :nth-last-child(7):not([colspan]),
-  .scripts-library-table tr > :nth-last-child(n + 2):nth-last-child(-n + 5):not([colspan]) { display: none; }
-  .scripts-library-table .cell-name { min-width: 180px; max-width: none; }
-  .scripts-library-table tr > :nth-last-child(6) { min-width: 130px; }
-}
-.script-table-column-control { display: none; }
-@media (max-width: 980px) {
-  .script-table-column-control { display: table-caption; text-align: left; padding: 8px; }
-  .scripts-library-table.show-detail-columns tr > :nth-last-child(7):not([colspan]),
-  .scripts-library-table.show-detail-columns tr > :nth-last-child(n + 2):nth-last-child(-n + 5):not([colspan]) { display: table-cell; }
-}
-.main-topbar .topbar-page-section-toggle { flex-wrap: wrap; overflow: visible; }
+.ux-return-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
 .main-topbar .monitoring-topbar-controls { flex-wrap: wrap; min-width: 0; }
 .main-topbar .monitoring-topbar-controls > .topbar-page-section-toggle { flex: 1 1 100%; }
 .run-calendar-day-header .btn-icon { min-width: 28px; min-height: 28px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; }
@@ -179,14 +175,20 @@
 .ux-undo-notice {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  bottom: calc(24px * var(--dashboard-zoom-inverse, 1));
   transform: translateX(-50%);
   z-index: 1200;
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  max-width: min(560px, calc(100vw - 32px));
+  width: max-content;
+  max-width: min(560px, calc((100vw - 32px) * var(--dashboard-zoom-inverse, 1)));
+  max-height: calc((100dvh - 48px) * var(--dashboard-zoom-inverse, 1));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: 10px 12px 10px 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -196,6 +198,12 @@
   color: var(--text-primary);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
   font-size: 13px;
+}
+
+.ux-undo-notice > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .ux-undo-notice.error {
@@ -264,16 +272,16 @@
   font-variant-numeric: tabular-nums;
 }
 /* A context menu at the pointer (ContextMenu.tsx): the row-actions panel's look, one command per line. */
-.ux-context-menu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 200px; max-width: min(320px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); color: var(--text-primary); font-size: 13px; }
+.ux-context-menu { position: fixed; z-index: 1000; box-sizing: border-box; display: flex; flex-direction: column; width: max-content; min-width: min(200px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); max-width: min(320px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); max-height: calc((100dvh - 16px) * var(--dashboard-zoom-inverse, 1)); padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); color: var(--text-primary); font-size: 13px; overflow-x: hidden; overflow-y: auto; }
 .ux-context-menu-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border); }
-.ux-context-menu-item { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 28px; margin: 0; padding: 4px 10px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ux-context-menu-item { display: flex; align-items: center; gap: 16px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 28px; margin: 0; padding: 4px 10px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ux-context-menu-item:focus { outline: none; background: var(--bg-hover); }
 .ux-context-menu-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .ux-context-menu-item[aria-disabled="true"] { color: var(--text-muted); cursor: default; }
 .ux-context-menu-item.danger:not([aria-disabled="true"]) { color: var(--danger-text); }
 .ux-context-menu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ux-context-menu-shortcut { flex: 0 0 auto; color: var(--text-secondary); font: inherit; font-size: 12px; }
-.ux-context-menu-tip { position: fixed; z-index: 1001; max-width: 260px; }
+.ux-tooltip.ux-context-menu-tip { position: fixed; z-index: 10001; box-sizing: border-box; width: max-content; max-width: min(260px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1))); max-height: calc((100dvh - 16px) * var(--dashboard-zoom-inverse, 1)); overflow-y: auto; overflow-wrap: anywhere; }
 
 /* Joined segmented mode/view toggles and compact 4px type/namespace tags. */
 .ux-segmented-control {
@@ -354,6 +362,11 @@
   background: var(--changed-surface);
   color: var(--warning-text);
 }
+.ux-type-chip--danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
 
 .scenario-label-with-help {
   display: inline-flex;
@@ -365,4 +378,298 @@
 .scenario-data-table-help {
   margin-bottom: 4px;
   font-size: 12px;
+}
+
+.ux-segmented-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--subtle-fill-strong);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+/* Native <dialog> modal tiers inside DialogLayer (immune to legacy .modal width clamp). */
+.ux-dialog-layer .ux-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  padding: calc(20px * var(--dashboard-zoom-inverse, 1));
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--modal-backdrop, rgb(0 0 0 / 55%));
+  backdrop-filter: blur(8px);
+}
+.ux-dialog-layer .ux-slide-over-backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  background: var(--modal-backdrop, rgb(0 0 0 / 55%));
+  backdrop-filter: blur(8px);
+}
+.ux-dialog-layer .ux-modal-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(var(--ux-modal-width, 640px), calc((100vw - 40px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: calc((100vw - 40px) * var(--dashboard-zoom-inverse, 1));
+  max-height: calc((100dvh - 40px) * var(--dashboard-zoom-inverse, 1));
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+:where(.ux-dialog-layer) .ux-modal-dialog--sm { --ux-modal-width: 480px; }
+:where(.ux-dialog-layer) .ux-modal-dialog--md { --ux-modal-width: 640px; }
+:where(.ux-dialog-layer) .ux-modal-dialog--lg { --ux-modal-width: 760px; }
+:where(.ux-dialog-layer) .ux-modal-dialog--xl { --ux-modal-width: 1000px; }
+
+.ux-modal-header,
+.ux-slide-over-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+.ux-modal-heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ux-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.ux-modal-subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.ux-modal-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ux-modal-body,
+.ux-slide-over-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+}
+.ux-modal-footer,
+.ux-slide-over-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+.ux-modal-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Right-docked native slide-over drawer inside DialogLayer. */
+.ux-dialog-layer .ux-slide-over-drawer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 12px 0 0 12px;
+  width: min(var(--drawer-width, 520px), calc(94vw * var(--dashboard-zoom-inverse, 1)));
+  max-width: calc(94vw * var(--dashboard-zoom-inverse, 1));
+  height: 100%;
+  max-height: 100%;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+@media (max-width: 700px) {
+  .ux-dialog-layer .ux-modal-backdrop {
+    padding: calc(12px * var(--dashboard-zoom-inverse, 1));
+  }
+  .ux-dialog-layer .ux-modal-dialog {
+    width: min(var(--ux-modal-width, 640px), calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1)));
+    max-width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));
+    max-height: calc((100dvh - 24px) * var(--dashboard-zoom-inverse, 1));
+  }
+  .ux-dialog-layer .ux-slide-over-drawer {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 0;
+    border-inline-start: 0;
+  }
+}
+
+.parameter-form-field input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.ux-dialog-layer input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.script-editor input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.action-editor-panel input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.parameter-value-preview-row input.compact-fit-number:not([type="checkbox"]):not([type="radio"]) {
+  width: 108px;
+  flex: 0 0 auto;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.field-label-with-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ux-field-help-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.ux-field-help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--subtle-fill);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ux-field-help-tip:hover,
+.ux-field-help-tip[aria-expanded='true'] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.ux-field-help-tip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ux-dialog-layer .ux-field-help-tip,
+[aria-modal='true'] .ux-field-help-tip {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.settings-right-rail .related-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.ux-field-help-panel {
+  position: fixed;
+  z-index: var(--z-popover, 120);
+  box-sizing: border-box;
+  display: grid;
+  gap: 6px;
+  width: max-content;
+  min-width: min(200px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: min(350px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1)));
+  max-height: calc((100dvh - 16px) * var(--dashboard-zoom-inverse, 1));
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.ux-field-help-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.ux-field-help-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.ux-field-help-body p {
+  margin: 0;
+}
+
+.ux-field-help-body dl {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  align-items: baseline;
+}
+
+.ux-field-help-body dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ux-field-help-body dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }

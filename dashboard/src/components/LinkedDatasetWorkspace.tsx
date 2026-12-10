@@ -1,9 +1,11 @@
-import { useMemo } from 'react'
+import { useId, useMemo } from 'react'
 
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { formatDateTime } from '../utils/dateTime'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
-import DatasetReadExplainer from './DatasetReadExplainer'
+import { DatasetReadPopover } from './DatasetReadExplainer'
+import FieldHelpTip from './ux/FieldHelpTip'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import {
   datasetReadColumns,
   linkedDatasetState,
@@ -76,6 +78,12 @@ export interface DataPoolLinking {
   onLinkAlias?: (alias: string) => void
   /** Opens the data pool in Test data. */
   onOpenDataPool: (poolId: string) => void
+  /** Starts linking a live table as a new dataset. */
+  onLinkLiveTableNew?: () => void
+  /** Starts linking a live table for a name the script reads but does not hold (table steps, say). */
+  onLinkLiveTableAlias?: (alias: string) => void
+  /** Starts changing the live table dataset at index. */
+  onChangeLiveTable?: (index: number) => void
   /**
    * Saves new values into the link at index (strategy, columns, pool_name), with undo history.
    * With `expected`, refuses (answers false) when the dataset at index is no longer that one; with
@@ -107,6 +115,7 @@ export default function LinkedDatasetWorkspace({
   onRequestRemove?: (name: string) => void
   onShowParameter: (index: number) => void
 }) {
+  const strategyId = useId()
   const lookup = useLinkedDataPool(linking?.projectId, source.pool_id, linking?.refreshKey)
   const state = linkedDatasetState(source, lookup)
   const pool = state.kind === 'archived' || state.kind === 'empty' || state.kind === 'ready' ? state.pool : null
@@ -129,7 +138,7 @@ export default function LinkedDatasetWorkspace({
   // A rename is offered whatever the rows: the link's name for the data pool is the script's own.
   const renamed = pool && pool.name && pool.name !== (source.pool_name || '') ? pool.name : ''
   const strategy = (source.strategy || 'sequential').trim().toLowerCase() || 'sequential'
-  const parameters = (script.parameters || []).filter(parameter => (parameter.data_source || '').trim().toLowerCase() === source.name.trim().toLowerCase())
+  const parameters = (script.parameters || []).filter(parameter => parameterReadsDataset(parameter) && (parameter.data_source || '').trim().toLowerCase() === source.name.trim().toLowerCase())
   const canEdit = !readOnly && Boolean(linking?.onUpdateLink)
   // The copy follows the dataset it started from, wherever it is in the list now.
   const copyingThis = Boolean(linking?.copyingSource && sameDataset(linking.copyingSource, source))
@@ -145,6 +154,7 @@ export default function LinkedDatasetWorkspace({
     <section className="dataset-workspace linked-dataset-workspace" aria-label={`Dataset ${source.name}`}>
       <div className="parameter-workspace-actions">
         <h3>{source.name} <span className="metric-badge">Linked data pool</span></h3>
+        <DatasetReadPopover script={script} source={source} dataUsage={dataUsage} onShowParameter={onShowParameter} />
         {pool && linking && <button type="button" className="btn btn-sm btn-secondary" onClick={() => linking.onOpenDataPool(pool.id)}>Open data pool</button>}
         {!readOnly && linking?.onChangeDataPool && <button type="button" className="btn btn-sm btn-secondary" onClick={() => linking.onChangeDataPool!(index)}>Change data pool</button>}
         {!readOnly && pool && state.kind === 'ready' && linking?.onCopyIntoScript && (
@@ -158,7 +168,7 @@ export default function LinkedDatasetWorkspace({
             {copyingThis ? 'Copying rows…' : 'Copy into this script'}
           </button>
         )}
-        {onRequestRemove && <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => onRequestRemove(source.name)}>Delete dataset</button>}
+        {!readOnly && onRequestRemove && <button type="button" className="btn btn-sm btn-danger" onClick={() => onRequestRemove(source.name)}>Delete dataset</button>}
       </div>
       {linking?.linkNotSaved?.(source) && (
         <p className="new-test-inline-note" role="status">
@@ -231,14 +241,17 @@ export default function LinkedDatasetWorkspace({
           )}
         </p>
       )}
-      <label className="linked-dataset-strategy" data-datasource-field="strategy">
-        Row strategy
-        <select value={strategy} disabled={!canEdit} onChange={event => linking?.onUpdateLink?.(index, { strategy: event.target.value })}>
+      <div className="linked-dataset-strategy" data-datasource-field="strategy">
+        <div className="field-label-with-help">
+          <label htmlFor={strategyId}>Row strategy</label>
+          <FieldHelpTip label="About linked row strategy" title="Row strategy">
+            How steps that read {`{{data.${source.name}.<column>}}`} take rows from the copy a test makes. Rows are not used up across runs or scripts. Parameters use their own selection.
+          </FieldHelpTip>
+        </div>
+        <select id={strategyId} aria-label="Row strategy" value={strategy} disabled={!canEdit} onChange={event => linking?.onUpdateLink?.(index, { strategy: event.target.value })}>
           {STRATEGIES.map(option => <option key={option} value={option}>{STRATEGY_OPTION_LABELS[option] || option}</option>)}
         </select>
-        <small>How steps that read {`{{data.${source.name}.<column>}}`} take rows from the copy a test makes. Rows are not used up across runs or scripts. Parameters use their own selection.</small>
-      </label>
-      <DatasetReadExplainer script={script} source={source} dataUsage={dataUsage} onShowParameter={onShowParameter} />
+      </div>
       {pool && (
         <dl className="linked-dataset-columns">
           <dt>Data pool settings updated</dt>

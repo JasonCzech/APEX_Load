@@ -73,12 +73,12 @@ type schemaLintFinding struct {
 // table newer than schemaLintBaselineTables.
 var schemaLintAllowanceCounts = map[string]int{
 	schemaLintRuleForeignKeyIndex: 0,
-	schemaLintRuleProjectIndex:    5,
+	schemaLintRuleProjectIndex:    4,
 	schemaLintRuleRedundantIndex:  0,
-	schemaLintRuleScopeForeignKey: 57,
+	schemaLintRuleScopeForeignKey: 20,
 	schemaLintRulePrimaryKey:      2,
 	schemaLintRuleDeclaredIndex:   0,
-	schemaLintRuleDialectParity:   14,
+	schemaLintRuleDialectParity:   4,
 }
 
 // schemaLintBaselineTables freezes the 165 tables of schema release v92, the
@@ -148,90 +148,79 @@ var schemaLintAllowances = map[schemaLintKey]string{
 	{schemaLintRuleProjectIndex, "archive_cleanup_jobs.project_id"}:         "retained after project delete; read by test_id (its primary key) or updated_at (idx_archive_cleanup_jobs_updated); no read filters by project",
 	{schemaLintRuleProjectIndex, "archive_version_cleanup_jobs.project_id"}: "retained after project delete; read by id, test_id or updated_at, each indexed; no read filters by project",
 	{schemaLintRuleProjectIndex, "deleted_test_identities.project_id"}:      "retained after project delete; read and written only by test_id (its primary key); no read filters by project",
-	{schemaLintRuleProjectIndex, "script_recordings.project_id"}:            "keyed by script_id (its primary key); every read, update and delete, including project delete (through scripts), addresses rows by script_id; no read filters by project",
 
 	// L3: empty. WP2.2 dropped the redundant indexes (schemaDroppedIndexes).
 
 	// L4: project_id / test_id with no foreign key. Seeded from
 	// retainedAfterProjectDeletionTables, retainedAfterTestDeletionTables
-	// (sqlite_deletion_graph_coverage_test.go) and cmd/datamodeldoc logicalRefs.
-	{schemaLintRuleScopeForeignKey, "analysis_attempt_journal.project_id"}:            "Exact writer/publication proof survives project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "analysis_cleanup_jobs.project_id"}:               "Physical analytics cleanup must outlive project metadata; retained after project delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "analysis_upload_writers.project_id"}:             "Exact upload owners survive project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "archive_cleanup_jobs.project_id"}:                "physical archive cleanup job that must outlive its project, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "archive_cleanup_jobs.test_id"}:                   "physical archive cleanup job that must outlive its run, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "archive_finalization_jobs.project_id"}:           "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "archive_refresh_jobs.project_id"}:                "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "archive_version_cleanup_jobs.project_id"}:        "physical archive cleanup job that must outlive its project, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "archive_version_cleanup_jobs.test_id"}:           "physical archive cleanup job that must outlive its run, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "audit_events.project_id"}:                        "immutable governance evidence that outlives its project, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "authoring_sessions.project_id"}:                  "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "baseline_comparison_snapshots.project_id"}:       "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "capacity_instance_intents.test_id"}:              "capacity intent outlives its run until the instance is released, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "capacity_reservations.project_id"}:               "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "correlation_rulesets.project_id"}:                "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "dashboard_definition_revisions.project_id"}:      "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "dashboard_definitions.project_id"}:               "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "deleted_test_identities.project_id"}:             "Written by the delete itself so a deleted run's ID never moves to another project; retained after project delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "deleted_test_identities.test_id"}:                "Written by deleteTestGraphTx so a deleted run's ID never moves to another project; retained after run delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "execution_plan_approvals.project_id"}:            "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "execution_plan_runs.project_id"}:                 "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "execution_plan_schedule_occurrences.project_id"}: "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "execution_plan_schedules.project_id"}:            "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "execution_plans.project_id"}:                     "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "external_result_imports.project_id"}:             "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "github_check_intents.test_id"}:                   "run delete applies a guard before removing these rows (deleteTestGraphTx); WP4.5 stop condition, owner decides",
-	{schemaLintRuleScopeForeignKey, "github_check_links.test_id"}:                     "run delete applies a guard before removing these rows (deleteTestGraphTx); WP4.5 stop condition, owner decides",
-	{schemaLintRuleScopeForeignKey, "github_sync_jobs.project_id"}:                    "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "grafana_dashboard_snapshots.project_id"}:         "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "grafana_dashboards.project_id"}:                  "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "grafana_import_sessions.project_id"}:             "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "live_table_finalizations.project_id"}:            "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "live_tables.project_id"}:                         "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "live_tables.test_id"}:                            "run-owned; deleteTestGraphTx removes the rows explicitly; WP4.5 pre-classifies test_id as cascade",
-	{schemaLintRuleScopeForeignKey, "monitoring_collectors.project_id"}:               "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "object_activity_events.project_id"}:              "Safe activity history follows audit retention independently of project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "object_repositories.project_id"}:                 "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "pod_capacity_reservations.test_id"}:              "Reconciler also drains claims whose test record has been deleted; retained after run delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "powerbi_publishes.project_id"}:                   "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "powerbi_publishes.test_id"}:                      "run-owned; deleteTestGraphTx removes the rows explicitly; WP4.5 pre-classifies test_id as cascade",
-	{schemaLintRuleScopeForeignKey, "project_live_table_attachments.project_id"}:      "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "project_live_table_attachments.test_id"}:         "Detached bounded retry tombstones are reconciled by the project service; retained after run delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "project_live_table_instances.project_id"}:        "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "provisioning_requests.project_id"}:               "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "release_sla_waivers.project_id"}:                 "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "replay_artifact_receipts.project_id"}:            "Exact-generation cleanup and unknown writers outlive their project; retained after project delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "replay_session_leases.project_id"}:               "lease outlives its project (project delete only expires it), so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "reusable_blocks.project_id"}:                     "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "run_evidence_receipts.test_id"}:                  "Tombstoned in deleteTestGraphTx; they outlive the run so a late upload is refused; retained after run delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "runtime_secret_provisioning_attempts.test_id"}:   "polymorphic recovery journal: by resource_type test_id holds a run, scenario or retire:<uuid> id, written before its parent; no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "scenario_comparison_policies.project_id"}:        "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "scenario_drafts.project_id"}:                     "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "scenario_schedule_approvals.project_id"}:         "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "scenario_schedule_occurrences.project_id"}:       "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "scenario_schedules.project_id"}:                  "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "script_recordings.project_id"}:                   "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
-	{schemaLintRuleScopeForeignKey, "usage_accounting_snapshots.project_id"}:          "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
+	// (orphan_audit_policy.go) and schemacatalog.LogicalRefs.
+	{schemaLintRuleScopeForeignKey, "analysis_attempt_journal.project_id"}:          "Exact writer/publication proof survives project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "analysis_cleanup_jobs.project_id"}:             "Physical analytics cleanup must outlive project metadata; retained after project delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "analysis_upload_writers.project_id"}:           "Exact upload owners survive project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "archive_cleanup_jobs.project_id"}:              "physical archive cleanup job that must outlive its project, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "archive_cleanup_jobs.test_id"}:                 "physical archive cleanup job that must outlive its run, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "archive_version_cleanup_jobs.project_id"}:      "physical archive cleanup job that must outlive its project, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "archive_version_cleanup_jobs.test_id"}:         "physical archive cleanup job that must outlive its run, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "audit_events.project_id"}:                      "immutable governance evidence that outlives its project, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "capacity_instance_intents.test_id"}:            "capacity intent outlives its run until the instance is released, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "deleted_test_identities.project_id"}:           "Written by the delete itself so a deleted run's ID never moves to another project; retained after project delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "deleted_test_identities.test_id"}:              "Written by deleteTestGraphTx so a deleted run's ID never moves to another project; retained after run delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "github_check_intents.test_id"}:                 "run delete applies a guard before removing these rows (deleteTestGraphTx); WP4.5 stop condition, owner decides",
+	{schemaLintRuleScopeForeignKey, "github_check_links.test_id"}:                   "run delete applies a guard before removing these rows (deleteTestGraphTx); WP4.5 stop condition, owner decides",
+	{schemaLintRuleScopeForeignKey, "object_activity_events.project_id"}:            "Safe activity history follows audit retention independently of project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "pod_capacity_reservations.test_id"}:            "Reconciler also drains claims whose test record has been deleted; retained after run delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "project_live_table_attachments.test_id"}:       "Detached bounded retry tombstones are reconciled by the project service; retained after run delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "replay_artifact_receipts.project_id"}:          "Exact-generation cleanup and unknown writers outlive their project; retained after project delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "replay_session_leases.project_id"}:             "lease outlives its project (project delete only expires it), so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "run_evidence_receipts.test_id"}:                "Tombstoned in deleteTestGraphTx; they outlive the run so a late upload is refused; retained after run delete, so no foreign key (WP4.5: leave)",
+	{schemaLintRuleScopeForeignKey, "runtime_secret_provisioning_attempts.test_id"}: "polymorphic recovery journal: by resource_type test_id holds a run, scenario or retire:<uuid> id, written before its parent; no foreign key (WP4.5: leave)",
 
 	// L5: tables with no primary key.
 	{schemaLintRulePrimaryKey, "test_history"}:            "per-run metric points read and trimmed by test_id and time, never addressed by row; no key needed",
 	{schemaLintRulePrimaryKey, "test_interval_summaries"}: "interval rows are deleted per run, not per row; README non-goal: no key until replication needs one",
 
 	// L7: deliberate or known SQLite/PostgreSQL differences.
-	{schemaLintRuleDialectParity, "column:audit_events.insert_seq=postgres-only"}:                           "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
-	{schemaLintRuleDialectParity, "column:object_activity_events.insert_seq=postgres-only"}:                 "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
-	{schemaLintRuleDialectParity, "type:scenario_scripts.transaction_response_time_sla_ms=float8/float4"}:   "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.avg_response_ms=float8/float4"}:             "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.controller_fanout_lag_ms=float8/float4"}:    "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.error_pct=float8/float4"}:                   "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.generator_processing_lag_ms=float8/float4"}: "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p50_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p90_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p95_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p99_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.sample_age_ms=float8/float4"}:               "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.tps=float8/float4"}:                         "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.transport_lag_ms=float8/float4"}:            "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
+	{schemaLintRuleDialectParity, "column:audit_events.insert_seq=postgres-only"}:                                                                                 "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
+	{schemaLintRuleDialectParity, "column:object_activity_events.insert_seq=postgres-only"}:                                                                       "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
+	{schemaLintRuleDialectParity, "index:audit_events.idx_audit_events_created=(created_at)/(created_at,insert_seq,id)"}:                                          "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq) carried into the keyset index (WP5.8); SQLite rowid already numbers rows in insertion order",
+	{schemaLintRuleDialectParity, "index:object_activity_events.idx_object_activity_scope_time=(project_id,created_at,id)/(project_id,created_at,insert_seq,id)"}: "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq) carried into the keyset index (WP5.8); SQLite rowid already numbers rows in insertion order",
+}
+
+// schemaLintApprovedNewTableExceptions are owner-approved exceptions to R7
+// for a table newer than schemaLintBaselineTables, each with its reason and
+// decision. They are kept apart from schemaLintAllowances, so the baseline
+// allow-list and its counts stay as R8 pins them; the set is pinned too
+// (TestSchemaLintApprovedNewTableExceptionsAreRecorded).
+var schemaLintApprovedNewTableExceptions = map[schemaLintKey]string{
+	{schemaLintRuleScopeForeignKey, "run_change_log.test_id"}: "a delete entry must outlive its run so an HA follower can evict it; owner decision 2026-11-23 (WP5.4: no foreign key on the log's test_id)",
+}
+
+// schemaLintApprovedNewTableExceptionCount pins the size of
+// schemaLintApprovedNewTableExceptions: raising it is an owner decision.
+const schemaLintApprovedNewTableExceptionCount = 1
+
+// withoutApprovedNewTableExceptions drops the findings an owner-approved R7
+// exception covers and reports each in-scope exception that did not fire.
+func withoutApprovedNewTableExceptions(findings []schemaLintFinding, rules ...string) (kept []schemaLintFinding, stale []string) {
+	inScope := map[string]bool{}
+	for _, rule := range rules {
+		inScope[rule] = true
+	}
+	fired := map[schemaLintKey]bool{}
+	for _, finding := range findings {
+		if _, ok := schemaLintApprovedNewTableExceptions[finding.schemaLintKey]; ok {
+			fired[finding.schemaLintKey] = true
+			continue
+		}
+		kept = append(kept, finding)
+	}
+	for key := range schemaLintApprovedNewTableExceptions {
+		if inScope[key.rule] && !fired[key] {
+			stale = append(stale, key.String())
+		}
+	}
+	sort.Strings(stale)
+	return kept, stale
 }
 
 // schemaLintDeclaredIndexPattern names the index a CREATE INDEX statement makes.
@@ -248,6 +237,9 @@ func schemaLintDeclaredIndexes(dialect storeDialect) map[string]struct{} {
 		statements = append(statements, index.query)
 	}
 	statements = append(statements, dataPoolRowsPageIndex.query)
+	for _, migration := range schemaMigrations {
+		statements = append(statements, migration.statements(dialect)...)
+	}
 	declared := map[string]struct{}{}
 	for _, statement := range statements {
 		for _, match := range schemaLintDeclaredIndexPattern.FindAllStringSubmatch(statement, -1) {
@@ -643,6 +635,11 @@ func schemaLintForeignKeysByColumns(table *CatalogTable) map[string]CatalogForei
 // fires (a stale allowance must be deleted and its rule's count lowered).
 func assertSchemaLintFindingsAllowed(t *testing.T, label string, findings []schemaLintFinding, rules ...string) {
 	t.Helper()
+	findings, staleExceptions := withoutApprovedNewTableExceptions(findings, rules...)
+	if len(staleExceptions) > 0 {
+		t.Errorf("%s: %d owner-approved R7 exceptions no longer fire; delete them and lower schemaLintApprovedNewTableExceptionCount:\n\t%s",
+			label, len(staleExceptions), strings.Join(staleExceptions, "\n\t"))
+	}
 	verdict := checkSchemaLintFindings(findings, schemaLintAllowances, schemaLintBaselineTables, rules...)
 	for _, duplicate := range verdict.duplicates {
 		t.Errorf("%s: duplicate lint finding %s", label, duplicate)
@@ -775,6 +772,27 @@ func assertSchemaLintBaselineTablesPresent(t *testing.T, catalog *SchemaCatalog)
 	if len(missing) > 0 {
 		t.Errorf("%s catalog lacks baseline tables %v; remove a dropped table from schemaLintBaselineTables and lower schemaLintBaselineTableCount",
 			catalog.Dialect, missing)
+	}
+}
+
+// TestSchemaLintApprovedNewTableExceptionsAreRecorded pins the owner-approved
+// R7 exceptions: their number, a real reason each, and that each names a
+// table outside the baseline (a baseline table takes an allowance instead).
+func TestSchemaLintApprovedNewTableExceptionsAreRecorded(t *testing.T) {
+	if got := len(schemaLintApprovedNewTableExceptions); got != schemaLintApprovedNewTableExceptionCount {
+		t.Errorf("%d owner-approved R7 exceptions, recorded %d; each one is an owner decision", got, schemaLintApprovedNewTableExceptionCount)
+	}
+	for key, reason := range schemaLintApprovedNewTableExceptions {
+		if _, ok := schemaLintBaselineTables[schemaLintSubjectTable(key)]; ok {
+			t.Errorf("exception %s names baseline table %q; a baseline finding takes an allowance", key, schemaLintSubjectTable(key))
+		}
+		if _, ok := schemaLintAllowances[key]; ok {
+			t.Errorf("exception %s is also an allowance", key)
+		}
+		trimmed := strings.TrimSpace(reason)
+		if len(trimmed) < 20 || !strings.Contains(trimmed, "owner decision") || strings.Contains(trimmed, "\n") {
+			t.Errorf("exception %s needs a one-line reason naming the owner decision, got %q", key, reason)
+		}
 	}
 }
 

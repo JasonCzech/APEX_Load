@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TopbarActiveContributionContext } from '../hooks/TopbarContributionProvider'
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
-import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
+import { useNavigationGuard, useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { ApplicationContext, type ApplicationContextValue } from '../hooks/applicationContext'
 import { type LoadModelTemplate, type StoredScript, type StoredScenario } from '../types'
@@ -111,10 +111,10 @@ vi.mock('../hooks/api/analysisPoliciesApi', () => ({ analysisPoliciesApi: {
 // is covered by workflow-scenario-composition through the HTTP controller.
 let scriptsPageDetourThrow: Error | null = null
 vi.mock('./ScriptsPage', () => ({
-  default: ({ onScriptSaved, onReturnToScenario, initialEditId }: { onScriptSaved: (script: StoredScript, handoff?: { keepAuthoringOpen: true }) => void; onReturnToScenario?: () => void; initialEditId?: string }) => {
+  default: ({ onScriptSaved, onReturnToScenario, initialEditId, initialEditTab, initialFocusedDataSourceName, initialFocusedParameterName }: { onScriptSaved: (script: StoredScript, handoff?: { keepAuthoringOpen: true }) => void; onReturnToScenario?: () => void; initialEditId?: string; initialEditTab?: string; initialFocusedDataSourceName?: string; initialFocusedParameterName?: string }) => {
     if (scriptsPageDetourThrow) throw scriptsPageDetourThrow
     const saved: StoredScript = { id: initialEditId || 'prerequisite-saved', name: 'Saved prerequisite', protocol: 'http', version: '1', created_at: '' }
-    return <section aria-label="Embedded script authoring">
+    return <section aria-label="Embedded script authoring" data-edit-id={initialEditId || ''} data-focus={`${initialEditTab || ''}|${initialFocusedDataSourceName || ''}|${initialFocusedParameterName || ''}`}>
       <button onClick={() => onScriptSaved(saved, { keepAuthoringOpen: true })}>Save with retained work</button>
       <button onClick={() => onScriptSaved(saved)}>Save finished work</button>
       {onReturnToScenario && <button type="button" onClick={onReturnToScenario}>Return to scenario builder (prop)</button>}
@@ -209,6 +209,20 @@ describe('TestHub', () => {
   }
 
   // A run settings tab, or inside the runtime editor the canonical group that shows a panel.
+  const openMonitoringTab = async () => {
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Monitoring')
+  }
+  // Run settings › Advanced settings, where the (lazy) metric SLA editor sits after the transaction SLAs.
+  const openAdvancedSettings = async () => {
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Advanced')
+    await flushPromises()
+  }
+  const labelledControl = <T extends HTMLElement = HTMLInputElement>(label: string) => (
+    Array.from(container.querySelectorAll('label')).find(item => item.textContent?.startsWith(label))?.querySelector<T>('input, select') ?? null
+  )
+  const advancedSelected = () => container.querySelector('#scenario-settings-advanced-tab')?.getAttribute('aria-selected')
   const clickRunSettingsTab = async (text: string) => {
     const button = Array.from(container.querySelectorAll('.scenario-run-settings-tab')).find(item => item.textContent?.includes(text))
       ?? (container.querySelector('[data-testid="runtime-settings-canonical-groups"]') ? runtimePanelButton(container, text) : undefined)
@@ -1202,7 +1216,7 @@ describe('TestHub', () => {
     await flushPromises()
 
     expect(apiMock.createScenario).not.toHaveBeenCalled()
-    expect(apiMock.createScenarioDraft).toHaveBeenCalledWith('project-1', expect.objectContaining({ name: 'Checkpoint probe', document: expect.objectContaining({ version: 3, projectId: 'project-1' }) }))
+    expect(apiMock.createScenarioDraft).toHaveBeenCalledWith('project-1', expect.objectContaining({ name: 'Checkpoint probe', document: expect.objectContaining({ version: 4, projectId: 'project-1' }) }))
     expect(container.textContent).toContain('Saved “Checkpoint probe” as a draft in this project')
     expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Draft · Saved in the project')
     expect(container.textContent).toContain('choose a load model in Model & shape.')
@@ -1771,8 +1785,8 @@ describe('TestHub', () => {
           initialization: 'at_runtime',
         },
       ],
-      data_pools: [],
     })
+    expect(apiMock.createScenario.mock.calls[0][0]).not.toHaveProperty('data_pools')
   })
 
   it('selects a group script from the searchable sortable script library', async () => {
@@ -2409,6 +2423,8 @@ describe('TestHub', () => {
     expect(tabs.map(tab => tab.textContent)).toEqual([
       'Target load', 'Ramp pattern', 'Run phases', 'Advanced settings',
       'Runtime settings',
+      'Parameters',
+      'Monitoring',
       'Controller/generator',
     ])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
@@ -2595,6 +2611,19 @@ describe('TestHub', () => {
     expect(container.querySelector('.scenario-script-group-card strong')?.textContent).toBe('Saved prerequisite')
   })
 
+  it('Review script opens the detour without a focus target', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    await act(async () => root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await clickWizardStep('Start')
+    await chooseLibraryScriptForGroup()
+    await clickButton('Review script')
+    await flushPromises()
+    const detour = container.querySelector('[aria-label="Embedded script authoring"]')
+    expect(detour?.getAttribute('data-edit-id')).not.toBe('')
+    expect(detour?.getAttribute('data-focus')).toBe('||')
+  })
+
   it('renumbers a generated group name before assigning its script after an earlier group is removed', async () => {
     await act(async () => {
       root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />)
@@ -2742,30 +2771,34 @@ describe('TestHub', () => {
     const onCreateTestFromScenario = vi.fn()
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={onCreateTestFromScenario} initialView="library" />))
     await flushPromises()
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="New run from Ready scenario"]')!.click())
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="New run from Ready scenario"]')!.click())
     expect(onCreateTestFromScenario).toHaveBeenCalledWith('ready-scenario')
   })
 
-  it('retains invalid monitoring criterion drafts across steps and blocks saving until corrected', async () => {
+  it('retains an invalid provider-pinned metric SLA draft across steps and blocks saving until corrected', async () => {
     const stored: StoredScenario = { id: 'criterion-draft', name: 'Criterion draft', duration: '5m', scripts: [{ order: 0, script_id: 'script-1', vusers: 12 }], goal_config: { monitor_rules: [{ source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'original' } }] }, created_at: '', updated_at: '', script_count: 1 }
     apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
     await clickButton('Edit')
-    await clickWizardStep('Data')
-    const dimensions = () => container.querySelector<HTMLInputElement>('[aria-label="Criterion 1 entity dimensions"]')!
-    await act(async () => setInputValue(dimensions(), '{'))
+    await openAdvancedSettings()
+    expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).not.toBeNull()
+    const unit = () => labelledControl('Pinned SLA 1 unit')!
+    await act(async () => setInputValue(unit(), ''))
     await clickWizardStep('Review')
-    expect(dimensions().closest('[hidden]')).not.toBeNull()
+    // Validation is pure, so the editor need not stay mounted for the error to hold.
+    expect(container.querySelector('fieldset[aria-label="Metric SLAs"]')).toBeNull()
     await clickButton('Save scenario')
     expect(apiMock.updateScenario).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('before saving or launching')
+    expect(container.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
     expect(container.textContent).toContain('Editing · Unsaved changes')
-    await clickWizardStep('Data')
-    expect(dimensions().value).toBe('{')
-    await act(async () => setInputValue(dimensions(), '{"host":"corrected"}'))
+    // The failed save opens Run settings › Advanced settings with the draft as typed.
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
+    expect(unit().value).toBe('')
+    await act(async () => setInputValue(unit(), 'items'))
     await clickButton('Save scenario')
-    expect(apiMock.updateScenario).toHaveBeenCalledWith('criterion-draft', expect.objectContaining({ goal_config: expect.objectContaining({ monitor_rules: [expect.objectContaining({ dimensions: { host: 'corrected' } })] }) }), taggedBaseline())
+    expect(apiMock.updateScenario).toHaveBeenCalledWith('criterion-draft', expect.objectContaining({ goal_config: expect.objectContaining({ monitor_rules: [expect.objectContaining({ unit: 'items' })] }) }), taggedBaseline())
   })
 
   it.each([
@@ -2894,7 +2927,7 @@ describe('TestHub', () => {
     const stringify = vi.spyOn(JSON, 'stringify')
     try {
       await act(async () => setInputValue(nameInput!, 'Render cost 2'))
-      expect(stringify).toHaveBeenCalled()
+      expect(nameInput!.value).toBe('Render cost 2')
       const serializedBodies = stringify.mock.results.filter(result => typeof result.value === 'string' && result.value.includes(marker))
       expect(serializedBodies).toHaveLength(0)
     } finally {
@@ -3035,75 +3068,6 @@ describe('TestHub', () => {
     expect(apiMock.createScenario).not.toHaveBeenCalled()
   })
 
-  it('attaches an empty pool without submitting an invalid default row', async () => {
-    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }] })
-    apiMock.createDataPool.mockResolvedValueOnce({ id: 'empty-pool', name: 'Empty pool' })
-    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
-    await flushPromises()
-    await clickWizardStep('Data')
-    const input=Array.from(container.querySelectorAll('label')).find(label=>label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
-    if (!input) throw new Error('Pool name input missing')
-    await act(async()=>setInputValue(input,'Empty pool'))
-    await clickButton('Create and attach data pool')
-    await flushPromises()
-    expect(apiMock.createDataPoolRow).not.toHaveBeenCalled()
-    expect(findControlByLabel<HTMLSelectElement>(container,'Data pool','select')?.value).toBe('empty-pool')
-  })
-
-  it('gates inline data pool creation on the data-pool permission', async () => {
-    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: false }] }] })
-    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
-    await flushPromises()
-    await clickWizardStep('Data')
-    expect(container.textContent).toContain('Creating a data pool requires data-pool management permission.')
-    expect(container.textContent).not.toContain('Requires permission to manage data pools')
-    const input = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
-    if (!input) throw new Error('Pool name input missing')
-    await act(async () => setInputValue(input, 'Customers'))
-    const createBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Create and attach data pool')
-    expect(createBtn?.disabled).toBe(true)
-  })
-
-  it('does not attach a late data-pool result to a replacement draft', async () => {
-    let finish!: (pool: { id: string; name: string }) => void
-    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }] })
-    apiMock.createDataPool.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
-    await flushPromises()
-    await clickWizardStep('Data')
-    const poolNameInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
-    if (!poolNameInput) throw new Error('New data pool name input not found')
-    await act(async () => setInputValue(poolNameInput, 'Old pool'))
-    const columnsInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('Columns (parameter names'))?.querySelector<HTMLInputElement>('input')
-    if (!columnsInput) throw new Error('Columns input not found')
-    await act(async () => setInputValue(columnsInput, 'email, email , id'))
-    await clickButton('Create and attach data pool')
-    await flushPromises()
-    expect(apiMock.createDataPool).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old pool', columns: ['email', 'id'] }))
-    await clickButton('Start over')
-    await act(async () => finish({ id: 'late-pool', name: 'Old pool' }))
-    await clickWizardStep('Data')
-    expect(findControlByLabel<HTMLSelectElement>(container, 'Data pool', 'select')).toBeUndefined()
-    expect(Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')?.value).toBe('')
-    confirm.mockRestore()
-  })
-
-  it('refuses inline pool columns that scripts could not reference', async () => {
-    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }] })
-    apiMock.createDataPool.mockClear()
-    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
-    await flushPromises()
-    await clickWizardStep('Data')
-    const field = (prefix: string) => Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith(prefix))?.querySelector<HTMLInputElement>('input')
-    await act(async () => setInputValue(field('New data pool name')!, 'Customers'))
-    await act(async () => setInputValue(field('Columns (parameter names')!, 'customer id, email'))
-    await clickButton('Create and attach data pool')
-    await flushPromises()
-    expect(apiMock.createDataPool).not.toHaveBeenCalled()
-    expect(container.textContent).toContain("Column customer id can't be used. Use only letters, numbers, underscores and hyphens")
-  })
-
   it('keeps runtime focus on a surviving group and clears it when that group is removed', async () => {
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
     await flushPromises()
@@ -3188,13 +3152,13 @@ describe('TestHub', () => {
     apiMock.listScenarioResults.mockResolvedValue({ tests: [{ id: 'recovered-run', name: 'Recovered history', status: 'COMPLETE', duration: '1m', created_at: '2026-10-17T00:00:00Z' }], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
     await flushPromises()
-    await clickButton('View runs')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     await flushPromises()
     expect(apiMock.listScenarioResults).toHaveBeenCalledTimes(1)
     if (failure) expect(container.textContent).not.toContain('No runs for this scenario yet.')
     else expect(container.textContent).toContain('No runs for this scenario yet.')
-    await clickButton('Hide runs')
-    await clickButton('View runs')
+    await clickButton('Close details')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     await flushPromises()
     expect(apiMock.listScenarioResults).toHaveBeenCalledTimes(2)
     expect(container.textContent).toContain('Recovered history')
@@ -3207,7 +3171,7 @@ describe('TestHub', () => {
     apiMock.listScenarioResults.mockResolvedValueOnce({ tests: populated ? [previous] : [], count: populated ? 1 : 0 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
     await flushPromises()
-    await clickButton('View runs')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     await flushPromises()
     expect(container.textContent).toContain(populated ? 'Previous history run' : 'No runs for this scenario yet.')
 
@@ -3217,8 +3181,8 @@ describe('TestHub', () => {
     expect(container.querySelector<HTMLButtonElement>('.scenario-linked-runs-header button')?.disabled).toBe(true)
     expect(container.textContent).toContain('Loading runs…')
     // Reopening a pending refresh reuses that read rather than starting another.
-    await clickButton('Hide runs')
-    await clickButton('View runs')
+    await clickButton('Close details')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     expect(apiMock.listScenarioResults).toHaveBeenCalledTimes(2)
     await act(async () => pending.resolve({ tests: [{ ...previous, id: 'new', name: 'Latest history run', status: 'COMPLETE' }], count: 1 }))
     expect(container.textContent).toContain('Latest history run')
@@ -3274,28 +3238,33 @@ describe('TestHub', () => {
     expect(libraryHeaders.some(header => header.includes('Scenario'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Test ID'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Workload'))).toBe(true)
-    expect(libraryHeaders.some(header => header.includes('Run releases'))).toBe(true)
+    expect(libraryHeaders.some(header => header.includes('Groups'))).toBe(true)
+    expect(libraryHeaders.some(header => header.includes('Runs'))).toBe(true)
+    expect(libraryHeaders.some(header => header.includes('Created by'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Updated'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Start'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Finish'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Last Run'))).toBe(false)
     // No remote workspace rows: every row is local, so there is no Source column.
     expect(libraryHeaders).not.toContain('Source')
-    expect(libraryHeaders).toContain('Assignment')
-    // Archive lives in the row's More menu.
-    expect(container.querySelector('.scenario-library-table button[aria-label="Archive Pinned Checkout"]')?.closest('.ux-row-actions-menu')).not.toBeNull()
-    expect(container.textContent).toContain('Pinned Checkout')
-    expect(container.textContent).toContain('Specific Hosts')
-    expect(container.textContent).not.toContain('gen-a, gen-b')
-    expect((await openInfoPopover('Pinned Checkout')).textContent).toContain('gen-a, gen-b')
-    expect(container.textContent).not.toContain('run-checkout-1')
-    expect(container.textContent).not.toContain(new Date('2026-05-13T00:00:00Z').toLocaleString())
-    expect(container.textContent).not.toContain(new Date('2026-05-13T00:05:00Z').toLocaleString())
-    expect(container.textContent).toContain('PI29')
-    expect(container.textContent).not.toContain('No data pools')
-    expect(container.textContent).toContain('0 results')
-    expect(container.textContent).not.toContain('Automatic placement')
-    expect(container.textContent).not.toContain('Uses controller recommendations')
+    expect(libraryHeaders.some(header => header.includes('Assignment'))).toBe(true)
+    // Archive and other secondary actions live in Details rather than a row More menu.
+    expect(container.querySelector('.scenario-library-table .ux-row-actions-toggle')).toBeNull()
+    expect(container.querySelector('.scenario-library-table button[aria-label="Archive Pinned Checkout"]')).toBeNull()
+    const row = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr')!
+    expect(row.textContent).toContain('Pinned Checkout')
+    expect(row.textContent).not.toContain('gen-a, gen-b')
+    expect(row.textContent).not.toContain('run-checkout-1')
+    expect(row.textContent).not.toContain('No data pools')
+    await act(async () => { row.click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.querySelector('button[aria-label="Archive Pinned Checkout"]')).not.toBeNull()
+    expect(rail.textContent).toContain('Specific Hosts')
+    expect(rail.textContent).toContain('gen-a, gen-b')
+    expect(rail.textContent).toContain('PI29')
+    expect(rail.textContent).toContain('0 results')
+    expect(rail.textContent).not.toContain('Uses controller recommendations')
 
     const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement | null
     expect(searchInput).toBeTruthy()
@@ -3318,12 +3287,16 @@ describe('TestHub', () => {
     await clickButton('Reset filters')
     expect(searchInput.value).toBe('')
 
-    const viewRunsButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('View runs'))
-    expect(viewRunsButton).toBeTruthy()
-    if (!viewRunsButton) return
+    await act(async () => {
+      container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr')?.click()
+    })
+    await flushPromises()
+    const refreshRunsButton = Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.includes('Refresh runs'))
+    expect(refreshRunsButton).toBeTruthy()
+    if (!refreshRunsButton) return
 
     await act(async () => {
-      viewRunsButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      refreshRunsButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     await flushPromises()
@@ -3441,7 +3414,13 @@ describe('TestHub', () => {
     })
     await flushPromises()
 
-    const deleteTrigger = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Delete')
+    await act(async () => {
+      container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click()
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    const deleteTrigger = Array.from(rail.querySelectorAll('button')).find(button => button.textContent === 'Delete')
     expect(deleteTrigger).toBeDefined()
     await act(async () => {
       deleteTrigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3454,20 +3433,16 @@ describe('TestHub', () => {
     expect(apiMock.deleteScenario).not.toHaveBeenCalled()
   })
 
-  it('limits header selection to the current page and offers explicit selection of all matches', async () => {
+  it('selects all scenarios continuously without pagination chrome', async () => {
     const scenarios = Array.from({ length: 12 }, (_, index) => scenarioFixture(`page-${index}`, `Page scenario ${index}`))
     apiMock.listScenarios.mockResolvedValue({ scenarios, count: scenarios.length })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
     await flushPromises()
-    expect(container.textContent).toContain('Showing 1–10 of 12')
+    expect(container.textContent).toContain('12 matching scenarios')
+    expect(container.querySelector('.library-pagination')).toBeNull()
+    expect(container.textContent).toContain('Page scenario 11')
     await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Select all scenarios on this page"]')!.click())
-    expect(container.textContent).toContain('Delete Selected (10)')
-    await clickButton('Select all 12 matching scenarios')
     expect(container.textContent).toContain('Delete Selected (12)')
-    await clickButton('Next')
-    expect(container.textContent).toContain('Showing 11–12 of 12')
-    await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Select all scenarios on this page"]')!.click())
-    expect(container.textContent).toContain('Delete Selected (10)')
   })
 
   it('selects all visible scenarios and preserves failed rows after a partial bulk delete', async () => {
@@ -4082,10 +4057,6 @@ describe('TestHub', () => {
 				required_labels: { tier: 'messaging' },
 			},
       })],
-      data_pools: [
-        expect.objectContaining({ id: 'binding-1', pool_id: 'pool-1', alias: 'customers', access_mode: 'read_only' }),
-        expect.objectContaining({ id: 'binding-2', pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' }),
-      ],
       goal_config: expect.objectContaining({
         max_throttled_requests: 3,
         max_end_to_end_latency_ms: 250,
@@ -4183,7 +4154,12 @@ describe('TestHub', () => {
       cancel?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushPromises()
-    const duplicateButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Duplicate')
+    await act(async () => {
+      container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click()
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    const duplicateButton = Array.from(rail.querySelectorAll('button')).find(button => button.textContent === 'Duplicate')
     expect(duplicateButton).toBeDefined()
     await act(async () => {
       duplicateButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -4202,10 +4178,6 @@ describe('TestHub', () => {
 				required_labels: { tier: 'messaging' },
 			}),
       })],
-      data_pools: [
-        expect.objectContaining({ pool_id: 'pool-1', alias: 'customers' }),
-        expect.objectContaining({ pool_id: 'pool-2', alias: 'orders' }),
-      ],
       goal_config: expect.objectContaining({ max_throttled_requests: 3, max_dead_letter_rate_pct: 1 }),
 		runtime_settings: expect.objectContaining({
 			pacing: { type: 'random_delay', min_delay_ms: 100, max_delay_ms: 900 },
@@ -4217,76 +4189,9 @@ describe('TestHub', () => {
     const clonedCalls = apiMock.createScenario.mock.calls
     const clonedPayload = clonedCalls[clonedCalls.length - 1]?.[0]
     expect(clonedPayload.groups?.[0]).not.toHaveProperty('iterations')
-    expect(clonedPayload.data_pools.every((binding: { id?: string }) => binding.id === undefined)).toBe(true)
-  })
-
-  it('removing a wizard pool binding removes only that binding and preserves the rest', async () => {
-    const onSelectTest = vi.fn()
-    apiMock.listScripts.mockResolvedValue({
-      scripts: [{ id: 'script-1', name: 'Orders Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' }],
-      count: 1,
-    })
-    apiMock.listDataPools.mockResolvedValue({
-      data_pools: [
-        { id: 'pool-1', name: 'Customers', project_id: 'project-1', created_at: '', updated_at: '' },
-        { id: 'pool-2', name: 'Orders', project_id: 'project-1', created_at: '', updated_at: '' },
-      ],
-      count: 2,
-    })
-    apiMock.listScenarios.mockResolvedValue({
-      scenarios: [{
-        id: 'scenario-multi-pool',
-        name: 'Multi Pool',
-        duration: '5m',
-        assignment: { mode: 'auto' },
-        scripts: [{ order: 0, script_id: 'script-1', script_name: 'Orders Flow', name: 'Orders', vusers: 5, ramp_up: '1m', initialization: 'at_runtime' }],
-        data_pools: [
-          { id: 'binding-1', pool_id: 'pool-1', pool_name: 'Customers', alias: 'customers', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const },
-          { id: 'binding-2', pool_id: 'pool-2', pool_name: 'Orders', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'unique' as const },
-        ],
-        associated_releases: [],
-        result_count: 0,
-        created_at: '2026-05-12T00:00:00Z',
-        updated_at: '2026-05-12T00:00:00Z',
-        script_count: 1,
-      }],
-      count: 1,
-    })
-
-    await act(async () => {
-      root.render(<TestHub testStatuses={{}} onSelectTest={onSelectTest} />)
-    })
-    await flushPromises()
-
-    const editButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')
-    expect(editButton).toBeDefined()
-    await act(async () => {
-      editButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
-
-    await clickWizardStep('Data')
-    const poolSelect = findControlByLabel<HTMLSelectElement>(container, 'Data pool', 'select')
-    expect(poolSelect).toBeTruthy()
-    expect(poolSelect?.value).toBe('pool-1')
-    if (!poolSelect) return
-    await act(async () => {
-      setSelectValue(poolSelect, '')
-    })
-
-    await clickButton('Save scenario')
-    await flushPromises()
-    expect(apiMock.updateScenario).not.toHaveBeenCalled()
-
-    await clickButton('Remove binding 1')
-    await clickButton('Save scenario')
-    await flushPromises()
-
-    const payload = apiMock.updateScenario.mock.calls.find(call => call[0] === 'scenario-multi-pool')?.[1]
-    expect(payload).toBeDefined()
-    expect(payload?.data_pools).toEqual([
-      expect.objectContaining({ pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' }),
-    ])
+    // Scenario data bindings are retired: neither the edit nor the copy sends any.
+    expect(clonedPayload).not.toHaveProperty('data_pools')
+    expect(apiMock.updateScenario.mock.calls.find(call => call[0] === 'scenario-fidelity')?.[1]).not.toHaveProperty('data_pools')
   })
 
   it('offers the observer role and a lower starting count only to browser groups', async () => {
@@ -4441,8 +4346,12 @@ describe('TestHub', () => {
     await flushPromises()
 
     expect(container.textContent).toContain('Mobile Checkout')
-    expect(container.textContent).toContain('Browser')
-    expect((await openInfoPopover('Mobile Checkout')).textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
+    const mobileRow = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr')!
+    await act(async () => { mobileRow.click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.textContent).toContain('Browser')
+    expect(rail.textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
   })
 
   it('applies workload templates and renders load-model validation findings', async () => {
@@ -4896,7 +4805,11 @@ describe('TestHub', () => {
     apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
-    await clickButton('Edit')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit Edit steps"]')?.click()
+      await Promise.resolve()
+    })
+    await flushPromises()
     expect(container.querySelector('.scenario-builder-mode')?.textContent).toBe('Editing')
     expect(container.querySelector('[aria-label="How to start this scenario"]')).toBeNull()
     // On Start; the saved steps after it are done.
@@ -4912,7 +4825,11 @@ describe('TestHub', () => {
     apiMock.listScenarioDrafts.mockResolvedValue({ drafts: [{ id: 'scenario-draft-3', project_id: 'project-1', scenario_id: 'edited', scenario_name: 'Edited', name: 'Edited changes', revision: 1, updated_by: 'Grace', created_at: '', updated_at: '2026-10-13T10:00:00Z' }], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
-    await clickButton('Edit')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit Edited"]')?.click()
+      await Promise.resolve()
+    })
+    await flushPromises()
     const note = container.querySelector('.scenario-save-notice[role="note"]')?.textContent
     expect(note).toContain('Grace saved a draft of changes to this scenario')
     expect(note).toContain('continue “Edited changes” from the library')
@@ -4923,13 +4840,17 @@ describe('TestHub', () => {
     apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
+    await flushPromises()
     await clickButton('Edit run settings')
     await flushPromises()
     expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
     expect(container.querySelector('.scenario-builder-mode')?.textContent).toBe('Editing')
     await clickButton('Cancel')
     await flushPromises()
-    await clickButton('Edit data')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
+    await flushPromises()
+    await clickButton('Review data')
     await flushPromises()
     expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
   })
@@ -5102,18 +5023,32 @@ describe('TestHub', () => {
     expect(container.querySelector('.ux-library-filters-toggle')?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('.library-pagination')).toBeNull()
 
-    const rows = Array.from(container.querySelectorAll('.scenario-library-table tbody tr'))
-    // One action in the row; View runs, Edit and the rest are in More.
+    const rows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.scenario-library-table tbody tr'))
+    // Only the primary New run action lives in the row; secondary actions live in Details.
     const cell = rows[0].querySelector('.library-row-actions-cell')!
-    expect(Array.from(cell.querySelectorAll(':scope > button')).map(button => button.textContent)).toEqual(['New run'])
-    const more = Array.from(cell.querySelectorAll('.scenario-more-actions button')).map(button => button.textContent)
-    expect(more).toEqual(expect.arrayContaining(['View runs', 'Edit', 'Edit run settings', 'Edit data', 'Duplicate']))
-    // The load model by name, and a shared name flagged with the reference that tells the rows apart.
+    expect(cell.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect(Array.from(cell.querySelectorAll('a, button')).map(button => button.textContent)).toEqual(['New run'])
+    // The load model by name stays on one line, while Duplicate name and ref keys live in Details.
     expect(rows[0].textContent).toContain('Closed VUser')
     expect(rows[0].textContent).not.toContain('closed-vuser')
-    expect(rows[0].textContent).toContain('Duplicate name')
-    expect(rows[0].textContent).toContain('SCN-0001')
-    expect(rows[1].textContent).toContain('SCN-0002')
+    await act(async () => { rows[0].click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(Array.from(rail.querySelectorAll('button')).map(button => button.textContent?.trim())).toEqual(expect.arrayContaining([
+      'Edit',
+      'Edit run settings',
+      'Review data',
+      'Duplicate',
+      'Change application/releases…',
+      'Archive',
+      'Delete',
+      'Close details',
+    ]))
+    expect(rail.textContent).toContain('Duplicate name')
+    expect(rail.textContent).toContain('SCN-0001')
+    await act(async () => { rows[1].click() })
+    await flushPromises()
+    expect(rail.textContent).toContain('SCN-0002')
     // Assignment says what it is.
     expect(container.querySelector('.scenario-library-table thead button[aria-label="About assignment"]')).not.toBeNull()
   })
@@ -5317,7 +5252,7 @@ describe('TestHub', () => {
       apiMock.listScripts.mockResolvedValue({ ...listed, scripts: listed.scripts.map((script: StoredScript) => ({ ...script, authoring_health: { status: 'blocked', inputs: [] } })) })
       await openConflictScenario()
       await act(async () => setInputValue(nameInput(), 'Local name'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('as a draft in this project')
       expect(apiMock.updateScenario).not.toHaveBeenCalled()
@@ -5366,7 +5301,7 @@ describe('TestHub', () => {
       await resumeAfter(changed, 'b', draft)
       expect(panel()?.textContent).toContain('changed after this draft was saved')
       await act(async () => setInputValue(nameInput(), 'Later name'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('as a draft in this project')
       expect(apiMock.updateScenario).not.toHaveBeenCalled()
@@ -5389,7 +5324,7 @@ describe('TestHub', () => {
       apiMock.getScenario.mockResolvedValueOnce({ ...conflictScenario })
       await openConflictScenario({ ...conflictScenario, updated_at: '2026-05-13T00:00:00Z' })
       await act(async () => setInputValue(nameInput(), 'Local name'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('as a draft in this project')
       const draft = lastSavedDraft().document
@@ -5561,11 +5496,11 @@ describe('TestHub', () => {
       const created = await apiMock.createScenarioDraft.mock.results[apiMock.createScenarioDraft.mock.results.length - 1].value
       apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
       await act(async () => setInputValue(nameInput(), 'Second name'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('The scenario was deleted while saving.')
       const createsBefore = apiMock.createScenarioDraft.mock.calls.length
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(apiMock.createScenarioDraft.mock.calls.length).toBe(createsBefore)
       const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
@@ -5597,20 +5532,20 @@ describe('TestHub', () => {
       } as unknown as StoredScenario
       apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(maskedScenario, 'a') as never)
       await openConflictScenario(maskedScenario)
-      // Clear Scenario name so Save scenario checkpoints an incomplete edit draft, then retry after scenario_deleted.
+      // Clear Scenario name so Save as new draft checkpoints an incomplete edit draft, then retry after scenario_deleted.
       await act(async () => setInputValue(nameInput(), ''))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       const created = await apiMock.createScenarioDraft.mock.results[apiMock.createScenarioDraft.mock.results.length - 1].value
 
       apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
       await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, 'Checkout Detached'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('The scenario was deleted while saving.')
 
       // Retry detaches cleanly: strips [REDACTED] & orphaned sole-credential fields (including partial override_fields rows), drops scenario_id/editingId, and resets progress badge.
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
       expect(last[1]).toBe(created.id)
@@ -5663,18 +5598,18 @@ describe('TestHub', () => {
       } as unknown as StoredScenario
       apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(redactionRuleScenario, 'a') as never)
       await openConflictScenario(redactionRuleScenario)
-      // Blocked script keeps Save scenario saving a draft even though form.name is non-empty ('[REDACTED]').
-      await clickButton('Save scenario')
+      // Blocked script keeps Save as new draft saving a draft even though form.name is non-empty ('[REDACTED]').
+      await clickButton('Save as new draft')
       await flushPromises()
       const created = await apiMock.createScenarioDraft.mock.results[apiMock.createScenarioDraft.mock.results.length - 1].value
 
       apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
       await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, '[REDACTED]'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('The scenario was deleted while saving.')
 
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
       expect(last[1]).toBe(created.id)
@@ -5718,16 +5653,16 @@ describe('TestHub', () => {
       apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(headerScenario, 'a') as never)
       await openConflictScenario(headerScenario)
       await act(async () => setInputValue(nameInput(), ''))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
 
       apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
       await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, 'Checkout Headers Detached'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('The scenario was deleted while saving.')
 
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
       const detachedDoc = last[2].document as Record<string, any>
@@ -5792,16 +5727,16 @@ describe('TestHub', () => {
       await act(async () => setSelectValue(container.querySelector<HTMLSelectElement>('.scenario-core-grid select')!, '__new__'))
       await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="New release name"]')!, 'Temp Release'))
       await act(async () => setInputValue(nameInput(), ''))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
 
       apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
       await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, 'Detached Release Group'))
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       expect(container.textContent).toContain('The scenario was deleted while saving.')
 
-      await clickButton('Save scenario')
+      await clickButton('Save as new draft')
       await flushPromises()
       const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
       const detachedDoc = last[2].document as Record<string, any>
@@ -5816,7 +5751,12 @@ describe('TestHub', () => {
       await flushPromises()
       vi.stubGlobal('confirm', vi.fn(() => true))
       await act(async () => {
-        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Delete')?.click()
+        container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click()
+      })
+      await flushPromises()
+      const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+      await act(async () => {
+        Array.from(rail.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Delete')?.click()
       })
       await flushPromises()
       expect(apiMock.deleteScenario).toHaveBeenCalledWith('scenario-conflict', '2026-05-12T00:00:00Z')
@@ -6434,7 +6374,7 @@ describe('TestHub', () => {
     }
   })
 
-  it('saves parameter overrides from the Data step and reports their count on Review', async () => {
+  it('saves parameter overrides from Run settings › Parameters and reports their count on Review', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(FALLBACK_DSL_PARAMETER_CATALOG), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -6464,12 +6404,13 @@ describe('TestHub', () => {
       await selectManualShapeByName('Closed VUser')
 
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      await clickWizardStep('Data')
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
       await act(async () => { vi.advanceTimersByTime(650) })
       vi.useRealTimers()
       await flushPromises()
 
-      expect(container.querySelector('.scenario-data-editor h4')?.textContent).toBe('Test data and parameters')
+      expect(container.querySelector('#scenario-run-settings-parameters-tab')?.getAttribute('aria-selected')).toBe('true')
       const editParam = container.querySelector<HTMLButtonElement>('button[aria-label="Edit env"]')
       expect(editParam).toBeTruthy()
       await act(async () => { editParam?.click() })
@@ -6497,6 +6438,184 @@ describe('TestHub', () => {
     } finally {
       vi.useRealTimers()
       vi.unstubAllGlobals()
+    }
+  })
+
+  it('requests effective inputs on the Parameters tab, and not on Start', async () => {
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{
+        name: 'Checkout Flow',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        data: [],
+        parameters: [{
+          name: 'env',
+          source: 'script',
+          overridden_fields: {},
+          script: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+          effective: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+        }],
+      }],
+      issues: [],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await selectManualShapeByName('Closed VUser')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Start')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      expect(apiMock.getScenarioEffectiveInputs).not.toHaveBeenCalled()
+
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+      expect(apiMock.getScenarioEffectiveInputs).toHaveBeenCalled()
+      // Scenario data bindings are retired: no request sends data_pools.
+      expect(apiMock.getScenarioEffectiveInputs.mock.calls.every(call => !('data_pools' in (call[0] as Record<string, unknown>)))).toBe(true)
+      const panel = container.querySelector('#scenario-run-settings-panel .inputs-panel')
+      expect(panel).toBeTruthy()
+      expect(panel?.querySelector('.inputs-bindings')).toBeNull()
+      expect(panel?.querySelector('button[aria-label="Edit env"]')).toBeTruthy()
+
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the Data step renders the read-only review and no binding editor; Edit in script editor opens the detour on the dataset and returning refreshes', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }] })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{
+        name: 'Checkout Flow',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        data: [{ alias: 'orders', source: 'script', columns: ['order_id'] }],
+        parameters: [],
+      }],
+      issues: [],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await selectManualShapeByName('Closed VUser')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Data')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushPromises()
+
+      expect(container.querySelector('.scenario-data-editor h4')?.textContent).toBe('Test data')
+      const review = container.querySelector('.scenario-data-review')
+      expect(review).toBeTruthy()
+      expect(container.textContent).not.toContain('Add data binding')
+      expect(container.textContent).not.toContain('Create a data pool without leaving this draft')
+      expect(review?.querySelector('[data-dataset-key="file:script-1:orders"]')?.textContent).toContain('Script file')
+      for (const call of apiMock.getScenarioEffectiveInputs.mock.calls) expect(call[0]).not.toHaveProperty('data_pools')
+
+      const calls = apiMock.getScenarioEffectiveInputs.mock.calls.length
+      const edit = Array.from(review!.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit in script editor')
+      expect(edit).toBeTruthy()
+      await act(async () => { edit?.click() })
+      await flushPromises()
+      const detour = container.querySelector('[aria-label="Embedded script authoring"]')
+      expect(detour?.getAttribute('data-focus')).toBe('parameter-data|orders|')
+
+      await clickButton('Return to scenario builder (prop)')
+      await flushPromises()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)) })
+      await flushPromises()
+      expect(apiMock.getScenarioEffectiveInputs.mock.calls.length).toBeGreaterThan(calls)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('Next is enabled on Data with broken data; Review blocks Save and configure run and fixes it in the script editor', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [], count: 0 })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{
+        name: 'Checkout Flow',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        data: [
+          { alias: 'customers', source: 'data_pool', pool_id: 'gone-pool', layer: 'script' },
+          { alias: 'sessions', source: 'missing' },
+        ],
+        parameters: [],
+      }],
+      // The server's own finding about the link is what blocks.
+      issues: [{ severity: 'error', code: 'data_pool_link_unavailable', group: 'Checkout Flow', alias: 'customers', message: 'Checkout Flow links "customers" to a data pool that is not available in this project.' }],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Broken data'))
+      await selectManualShapeByName('Closed VUser')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Data')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushPromises()
+      const next = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(button => button.textContent === 'Next')
+      expect(next?.disabled).toBe(false)
+
+      await clickWizardStep('Review')
+      await flushPromises()
+      const blockers = container.querySelector('#scenario-review-blockers')
+      expect(blockers?.textContent).toContain('links "customers" to a data pool that is not available in this project.')
+      // A name nothing supplies is a warning: it does not block.
+      expect(blockers?.textContent).not.toContain('sessions')
+      const launch = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save and configure run')
+      expect(launch?.disabled).toBe(true)
+      const save = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(button => button.textContent === 'Save scenario')
+      expect(save?.disabled).toBe(false)
+      const fix = Array.from(blockers!.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Fix in script editor')
+      await act(async () => { fix?.click() })
+      await flushPromises()
+      expect(container.querySelector('[aria-label="Embedded script authoring"]')?.getAttribute('data-focus')).toBe('parameter-data|customers|')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('routes scenario-layer findings without a parameter to Fix parameters and others to Review data', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{ name: 'Checkout Flow', group_index: 0, script_id: 'script-1', script_name: 'Checkout Flow', data: [], parameters: [] }],
+      issues: [
+        { severity: 'error', code: 'approval_required', group: 'Checkout Flow', layer: 'scenario', message: 'Parameter overrides alter the approved content.' },
+        { severity: 'error', code: 'data_check_failed', group: 'Checkout Flow', message: 'The data check found a problem.' },
+      ],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Scenario findings'))
+      await selectManualShapeByName('Closed VUser')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Review')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+      const items = Array.from(container.querySelectorAll('#scenario-review-blockers li'))
+      const fixFor = (text: string) => items.find(item => item.textContent?.includes(text))?.querySelector('button')?.textContent
+      expect(fixFor('alter the approved content')).toBe('Fix parameters')
+      expect(fixFor('The data check found a problem.')).toBe('Review data')
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -6655,7 +6774,8 @@ describe('TestHub', () => {
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await clickWizardStep('Data')
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
       await act(async () => { vi.advanceTimersByTime(650) })
       vi.useRealTimers()
       await flushPromises()
@@ -6668,13 +6788,13 @@ describe('TestHub', () => {
       await clickWizardStep('Review')
       await clickButton('Save scenario')
       await flushPromises()
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('Open Test data and parameters to fix it.')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('Open Run settings › Parameters to fix it.')
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('keeps parameter overrides isolated per index when groups share a name on the Data step', async () => {
+  it('keeps parameter overrides isolated per index when groups share a name on the Parameters tab', async () => {
     const duplicated: StoredScenario = {
       ...scenarioFixture('scenario-dup-names', 'Duplicate Group Names'),
       script_count: 2,
@@ -6729,7 +6849,8 @@ describe('TestHub', () => {
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await clickWizardStep('Data')
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
       await act(async () => { vi.advanceTimersByTime(650) })
       vi.useRealTimers()
       await flushPromises()
@@ -7771,7 +7892,7 @@ describe('TestHub', () => {
     expect(rail.querySelector<HTMLAnchorElement>('.scenario-rail-doc-link')?.getAttribute('href')).toContain('article=scenarios')
 
     await act(async () => tabs[2].click())
-    const jumpData = Array.from(rail.querySelectorAll<HTMLButtonElement>('.scenario-rail-jump')).find(btn => btn.textContent === 'Open Data')!
+    const jumpData = Array.from(rail.querySelectorAll<HTMLButtonElement>('.scenario-rail-jump')).find(btn => btn.textContent === 'Review data')!
     await act(async () => jumpData.click())
     expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
 
@@ -7905,9 +8026,8 @@ describe('TestHub', () => {
     await clickModelFamily('Fixed VUsers')
     await clickWizardStep('Data')
     await flushPromises()
-    await clickButton('Add data binding')
-    expect(next().disabled).toBe(true)
-    expect(reason()).toContain('Binding 1:')
+    // The Data step is read-only: it never blocks Next.
+    expect(next().disabled).toBe(false)
   })
 
   it('discards the checkpoint owning the recovery banner and preserves draft:<id> target across resume and saveProjectDraft', async () => {
@@ -8010,8 +8130,10 @@ describe('TestHub', () => {
       </ApplicationContext.Provider>,
     ))
     await flushPromises()
-    await clickWizardStep('Data')
-    expect(container.textContent).toContain('Run-bound monitor selections are saved directly against saved scenarios')
+    await openMonitoringTab()
+    const monitoringPanel = container.querySelector('#scenario-run-settings-panel')
+    expect(monitoringPanel?.getAttribute('aria-labelledby')).toBe('scenario-run-settings-monitoring-tab')
+    expect(monitoringPanel?.textContent).toContain('Run-bound monitor selections are saved against saved scenarios and become available after saving.')
 
     // InfoPopovers on Start (Initialization & Role) are accessible and outside <label>.
     await clickWizardStep('Start')
@@ -8024,7 +8146,10 @@ describe('TestHub', () => {
     // Open saved scenario 'edit-1': Release changes mark dirty, and scenario:<id> autosaves alongside 'new'.
     await clickButton('Cancel')
     await flushPromises()
-    await clickButton('Edit')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit Editable scenario"]')?.click()
+      await Promise.resolve()
+    })
     await flushPromises()
     expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Editing · Saved')
 
@@ -8153,21 +8278,22 @@ describe('TestHub', () => {
     expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).toBeTruthy()
     expect(container.textContent).toContain('Default transaction response-time SLA must be a finite duration greater than 0 seconds.')
 
-    // Fix SLA draft so Save draft can now check monitorEditorError.
+    // Fix SLA draft so Save draft can now check the metric SLA error.
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '1'))
 
-    // Case 2: Invalid monitor criterion dimensions blocks Save draft and opens Data step.
-    await clickWizardStep('Data')
-    const dimInput = container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!
-    await act(async () => setInputValue(dimInput, '{bad-json'))
+    // Case 2: An invalid provider-pinned metric SLA blocks Save draft and opens Run settings › Advanced settings.
+    await openAdvancedSettings()
+    await act(async () => setInputValue(labelledControl('Pinned SLA 1 unit')!, ''))
     await clickWizardStep('Review')
     await clickButton('Save draft')
+    await flushPromises()
     expect(apiMock.createScenarioDraft).not.toHaveBeenCalled()
-    expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
-    expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(advancedSelected()).toBe('true')
+    expect(container.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
   })
 
-  it('disables guard Save changes for unapplied traffic source and preserves ScenarioMonitorBindings across Data <-> Review', async () => {
+  it('disables guard Save changes for unapplied traffic source and preserves ScenarioMonitorBindings across Monitoring <-> Review', async () => {
     function GuardTrigger({ onProceed }: { onProceed: () => void }) {
       const runner = useNavigationGuardRunner()
       return <button type="button" onClick={() => runner.runGuarded(onProceed)}>Leave builder via guard</button>
@@ -8219,15 +8345,17 @@ describe('TestHub', () => {
       expect(dialog.textContent).toContain('workload source changes have not been applied')
       await act(async () => { Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')?.click() })
 
-      // Now edit a saved scenario, toggle a monitor binding on Step 4, visit Review, return to Data, and verify selection & guard canSave=false.
+      // Now edit a saved scenario, toggle a monitor binding under Run settings › Monitoring, visit Review, return, and verify selection & guard canSave=false.
       await act(async () => {
         root.render(
           <NavigationGuardProvider>
             <GuardTrigger onProceed={vi.fn()} />
-            <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-1" initialScenarioStep="data" />
+            <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-1" initialScenarioStep="run" />
           </NavigationGuardProvider>,
         )
       })
+      await flushPromises()
+      await clickRunSettingsTab('Monitoring')
       await flushPromises()
       const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Scenario monitor bindings"] input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('Linux host'))
       expect(checkbox()?.checked).toBe(false)
@@ -8235,15 +8363,92 @@ describe('TestHub', () => {
       expect(checkbox()?.checked).toBe(true)
 
       await clickWizardStep('Review')
-      await clickWizardStep('Data')
+      await openMonitoringTab()
       expect(checkbox()?.checked).toBe(true)
 
       await clickButton('Leave builder via guard')
       dialog = document.body.querySelector('[role="dialog"]')!
       expect(dialog).toBeTruthy()
       expect(dialog.textContent).not.toContain('Save changes')
-      expect(dialog.textContent).toContain('Monitor bindings')
+      expect(dialog.textContent).toContain('Monitor bindings are saved separately in Run settings › Monitoring.')
       await act(async () => { Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')?.click() })
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it.each([
+    ['Review script on Start', 'script-1'],
+    ['Create script', 'script-1'],
+    ['Import script', 'script-1'],
+    ['Review script on Review', 'script-missing'],
+  ] as const)('refuses the script detour (%s) while monitor bindings are unsaved, and opens it after Discard', async (entry, scriptId) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
+      if (url.includes('/monitor-sources')) return Response.json([{ id: 'src-linux', name: 'Linux host', pack: 'linux-hosts', enabled: true, revision: 1 }])
+      if (url.includes('/monitor-bindings')) return Response.json({ revision: 2, sources: [] })
+      return Response.json({})
+    })
+    try {
+      apiMock.listScenarios.mockResolvedValue({
+        scenarios: [{
+          ...scenarioFixture('scenario-mon-detour', 'Monitor Detour Scenario'),
+          script_count: 1,
+          scripts: [{ order: 0, script_id: scriptId, script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+        }],
+        count: 1,
+      })
+      apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+      const onScenarioRouteChange = vi.fn()
+      await act(async () => {
+        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-detour" initialScenarioStep="run" onScenarioRouteChange={onScenarioRouteChange} />)
+      })
+      await flushPromises()
+      await clickRunSettingsTab('Monitoring')
+      await flushPromises()
+      const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Scenario monitor bindings"] input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('Linux host'))!
+      await act(async () => { checkbox().click() })
+
+      const openDetour = async () => {
+        if (entry === 'Review script on Review') {
+          await clickWizardStep('Review')
+          const blocked = container.querySelector('.scenario-source-pending')
+          const button = Array.from(blocked?.querySelectorAll<HTMLButtonElement>('button') || []).find(b => b.textContent === 'Review script')
+          expect(button).toBeTruthy()
+          await act(async () => button?.click())
+        } else if (entry === 'Review script on Start') {
+          await clickWizardStep('Start')
+          await clickButton('Review script')
+        } else {
+          await clickWizardStep('Start')
+          const picker = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-script-group-card button')).find(b => b.getAttribute('aria-label')?.includes('Group 1'))
+          expect(picker).toBeTruthy()
+          await act(async () => picker?.click())
+          await clickButton(entry)
+        }
+        await flushPromises()
+      }
+      await openDetour()
+      expect(container.querySelector('[aria-label="Embedded script authoring"]')).toBeNull()
+      expect(container.textContent).toContain('Save or discard your monitor bindings in Run settings › Monitoring before opening the script editor.')
+      expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+      expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+      expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ view: 'builder', scenarioId: 'scenario-mon-detour', scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+      // Nothing keeps a modal lock (the script picker closes with the refusal).
+      expect(document.querySelector('[inert]')).toBeNull()
+      expect(document.body.style.overflow).not.toBe('hidden')
+      expect(document.querySelector('#scenario-script-library-dialog-title')).toBeNull()
+      // The unsaved selection is still there.
+      expect(checkbox().checked).toBe(true)
+
+      // Discard returns to the saved set and clears the refusal; the detour then opens.
+      await clickButton('Discard changes')
+      expect(checkbox().checked).toBe(false)
+      expect(document.activeElement?.textContent).toBe('Save monitor bindings')
+      expect(container.textContent).not.toContain('Save or discard your monitor bindings')
+      await openDetour()
+      expect(container.querySelector('[aria-label="Embedded script authoring"]')).not.toBeNull()
     } finally {
       fetchSpy.mockRestore()
     }
@@ -8281,7 +8486,7 @@ describe('TestHub', () => {
     expect(peakInput().value).toBe('27')
   })
 
-  it('routes Configured rail Tune run jump to SLA Advanced and marks Data & monitors Set with monitor rules or parameter overrides', async () => {
+  it('routes Configured rail jumps to Advanced settings and marks Metric SLAs Set with a provider-pinned SLA', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [{
         ...scenarioFixture('scenario-rail-check', 'Rail Sync Source'),
@@ -8297,7 +8502,7 @@ describe('TestHub', () => {
       }],
       count: 1,
     })
-    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-rail-check" initialScenarioStep="run" />) })
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} initialView="builder" initialScenarioId="scenario-rail-check" initialScenarioStep="run" />) })
     await flushPromises()
 
     await clickRunSettingsTab('Advanced')
@@ -8314,23 +8519,162 @@ describe('TestHub', () => {
     expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).toBeTruthy()
 
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '2'))
-    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & monitors'))!
-    expect(dataItem.textContent).toContain('Set')
-
-    // Incomplete draft with monitorEditorError shows Fix button on Review and Save scenario jumps to Data.
+    const metricSlaItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Metric SLAs'))!
+    expect(metricSlaItem.textContent).toContain('Set')
+    expect(metricSlaItem.textContent).toContain('1 provider-pinned')
+    // Monitoring describes monitoring only: pass/fail limits are metric SLAs.
+    const monitoringItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Edit monitoring'))!
+    expect(monitoringItem.textContent).not.toContain('criteri')
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Test data'))!
+    expect(dataItem.textContent).toContain('Default')
+    await act(async () => Array.from(monitoringItem.querySelectorAll('button')).find(b => b.textContent === 'Edit monitoring')!.click())
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    // The Monitoring tab points back to the SLAs that judge its monitors.
+    const note = container.querySelector('[data-scenario-metric-sla-note]')!
+    expect(note.textContent).toContain('1 metric SLA judges these monitors.')
+    await act(async () => note.querySelector('button')!.click())
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
     await clickWizardStep('Data')
-    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!, '{bad-json'))
+    await act(async () => Array.from(metricSlaItem.querySelectorAll('button')).find(b => b.textContent === 'Edit metric SLAs')!.click())
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
+
+    // An incomplete metric SLA draft disables Save scenario, and every "fix" jump opens Advanced settings.
+    await act(async () => setInputValue(labelledControl('Pinned SLA 1 unit')!, ''))
     await clickWizardStep('Start')
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, ''))
     await clickWizardStep('Review')
     const errorSummary = container.querySelector('section.ux-form-errors')
-    expect(errorSummary?.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
-    await clickButton('Save scenario')
-    expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
-    expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+    expect(errorSummary?.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
+    const saveScenarioBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Save scenario')!
+    expect(saveScenarioBtn.disabled).toBe(true)
+    expect(saveScenarioBtn.getAttribute('aria-describedby')).toBe('scenario-save-incomplete-reason')
+    expect(Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Metric SLAs'))?.textContent).toContain('Needs attention')
+    const blockerFix = Array.from(container.querySelectorAll('#scenario-review-blockers li')).find(li => li.textContent?.includes('Provider-pinned metric SLA 1'))?.querySelector('button')
+    expect(blockerFix?.textContent).toBe('Fix metric SLAs')
+    await act(async () => blockerFix?.click())
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
+    expect(container.querySelectorAll('#scenario-run-settings-panel')).toHaveLength(1)
+    await clickRunSettingsTab('Target load')
+    expect(container.querySelectorAll('#scenario-run-settings-panel')).toHaveLength(1)
+    expect(container.querySelector('.scenario-run-settings-monitoring')?.hasAttribute('hidden')).toBe(true)
+    await clickWizardStep('Review')
+    const summaryFix = Array.from(container.querySelectorAll('section.ux-form-errors li')).find(li => li.textContent?.includes('Provider-pinned metric SLA 1'))?.querySelector('button')
+    await act(async () => summaryFix?.click())
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
+    await clickWizardStep('Review')
+    await clickButton('Save as new draft')
+    await flushPromises()
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(advancedSelected()).toBe('true')
+    expect(container.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
   })
 
-  it('remounts ScenarioMonitorBindings on same-scenario conflict reload while staying on Data', async () => {
+  it('opens a saved scenario on the Run settings tab its link names and reports that tab on each move', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{ ...scenarioFixture('scenario-run-tab', 'Run Tab Scenario'), script_count: 1, scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }] }],
+      count: 1,
+    })
+    const onScenarioRouteChange = vi.fn()
+    await act(async () => {
+      root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-run-tab" initialScenarioStep="run" initialScenarioRunTab="monitoring" onScenarioRouteChange={onScenarioRouteChange} />)
+    })
+    await flushPromises()
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#scenario-run-settings-panel')?.getAttribute('aria-labelledby')).toBe('scenario-run-settings-monitoring-tab')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioId: 'scenario-run-tab', scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+
+    await clickRunSettingsTab('Controller/generator')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioStep: 'run', scenarioRunTab: 'infrastructure' })
+    await clickRunSettingsTab('Target load')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioStep: 'run' })
+    expect(onScenarioRouteChange.mock.lastCall?.[0].scenarioRunTab).toBeUndefined()
+    await clickRunSettingsTab('Monitoring')
+    await clickWizardStep('Review')
+    expect(onScenarioRouteChange.mock.lastCall?.[0].scenarioRunTab).toBeUndefined()
+    // Coming back to Run settings keeps the tab, and says so.
+    await clickWizardStep('Run settings')
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+  })
+
+  it('moves an open scenario, or a new scenario, to the Run settings tab a later link names', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{ ...scenarioFixture('scenario-relink', 'Relink Scenario'), script_count: 1, scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }] }],
+      count: 1,
+    })
+    const render = async (props: Partial<Parameters<typeof TestHub>[0]>) => {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" {...props} />))
+      await flushPromises()
+    }
+    const selected = () => container.querySelector('.scenario-run-settings-tab[aria-selected="true"]')?.id
+    await render({ initialScenarioId: 'scenario-relink', initialScenarioStep: 'run', initialScenarioRunTab: 'monitoring' })
+    expect(selected()).toBe('scenario-run-settings-monitoring-tab')
+    const fetches = apiMock.getScenario.mock.calls.length
+    await render({ initialScenarioId: 'scenario-relink', initialScenarioStep: 'run', initialScenarioRunTab: 'infrastructure' })
+    expect(selected()).toBe('scenario-run-settings-infrastructure-tab')
+    expect(apiMock.getScenario.mock.calls.length).toBe(fetches)
+
+    root.unmount()
+    root = createRoot(container)
+    await render({ initialScenarioStep: 'run', initialScenarioRunTab: 'monitoring' })
+    expect(selected()).toBe('scenario-run-settings-monitoring-tab')
+    await render({ initialScenarioStep: 'run', initialScenarioRunTab: 'runtime' })
+    expect(selected()).toBe('scenario-run-settings-runtime-tab')
+    await render({ initialScenarioStep: 'run' })
+    expect(selected()).toBe('scenario-settings-composition-tab')
+  })
+
+  it('returns from monitor source setup to the address the builder has when the link is followed', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
+      if (url.includes('/monitor-sources')) return Response.json([])
+      if (url.includes('/monitor-bindings')) return Response.json({ revision: 1, sources: [] })
+      return Response.json({})
+    })
+    const previousHash = window.location.hash
+    try {
+      apiMock.listScenarios.mockResolvedValue({
+        scenarios: [{ ...scenarioFixture('scenario-setup-link', 'Setup Link Scenario'), script_count: 1, scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }] }],
+        count: 1,
+      })
+      window.history.replaceState(null, '', '#/tests?view=builder&scenarioId=scenario-setup-link&step=run&runTab=runtime')
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-setup-link" initialScenarioStep="run" initialScenarioRunTab="monitoring" />))
+      await flushPromises()
+      const link = Array.from(container.querySelectorAll('a')).find(a => a.textContent === 'Configure monitor sources')!
+      expect(link).toBeTruthy()
+      // The address moved on (as App rewrites it) without re-rendering the editor.
+      window.history.replaceState(null, '', '#/tests?view=builder&scenarioId=scenario-setup-link&step=run&runTab=monitoring')
+      const stopNavigation = (event: Event) => event.preventDefault()
+      document.addEventListener('click', stopNavigation)
+      await act(async () => link.click())
+      document.removeEventListener('click', stopNavigation)
+      expect(decodeURIComponent(link.getAttribute('href') || '')).toContain('returnTo=#/tests?view=builder&scenarioId=scenario-setup-link&step=run&runTab=monitoring')
+    } finally {
+      window.history.replaceState(null, '', previousHash || '#/')
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('opens a project draft on the Run settings tab its link names', async () => {
+    const onScenarioRouteChange = vi.fn()
+    apiMock.getScenarioDraft.mockResolvedValueOnce({ id: 'run-tab-draft', project_id: 'project-1', name: 'Run tab draft', revision: 1, created_at: '', updated_at: '', document: { version: 3, projectId: 'project-1', savedAt: '2026-10-13T10:00:00Z', editingId: null, editingUpdatedAt: '', form: emptyFormForDraft('Run tab draft'), source: 'shape', startChoice: '', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0 } })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioDraftId="run-tab-draft" initialScenarioStep="run" initialScenarioRunTab="infrastructure" onScenarioRouteChange={onScenarioRouteChange} />))
+    await flushPromises()
+    expect(container.querySelector('#scenario-run-settings-infrastructure-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioDraftId: 'run-tab-draft', scenarioStep: 'run', scenarioRunTab: 'infrastructure' })
+    // A link to the open draft that names another tab moves to it.
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioDraftId="run-tab-draft" initialScenarioStep="run" initialScenarioRunTab="monitoring" onScenarioRouteChange={onScenarioRouteChange} />))
+    await flushPromises()
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(apiMock.getScenarioDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('remounts ScenarioMonitorBindings on same-scenario conflict reload while staying on Monitoring', async () => {
     let bindingsFetches = 0
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
@@ -8357,9 +8701,11 @@ describe('TestHub', () => {
         .mockResolvedValueOnce(withScenarioAuthoring({ ...scenario, name: 'Monitor Reload Updated' }, 'b'))
 
       await act(async () => {
-        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-reload" initialScenarioStep="data" />)
+        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-reload" initialScenarioStep="run" />)
       })
       await flushTimeouts()
+      await flushPromises()
+      await clickRunSettingsTab('Monitoring')
       await flushPromises()
       const initialFetches = bindingsFetches
       expect(initialFetches).toBe(1)
@@ -8381,7 +8727,8 @@ describe('TestHub', () => {
       await flushTimeouts()
       await flushPromises()
 
-      expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+      expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+      expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
       expect(bindingsFetches).toBeGreaterThan(initialFetches)
       expect(checkbox().checked).toBe(false)
       expect(container.textContent).not.toContain('The scenario changed after this builder loaded it.')
@@ -8423,7 +8770,7 @@ describe('TestHub', () => {
     expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('33')
   })
 
-  it('routes Stepped Ramp divisibility errors to Run phases, shows parameter overrides on Data rail, and surfaces Joint evidence blockers on Review', async () => {
+  it('routes Stepped Ramp divisibility errors to Run phases, shows parameter overrides on their rail item, and surfaces Joint evidence blockers on Review', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [{
         ...scenarioFixture('scenario-rail-rt', 'Rail Parity Source'),
@@ -8454,14 +8801,17 @@ describe('TestHub', () => {
     await act(async () => { stepFix.click() })
     expect(getDurationFieldByLabel(container, 'Duration')?.input.value).toBe('10')
 
-    // Configured rail Tune run also lands on Run phases for divisibility, and Data & monitors reflects parameter overrides without "No data pool".
+    // Configured rail Tune run also lands on Run phases for divisibility, and Parameter overrides reflects the override.
     const rail = container.querySelector('.scenario-right-rail')!
     const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Configured'))!
     await act(async () => configuredTab.click())
-    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & monitors'))!
-    expect(dataItem.textContent).toContain('Set')
-    expect(dataItem.textContent).toContain('1 parameter override(s)')
-    expect(dataItem.textContent).not.toContain('No data pool')
+    const parametersItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Parameter overrides'))!
+    expect(parametersItem.textContent).toContain('Set')
+    expect(parametersItem.textContent).toContain('1 override')
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Test data'))!
+    expect(dataItem.textContent).toContain('Not checked yet')
+    await act(async () => { Array.from(parametersItem.querySelectorAll('button')).find(b => b.textContent === 'Edit overrides')!.click() })
+    expect(container.querySelector('#scenario-run-settings-parameters-tab')?.getAttribute('aria-selected')).toBe('true')
 
     const runItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Run timing & protection'))!
     expect(runItem.textContent).toContain('Needs attention')
@@ -8470,7 +8820,7 @@ describe('TestHub', () => {
     expect(getDurationFieldByLabel(container, 'Duration')?.input.value).toBe('10')
   })
 
-  it('preserves existing Past scenario runs on shaped edit, drops cloneId when stripping a copied profile, suppresses phantom autosave for external dirty, and adds Fix for bindingErrors', async () => {
+  it('preserves existing Past scenario runs on shaped edit, drops cloneId when stripping a copied profile, suppresses phantom autosave for external dirty, and ignores leftover bindings', async () => {
     localStorage.clear()
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = String(input)
@@ -8500,7 +8850,7 @@ describe('TestHub', () => {
       await flushPromises()
       expect(container.textContent).toContain('Prior Historical Run')
 
-      await clickWizardStep('Data')
+      await openMonitoringTab()
       await flushTimeouts()
       await flushPromises()
       vi.useFakeTimers()
@@ -8542,12 +8892,11 @@ describe('TestHub', () => {
       await act(async () => { next().click() })
       expect(container.textContent).toContain('Goal-Driven scenario setup')
 
+      // Scenario data bindings are retired: a stored scenario's leftover
+      // binding never blocks saving from Review.
       await clickWizardStep('Review')
-      const errorSummary = container.querySelector('section.ux-form-errors')!
-      const bindingFix = Array.from(errorSummary.querySelectorAll('li')).find(li => li.textContent?.toLowerCase().includes('data pool'))?.querySelector('button')
-      expect(bindingFix).toBeTruthy()
-      await act(async () => { bindingFix?.click() })
-      expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+      const errorSummary = container.querySelector('section.ux-form-errors')
+      expect(Array.from(errorSummary?.querySelectorAll('li') ?? []).some(li => li.textContent?.toLowerCase().includes('data pool'))).toBe(false)
     } finally {
       vi.useRealTimers()
       fetchSpy.mockRestore()
@@ -8603,7 +8952,7 @@ describe('TestHub', () => {
     expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Collapse default')).toBeTruthy()
   })
 
-  it('paginates script picker and copy-scenario picker when more than 10 items exist', async () => {
+  it('renders all script picker and copy-scenario picker items inside scrollable tables without pagination', async () => {
     const manyScripts = Array.from({ length: 12 }, (_, idx) => ({
       id: `script-${idx + 1}`,
       name: `Script ${String(idx + 1).padStart(2, '0')}`,
@@ -8625,26 +8974,21 @@ describe('TestHub', () => {
     await act(async () => { pickerButton.click() })
     await flushTimeouts()
     const scriptDialog = document.body.querySelector('.scenario-existing-script-library')!
-    const scriptNav = scriptDialog.querySelector('nav[aria-label="Script picker pages"]')!
-    expect(scriptNav.textContent).toContain('Showing 1–10 of 12')
+    expect(scriptDialog.querySelector('nav[aria-label="Script picker pages"]')).toBeNull()
+    expect(scriptDialog.querySelector('table[data-table-pagination="off"]')).not.toBeNull()
+    expect(scriptDialog.querySelectorAll('tbody tr')).toHaveLength(12)
     expect(scriptDialog.textContent).toContain('Script 01')
-    expect(scriptDialog.textContent).not.toContain('Script 11')
-    const scriptNext = Array.from(scriptNav.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Next')!
-    await act(async () => { scriptNext.click() })
-    expect(scriptNav.textContent).toContain('Showing 11–12 of 12')
-    expect(scriptDialog.textContent).toContain('Script 11')
+    expect(scriptDialog.textContent).toContain('Script 12')
     const cancelPickerBtn = Array.from(scriptDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Cancel')!
     await act(async () => { cancelPickerBtn.click() })
 
     await clickButton('Copy existing scenario')
-    const cloneNav = container.querySelector('nav[aria-label="Saved scenarios to copy pages"]')!
-    expect(cloneNav.textContent).toContain('Showing 1–10 of 12')
+    expect(container.querySelector('nav[aria-label="Saved scenarios to copy pages"]')).toBeNull()
+    const cloneTable = container.querySelector('.scenario-clone-table table[data-table-pagination="off"]')!
+    expect(cloneTable).not.toBeNull()
+    expect(cloneTable.querySelectorAll('tbody tr')).toHaveLength(12)
     expect(container.textContent).toContain('Scenario 01')
-    expect(container.textContent).not.toContain('Scenario 11')
-    const cloneNext = Array.from(cloneNav.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Next')!
-    await act(async () => { cloneNext.click() })
-    expect(cloneNav.textContent).toContain('Showing 11–12 of 12')
-    expect(container.textContent).toContain('Scenario 11')
+    expect(container.textContent).toContain('Scenario 12')
   })
 
   it('snapshots and restores browser load settings across observer role toggles and resets or remaps on script change or removal', async () => {
@@ -8740,20 +9084,23 @@ describe('TestHub', () => {
     expect(container.textContent).not.toContain('Closed VUser setup')
   })
 
-  it('defers MonitorRuleEditor mount until Data step unless rules already exist and ignores name changes for estimateTest', async () => {
+  it('mounts the metric SLA editor under Advanced settings, blocks a blank limit, and ignores name changes for estimateTest', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = String(input)
       if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
       if (url.includes('/monitor-sources')) return Response.json([{ id: 'src-prom', name: 'Prometheus', pack: 'prometheus-query', enabled: true, revision: 1 }])
+      if (url.includes('/metric-slas')) return Response.json({ defaults: [], settings_revision: 'r1', catalog: { route_latency: [], packs: [] }, monitoring_enabled: true, sources: [], limits: { max_defaults: 64, max_overrides: 64, max_additional: 64, max_reported_series: 20, default_min_coverage_pct: 95 } })
       return Response.json({})
     })
     try {
       await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
       await flushPromises()
-      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).toBeNull()
-      expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/monitor-sources'))).toBe(false)
+      // Nothing about metric SLAs loads until Advanced settings is opened.
+      expect(container.querySelector('fieldset[aria-label="Metric SLAs"]')).toBeNull()
+      expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/metric-slas') || String(input).includes('/monitor-sources'))).toBe(false)
 
       await chooseLibraryScriptForGroup()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Metric SLA scenario'))
       await clickWizardStep('Run settings')
       await clickRunSettingsTab('Controller/generator')
       await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)) })
@@ -8767,10 +9114,54 @@ describe('TestHub', () => {
       await flushPromises()
       expect(apiMock.estimateTest).toHaveBeenCalledTimes(estimateCallsBeforeRename)
 
-      await clickWizardStep('Data')
+      // The Monitoring tab no longer holds pass/fail limits, and says nothing while the scenario has none.
+      await openMonitoringTab()
       await flushPromises()
-      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).not.toBeNull()
+      expect(container.querySelector('fieldset[aria-label="Metric SLAs"]')).toBeNull()
+      expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).toBeNull()
+      expect(container.querySelector('[data-scenario-metric-sla-note]')).toBeNull()
 
+      // Advanced settings: the metric SLA editor follows the transaction SLA panel.
+      await openAdvancedSettings()
+      const editor = container.querySelector('fieldset[aria-label="Metric SLAs"]')!
+      expect(editor).not.toBeNull()
+      const transactionSla = container.querySelector('input[aria-label="Default transaction SLA in seconds"]')!
+      expect(transactionSla.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).not.toBeNull()
+
+      await act(async () => Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Add metric SLA')!.click())
+      const limit = () => container.querySelector<HTMLInputElement>('input[aria-label="Metric SLA 1 limit (ms)"]')!
+      expect(limit().value).toBe('100')
+      await act(async () => setInputValue(limit(), ''))
+
+      // The blank limit survives a tab switch. A route latency SLA is not judged from monitors,
+      // so the Monitoring tab does not count it.
+      await clickRunSettingsTab('Monitoring')
+      expect(container.querySelector('[data-scenario-metric-sla-note]')).toBeNull()
+      await openAdvancedSettings()
+      expect(advancedSelected()).toBe('true')
+      expect(limit().value).toBe('')
+
+      // It also survives a step switch, blocks the save and brings the author back.
+      await clickWizardStep('Review')
+      expect(container.querySelector('section.ux-form-errors')?.textContent).toContain('Metric SLA 1: enter a limit.')
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.createScenario).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('Metric SLA 1: enter a limit.')
+      expect(advancedSelected()).toBe('true')
+      expect(limit().value).toBe('')
+
+      await act(async () => setInputValue(limit(), '250'))
+      await clickWizardStep('Review')
+      expect(container.querySelector('[data-review-card="metric-slas"]')?.textContent).toContain('Average route latency at most 250 ms')
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.createScenario).toHaveBeenCalledWith(expect.objectContaining({
+        goal_config: expect.objectContaining({ metric_slas: { additional: [expect.objectContaining({ id: expect.stringMatching(/^sla-[0-9a-f]{12}$/), family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 250, severity: 'fail', enabled: true })] } }),
+      }))
+
+      // A stored provider-pinned SLA shows under Advanced settings, in its open disclosure.
       const withMonitorRule = {
         ...scenarioFixture('scn-mon', 'Monitor Rule Scenario'),
         scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 5 }],
@@ -8797,7 +9188,11 @@ describe('TestHub', () => {
         root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scn-mon" />)
       })
       await flushPromises()
-      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).not.toBeNull()
+      await openAdvancedSettings()
+      const pinned = container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')
+      expect(pinned).not.toBeNull()
+      expect(pinned?.closest('details')?.open).toBe(true)
+      expect(labelledControl<HTMLSelectElement>('Pinned SLA 1 source')?.value).toBe('src-prom')
     } finally {
       fetchSpy.mockRestore()
     }
@@ -8987,9 +9382,10 @@ describe('TestHub', () => {
     expect(inspectSection.textContent).toContain('Read-only inspection')
     expect(inspectSection.textContent).toContain('Inspectable Scenario')
     expect(inspectSection.textContent).toContain('Release: Release 24.4')
-    expect(inspectSection.textContent).toContain('Customers')
-    expect(inspectSection.textContent).toContain('orders-tbl · Project live table')
-    expect(inspectSection.textContent).toContain('Empty live table · Run live table')
+    // Inspect shows the read-only data review, not the retired binding list.
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(inspectSection.querySelector('section[aria-label="Test data"] h3')?.textContent).toBe('Test data')
+    expect(inspectSection.textContent).not.toContain('orders-tbl · Project live table')
     expect(inspectSection.textContent).not.toContain('Unbound')
 
     await clickButton('Back to library')
@@ -9216,11 +9612,10 @@ describe('TestHub', () => {
     }
   })
 
-  it('resets scriptReleaseFilter and in-flight poolCreating across non-remounting project switches', async () => {
+  it('resets scriptReleaseFilter and the run settings tab across non-remounting project switches', async () => {
     const originalProject = projectState.activeProject
     const originalListScriptsImpl = apiMock.listScripts.getMockImplementation()
     const originalAccessImpl = apiMock.getAuthEffectiveAccess.getMockImplementation()
-    let finishPool!: (pool: { id: string; name: string }) => void
     try {
       apiMock.getAuthEffectiveAccess.mockResolvedValue({
         resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }],
@@ -9236,8 +9631,6 @@ describe('TestHub', () => {
         }],
         count: 1,
       })
-      apiMock.createDataPool.mockImplementationOnce(() => new Promise(resolve => { finishPool = resolve }))
-
       await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
       await flushPromises()
       const openGroup1Picker = async () => {
@@ -9259,19 +9652,11 @@ describe('TestHub', () => {
       expect(releaseFilter.value).toBe('Sprint 24')
       await closePickerModal()
 
-      await clickWizardStep('Data')
-      const poolInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
-      if (!poolInput) throw new Error('New data pool name input missing')
-      await act(async () => setInputValue(poolInput, 'Pending Pool'))
-      await clickButton('Create and attach data pool')
-      const creatingBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Creating…')
-      expect(creatingBtn?.disabled).toBe(true)
-
       await clickWizardStep('Run settings')
       await clickScenarioSettingsSection('Advanced settings')
       expect(container.querySelector('.scenario-run-settings-tab.active')?.textContent).toBe('Advanced settings')
 
-      // Switch to project-2 without unmounting while createDataPool is still pending.
+      // Switch to project-2 without unmounting.
       apiMock.listScripts.mockResolvedValue({
         scripts: [{
           id: 'script-p2',
@@ -9292,18 +9677,8 @@ describe('TestHub', () => {
       expect(pickerModal().textContent).toContain('Project 2 Payments')
       await closePickerModal()
 
-      await act(async () => finishPool({ id: 'late-p1-pool', name: 'Pending Pool' }))
-      await flushPromises()
       await clickWizardStep('Run settings')
       expect(container.querySelector('.scenario-run-settings-tab.active')?.textContent).toBe('Target load')
-
-      await clickWizardStep('Data')
-      const nextPoolInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
-      if (!nextPoolInput) throw new Error('Project 2 New data pool name input missing')
-      expect(nextPoolInput.value).toBe('')
-      await act(async () => setInputValue(nextPoolInput, 'Project 2 Pool'))
-      const createBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Create and attach data pool')
-      expect(createBtn?.disabled).toBe(false)
     } finally {
       projectState.activeProject = originalProject
       if (originalListScriptsImpl) apiMock.listScripts.mockImplementation(originalListScriptsImpl)
@@ -9339,6 +9714,786 @@ describe('TestHub', () => {
       vi.useRealTimers()
       localStorage.clear()
     }
+  })
+
+  it('shows field-level contextual help across steps and syncs Runtime settings subtabs in ScenarioRightRail', async () => {
+    await act(async () => root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+
+    const rail = container.querySelector('.scenario-right-rail')!
+    const helpTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Contextual help'))!
+    expect(helpTab.getAttribute('aria-selected')).toBe('true')
+
+    const nameInput = container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!
+    await act(async () => {
+      setInputValue(nameInput, 'Checkout Canary')
+      nameInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const fieldHelp = container.querySelector('[data-testid="scenario-field-help"]')
+    expect(fieldHelp?.textContent).toContain('Scenario name')
+    expect(fieldHelp?.textContent).toContain('scenario.name')
+    expect(fieldHelp?.textContent).toContain('Checkout Canary')
+
+    const resetBtn = Array.from(fieldHelp?.querySelectorAll('button') ?? []).find(btn => btn.textContent === 'Step overview')!
+    await act(async () => { resetBtn.click() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')).toBeNull()
+    expect(rail.textContent).toContain('Step 1 · Scripts & groups')
+
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Runtime settings')
+    await flushPromises()
+
+    const helpTabAfterRuntime = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Contextual help'))!
+    expect(helpTabAfterRuntime.getAttribute('aria-selected')).toBe('true')
+    expect(rail.textContent).toContain('Runtime settings overview & inheritance')
+
+    await clickRunSettingsTab('Target & identity')
+    await flushPromises()
+    expect(rail.textContent).toContain('Target endpoints, identity & environment')
+
+    await clickRunSettingsTab('Error handling')
+    await flushPromises()
+    expect(rail.textContent).toContain('Error recovery, retries, log detail, redaction & analytics')
+
+    const logControl = container.querySelector<HTMLElement>('[data-override-path="log.level"] select, [data-override-path="log.level"] input, [data-override-path] select, [data-override-path] input')!
+    expect(logControl).toBeTruthy()
+    await act(async () => {
+      logControl.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const runtimeFieldHelp = container.querySelector('[data-testid="scenario-field-help"]')
+    expect(runtimeFieldHelp).not.toBeNull()
+    const subtabResetBtn = Array.from(runtimeFieldHelp?.querySelectorAll('button') ?? []).find(btn => btn.textContent === 'Subtab overview')!
+    expect(subtabResetBtn).toBeTruthy()
+    await act(async () => { subtabResetBtn.click() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')).toBeNull()
+  })
+
+  it('lists Generator placement and Transaction SLAs in Configured and opens Start from Copy via Edit in Start', async () => {
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [scenarioFixture('scenario-copy', 'Copy Me')], count: 1 })
+    await act(async () => root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await clickButton('Copy existing scenario')
+    expect(container.querySelector('.scenario-script-group-card')).toBeNull()
+
+    const rail = container.querySelector('.scenario-right-rail')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Configured'))!
+    await act(async () => configuredTab.click())
+
+    expect(rail.textContent).toContain('Generator placement')
+    expect(rail.textContent).toContain('Transaction SLAs')
+
+    const editPlacementBtn = Array.from(rail.querySelectorAll('button')).find(btn => btn.textContent === 'Edit placement')!
+    await act(async () => { editPlacementBtn.click() })
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(container.textContent).toContain('Generator placement')
+
+    await act(async () => configuredTab.click())
+    const editSlasBtn = Array.from(rail.querySelectorAll('button')).find(btn => btn.textContent === 'Edit SLAs')!
+    await act(async () => { editSlasBtn.click() })
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).not.toBeNull()
+
+    await act(async () => configuredTab.click())
+    const editInStartBtn = Array.from(rail.querySelectorAll('button')).find(btn => btn.textContent === 'Edit in Start')!
+    await act(async () => { editInStartBtn.click() })
+    expect(wizardStepButton('Start')?.getAttribute('aria-current')).toBe('step')
+    expect(container.querySelector('.scenario-script-group-card')).not.toBeNull()
+  })
+
+  it('routes Stepped Ramp Load Range errors to stages and observer protocol errors to Start', async () => {
+    await act(async () => root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+    const groupNameInput = container.querySelector<HTMLInputElement>('.scenario-script-group-card [data-scenario-field="group.name"] input')!
+    await act(async () => setInputValue(groupNameInput, 'Load Range'))
+
+    await selectManualShapeByName('Stepped Ramp')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    const perGroupBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('Configure each group'))
+    if (perGroupBtn) await act(async () => { perGroupBtn.click() })
+    const startLoadInput = container.querySelector<HTMLInputElement>('[data-scenario-field="run.stepped_start_vusers"] input')!
+    const endLoadInput = container.querySelector<HTMLInputElement>('[data-scenario-field="run.stepped_end_vusers"] input')!
+    await act(async () => {
+      setInputValue(startLoadInput, '10')
+      setInputValue(endLoadInput, '12')
+    })
+    await clickScenarioSettingsSection('Run phases')
+
+    const rampErrorJump = Array.from(container.querySelectorAll<HTMLButtonElement>('section.ux-form-errors button')).find(btn => (
+      btn.textContent?.includes('Load Range: Number of steps cannot exceed')
+    ))!
+    expect(rampErrorJump).toBeTruthy()
+    await act(async () => { rampErrorJump.click() })
+    const activeSectionTab = container.querySelector('.scenario-settings-section-tab.active')
+    expect(activeSectionTab?.textContent).toContain('Ramp pattern')
+
+    // Observer group carrying a non-browser script jumps back to Start.
+    localStorage.clear()
+    const obsScenario = {
+      ...scenarioFixture('scenario-obs-err', 'Observer Error Scenario'),
+      scripts: [{
+        order: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        name: 'Stale Observer',
+        role: 'observer',
+        vusers: 5,
+        initialization: 'at_runtime',
+      }],
+    } as unknown as StoredScenario
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [obsScenario], count: 1 })
+    apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(obsScenario, 'obs') as never)
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scenario-obs-err" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+
+    const obsErrorJump = Array.from(container.querySelectorAll<HTMLButtonElement>('section.ux-form-errors button')).find(btn => (
+      btn.textContent?.includes('observer canaries require a browser-protocol script')
+    ))!
+    expect(obsErrorJump).toBeTruthy()
+    await act(async () => { obsErrorJump.click() })
+    expect(wizardStepButton('Start')?.getAttribute('aria-current')).toBe('step')
+  })
+
+  it('renders Step 5 review blocker Fix buttons that jump to the blocking step and restores observer VUsers on http swap', async () => {
+    const scripts = [
+      { id: 'script-browser', name: 'Mobile Checkout', protocol: 'browser', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      { id: 'script-http', name: 'Orders API', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const seeded = {
+      ...scenarioFixture('scn-obs-swap', 'Observer Swap Restore'),
+      scripts: [
+        { order: 0, script_id: 'script-browser', script_name: 'Mobile Checkout', protocol: 'browser', vusers: 40, ramp_up: '1m' },
+      ],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 2 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [seeded], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(seeded, 'swap') as never)
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scn-obs-swap" testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} />))
+    await flushPromises()
+
+    const groupCard = () => container.querySelector('.scenario-script-group-card')!
+    const roleSelect = () => container.querySelector<HTMLSelectElement>('#scenario-group-role-0')!
+
+    await act(async () => {
+      setSelectValue(roleSelect(), 'observer')
+    })
+    expect(roleSelect().value).toBe('observer')
+
+    const changeScriptBtn = Array.from(groupCard().querySelectorAll('button')).find(button => (
+      button.getAttribute('aria-label')?.includes('change the script')
+    ))!
+    await act(async () => { changeScriptBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushTimeouts()
+    const useHttpBtn = Array.from(document.body.querySelectorAll('.scenario-existing-script-library button')).find(button => (
+      button.textContent?.includes('Use for Group 1') && button.closest('tr')?.textContent?.includes('Orders API')
+    ))!
+    await act(async () => { useHttpBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushTimeouts()
+
+    expect(roleSelect().value).toBe('load')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('40')
+
+    await selectManualShapeByName('Goal-Driven Scenario')
+    await clickWizardStep('Review')
+    await flushPromises()
+
+    const fixButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('#scenario-review-blockers .scenario-review-blocker-fix'))
+    expect(fixButtons.length).toBeGreaterThan(0)
+    const goalFixBtn = fixButtons.find(btn => btn.closest('.scenario-review-blocker-row')?.textContent?.includes('Set positive ART targets'))!
+    expect(goalFixBtn).toBeTruthy()
+    await act(async () => { goalFixBtn.click() })
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+  })
+
+  it('disables Save scenario on incomplete edits to saved scenarios, offers Save as new draft, and shows custom group name in Choose script', async () => {
+    const seeded = {
+      ...scenarioFixture('scn-honest-save', 'Saved Honest Scenario'),
+      scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', name: 'Checkout Canary', protocol: 'http', vusers: 10 }],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [seeded], count: 1 })
+    apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(seeded, 'honest') as never)
+    apiMock.createScenarioDraft.mockClear()
+    apiMock.updateScenario.mockClear()
+
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scn-honest-save" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    const changeBtn = container.querySelector<HTMLButtonElement>('.scenario-script-select-button')!
+    await act(async () => { changeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushTimeouts()
+    const pickerButtons = Array.from(document.body.querySelectorAll('.scenario-existing-script-library button')).map(btn => btn.textContent?.trim())
+    expect(pickerButtons).toContain('Use for Group 1 (Checkout Canary)')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.scenario-existing-script-library button')).find(btn => btn.textContent?.trim() === 'Cancel')?.click()
+    })
+
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, ''))
+    const saveScenarioBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Save scenario')!
+    expect(saveScenarioBtn.disabled).toBe(true)
+    expect(saveScenarioBtn.getAttribute('aria-describedby')).toBe('scenario-save-incomplete-reason')
+
+    const draftBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Save as new draft')!
+    expect(draftBtn.disabled).toBe(false)
+    await act(async () => draftBtn.click())
+    await flushPromises()
+    expect(apiMock.createScenarioDraft).toHaveBeenCalledTimes(1)
+    expect(apiMock.updateScenario).not.toHaveBeenCalled()
+  })
+
+  it('guards Resume draft when leaving Execution Plans with dirty state and closes Choose script on prerequisite return', async () => {
+    localStorage.setItem('apexload.scenario.authoring.v1.project-1', JSON.stringify({
+      version: 3,
+      projectId: 'project-1',
+      savedAt: '2026-11-23T12:00:00Z',
+      editingId: null,
+      editingUpdatedAt: '',
+      form: emptyFormForDraft('Recovered Browser Draft'),
+      source: 'shape',
+      startChoice: 'shape',
+      shapeId: 'closed-vuser',
+      templateId: '',
+      cloneId: '',
+      step: 'scripts',
+      visited: 0,
+    }))
+    function DirtyExternalGuard() {
+      useNavigationGuard({
+        id: 'execution-plans-dirty',
+        label: 'Execution plans',
+        canSave: false,
+        isDirty: () => true,
+        save: async () => false,
+        discard: vi.fn(),
+      }, true)
+      return null
+    }
+
+    const originalAccessImpl = apiMock.getAuthEffectiveAccess.getMockImplementation()
+    try {
+      apiMock.getAuthEffectiveAccess.mockResolvedValue({
+        resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }],
+      })
+      await act(async () => root.render(
+        <NavigationGuardProvider>
+          <DirtyExternalGuard />
+          <TestHub initialView="plans" testStatuses={{}} onSelectTest={vi.fn()} />
+        </NavigationGuardProvider>,
+      ))
+      await flushPromises()
+
+      await clickButton('Resume draft')
+      const guardDialog = document.body.querySelector('[role="dialog"]')!
+      expect(guardDialog).toBeTruthy()
+      await act(async () => {
+        Array.from(guardDialog.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('Discard'))?.click()
+      })
+      await flushPromises()
+      expect(container.querySelector('.scenario-builder')).not.toBeNull()
+
+      const selectBtn = container.querySelector<HTMLButtonElement>('.scenario-script-select-button')!
+      await act(async () => { selectBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushTimeouts()
+      expect(document.body.querySelector('.scenario-existing-script-library')).not.toBeNull()
+      const importBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.scenario-existing-script-library button')).find(btn => btn.textContent?.trim() === 'Import script')!
+      expect(importBtn.disabled).toBe(false)
+      await act(async () => { importBtn.click() })
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      const returnBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => (
+        btn.textContent?.startsWith('Return to scenario builder')
+      ))!
+      expect(returnBtn).toBeTruthy()
+      await act(async () => { returnBtn.click() })
+      await flushPromises()
+      expect(document.body.querySelector('.scenario-existing-script-library')).toBeNull()
+    } finally {
+      if (originalAccessImpl) apiMock.getAuthEffectiveAccess.mockImplementation(originalAccessImpl)
+    }
+  })
+
+  it('offers an Edit scenario handoff button in Inspect scenario view', async () => {
+    const inspected = {
+      ...scenarioFixture('scn-inspect-edit', 'Inspectable Scenario'),
+      scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 15 }],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [inspected], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(inspected, 'inspect') as never)
+
+    await act(async () => root.render(<TestHub initialView="inspect" initialScenarioId="scn-inspect-edit" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    expect(container.querySelector('.scenario-inspect-view')).not.toBeNull()
+    await clickButton('Edit scenario')
+    await flushPromises()
+    expect(container.querySelector('.scenario-builder')).not.toBeNull()
+    expect(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')?.value).toBe('Inspectable Scenario')
+  })
+
+  it('keeps Duration preset contextual help active, resets selection on inline Copy, and routes colon-named group errors', async () => {
+    const existing = {
+      ...scenarioFixture('scn-copy-source', 'Existing Baseline'),
+      scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [existing], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(existing, 'edit') as never)
+
+    await act(async () => root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    await act(async () => { setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Colon Group Check') })
+    const selectBtn = container.querySelector<HTMLButtonElement>('.scenario-script-select-button')!
+    await act(async () => { selectBtn.click() })
+    await flushTimeouts()
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('.scenario-existing-script-library .btn-primary')?.click()
+    })
+    await flushPromises()
+
+    const groupNameInput = container.querySelector<HTMLInputElement>('[data-scenario-field="group.name"] input')!
+    expect(groupNameInput).toBeTruthy()
+    await act(async () => {
+      groupNameInput.focus()
+      setInputValue(groupNameInput, 'API: Peak Load')
+    })
+
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-right-rail [role="tab"]')).find(tab => tab.textContent?.includes('Contextual help'))!
+    await act(async () => { helpTab.click() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Group name')
+
+    await clickButton('Copy existing scenario')
+    expect(container.querySelector('[data-testid="scenario-field-help"]')).toBeNull()
+
+    const newScenarioCard = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-source-card')).find(btn => btn.textContent?.includes('New scenario'))!
+    expect(newScenarioCard).toBeTruthy()
+    await act(async () => { newScenarioCard.click() })
+
+    // Route validation error on Closed VUser group named "API: Peak Load" to phases rather than composition.
+    await selectManualShapeByName('Closed VUser')
+    await clickWizardStep('Run settings')
+    const perGroupScopeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-scenario-field="run.profile_scope"] button[role="radio"]')).find(btn => btn.textContent?.includes('Configure each group'))!
+    expect(perGroupScopeBtn).toBeTruthy()
+    await act(async () => { perGroupScopeBtn.click() })
+    expect(perGroupScopeBtn.getAttribute('aria-checked')).toBe('true')
+    await clickScenarioSettingsSection('Run phases')
+    const sustainInput = container.querySelector<HTMLInputElement>('[data-scenario-field="run.sustain"] input')!
+    expect(sustainInput).toBeTruthy()
+    await act(async () => { setInputValue(sustainInput, '0') })
+
+    await clickWizardStep('Review')
+    const fixBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-review-blocker-action button, .ux-form-errors button')).find(btn => btn.textContent?.includes('API: Peak Load: '))!
+    expect(fixBtn).toBeTruthy()
+    await act(async () => { fixBtn.click() })
+    const selectedRunTab = container.querySelector('.scenario-builder-run-tabs [role="tab"][aria-selected="true"]')
+    expect(selectedRunTab?.textContent?.trim()).toBe('Run phases')
+
+    // Switch to Stepped Ramp and verify Duration preset click keeps run.duration help active.
+    await selectManualShapeByName('Stepped Ramp')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Run phases')
+    const fiveMinPreset = Array.from(container.querySelectorAll<HTMLButtonElement>('.duration-field-preset')).find(btn => btn.textContent?.trim() === '5m')!
+    expect(fiveMinPreset).toBeTruthy()
+    await act(async () => { fiveMinPreset.focus(); fiveMinPreset.click() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Scenario duration')
+  })
+
+  it('reports live values for uncataloged env, redaction_rules, and SOAP timestamp controls in ScenarioRightRail', async () => {
+    const soapScript: StoredScript = {
+      id: 'script-soap',
+      name: 'SOAP Flow',
+      protocol: 'soap',
+      version: '1.0.0',
+      created_at: '2026-05-12T00:00:00Z',
+      script: {
+        name: 'SOAP Flow',
+        version: '1.0.0',
+        protocol: 'soap',
+        config: { base_url: 'https://soap.example.com', soap: {} },
+        actions: [],
+      },
+    }
+    const soapScenario = {
+      ...scenarioFixture('scn-soap-rail', 'SOAP Uncataloged Rail'),
+      runtime_settings: {
+        override_fields: ['env.KEEP', 'redaction_rules'],
+        env: { KEEP: '1' },
+        redaction_rules: [{ name: 'Token', pattern: 'tok_[a-z]+' }],
+      },
+      scripts: [{
+        order: 0,
+        script_id: 'script-soap',
+        script_name: 'SOAP Flow',
+        protocol: 'soap',
+        vusers: 5,
+        runtime_settings: {
+          override_fields: ['env', 'redaction_rules', 'soap.ws_security.timestamp.ttl_seconds'],
+          redaction_rules: [],
+          soap: { ws_security: { timestamp: { ttl_seconds: 120 } } },
+        },
+      }],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts: [soapScript], count: 1 })
+    apiMock.getScript.mockResolvedValue(soapScript as never)
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [soapScenario], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(soapScenario, 'edit') as never)
+
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scn-soap-rail" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    await clickWizardStep('Run settings')
+    await clickButton('Runtime settings')
+    const scopeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Runtime scope"]')!
+    expect(scopeSelect).toBeTruthy()
+    await act(async () => { setSelectValue(scopeSelect, '0') })
+
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-right-rail [role="tab"]')).find(tab => tab.textContent?.includes('Contextual help'))!
+    await act(async () => { helpTab.click() })
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-target_identity"]')?.click()
+    })
+    const newEnvInput = container.querySelector<HTMLInputElement>('input[aria-label="New Environment variables key"]')!
+    expect(newEnvInput).toBeTruthy()
+    await act(async () => { newEnvInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Environment variables')
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('0 keys')
+
+    const newEnvValueInput = container.querySelector<HTMLInputElement>('input[aria-label="New Environment variables value"]')!
+    const addEntryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-override-path="env"] button')).find(btn => btn.textContent === 'Add entry')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(newEnvInput, 'FOO')
+      newEnvInput.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(newEnvValueInput, 'bar')
+      newEnvValueInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { addEntryBtn.click() })
+    const fooEnvInput = container.querySelector<HTMLInputElement>('input[aria-label="Environment variables FOO value"]')!
+    expect(fooEnvInput).toBeTruthy()
+    await act(async () => { fooEnvInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Environment variables')
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('2 keys')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')?.click()
+    })
+    const tsSelect = container.querySelector<HTMLSelectElement>('[data-override-path="soap.ws_security.timestamp"] select')!
+    expect(tsSelect).toBeTruthy()
+    await act(async () => { tsSelect.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Sent')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')?.click()
+    })
+    const redactionInput = container.querySelector<HTMLInputElement>('[data-override-path="redaction_rules"] input')!
+    expect(redactionInput).toBeTruthy()
+    await act(async () => { redactionInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('0 rules')
+  })
+
+  it('resolves browser_config, per-key map, v1 section, explicit clear, omitted zero, and Closed VUser Peak VUsers values in ScenarioRightRail', async () => {
+    const soapScript: StoredScript = {
+      id: 'script-soap',
+      name: 'SOAP Service',
+      protocol: 'soap',
+      version: '1.0.0',
+      created_at: '2026-05-12T00:00:00Z',
+      script: {
+        name: 'SOAP Service',
+        version: '1.0.0',
+        protocol: 'soap',
+        config: { base_url: 'https://soap.example.com', http: { version: '2' }, soap: {} },
+        actions: [],
+      },
+    }
+    const browserScript: StoredScript = {
+      id: 'script-browser',
+      name: 'Browser Check',
+      protocol: 'browser',
+      version: '1.0.0',
+      created_at: '2026-05-12T00:00:00Z',
+      script: {
+        name: 'Browser Check',
+        version: '1.0.0',
+        protocol: 'browser',
+        config: { base_url: 'https://app.example.com', browser: { headless: true } },
+        actions: [],
+      },
+    }
+    const mixedScenario = {
+      ...scenarioFixture('scn-effective-rail', 'Effective Runtime Rail'),
+      runtime_settings: {
+        override_fields: ['browser.headless', 'soap.namespaces.ex', 'error_handling.max_retries', 'error_handling.retry_on'],
+        browser_config: { headless: false },
+        error_handling: { retry_on: ['429', '5xx'] },
+        soap: { namespaces: { ex: 'https://example.com/ns' } },
+      },
+      scripts: [
+        {
+          order: 0,
+          name: 'SOAP Partial Clear',
+          script_id: 'script-soap',
+          script_name: 'SOAP Service',
+          protocol: 'soap',
+          vusers: 5,
+          runtime_settings: {
+            override_fields: ['http.version'],
+            http: { version: '' },
+          },
+        },
+        {
+          order: 1,
+          name: 'Browser v1 Legacy',
+          script_id: 'script-browser',
+          script_name: 'Browser Check',
+          protocol: 'browser',
+          vusers: 2,
+          runtime_settings: {
+            think_time: { ignore: true },
+          },
+        },
+      ],
+      script_count: 2,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts: [soapScript, browserScript], count: 2 })
+    apiMock.getScript.mockImplementation(async (id: string) => (id === 'script-browser' ? browserScript : soapScript) as never)
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [mixedScenario], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(mixedScenario, 'edit') as never)
+
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scn-effective-rail" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    await clickWizardStep('Run settings')
+    await clickButton('Runtime settings')
+    const currentScopeSelect = () => container.querySelector<HTMLSelectElement>('select[aria-label="Runtime scope"]')!
+    await act(async () => { setSelectValue(currentScopeSelect(), 'defaults') })
+
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-right-rail [role="tab"]')).find(tab => tab.textContent?.includes('Contextual help'))!
+    await act(async () => { helpTab.click() })
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-protocol_behavior_session"]')?.click()
+    })
+    const headlessSelect = container.querySelector<HTMLSelectElement>('[data-override-path="browser.headless"] select')!
+    expect(headlessSelect).toBeTruthy()
+    await act(async () => { headlessSelect.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Disabled')
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+
+    const nsInput = container.querySelector<HTMLInputElement>('input[aria-label="Namespace 1 prefix"]')!
+    expect(nsInput).toBeTruthy()
+    await act(async () => { nsInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('1 key')
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')?.click()
+    })
+    const retriesInput = container.querySelector<HTMLInputElement>('[data-override-path="error_handling.max_retries"] input')!
+    expect(retriesInput).toBeTruthy()
+    await act(async () => { retriesInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('0')
+
+    const maxBytesInput = container.querySelector<HTMLInputElement>('[data-override-path="log.max_response_bytes"] input')!
+    expect(maxBytesInput).toBeTruthy()
+    await act(async () => { maxBytesInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-help-default-value"]')?.textContent).toBe('engine bound')
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('Inherited (engine bound)')
+
+    const retryOnCheckbox = container.querySelector<HTMLInputElement>('[data-override-path="error_handling.retry_on"] input[type="checkbox"]')!
+    expect(retryOnCheckbox).toBeTruthy()
+    await act(async () => { retryOnCheckbox.focus() })
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('2 items')
+    expect(Array.from(container.querySelectorAll('.settings-help-option.current strong')).map(el => el.textContent)).toEqual(['429', '5xx'])
+
+    await act(async () => { setSelectValue(currentScopeSelect(), '0') })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-transport_connections"]')?.click()
+    })
+    const httpVersionSelect = container.querySelector<HTMLSelectElement>('[data-override-path="http.version"] select')!
+    expect(httpVersionSelect).toBeTruthy()
+    await act(async () => { httpVersionSelect.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('Unset')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')?.click()
+    })
+    const groupRetryAnyInput = container.querySelector<HTMLInputElement>('[data-override-path="error_handling.retry_on"] input[aria-label="Any error (no filter)"]')!
+    expect(groupRetryAnyInput).toBeTruthy()
+    await act(async () => { groupRetryAnyInput.click() })
+    await act(async () => { groupRetryAnyInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('Empty list')
+    expect(container.querySelectorAll('.settings-help-option.current')).toHaveLength(0)
+
+    await act(async () => { setSelectValue(currentScopeSelect(), '1') })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-think_time"]')?.click()
+    })
+    const thinkIgnoreSelect = container.querySelector<HTMLSelectElement>('[data-override-path="think_time.ignore"] select')!
+    expect(thinkIgnoreSelect).toBeTruthy()
+    await act(async () => { thinkIgnoreSelect.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('Enabled')
+
+    // Closed VUser Peak VUsers stays synced in ScenarioRightRail even when phase timing is invalid.
+    await selectManualShapeByName('Closed VUser')
+    await clickWizardStep('Run settings')
+
+    await clickButton('Run phases')
+    const sustainInput = container.querySelector<HTMLInputElement>('[data-scenario-field="run.sustain"] input')!
+    expect(sustainInput).toBeTruthy()
+    await act(async () => {
+      setInputValue(sustainInput, '0')
+      sustainInput.dispatchEvent(new FocusEvent('blur', { bubbles: true }))
+    })
+    await clickButton('Target load')
+    const peakVUsersInput = container.querySelector<HTMLInputElement>('[data-scenario-field="group.vusers"] input')!
+    expect(peakVUsersInput).toBeTruthy()
+    await act(async () => {
+      setInputValue(peakVUsersInput, '45')
+      peakVUsersInput.dispatchEvent(new FocusEvent('blur', { bubbles: true }))
+    })
+    const activeHelpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-right-rail [role="tab"]')).find(tab => tab.textContent?.includes('Contextual help'))!
+    await act(async () => { activeHelpTab.click() })
+    await act(async () => { peakVUsersInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('45 VUsers')
+  })
+
+  it('sorts scenarios by peak VUsers and Assignment and persists archiveState in session storage', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [
+        {
+          ...scenarioFixture('scn-low', 'Low Load'),
+          scripts: [{ order: 0, script_id: 's1', vusers: 5 }],
+          library_assignment: { revision: 1, application: { id: 'a1', name: 'Payments' }, releases: [] },
+          activity: {
+            creator: {
+              id: 'act-low-create',
+              project_id: 'project-1',
+              resource_type: 'scenario',
+              resource_id: 'scn-low',
+              action: 'create',
+              actor_type: 'user',
+              actor_subject: 'user:zoe',
+              actor_display_name: 'Zoe',
+              status: 'success',
+              created_at: '2026-05-01T00:00:00Z',
+            },
+            last_modifier: {
+              id: 'act-low-mod',
+              project_id: 'project-1',
+              resource_type: 'scenario',
+              resource_id: 'scn-low',
+              action: 'modify',
+              actor_type: 'user',
+              actor_subject: 'user:editor',
+              actor_display_name: 'Editor User',
+              status: 'success',
+              created_at: '2026-05-04T00:00:00Z',
+            },
+          },
+        },
+        {
+          ...scenarioFixture('scn-high', 'High Load'),
+          scripts: [{ order: 0, script_id: 's2', vusers: 50 }],
+          library_assignment: { revision: 1, application: { id: 'a2', name: 'Billing' }, releases: [] },
+          activity: {
+            creator: {
+              id: 'act-high-create',
+              project_id: 'project-1',
+              resource_type: 'scenario',
+              resource_id: 'scn-high',
+              action: 'create',
+              actor_type: 'user',
+              actor_subject: 'user:amy',
+              actor_display_name: 'Amy',
+              status: 'success',
+              created_at: '2026-05-02T00:00:00Z',
+            },
+          },
+        },
+        {
+          ...scenarioFixture('scn-arch', 'Archived Load'),
+          archived_at: '2026-10-01T00:00:00Z',
+          scripts: [{ order: 0, script_id: 's3', vusers: 10 }],
+        },
+      ],
+      count: 3,
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+
+    const workloadSort = Array.from(container.querySelectorAll<HTMLButtonElement>('th button')).find(btn => btn.textContent?.includes('Workload'))!
+    await act(async () => { workloadSort.click() })
+    const rowsByVUsers = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name')).map(cell => cell.textContent?.trim())
+    expect(rowsByVUsers).toEqual(['High Load', 'Low Load'])
+
+    const assignSort = Array.from(container.querySelectorAll<HTMLButtonElement>('th button')).find(btn => btn.textContent?.includes('Assignment'))!
+    await act(async () => { assignSort.click() })
+    const rowsByAssign = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name')).map(cell => cell.textContent?.trim())
+    expect(rowsByAssign).toEqual(['High Load', 'Low Load'])
+
+    const creatorSort = Array.from(container.querySelectorAll<HTMLButtonElement>('th button')).find(btn => btn.textContent?.includes('Created by'))!
+    await act(async () => { creatorSort.click() })
+    const rowsByCreator = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name')).map(cell => cell.textContent?.trim())
+    expect(rowsByCreator).toEqual(['High Load', 'Low Load'])
+    expect(container.querySelector('.scenario-library-table tbody tr td[aria-label="Created by"]')?.textContent?.trim()).toBe('user:amy')
+
+    // Inspect Low Load to verify creator, last editor, and linked run-by attribution in the right rail.
+    apiMock.listScenarioResults.mockResolvedValueOnce({
+      tests: [{
+        id: 'run-scn-low-1',
+        name: 'Low Load Run #1',
+        status: 'COMPLETE',
+        total_vusers: 5,
+        duration: '2m',
+        groups: [],
+        created_at: '2026-05-05T09:00:00Z',
+        started_at: '2026-05-05T09:01:00Z',
+        started_by_subject: 'svc:runner',
+        started_by_display_name: 'Runner Service',
+      }],
+      count: 1,
+    })
+    const lowRow = Array.from(container.querySelectorAll<HTMLTableRowElement>('.scenario-library-table tbody tr'))
+      .find(row => row.textContent?.includes('Low Load'))!
+    await act(async () => { lowRow.click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.textContent).toContain('Zoe (user:zoe)')
+    expect(rail.textContent).toContain('Editor User (user:editor)')
+    expect(rail.textContent).toContain('Runner Service (svc:runner)')
+    expect(rail.textContent).toContain('svc:runner')
+
+    const archiveSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('.ux-library-filter-fields select')).find(select => select.closest('label')?.textContent?.includes('Scenario archive state'))!
+    await act(async () => { setSelectValue(archiveSelect, 'archived') })
+    expect(container.textContent).toContain('Archived Load')
+    expect(container.textContent).not.toContain('High Load')
+
+    await act(async () => { root.unmount() })
+    root = createRoot(container)
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    expect(container.textContent).toContain('Archived Load')
   })
 })
 

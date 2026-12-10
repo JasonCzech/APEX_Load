@@ -8,6 +8,7 @@ import type { HTTPConfig, ScriptActionDefinition } from '../types/scripts'
 import HttpRequestDefaultsEditor, {
   SocketCompatibilityPanel,
 } from './HttpRequestDefaultsEditor'
+import { RuntimeCompanionRailContext } from './runtime-settings/RuntimeCompanionRailContext'
 import {
   countHTTPDefaultHeaders,
   countPinnedCookies,
@@ -581,5 +582,67 @@ describe('HttpRequestDefaultsEditor', () => {
     expect(container.textContent).toContain('Mapped to typed setting')
     expect(container.textContent).toContain('Review required')
     expect(container.querySelector('input')).toBeNull()
+  })
+
+  it('omits empty session cards when overrideLayer and hideBooleanPolicyControls are active without cleanup action', () => {
+    const overrideLayer = {
+      renderField: (_path: string, _label: string, control: import('react').ReactNode) => control,
+      stringOverride: () => undefined,
+      inherited: {},
+      resetPaths: () => {},
+    }
+    act(() => {
+      root.render(
+        <HttpRequestDefaultsEditor
+          actions={[{ name: 'Home', type: 'GET', target: '/home' }]}
+          onChange={() => {}}
+          hideBooleanPolicyControls
+          overrideLayer={overrideLayer}
+          section="session"
+          value={{}}
+        />,
+      )
+    })
+
+    expect(container.querySelector('#session-policy-heading')).toBeNull()
+    expect(container.querySelector('#runtime-cleanup-heading')).toBeNull()
+  })
+
+  it('omits top .http-settings-summary inside RuntimeCompanionRailContext when overrideLayer is active', () => {
+    const overrideLayer = {
+      renderField: (_path: string, _label: string, control: import('react').ReactNode) => control,
+      stringOverride: () => undefined,
+      inherited: {},
+      resetPaths: () => {},
+    }
+    act(() => {
+      root.render(
+        <RuntimeCompanionRailContext.Provider value={true}>
+          <HttpRequestDefaultsEditor
+            actions={[{ name: 'Home', type: 'GET', target: '/home' }]}
+            onChange={() => {}}
+            hideBooleanPolicyControls
+            overrideLayer={overrideLayer}
+            section="request"
+            value={{}}
+          />
+        </RuntimeCompanionRailContext.Provider>,
+      )
+    })
+    expect(container.querySelector('.http-settings-summary')).toBeNull()
+
+    act(() => {
+      root.render(
+        <HttpRequestDefaultsEditor
+          actions={[{ name: 'Home', type: 'GET', target: '/home' }]}
+          onChange={() => {}}
+          hideBooleanPolicyControls
+          overrideLayer={overrideLayer}
+          section="request"
+          value={{}}
+        />,
+      )
+    })
+    expect(container.querySelector('.http-settings-summary')).toBeTruthy()
   })
 })

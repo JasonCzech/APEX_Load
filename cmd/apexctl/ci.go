@@ -123,6 +123,7 @@ type ciArgs struct {
 	baseURL                  string
 	monitorBindingsFile      string
 	monitorRulesFile         string
+	metricSLAsFile           string
 	variablesFile            string
 	p95LatencyMs             *float64
 	maxErrorPct              *float64
@@ -236,6 +237,7 @@ func parseCIArgs(arguments []string) (ciArgs, error) {
 	fs.StringVar(&args.baseURL, "base-url", "", "policy-controlled base URL override")
 	fs.StringVar(&args.monitorBindingsFile, "monitor-bindings-file", "", "controller monitoring bindings JSON array (empty disables capture)")
 	fs.StringVar(&args.monitorRulesFile, "monitor-rules-file", "", "terminal monitoring rules JSON array")
+	fs.StringVar(&args.metricSLAsFile, "metric-slas-file", "", "metric SLA layer JSON object ({\"overrides\":{...},\"additional\":[...]}) judged when the run ends; controller mode only (a direct apexctl run has neither route probes nor monitors to judge)")
 	fs.StringVar(&args.variablesFile, "variables-file", "", "non-secret JSON variables")
 	fs.Var(optionalFloat{value: &args.p95LatencyMs}, "p95-latency-ms", "maximum P95 latency")
 	fs.Var(optionalFloat{value: &args.maxErrorPct}, "max-error-pct", "maximum error percentage")
@@ -360,6 +362,9 @@ func validateCIArgs(args ciArgs) error {
 		}
 		if args.monitorBindingsFile != "" || args.monitorRulesFile != "" {
 			return fmt.Errorf("monitoring configuration requires controller mode")
+		}
+		if args.metricSLAsFile != "" {
+			return fmt.Errorf("--metric-slas-file requires controller mode")
 		}
 		if args.scriptID != "" {
 			return fmt.Errorf("--script-id is only valid in controller mode")
@@ -510,22 +515,24 @@ func validateControllerURL(raw string) error {
 }
 
 type CIResult struct {
-	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
-	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
-	SchemaVersion      int                          `json:"schema_version"`
-	Outcome            string                       `json:"outcome"`
-	TestID             string                       `json:"test_id,omitempty"`
-	Status             string                       `json:"status"`
-	SLAEvaluated       bool                         `json:"sla_evaluated"`
-	SLABreached        bool                         `json:"sla_breached"`
-	SLADetails         []string                     `json:"sla_details,omitempty"`
-	Transactions       int64                        `json:"transactions"`
-	Errors             int64                        `json:"errors"`
-	TPS                float64                      `json:"tps"`
-	DurationMS         int64                        `json:"duration_ms"`
-	ReportURL          string                       `json:"report_url,omitempty"`
-	CheckURL           string                       `json:"check_url,omitempty"`
-	Message            string                       `json:"message,omitempty"`
+	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
+	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
+	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`
+	SchemaVersion                     int                                            `json:"schema_version"`
+	Outcome                           string                                         `json:"outcome"`
+	TestID                            string                                         `json:"test_id,omitempty"`
+	Status                            string                                         `json:"status"`
+	SLAEvaluated                      bool                                           `json:"sla_evaluated"`
+	SLABreached                       bool                                           `json:"sla_breached"`
+	SLADetails                        []string                                       `json:"sla_details,omitempty"`
+	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
+	Transactions                      int64                                          `json:"transactions"`
+	Errors                            int64                                          `json:"errors"`
+	TPS                               float64                                        `json:"tps"`
+	DurationMS                        int64                                          `json:"duration_ms"`
+	ReportURL                         string                                         `json:"report_url,omitempty"`
+	CheckURL                          string                                         `json:"check_url,omitempty"`
+	Message                           string                                         `json:"message,omitempty"`
 
 	// Validity is the controller's run validity verdict and the project's
 	// CI validity gate.
@@ -676,7 +683,8 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, scrubLocalCIError(fmt.Errorf("prepare script: %w", err), cliRedaction)
 	}
 	localGoals := resolveGoalConfig(script, run)
-	if args.requireSLA && (localGoals == nil ||
+	hasScriptSLA := script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	if args.requireSLA && !hasScriptSLA && (localGoals == nil ||
 		(localGoals.P95LatencyMs == nil &&
 			localGoals.MaxErrorPct == nil &&
 			localGoals.MaxAvgServerProcessingMs == nil &&
@@ -701,6 +709,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 			result.SLAEvaluated = sla.Evaluated
 			result.SLABreached = sla.Breached
 			result.SLADetails = append([]string(nil), sla.Details...)
+			result.TransactionResponseTimeSLAResults = append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...)
 		}
 	}
 	if runErr != nil {
@@ -765,12 +774,16 @@ func executeControllerCI(ctx context.Context, args ciArgs, variables map[string]
 	if err != nil {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, err
 	}
+	metricSLAs, err := loadCIMetricSLAs(ctx, args.metricSLAsFile)
+	if err != nil {
+		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, err
+	}
 	request := CIRunRequest{
 		MonitorBindings: bindings, ProjectID: args.projectID, Name: args.testName, ReleaseID: args.releaseID,
 		ScriptPath: args.scriptPath, ScriptID: args.scriptID,
 		Execution: CIExecution{VUsers: args.vusers, Duration: args.duration.String(), RampUp: args.rampUp.String(), BaseURL: args.baseURL, Variables: variables},
 		Goals: CIGoals{
-			MonitorRules: monitorRules,
+			MonitorRules: monitorRules, MetricSLAs: metricSLAs,
 			P95LatencyMs: args.p95LatencyMs, MaxErrorPct: args.maxErrorPct,
 			MaxAvgServerProcessingMs: args.maxAvgServerProcessingMs,
 			MaxAvgTransferMs:         args.maxAvgTransferMs, MaxErrorCount: args.maxErrorCount,
@@ -1691,9 +1704,10 @@ func ciResultFromResponse(response *CIRunResponse) CIResult {
 		transactions, errorsCount, tps, durationMS = response.Metrics.Transactions, response.Metrics.Errors, response.Metrics.TPS, response.Metrics.DurationMS
 	}
 	return CIResult{
-		MonitoringStatus: response.MonitoringStatus, MonitorRuleResults: append([]analysis.MonitorRuleResult(nil), response.MonitorRuleResults...), SchemaVersion: ciSchemaVersion, Outcome: response.Outcome, TestID: response.TestID, Status: response.Status,
+		MonitoringStatus: response.MonitoringStatus, MonitorRuleResults: append([]analysis.MonitorRuleResult(nil), response.MonitorRuleResults...), MetricSLAResults: analysis.CloneMetricSLAResults(response.MetricSLAResults), SchemaVersion: ciSchemaVersion, Outcome: response.Outcome, TestID: response.TestID, Status: response.Status,
 		SLAEvaluated: response.SLAEvaluated, SLABreached: response.SLABreached, SLADetails: append([]string(nil), response.SLADetails...),
-		Transactions: transactions, Errors: errorsCount, TPS: tps,
+		TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), response.TransactionResponseTimeSLAResults...),
+		Transactions:                      transactions, Errors: errorsCount, TPS: tps,
 		DurationMS: durationMS, ReportURL: response.ReportURL, CheckURL: response.CheckURL, Message: response.Error,
 		Validity: response.Validity.clone(), TelemetryVerdict: response.TelemetryVerdict.clone(), RootCause: response.RootCause.clone(),
 		TelemetryBudgetPolicyID:  response.TelemetryBudgetPolicyID,
@@ -1870,7 +1884,16 @@ func writeCICoreEvidence(args ciArgs, result CIResult) ([]byte, error) {
 	if result.Outcome != ciOutcomePassed && result.Outcome != ciOutcomeSLABreached && result.Outcome != ciOutcomeTelemetryFailed && result.Outcome != ciOutcomeTelemetryInconclusive {
 		runErr = errors.New(firstNonEmptyCLI(result.Message, result.Outcome))
 	}
-	sla := &SLASummary{Evaluated: result.SLAEvaluated, Breached: result.SLABreached, Details: result.SLADetails}
+	sla := &SLASummary{
+		Evaluated: result.SLAEvaluated,
+		Breached:  result.SLABreached,
+		// A fail-severity criterion the run could not judge leaves the SLA
+		// gate incomplete, whatever else passed.
+		Incomplete:                        result.Outcome == ciOutcomeMonitoringIncomplete,
+		Details:                           result.SLADetails,
+		TransactionResponseTimeSLAResults: result.TransactionResponseTimeSLAResults,
+		MetricSLAResults:                  result.MetricSLAResults,
+	}
 	if err := writeJUnitReport(args.junitPath, junitInput{
 		suiteName: "apexload:ci", classname: "apexload", duration: time.Duration(result.DurationMS) * time.Millisecond,
 		transactions: result.Transactions, errors: result.Errors, tps: result.TPS, runErr: runErr, sla: sla,
@@ -1946,7 +1969,15 @@ func writeCISummary(path string, result CIResult) error {
 	if len(result.SLADetails) > 0 {
 		text += "\n### SLA details\n"
 		for _, detail := range result.SLADetails {
-			text += "\n- " + strings.ReplaceAll(strings.ReplaceAll(detail, "\r", " "), "\n", " ")
+			// Details quote authored SLA names and metrics: literal text.
+			text += "\n- " + markdownLiteral(detail)
+		}
+		text += "\n"
+	}
+	if lines := metricSLAResultLines(result.MetricSLAResults); len(lines) > 0 {
+		text += "\n### Metric SLAs\n"
+		for _, line := range lines {
+			text += "\n- " + markdownLiteral(line)
 		}
 		text += "\n"
 	}

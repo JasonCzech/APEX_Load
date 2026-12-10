@@ -136,10 +136,6 @@ describe('useScriptApi import wrappers', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect((request as Mock).mock.lastCall?.[1]).not.toHaveProperty('headers')
 
-    const baseline = scenarioAuthoringFixture({}, 'scenario-1')
-    await api.updateScenarioDataPools('scenario-1', [], baseline)
-    expect(request).toHaveBeenLastCalledWith('/scenarios/scenario-1/data-pools', expect.objectContaining({ method: 'PUT', headers: { 'If-Match': baseline.etag } }))
-    expect(() => api.updateScenarioDataPools('scenario-2', [], baseline)).toThrow('supported scenario revision')
   })
 
   it('loads a strict paired authoring projection through the bounded envelope', async () => {
@@ -894,11 +890,16 @@ describe('useScriptApi import wrappers', () => {
     await expect(api.exportScriptDebugSession('debug-1', 'har')).rejects.toThrow('Runtime evidence unavailable.')
   })
 
-  it('downloads debug HAR from the replay alias as a blob', async () => {
+  it('downloads debug HAR and CSV from the replay alias as blobs', async () => {
     const blob = new Blob(['{"log":{"version":"1.2","entries":[]}}'], { type: 'application/json' })
     ;(apiFetch as Mock).mockResolvedValueOnce({ ok: true, blob: vi.fn().mockResolvedValue(blob) })
     await expect(api.exportScriptDebugSession('debug-1', 'har')).resolves.toBe(blob)
     expect(apiFetch).toHaveBeenCalledWith('/replay/sessions/debug-1/export?format=har')
+
+    const csvBlob = new Blob(['Section,Metric,Value\n'], { type: 'text/csv;charset=utf-8' })
+    ;(apiFetch as Mock).mockResolvedValueOnce({ ok: true, blob: vi.fn().mockResolvedValue(csvBlob) })
+    await expect(api.exportScriptDebugSession('debug-1', 'csv')).resolves.toBe(csvBlob)
+    expect(apiFetch).toHaveBeenCalledWith('/replay/sessions/debug-1/export?format=csv')
   })
 
   it('encodes a data pool id from a draft in every data pool path', async () => {
@@ -910,6 +911,19 @@ describe('useScriptApi import wrappers', () => {
     expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1/rows/row%232', { method: 'DELETE' })
     await api.deleteDataPool('pool/1')
     expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1', { method: 'DELETE' })
+  })
+
+  it('sends data pool row search, sort, order and revision, and drops only an empty cursor beside them', async () => {
+    ;(request as Mock).mockReset()
+    ;(request as Mock).mockResolvedValue({})
+    await api.getDataPool('pool-1', { limit: 100, offset: 200, search: ' Berlin & co ', sort: 'amount', order: 'desc', revision: '7', cursor: '' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?limit=100&offset=200&search=Berlin+%26+co&sort=amount&order=desc&revision=7')
+    // order only travels with sort; an empty search is no search, so the cursor stays.
+    await api.getDataPool('pool-1', { search: '  ', order: 'asc', cursor: '' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?cursor=')
+    // A real cursor is never dropped: the server refuses the mix instead of restarting at page 1.
+    await api.getDataPool('pool-1', { cursor: 'abc', revision: '7' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?revision=7&cursor=abc')
   })
 
   it('keeps data-pool exports as blobs instead of materializing a second text copy', async () => {
@@ -959,5 +973,47 @@ describe('useScriptApi import wrappers', () => {
     expect((apiFetch as Mock).mock.calls[0][0]).toBe(expectedUrl)
     expect(result.script).toBe(primary)
     expect(result.unsupported_elements).toEqual(['Timer [warning]: skipped'])
+  })
+
+  it('calls saved debug run CRUD, evidence, and export endpoints with encoded paths and query params', async () => {
+    await api.saveScriptDebugSession('sess/1', { name: 'Baseline save', note: 'after fix' })
+    expect(request).toHaveBeenLastCalledWith('/script-debug/sessions/sess%2F1/save', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Baseline save', note: 'after fix' }),
+    })
+
+    await api.listScriptDebugRuns('script/1', { mode: 'script_debug', limit: 20 })
+    expect(request).toHaveBeenLastCalledWith('/scripts/script%2F1/debug/runs?mode=script_debug&limit=20')
+
+    await api.listScriptDebugRuns('script-1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs')
+
+    await api.getScriptDebugRun('script-1', 'run/1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run%2F1')
+
+    await api.getScriptDebugRunEvidence('script-1', 'run/1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run%2F1/evidence')
+
+    const exportBlob = new Blob(['{}'], { type: 'application/json' })
+    ;(apiFetch as Mock).mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({ 'Content-Disposition': 'attachment; filename="script-debug-run-run-1.json"' }),
+      blob: async () => exportBlob,
+    })
+    await expect(api.exportScriptDebugRun('script-1', 'run-1', 'json')).resolves.toEqual({
+      blob: exportBlob,
+      filename: 'script-debug-run-run-1.json',
+    })
+    expect(apiFetch).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run-1/export?format=json')
+
+    ;(apiFetch as Mock).mockResolvedValueOnce({
+      ok: false,
+      statusText: 'Conflict',
+      json: async () => ({ error: 'CSV export requires concurrency mode' }),
+    })
+    await expect(api.exportScriptDebugRun('script-1', 'run-1', 'csv')).rejects.toThrow('CSV export requires concurrency mode')
+
+    await api.deleteScriptDebugRun('script-1', 'run/1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run%2F1', { method: 'DELETE' })
   })
 })

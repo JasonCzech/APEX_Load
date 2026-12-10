@@ -147,7 +147,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		normalizeArchiveTransactionSnapshot(&tx)
 		population := archiveEventPopulation(tx)
 		populations[population].add(tx)
-		groupBreakdown.add(population, tx)
+		var named *archivePopulationAccumulator
 		if population == "unknown" {
 			if unknownRecords[tx.ActionName] == nil {
 				if len(unknownRecords) >= maxArchiveAnalysisDimensions {
@@ -155,7 +155,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 				}
 				unknownRecords[tx.ActionName] = &archivePopulationAccumulator{}
 			}
-			unknownRecords[tx.ActionName].add(tx)
+			named = unknownRecords[tx.ActionName]
 		}
 		if population == "action" {
 			if requests[tx.ActionName] == nil {
@@ -164,7 +164,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 				}
 				requests[tx.ActionName] = newArchiveGatePopulationAccumulator(gateQuantileBudget)
 			}
-			requests[tx.ActionName].add(tx)
+			named = requests[tx.ActionName]
 		}
 		if population == "transaction" {
 			if namedTransactions[tx.ActionName] == nil {
@@ -173,8 +173,12 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 				}
 				namedTransactions[tx.ActionName] = newArchiveGatePopulationAccumulator(gateQuantileBudget)
 			}
-			namedTransactions[tx.ActionName].add(tx)
+			named = namedTransactions[tx.ActionName]
 		}
+		// The group table's cell for a name that ran in one group is the
+		// per-name accumulator itself, so it is offered before it counts tx.
+		groupBreakdown.add(population, tx, named)
+		named.add(tx)
 		report.Overview.Transactions++
 		totalDuration += tx.DurationMs
 		overallQuantiles.Add(tx.DurationMs)
@@ -557,6 +561,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		// pacing target is a pace, judged by its own throughput gap.
 		report.Overview.GoalAttainment = buildRunArchiveGoalAttainment(summaries, untargetedGoalGroups(manifest.Provenance))
 	}
+	report.Overview.ThroughputAttainment = buildRunArchiveThroughputAttainment(manifest, summaries)
 	if len(summaries) > 0 {
 		report.SummaryTimeline = make([]RunArchiveSummaryPoint, 0, len(summaries))
 	}
@@ -581,6 +586,25 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 			protocol.MergeMessagingProgress(&report.MessagingProgress, summary.MessagingProgress)
 		}
 		mergeRunArchiveTelemetrySummary(&telemetrySummary, summary)
+		var txSLAPoints map[string]RunArchiveSummaryTransactionPoint
+		var summarySLAEligible, summarySLAMissed *int64
+		if summary.SLAEligible != nil && summary.SLAMissed != nil {
+			summarySLAEligible = cloneInt64Ptr(summary.SLAEligible)
+			summarySLAMissed = cloneInt64Ptr(summary.SLAMissed)
+			for key, tx := range summary.Transactions {
+				if tx.SLAEligible == nil || tx.SLAMissed == nil {
+					continue
+				}
+				if txSLAPoints == nil {
+					txSLAPoints = make(map[string]RunArchiveSummaryTransactionPoint, len(summary.Transactions))
+				}
+				txSLAPoints[key] = RunArchiveSummaryTransactionPoint{
+					Name:        tx.Name,
+					SLAEligible: cloneInt64Ptr(tx.SLAEligible),
+					SLAMissed:   cloneInt64Ptr(tx.SLAMissed),
+				}
+			}
+		}
 		report.SummaryTimeline = append(report.SummaryTimeline, RunArchiveSummaryPoint{
 			BrowserDocuments:       summary.BrowserDocuments.Clone(),
 			Timestamp:              summary.Timestamp,
@@ -594,6 +618,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 			PercentileQuality:      summary.PercentileQuality,
 			TotalTx:                summary.TotalTx,
 			TotalErrors:            summary.TotalErrors,
+			SLAEligible:            summarySLAEligible,
+			SLAMissed:              summarySLAMissed,
+			Transactions:           txSLAPoints,
 		})
 	}
 	if telemetrySummary.Samples > 0 {
@@ -666,9 +693,13 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.ByRequest[name] = stats
 	}
 	report.ByTransaction = make(map[string]RunArchiveActionStats)
+	originsKnown := archiveTransactionOriginsKnown(requests, unknownRecords)
 	for name, acc := range namedTransactions {
 		stats := acc.finish(window).RunArchiveActionStats
 		stats.PeakTPS = archiveActionPeakTPSFromBuckets(summaries, actionSummaryBuckets["transaction\x00"+name])
+		if originsKnown {
+			stats.Origin = archiveTransactionOrigin(name, requests)
+		}
 		report.ByTransaction[name] = stats
 	}
 	report.TimeAnatomy = timeAnatomy.finalize(namedTransactions, timeAnatomySLAStatus(manifest))
@@ -677,6 +708,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	for name, acc := range populations {
 		metrics := acc.finish(window)
 		metrics.PeakTPS = archiveActionPeakTPSFromBuckets(summaries, actionSummaryBuckets[name+"\x00"])
+		if name == "transaction" && originsKnown {
+			metrics.ScriptOnly = archiveScriptOnlyPopulation(namedTransactions, requests, metrics, gateQuantileBudget, window, summaries, actionSummaryBuckets)
+		}
 		report.MetricPopulations[name] = metrics
 	}
 	report.GroupBreakdown, report.GroupBreakdownTruncated = groupBreakdown.result(window)
@@ -684,6 +718,12 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	goalOverview.Transactions = report.MetricPopulations["transaction"].Transactions
 	report.Overview.LoadModelGoals, report.Overview.GoalCompletion = buildRunArchiveGoalCompletion(manifest.Provenance, goalOverview)
 	report.Outcome = buildIntegrationOutcome(report)
+	report.Targets = networkPhases.targetsResult()
+	slaMs, _ := reportInsightLatencyLimit(report)
+	report.Scalability = buildRunArchiveScalability(report.LoadLevelSummaries, archiveScriptStageThroughput(summaries, report.ByTransaction, report.GroupBreakdown), archiveLoadLevelSpans(summaries), slaMs)
+	report.Insights, report.InsightsNotEvaluated = buildReportInsights(report, archiveGeneratorMemoryByStage(resources, summaries))
+	attachReportKPIs(report)
+	report.BreachWindows = buildRunArchiveBreachWindows(report, summaries)
 	return report, nil
 }
 
@@ -705,7 +745,7 @@ func buildRunArchiveLoadLevelSummaries(summaries []IntervalSummaryRecord) []RunA
 			if level.Warmup {
 				continue
 			}
-			key := fmt.Sprintf("%s\x00%d\x00%d\x00%.4f", level.Group, level.StageIndex, level.TargetVUsers, level.TargetTPS)
+			key := archiveLoadLevelKey(level.Group, level.StageIndex, level.TargetVUsers, level.TargetTPS)
 			accumulator := accumulators[key]
 			if accumulator == nil {
 				accumulator = &archiveLoadLevelAccumulator{level: level, durations: engine.NewDurationDistributionMerge()}

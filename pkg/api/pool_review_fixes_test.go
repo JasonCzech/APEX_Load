@@ -200,7 +200,7 @@ func TestPoolScopedBoundTimeslotProtectsPoolAtAdmission(t *testing.T) {
 		BoundTestID:       &boundTest,
 		RequestedCapacity: &storage.CapacityReservationRequest{Generators: &gens, PoolID: "pool-z"},
 	}
-	if err := store.SaveCapacityReservation(res); err != nil {
+	if err := saveBoundReservationFixture(store, res); err != nil {
 		t.Fatalf("SaveCapacityReservation: %v", err)
 	}
 	// PoolID survives the requested_capacity_json round-trip.

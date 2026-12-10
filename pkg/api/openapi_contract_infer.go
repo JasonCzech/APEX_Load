@@ -190,6 +190,8 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applySharedAssetUsageContract(route, &contract)
 		applyScenarioDraftDeleteContract(route, &contract)
 		applyRunAndEffectiveInputsDataPoolsContract(route, &contract)
+		applyRetiredScenarioDataPoolsContract(route, &contract)
+		applyRunStopRetryContract(route, &contract)
 		applyAPIReferenceExamples(route, &contract, typeDefinitions)
 		contracts[route.Method+" "+route.Path] = contract
 	}
@@ -207,23 +209,59 @@ func applyRunAndEffectiveInputsDataPoolsContract(route discoveredRoute, contract
 	switch route.Path {
 	case "/api/v1/tests":
 		if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
-			prop.Description = "Complete list of data-pool and live-table bindings for the run. When non-null (including []), this list replaces any bindings inherited from scenario_id; omit or pass null to inherit the scenario bindings."
+			prop.Description = "The run's own data-pool and live-table bindings. Each replaces the data a script supplies under the same data name; a scenario supplies no bindings to inherit."
 			mediaType.Schema.Properties["data_pools"] = prop
 			contract.RequestBody.Content["application/json"] = mediaType
 		}
 	case "/api/v1/scenarios/effective-inputs":
 		if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
-			prop.Description = "Base scenario data-pool bindings. Supplies draft bindings when scenario_id is omitted, or replaces the saved scenario's base bindings when non-null (including [] to clear base bindings for preview)."
+			prop.Description = "Retired: scenario-level bindings are refused with 400 and code scenario_data_bindings_retired when non-empty. Put bindings under plan_entry.data_pools or run.data_pools, or link the data in the script."
 			mediaType.Schema.Properties["data_pools"] = prop
 		}
 		if prop, exists := mediaType.Schema.Properties["plan_entry"]; exists {
-			prop.Description = "Optional execution-plan entry overlay layer. plan_entry.data_pools overlays base bindings by alias for preview."
+			prop.Description = "Optional execution-plan entry layer. plan_entry.data_pools replaces the data a script supplies under the same data name."
 			mediaType.Schema.Properties["plan_entry"] = prop
 		}
 		if prop, exists := mediaType.Schema.Properties["run"]; exists {
-			prop.Description = "Optional run-level overlay layer. Unlike POST /api/v1/tests (where non-null data_pools replaces scenario bindings wholesale), run.data_pools overlays scenario and plan-entry bindings by alias for preview convenience."
+			prop.Description = "Optional run-level layer. run.data_pools replaces, by data name, what the scripts and the plan entry supply."
 			mediaType.Schema.Properties["run"] = prop
 		}
+		contract.RequestBody.Content["application/json"] = mediaType
+	}
+}
+
+// applyRetiredScenarioDataPoolsContract documents the retired scenario
+// binding layer: the binding route only answers 410, and scenario writes
+// refuse a non-empty data_pools.
+func applyRetiredScenarioDataPoolsContract(route discoveredRoute, contract *inferredRouteContract) {
+	if contract == nil {
+		return
+	}
+	if route.Method == http.MethodPut && route.Path == "/api/v1/scenarios/{id}/data-pools" {
+		if contract.Responses == nil {
+			contract.Responses = make(map[string]oasResponse)
+		}
+		delete(contract.Responses, "2XX")
+		contract.Responses[strconv.Itoa(http.StatusGone)] = jsonErrorResponse("Scenario data bindings are retired (code scenario_data_bindings_retired); link the data in the script, or bind it on an execution plan entry or a run.")
+		return
+	}
+	switch {
+	case route.Method == http.MethodPost && route.Path == "/api/v1/scenarios",
+		route.Method == http.MethodPut && route.Path == "/api/v1/scenarios/{id}",
+		route.Method == http.MethodPost && route.Path == "/api/v1/scenarios/validate-load-model":
+	default:
+		return
+	}
+	if contract.RequestBody == nil {
+		return
+	}
+	mediaType, ok := contract.RequestBody.Content["application/json"]
+	if !ok || mediaType.Schema.Properties == nil {
+		return
+	}
+	if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
+		prop.Description = "Retired: a non-empty list is refused with 400 and code scenario_data_bindings_retired; an empty or omitted list is accepted and nothing is stored. Link the data in the script, or bind it on an execution plan entry or a run."
+		mediaType.Schema.Properties["data_pools"] = prop
 		contract.RequestBody.Content["application/json"] = mediaType
 	}
 }
@@ -370,6 +408,22 @@ var explicitRouteContractTypes = map[string]struct {
 	"POST /api/v1/analysis/imports/{id}/precision-review": {responseTypes: map[int]string{200: "AnalysisPrecisionReview"}},
 	"GET /api/v1/tests/{id}/archive/browser-resources":    {responseTypes: map[int]string{200: "BrowserResourcePage"}, responseDescription: "A completed bounded scan of retained resource observations. Counts do not attest browser capture coverage; native resource details appear only where explicitly retained."},
 	"GET /api/v1/tests/{id}/metrics":                      {responseTypes: map[int]string{200: "liveMetricsReadResponseContract"}},
+	// The SLA report is written through helpers shared by the live and
+	// archived paths, which the walker does not follow.
+	"GET /api/v1/tests/{id}/sla-status": {responseTypes: map[int]string{200: "SLABreachReport"}},
+	// The compose handler reads the bounded body (io.ReadAll) before taking a
+	// render slot, then decodes it strictly as JSON (decodeComposeRequest).
+	"POST /api/v1/tests/{id}/report/compose": {requestType: "ComposeRequest"},
+	// The report template and draft writes decode strictly through
+	// decodeStrictReportJSON (no unknown field), which the walker does not
+	// follow.
+	"GET /api/v1/reports/definitions":            {responseTypes: map[int]string{200: "ReportDefinitionsResponse"}},
+	"POST /api/v1/reports/definitions":           {requestType: "ReportDefinition", responseTypes: map[int]string{201: "ReportTemplate"}},
+	"PUT /api/v1/reports/definitions/{id}":       {requestType: "ReportTemplateUpdateRequest", responseTypes: map[int]string{200: "ReportTemplate"}},
+	"DELETE /api/v1/reports/definitions/{id}":    {noRequestBody: true, responseTypes: map[int]string{200: "ReportTemplateDeleteResponse"}},
+	"GET /api/v1/tests/{id}/report/auto-outputs": {responseTypes: map[int]string{200: "ReportAutoOutputsResponse"}, responseDescription: "The run-end reports the run's project templates generate (EX6.4): one row per template and format (confluence for a template's Confluence page), with status queued, generating, complete, failed or abandoned, attempts out of max_attempts, the last error, and the archive download URL of a complete file. updated_at is when the row last changed, except on a queued row waiting after its run was passed over (error beginning \"waiting to retry:\"), where it is the time the row may next run and can be in the future."},
+	"GET /api/v1/tests/{id}/report/draft":        {responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "The run's working report draft, shared by everyone on the run's project; definition is null at revision 0 while the run has none. Drafts are not part of the run dataset export."},
+	"PUT /api/v1/tests/{id}/report/draft":        {requestType: "ReportDraftRequest", responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "Replaces the run's working report draft when expected_revision is its stored revision (0 when it has none); any other revision is 409. Drafts hold no snapshots and are not part of the run dataset export."},
 	// The compatibility test handler creates its own verification body before
 	// delegation. That internal body is not a caller-visible request contract.
 	"POST /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}/test": {
@@ -463,6 +517,10 @@ var explicitRouteContractTypes = map[string]struct {
 	"GET /api/v1/generator-gateway/connect": {
 		responseTypes:       map[int]string{http.StatusSwitchingProtocols: "GeneratorGatewayConnectResponse"},
 		responseDescription: "Upgrades an authenticated generator-originated WebSocket to the reverse gRPC transport.",
+	},
+	"GET /api/v1/generator-gateway/slots/{slot}/connect": {
+		responseTypes:       map[int]string{http.StatusSwitchingProtocols: "GeneratorGatewayConnectResponse"},
+		responseDescription: "Upgrades an authenticated generator-originated WebSocket for a specific controller slot to the reverse gRPC transport.",
 	},
 	"PUT /api/v1/fleet/pools/{id}/allocation": {
 		requestType:   "FleetPoolAllocationRequest",
@@ -840,7 +898,7 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 		Type:        "string",
 		Description: "Opaque disclosure-safe revision corresponding to the ETag response header.",
 	}
-	schema.Required = mergeOpenAPIRequiredFields(schema.Required, []string{"revision"})
+	schema.Required = mergeOpenAPIRequiredFields(schema.Required, []string{"controller_scaling", "revision"})
 }
 
 // addSystemSettingsUpdateCompatibilityFields documents the response
@@ -1137,6 +1195,17 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 				analysis.queryNames[name] = true
 			}
 		}
+		if callName == "parseArchiveIntervalScopeQuery" {
+			for _, name := range []string{"from", "to", "vusers_min", "vusers_max"} {
+				analysis.queryNames[name] = true
+			}
+			analysis.queryNames["vuser_group"] = true
+			analysis.repeatedQueries["vuser_group"] = true
+		}
+		if callName == "parseArchiveExactActionNames" {
+			analysis.queryNames["action_exact"] = true
+			analysis.repeatedQueries["action_exact"] = true
+		}
 
 		if selector, ok := call.Fun.(*ast.SelectorExpr); ok && len(call.Args) > 0 {
 			if (selector.Sel.Name == "Get" || selector.Sel.Name == "Has" || selector.Sel.Name == "Values") && receiverIsQuery(selector.X, queryVariables) {
@@ -1256,6 +1325,62 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			// being passed the request, so the call-graph walk never enters it.
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
+		case "writePreparationCreateRefusal":
+			// A refused preparation create: 409, or 503 for a storage failure.
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded", "writeNotExecutionLeader", "requireExecutionLeader":
+			// Write a retryable refusal (503 with Retry-After: a start refused
+			// for now, or a replica that is not the execution leader) without
+			// being passed the request, so the call-graph walk never enters
+			// them.
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "requirePrimaryExecutionLeader", "requireScaleOutPrimaryLeader":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeOwnerSlotMismatchConflict":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+		case "writeControlSlotOrLeaderError":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+			if len(call.Args) > 1 {
+				if status, ok := openAPIHTTPStatus(call.Args[1]); ok {
+					analysis.statuses[status] = true
+				}
+			}
+		case "writeControlSlotOrLeaderErrorForTest":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+			if len(call.Args) > 3 {
+				if status, ok := openAPIHTTPStatus(call.Args[3]); ok {
+					analysis.statuses[status] = true
+				}
+			}
+		case "writeStopError", "writeStopErrorForTest":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusBadRequest] = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeTestGroupSettingsErrorForTest":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusBadRequest] = true
+			analysis.statuses[http.StatusNotFound] = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusInternalServerError] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeScheduleOccurrenceResolutionError":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusBadRequest] = true
+			analysis.statuses[http.StatusNotFound] = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusInternalServerError] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
 		case "Error":
 			if len(call.Args) > 2 {
 				if status, ok := openAPIHTTPStatus(call.Args[2]); ok {
@@ -1444,6 +1569,8 @@ func queryParameterSchema(route discoveredRoute, name string, repeated bool) oas
 		"top": true, "window_seconds": true, "bucket_seconds": true, "max_points": true,
 		"step_seconds": true, "retention_days": true, "max_events": true, "max_destinations": true,
 		"min_bytes": true, "max_bytes": true, "min_duration_ms": true, "max_duration_ms": true,
+		"vusers_min": true, "vusers_max": true,
+		"events_after": true, "logs_after": true,
 	}
 	booleanNames := map[string]bool{
 		"include_archived": true, "include_deleted": true, "include_inactive": true,
@@ -1652,6 +1779,8 @@ func explicitRequestRequiredFields(method, path string, properties map[string]oa
 		"POST /api/v1/correlation-rulesets/discover-from-script":                                        {"script_id"},
 		"POST /api/v1/correlation-rulesets/{id}/apply-to-script":                                        {"script_id"},
 		"POST /api/v1/scripts/browser-replay/sessions":                                                  {"script"},
+		"POST /api/v1/scripts/debug/concurrency/preflight":                                              {"concurrency", "script"},
+		"POST /api/v1/scripts/{id}/debug/concurrency/preflight":                                         {"concurrency"},
 	}
 	fields, ok := declared[method+" "+path]
 	if !ok {
@@ -2488,7 +2617,11 @@ func applyObjectActivityContract(route discoveredRoute, contract *inferredRouteC
 		return
 	}
 	contract.QueryParameters = nil
-	for _, name := range []string{"action", "actor_subject", "created_after", "created_before", "limit", "offset", "q", "resource_id", "resource_type"} {
-		contract.QueryParameters = append(contract.QueryParameters, oasParameter{Name: name, In: "query", Description: "Project activity filter or pagination.", Schema: queryParameterSchema(route, name, false)})
+	for _, name := range []string{"action", "actor_subject", "after", "created_after", "created_before", "limit", "offset", "q", "resource_id", "resource_type"} {
+		description := "Project activity filter or pagination."
+		if name == "after" {
+			description = "Keyset cursor: the id of the last event of the previous page. The page starts right after it; offset, if also given, counts from there. An unknown id lists nothing."
+		}
+		contract.QueryParameters = append(contract.QueryParameters, oasParameter{Name: name, In: "query", Description: description, Schema: queryParameterSchema(route, name, false)})
 	}
 }

@@ -136,6 +136,8 @@ func writeProjectTableError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &seedErr):
 		writeError(w, seedErr.httpStatus(), seedErr.Error())
+	case errors.Is(err, errProjectLiveTablesPrimaryOnly):
+		writeOwnerSlotMismatchConflict(w, err.Error())
 	case errors.Is(err, sql.ErrNoRows):
 		writeError(w, 404, "project live table not found")
 	case errors.Is(err, storage.ErrLiveTableConflict):
@@ -217,12 +219,17 @@ func (s *Server) handleGetProjectLiveTable(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, 200, view)
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleCreateProjectLiveTable(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), projectLiveTableServiceTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 	project, ok := s.projectTableRequest(w, r)
 	if !ok {
+		return
+	}
+	if s.runner.runnerExecutionSlot() != 0 {
+		writeProjectTableError(w, errProjectLiveTablesPrimaryOnly)
 		return
 	}
 	var input ProjectLiveTableCreateRequest
@@ -262,12 +269,17 @@ func (s *Server) handleCreateProjectLiveTable(w http.ResponseWriter, r *http.Req
 	writeJSON(w, 201, s.projectTableView(r, definition))
 }
 
+// OpenAPI-Responses: 404, 409, 429, 503
 func (s *Server) handleMutateProjectLiveTable(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), projectLiveTableServiceTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 	project, ok := s.projectTableRequest(w, r)
 	if !ok {
+		return
+	}
+	if s.runner.runnerExecutionSlot() != 0 {
+		writeProjectTableError(w, errProjectLiveTablesPrimaryOnly)
 		return
 	}
 	var input ProjectLiveTableMutation
@@ -301,12 +313,17 @@ func (s *Server) handleMutateProjectLiveTable(w http.ResponseWriter, r *http.Req
 	writeJSON(w, 200, response)
 }
 
+// OpenAPI-Responses: 404, 409, 503
 func (s *Server) handleProjectLiveTableLifecycle(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), projectLiveTableServiceTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 	project, ok := s.projectTableRequest(w, r)
 	if !ok {
+		return
+	}
+	if s.runner.runnerExecutionSlot() != 0 {
+		writeProjectTableError(w, errProjectLiveTablesPrimaryOnly)
 		return
 	}
 	var input ProjectLiveTableLifecycleRequest

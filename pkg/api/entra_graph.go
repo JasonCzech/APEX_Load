@@ -332,7 +332,7 @@ func (s *Server) refreshEntraGraph(parent context.Context, now time.Time) {
 		if err != nil || holder == "" {
 			return
 		}
-		lease, owner, term = executionLeaseName, holder, sequence
+		lease, owner, term = s.runner.executionLeaseName(), holder, sequence
 	}
 	if until := s.entraGraphBackoff(); time.Now().Before(until) {
 		return // Graph asked every caller to back off; skip this tick entirely.

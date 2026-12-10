@@ -68,6 +68,9 @@ func (service *testRunnerExecutionPlanService) StorageConfigured() bool {
 }
 
 func (service *testRunnerExecutionPlanService) CaptureMutationFence() (executionPlanMutationFence, error) {
+	if service != nil && service.runner != nil && service.runner.leadership != nil && service.runner.runnerExecutionSlot() != 0 {
+		return executionPlanMutationFence{}, errPrimarySlotRequired
+	}
 	term, err := service.runner.captureExecutionLeaseTerm()
 	return executionPlanMutationFence{leaseTerm: term}, err
 }
@@ -185,10 +188,10 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 		// references and fail per-entry at materialization, but an existing
 		// scenario or data pool can never be attached across projects.
 		if service.store != nil {
-			_, scripts, err := getPublishedImportScenario(service.store, entry.ScenarioID)
+			scenario, scripts, err := getPublishedImportScenario(service.store, entry.ScenarioID)
 			switch {
 			case err == nil:
-				scenarioProject, status, message := resolveProjectIDFromScenarioScripts(scripts, service.store)
+				scenarioProject, status, message := storedScenarioProjectID(scenario, scripts, service.store)
 				if status != 0 {
 					return status, message
 				}

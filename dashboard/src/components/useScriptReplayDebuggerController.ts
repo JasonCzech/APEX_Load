@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
 } from 'react'
 import type {
   BrowserReplayEvent,
@@ -17,6 +18,7 @@ import type {
   ScriptDebugSession,
 } from '../types/replay'
 import { startPointerDrag } from './pointerDrag'
+import { dashboardZoom } from './ux/floatingPlacement'
 import {
   debugBreakpointKey,
   debugLogLevelWeight,
@@ -34,7 +36,9 @@ import {
 } from './scriptEditorWorkbench'
 
 export type DebuggerTab = 'variables' | 'run-config' | 'help' | 'agent'
+export type DebuggerNarrowPane = 'outline' | 'editor' | 'inspector'
 export type DebuggerBottomTab = 'console' | 'timeline' | 'problems'
+export type DebugVUserFilter = 'all' | number | readonly number[]
 
 export function selectDebugEvents(
   session: ScriptDebugSession | null,
@@ -54,15 +58,23 @@ export function selectDebugEvents(
   return sessionEvents ?? reportEvents ?? []
 }
 
+export function matchesDebugVUserFilter(vuserId: number | undefined, filter: DebugVUserFilter): boolean {
+  if (filter === 'all') return true
+  if (Array.isArray(filter)) return filter.length === 0 || (vuserId != null && filter.includes(vuserId))
+  return vuserId === filter
+}
+
 export function filterDebugLogs(
   logs: ScriptDebugLogEntry[],
   clearedAt: number,
   level: ScriptDebugLogLevel | 'all',
   search: string,
+  vuserFilter: DebugVUserFilter = 'all',
 ): ScriptDebugLogEntry[] {
   const searchText = search.trim().toLowerCase()
   return logs
     .slice(clearedAt)
+    .filter(entry => matchesDebugVUserFilter(entry.vuser_id, vuserFilter))
     .filter(entry => level === 'all' || debugLogLevelWeight(entry.level) <= debugLogLevelWeight(level))
     .filter(entry => !searchText || formatDebugLogEntry(entry).toLowerCase().includes(searchText))
 }
@@ -127,15 +139,18 @@ function loadPaneSize(kind: DebuggerResizeKind): number {
 }
 
 function debuggerVarsMaximum(target: HTMLElement): number {
+  const zoom = dashboardZoom()
   const shell = target.closest('.debugger-shell') as HTMLElement | null
-  const shellWidth = shell?.getBoundingClientRect().width || window.innerWidth
-  const railWidth = shell?.querySelector<HTMLElement>('.debugger-rail')?.getBoundingClientRect().width || DEBUGGER_LAYOUT_DEFAULTS.rail
+  const shellRectWidth = shell?.getBoundingClientRect().width || 0
+  const shellWidth = (shellRectWidth > 0 ? shellRectWidth : window.innerWidth) / zoom
+  const railRectWidth = shell?.querySelector<HTMLElement>('.debugger-rail')?.getBoundingClientRect().width || 0
+  const railWidth = railRectWidth > 0 ? railRectWidth / zoom : DEBUGGER_LAYOUT_DEFAULTS.rail
   return Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, Math.round(shellWidth - railWidth - 100))
 }
 
 function debuggerBottomMaximum(): number {
   const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight
-  return Math.max(DEBUGGER_LAYOUT_LIMITS.bottom.min, Math.round(viewportHeight * 0.5))
+  return Math.max(DEBUGGER_LAYOUT_LIMITS.bottom.min, Math.round((viewportHeight * 0.5) / dashboardZoom()))
 }
 
 function currentDebugAncestorKeys(action?: ScriptDebugAction): Set<string> {
@@ -179,15 +194,30 @@ export function useScriptReplayDebuggerController({
   replaying,
   scriptId,
 }: UseScriptReplayDebuggerControllerOptions) {
-  const [debugBreakpoints, setDebugBreakpoints] = useState<ScriptDebugBreakpoint[]>([])
+  const [debugBreakpoints, rawSetDebugBreakpoints] = useState<ScriptDebugBreakpoint[]>([])
+  const debugBreakpointsRef = useRef<ScriptDebugBreakpoint[]>(debugBreakpoints)
+  debugBreakpointsRef.current = debugBreakpoints
+  const setDebugBreakpoints = useCallback((update: SetStateAction<ScriptDebugBreakpoint[]>) => {
+    const next = typeof update === 'function' ? update(debugBreakpointsRef.current) : update
+    debugBreakpointsRef.current = next
+    rawSetDebugBreakpoints(next)
+  }, [])
   const [debuggerTab, setDebuggerTab] = useState<DebuggerTab>('variables')
   const [debuggerSettingsOpen, setDebuggerSettingsOpen] = useState(false)
   const [debuggerReadinessOpen, setDebuggerReadinessOpen] = useState(false)
+  const [debuggerRailCollapsed, setDebuggerRailCollapsed] = useState(() => {
+    try { return window.localStorage.getItem('debuggerRailCollapsed') === 'true' } catch { return false }
+  })
   const [debugDetailCollapsed, setDebugDetailCollapsed] = useState(false)
+  const [narrowPane, setNarrowPane] = useState<DebuggerNarrowPane>('editor')
   const [debuggerBottomTab, setDebuggerBottomTab] = useState<DebuggerBottomTab>('console')
   const [debugRawLevel, setDebugRawLevel] = useState<ScriptDebugLogLevel | 'all'>('all')
+  const [debugVUserFilter, setDebugVUserFilter] = useState<DebugVUserFilter>('all')
   const [debugRawSearch, setDebugRawSearch] = useState('')
   const [debugRawAutoScroll, setDebugRawAutoScroll] = useState(true)
+  useEffect(() => {
+    setDebugVUserFilter('all')
+  }, [browserReplaySession?.id, scriptId])
   const [debugRawClearedAt, setDebugRawClearedAt] = useState(0)
   const [debugRailFilter, setDebugRailFilter] = useState('')
   const [expandedDebugSequences, setExpandedDebugSequences] = useState<Set<string>>(() => new Set())
@@ -195,7 +225,7 @@ export function useScriptReplayDebuggerController({
   const [debuggerVarsWidth, setDebuggerVarsWidth] = useState(() => loadPaneSize('vars'))
   const [debuggerDetailElement, setDebuggerDetailElement] = useState<HTMLElement | null>(null)
   const [debuggerVarsActualWidth, setDebuggerVarsActualWidth] = useState<number | null>(null)
-  const [debuggerVarsMaximumWidth, setDebuggerVarsMaximumWidth] = useState(() => Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, window.innerWidth - 100))
+  const [debuggerVarsMaximumWidth, setDebuggerVarsMaximumWidth] = useState(() => Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, Math.round(window.innerWidth / dashboardZoom() - 100)))
   const [debuggerBottomHeight, setDebuggerBottomHeight] = useState(() => loadPaneSize('bottom'))
   const [debuggerBottomMaximumHeight, setDebuggerBottomMaximumHeight] = useState(() => debuggerBottomMaximum())
   const [activeDebuggerResize, setActiveDebuggerResize] = useState<DebuggerResizeKind | null>(null)
@@ -225,8 +255,8 @@ export function useScriptReplayDebuggerController({
     ? debugStepPathKey(currentDebugAction.phase, currentDebugAction.action_index, currentDebugAction.step_path ?? [])
     : null
   const debugFilteredLogs = useMemo(
-    () => filterDebugLogs(browserReplaySession?.logs || [], debugRawClearedAt, debugRawLevel, debugRawSearch),
-    [browserReplaySession?.logs, debugRawClearedAt, debugRawLevel, debugRawSearch],
+    () => filterDebugLogs(browserReplaySession?.logs || [], debugRawClearedAt, debugRawLevel, debugRawSearch, debugVUserFilter),
+    [browserReplaySession?.logs, debugRawClearedAt, debugRawLevel, debugRawSearch, debugVUserFilter],
   )
   const debugRawOutputText = useMemo(() => debugFilteredLogs.map(formatDebugLogEntry).join('\n\n'), [debugFilteredLogs])
   const debuggerStatusState = deriveDebuggerStatus(replaying, browserReplaySession?.status === 'paused', replayReport)
@@ -262,7 +292,16 @@ export function useScriptReplayDebuggerController({
     const updateBottomMax = () => setDebuggerBottomMaximumHeight(debuggerBottomMaximum())
     updateBottomMax()
     window.addEventListener('resize', updateBottomMax)
-    return () => window.removeEventListener('resize', updateBottomMax)
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updateBottomMax)
+    if (rootStyleObserver) {
+      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    }
+    return () => {
+      window.removeEventListener('resize', updateBottomMax)
+      rootStyleObserver?.disconnect()
+    }
   }, [])
 
   // Keep the splitter's accessible value in sync with the rendered track when
@@ -271,7 +310,7 @@ export function useScriptReplayDebuggerController({
   useEffect(() => {
     if (!debuggerDetailElement || debugDetailCollapsed) return
     const updateSize = () => {
-      const width = debuggerDetailElement.getBoundingClientRect().width
+      const width = debuggerDetailElement.getBoundingClientRect().width / dashboardZoom()
       setDebuggerVarsActualWidth(width > 0 ? Math.round(width) : null)
       setDebuggerVarsMaximumWidth(debuggerVarsMaximum(debuggerDetailElement))
     }
@@ -281,8 +320,18 @@ export function useScriptReplayDebuggerController({
     observer?.observe(debuggerDetailElement)
     const shell = debuggerDetailElement.closest('.debugger-shell')
     if (shell) observer?.observe(shell)
-    return () => { window.removeEventListener('resize', updateSize); observer?.disconnect() }
-  }, [debugDetailCollapsed, debuggerDetailElement, debuggerRailWidth])
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updateSize)
+    if (rootStyleObserver) {
+      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    }
+    return () => {
+      window.removeEventListener('resize', updateSize)
+      observer?.disconnect()
+      rootStyleObserver?.disconnect()
+    }
+  }, [debugDetailCollapsed, debuggerDetailElement, debuggerRailCollapsed, debuggerRailWidth])
 
   useEffect(() => {
     if (!debugRawAutoScroll || !debugRawOutputRef.current) return
@@ -300,8 +349,13 @@ export function useScriptReplayDebuggerController({
   if (loadedBreakpointKey !== breakpointStorageKey) {
     setLoadedBreakpointKey(breakpointStorageKey)
     const stored = breakpointStorageKey ? readStoredBreakpoints(breakpointStorageKey) : null
-    if (stored) setDebugBreakpoints(stored)
-    else if (loadedBreakpointKey !== null) setDebugBreakpoints([])
+    if (stored) {
+      debugBreakpointsRef.current = stored
+      rawSetDebugBreakpoints(stored)
+    } else if (loadedBreakpointKey !== null) {
+      debugBreakpointsRef.current = []
+      rawSetDebugBreakpoints([])
+    }
   }
   useEffect(() => {
     if (!breakpointStorageKey || loadedBreakpointKey !== breakpointStorageKey) return
@@ -314,6 +368,7 @@ export function useScriptReplayDebuggerController({
       const target = event.target as Node
       if (debuggerSettingsRef.current?.contains(target)) return
       if (debuggerSettingsBtnRef.current?.contains(target)) return
+      if (target instanceof Element && target.closest('[data-debug-options-trigger]')) return
       setDebuggerSettingsOpen(false)
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -358,7 +413,12 @@ export function useScriptReplayDebuggerController({
     const limits = DEBUGGER_LAYOUT_LIMITS[kind]
     const step = limits.step * (event.shiftKey ? 2 : 1)
     const maxBottom = debuggerBottomMaximum()
-    const currentValue = kind === 'rail' ? debuggerRailWidth : kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || debuggerVarsWidth) : Math.min(maxBottom, debuggerBottomHeight)
+    const rawVarsWidth = kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || 0) : 0
+    const currentValue = kind === 'rail'
+      ? debuggerRailWidth
+      : kind === 'vars'
+        ? (rawVarsWidth > 0 ? rawVarsWidth / dashboardZoom() : debuggerVarsWidth)
+        : Math.min(maxBottom, debuggerBottomHeight)
     let nextValue: number | null = null
     if (kind === 'bottom') {
       if (event.key === 'ArrowUp') nextValue = currentValue + step
@@ -380,41 +440,61 @@ export function useScriptReplayDebuggerController({
   }, [debuggerBottomHeight, debuggerRailWidth, debuggerVarsWidth])
 
   const startDebuggerDrag = useCallback((kind: DebuggerResizeKind, event: ReactPointerEvent<HTMLElement>) => {
+    const zoom = dashboardZoom()
     const startX = event.clientX
     const startY = event.clientY
     const startRail = debuggerRailWidth
-    const startVars = kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || debuggerVarsWidth) : debuggerVarsWidth
+    const rawVarsWidth = kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || 0) : 0
+    const startVars = kind === 'vars'
+      ? (rawVarsWidth > 0 ? rawVarsWidth / zoom : debuggerVarsWidth)
+      : debuggerVarsWidth
     const maxBottom = kind === 'bottom' ? debuggerBottomMaximum() : 0
     const startBottom = kind === 'bottom' ? Math.min(maxBottom, debuggerBottomHeight) : debuggerBottomHeight
     const maxVars = kind === 'vars' ? debuggerVarsMaximum(event.currentTarget) : 0
     const started = startPointerDrag(event, {
       cursor: kind === 'bottom' ? 'row-resize' : 'col-resize',
       onMove: moveEvent => {
-        if (kind === 'rail') setDebuggerRailWidth(clampDebuggerPaneSize('rail', startRail + (moveEvent.clientX - startX)))
-        else if (kind === 'vars') setDebuggerVarsWidth(Math.min(maxVars, clampDebuggerPaneSize('vars', startVars - (moveEvent.clientX - startX))))
-        else setDebuggerBottomHeight(Math.min(maxBottom, clampDebuggerPaneSize('bottom', startBottom - (moveEvent.clientY - startY))))
+        if (kind === 'rail') setDebuggerRailWidth(clampDebuggerPaneSize('rail', startRail + (moveEvent.clientX - startX) / zoom))
+        else if (kind === 'vars') setDebuggerVarsWidth(Math.min(maxVars, clampDebuggerPaneSize('vars', startVars - (moveEvent.clientX - startX) / zoom)))
+        else setDebuggerBottomHeight(Math.min(maxBottom, clampDebuggerPaneSize('bottom', startBottom - (moveEvent.clientY - startY) / zoom)))
       },
       onEnd: () => setActiveDebuggerResize(null),
     })
     if (started) setActiveDebuggerResize(kind)
   }, [debuggerBottomHeight, debuggerRailWidth, debuggerVarsWidth])
 
+  useEffect(() => {
+    try { window.localStorage.setItem('debuggerRailCollapsed', String(debuggerRailCollapsed)) } catch { /* storage may be unavailable */ }
+  }, [debuggerRailCollapsed])
+
+  const resetDebuggerPaneSize = useCallback((kind: DebuggerResizeKind) => {
+    if (kind === 'rail') setDebuggerRailWidth(DEBUGGER_LAYOUT_DEFAULTS.rail)
+    else if (kind === 'vars') setDebuggerVarsWidth(DEBUGGER_LAYOUT_DEFAULTS.vars)
+    else setDebuggerBottomHeight(DEBUGGER_LAYOUT_DEFAULTS.bottom)
+  }, [])
+
   const resetLayout = useCallback(() => {
     setDebuggerRailWidth(DEBUGGER_LAYOUT_DEFAULTS.rail)
     setDebuggerVarsWidth(DEBUGGER_LAYOUT_DEFAULTS.vars)
     setDebuggerBottomHeight(DEBUGGER_LAYOUT_DEFAULTS.bottom)
+    setDebuggerRailCollapsed(false)
     setDebugDetailCollapsed(false)
   }, [])
 
   return {
     resetLayout,
+    resetDebuggerPaneSize,
     activeDebuggerResize,
     currentDebugAction,
     currentDebugAncestorKeys: currentDebugAncestorKeySet,
     currentDebugActionKey,
     currentDebugStepKey,
     debugBreakpoints,
+    debugBreakpointsRef,
+    debuggerRailCollapsed,
     debugDetailCollapsed,
+    setDebuggerRailCollapsed,
+    narrowPane,
     debugEvents,
     debugFilteredLogs,
     debuggerBottomHeight,
@@ -439,6 +519,7 @@ export function useScriptReplayDebuggerController({
     debugRawOutputRef,
     debugRawOutputText,
     debugRawSearch,
+    debugVUserFilter,
     debugRowPositionByKey,
     effectiveExpandedDebugSequences,
     eventIndexByLocation,
@@ -449,6 +530,7 @@ export function useScriptReplayDebuggerController({
     selectedReplayEventIndex,
     setDebugBreakpoints,
     setDebugDetailCollapsed,
+    setNarrowPane,
     setDebuggerBottomTab,
     setDebuggerReadinessOpen,
     setDebuggerSettingsOpen,
@@ -458,6 +540,7 @@ export function useScriptReplayDebuggerController({
     setDebugRawClearedAt,
     setDebugRawLevel,
     setDebugRawSearch,
+    setDebugVUserFilter,
     startDebuggerDrag,
     toggleDebugSequenceExpanded,
   }

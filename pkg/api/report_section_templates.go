@@ -100,6 +100,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     .verdict-body { padding: 14px 20px; font-size: 13.5px; background: var(--good-bg); flex: 1; border-left: 3px solid var(--good); line-height: 1.5; }
     .verdict-body.conditional { background: var(--warn-bg); border-left-color: var(--warn); }
     .verdict-body.fail { background: var(--bad-bg); border-left-color: var(--bad); }
+    .verdict-note { margin: 6px 0 14px; color: var(--slate); font-size: 12.5px; }
     .outcome-pill { display: inline-block; padding: 4px 10px; border-radius: 999px; background: var(--good-bg); color: var(--good); font-weight: 700; }
     .outcome-pill.fail { background: var(--bad-bg); color: var(--bad); }
     .outcome-pill.conditional { background: var(--warn-bg); color: var(--warn); }
@@ -119,12 +120,14 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     th { overflow-wrap: break-word; background: var(--silver); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--slate); }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     td.nowrap, th.nowrap { overflow-wrap: normal; white-space: nowrap; }
+    /* A captured table's numbers never break inside a figure. */
+    .captured-table td.num { overflow-wrap: normal; white-space: nowrap; }
     tr:last-child td { border-bottom: 0; }
     .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
     .pill.pass, .pill.good { background: var(--good-bg); color: var(--good); }
     .pill.warn { background: var(--warn-bg); color: var(--warn); }
     .pill.fail, .pill.bad { background: var(--bad-bg); color: var(--bad); }
-    .pill.info, .pill.na { background: var(--info-bg); color: var(--info); }
+    .pill.info, .pill.na, .pill.not_observed, .pill.no_sla { background: var(--info-bg); color: var(--info); }
     .analyst { margin: 6px 0 14px; }
     .analyst p { margin: 0 0 8px; white-space: pre-wrap; }
     .muted, .section-copy { color: var(--slate); }
@@ -196,7 +199,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
   <div class="doc-badge">
     Run <span>{{reportRunName .Data.Report}}</span><br>
     Execution <span class="mono">{{executionLabel .Data.Report.Manifest.TerminationReason}}</span><br>
-    Generated <span class="mono">{{formatTime .Data.GeneratedAt}}</span>
+    Generated <span class="mono">{{.Data.Time .Data.GeneratedAt}}</span>
   </div>
 </div>
 <div class="header-rule"></div>
@@ -206,11 +209,12 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
 <div class="eyebrow">{{.Data.Profile.Label}} report</div>
 <h1>{{if .Data.Annotations.Title}}{{.Data.Annotations.Title}}{{else}}{{.Data.Report.Manifest.TestName}}{{end}}</h1>
 <p class="subtitle">Performance results for <strong>{{reportRunName .Data.Report}}</strong>.{{if .Data.Annotations.PreparedBy}} Prepared by {{.Data.Annotations.PreparedBy}}.{{end}}</p>
+{{with .Data.TimeZoneNote}}<p class="subtitle" data-report-time-zone>{{.}}</p>{{end}}
 
 <div class="meta-strip">
   <div class="meta-cell"><b>Environment</b><span>{{reportEnvironment .Data.Report}}</span></div>
-  <div class="meta-cell"><b>Ended</b><span>{{formatTime .Data.Report.Manifest.CompletedAt}}</span></div>
-  <div class="meta-cell"><b>Peak load</b><span>{{.Data.Report.Overview.PeakActiveVUsers}} VUsers · {{formatFloat (headline .Data.Report).PeakTPS}} attempts/s</span></div>
+  <div class="meta-cell"><b>Ended</b><span>{{.Data.Time .Data.Report.Manifest.CompletedAt}}</span></div>
+  <div class="meta-cell"><b>Peak load</b><span>{{with kpis .Data.Report}}{{(.Tile "vusersPeak").Value}} VUsers · {{.ThroughputTile.Value}}{{end}}</span></div>
   <div class="meta-cell"><b>Profile</b><span>{{.Data.Profile.Label}}</span></div>
 </div>
 
@@ -218,13 +222,14 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
   <h2 id="review-summary-heading">Review summary</h2>
   <div class="review-summary-status {{if .Data.Verdict.Failed}}fail{{else if .Data.Verdict.Conditional}}conditional{{end}}">{{.Data.Verdict.Status}}</div>
   <p>{{.Data.Verdict.Explanation}}</p>
+  {{with .Data.Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
   <div class="review-summary-grid">
     <div><b>Run</b><span>{{reportRunName .Data.Report}}</span></div>
     <div><b>Environment</b><span>{{reportEnvironment .Data.Report}}</span></div>
     <div><b>Evidence coverage</b><span>{{f0 .Data.Report.Completeness.ScorePct}}% · {{tokenLabel .Data.Report.Completeness.Status}}</span></div>
     {{if eq .Data.Profile.ID "audit"}}<div><b>Artifact integrity</b><span>{{if .Data.Report.Integrity}}{{.Data.Report.Integrity.Status}}{{else}}Not verified{{end}}</span></div>{{end}}
     {{if ne .Data.Profile.ID "audit"}}
-    {{with headline .Data.Report}}<div><b>Error rate</b><span>{{formatPercent .ErrorPct}} · {{hint .Errors}} of {{hint .Transactions}} ({{.Label}})</span></div>{{end}}
+    {{with kpis .Data.Report}}<div><b>Error rate</b><span>{{(.Tile "errorRate").Value}} · {{hint .Errors}} of {{hint .Count}} ({{.Label}} · whole run)</span></div>{{end}}
     <div><b>Peak load</b><span>{{.Data.Report.Overview.PeakActiveVUsers}} VUsers</span></div>
     {{end}}
   </div>
@@ -250,7 +255,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
 
 <footer class="page-footer">
   <span>APEX Load · Performance Test Results Analysis</span>
-  <span class="mono">{{.Data.Report.SchemaVersion}} · generated {{formatTime .Data.GeneratedAt}}{{if .Data.Annotations.UpdatedBy}} · commentary by {{.Data.Annotations.UpdatedBy}}{{end}}</span>
+  <span class="mono">{{.Data.Report.SchemaVersion}} · generated {{.Data.Time .Data.GeneratedAt}}{{if .Data.Annotations.UpdatedBy}} · commentary by {{.Data.Annotations.UpdatedBy}}{{end}}</span>
 </footer>
 </div>
 </body>
@@ -271,22 +276,24 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="verdict-badge {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</div>
   <div class="verdict-body {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Explanation}}</div>
 </div>
+{{with .Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
 {{if .AnalystAssessmentInVerdict}}<p class="analyst-assessment">Analyst assessment: {{.Annotations.VerdictOverride}}{{with .Annotations.VerdictExplanation}} — {{.}}{{end}}. Assessment author: {{with .Annotations.VerdictAuthor}}{{.}}{{else}}Not provided{{end}}.</p>{{end}}
 {{end}}
 
 {{define "official_outcome"}}
 <h2>{{sectionTitle "official_outcome"}}</h2>
 <p><span class="outcome-pill {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</span> {{.Verdict.Explanation}}</p>
+{{with .Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
 {{end}}
 
 {{define "executive_overview"}}
 <h2>{{sectionTitle "executive_overview"}}</h2>
-{{with headline .Report}}<p class="kpi-basis">Headline metrics: {{.Label}}</p>
+{{with kpis .Report}}<p class="kpi-basis">Headline metrics: {{.Label}} · whole run</p>
 <div class="kpis">
-  <div class="kpi"><b>Peak TPS (attempts/s)</b><div class="v">{{formatFloat .PeakTPS}}</div></div>
-  <div class="kpi"><b>P95 latency</b><div class="v">{{approx .PercentileQuality}}{{fms .P95Ms}}</div></div>
-  <div class="kpi {{if gt .ErrorPct 0.0}}warn{{end}}"><b>Error rate</b><div class="v">{{formatPercent .ErrorPct}}</div></div>
-  <div class="kpi"><b>Peak VUsers</b><div class="v">{{$.Report.Overview.PeakActiveVUsers}}</div></div>
+  {{with .ThroughputTile}}<div class="kpi"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
+  {{with .Tile "p95"}}<div class="kpi"><b>{{.Label}}</b><div class="v">{{approx .Quality}}{{.Value}}</div></div>{{end}}
+  {{with .Tile "errorRate"}}<div class="kpi {{if .Warn}}warn{{end}}"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
+  {{with .Tile "vusersPeak"}}<div class="kpi"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
 </div>{{end}}
 <div class="analyst">
   {{if .Annotations.ExecutiveNarrative}}<p>{{.Annotations.ExecutiveNarrative}}</p>{{end}}
@@ -302,31 +309,29 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   {{with index .Annotations.SectionComments "overview"}}<p>{{.}}</p>{{end}}
 </div>
 <h3>Run at a glance</h3>
-{{with headline .Report}}<p class="kpi-basis">Headline metrics: {{.Label}}</p>
+{{with kpis .Report}}<p class="kpi-basis">Headline metrics: {{.Label}} · whole run</p>
 <div class="kpis">
-  <div class="kpi"><b>Peak TPS (attempts/s)</b><div class="v">{{formatFloat .PeakTPS}}</div><div class="d">{{if gt $.Report.Overview.PeakTargetTPS 0.0}}target {{formatFloat $.Report.Overview.PeakTargetTPS}} TPS{{else}}observed peak{{end}}</div></div>
-  <div class="kpi"><b>P95 latency</b><div class="v">{{approx .PercentileQuality}}{{fms .P95Ms}}</div><div class="d">avg {{fms .AvgResponseMs}}</div></div>
-  <div class="kpi {{if gt .ErrorPct 0.0}}warn{{end}}"><b>Error rate</b><div class="v">{{formatPercent .ErrorPct}}</div><div class="d">{{hint .Errors}} of {{hint .Transactions}}</div></div>
-  <div class="kpi"><b>Archive records</b><div class="v">{{hint $.Report.Overview.Transactions}}</div><div class="d">peak {{$.Report.Overview.PeakActiveVUsers}} VUsers</div></div>
+  {{range .Tiles}}<div class="kpi {{if .Warn}}warn{{end}}"><b>{{.Label}}</b><div class="v">{{approx .Quality}}{{.Value}}</div></div>
+  {{end}}
 </div>
-<table>
-<caption>Table — Run summary ({{.Label}})</caption>
+{{$kpis := .}}{{with headline $.Report}}<table>
+<caption>Table — Run summary ({{$kpis.Label}} · whole run)</caption>
 <thead><tr><th>Metric</th><th class="num">Value</th><th>Metric</th><th class="num">Value</th></tr></thead>
 <tbody>
-<tr><td>P50 / P90 / P99</td><td class="num">{{approx .PercentileQuality}}{{f0 .P50Ms}} / {{f0 .P90Ms}} / {{f0 .P99Ms}} ms</td><td>Peak concurrent VUsers</td><td class="num">{{$.Report.Overview.PeakActiveVUsers}}</td></tr>
-<tr><td>Peak TPS (attempts/s)</td><td class="num">{{formatFloat .PeakTPS}}</td><td>Load generators</td><td class="num">{{if gt $.GeneratorCount 0}}{{$.GeneratorCount}}{{else}}Not recorded{{end}}</td></tr>
-<tr><td>Response range</td><td class="num">{{f0 .MinResponseMs}}–{{f0 .MaxResponseMs}} ms</td><td>Evidence coverage</td><td class="num">{{f0 $.Report.Completeness.ScorePct}}%</td></tr>
-<tr><td>Interval summaries</td><td class="num">{{hint $.Report.Overview.IntervalSummaries}}</td><td>Resource samples</td><td class="num">{{hint $.Report.Overview.ResourceSamples}}</td></tr>
-</tbody></table>{{end}}
+<tr><td>P50 / P90 / P99 (ms)</td><td class="num">{{approx .PercentileQuality}}{{f0 .P50Ms}} / {{f0 .P90Ms}} / {{f0 .P99Ms}}</td><td>Count</td><td class="num">{{hint $kpis.Count}} ({{hint $kpis.Errors}} errors)</td></tr>
+<tr><td>{{$kpis.ThroughputTile.Label}}</td><td class="num">{{$kpis.ThroughputTile.Value}}</td><td>Load generators</td><td class="num">{{if gt $.GeneratorCount 0}}{{$.GeneratorCount}}{{else}}Not recorded{{end}}</td></tr>
+<tr><td>Response range (ms)</td><td class="num">{{f0 .MinResponseMs}}–{{f0 .MaxResponseMs}}</td><td>Evidence coverage</td><td class="num">{{f0 $.Report.Completeness.ScorePct}}%</td></tr>
+<tr><td>Interval summaries</td><td class="num">{{hint $.Report.Overview.IntervalSummaries}}</td><td>Archive records</td><td class="num">{{hint $.Report.Overview.Transactions}}</td></tr>
+</tbody></table>{{end}}{{end}}
 {{end}}
 
 {{define "sla_rollup"}}
 <h2>{{sectionTitle "sla_rollup"}}</h2>
 {{if .TransactionResponseTimeSLAResults}}
 <table>
-  <caption>Transaction response-time SLA (95% of successful samples required)</caption>
-  <thead><tr><th>Group</th><th>Transaction</th><th class="num">Threshold</th><th class="num">Eligible</th><th class="num">Excluded errors</th><th class="num">Missed</th><th class="num">Missed %</th><th>Result</th></tr></thead>
-  <tbody>{{range .TransactionResponseTimeSLAResults}}<tr><td>{{.Group}}</td><td>{{if .Transaction}}{{.Transaction}}{{else}}No named transaction observed{{end}}</td><td class="num">{{f0 .ThresholdMs}} ms</td><td class="num">{{hint .EligibleSuccessCount}}</td><td class="num">{{hint .ExcludedErrorCount}}</td><td class="num">{{hint .MissedCount}}</td><td class="num">{{formatPercent .MissedPct}}</td><td><span class="pill {{.Status}}">{{.Status}}</span></td></tr>{{end}}</tbody>
+  <caption>Transaction response-time SLA (per-group and per-transaction thresholds)</caption>
+  <thead><tr><th>Group</th><th>Transaction</th><th class="num">Threshold</th><th class="num">Eligible</th><th class="num">Excluded errors</th><th class="num">Missed</th><th class="num">Missed %</th><th class="num">Required met %</th><th>Result</th></tr></thead>
+  <tbody>{{range .TransactionResponseTimeSLAResults}}<tr><td>{{.Group}}</td><td>{{if .Transaction}}{{.Transaction}}{{else}}No named transaction observed{{end}}</td><td class="num">{{f0 .ThresholdMs}} ms</td><td class="num">{{hint .EligibleSuccessCount}}</td><td class="num">{{hint .ExcludedErrorCount}}</td><td class="num">{{hint .MissedCount}}</td><td class="num">{{formatPercent .MissedPct}}</td><td class="num">{{formatPercent .RequiredMetPct}}</td><td><span class="pill {{.Status}}">{{.Status}}</span></td></tr>{{end}}</tbody>
 </table>
 {{end}}
 <table>
@@ -344,6 +349,13 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{with .MetricSLAs}}{{if .Rows}}
+<table>
+  <caption>Metric SLAs</caption>
+  <thead><tr><th>Result</th><th>Metric SLA</th><th class="num">Observed</th><th class="num">Limit</th></tr></thead>
+  <tbody>{{range .Rows}}<tr><td><span class="pill {{.PillClass}}">{{.StatusLabel}}</span></td><td>{{.Sentence}}{{with .Scope}}<div class="muted">{{.}}</div>{{end}}</td><td class="num">{{.Observed}}</td><td class="num">{{.Limit}}</td></tr>{{end}}</tbody>
+</table>
+{{end}}{{end}}
 {{with index .Annotations.SectionComments "sla"}}<div class="analyst"><p>{{.}}</p></div>{{end}}
 {{end}}
 
@@ -373,6 +385,13 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{with .MetricSLAs}}{{if .Rows}}
+<table>
+<caption>Metric SLAs (route latency and monitored metrics, judged when the run ended)</caption>
+<thead><tr><th>Metric SLA</th><th>Origin</th><th>Severity</th><th class="num">Observed</th><th class="num">Limit</th><th class="num">Coverage</th><th>Series</th><th>Result</th></tr></thead>
+<tbody>{{range .Rows}}<tr><td>{{.Sentence}}{{with .Scope}}<div class="muted">{{.}}</div>{{end}}{{with .Message}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Origin}}</td><td>{{.Severity}}</td><td class="num">{{.Observed}}</td><td class="num">{{.Limit}}</td><td class="num">{{.Coverage}}</td><td>{{.SeriesSummary}}</td><td><span class="pill {{.PillClass}}">{{.StatusLabel}}</span></td></tr>{{range .Series}}<tr class="muted"><td colspan="3">↳ {{.Label}}{{with .Message}} — {{.}}{{end}}</td><td class="num">{{.Observed}}</td><td></td><td class="num">{{.Coverage}}</td><td class="num">{{.Samples}} samples</td><td>{{.StatusLabel}}</td></tr>{{end}}{{with .SeriesNote}}<tr class="muted"><td colspan="8">{{.}}</td></tr>{{end}}{{end}}</tbody>
+</table>
+{{end}}{{with .NotApplicableLine}}<p class="muted">{{.}}</p>{{end}}{{end}}
 {{with index .Annotations.SectionComments "sla"}}<div class="analyst"><p>{{.}}</p></div>{{end}}
 {{end}}
 
@@ -392,7 +411,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Timestamp</th><th>Label</th><th>Author</th><th>Context</th></tr></thead>
   <tbody>
   {{range .Report.TimelineAnnotations}}
-  <tr><td>{{formatTime .Timestamp}}</td><td>{{.Label}}</td><td>{{.CreatedBy}}</td><td>{{if .Text}}{{.Text}}{{else}}—{{end}}</td></tr>
+  <tr><td>{{$.Time .Timestamp}}</td><td>{{.Label}}</td><td>{{.CreatedBy}}</td><td>{{if .Text}}{{.Text}}{{else}}—{{end}}</td></tr>
   {{end}}
   </tbody>
 </table>
@@ -479,7 +498,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <p class="muted">Release: {{if .ReleaseName}}{{.ReleaseName}}{{else}}{{.ReleaseID}}{{end}}.</p>
 <p class="muted">Metric population: {{if eq .Current.MetricPopulation "transaction"}}named transaction attempts{{else}}Unknown (legacy archive records){{end}}.</p>
   {{if .HasBaseline}}
-  <p class="muted">This run vs the prior run in release <strong>{{if .ReleaseName}}{{.ReleaseName}}{{else}}{{.ReleaseID}}{{end}}</strong> (baseline {{if .Baseline.RunName}}{{.Baseline.RunName}}{{else}}{{.Baseline.RunID}}{{end}}{{if not .Baseline.CompletedAt.IsZero}}, completed {{formatTime .Baseline.CompletedAt}}{{end}}; {{.RunCount}} archived {{if eq .RunCount 1}}run{{else}}runs{{end}}).</p>
+  <p class="muted">This run vs the prior run in release <strong>{{if .ReleaseName}}{{.ReleaseName}}{{else}}{{.ReleaseID}}{{end}}</strong> (baseline {{if .Baseline.RunName}}{{.Baseline.RunName}}{{else}}{{.Baseline.RunID}}{{end}}{{if not .Baseline.CompletedAt.IsZero}}, completed {{$.Time .Baseline.CompletedAt}}{{end}}; {{.RunCount}} archived {{if eq .RunCount 1}}run{{else}}runs{{end}}).</p>
   <table>
     <thead><tr><th>Metric</th><th class="num">Prior run</th><th class="num">This run</th><th class="num">Change</th></tr></thead>
     <tbody>
@@ -540,7 +559,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Adopted at</th><th>Generation</th><th class="num">Unobserved gap (s)</th><th class="num">Generators adopted</th><th class="num">Finished during gap</th></tr></thead>
   <tbody>
     {{range .Failovers}}
-    <tr><td>{{formatTime .AdoptedAt}}</td><td>{{.PriorGeneration}} → {{.Generation}}</td><td class="num">{{if .GapSeconds}}{{formatFloat .GapSeconds}}{{else}}n/a{{end}}</td><td class="num">{{.AdoptedGenerators}}</td><td class="num">{{.CompletedGenerators}}</td></tr>
+    <tr><td>{{$.Time .AdoptedAt}}</td><td>{{.PriorGeneration}} → {{.Generation}}</td><td class="num">{{if or .GapSeconds .LastObservedAt}}{{formatFloat .GapSeconds}}{{else}}n/a{{end}}</td><td class="num">{{.AdoptedGenerators}}</td><td class="num">{{.CompletedGenerators}}</td></tr>
     {{end}}
   </tbody>
 </table>
@@ -672,10 +691,10 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "summary_timeline"}}</h2>
 {{if .Report.SummaryTimeline}}
 <table>
-  <thead><tr><th class="nowrap">Time (UTC)</th><th class="num">Active VUsers</th><th class="num">TPS</th><th class="num">Target TPS</th><th class="num">Gap</th><th class="num">P95 (ms)</th><th class="num">Error rate</th><th class="num">Transactions</th><th class="num">Errors</th></tr></thead>
+  <thead><tr><th class="nowrap">Time ({{$.TimeZoneLabel}})</th><th class="num">Active VUsers</th><th class="num">TPS</th><th class="num">Target TPS</th><th class="num">Gap</th><th class="num">P95 (ms)</th><th class="num">Error rate</th><th class="num">Transactions</th><th class="num">Errors</th></tr></thead>
   <tbody>
     {{range .Report.SummaryTimeline}}
-    <tr><td class="nowrap">{{clockTime .Timestamp}}</td><td class="num">{{.ActiveVUsers}}</td><td class="num">{{formatFloat .TPS}}</td><td class="num">{{formatFloat .TargetTPS}}</td><td class="num"><span class="pill {{if .ThroughputTargetMissed}}fail{{else}}pass{{end}}">{{formatPercent .ThroughputGapPct}}</span></td><td class="num">{{if .HasP95}}{{f0 .P95Ms}}{{else}}Not recorded{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{hint .TotalTx}}</td><td class="num">{{hint .TotalErrors}}</td></tr>
+    <tr><td class="nowrap">{{$.Clock .Timestamp}}</td><td class="num">{{.ActiveVUsers}}</td><td class="num">{{formatFloat .TPS}}</td><td class="num">{{formatFloat .TargetTPS}}</td><td class="num"><span class="pill {{if .ThroughputTargetMissed}}fail{{else}}pass{{end}}">{{formatPercent .ThroughputGapPct}}</span></td><td class="num">{{if .HasP95}}{{f0 .P95Ms}}{{else}}Not recorded{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{hint .TotalTx}}</td><td class="num">{{hint .TotalErrors}}</td></tr>
     {{end}}
   </tbody>
 </table>
@@ -744,6 +763,49 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 </table>
 {{end}}
 {{else}}<p class="muted">No LLM inference telemetry was captured for this run.</p>{{end}}
+{{end}}
+
+{{define "insights"}}
+<h2>{{sectionTitle "insights"}}</h2>
+{{with .InsightsView}}
+{{if .Insights}}<p class="section-copy">Rule-based findings the run's data supports, each stated with its numbers.</p>
+<table>
+  <thead><tr><th>Severity</th><th>Finding</th></tr></thead>
+  <tbody>
+  {{range .Insights}}<tr><td class="nowrap"><span class="pill {{sevPill .Severity}}">{{sevLabel .Severity}}</span></td><td>{{.Sentence}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="muted">No rule-based findings were derived from this run.</p>{{end}}
+{{if .NotEvaluated}}<h3>Not evaluated</h3>
+<ul>{{range .NotEvaluated}}<li><strong>{{.Label}}</strong>: {{.Reason}}</li>{{end}}</ul>{{end}}
+{{end}}
+{{end}}
+
+{{define "scalability"}}
+<h2>{{sectionTitle "scalability"}}</h2>
+{{with .ScalabilityView}}
+<p class="section-copy">{{.Basis}}</p>
+<table>
+  <thead><tr><th class="num">Stage</th><th class="num">VUsers</th><th class="num">Throughput (/s)</th><th class="num">P95 (ms)</th><th>P95 group</th><th>Notes</th></tr></thead>
+  <tbody>
+  {{range .Rows}}<tr><td class="num">{{.Stage}}</td><td class="num">{{.VUsers}}</td><td class="num">{{.Throughput}}</td><td class="num">{{.P95}}</td><td>{{.P95Group}}</td><td>{{.Flags}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{range .Sentences}}<p>{{.}}</p>{{end}}
+{{else}}<p class="muted">No load stages were recorded for this run.</p>{{end}}
+{{end}}
+
+{{define "targets"}}
+<h2>{{sectionTitle "targets"}}</h2>
+{{with .TargetRows}}
+<p class="section-copy">The hosts and ports the run's requests called, by request count.</p>
+<table>
+  <thead><tr><th>Host</th><th class="num">Port</th><th>Protocol</th><th class="num">Requests</th><th class="num">Share</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td class="mono">{{.Host}}</td><td class="num">{{.Port}}</td><td>{{.Protocol}}</td><td class="num">{{.Requests}}</td><td class="num">{{.Share}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="muted">No request targets were recorded for this run.</p>{{end}}
 {{end}}
 
 {{define "time_anatomy"}}
@@ -845,7 +907,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Pattern</th><th class="num">Occurrences</th><th>First seen</th><th>Latest seen</th><th>Actions</th><th>Snapshot</th></tr></thead>
   <tbody>
     {{range .Report.ErrorPatterns}}
-    <tr><td>{{.Sample}}</td><td class="num">{{hint .Count}}</td><td>{{formatTime .FirstSeen}}</td><td>{{formatTime .LatestSeen}}</td><td>{{if .Actions}}{{join .Actions}}{{else}}n/a{{end}}</td><td>{{if .Snapshot}}retained{{else}}n/a{{end}}</td></tr>
+    <tr><td>{{.Sample}}</td><td class="num">{{hint .Count}}</td><td>{{$.Time .FirstSeen}}</td><td>{{$.Time .LatestSeen}}</td><td>{{if .Actions}}{{join .Actions}}{{else}}n/a{{end}}</td><td>{{if .Snapshot}}retained{{else}}n/a{{end}}</td></tr>
     {{end}}
   </tbody>
 </table>
@@ -1017,14 +1079,14 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h3>SOAP fault timeline</h3>
 <table>
   <thead><tr><th>Timestamp</th><th class="num">Total</th><th>Codes</th><th>Categories</th></tr></thead>
-  <tbody>{{range .SOAPFaultBuckets}}<tr><td>{{formatTime .Timestamp}}</td><td class="num">{{.Total}}</td><td>{{.Codes}}</td><td>{{.Categories}}</td></tr>{{end}}</tbody>
+  <tbody>{{range .SOAPFaultBuckets}}<tr><td>{{$.Time .Timestamp}}</td><td class="num">{{.Total}}</td><td>{{.Codes}}</td><td>{{.Categories}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
 {{if .SOAPPayloadBuckets}}
 <h3>SOAP payload timeline</h3>
 <table>
   <thead><tr><th>Timestamp</th><th class="num">Samples</th><th class="num">Avg request (KB)</th><th class="num">Avg response (KB)</th><th class="num">Avg envelope overhead (KB)</th><th class="num">Max envelope overhead (KB)</th></tr></thead>
-  <tbody>{{range .SOAPPayloadBuckets}}<tr><td>{{formatTime .Timestamp}}</td><td class="num">{{.Samples}}</td><td class="num">{{formatFloat .AvgRequestPayloadKB}}</td><td class="num">{{formatFloat .AvgResponsePayloadKB}}</td><td class="num">{{formatFloat .AvgEnvelopeOverheadKB}}</td><td class="num">{{formatFloat .MaxEnvelopeOverheadKB}}</td></tr>{{end}}</tbody>
+  <tbody>{{range .SOAPPayloadBuckets}}<tr><td>{{$.Time .Timestamp}}</td><td class="num">{{.Samples}}</td><td class="num">{{formatFloat .AvgRequestPayloadKB}}</td><td class="num">{{formatFloat .AvgResponsePayloadKB}}</td><td class="num">{{formatFloat .AvgEnvelopeOverheadKB}}</td><td class="num">{{formatFloat .MaxEnvelopeOverheadKB}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
 {{else}}<p class="muted">No SOAP diagnostics were captured for this run.</p>{{end}}
@@ -1125,7 +1187,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "audit_identity"}}</h2>
 <table><tbody>
   <tr><th>Run name</th><td>{{reportRunName .Report}}</td><th>Status</th><td>{{.Report.Manifest.Status}}</td></tr>
-  <tr><th>Completed</th><td>{{formatTime .Report.Manifest.CompletedAt}}</td><th>Scenario</th><td>{{identityName .Report.IdentityNames.Scenario .Report.Manifest.Provenance.ScenarioID}}</td></tr>
+  <tr><th>Completed</th><td>{{$.Time .Report.Manifest.CompletedAt}}</td><th>Scenario</th><td>{{identityName .Report.IdentityNames.Scenario .Report.Manifest.Provenance.ScenarioID}}</td></tr>
   <tr><th>Project</th><td>{{identityName .Report.IdentityNames.Project .Report.Manifest.Provenance.ProjectID}}</td><th>Release</th><td>{{identityName .Report.IdentityNames.Release .Report.Manifest.Provenance.ReleaseID}}</td></tr>
 </tbody></table>
 {{end}}
@@ -1134,7 +1196,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "authorization"}}</h2>
 <table><tbody>
   <tr><th>Created by</th><td>{{.Report.Manifest.Provenance.CreatedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.CreatedBySubject}}</span></td><th>Started by</th><td>{{.Report.Manifest.Provenance.StartedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.StartedBySubject}}</span></td></tr>
-  <tr><th>Stopped by</th><td>{{.Report.Manifest.Provenance.StoppedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.StoppedBySubject}}</span></td><th>Scheduled start</th><td>{{if .Report.Manifest.Provenance.ScheduledStartAt}}{{formatTime .Report.Manifest.Provenance.ScheduledStartAt}}{{else}}n/a{{end}}</td></tr>
+  <tr><th>Stopped by</th><td>{{.Report.Manifest.Provenance.StoppedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.StoppedBySubject}}</span></td><th>Scheduled start</th><td>{{if .Report.Manifest.Provenance.ScheduledStartAt}}{{$.Time .Report.Manifest.Provenance.ScheduledStartAt}}{{else}}n/a{{end}}</td></tr>
 </tbody></table>
 {{end}}
 
@@ -1201,10 +1263,26 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "report_authorship"}}</h2>
 <table><tbody>
   <tr><th>Prepared by</th><td>{{if .Annotations.PreparedBy}}{{.Annotations.PreparedBy}}{{else}}n/a{{end}}</td><th>Updated by</th><td>{{if .Annotations.UpdatedBy}}{{.Annotations.UpdatedBy}}{{else}}n/a{{end}}</td></tr>
-  <tr><th>Updated at</th><td>{{formatTime .Annotations.UpdatedAt}}</td><th>Verdict override</th><td>{{if .Annotations.VerdictOverride}}{{.Annotations.VerdictOverride}} — {{.Annotations.VerdictExplanation}}{{else}}none{{end}}</td></tr>
+  <tr><th>Updated at</th><td>{{$.Time .Annotations.UpdatedAt}}</td><th>Verdict override</th><td>{{if .Annotations.VerdictOverride}}{{.Annotations.VerdictOverride}} — {{.Annotations.VerdictExplanation}}{{else}}none{{end}}</td></tr>
 </tbody></table>
 <div class="analyst">
   {{range $section := .CommentarySections}}{{with $comment := index $.Annotations.SectionComments $section.ID}}<p><strong>{{$section.Label}}</strong>: {{$comment}}</p>{{end}}{{end}}
 </div>
+{{end}}
+
+{{/* captured_block renders a dashboard card from a validated browser
+     snapshot (EX2.2). Its data is a capturedBlockView: every field is client
+     text, escaped here like any other value; figures are only ever <img>
+     elements with a server-built data: URI. */}}
+{{define "captured_block"}}
+<h2>{{.Title}}</h2>
+{{range .BlockNotes}}<div class="analyst block-note"><p>{{.}}</p></div>{{end}}
+{{with .Scope}}<p class="section-copy captured-scope">{{.}}</p>{{end}}
+{{if .Facts}}<div class="kpis captured-facts">{{range .Facts}}<div class="kpi{{if or (eq .Tone "warn") (eq .Tone "bad")}} warn{{end}}"><b>{{.Label}}</b><div class="v" style="font-size:18px;overflow-wrap:anywhere">{{.Value}}</div></div>{{end}}</div>{{end}}
+{{range .Tables}}<table class="captured-table">{{with .Caption}}<caption>{{.}}</caption>{{end}}<thead><tr>{{range .Columns}}<th{{if .Numeric}} class="num"{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td{{if .Numeric}} class="num"{{end}}>{{.Text}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{len .Columns}}" class="muted">No rows were captured.</td></tr>{{end}}</tbody></table>
+{{end}}
+{{if .Figures}}<div class="charts">{{range .Figures}}<img data-chart-id="{{.ChartID}}" alt="{{.Alt}}"{{with .Title}} title="{{.}}"{{end}} src="{{.Source}}" style="max-width:100%;height:auto">{{end}}</div>{{end}}
+{{if .Notes}}<ul class="captured-notes">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<p class="muted captured-provenance">{{.Provenance}}</p>
 {{end}}
 `))

@@ -64,16 +64,27 @@ test('stopped outcomes and report drill-down agree across populations', async ({
   await page.getByRole('searchbox', { name: 'Search results', exact: true }).fill('Crosscut stopped run')
   const row = page.locator('tbody tr').filter({ hasText: 'Crosscut stopped run' })
   await expect(row).toContainText('Stopped by operator')
+  await page.getByRole('button', { name: /^Filters/ }).click()
   await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('complete')
   await expect(row).toHaveCount(0)
   await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('stopped')
   await expect(row).toBeVisible()
-  await row.getByRole('button', { name: 'View results' }).click()
+  await row.getByRole('link', { name: /^View results/ }).click()
   await page.getByRole('tab', { name: 'Performance', exact: true }).click()
   await page.locator('.run-report-scoreboard .run-report-table tbody tr').filter({ hasText: 'Crosscut_population' }).click()
-  await expect(page.getByRole('combobox', { name: 'Metric population', exact: true })).toHaveValue('transaction')
-  await expect(page.getByRole('heading', { name: 'Named transaction summary', exact: true })).toBeVisible()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  const filtersRail = page.getByTestId('run-report-right-rail')
+  if (!(await filtersRail.isVisible())) {
+    await page.getByRole('button', { name: /Open filters|Filters/ }).first().click()
+  }
+  await filtersRail.getByRole('tab', { name: /Filters/ }).click()
+  await expect(filtersRail.getByRole('radio', { name: /^(?:Named )?[Tt]ransactions/ })).toBeChecked()
+  await expect(page.getByRole('heading', { name: 'SLA scoreboard', exact: true })).toBeVisible()
+  // A row selection filters the one Events card in Where time goes; no second pane opens under the scoreboard.
+  await expect(page.locator('.run-report-scoreboard .run-report-drilldown')).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
+  const events = page.getByRole('region', { name: 'Events', exact: true })
+  await expect(events).toBeVisible()
+  await events.getByRole('button', { name: 'All archived events', exact: true }).click()
   const selector = page.getByRole('combobox', { name: 'Archived named transaction' })
   await expect(selector).toBeVisible()
   await expect(selector.locator('option')).not.toHaveCount(0)
@@ -83,11 +94,47 @@ test('stopped outcomes and report drill-down agree across populations', async ({
   expect(evidence.total).toBeGreaterThan(0)
   expect(evidence.transactions.every((event: { population: string }) => event.population === 'transaction')).toBe(true)
   await expect(page.locator('.archive-drilldown-stat').first()).toContainText(`${evidence.total} total`)
-  await page.getByRole('combobox', { name: 'Metric population', exact: true }).selectOption('action')
+  await filtersRail.getByRole('radio', { name: /^Requests/ }).check()
   await expect(page.getByRole('combobox', { name: 'Archived action', exact: true })).toHaveValue('orders')
   await page.goto(`/#/monitoring?${scopeQuery(workspace)}`)
   await page.getByRole('tablist', { name: 'Monitor categories' }).getByRole('tab', { name: 'Schedules', exact: true }).click()
-  await expect(page.locator('.run-calendar-event').filter({ hasText: 'Crosscut stopped run' }).first()).toContainText('Stopped by operator')
+  const calendarEvent = page.locator('.run-calendar-event').filter({ hasText: 'Crosscut stopped run' }).first()
+  await expect(calendarEvent).toContainText('Stopped by operator')
+
+  // At 901..980px (960x800), collapsing the inline Run details rail keeps it vertical inside its 32px track without overflowing.
+  await page.setViewportSize({ width: 960, height: 800 })
+  const collapseMonitorRail = page.getByRole('button', { name: 'Collapse monitoring companion panel', exact: true })
+  if (await collapseMonitorRail.isVisible()) await collapseMonitorRail.click()
+  await calendarEvent.click()
+  const detailsPanel = page.locator('#calendar-run-details')
+  await expect(detailsPanel).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse run details', exact: true }).click()
+  const detailsRailBtn = detailsPanel.locator('.ux-panel-toggle.ux-panel-rail')
+  await expect(detailsRailBtn).toBeVisible()
+  await expect.poll(async () => {
+    const [panelBox, btnBox, writingMode] = await Promise.all([
+      detailsPanel.boundingBox(),
+      detailsRailBtn.boundingBox(),
+      detailsRailBtn.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(
+      panelBox
+      && btnBox
+      && writingMode === 'vertical-rl'
+      && btnBox.height > btnBox.width
+      && btnBox.width <= panelBox.width + 1,
+    )
+  }).toBe(true)
+
+  // Below 901px (880x800), Run details stacks beneath the calendar and flips horizontal.
+  await page.setViewportSize({ width: 880, height: 800 })
+  await expect.poll(async () => {
+    const [btnBox, writingMode] = await Promise.all([
+      detailsRailBtn.boundingBox(),
+      detailsRailBtn.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(btnBox && writingMode === 'horizontal-tb' && btnBox.width > btnBox.height)
+  }).toBe(true)
 })
 
 test('nested script editor owns title and help and returns the scenario context', async ({ page }) => {

@@ -1,6 +1,10 @@
 /* Canonical runtime settings header, group search, provenance legend and group rail.
    Shared by every surface that mounts CanonicalRuntimeGroupRail (the Author view and
    the scenario/group override editor, which does not load ScriptEditor.css). */
+.runtime-settings-editor {
+  container: runtime-editor / inline-size;
+  min-width: 0;
+}
 .runtime-canonical-header {
   display: flex;
   flex-wrap: wrap;
@@ -21,19 +25,33 @@
   min-width: 0;
   font-size: 12px;
 }
+.runtime-canonical-header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: 1 1 200px;
+  justify-content: flex-end;
+  min-width: 0;
+}
 .runtime-canonical-group-search {
   box-sizing: border-box;
   flex: 1 1 200px;
   max-width: 280px;
   margin-left: auto;
   min-width: 0;
-  min-height: 34px;
-  padding: 7px 10px;
+  min-height: 32px;
+  padding: 5px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-input);
   color: var(--text-primary);
   font: inherit;
+}
+.runtime-canonical-header-tools .runtime-canonical-group-search {
+  margin-left: 0;
+  max-width: 240px;
 }
 .runtime-canonical-group-search:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -121,18 +139,112 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* At tablet width the pills keep to one row that scrolls sideways, instead of
-   wrapping to two rows above the group's first field. */
+/* At tablet or narrow-container width the pills keep to one row that scrolls sideways,
+   instead of wrapping to two rows above the group's first field. */
 @media (max-width: 1180px) {
   .runtime-canonical-groups-rail {
     flex-wrap: nowrap;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
+    scroll-padding-inline: 12px;
     padding-bottom: 2px;
   }
   .runtime-canonical-group-pill {
     flex: 0 0 auto;
     white-space: nowrap;
+  }
+}
+
+@container runtime-editor (max-width: 1180px) {
+  .runtime-canonical-groups-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scroll-padding-inline: 12px;
+    padding-bottom: 2px;
+  }
+  .runtime-canonical-group-pill {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
+.runtime-canonical-header-compact .runtime-canonical-header-meta .scenario-field {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.runtime-canonical-header-compact .runtime-canonical-header-meta .scenario-field > span {
+  white-space: nowrap;
+}
+.runtime-canonical-header-compact .runtime-canonical-header-meta .scenario-field select {
+  min-width: 120px;
+}
+.runtime-canonical-header-compact {
+  padding: 6px 10px;
+  gap: 6px 8px;
+}
+.runtime-canonical-header-compact .runtime-canonical-group-about {
+  display: none;
+}
+.runtime-canonical-header-compact .runtime-canonical-header-tools {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+@container runtime-editor (max-width: 600px) {
+  .runtime-canonical-header-compact .runtime-canonical-header-tools {
+    flex-wrap: wrap;
+  }
+}
+.runtime-canonical-header-tools .runtime-settings-modified-toggle {
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.runtime-canonical-header-compact .runtime-canonical-group-search {
+  flex: 1 1 130px;
+  min-width: 110px;
+  max-width: 190px;
+  min-height: 28px;
+  padding: 4px 8px;
+}
+.runtime-canonical-header-compact .runtime-canonical-groups-rail {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scroll-padding-inline: 12px;
+  padding-inline-end: 12px;
+  padding-bottom: 2px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), rgba(0, 0, 0, 0.86));
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), rgba(0, 0, 0, 0.86));
+}
+.runtime-canonical-header-compact .runtime-canonical-group-pill {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.runtime-canonical-header-compact .runtime-canonical-header-meta {
+  gap: 6px;
+}
+.runtime-canonical-header-compact .runtime-canonical-header-meta .scenario-field select {
+  max-width: 190px;
+}
+.runtime-canonical-header-compact .repository-status-pill {
+  font-size: 11px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .runtime-canonical-group-pill,
+  .runtime-canonical-header-compact .runtime-canonical-group-pill {
+    min-height: 44px;
   }
 }

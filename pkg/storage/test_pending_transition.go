@@ -38,7 +38,7 @@ func pendingTransitionAuthorizationEquivalent(durableJSON, requestedJSON string)
 	return reflect.DeepEqual(durable, requested)
 }
 
-const testPendingTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), COALESCE(project_id, ''), start_time, status,
+const testPendingTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), project_id, start_time, status,
 		pending_since, COALESCE(start_authorization_json, 'null'),
 		COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(error, '')
 		FROM tests WHERE id = ?`
@@ -73,9 +73,15 @@ func (s *SQLiteStore) TransitionTestToPending(transition TestPendingTransition) 
 	}
 
 	var tx *storeTx
+	var fencedSlot int
 	leaseRequested := strings.TrimSpace(transition.ExecutionLeaseName) != "" ||
 		strings.TrimSpace(transition.ExecutionLeaseOwnerID) != "" || transition.ExecutionLeaseGeneration != 0
 	if leaseRequested {
+		var slotErr error
+		fencedSlot, slotErr = resolveFencedExecutionSlot(transition.ExecutionLeaseName)
+		if slotErr != nil {
+			return TestStatusTransitionFenced, nil
+		}
 		tx, err = s.beginExecutionLeaseTermTransaction(
 			transition.ExecutionLeaseName,
 			transition.ExecutionLeaseOwnerID,
@@ -95,13 +101,14 @@ func (s *SQLiteStore) TransitionTestToPending(transition TestPendingTransition) 
 	}
 	defer tx.Rollback()
 
+	isRequeueBeforePodWork := transition.ExpectedStatus == "INITIALIZING"
+
 	// SQLite's no-op write owns the single writer slot before reading the
-	// revision and test identity. PostgreSQL must instead lock the test row
+	// revision and test identity. PostgreSQL must instead lock content rows
 	// first: reservation/project mutations already hold content rows when their
-	// deferred triggers acquire the singleton admission-revision rows. Taking
-	// revision before test here would invert that order and permit a deadlock.
+	// deferred triggers acquire the singleton admission-revision rows.
 	var admissionErr error
-	if s.db.dialect == storeDialectSQLite {
+	if s.db.dialect == storeDialectSQLite && !isRequeueBeforePodWork {
 		if _, err := tx.Exec(`UPDATE start_admission_revision SET revision = revision WHERE id = 1`); err != nil {
 			return "", err
 		}
@@ -109,6 +116,27 @@ func (s *SQLiteStore) TransitionTestToPending(transition TestPendingTransition) 
 	}
 	if admissionErr != nil && !errors.Is(admissionErr, ErrTestStartAdmissionRevisionChanged) {
 		return "", admissionErr
+	}
+
+	if isRequeueBeforePodWork {
+		if err := keyShareRunProjectFirst(tx, transition.ID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return TestStatusTransitionMissing, nil
+			}
+			return "", err
+		}
+		if s.db.dialect == storeDialectPostgres {
+			var timeslotID *string
+			if err := tx.QueryRow(`SELECT timeslot_id FROM tests WHERE id = ?`, transition.ID).Scan(&timeslotID); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return TestStatusTransitionMissing, nil
+				}
+				return "", err
+			}
+			if err := lockCapacityReservationsForTestMutation(tx, transition.ID, timeslotID); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	identityQuery := testPendingTransitionIdentitySelect
@@ -135,6 +163,30 @@ func (s *SQLiteStore) TransitionTestToPending(transition TestPendingTransition) 
 	if strings.TrimSpace(refKey) != transition.RefKey || normalizeProjectID(projectID) != transition.ProjectID || !startTimeMatches {
 		return TestStatusTransitionFenced, nil
 	}
+	var (
+		currentSlot    int
+		placementState string
+		executionGen   int64
+	)
+	if err := tx.QueryRow(`SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound'), COALESCE(execution_generation, 0) FROM tests WHERE id = ?`, transition.ID).
+		Scan(&currentSlot, &placementState, &executionGen); err != nil {
+		return "", err
+	}
+	if leaseRequested {
+		if isRequeueBeforePodWork {
+			if currentSlot != fencedSlot || placementState != "in_window" {
+				return TestStatusTransitionFenced, nil
+			}
+		} else if fencedSlot == 0 {
+			if placementState != "unbound" && placementState != "bound_idle" {
+				return TestStatusTransitionFenced, nil
+			}
+		} else {
+			if currentSlot != fencedSlot || placementState != "in_window" {
+				return TestStatusTransitionFenced, nil
+			}
+		}
+	}
 	status = strings.ToUpper(strings.TrimSpace(status))
 	if status != transition.ExpectedStatus {
 		if status == "PENDING" {
@@ -152,28 +204,79 @@ func (s *SQLiteStore) TransitionTestToPending(transition TestPendingTransition) 
 		}
 		return TestStatusTransitionFenced, nil
 	}
-	if s.db.dialect == storeDialectPostgres {
+	if s.db.dialect == storeDialectPostgres && !isRequeueBeforePodWork {
 		admissionErr = validateExpectedPostgresStartAdmissionRevision(tx, transition.ExpectedStartAdmissionRevision)
 	}
 	if admissionErr != nil {
 		return "", admissionErr
 	}
 
-	result, err := tx.Exec(`UPDATE tests SET status = 'PENDING', pending_since = ?, error = '',
-		start_authorization_json = ?, started_by_subject = ?, started_by_display_name = ?
-		WHERE id = ? AND ref_key = ? AND project_id = ? AND status = ?`,
-		transition.PendingSince.UTC(), startAuthorizationJSON,
-		strings.TrimSpace(transition.StartedBySubject), strings.TrimSpace(transition.StartedByDisplayName),
-		transition.ID, transition.RefKey, transition.ProjectID, transition.ExpectedStatus)
-	if err != nil {
-		return "", err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-	if affected != 1 {
-		return TestStatusTransitionFenced, nil
+	if isRequeueBeforePodWork {
+		revertedPlacement := "unbound"
+		if executionGen > 0 || currentSlot >= 1 {
+			revertedPlacement = "bound_idle"
+		}
+		result, err := tx.Exec(`UPDATE tests
+			SET status = 'PENDING',
+				pending_since = ?,
+				error = '',
+				start_authorization_json = ?,
+				started_by_subject = ?,
+				started_by_display_name = ?,
+				placement_state = ?,
+				grant_slot = 0,
+				grant_owner_id = '',
+				grant_generation = 0,
+				grant_id = '',
+				reserved_vusers = 0
+			WHERE id = ? AND ref_key = ? AND project_id = ? AND status = ?`,
+			transition.PendingSince.UTC(), startAuthorizationJSON,
+			strings.TrimSpace(transition.StartedBySubject), strings.TrimSpace(transition.StartedByDisplayName),
+			revertedPlacement,
+			transition.ID, transition.RefKey, transition.ProjectID, transition.ExpectedStatus)
+		if err != nil {
+			return "", err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return "", err
+		}
+		if affected != 1 {
+			return TestStatusTransitionFenced, nil
+		}
+		if _, err := tx.Exec(`UPDATE capacity_reservations SET bound_test_status = 'PENDING' WHERE bound_test_id = ? AND approval_state = 'approved'`, transition.ID); err != nil {
+			return "", fmt.Errorf("revert capacity reservation bound_test_status to PENDING: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM test_quota_reservations WHERE test_id = ?`, transition.ID); err != nil {
+			return "", err
+		}
+		if err := lockPostgresRevisionSingletonsBeforeCommit(tx); err != nil {
+			return "", err
+		}
+	} else {
+		updateSQL := `UPDATE tests SET status = 'PENDING', pending_since = ?, error = '',
+			start_authorization_json = ?, started_by_subject = ?, started_by_display_name = ?`
+		updateArgs := []any{
+			transition.PendingSince.UTC(), startAuthorizationJSON,
+			strings.TrimSpace(transition.StartedBySubject), strings.TrimSpace(transition.StartedByDisplayName),
+		}
+		if transition.SetIntendedSlot != nil && *transition.SetIntendedSlot >= 0 {
+			updateSQL += `, intended_slot = ?`
+			updateArgs = append(updateArgs, *transition.SetIntendedSlot)
+		}
+		updateSQL += ` WHERE id = ? AND ref_key = ? AND project_id = ? AND status = ?`
+		updateArgs = append(updateArgs, transition.ID, transition.RefKey, transition.ProjectID, transition.ExpectedStatus)
+		result, err := tx.Exec(updateSQL, updateArgs...)
+		if err != nil {
+			return "", err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return "", err
+		}
+		if affected != 1 {
+			return TestStatusTransitionFenced, nil
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("commit pending test transition: %w", err)

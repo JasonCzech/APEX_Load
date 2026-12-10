@@ -141,7 +141,7 @@ func (tr *TestRunner) swapRunContinuityCheckpoint(test *ManagedTest, expected, n
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
-		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, next, executionLeaseName, owner)
+		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, next, tr.executionLeaseName(), owner)
 		return writeErr
 	}); err != nil {
 		return err
@@ -196,6 +196,25 @@ func (tr *TestRunner) completeRunEvacuationRollback(ctx context.Context, candida
 	restored, err := tr.rollbackRunEvacuationCapacity(ctx, rollback.guard, rollback.replacements, clients, generation, owner)
 	if err != nil {
 		return nil, []string{"evacuation capacity rollback: " + err.Error()}
+	}
+	// The lost leader added each replacement to the run's archive collection
+	// intent before staging work there. The journal never recorded a
+	// CommitWork (runEvacuationRollbackPlan admits only a prepared, staged or
+	// rolling_back one), and each replacement's accepted epoch claim above
+	// drained its staged assignment, so none ran any of the run's load and
+	// none stays a required archive source. Retracting them before the journal
+	// is replaced lets a crash in between repeat this rollback, and the
+	// retraction with it. A failed write is retried by the archive stage and
+	// never fails the rollback. A replacement that reports a completed run
+	// proves nothing of the kind and stays a source.
+	rolledBack := make([]string, 0, len(rollback.replacements))
+	for _, target := range rollback.replacements {
+		if _, done := completed[target]; !done {
+			rolledBack = append(rolledBack, target)
+		}
+	}
+	if err := tr.retractRolledBackArchiveSources(candidate.test, rolledBack, owner); err != nil {
+		slog.Warn("rolled-back evacuation replacements stay archive sources for now", "test_id", candidate.test.ID, "targets", rolledBack, "error", err)
 	}
 	// The plain checkpoint records a participant whose duration ran out, so a
 	// later successor need not ask its generator, which may have pruned the
@@ -391,6 +410,34 @@ func (tr *TestRunner) holdInterruptedRunEvacuation(test *ManagedTest, term execu
 	tr.newInterruptedRunEvacuationHold(test, term).hold(detail)
 }
 
+// holdDeferredRunEvacuation is holdInterruptedRunEvacuation for a run Phase A
+// did not adopt (its preparation failed or was deferred): its hold is written
+// only while the run still has no runtime and no adoption pending. Later Phase
+// A passes of the term leave the run to the hold while it is registered
+// (runEvacuationHoldPending), so a hold whose write failed is never written
+// over a run adopted meanwhile.
+func (tr *TestRunner) holdDeferredRunEvacuation(test *ManagedTest, term executionLeaseTerm, detail string) {
+	h := tr.newInterruptedRunEvacuationHold(test, term)
+	h.deferred = true
+	h.hold(detail)
+}
+
+// runEvacuationHoldPending reports an evacuation hold registered for test
+// under a term this process still holds: its write is still being retried.
+// The caller must not hold tr.mu.
+func (tr *TestRunner) runEvacuationHoldPending(test *ManagedTest) bool {
+	tr.evacuationHoldsMu.Lock()
+	h := tr.evacuationHolds[test.ID]
+	tr.evacuationHoldsMu.Unlock()
+	return h != nil && h.test == test && h.term.valid() && tr.executionLeaseTermLocallyCurrent(h.term)
+}
+
+// noRunAdoptionRuntimeLocked reports a run with no runtime and no adoption
+// pending; the caller holds tr.mu.
+func noRunAdoptionRuntimeLocked(test *ManagedTest) bool {
+	return test.executionCtx == nil && test.cancel == nil && test.adoptedResume == nil
+}
+
 // interruptedRunEvacuationHold persists one run's hold for the controller term
 // that decided it. The run's latest hold is registered in
 // TestRunner.evacuationHolds, and one retry per run writes whichever hold is
@@ -399,11 +446,18 @@ func (tr *TestRunner) holdInterruptedRunEvacuation(test *ManagedTest, term execu
 // run writes under the run's one write lock (evacuationHoldWriteLock), and
 // only while it is still the run's latest hold.
 type interruptedRunEvacuationHold struct {
-	tr     *TestRunner
-	test   *ManagedTest
-	term   executionLeaseTerm
-	mu     sync.Mutex
-	reason string
+	tr   *TestRunner
+	test *ManagedTest
+	term executionLeaseTerm
+	// deferred marks a hold of a run Phase A did not adopt
+	// (holdDeferredRunEvacuation).
+	deferred bool
+	mu       sync.Mutex
+	reason   string
+	// actor is who stopped the run while its hold was pending
+	// (stopRunWithPendingEvacuationHoldLocked), written with the hold;
+	// guarded by mu.
+	actor testCreationActor
 }
 
 // evacuationHoldWriteLock serializes every hold write of one run, across hold
@@ -507,12 +561,32 @@ func (h *interruptedRunEvacuationHold) persist() error {
 		h.forget()
 		return nil
 	}
-	h.mu.Lock()
-	reason := h.reason
-	h.mu.Unlock()
 	tr.mu.Lock()
-	if tr.tests[test.ID] != test || isTerminalTestStatus(test.Status) || !interruptedRunEvacuation(test.continuityCheckpoint) {
+	// The reason and actor are read under tr.mu: a stop records its actor
+	// under tr.mu (stopRunWithPendingEvacuationHoldLocked), so one that came
+	// while this write waited for tr.mu is written with it. One that comes
+	// once tr.mu is released below keeps the hold registered
+	// (forgetIfWritten), and the retry writes its actor.
+	h.mu.Lock()
+	reason, actor := h.reason, h.actor
+	h.mu.Unlock()
+	if h.deferred && tr.tests[test.ID] == test && !noRunAdoptionRuntimeLocked(test) {
+		// The run was adopted (or is being adopted) after all: its runtime
+		// decides it, and the hold is not written over it.
 		tr.mu.Unlock()
+		slog.Warn("dropped a deferred evacuation hold of a run that has a runtime now", "test_id", test.ID)
+		h.forget()
+		return nil
+	}
+	if tr.tests[test.ID] != test || isTerminalTestStatus(test.Status) || !interruptedRunEvacuation(test.continuityCheckpoint) {
+		stranded := tr.tests[test.ID] == test && !isTerminalTestStatus(test.Status) && test.executionCtx == nil &&
+			!interruptedDistributedRunLocked(test) && !interruptedRunEvacuation(test.continuityCheckpoint)
+		tr.mu.Unlock()
+		if stranded {
+			// Nothing this term runs or holds: the hold is not written, but
+			// the run must not vanish from view silently.
+			slog.Warn("an interrupted evacuation hold was not recorded: the run's checkpoint is no longer an evacuation journal, and the run has no runtime and no interrupted hold", "test_id", test.ID, "reason", reason)
+		}
 		h.forget()
 		return nil
 	}
@@ -525,6 +599,17 @@ func (h *interruptedRunEvacuationHold) persist() error {
 		return err
 	}
 	fence := test.executionFence
+	if strings.TrimSpace(actor.Subject) != "" {
+		// A stop arrived while the hold was pending: the hold and who
+		// stopped the run are one record write.
+		err := h.writeStopLocked(reason, actor)
+		tr.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		h.forgetIfWritten(reason, actor)
+		return nil
+	}
 	tr.mu.Unlock()
 	if err := tr.persistStoredTestStatus(test.ID, fence, "STOPPING", nil, reason); err != nil {
 		return err
@@ -535,13 +620,97 @@ func (h *interruptedRunEvacuationHold) persist() error {
 		test.evacuationHoldOwner = fence
 	}
 	tr.mu.Unlock()
+	h.forgetIfWritten(reason, actor)
+	return nil
+}
+
+// forgetIfWritten unregisters the hold once reason and actor, just written,
+// are still its latest: a later reason, or a stop's actor recorded after the
+// write read them, is left to the retry.
+func (h *interruptedRunEvacuationHold) forgetIfWritten(reason string, actor testCreationActor) {
 	h.mu.Lock()
-	written := h.reason == reason
+	written := h.reason == reason && h.actor == actor
 	h.mu.Unlock()
 	if written {
 		h.forget()
 	}
+}
+
+// writeStopLocked writes the run held as an interrupted evacuation, with
+// reason and the stop's actor, in one record write under the fence the
+// caller claimed for the hold's term. The caller holds tr.mu.
+func (h *interruptedRunEvacuationHold) writeStopLocked(reason string, actor testCreationActor) error {
+	tr, test := h.tr, h.test
+	previousStatus, previousError := test.Status, test.Error
+	actorSnapshot, actorChanged := applyTestStoppedByActor(test, actor)
+	test.Status, test.Error = "STOPPING", reason
+	if err := tr.saveManagedTestRecord(test); err != nil {
+		test.Status, test.Error = previousStatus, previousError
+		if actorChanged {
+			restoreTestStoppedByActor(test, actorSnapshot)
+		}
+		return err
+	}
+	test.evacuationHoldOwner = test.executionFence
 	return nil
+}
+
+// stopRunWithPendingEvacuationHoldLocked stops test, whose interrupted
+// evacuation hold is still being written by a retry (a Phase A deferral of a
+// run under its evacuation journal), by writing that hold now with the stop's
+// actor in one fenced record write. The run is then held as any interrupted
+// evacuation is, and, as for a stop of an already-held run, the stop changes
+// nothing but who stopped it: the hold's reason is written as it is (a CI
+// abort's reason is not recorded) and the attestation or the generators'
+// proof decides the outcome. It reports whether it handled the stop: it does
+// not when no hold of this term is pending for the run object, the run has a
+// runtime, or the runner is shutting down, and the ordinary stop path runs. A
+// write that fails (or a retry writing the hold right now) returns
+// errRunAdoptionHoldStopRetry and leaves the actor with the hold, whose retry
+// writes it. The caller holds tr.mu.
+func (tr *TestRunner) stopRunWithPendingEvacuationHoldLocked(test *ManagedTest, actor testCreationActor) (bool, error) {
+	tr.evacuationHoldsMu.Lock()
+	h := tr.evacuationHolds[test.ID]
+	tr.evacuationHoldsMu.Unlock()
+	if h == nil || h.test != test || tr.shuttingDown || tr.tests[test.ID] != test || !noRunAdoptionRuntimeLocked(test) ||
+		isTerminalTestStatus(test.Status) || !interruptedRunEvacuation(test.continuityCheckpoint) ||
+		!h.term.valid() || !tr.executionLeaseTermLocallyCurrent(h.term) {
+		return false, nil
+	}
+	h.mu.Lock()
+	if strings.TrimSpace(h.actor.Subject) == "" {
+		h.actor = actor
+	}
+	reason, pending := h.reason, h.actor
+	h.mu.Unlock()
+	// A retry that fails now writes the actor with the hold.
+	tr.ensureEvacuationHoldRetry(test.ID)
+	write := tr.evacuationHoldWriteLock(test.ID)
+	if !write.TryLock() {
+		// The retry is writing the hold (it takes tr.mu after this lock).
+		return true, fmt.Errorf("%w: the run's evacuation hold is being written", errRunAdoptionHoldStopRetry)
+	}
+	defer write.Unlock()
+	tr.evacuationHoldsMu.Lock()
+	latest := tr.evacuationHolds[test.ID] == h
+	tr.evacuationHoldsMu.Unlock()
+	if !latest {
+		// Written (or replaced) meanwhile: the run takes the path its
+		// state now calls for, the held-run stop included.
+		return false, nil
+	}
+	if err := tr.claimTestExecutionFenceWithTerm(test, h.term); err != nil {
+		if !tr.executionLeaseTermLocallyCurrent(h.term) {
+			h.forget()
+			return false, nil
+		}
+		return true, fmt.Errorf("%w: %w", errRunAdoptionHoldStopRetry, err)
+	}
+	if err := h.writeStopLocked(reason, pending); err != nil {
+		return true, fmt.Errorf("%w: %w", errRunAdoptionHoldStopRetry, err)
+	}
+	h.forgetIfWritten(reason, pending)
+	return true, nil
 }
 
 // forget unregisters the hold unless a later hold replaced it.
@@ -600,7 +769,7 @@ func (tr *TestRunner) retryEvacuationHold(testID string) {
 		tr.evacuationHoldsMu.Unlock()
 		if err := h.persist(); err != nil {
 			slog.Warn("interrupted evacuation hold retry failed", "test_id", testID, "error", err)
-			if !durableBackgroundRetryable(err) {
+			if !durableBackgroundRetryable(err) && !(errors.Is(err, errNotExecutionLeader) && tr.executionLeaseTermLocallyCurrent(h.term) && !tr.executionLeaseTermEnded(h.term)) {
 				h.forget()
 			}
 		}
@@ -698,8 +867,9 @@ func (tr *TestRunner) releaseRunEvacuationReplacementClaim(ctx context.Context, 
 	if !reflect.DeepEqual(journaled, claim) || (row.State != "pending" && row.State != "releasing") {
 		return errors.New("replacement reservation changed since the evacuation journal")
 	}
+	leaseName := tr.executionLeaseName()
 	if row.State == "pending" {
-		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "releasing", executionLeaseName, owner, generation); err != nil {
+		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "releasing", leaseName, owner, generation); err != nil {
 			return fmt.Errorf("mark replacement reservation releasing: %w", err)
 		}
 	}
@@ -725,18 +895,19 @@ func (tr *TestRunner) releaseRunEvacuationReplacementClaim(ctx context.Context, 
 	if err != nil || !podCapacityAckConfirms(ack, row.Incarnation) {
 		return fmt.Errorf("generator did not confirm the replacement release: %v %s", err, ack.GetErrorMessage())
 	}
-	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "released", executionLeaseName, owner, generation); err != nil {
+	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "released", leaseName, owner, generation); err != nil {
 		return fmt.Errorf("record replacement release: %w", err)
 	}
 	return nil
 }
 
 func (tr *TestRunner) restoreRunEvacuationStandby(ctx context.Context, store podCapacityStore, capacity podCapacityClient, row storage.PodCapacityReservation, present bool, standby storage.PodCapacityReservation, generation uint64, owner string) error {
+	leaseName := tr.executionLeaseName()
 	if !present {
 		row = standby
 		row.Generation = generation
 		row.State = "pending"
-		if err := tr.reservePodLedger(store, []storage.PodCapacityReservation{row}, executionLeaseName, owner, generation); err != nil {
+		if err := tr.reservePodLedger(store, []storage.PodCapacityReservation{row}, leaseName, owner, generation); err != nil {
 			return fmt.Errorf("reserve the standby idle again: %w", err)
 		}
 	}
@@ -761,7 +932,7 @@ func (tr *TestRunner) restoreRunEvacuationStandby(ctx context.Context, store pod
 	if err != nil || !podCapacityAckConfirms(ack, row.Incarnation) {
 		return fmt.Errorf("generator did not confirm the idle standby: %v %s", err, ack.GetErrorMessage())
 	}
-	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", executionLeaseName, owner, generation); err != nil {
+	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", leaseName, owner, generation); err != nil {
 		return fmt.Errorf("commit the idle standby: %w", err)
 	}
 	return nil

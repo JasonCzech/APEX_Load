@@ -110,7 +110,7 @@ async function scrollStudioToTop(page: Page) {
 }
 
 async function runRecordingAxeScan(page: Page, theme: 'dark' | 'light', label: string) {
-  await page.getByRole('combobox', { name: 'Dashboard color theme' }).selectOption(theme)
+  await page.getByRole('radiogroup', { name: 'Dashboard color theme' }).locator(`[data-theme-option="${theme}"]`).click()
   await page.waitForFunction(expectedTheme => document.documentElement.dataset.theme === expectedTheme, theme)
   await waitForAnimationsSettled(page)
   const violations = await page.evaluate(async () => (
@@ -296,16 +296,14 @@ test('Recording Studio passes WCAG 2.1 AA in dark and light themes across Setup,
   await expect(studio.getByRole('heading', { name: 'Set up browser recording' })).toBeVisible()
   await expect(studio.getByRole('group', { name: 'Recording method' })).toBeVisible()
 
-  // Open an InfoPopover in Setup and verify right rail Help updates without stealing popover focus.
+  // Focus an option in Setup and verify right rail Help updates without stealing focus.
   await studio.getByRole('button', { name: 'Advanced options' }).click()
-  const scrubHelpBtn = studio.getByRole('button', { name: 'About scrub sensitive credentials and headers' })
-  await scrubHelpBtn.click()
-  const scrubDialog = page.getByRole('dialog', { name: 'Scrub sensitive credentials' })
-  await expect(scrubDialog).toBeVisible()
+  const scrubCheckbox = studio.getByRole('checkbox', { name: 'Scrub sensitive credentials and headers' })
+  await scrubCheckbox.focus()
   const rightRail = page.getByRole('complementary', { name: 'Recording companion' })
   await expect(rightRail).toBeVisible()
   await expect(rightRail).toContainText('Scrub sensitive credentials')
-  await expect(scrubDialog).toBeFocused()
+  await expect(scrubCheckbox).toBeFocused()
 
   // Open Manage profiles modal, open a modal InfoPopover, verify Escape closes only the popover.
   await studio.getByRole('button', { name: 'Manage profiles' }).click()

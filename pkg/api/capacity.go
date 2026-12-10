@@ -53,7 +53,7 @@ func (tr *TestRunner) countActiveVUsersForProjectLocked(projectID string) int {
 			continue
 		}
 		if testReservesRuntimeCapacity(test) {
-			total = saturatingAddNonNegative(total, managedTestCapacityVUsers(test))
+			total = saturatingAddNonNegative(total, tr.reservedRuntimeCapacityVUsers(test))
 		}
 	}
 	return total
@@ -67,10 +67,12 @@ func testReservesRuntimeCapacity(test *ManagedTest) bool {
 	case "SHAKEOUT", "STARTING", "INITIALIZING", "RUNNING", "PAUSED", "STOPPING":
 		return true
 	case "QUEUED":
-		return testHasShakeoutAdmissionReservation(test)
+		if testHasShakeoutAdmissionReservation(test) {
+			return true
+		}
 	default:
-		return false
 	}
+	return !isTerminalTestStatus(test.Status) && (managedTestEffectivePlacementState(test) == "granted" || test.inFlightGrantReservationVUsers > 0)
 }
 
 func testHasShakeoutAdmissionReservation(test *ManagedTest) bool {
@@ -111,10 +113,36 @@ func (tr *TestRunner) countActiveVUsersOnPoolForProjectLocked(poolID, projectID 
 			continue
 		}
 		if testReservesRuntimeCapacity(test) {
-			total = saturatingAddNonNegative(total, managedTestCapacityVUsers(test))
+			total = saturatingAddNonNegative(total, tr.reservedRuntimeCapacityVUsers(test))
 		}
 	}
 	return total
+}
+
+// admissionQuotaVUsers is the VUser figure a start is admitted on. With
+// scale-out on, the durable quota ledger reserves admissionVUserCeiling, so
+// the in-memory gate uses the same ceiling (never a smaller one): a run the
+// ledger would refuse forever is blocked, or failed as over the limit, here.
+// Without scale-out the baseline capacity figure is unchanged.
+func (tr *TestRunner) admissionQuotaVUsers(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	need := managedTestCapacityVUsers(test)
+	if tr != nil && tr.scaleOutEnabled {
+		need = max(need, admissionVUserCeiling(test))
+	}
+	return need
+}
+
+func (tr *TestRunner) reservedRuntimeCapacityVUsers(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	if tr != nil && !tr.scaleOutEnabled {
+		return managedTestCapacityVUsers(test)
+	}
+	return reservedRuntimeCapacityVUsers(test)
 }
 
 func (tr *TestRunner) evaluatePoolQuotaBlockWithQuotaLocked(test *ManagedTest, excludeTestID string, quota storage.PoolProjectQuota, ok bool) (bool, string) {
@@ -131,14 +159,14 @@ func (tr *TestRunner) evaluatePoolQuotaBlockWithQuotaLocked(test *ManagedTest, e
 		if existing, ok := tr.tests[excludeTestID]; ok && testReservesRuntimeCapacity(existing) &&
 			testAssignedPoolID(existing) == poolID && normalizeProjectID(existing.ProjectID) == normalizeProjectID(test.ProjectID) {
 			activeTests--
-			activeVUsers -= managedTestCapacityVUsers(existing)
+			activeVUsers -= tr.reservedRuntimeCapacityVUsers(existing)
 		}
 	}
 	if quota.MaxConcurrentTests > 0 && activeTests >= quota.MaxConcurrentTests {
 		return true, fmt.Sprintf("waiting for a pool test slot on %q (%d max concurrent tests)", poolID, quota.MaxConcurrentTests)
 	}
-	if quota.MaxVUsers > 0 && nonNegativeSumExceedsLimit(activeVUsers, managedTestCapacityVUsers(test), quota.MaxVUsers) {
-		if need := managedTestCapacityVUsers(test); need > quota.MaxVUsers {
+	if quota.MaxVUsers > 0 && nonNegativeSumExceedsLimit(activeVUsers, tr.admissionQuotaVUsers(test), quota.MaxVUsers) {
+		if need := tr.admissionQuotaVUsers(test); need > quota.MaxVUsers {
 			return true, overCapacityLimitReason(need, quota.MaxVUsers, fmt.Sprintf("pool %q", poolID))
 		}
 		return true, fmt.Sprintf("waiting for pool VUser capacity on %q (%d max vusers)", poolID, quota.MaxVUsers)
@@ -228,13 +256,34 @@ func (e projectQuotaEvidence) quotaForProject(projectID string) (projectQuotaSna
 	return e.quota, e.loaded && e.err == nil && (!e.storeConfigured || e.projectResolved) && e.projectID == normalizeProjectID(projectID)
 }
 
-func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot) (bool, string) {
+func (tr *TestRunner) evaluateLocalPodPlacementBlockLocked(test *ManagedTest) (bool, string) {
 	if test == nil {
 		return false, ""
 	}
 	if recoverySpareVUsers(test) > 0 || tr.settings.CapacityPlanning.PodReservationsEnabled || (test.Assignment != nil && test.Assignment.SharingMode == "dedicated") {
 		if _, warnings := tr.previewPodPlacementLocked(test); len(warnings) > 0 {
 			return true, "waiting for peak pod capacity: " + warnings[0]
+		}
+	}
+	return false, ""
+}
+
+func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot) (bool, string) {
+	ownSlot := tr.runnerExecutionSlot()
+	ps := managedTestEffectivePlacementState(test)
+	includeLocalPodPlacement := !tr.scaleOutEnabled ||
+		(ownSlot > 0 && managedTestEffectiveOwnerSlot(test) == ownSlot) ||
+		(ownSlot == 0 && ps == "in_window" && managedTestEffectiveOwnerSlot(test) == 0)
+	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, excludeTestID, now, activeSlots, reservationErr, quota, includeLocalPodPlacement)
+}
+
+func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot, includeLocalPodPlacement bool) (bool, string) {
+	if test == nil {
+		return false, ""
+	}
+	if includeLocalPodPlacement {
+		if blocked, reason := tr.evaluateLocalPodPlacementBlockLocked(test); blocked {
+			return true, reason
 		}
 	}
 	globalActiveTests := tr.countActiveTestsLocked()
@@ -244,7 +293,7 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test 
 		if existing, ok := tr.tests[excludeTestID]; ok && testReservesRuntimeCapacity(existing) {
 			globalActiveTests--
 			projectActiveTests--
-			projectActiveVUsers -= managedTestCapacityVUsers(existing)
+			projectActiveVUsers -= tr.reservedRuntimeCapacityVUsers(existing)
 		}
 	}
 	maxConcurrent := tr.settings.General.MaxConcurrentTests
@@ -256,8 +305,8 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test 
 		return true, fmt.Sprintf("waiting for a project test slot (%d max concurrent tests)", projectMaxConcurrent)
 	}
 	projectMaxVUsers := quota.maxVUsers
-	if projectMaxVUsers > 0 && nonNegativeSumExceedsLimit(projectActiveVUsers, managedTestCapacityVUsers(test), projectMaxVUsers) && !hasApprovedExecutionPlanQuotaBurst(test) {
-		if need := managedTestCapacityVUsers(test); need > projectMaxVUsers {
+	if projectMaxVUsers > 0 && nonNegativeSumExceedsLimit(projectActiveVUsers, tr.admissionQuotaVUsers(test), projectMaxVUsers) && !hasApprovedExecutionPlanQuotaBurstForNeed(test, tr.admissionQuotaVUsers(test)) {
+		if need := tr.admissionQuotaVUsers(test); need > projectMaxVUsers {
 			return true, overCapacityLimitReason(need, projectMaxVUsers, "project")
 		}
 		return true, fmt.Sprintf("waiting for project VUser capacity (%d max vusers)", projectMaxVUsers)
@@ -275,15 +324,26 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test 
 }
 
 func (tr *TestRunner) evaluateQuotaBlockWithLaunchEvidenceLocked(test *ManagedTest, excludeTestID string, now time.Time, evidence launchWindowEvidence) (bool, string) {
+	return tr.evaluateQuotaBlockWithLaunchEvidenceForPlacementLocked(test, excludeTestID, now, evidence, !tr.scaleOutEnabled || tr.runnerExecutionSlot() == 0)
+}
+
+func (tr *TestRunner) evaluateQuotaBlockWithLaunchEvidenceForPlacementLocked(test *ManagedTest, excludeTestID string, now time.Time, evidence launchWindowEvidence, includeLocalPodPlacement bool) (bool, string) {
 	quota, ok := evidence.projectQuota.quotaFor(test)
 	if !ok {
 		return true, "waiting for project quota evidence to be refreshed"
 	}
 	activeSlots, reservationErr := boundTimeslotsActiveAtFromEvidence(evidence, now)
+	if includeLocalPodPlacement {
+		return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, excludeTestID, now, activeSlots, reservationErr, quota, true)
+	}
 	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, excludeTestID, now, activeSlots, reservationErr, quota)
 }
 
-func hasApprovedExecutionPlanQuotaBurst(test *ManagedTest) bool {
+// hasApprovedExecutionPlanQuotaBurstForNeed checks an approved burst against
+// the admission figure the caller enforces (TestRunner.admissionQuotaVUsers).
+// With scale-out on the durable ledger bypasses the project cap only when its
+// ceiling fits the approved peak, so the in-memory gate judges the same figure.
+func hasApprovedExecutionPlanQuotaBurstForNeed(test *ManagedTest, need int) bool {
 	if test == nil || test.ExecutionPlanApproval == nil {
 		return false
 	}
@@ -294,7 +354,7 @@ func hasApprovedExecutionPlanQuotaBurst(test *ManagedTest) bool {
 		approval.Policy == "quota_burst" &&
 		approval.Status == "approved" &&
 		approval.ApprovedPeakVUsers > 0 &&
-		managedTestCapacityVUsers(test) <= approval.ApprovedPeakVUsers
+		need <= approval.ApprovedPeakVUsers
 }
 
 func approvedExecutionPlanPeakForTest(test *ManagedTest) int {
@@ -606,12 +666,13 @@ func pendingAnchor(test *ManagedTest) time.Time {
 }
 
 type pendingFairShareRank struct {
-	reservationTier int
-	activeTests     int
-	activeVUsers    int
-	anchor          time.Time
-	createdAt       time.Time
-	id              string
+	reservationTier  int
+	activeTests      int
+	activeVUsers     int
+	actorActiveTests int
+	anchor           time.Time
+	createdAt        time.Time
+	id               string
 }
 
 type pendingQueueMetadataState struct {
@@ -693,6 +754,9 @@ func (tr *TestRunner) sortPendingTestsForFairShareWithTimeslotsLocked(pending []
 		if left.activeVUsers != right.activeVUsers {
 			return left.activeVUsers < right.activeVUsers
 		}
+		if left.actorActiveTests != right.actorActiveTests {
+			return left.actorActiveTests < right.actorActiveTests
+		}
 		if !left.anchor.Equal(right.anchor) {
 			return left.anchor.Before(right.anchor)
 		}
@@ -701,6 +765,25 @@ func (tr *TestRunner) sortPendingTestsForFairShareWithTimeslotsLocked(pending []
 		}
 		return left.id < right.id
 	})
+}
+
+func (tr *TestRunner) countActiveTestsForActorInProjectLocked(projectID, actor string) int {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return 0
+	}
+	projectID = normalizeProjectID(projectID)
+	count := 0
+	for _, t := range tr.tests {
+		if t == nil || !testReservesRuntimeCapacity(t) || normalizeProjectID(t.ProjectID) != projectID {
+			continue
+		}
+		tActor := firstNonEmpty(strings.TrimSpace(t.StartedBySubject), strings.TrimSpace(t.CreatedBySubject))
+		if tActor == actor {
+			count++
+		}
+	}
+	return count
 }
 
 func (tr *TestRunner) pendingFairShareRankWithTimeslotsLocked(test *ManagedTest, now time.Time, activeSlots []*storage.CapacityReservation) pendingFairShareRank {
@@ -713,13 +796,15 @@ func (tr *TestRunner) pendingFairShareRankWithTimeslotsLocked(test *ManagedTest,
 	if projectReserved > 0 && tr.countActiveRecommendedGeneratorsForProjectLocked(projectID) < projectReserved {
 		reservationTier = 0
 	}
+	actor := firstNonEmpty(strings.TrimSpace(test.StartedBySubject), strings.TrimSpace(test.CreatedBySubject))
 	return pendingFairShareRank{
-		reservationTier: reservationTier,
-		activeTests:     tr.countActiveTestsForProjectLocked(projectID),
-		activeVUsers:    tr.countActiveVUsersForProjectLocked(projectID),
-		anchor:          pendingAnchor(test),
-		createdAt:       test.CreatedAt,
-		id:              test.ID,
+		reservationTier:  reservationTier,
+		activeTests:      tr.countActiveTestsForProjectLocked(projectID),
+		activeVUsers:     tr.countActiveVUsersForProjectLocked(projectID),
+		actorActiveTests: tr.countActiveTestsForActorInProjectLocked(projectID, actor),
+		anchor:           pendingAnchor(test),
+		createdAt:        test.CreatedAt,
+		id:               test.ID,
 	}
 }
 
@@ -855,6 +940,7 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 		if test.Status != "PENDING" {
 			test.PendingReason = ""
 			test.QueuePosition = 0
+			test.promotionQuotaDeferralReason = ""
 			continue
 		}
 		if test.PendingSince == nil || test.PendingSince.IsZero() {
@@ -872,9 +958,21 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 		if quotaOK {
 			blocked, reason = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, "", now, activeSlots, reservationErr, projectQuota)
 		}
-		if blocked {
+		// Baseline order: a current block wins, otherwise a protected
+		// promotion reason stays until the next promotion attempt replaces
+		// it. With scale-out on a protected reason (a peer or generator
+		// wait) also outranks the local block, which cannot see that state.
+		// A quota-ledger refusal is not protected: it is shown only while
+		// no block exists.
+		protected := pendingPromotionReasonMustRemainVisible(test.PendingReason)
+		switch {
+		case protected && tr.scaleOutEnabled:
+		case blocked:
 			test.PendingReason = reason
-		} else if !pendingPromotionReasonMustRemainVisible(test.PendingReason) {
+		case protected:
+		case strings.TrimSpace(test.promotionQuotaDeferralReason) != "":
+			test.PendingReason = test.promotionQuotaDeferralReason
+		default:
 			test.PendingReason = "ready to start when the queue advances"
 		}
 	}
@@ -887,7 +985,68 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 // launchable even though the next promotion attempt will reject it again.
 func pendingPromotionReasonMustRemainVisible(reason string) bool {
 	reason = strings.TrimSpace(reason)
-	return strings.HasPrefix(reason, "pending test promotion ") || strings.HasPrefix(reason, "waiting for peak pod capacity:")
+	return strings.HasPrefix(reason, "pending test promotion ") ||
+		strings.HasPrefix(reason, "waiting for peak pod capacity:") ||
+		strings.HasPrefix(reason, "waiting for controller capacity") ||
+		reason == pendingNoUsableGeneratorReason ||
+		reason == pendingDeploymentLeaseReason ||
+		reason == pendingPromotionDeferredReason
+}
+
+// User-facing reasons for a deferred promotion. A deferral never shows raw
+// error text: the error is logged, and the queue shows one of these.
+const (
+	pendingNoUsableGeneratorReason = "waiting for a usable load generator"
+	pendingDeploymentLeaseReason   = "waiting for the active deployment to finish"
+	pendingPromotionDeferredReason = "start deferred; details are in the controller log"
+)
+
+// formatPendingPromotionDeferralReason maps the cause of a deferred promotion
+// to the user-facing pending reason. Reasons that are already user-facing
+// (including ones a peer forwarded) pass through unchanged.
+func formatPendingPromotionDeferralReason(testID, reason string) string {
+	trimmed := strings.TrimSpace(reason)
+	if trimmed == "" || pendingPromotionReasonMustRemainVisible(trimmed) {
+		return trimmed
+	}
+	lower := strings.ToLower(trimmed)
+	switch {
+	case strings.Contains(lower, errNoUsableGenerator.Error()):
+		return pendingNoUsableGeneratorReason
+	case strings.Contains(lower, storage.ErrDeploymentLeaseActive.Error()):
+		return pendingDeploymentLeaseReason
+	default:
+		// The cause is not shown to users (it can be raw peer or storage
+		// text), so it must reach the operator log.
+		slog.Warn("pending test start deferred", "test_id", testID, "cause", trimmed)
+		return pendingPromotionDeferredReason
+	}
+}
+
+// pendingQuotaDeferralReason maps a durable quota-ledger refusal to the queue's
+// own quota wording, without the ledger's point-in-time counts. It is a plain
+// reason: never persisted, and replaced by the queue projection's current
+// quota block.
+func pendingQuotaDeferralReason(quotaErr *storage.TestQuotaExceededError) string {
+	if quotaErr == nil {
+		return ""
+	}
+	if reason := strings.TrimSpace(quotaErr.Reason); strings.HasPrefix(reason, "waiting for ") {
+		return reason
+	}
+	switch quotaErr.Scope {
+	case "global_concurrency":
+		return "waiting for a global test slot"
+	case "project_concurrency":
+		return "waiting for a project test slot"
+	case "project_vusers":
+		return "waiting for project VUser capacity"
+	case "pool_concurrency":
+		return "waiting for a pool test slot"
+	case "pool_vusers":
+		return "waiting for pool VUser capacity"
+	}
+	return "waiting for quota capacity"
 }
 
 func buildCapacityShortfallStartError(id string, advisory *CapacityAdvisory, opts StartTestOptions) error {

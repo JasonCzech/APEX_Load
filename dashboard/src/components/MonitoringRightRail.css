@@ -101,14 +101,19 @@
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
 }
 
-@media (max-width: 1480px) {
-  .monitoring-tabbed-layout.has-monitoring-right-rail:not(.right-rail-collapsed) .monitoring-grid[data-active-category],
+@media (max-width: 1320px) {
+  .monitoring-tabbed-layout.has-monitoring-right-rail:not(.right-rail-collapsed) .monitoring-grid[data-active-category] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1360px) {
   .monitoring-tabbed-layout.has-monitoring-right-rail:not(.right-rail-collapsed) .run-calendar-top-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (min-width: 1321px) {
+@media (width > 1320px) {
   body .monitoring-tabbed-layout.has-monitoring-right-rail:not(.right-rail-collapsed) {
     grid-template-columns: minmax(0, 1fr) 320px;
   }
@@ -132,10 +137,11 @@
     width: 36px;
     min-height: 160px;
     max-height: var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+    max-height: var(--settings-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px));
   }
 }
 
-@media (max-width: 1320px) {
+@media (width <= 1320px) {
   body .monitoring-tabbed-layout.has-monitoring-right-rail > .settings-right-rail,
   body .monitoring-tabbed-layout.has-monitoring-right-rail > .settings-right-rail-restore {
     position: static;

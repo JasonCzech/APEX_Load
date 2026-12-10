@@ -1,5 +1,8 @@
 import { useId, useMemo, useState } from 'react'
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
+import { parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
+import { formatParameterTypeLabel, parameterOptionLabel } from './parameterChoiceCopy'
+import FieldHelpTip from './ux/FieldHelpTip'
 
 type ParameterSortField = 'name' | 'source' | 'refresh' | 'allocation'
 type ParameterSortDirection = 'asc' | 'desc'
@@ -7,14 +10,14 @@ type ParameterRefreshFilter = 'all' | 'each_iteration' | 'once' | 'each_occurren
 type ParameterSourceFilter = 'all' | 'data_source' | 'inline' | 'generator'
 
 function parameterSourceLabel(parameter: ScriptParameterDefinition): string {
-  if (parameter.values?.length) return 'Inline values'
-  if (parameter.data_source) return `${parameter.data_source}.${parameter.column || ''}`
-  return `${parameter.type || 'list'} generator`
+  if (parameterUsesInlineValues(parameter)) return 'Inline values'
+  if (parameterReadsDataset(parameter) && parameter.data_source) return `${parameter.data_source}.${parameter.column || ''}`
+  return `${formatParameterTypeLabel(parameter.type || 'list')} generator`
 }
 
 function parameterSourceKind(parameter: ScriptParameterDefinition): Exclude<ParameterSourceFilter, 'all'> {
-  if (parameter.values?.length) return 'inline'
-  if (parameter.data_source) return 'data_source'
+  if (parameterUsesInlineValues(parameter)) return 'inline'
+  if (parameterReadsDataset(parameter) && parameter.data_source) return 'data_source'
   return 'generator'
 }
 
@@ -37,7 +40,7 @@ function parameterAllocationLabel(parameter: ScriptParameterDefinition): string 
       ? `${parameter.block_size} rows per virtual user`
       : parameter.value_for_each_vuser
         ? 'One row per virtual user'
-        : parameter.selection || 'Sequential'
+        : parameterOptionLabel('selection', parameter.selection || 'sequential')
   return `${base}${parameter.start_row ? ` · starts at row ${parameter.start_row}` : ''}`
 }
 
@@ -105,7 +108,12 @@ export function ParameterDefinitionGuide({ script }: { script: ScriptDefinition 
 
   return (
     <section className="runtime-field-evidence debug-parameter-sources-panel" aria-label="Parameter sources & refresh cadence">
-      <p className="debug-parameter-sources-note">Definitions from the current draft. Captured request and variable evidence belongs to the selected replay and may reflect an earlier draft. Each-occurrence values can differ within one action.</p>
+      <p className="debug-parameter-sources-note">
+        <span>Draft definitions (replay evidence may reflect an earlier draft).</span>
+        <FieldHelpTip label="About parameter definitions">
+          Definitions come from the current draft. Captured request and variable evidence belongs to the selected replay and may reflect an earlier draft. Each-occurrence values can differ within one action.
+        </FieldHelpTip>
+      </p>
       <div className="debug-session-tools debug-parameter-sources-toolbar">
         <label htmlFor={findId}>
           Find definition
@@ -153,14 +161,23 @@ export function ParameterDefinitionGuide({ script }: { script: ScriptDefinition 
             </tr>
           </thead>
           <tbody>
-            {matches.map((parameter, index) => (
-              <tr key={parameter.name || `param-${index}`}>
-                <th scope="row"><code>{parameter.name}</code></th>
-                <td>{parameter.values?.length ? 'Inline values' : parameter.data_source ? <code>{parameter.data_source}.{parameter.column}</code> : `${parameter.type} generator`}</td>
-                <td>{parameterRefreshLabel(parameter)}</td>
-                <td>{parameterAllocationLabel(parameter)}</td>
-              </tr>
-            ))}
+            {matches.map((parameter, index) => {
+              const sourceText = parameterSourceLabel(parameter)
+              const refreshText = parameterRefreshLabel(parameter)
+              const allocationText = parameterAllocationLabel(parameter)
+              return (
+                <tr key={parameter.name || `param-${index}`}>
+                  <th scope="row" title={parameter.name}><code>{parameter.name}</code></th>
+                  <td data-label="Value source" title={sourceText}>
+                    {parameterReadsDataset(parameter) && parameter.data_source
+                      ? <code>{sourceText}</code>
+                      : sourceText}
+                  </td>
+                  <td data-label="Refresh" title={refreshText}>{refreshText}</td>
+                  <td data-label="Allocation" title={allocationText}>{allocationText}</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

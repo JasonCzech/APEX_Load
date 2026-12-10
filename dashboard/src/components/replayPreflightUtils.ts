@@ -1,5 +1,5 @@
-import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import { isLinkedDataset } from './linkedDatasetModel'
+import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import { type LinkedReplayPools, linkedReplayReads, withLinkedDataPoolChecks } from './linkedDataPoolReplay'
 import type { ProjectSecretStatus } from '../types/secrets'
 import {
@@ -10,6 +10,7 @@ import { analyzeVariableReadiness } from './variableFlow'
 import { unsupportedDatabaseDriverIssue } from './protocolRuntimeOptions'
 import { proxyCredentialBlockerText, withoutProxyCredentials } from './proxyCredentialSecrets'
 import { activeProxyOnlySecretRefs, inactiveProxySecretCheckDetail, withoutInactiveProxySecretNames } from './scriptSecretReferenceModel'
+import { parameterReadsDataset } from './dslParameterCatalog'
 
 type ScriptWithPhases = ScriptDefinition & {
   init?: ScriptActionDefinition[]
@@ -572,7 +573,8 @@ function buildDataWarnings(script: ScriptDefinition): string[] {
   ;(script.data_sources || []).forEach(source => {
     const name = source.name?.trim()
     if (name) sourceNames.add(name)
-    if (isLinkedDataset(source)) return
+    // A data pool link or live table holds no rows of its own.
+    if (isLinkedDataset(source) || (source.type || '').trim().toLowerCase() === 'live_table') return
     const hasInlineData = Boolean(source.inline_data?.trim())
     const hasPath = Boolean(source.path?.trim())
     const hasStorageRef = Boolean(source.storage_ref?.trim())
@@ -583,6 +585,7 @@ function buildDataWarnings(script: ScriptDefinition): string[] {
   })
 
   ;(script.parameters || []).forEach(parameter => {
+    if (!parameterReadsDataset(parameter)) return
     const sourceName = parameter.data_source?.trim()
     if (sourceName && !sourceNames.has(sourceName)) {
       warnings.push(`Parameter ${parameter.name || 'unnamed'} references missing data source ${sourceName}.`)

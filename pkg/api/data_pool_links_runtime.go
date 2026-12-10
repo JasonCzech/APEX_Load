@@ -152,7 +152,7 @@ func dataPoolCSVSource(name, strategy, inlineData string, columns []string) dsl.
 // written commas; left unstated, the engine guesses from the content and
 // reads values holding tabs as tab-separated.
 func withCommaDelimiter(source dsl.DataSource) dsl.DataSource {
-	if strings.TrimSpace(source.Delimiter) == "" && !source.IsDataPoolLink() && !strings.EqualFold(strings.TrimSpace(source.Type), "file") {
+	if strings.TrimSpace(source.Delimiter) == "" && !source.IsControllerSupplied() && !strings.EqualFold(strings.TrimSpace(source.Type), "file") {
 		source.Delimiter = ","
 	}
 	return source
@@ -1102,7 +1102,7 @@ func checkDataSourceBudget(sources []dsl.DataSource, uses []LinkedDataPoolUse) e
 	var sizes []measuredSource
 	upperBytes, upperCells := linkedBytes, linkedCells
 	for _, source := range sources {
-		if source.IsDataPoolLink() {
+		if source.IsControllerSupplied() {
 			continue
 		}
 		if use, ok := linked[strings.ToLower(strings.TrimSpace(source.Name))]; ok {
@@ -1950,6 +1950,10 @@ func replaySampleWarnings(script *dsl.Script, link dsl.DataSource, sample replay
 		}
 	}
 	for _, param := range script.Parameters {
+		ct := dsl.CanonicalParameterType(param.Type)
+		if len(param.Values) > 0 || (ct != "" && ct != "file" && ct != "list") {
+			continue
+		}
 		if !strings.EqualFold(strings.TrimSpace(param.DataSource), strings.TrimSpace(link.Name)) || param.StartRow <= sample.rows {
 			continue
 		}

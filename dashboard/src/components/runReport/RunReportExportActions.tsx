@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import type { ReportLens } from '../../appRouting'
+import { exportRunDatasetZip, safeDatasetSlug } from '../../utils/datasetExport'
 import { downloadBlob } from '../../utils/fileUtils'
 import { REPORT_LENS_LABELS } from './reportLensLabels'
 
@@ -10,6 +11,9 @@ interface Props {
   testName?: string
   downloadHTML: (id: string, lens: string) => Promise<Blob>
   downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
+  downloadDataset?: (id: string, options?: { includeHar?: boolean }) => Promise<Blob>
+  canIncludeHar?: boolean
+  embedded?: boolean
 }
 
 const formats = [
@@ -20,12 +24,9 @@ const formats = [
   { id: 'analysis_zip', label: 'Analysis tables (ZIP)', description: 'Download row-based CSV tables and a data guide.' },
 ] as const
 
-function safeName(value: string | undefined, fallback: string) {
-  return (value || fallback).trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || fallback
-}
-
-export default function RunReportExportActions({ testId, lens, testName, downloadHTML, downloadFormat }: Props) {
+export default function RunReportExportActions({ testId, lens, testName, downloadHTML, downloadFormat, downloadDataset, canIncludeHar = false, embedded = false }: Props) {
   const [busy, setBusy] = useState<string>('')
+  const [includeHar, setIncludeHar] = useState(false)
   const [error, setError] = useState('')
 
   const exportReport = async (format: 'html' | 'pdf' | 'csv' | 'docx' | 'analysis_zip') => {
@@ -35,7 +36,7 @@ export default function RunReportExportActions({ testId, lens, testName, downloa
       const blob = format === 'html'
         ? await downloadHTML(testId, lens)
         : await downloadFormat(testId, lens, format)
-      await downloadBlob(blob, `${safeName(testName, testId)}-${lens}.${format === 'analysis_zip' ? 'zip' : format}`)
+      await downloadBlob(blob, `${safeDatasetSlug(testName, testId)}-${lens}.${format === 'analysis_zip' ? 'zip' : format}`)
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Unable to export report')
     } finally {
@@ -43,14 +44,32 @@ export default function RunReportExportActions({ testId, lens, testName, downloa
     }
   }
 
-  return (
-    <section className="run-report-panel run-report-export">
-      <div className="run-report-section-heading">
-        <div>
-          <h2>Export</h2>
-          <p>Download the {REPORT_LENS_LABELS[lens]} report in the format your audience reviews it in.</p>
+  const exportDataset = async () => {
+    if (!downloadDataset) return
+    setBusy('dataset')
+    setError('')
+    try {
+      await exportRunDatasetZip(testId, downloadDataset, {
+        testName,
+        includeHar: Boolean(canIncludeHar && includeHar),
+      })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to export dataset')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const inner = (
+    <>
+      {!embedded && (
+        <div className="run-report-section-heading">
+          <div>
+            <h2>Export</h2>
+            <p>Download the {REPORT_LENS_LABELS[lens]} report in the format your audience reviews it in.</p>
+          </div>
         </div>
-      </div>
+      )}
       <div className="run-report-export-actions">
         {formats.map(format => (
           <button
@@ -64,8 +83,40 @@ export default function RunReportExportActions({ testId, lens, testName, downloa
             <span>{format.description}</span>
           </button>
         ))}
+        {downloadDataset && (
+          <button
+            className="run-report-export-option"
+            type="button"
+            onClick={() => void exportDataset()}
+            disabled={Boolean(busy)}
+          >
+            <strong>{busy === 'dataset' ? 'Exporting…' : 'Full results dataset (ZIP)'}</strong>
+            <span>Portable archive, telemetry, notes, RCA, and verdicts for another controller.</span>
+          </button>
+        )}
       </div>
-      {error && <p className="run-report-error" role="alert">{error}</p>}
+      {downloadDataset && canIncludeHar && (
+        <label className="run-report-dataset-har-toggle">
+          <input
+            type="checkbox"
+            checked={includeHar}
+            disabled={Boolean(busy)}
+            onChange={event => setIncludeHar(event.currentTarget.checked)}
+          />
+          <span>Include scrubbed browser HARs</span>
+        </label>
+      )}
+      {error && <div className="ux-alert ux-alert-danger" role="alert">{error}</div>}
+    </>
+  )
+
+  if (embedded) {
+    return <div className="run-report-export run-report-export--embedded">{inner}</div>
+  }
+
+  return (
+    <section className="run-report-panel run-report-export">
+      {inner}
     </section>
   )
 }

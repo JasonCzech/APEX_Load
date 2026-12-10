@@ -894,7 +894,7 @@ func ReplayDataSourceWarnings(script *dsl.Script) []string {
 			}
 			continue
 		}
-		if source.IsDataPoolLink() {
+		if source.IsControllerSupplied() {
 			// Replay reads the linked data pool's rows when it starts; a link
 			// it cannot serve refuses the replay with its own message.
 			continue
@@ -904,6 +904,14 @@ func ReplayDataSourceWarnings(script *dsl.Script) []string {
 		}
 	}
 	for _, parameter := range script.Parameters {
+		if len(parameter.Values) > 0 {
+			continue
+		}
+		switch dsl.CanonicalParameterType(parameter.Type) {
+		case "", "file", "list":
+		default:
+			continue
+		}
 		sourceName := strings.TrimSpace(parameter.DataSource)
 		if sourceName == "" {
 			continue

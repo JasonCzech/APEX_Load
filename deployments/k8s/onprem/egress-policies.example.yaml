@@ -22,7 +22,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: apexload-generator
+      app.kubernetes.io/component: generator
   policyTypes:
     - Egress
   egress:
@@ -87,10 +87,22 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: apexload-generator
+              app.kubernetes.io/component: generator
       ports:
         - protocol: TCP
           port: 9090
+    # Controller peers (1-hop forwarding & internal commands). 8090 is the
+    # dedicated peer listener (APEXLOAD_CONTROLLER_PEER_ADDR) used by the
+    # scale-out overlays; 8080 covers controllers without a peer listener.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-controller
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8090
     # Data platform: PostgreSQL, Redis/Valkey, object storage. Tighten the
     # ipBlocks/ports to your endpoints.
     - to:

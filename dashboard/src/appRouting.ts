@@ -5,6 +5,7 @@ import { isScriptImportLauncher, LEGACY_IMPORT_ROUTE_LAUNCHER, normalizeScriptEd
 import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, sanitizeReturnToOrigin, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
 import type { ScenarioWizardStep } from './components/scenarioWizardUtils'
 import { settingsDestination, settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from './components/settingsNavigation'
+import { isCompletedTestStatus } from './utils/testStatusUtils'
 
 export type AppWorkspaceScope = {
   projectId?: string
@@ -13,23 +14,29 @@ export type AppWorkspaceScope = {
 }
 
 export type AppView = AppWorkspaceScope & (
-  | { page: Exclude<NavPage, 'command-center' | 'new-test' | 'scripts' | 'shared-assets' | 'tests' | 'docs' | 'monitoring' | 'settings' | 'access' | 'repository' | 'activity'> }
+  | { page: Exclude<NavPage, 'command-center' | 'new-test' | 'scripts' | 'shared-assets' | 'tests' | 'docs' | 'monitoring' | 'settings' | 'access' | 'repository' | 'activity' | 'results'> }
   | { page: 'shared-assets'; section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind; returnTo?: string }
+  | { page: 'results'; resultsQuery?: string }
   | { page: 'activity'; activityQuery?: string }
   | { page: 'settings' | 'access' | 'repository'; setting?: string; returnTo?: string; resourceId?: string; accessView?: AccessView }
-  | { page: 'monitoring'; category?: MonitoringCategoryID }
+  | { page: 'monitoring'; category?: MonitoringCategoryID; returnTo?: string }
   | { page: 'docs'; guidePage?: ApiGuideContentPageID; guideArticle?: string; guideSection?: string }
   | { page: 'command-center'; testId?: string; ccView?: CommandCenterRouteView }
-  | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus } & RootCauseRouteState
+  // reportViewQuery is the report's view state (timeline graphs, transaction
+  // scope, zoom window, scoreboard sort and filter, load-stage view) as a query
+  // of REPORT_VIEW_QUERY_KEYS; runReport/reportViewState gives it its types.
+  | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus; reportViewQuery?: string } & RootCauseRouteState
   // scenarioId opens that scenario in the builder, at scenarioStep when given.
   // scenarioDraftId opens that project scenario draft in the builder.
-  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioDraftId?: string }
+  // scenarioRunTab names a Run settings tab other than the scenario's own
+  // sections; it is kept only with scenarioStep 'run'.
+  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioRunTab?: ScenarioRunTab; scenarioDraftId?: string; returnTo?: string }
   | { page: 'new-test'; scenarioId?: string; prefillStartLocal?: string }
   // The Script builder's steps are routes of one page: the builder (create,
   // with its workflow and Start new category), Recording Studio (record,
   // with its method and optional open session) and an unsaved draft (draft,
   // which a reload cannot restore and so opens the builder).
-  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string }
+  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; scriptDataSource?: string; scriptParameter?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string; returnTo?: string }
   | { page: 'swagger'; search?: string; category?: string; method?: string; access?: 'my' }
   | { page: 'recorder-panel'; sessionId: string; folderId?: string }
   | { page: 'test'; testId: string; tab?: TestWorkspaceTabID }
@@ -80,17 +87,28 @@ export function scriptsPageStepDepth(step: ScriptsPageStep): number {
 }
 const SCENARIO_VIEWS = ['library', 'builder', 'inspect', 'plans'] as const
 const SCENARIO_STEPS: readonly ScenarioWizardStep[] = ['scripts', 'source', 'run', 'data', 'review']
+export type ScenarioRunTab = 'runtime' | 'parameters' | 'monitoring' | 'infrastructure'
+const SCENARIO_RUN_TABS: readonly ScenarioRunTab[] = ['runtime', 'parameters', 'monitoring', 'infrastructure']
 const TEST_WORKSPACE_TABS = ['overview', 'diagnostics', 'configuration', 'infrastructure', 'control', 'graphs', 'archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const
 const MONITORING_CATEGORIES = ['overview', 'telemetry', 'alerts'] as const
 // Activity filters and page travel in the URL so a reload or link keeps them.
 // Content inside a report section that an old archive-tab link pointed at;
 // the report opens and scrolls to it.
 // ReportFocus names the report content a link opens and scrolls to: an
-// archive view, the archived monitor evidence, or a part of the Diagnostics
-// root-cause panel (the panel, its largest changes, its evidence coverage or
-// its limitations).
-export type ReportFocus = 'action-summary' | 'load-impact' | 'transaction-drilldown' | 'monitor-evidence' | 'root-cause' | 'rca-changes' | 'rca-coverage' | 'rca-limitations'
-const REPORT_FOCUS: readonly ReportFocus[] = ['action-summary', 'load-impact', 'transaction-drilldown', 'monitor-evidence', 'root-cause', 'rca-changes', 'rca-coverage', 'rca-limitations']
+// archive view, the system-under-test monitor evidence (Infrastructure),
+// Setup's telemetry view, a part of the root-cause panel (the panel, its
+// largest changes, its evidence coverage or its limitations), the time
+// anatomy, the connection card, the scalability curve, or the load
+// generators card.
+// A link that names no section, or an old one, lands on its card's section.
+export type ReportFocus = 'action-summary' | 'load-impact' | 'transaction-drilldown' | 'monitor-evidence' | 'telemetry' | 'time-anatomy' | 'load-generators' | 'root-cause' | 'rca-changes' | 'rca-coverage' | 'rca-limitations' | 'scalability' | 'connection-reuse'
+const REPORT_FOCUS_SECTION: Record<ReportFocus, ReportSection> = {
+  'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'time', 'monitor-evidence': 'infrastructure', telemetry: 'setup',
+  'time-anatomy': 'time', 'load-generators': 'infrastructure', 'root-cause': 'time', 'rca-changes': 'time', 'rca-coverage': 'time', 'rca-limitations': 'time',
+  scalability: 'performance', 'connection-reuse': 'time',
+}
+const ownKey = (record: object, key: unknown) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(record, key)
+const isReportFocus = (value: unknown): value is ReportFocus => ownKey(REPORT_FOCUS_SECTION, value)
 
 // Command Center's analysis tools are part of the address so a reload or a
 // shared link reopens the same view (operations is the default).
@@ -98,14 +116,27 @@ export type CommandCenterRouteView = 'analysis' | 'wall'
 const COMMAND_CENTER_ROUTE_VIEWS: readonly CommandCenterRouteView[] = ['analysis', 'wall']
 
 export const ACTIVITY_QUERY_KEYS = ['q', 'actor', 'type', 'action', 'after', 'before', 'page'] as const
+export const RESULTS_QUERY_KEYS = ['q', 'from', 'to', 'releaseFilter', 'status', 'archive', 'baseline', 'source', 'view', 'sort', 'dir', 'inspect', 'compare'] as const
+// The report's view state. None of these is a report route key already
+// (section, lens, compare, comparison_id, transaction, population, focus, the
+// root-cause analysis/rev/hypothesis/window, or the workspace scope).
+export const REPORT_VIEW_QUERY_KEYS = ['graphs', 'tx', 'txonly', 'from', 'to', 'vmin', 'vmax', 'sort', 'result', 'stage'] as const
 
-function activityQueryFromParams(params: URLSearchParams): string {
+function filterQueryFromParams(params: URLSearchParams, keys: readonly string[], limit = 240): string {
   const query = new URLSearchParams()
-  for (const key of ACTIVITY_QUERY_KEYS) {
+  for (const key of keys) {
     const value = params.get(key)
-    if (value) query.set(key, value.slice(0, 240))
+    if (value) query.set(key, value.slice(0, key === 'compare' ? 600 : limit))
   }
   return query.toString()
+}
+
+function activityQueryFromParams(params: URLSearchParams): string {
+  return filterQueryFromParams(params, ACTIVITY_QUERY_KEYS)
+}
+
+function resultsQueryFromParams(params: URLSearchParams): string {
+  return filterQueryFromParams(params, RESULTS_QUERY_KEYS)
 }
 // RootCauseRouteState is a root-cause investigation's shareable state: the
 // analysis and its revision, the hypothesis being investigated and the time
@@ -133,8 +164,13 @@ export function rootCauseRouteState(params: URLSearchParams): RootCauseRouteStat
   }
 }
 
-export const REPORT_SECTIONS = ['summary', 'performance', 'load-impact', 'comparison', 'diagnostics', 'browser', 'evidence', 'execution'] as const
+export const REPORT_SECTIONS = ['verdict', 'performance', 'time', 'errors', 'infrastructure', 'setup', 'browser', 'comparison'] as const
 export type ReportSection = typeof REPORT_SECTIONS[number]
+// Earlier section names, read from old links and never written. An old link
+// to the evidence view opens Setup on its telemetry view.
+const REPORT_SECTION_ALIASES: Record<string, ReportSection> = {
+  summary: 'verdict', diagnostics: 'time', evidence: 'setup', execution: 'setup', workload: 'performance', 'setup-evidence': 'setup', 'load-impact': 'performance',
+}
 export const REPORT_LENSES = ['executive', 'engineer', 'audit'] as const
 
 export type TestWorkspaceTabID = typeof TEST_WORKSPACE_TABS[number]
@@ -260,26 +296,31 @@ export function parseAppViewFromHash(hash: string): AppView {
     const scenarioView = params.get('view')
     const scenarioId = params.get('scenarioId')?.trim() || undefined
     const scenarioStep = SCENARIO_STEPS.find(step => step === params.get('step'))
+    const scenarioRunTab = scenarioStep === 'run' ? SCENARIO_RUN_TABS.find(tab => tab === params.get('runTab')) : undefined
+    const stepScope = { ...(scenarioStep ? { scenarioStep } : {}), ...(scenarioRunTab ? { scenarioRunTab } : {}) }
+    const returnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'tests')
+    const returnScope = returnTo ? { returnTo } : {}
     // A scenario opens in the builder (or read-only inspect view); the library and plans name none.
     if (scenarioId && scenarioView === 'inspect') {
-      return { page: 'tests', scenarioView: 'inspect', scenarioId, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'inspect', scenarioId, ...returnScope, ...workspaceScope }
     }
     if (scenarioId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioId, ...stepScope, ...returnScope, ...workspaceScope }
     }
     const scenarioDraftId = params.get('draftId')?.trim() || params.get('scenarioDraftId')?.trim() || undefined
     if (scenarioDraftId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...stepScope, ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'builder') {
-      return { page: 'tests', scenarioView: 'builder', ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', ...stepScope, ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'inspect') {
-      return { page: 'tests', scenarioView: 'library', ...workspaceScope }
+      return { page: 'tests', scenarioView: 'library', ...returnScope, ...workspaceScope }
     }
     return {
       page: 'tests',
       ...(isScenarioView(scenarioView) ? { scenarioView } : {}),
+      ...returnScope,
       ...workspaceScope,
     }
   }
@@ -296,22 +337,32 @@ export function parseAppViewFromHash(hash: string): AppView {
   }
 
   if (page === 'report' && segments[1]) {
-    const section = params.get('section') as ReportSection | null
+    const rawSection = params.get('section') || params.get('tab')?.toLowerCase() || ''
     const lens = params.get('lens')
     const compare = params.get('compare') || undefined
     const transaction = params.get('transaction') || undefined
     const population = params.get('population')
+    const rawFocus = params.get('focus')
+    const focus = isReportFocus(rawFocus) ? rawFocus : rawFocus === 'generator-diagnostics' ? 'load-generators' : rawSection === 'load-impact' ? 'load-impact' : rawSection === 'evidence' ? 'telemetry' : undefined
+    // A focus opens on the section that hosts its card, whatever section the
+    // link names (a card that moved keeps old links working); without a focus,
+    // a current section id, then an old one. The page clears the focus on every
+    // section change it makes, so a stale focus never pulls the reader back.
+    const section = focus ? REPORT_FOCUS_SECTION[focus] : REPORT_SECTIONS.includes(rawSection as ReportSection) ? rawSection as ReportSection : ownKey(REPORT_SECTION_ALIASES, rawSection) ? REPORT_SECTION_ALIASES[rawSection] : undefined
+    // Twelve transaction names need more room than a filter value.
+    const reportViewQuery = filterQueryFromParams(params, REPORT_VIEW_QUERY_KEYS, 1500)
     return {
       page: 'report',
       testId: segments[1],
       ...rootCauseRouteState(params),
       ...(isReportLens(lens) ? { lens } : {}),
-      ...(section && REPORT_SECTIONS.includes(section) ? { section } : {}),
+      ...(section ? { section } : {}),
       ...(compare ? { compare } : {}),
       ...(params.get('comparison_id') ? { comparisonId: params.get('comparison_id')! } : {}),
       ...(transaction ? { transaction } : {}),
       ...(population === 'action' || population === 'transaction' || population === 'unknown' ? { population } : {}),
-      ...(REPORT_FOCUS.includes(params.get('focus') as ReportFocus) ? { focus: params.get('focus') as ReportFocus } : {}),
+      ...(focus ? { focus } : {}),
+      ...(reportViewQuery ? { reportViewQuery } : {}),
       ...workspaceScope,
     }
   }
@@ -354,7 +405,15 @@ export function parseAppViewFromHash(hash: string): AppView {
     const editScoped = mode === 'edit' && Boolean(scriptId)
     const rawWorkspace = editScoped ? params.get('workspace') : null
     const rawTab = editScoped ? params.get('tab') : null
-    const normalizedTab = normalizeScriptEditorTab(rawTab)
+    // One-shot focus on a dataset or parameter of the saved script; it opens the data tab.
+    const focusParam = (name: string) => {
+      const value = editScoped ? params.get(name)?.trim() : undefined
+      return value && value.length <= 256 ? value : undefined
+    }
+    const scriptDataSource = focusParam('dataSource')
+    const scriptParameter = focusParam('parameter')
+    const normalizedTab = scriptDataSource || scriptParameter ? 'parameter-data' : normalizeScriptEditorTab(rawTab)
+    const validReturnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'scripts')
     return {
       page: 'scripts',
       ...(isScriptMode(mode) ? { mode } : {}),
@@ -365,6 +424,9 @@ export function parseAppViewFromHash(hash: string): AppView {
       ...(scriptId ? { scriptId } : {}),
       ...(rawWorkspace === 'author' || rawWorkspace === 'debug' ? { scriptWorkspace: rawWorkspace } : {}),
       ...(normalizedTab ? { scriptTab: normalizedTab } : {}),
+      ...(scriptDataSource ? { scriptDataSource } : {}),
+      ...(scriptParameter ? { scriptParameter } : {}),
+      ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...workspaceScope,
     }
   }
@@ -397,12 +459,14 @@ export function parseAppViewFromHash(hash: string): AppView {
 
   if (page === 'monitoring') {
     const category = params.get('category')
+    const validReturnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'monitoring')
     // Fleet and Schedules are Monitoring tabs with their own pages; a category
     // link to either opens that page, as the tab itself does.
     if (category === 'fleet' || category === 'schedules') return { page: category, ...workspaceScope }
     return {
       page: 'monitoring',
       ...(isMonitoringCategory(category) && category !== 'overview' ? { category } : {}),
+      ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...workspaceScope,
     }
   }
@@ -410,6 +474,11 @@ export function parseAppViewFromHash(hash: string): AppView {
   if (page === 'activity') {
     const activityQuery = activityQueryFromParams(params)
     return { page: 'activity', ...(activityQuery ? { activityQuery } : {}), ...workspaceScope }
+  }
+
+  if (page === 'results') {
+    const resultsQuery = resultsQueryFromParams(params)
+    return { page: 'results', ...(resultsQuery ? { resultsQuery } : {}), ...workspaceScope }
   }
 
   if (page === 'swagger') {
@@ -552,6 +621,8 @@ export function viewToLocationHash(view: AppView): string {
     } else if (view.scenarioId && view.scenarioStep) {
       params.set('step', view.scenarioStep)
     }
+    if (params.get('step') === 'run' && view.scenarioRunTab) params.set('runTab', view.scenarioRunTab)
+    if (view.returnTo) params.set('returnTo', view.returnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/tests?${query}` : '#/tests'
@@ -579,6 +650,9 @@ export function viewToLocationHash(view: AppView): string {
     if (view.hypothesis) params.set('hypothesis', view.hypothesis)
     if (view.window) params.set('window', view.window)
     if (view.focus) params.set('focus', view.focus)
+    new URLSearchParams(view.reportViewQuery).forEach((value, key) => {
+      if ((REPORT_VIEW_QUERY_KEYS as readonly string[]).includes(key)) params.set(key, value)
+    })
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/report/${encodeURIComponent(view.testId)}?${query}` : `#/report/${encodeURIComponent(view.testId)}`
@@ -598,6 +672,10 @@ export function viewToLocationHash(view: AppView): string {
     if (view.scriptId) params.set('scriptId', view.scriptId)
     if (view.mode === 'edit' && view.scriptId && view.scriptWorkspace) params.set('workspace', view.scriptWorkspace)
     if (view.mode === 'edit' && view.scriptId && view.scriptTab) params.set('tab', view.scriptTab)
+    if (view.mode === 'edit' && view.scriptId && view.scriptDataSource) params.set('dataSource', view.scriptDataSource)
+    if (view.mode === 'edit' && view.scriptId && view.scriptParameter) params.set('parameter', view.scriptParameter)
+    const validReturnTo = sanitizeReturnToOrigin(view.returnTo, 'scripts')
+    if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/scripts?${query}` : '#/scripts'
@@ -616,6 +694,8 @@ export function viewToLocationHash(view: AppView): string {
   if (view.page === 'monitoring') {
     const params = new URLSearchParams()
     if (view.category && view.category !== 'overview') params.set('category', view.category)
+    const validReturnTo = sanitizeReturnToOrigin(view.returnTo, 'monitoring')
+    if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/monitoring?${query}` : '#/monitoring'
@@ -626,6 +706,13 @@ export function viewToLocationHash(view: AppView): string {
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/activity?${query}` : '#/activity'
+  }
+
+  if (view.page === 'results') {
+    const params = new URLSearchParams(resultsQueryFromParams(new URLSearchParams(view.resultsQuery || '')))
+    appendWorkspaceScope(params, view)
+    const query = params.toString()
+    return query ? `#/results?${query}` : '#/results'
   }
 
   if (view.page === 'swagger') {
@@ -687,7 +774,7 @@ export function scriptsRouteForAuthoringState(
     recordSession?: string | null
   },
   scope: AppWorkspaceScope,
-  current?: { scriptWorkspace?: 'author' | 'debug'; scriptTab?: string },
+  current?: { scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; returnTo?: string },
 ): Extract<AppView, { page: 'scripts' }> {
   if (state.subView === 'list') return { page: 'scripts', mode: 'list', ...scope }
   if (state.subView === 'edit' && state.editingId) {
@@ -702,12 +789,14 @@ export function scriptsRouteForAuthoringState(
       normalizedTab && (normalizedTab !== 'action-list' || current?.scriptTab === 'action-list')
         ? normalizedTab
         : undefined
+    const validReturnTo = sanitizeReturnToOrigin(current?.returnTo, 'scripts')
     return {
       page: 'scripts',
       mode: 'edit',
       scriptId: state.editingId,
       ...(keepWorkspace ? { scriptWorkspace: keepWorkspace } : {}),
       ...(keepTab ? { scriptTab: keepTab } : {}),
+      ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...scope,
     }
   }
@@ -739,6 +828,7 @@ export type ScenarioAuthoringRouteState = {
   scenarioId?: string | null
   scenarioDraftId?: string | null
   scenarioStep?: ScenarioWizardStep | null
+  scenarioRunTab?: ScenarioRunTab | null
 }
 
 export function scenarioRouteForAuthoringState(
@@ -773,6 +863,7 @@ export function scenarioRouteForAuthoringState(
       ...(scenarioId ? { scenarioId } : {}),
       ...(scenarioDraftId ? { scenarioDraftId } : {}),
       ...(scenarioStep ? { scenarioStep } : {}),
+      ...(scenarioStep === 'run' && state.scenarioRunTab ? { scenarioRunTab: state.scenarioRunTab } : {}),
       ...scope,
     }
   }
@@ -820,7 +911,7 @@ export function testIdForAppView(view: AppView): string | undefined {
 }
 
 export type UnscopedProjectAsset = {
-  kind: 'script' | 'scenario' | 'test'
+  kind: 'script' | 'scenario' | 'scenario-draft' | 'test'
   id: string
 }
 
@@ -828,6 +919,9 @@ export function projectAssetForAppView(view: AppView): UnscopedProjectAsset | nu
   if (view.page === 'scripts' && view.scriptId) return { kind: 'script', id: view.scriptId }
   if (view.page === 'new-test' && view.scenarioId) return { kind: 'scenario', id: view.scenarioId }
   if (view.page === 'tests' && view.scenarioId) return { kind: 'scenario', id: view.scenarioId }
+  if (view.page === 'tests' && view.scenarioView === 'builder' && !view.scenarioId && view.scenarioDraftId) {
+    return { kind: 'scenario-draft', id: view.scenarioDraftId }
+  }
   if (view.page === 'test' || view.page === 'report') return { kind: 'test', id: view.testId }
   if (view.page === 'command-center' && view.testId) return { kind: 'test', id: view.testId }
   return null
@@ -844,7 +938,9 @@ export function unscopedProjectAssetForAppView(view: AppView): UnscopedProjectAs
 export function scopeAppViewToProject(view: AppView, projectId: string): AppView {
   if (view.page === 'scripts') return scopeAppViewToWorkspace(view, { projectId })
   if (view.page === 'new-test') return scopeAppViewToWorkspace(view, { projectId })
-  if (view.page === 'tests' && view.scenarioId) return scopeAppViewToWorkspace(view, { projectId })
+  if (view.page === 'tests' && (view.scenarioId || (view.scenarioView === 'builder' && view.scenarioDraftId))) {
+    return scopeAppViewToWorkspace(view, { projectId })
+  }
   if (view.page === 'test') return scopeAppViewToWorkspace(view, { projectId })
   if (view.page === 'report') return scopeAppViewToWorkspace(view, { projectId })
   if (view.page === 'command-center') return scopeAppViewToWorkspace(view, { projectId })
@@ -853,7 +949,7 @@ export function scopeAppViewToProject(view: AppView, projectId: string): AppView
 
 export function recoveryViewForUnscopedProjectAsset(asset: UnscopedProjectAsset): AppView {
   if (asset.kind === 'script') return { page: 'scripts' }
-  if (asset.kind === 'scenario') return { page: 'tests' }
+  if (asset.kind === 'scenario' || asset.kind === 'scenario-draft') return { page: 'tests' }
   return { page: 'results' }
 }
 
@@ -887,6 +983,7 @@ export function resetProjectScopedAssetView(view: AppView, projectId?: string): 
     return { page: 'command-center', ...(projectId ? { projectId } : {}) }
   }
   if (view.page === 'report') return { page: 'results' }
+  if (view.page === 'results') return { page: 'results', ...(projectId ? { projectId } : {}) }
   // Activity filters and paging belong to the project they were set in.
   if (view.page === 'activity') return { page: 'activity', ...(projectId ? { projectId } : {}) }
   // The section and Test data's filter stay; the pool, table or application it named belongs to the previous project.
@@ -940,17 +1037,17 @@ export function handleGuardedRouteChange({
 
 /** Preserve old bookmarks while keeping ended runs in the Results workspace. */
 export function terminalRunReportView(view: AppView, status: string, enabled: boolean): AppView {
-  if (!enabled || !['COMPLETE', 'FAILED', 'ABORTED'].includes(status)) return view
+  if (!enabled || !isCompletedTestStatus(status)) return view
   if (view.page !== 'test' && view.page !== 'command-center') return view
   if (!view.testId) return view
-  // A run's overview (and Command Center) hands over to the report's Summary;
-  // its configuration and control tabs to Execution.
+  // A run's overview (and Command Center) hands over to the report's Verdict;
+  // its configuration and control tabs to Setup & evidence.
   const sections: Partial<Record<TestWorkspaceTabID, ReportSection>> = {
-    overview: 'summary', configuration: 'execution', infrastructure: 'execution', control: 'execution', graphs: 'performance', diagnostics: 'diagnostics',
-    archive: 'evidence', 'action-summary': 'performance', 'load-impact': 'load-impact', 'transaction-drilldown': 'diagnostics',
+    overview: 'verdict', configuration: 'setup', infrastructure: 'infrastructure', control: 'setup', graphs: 'performance', diagnostics: 'time',
+    archive: 'setup', 'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'time',
   }
-  const focus = view.page === 'test' && REPORT_FOCUS.includes(view.tab as ReportFocus) ? view.tab as ReportFocus : undefined
+  const focus = view.page === 'test' && isReportFocus(view.tab) ? view.tab : view.page === 'test' && view.tab === 'archive' ? 'telemetry' : undefined
   return { page: 'report', testId: view.testId, ...workspaceScopeForAppView(view),
-    section: view.page === 'test' && view.tab ? sections[view.tab] || 'summary' : 'summary',
+    section: view.page === 'test' && view.tab ? sections[view.tab] || 'verdict' : view.page === 'command-center' && view.ccView === 'wall' ? 'performance' : 'verdict',
     ...(focus ? { focus } : {}) }
 }

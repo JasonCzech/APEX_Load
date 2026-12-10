@@ -12,8 +12,8 @@ test('browser resource evidence filters retained failures and inspects action at
  return route.fulfill({response,json:{...body,status:'COMPLETE',archive:{transaction_count:1},started_at:'2026-10-01T00:00:00Z',ended_at:'2026-10-01T00:00:01Z'}})
  })
  await page.route(`**/api/v1/tests/${id}/archive/report*`,route=>route.fulfill({json:{manifest:{test_id:id,test_name:'Resource inspection run',status:'COMPLETE',provenance:{started_at:'2026-10-01T00:00:00Z',duration:'1s',total_vusers:1}},overview:{transactions:1},by_action:{},browser_resources:[{timestamp:'2026-10-01T00:00:01Z',action_name:'Navigate',url:'https://example.test/ok.js',duration_ms:0,bytes_received:0,status_code:200},{timestamp:'2026-10-01T00:00:01Z',action_name:'Click',page_url:'https://example.test/page',url:'https://example.test/fail.js',failure_kind:'transport',method:'GET'},{timestamp:'2026-10-01T00:00:01Z',action_name:'Click',url:'https://example.test/service.js',status_code:503,failure_kind:'http',method:'GET'}]}}))
- await page.goto(`/#/report/${id}?section=diagnostics&${scopeQuery(workspace)}`);await page.reload()
- await page.getByRole('tab',{name:'Diagnostics',exact:true}).click()
+ await page.goto(`/#/report/${id}?section=time&${scopeQuery(workspace)}`);await page.reload()
+ await page.getByRole('tab',{name:'Where time goes',exact:true}).click()
  await page.getByText('Browser evidence',{exact:true}).click()
  const resources=page.getByRole('region',{name:'Browser resource evidence',exact:true})
  await expect(resources).toContainText('0.0 ms');await expect(resources).toContainText('0 B')
@@ -160,9 +160,9 @@ test('archived browser legacy summary preserves mixed-cohort gaps in engine CSV 
       malformed: null, primitive: 5,
     },
   } }))
-  await page.goto(`/#/report/${id}?section=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/report/${id}?section=time&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   await page.getByText('Browser evidence', { exact: true }).click()
   const assessment = page.getByRole('region', { name: 'Browser legacy summary assessment', exact: true })
   await expect(assessment).toContainText('Unscored')
@@ -243,7 +243,7 @@ test('browser results comparison cards preserve exact mixed cohorts and malforme
   await expect(keyed(mixedPanel, ['device', 'nested'])).toContainText('LCP —')
   await expect(mixedPanel.locator('.results-compare-metric').filter({ has: page.getByText('Avg LCP', { exact: true }) })).toContainText('—')
   for (const [mode, identity, alias] of [['Engine', 'chromium', 'Chromium'], ['Platform', 'ios', 'iOS']] as const) {
-    await page.getByRole('tab', { name: mode, exact: true }).click()
+    await page.getByRole('group', { name: 'Comparison breakdown mode' }).getByRole('button', { name: mode, exact: true }).click()
     const kind = mode.toLowerCase()
     await expect(mixedPanel.locator('.browser-device-card')).toHaveCount(5)
     const mixed = keyed(mixedPanel, [kind, identity])
@@ -415,9 +415,9 @@ test('archive document evidence retains latest pending, censored and unavailable
     browser_document_evidence: [baseObservation(1), { ...baseObservation(2), state: 'provisional', boundary: 'hidden', qualified: false },
       { ...baseObservation(3), state: 'censored', boundary: 'cancelled', qualified: false, available: false, value: null, unavailable_reason: 'source_censored' }, noInput], browser_document_evidence_truncated: true,
   } }))
-  await page.goto(`/#/report/${id}?section=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/report/${id}?section=time&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   await page.getByText('Browser evidence', { exact: true }).click()
   const panel = page.getByRole('region', { name: 'Browser document evidence', exact: true })
   await expect(panel).toContainText('Retained pending')

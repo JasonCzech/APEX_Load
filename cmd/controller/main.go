@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +62,25 @@ func main() {
 func runController() (runErr error) {
 	loadLocalDotEnv()
 	if err := validatePaaSControllerConfig(os.Getenv); err != nil {
+		return err
+	}
+	scaleOutConfig, err := config.LoadControllerScaleOutConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if scaleOutConfig.Enabled {
+		if _, err := scaleOutConfig.ValidateStartupPrerequisites(os.Getenv); err != nil {
+			return err
+		}
+		if err := api.ValidateRemoteCacheStartupFromEnv(); err != nil {
+			return err
+		}
+	}
+	tlsCertFile, tlsKeyFile, err := loadControllerTLSConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := resolveControllerScaleOutPeerScheme(&scaleOutConfig, tlsCertFile, os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); err != nil {
 		return err
 	}
 	if applied, value, err := applyTLSCompatibilityDefaults(os.Getenv, os.Setenv); err != nil {
@@ -138,6 +159,9 @@ func runController() (runErr error) {
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer store.Close()
+	if err := validateScaleOutDisabledOnStore(context.Background(), scaleOutConfig.Enabled, storeConfig, store); err != nil {
+		return err
+	}
 
 	recorderProxyAddr := recorderProxyAddrFromEnv()
 	k8sRestartConfig := config.LoadK8sRestartOperatorConfig()
@@ -150,16 +174,20 @@ func runController() (runErr error) {
 		AllowForce:           k8sRestartConfig.AllowForce,
 	}
 	var restarter api.KubeRestarter
-	if k8sRestartConfig.Enabled {
+	if k8sRestartConfig.Enabled || (scaleOutConfig.Enabled && scaleOutConfig.Autoscaling) {
 		client, err := kubeops.NewInClusterClient(kubeops.Config{
 			Namespace:         k8sRestartConfig.Namespace,
 			GeneratorSelector: k8sRestartConfig.GeneratorSelector,
 		})
 		if err != nil {
-			slog.Warn("Kubernetes restart controls requested but unavailable", "err", err)
+			slog.Warn("Kubernetes controller pod client requested but unavailable", "err", err)
 		} else {
 			restarter = kubeRestarterAdapter{client: client}
-			slog.Info("Kubernetes restart controls enabled", "namespace", k8sRestartConfig.Namespace, "generator_selector", k8sRestartConfig.GeneratorSelector)
+			if k8sRestartConfig.Enabled {
+				slog.Info("Kubernetes restart controls enabled", "namespace", k8sRestartConfig.Namespace, "generator_selector", k8sRestartConfig.GeneratorSelector)
+			} else {
+				slog.Info("Kubernetes Q2 scale-out pod inspection enabled", "namespace", k8sRestartConfig.Namespace)
+			}
 		}
 	}
 	haLeaderElection := envIsTruthy(os.Getenv("APEXLOAD_CONTROLLER_HA"))
@@ -171,32 +199,48 @@ func runController() (runErr error) {
 	if err != nil {
 		return fmt.Errorf("configure active controller endpoint routing: %w", err)
 	}
+	activeEndpointPublisherFactory, err := activeEndpointPublisherFactoryFromEnv(haLeaderElection, scaleOutConfig.Enabled, addr)
+	if err != nil {
+		return fmt.Errorf("configure slot controller endpoint routing: %w", err)
+	}
 	importAssetDir, err := importAssetDirFromEnv()
 	if err != nil {
 		return err
 	}
 
 	server := api.NewServer(api.ServerConfig{
-		Addr:                         addr,
-		BindScope:                    bindScope,
-		MetricsAddr:                  strings.TrimSpace(os.Getenv("APEXLOAD_METRICS_ADDR")),
-		MetricsToken:                 strings.TrimSpace(os.Getenv("APEXLOAD_METRICS_TOKEN")),
-		ProxyAddr:                    recorderProxyAddr,
-		MaxConcurrent:                10,
-		Store:                        store,
-		GeneratorTargets:             generatorTargets,
-		EnableDynamicGenerators:      dynamicGeneratorsEnabled(os.Getenv),
-		PaaSComputeEnabled:           envIsTruthy(os.Getenv("APEXLOAD_PAAS_COMPUTE_ENABLED")),
-		GeneratorTimeout:             generatorTimeout,
-		GeneratorRunSupervisionTTL:   runSupervisionTTL,
-		GeneratorRunSupervisionRenew: runSupervisionRenew,
-		ImportAssetDir:               importAssetDir,
-		BrunoArtifactDir:             brunoArtifactDirFromEnv(),
-		K8sRestart:                   k8sRestartSettings,
-		KubeRestarter:                restarter,
-		HAExecutionLeadership:        haLeaderElection,
-		ActiveEndpointPublisher:      activeEndpointPublisher,
-		TracingStatus:                tracingRuntime.Status(),
+		Addr:                           addr,
+		BindScope:                      bindScope,
+		MetricsAddr:                    strings.TrimSpace(os.Getenv("APEXLOAD_METRICS_ADDR")),
+		MetricsToken:                   strings.TrimSpace(os.Getenv("APEXLOAD_METRICS_TOKEN")),
+		ProxyAddr:                      recorderProxyAddr,
+		MaxConcurrent:                  10,
+		Store:                          store,
+		GeneratorTargets:               generatorTargets,
+		EnableDynamicGenerators:        dynamicGeneratorsEnabled(os.Getenv),
+		PaaSComputeEnabled:             envIsTruthy(os.Getenv("APEXLOAD_PAAS_COMPUTE_ENABLED")),
+		GeneratorTimeout:               generatorTimeout,
+		GeneratorRunSupervisionTTL:     runSupervisionTTL,
+		GeneratorRunSupervisionRenew:   runSupervisionRenew,
+		ImportAssetDir:                 importAssetDir,
+		BrunoArtifactDir:               brunoArtifactDirFromEnv(),
+		K8sRestart:                     k8sRestartSettings,
+		KubeRestarter:                  restarter,
+		HAExecutionLeadership:          haLeaderElection,
+		ScaleOutEnabled:                scaleOutConfig.Enabled,
+		ScaleOutAutoscaling:            scaleOutConfig.Autoscaling,
+		ScaleOutMaxSlots:               scaleOutConfig.MaxSlots,
+		ScaleOutStandbys:               scaleOutConfig.Standbys,
+		ScaleOutPeerKeyFile:            scaleOutConfig.PeerKeyFile,
+		ScaleOutPeerScheme:             scaleOutConfig.PeerScheme,
+		ScaleOutPeerCAFile:             scaleOutConfig.PeerCAFile,
+		ScaleOutPeerTLSServerName:      scaleOutConfig.PeerTLSServerName,
+		ScaleOutPeerListenAddr:         scaleOutConfig.PeerListenAddr,
+		TLSCertFile:                    tlsCertFile,
+		TLSKeyFile:                     tlsKeyFile,
+		ActiveEndpointPublisher:        activeEndpointPublisher,
+		ActiveEndpointPublisherFactory: activeEndpointPublisherFactory,
+		TracingStatus:                  tracingRuntime.Status(),
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -264,6 +308,11 @@ func validatePaaSControllerConfig(getenv func(string) string) error {
 		getenv = os.Getenv
 	}
 	deployment := strings.ToLower(strings.TrimSpace(getenv("APEXLOAD_ENVIRONMENT")))
+	if envIsTruthy(getenv("APEXLOAD_CONTROLLER_SCALE_OUT")) {
+		if deployment == "azure_container_apps" || deployment == "aws_ecs_fargate" || deployment == "azure_app_service" || strings.TrimSpace(getenv("WEBSITE_SITE_NAME")) != "" {
+			return fmt.Errorf("APEXLOAD_CONTROLLER_SCALE_OUT is supported only on Kubernetes and is not supported on PaaS targets")
+		}
+	}
 	if deployment != "azure_container_apps" && deployment != "aws_ecs_fargate" {
 		return nil
 	}
@@ -426,6 +475,42 @@ func validateHAStoreStartup(haEnabled bool, config storage.StoreConfig) error {
 	return fmt.Errorf("APEXLOAD_CONTROLLER_HA=true requires APEXLOAD_STORE=postgres; store %q is per-replica, so every replica would hold its own execution lease and run tests concurrently", strings.TrimSpace(config.Backend))
 }
 
+type scaleOutDisableBlockerStore interface {
+	CheckScaleOutDisableBlockersContext(context.Context) (storage.ScaleOutDisableBlockers, error)
+}
+
+func validateScaleOutDisabledOnStore(ctx context.Context, scaleOutEnabled bool, config storage.StoreConfig, store any) error {
+	if scaleOutEnabled || store == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(config.Backend)) {
+	case storage.StoreBackendPostgres, "postgresql":
+	default:
+		return nil
+	}
+	checker, ok := store.(scaleOutDisableBlockerStore)
+	if !ok {
+		return nil
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	blockers, err := checker.CheckScaleOutDisableBlockersContext(checkCtx)
+	if err != nil {
+		return fmt.Errorf("verify scale-out disable safety: %w", err)
+	}
+	if blockers.Any() {
+		return fmt.Errorf("cannot disable APEXLOAD_CONTROLLER_SCALE_OUT while worker-slot state remains active: %s", blockers.Summary())
+	}
+	if resetter, ok := store.(interface {
+		ResetUnboundIntendedSlotsContext(context.Context) error
+	}); ok {
+		if err := resetter.ResetUnboundIntendedSlotsContext(checkCtx); err != nil {
+			return fmt.Errorf("reset advisory unbound slot hints: %w", err)
+		}
+	}
+	return nil
+}
+
 // ignoredDatabaseURLWarning reports a database URL that the selected store
 // will never use: the backend is chosen by APEXLOAD_STORE, not by the URL.
 func ignoredDatabaseURLWarning(config storage.StoreConfig) string {
@@ -577,9 +662,13 @@ func brunoArtifactDirFromEnv() string {
 func importAssetDirFromEnv() (string, error) {
 	dir := strings.TrimSpace(os.Getenv("APEXLOAD_IMPORT_ASSET_DIR"))
 	if dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
 		return dir, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("APEXLOAD_ENV")), "production") {
+	appEnv := strings.ToLower(strings.TrimSpace(os.Getenv("APEXLOAD_ENV")))
+	if appEnv == "production" || appEnv == "prod" {
 		switch strings.ToLower(strings.TrimSpace(os.Getenv("APEXLOAD_ARCHIVE_BACKEND"))) {
 		case "s3", "azure_blob", "gcs":
 			// Import assets share the configured object backend and retain their
@@ -592,6 +681,35 @@ func importAssetDirFromEnv() (string, error) {
 }
 
 func activeEndpointPublisherFromEnv(haEnabled bool, bindAddr string) (api.ExecutionEndpointPublisher, error) {
+	return activeEndpointPublisherForSlotFromEnv(haEnabled, bindAddr, 0)
+}
+
+func activeEndpointPublisherFactoryFromEnv(haEnabled, scaleOutEnabled bool, bindAddr string) (func(int) api.ExecutionEndpointPublisher, error) {
+	if !scaleOutEnabled {
+		return nil, nil
+	}
+	sliceName := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_SLICE"))
+	if sliceName == "" {
+		return nil, nil
+	}
+	slot0Pub, err := activeEndpointPublisherForSlotFromEnv(haEnabled, bindAddr, 0)
+	if err != nil {
+		return nil, err
+	}
+	if slot0Pub == nil {
+		return nil, nil
+	}
+	return func(slot int) api.ExecutionEndpointPublisher {
+		pub, pubErr := activeEndpointPublisherForSlotFromEnv(haEnabled, bindAddr, slot)
+		if pubErr != nil {
+			slog.Warn("failed to initialize slot active endpoint publisher", "slot", slot, "error", pubErr)
+			return nil
+		}
+		return pub
+	}, nil
+}
+
+func activeEndpointPublisherForSlotFromEnv(haEnabled bool, bindAddr string, slot int) (api.ExecutionEndpointPublisher, error) {
 	sliceName := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_SLICE"))
 	if sliceName == "" {
 		return nil, nil
@@ -605,6 +723,18 @@ func activeEndpointPublisherFromEnv(haEnabled bool, bindAddr string) (api.Execut
 	serviceName := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_SERVICE"))
 	if serviceName == "" {
 		serviceName = sliceName
+	}
+	if slot >= 1 {
+		baseSliceStem := strings.TrimSuffix(sliceName, "-active")
+		if baseSliceStem == "" {
+			baseSliceStem = sliceName
+		}
+		sliceName = fmt.Sprintf("%s-slot-%d", baseSliceStem, slot)
+		baseSvcStem := strings.TrimSuffix(serviceName, "-active")
+		if baseSvcStem == "" {
+			baseSvcStem = serviceName
+		}
+		serviceName = fmt.Sprintf("%s-slot-%d", baseSvcStem, slot)
 	}
 	tokenFile := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_TOKEN_FILE"))
 	caFile := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_CA_FILE"))
@@ -643,6 +773,36 @@ func controllerEndpointPort(bindAddr string) (int32, error) {
 	return int32(port), nil
 }
 
+func resolveControllerScaleOutPeerScheme(cfg *config.ControllerScaleOutConfig, tlsCertFile string, internalAddr string) error {
+	if cfg == nil || !cfg.Enabled || strings.TrimSpace(tlsCertFile) == "" || strings.TrimSpace(internalAddr) != "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.PeerScheme)) {
+	case "http":
+		return fmt.Errorf("APEXLOAD_CONTROLLER_PEER_SCHEME=http conflicts with APEXLOAD_CONTROLLER_TLS_CERT_FILE when peers connect to the TLS listener")
+	case "":
+		cfg.PeerScheme = "https"
+	}
+	return nil
+}
+
+func loadControllerTLSConfig(getenv func(string) string) (string, string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	certFile := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_TLS_CERT_FILE"))
+	keyFile := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_TLS_KEY_FILE"))
+	if (certFile == "") != (keyFile == "") {
+		return "", "", fmt.Errorf("APEXLOAD_CONTROLLER_TLS_CERT_FILE and APEXLOAD_CONTROLLER_TLS_KEY_FILE must both be set")
+	}
+	if certFile != "" {
+		if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+			return "", "", fmt.Errorf("invalid controller TLS certificate/key pair: %w", err)
+		}
+	}
+	return certFile, keyFile, nil
+}
+
 type kubeRestarterAdapter struct {
 	client *kubeops.Client
 }
@@ -659,9 +819,38 @@ func (a kubeRestarterAdapter) ScaleStatefulSet(ctx context.Context, namespace st
 	return a.client.ScaleStatefulSet(ctx, namespace, name, replicas)
 }
 
+func (a kubeRestarterAdapter) PatchPodAnnotations(ctx context.Context, namespace string, name string, annotations map[string]*string) error {
+	return a.client.PatchPodAnnotations(ctx, namespace, name, annotations)
+}
+
+func kubePodRefFromClient(pod kubeops.PodRef) api.KubePodRef {
+	var annotations map[string]string
+	if len(pod.Annotations) > 0 {
+		annotations = make(map[string]string, len(pod.Annotations))
+		for k, v := range pod.Annotations {
+			annotations[k] = v
+		}
+	}
+	return api.KubePodRef{
+		StatefulSetUID:      pod.StatefulSetUID,
+		StatefulSetName:     pod.StatefulSetName,
+		OwnerReplicaSetUID:  pod.OwnerReplicaSetUID,
+		OwnerReplicaSetName: pod.OwnerReplicaSetName,
+		UID:                 pod.UID,
+		NodeName:            pod.NodeName,
+		Name:                pod.Name,
+		Namespace:           pod.Namespace,
+		IP:                  pod.IP,
+		Phase:               pod.Phase,
+		Ready:               pod.Ready,
+		Terminating:         pod.Terminating,
+		Annotations:         annotations,
+	}
+}
+
 func (a kubeRestarterAdapter) PodByIP(ctx context.Context, namespace string, selector string, ip string) (api.KubePodRef, error) {
 	pod, err := a.client.PodByIP(ctx, namespace, selector, ip)
-	return api.KubePodRef{StatefulSetUID: pod.StatefulSetUID, StatefulSetName: pod.StatefulSetName, UID: pod.UID, NodeName: pod.NodeName, Name: pod.Name, Namespace: pod.Namespace, IP: pod.IP, Phase: pod.Phase, Ready: pod.Ready, Terminating: pod.Terminating}, err
+	return kubePodRefFromClient(pod), err
 }
 
 func (a kubeRestarterAdapter) ListPods(ctx context.Context, namespace string, selector string) ([]api.KubePodRef, error) {
@@ -671,7 +860,7 @@ func (a kubeRestarterAdapter) ListPods(ctx context.Context, namespace string, se
 	}
 	out := make([]api.KubePodRef, 0, len(pods))
 	for _, pod := range pods {
-		out = append(out, api.KubePodRef{StatefulSetUID: pod.StatefulSetUID, StatefulSetName: pod.StatefulSetName, UID: pod.UID, NodeName: pod.NodeName, Name: pod.Name, Namespace: pod.Namespace, IP: pod.IP, Phase: pod.Phase, Ready: pod.Ready, Terminating: pod.Terminating})
+		out = append(out, kubePodRefFromClient(pod))
 	}
 	return out, nil
 }

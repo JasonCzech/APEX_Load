@@ -20,6 +20,7 @@ export function scriptConfigFromSettings(settings?: RuntimeSettingsOverride): Sc
     ...(settings.pacing ? { pacing: settings.pacing } : {}),
     ...(settings.think_time ? { think_time: settings.think_time } : {}),
     ...(settings.error_handling ? { error_handling: settings.error_handling } : {}),
+    ...(settings.transaction_sla ? { transaction_sla: structuredClone(settings.transaction_sla) } : {}),
     ...(settings.log ? { log: settings.log } : {}),
     ...(settings.run_logic ? { run_logic: settings.run_logic } : {}),
     ...(settings.http ? { http: settings.http } : {}),

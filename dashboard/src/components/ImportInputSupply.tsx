@@ -24,7 +24,7 @@ const DEFAULT_DIGITS = 10
 // data pool column each user reads its own row of, a value generated each
 // iteration, or (when credential-shaped or previously bound to a secret) an
 // optional project secret.
-export default function ImportInputSupply({ variable, value, binding, previous, pools, canBind, disabled, onValue, onMode, onBinding, valueInputId, credential = false, projectSecrets = [] }: {
+export default function ImportInputSupply({ variable, value, binding, previous, pools, canBind, disabled, onValue, onMode, onBinding, onOpenSecrets, onOpenDataPools, valueInputId, credential = false, projectSecrets = [] }: {
   variable: string
   /** The input looks like a credential: offers optional project-secret binding alongside literal/pool/generated supply. */
   credential?: boolean
@@ -41,6 +41,8 @@ export default function ImportInputSupply({ variable, value, binding, previous, 
   onValue: (value: string) => void
   onMode: (mode: SupplyMode) => void
   onBinding: (binding: ImportInputBinding) => void
+  onOpenSecrets?: () => void
+  onOpenDataPools?: () => void
 }) {
   // The pool picked in this form: undefined until the user picks, '' for "name the alias and column myself".
   const [poolChoice, setPoolChoice] = useState<string | undefined>(undefined)
@@ -68,7 +70,12 @@ export default function ImportInputSupply({ variable, value, binding, previous, 
     {mode === 'secret' && binding && <>
       {/* Dots and hyphens are the secret store's aliases for underscores. */}
       <label>Project secret for {variable}<input disabled={disabled} value={binding.secret || ''} onChange={event => onBinding({ mode: 'secret', secret: event.target.value.toUpperCase().replace(/[.-]/g, '_') })} /></label>
-      <small>Reads <code>{secretReference}</code>. Add the secret under Project secrets before a run.</small>
+      <small>
+        Reads <code>{secretReference}</code>. Add the secret under Shared assets → Secrets before a run.
+        {onOpenSecrets && (
+          <> <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} onClick={onOpenSecrets}>Open secrets</button></>
+        )}
+      </small>
       {!brunoInputBindingComplete(binding) && <small className="import-input-supply-error" role="alert">A project secret name uses capital letters, digits and underscores; {variable} is not supplied until it has one.</small>}
       {readsExistingSecret && <small className="import-input-supply-warning" role="status">The project already has {binding.secret}: these scripts will send its value. Name another secret if {variable} is a different credential.</small>}
     </>}
@@ -96,7 +103,12 @@ export default function ImportInputSupply({ variable, value, binding, previous, 
           <label>Alias for {variable}<input disabled={disabled} value={binding.alias || ''} onChange={event => { setPoolChoice(''); onBinding({ ...binding, alias: event.target.value.trim() }) }} /></label>
           <label>Column for {variable}<input disabled={disabled} value={binding.column || ''} onChange={event => onBinding({ ...binding, column: event.target.value.trim() })} /></label>
         </>}
-      <small>Reads <code>{`{{data.${binding.alias || 'alias'}.${binding.column || 'column'}}}`}</code>. Bind the alias to a data pool in the scenario&apos;s Data step.</small>
+      <small>
+        Reads <code>{`{{data.${binding.alias || 'alias'}.${binding.column || 'column'}}}`}</code>. Bind the alias to a data pool in the scenario&apos;s Data step.
+        {pools.length === 0 && onOpenDataPools && (
+          <> <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} onClick={onOpenDataPools}>Open data pools</button></>
+        )}
+      </small>
     </>}
     {mode === 'generated' && binding && <>
       <label>Generate for {variable}

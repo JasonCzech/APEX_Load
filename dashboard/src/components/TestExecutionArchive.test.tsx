@@ -488,13 +488,13 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Region summary')
     expect(container.textContent).toContain('us-east')
     expect(container.querySelector('[data-testid="archive-by-network-profile"]')).toBeTruthy()
-    expect(container.textContent).toContain('Network Profile Summary')
+    expect(container.textContent).toContain('Network profile summary')
 
-    expect(container.textContent).toContain('SOAP Fault')
+    expect(container.textContent).toContain('SOAP fault')
     expect(container.textContent).toContain('SOAP 1.2')
     expect(container.textContent).toContain('Code: env:Sender')
     expect(container.textContent).toContain('Reason: Request validation failed')
-    expect(container.textContent).toContain('Summary Timeline')
+    expect(container.textContent).toContain('Summary timeline')
     expect(container.textContent).toContain(new Date('2026-05-14T20:00:00Z').toLocaleString(undefined, {
       year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
     }))
@@ -508,43 +508,43 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('2 nodes')
     expect(container.textContent).toContain('1 link')
     expect(container.textContent).toContain('Baseline baseline-1')
-    expect(container.textContent).toContain('Action to Dependency')
+    expect(container.textContent).toContain('Action to dependency')
     expect(container.textContent).toContain('CreateOrder')
     expect(container.textContent).toContain('soap:orders')
     expect(container.textContent).toContain('4 tx · 25.00% err · avg 140.0 ms')
     expect(container.textContent).toContain('2 tx · 0.00% err · avg 90.0 ms')
     expect(container.textContent).toContain('us-east / buyers / Checkout Flow / CreateOrder / soap:orders')
     expect(container.textContent).toContain('soap: orders')
-    expect(container.textContent).toContain('Run Provenance')
+    expect(container.textContent).toContain('Run provenance')
     expect(container.textContent).toContain('Target 2.0 TPS')
-    expect(container.textContent).toContain('Throughput Gap')
+    expect(container.textContent).toContain('Throughput gap')
     expect(container.textContent).toContain('3 missed target intervals')
     expect(container.textContent).toContain('Named transaction volume')
     expect(container.textContent).toContain('1 / 10 transactions')
     expect(container.textContent).toContain('Staged load')
     expect(container.textContent).toContain('1 group · 1 once-only')
     expect(container.textContent).toContain('buyers · 1 VUsers · init once')
-    expect(container.textContent).toContain('Completeness Score')
+    expect(container.textContent).toContain('Completeness score')
     expect(container.textContent).toContain('92% · needs review')
     expect(container.textContent).toContain('telemetry gaps')
     const metadataBoxes = Array.from(container.querySelectorAll('.archive-metadata-box'))
     expect(metadataBoxes.map(box => box.querySelector('h3')?.textContent)).toEqual([
       'Legacy telemetry classification',
-      'Schema Compatibility',
-      'Evidence Tiers',
-      'Run Provenance',
-      'Change Attribution',
+      'Schema compatibility',
+      'Evidence tiers',
+      'Run provenance',
+      'Change attribution',
     ])
     expect(container.textContent).toContain('1 healthy · 2 degraded · 0 breached')
     expect(container.textContent).toContain('Retained legacy mixed diagnostic classifications')
     expect(container.textContent).toContain('Legacy: degraded')
     expect(container.textContent).toContain('do not establish synchronized source clocks, complete wall-time coverage, exact run loss totals, or a telemetry CI verdict')
-    expect(container.textContent).toContain('Max Sample Age')
+    expect(container.textContent).toContain('Max sample age')
     expect(container.textContent).toContain('850ms')
-    expect(container.textContent).toContain('Schema Compatibility')
+    expect(container.textContent).toContain('Schema compatibility')
     expect(container.textContent).toContain('apexload.archive_report.v1')
     expect(container.textContent).toContain('standalone html')
-    expect(container.textContent).toContain('Evidence Tiers')
+    expect(container.textContent).toContain('Evidence tiers')
     expect(container.textContent).toContain('Summary')
     expect(container.textContent).toContain('present · 3')
     expect(container.textContent).toContain('External Metrics')
@@ -587,10 +587,10 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('soap fault: Request validation failed for order 1001')
     expect(container.textContent).toContain('CreateOrder')
     expect(container.textContent).toContain('retained')
-    expect(container.textContent).toContain('goal_oriented · 1 VUsers · 1m')
+    expect(container.textContent).toContain('Goal-oriented · 1 VUsers · 1m')
     expect(container.textContent).toContain('project-1 / release-7 / scenario-9')
     expect(container.textContent).toContain('Shakeout Enabled · Baseline Enabled')
-    expect(container.textContent).toContain('Change Attribution')
+    expect(container.textContent).toContain('Change attribution')
     expect(container.textContent).toContain('script-a, script-b')
     expect(container.textContent).toContain('perf-lab')
     expect(container.textContent).toContain('Browser runtime')
@@ -598,7 +598,7 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Pinned')
     expect(container.textContent).toContain('APEXLOAD_SAMPLE_FLAG=enabled')
     expect(container.textContent).toContain('generator-1 · healthy · 50 available')
-    expect(container.textContent).toContain('Browser Metrics')
+    expect(container.textContent).toContain('Browser metrics')
     expect(container.textContent).toContain('Legacy action summaries')
     expect(container.textContent).toContain('UX Intelligence')
     expect(container.textContent).toContain('Unscored')
@@ -610,8 +610,8 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Legacy threshold: 2500 ms to 4000 ms; weight 1/7.')
     const reportLink = container.querySelector('a[href="/api/v1/tests/test-1/report"]') as HTMLAnchorElement | null
     expect(reportLink).toBeTruthy()
-    expect(reportLink?.textContent).toContain('Download Report')
-    const browserDiagnosticsButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Download Browser Diagnostics ZIP'))
+    expect(reportLink?.textContent).toContain('Download report')
+    const browserDiagnosticsButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Download browser diagnostics ZIP'))
     expect(browserDiagnosticsButton).toBeTruthy()
     await act(async () => {
       browserDiagnosticsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -625,8 +625,8 @@ describe('TestExecutionArchive', () => {
     expect(onDownloadArchiveArtifact).toHaveBeenCalledWith('transactions.jsonl')
     expect(container.textContent).toContain('Browser Device Breakdown (LCP / INP / CLS)')
     expect(container.textContent).toContain('Avg FCP')
-    expect(container.textContent).toContain('Engine Rollup')
-    expect(container.textContent).toContain('Platform Rollup')
+    expect(container.textContent).toContain('Engine rollup')
+    expect(container.textContent).toContain('Platform rollup')
     expect(container.textContent).toContain('Devices')
     expect(container.textContent).toContain('WebKit')
     expect(container.textContent).toContain('1 samples')
@@ -635,9 +635,9 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('iOS · WebKit · low tier')
     const archiveDeviceTierTexts = Array.from(container.querySelectorAll('.archive-browser-section .browser-device-tier')).map(node => node.textContent)
     expect(archiveDeviceTierTexts).toEqual(['1 samples', 'WebKit · 1 samples', 'iOS · WebKit · low tier'])
-    expect(container.textContent).toContain('Client Metrics')
+    expect(container.textContent).toContain('Client metrics')
     expect(container.textContent).toContain('iphone_se · iOS · WebKit · low tier')
-    expect(container.textContent).toContain('Navigation Waterfall')
+    expect(container.textContent).toContain('Navigation waterfall')
     expect(container.textContent).toContain('DOM content loaded: 180.0 ms')
     expect(container.textContent).toContain('DOM complete: 320.0 ms')
     expect(container.textContent).toContain('Load event: 340.0 ms')
@@ -825,9 +825,129 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Run Provenance')
-    expect(container.textContent).toContain('Metrics Interval')
+    expect(container.textContent).toContain('Run provenance')
+    expect(container.textContent).toContain('Metrics interval')
     expect(container.textContent).toContain('—')
+  })
+
+  it('renders a pre-feature archive\'s monitor rules as provider-pinned metric SLAs', async () => {
+    const legacyReport: RunArchiveReport = {
+      ...archiveReport,
+      manifest: {
+        ...archiveReport.manifest,
+        monitor_rule_results: [{
+          rule: { source_id: 'prom', metric: 'cpu', unit: 'percent', statistic: 'avg', comparator: 'lte', threshold: 80, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0 },
+          status: 'pass', observed: 0, coverage_pct: 100, eligible_buckets: 3, message: 'met',
+        }, {
+          rule: { source_id: 'prom', metric: 'cpu', unit: 'percent', statistic: 'avg', comparator: 'lte', threshold: 80, severity: 'warning', min_coverage_pct: 95, start_offset_seconds: 0 },
+          status: 'warning', coverage_pct: 40, eligible_buckets: 1, message: 'Prometheus query coverage is incomplete for the monitoring criterion',
+        }],
+      },
+    }
+    await act(async () => {
+      root.render(
+        <TestExecutionArchive
+          view="report-metadata"
+          hasArchive={true}
+          test={test}
+          archiveError=""
+          archiveLoading={false}
+          archiveReport={legacyReport}
+          onDownloadBrowserDiagnostics={vi.fn()}
+          onDownloadArchiveArtifact={vi.fn()}
+          archiveActionEntries={[]}
+          archiveSOAPOperationEntries={[]}
+          selectedArchiveAction=""
+          onSelectedArchiveActionChange={vi.fn()}
+          selectedArchiveSOAPOperation=""
+          onSelectedArchiveSOAPOperationChange={vi.fn()}
+          archiveGroups={[]}
+          selectedArchiveGroup=""
+          onSelectedArchiveGroupChange={vi.fn()}
+          archiveErrorsOnly={false}
+          onArchiveErrorsOnlyChange={vi.fn()}
+          archiveTransactionsLoading={false}
+          archiveTransactionsTotal={0}
+          archivePageStart={0}
+          archivePageEnd={0}
+          archiveTransactionsOffset={0}
+          archivePageSize={50}
+          onPageSizeChange={vi.fn()}
+          onPreviousPage={vi.fn()}
+          onNextPage={vi.fn()}
+          archiveTransactions={[]}
+          expandedArchiveEvent={null}
+          onExpandedArchiveEventChange={vi.fn()}
+        />,
+      )
+    })
+
+    const scoreboard = container.querySelector('section[data-report-focus="archive-metric-slas"]')
+    expect(scoreboard).not.toBeNull()
+    expect(scoreboard?.closest('details')?.open).toBe(true)
+    const rows = Array.from(scoreboard?.querySelectorAll<HTMLTableRowElement>(':scope table.advanced-group-table > tbody > tr:not([hidden])') ?? [])
+    // The coverage guard's warning is not a breach: it reads as not observed (the page's one SLA vocabulary), ahead of the pass.
+    expect(rows.map(row => row.cells[0].textContent)).toEqual(['SLA status: Not observed', 'SLA status: Pass'])
+    expect(rows[1].textContent).toContain('Average cpu at most 80%')
+    expect(rows[1].textContent).toContain('0%')
+    expect(rows[1].textContent).toContain('Provider-pinned · Fail the run')
+    expect(container.textContent).not.toContain('Monitoring performance criteria')
+  })
+
+  it('does not open monitor evidence for defaults that did not apply', async () => {
+    const naReport: RunArchiveReport = {
+      ...archiveReport,
+      elk_samples: [],
+      dynatrace_evidence: [],
+      monitor_diagnostics: [],
+      manifest: { ...archiveReport.manifest, monitor_coverage: [] },
+      metric_sla_results: [{
+        sla: { id: 'route-latency', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
+        status: 'not_applicable', unit: 'ms', series_evaluated: 0, series_breached: 0, series_not_evaluated: 0, coverage_pct: 0, message: 'The run recorded no route latency probes.',
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <TestExecutionArchive
+          view="report-metadata"
+          hasArchive={true}
+          test={test}
+          archiveError=""
+          archiveLoading={false}
+          archiveReport={naReport}
+          onDownloadBrowserDiagnostics={vi.fn()}
+          onDownloadArchiveArtifact={vi.fn()}
+          archiveActionEntries={[]}
+          archiveSOAPOperationEntries={[]}
+          selectedArchiveAction=""
+          onSelectedArchiveActionChange={vi.fn()}
+          selectedArchiveSOAPOperation=""
+          onSelectedArchiveSOAPOperationChange={vi.fn()}
+          archiveGroups={[]}
+          selectedArchiveGroup=""
+          onSelectedArchiveGroupChange={vi.fn()}
+          archiveErrorsOnly={false}
+          onArchiveErrorsOnlyChange={vi.fn()}
+          archiveTransactionsLoading={false}
+          archiveTransactionsTotal={0}
+          archivePageStart={0}
+          archivePageEnd={0}
+          archiveTransactionsOffset={0}
+          archivePageSize={50}
+          onPageSizeChange={vi.fn()}
+          onPreviousPage={vi.fn()}
+          onNextPage={vi.fn()}
+          archiveTransactions={[]}
+          expandedArchiveEvent={null}
+          onExpandedArchiveEventChange={vi.fn()}
+        />,
+      )
+    })
+
+    const scoreboard = container.querySelector('section[data-report-focus="archive-metric-slas"]')
+    const details = scoreboard?.closest('details')
+    expect(details?.open).toBe(false)
+    expect(details?.textContent).toContain('None captured')
   })
 
   it('shows the run inputs and live table outcomes with the archive metadata', async () => {
@@ -1153,8 +1273,8 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Engine Rollup')
-    expect(container.textContent).toContain('Platform Rollup')
+    expect(container.textContent).toContain('Engine rollup')
+    expect(container.textContent).toContain('Platform rollup')
     expect(container.textContent).toContain('Devices')
     expect(container.textContent).toContain('Browser Device Breakdown (LCP / INP / CLS)')
     expect(container.textContent).toContain('Series: LCP and INP on the left axis, CLS on the right axis.')
@@ -1347,7 +1467,7 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Server Telemetry')
+    expect(container.textContent).toContain('Server telemetry')
     expect(container.textContent).toContain('Server processing: 48.0 ms')
     expect(container.textContent).toContain('Transfer: 14.0 ms')
     expect(container.textContent).toContain('Serialization: 3.0 ms')
@@ -1358,12 +1478,12 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Response size class: small')
     expect(container.textContent).toContain('Envelope overhead: 0.75 KB')
     expect(container.textContent).toContain('Stream: first event 125.0 ms / 7 events')
-	expect(container.textContent).toContain('Network Waterfall')
+	expect(container.textContent).toContain('Network waterfall')
 	expect(container.textContent).toContain('DNS')
 	expect(container.textContent).toContain('script')
 	expect(container.querySelector('[aria-label="Network waterfall"]')).not.toBeNull()
 
-    const serverTelemetryCard = Array.from(container.querySelectorAll('.archive-event-detail-card')).find(card => card.textContent?.includes('Server Telemetry'))
+    const serverTelemetryCard = Array.from(container.querySelectorAll('.archive-event-detail-card')).find(card => card.textContent?.includes('Server telemetry'))
     expect(serverTelemetryCard).toBeDefined()
     const openFullTextButton = Array.from(serverTelemetryCard?.querySelectorAll('button') ?? []).find(button => button.textContent?.includes('Open full text'))
     expect(openFullTextButton).toBeDefined()
@@ -1465,7 +1585,7 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Protocol Evidence')
+    expect(container.textContent).toContain('Protocol evidence')
     expect(container.textContent).toContain('database / db_query / failed / sqlite')
     expect(container.textContent).toContain('row_count')
     expect(container.textContent).toContain('row_count assertion failed')
@@ -1590,9 +1710,9 @@ describe('TestExecutionArchive', () => {
     })
 
     expect(container.textContent).toContain('SOAP operation summary')
-    expect(container.textContent).toContain('SOAP Fault Summary')
-    expect(container.textContent).toContain('SOAP Fault Trend')
-    expect(container.textContent).toContain('SOAP Payload Trend')
+    expect(container.textContent).toContain('SOAP fault summary')
+    expect(container.textContent).toContain('SOAP fault trend')
+    expect(container.textContent).toContain('SOAP payload trend')
     expect(container.textContent).toContain('CreateOrder')
     expect(container.textContent).toContain('CancelOrder')
     expect(container.textContent).toContain('All SOAP operations')
@@ -1648,8 +1768,8 @@ describe('TestExecutionArchive', () => {
 
     await renderArchiveView('report-assets')
 
-    expect(container.textContent).toContain('Download Report')
-    expect(container.textContent).toContain('Download Transactions JSONL')
+    expect(container.textContent).toContain('Download report')
+    expect(container.textContent).toContain('Download transactions JSONL')
     expect(container.textContent).not.toContain('Error patterns')
   })
 
@@ -1740,10 +1860,10 @@ describe('TestExecutionArchive', () => {
       const panel = Array.from(container.querySelectorAll('.archive-metadata-box')).find(node => node.querySelector('h3')?.textContent === title)
       return Array.from(panel?.querySelectorAll('.archive-compact-row') ?? []).find(node => node.querySelector('dt')?.textContent === label)?.querySelector('dd')?.textContent
     }
-    expect(value('Run Provenance', 'Scope')).toBe('Payments / Checkout / R26.4 / Peak hour')
-    expect(value('Change Attribution', 'Scripts')).toBe('browse, buy')
-    expect(value('Change Attribution', 'Scenario')).toBe('Peak hour')
-    expect(value('Change Attribution', 'Data')).toBe('browse data, buy data')
+    expect(value('Run provenance', 'Scope')).toBe('Payments / Checkout / R26.4 / Peak hour')
+    expect(value('Change attribution', 'Scripts')).toBe('browse, buy')
+    expect(value('Change attribution', 'Scenario')).toBe('Peak hour')
+    expect(value('Change attribution', 'Data')).toBe('browse data, buy data')
   })
   it('keeps short IDs on different scripts that share a name', async () => {
     const report = {
@@ -1753,7 +1873,7 @@ describe('TestExecutionArchive', () => {
       change_attribution: { script_revisions: ['aaaaaaaa-1111', 'bbbbbbbb-2222'], runtime_overrides: false },
     } as unknown as RunArchiveReport
     await renderArchiveView('report-metadata', report)
-    const panel = Array.from(container.querySelectorAll('.archive-metadata-box')).find(node => node.querySelector('h3')?.textContent === 'Change Attribution')
+    const panel = Array.from(container.querySelectorAll('.archive-metadata-box')).find(node => node.querySelector('h3')?.textContent === 'Change attribution')
     const scripts = Array.from(panel?.querySelectorAll('.archive-compact-row') ?? []).find(node => node.querySelector('dt')?.textContent === 'Scripts')
     expect(scripts?.querySelector('dd')?.textContent).toBe('login (aaaaaaaa), login (bbbbbbbb)')
   })
@@ -1891,12 +2011,273 @@ describe('TestExecutionArchive', () => {
     expect(view.textContent).not.toContain('other.example.test')
   })
 
+  it('wraps bare archive tables in table-viewport-wrap with pagination off, renders full un-sliced collections, and triggers infinite scroll on transactions', async () => {
+    const manyNodes = Array.from({ length: 12 }, (_, index) => ({
+      id: `action:Node_${index}`,
+      kind: 'action' as const,
+      label: `Node_${index}`,
+      runs: [{ run_id: test.id, transactions: 100 - index, errors: 0, error_pct: 0, avg_response_ms: 50 }],
+    }))
+    const manyEdges = Array.from({ length: 12 }, (_, index) => ({
+      id: `edge-${index}`,
+      kind: 'action_dependency' as const,
+      from: `action:Node_${index}`,
+      to: `action:Node_${(index + 1) % 12}`,
+      runs: [{ run_id: test.id, transactions: 80 - index, errors: 0, error_pct: 0, avg_response_ms: 40 }],
+    }))
+    const manyTimeline = Array.from({ length: 15 }, (_, index) => ({
+      timestamp: `2026-05-14T20:${String(index).padStart(2, '0')}:00Z`,
+      active_vusers: 10,
+      tps: 5,
+      p95_ms: 120,
+      error_pct: 0,
+      total_transactions: 10,
+      total_errors: 0,
+    }))
+    const manySoapOps = Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => [
+        `SoapOp_${index}`,
+        { transactions: 50 - index, errors: 0, error_pct: 0, avg_response_ms: 100, min_response_ms: 60, max_response_ms: 150 },
+      ]),
+    )
+    const manyFaultCodes = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`Code_${index}`, 10 - index]))
+    const manyFaultCategories = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`Cat_${index}`, 10 - index]))
+
+    const fullReport: RunArchiveReport = {
+      ...archiveReport,
+      summary_timeline: manyTimeline,
+      by_soap_operation: manySoapOps,
+      by_soap_fault_code: manyFaultCodes,
+      by_soap_fault_category: manyFaultCategories,
+    }
+    const fullAnalysis = {
+      ...archiveAnalysis,
+      graph: { nodes: manyNodes, edges: manyEdges },
+    }
+    const onLoadMoreTransactions = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <TestExecutionArchive
+          view="all"
+          hasArchive={true}
+          test={test}
+          archiveError=""
+          archiveLoading={false}
+          archiveReport={fullReport}
+          archiveAnalysis={fullAnalysis}
+          archiveAnalysisLoading={false}
+          archiveAnalysisError=""
+          onDownloadBrowserDiagnostics={vi.fn()}
+          onDownloadArchiveArtifact={vi.fn()}
+          archiveActionEntries={Object.entries(fullReport.by_action)}
+          archiveSOAPOperationEntries={Object.entries(manySoapOps)}
+          selectedArchiveAction="CreateOrder"
+          onSelectedArchiveActionChange={vi.fn()}
+          selectedArchiveSOAPOperation=""
+          onSelectedArchiveSOAPOperationChange={vi.fn()}
+          archiveGroups={[]}
+          selectedArchiveGroup=""
+          onSelectedArchiveGroupChange={vi.fn()}
+          archiveErrorsOnly={false}
+          onArchiveErrorsOnlyChange={vi.fn()}
+          archiveTransactionsLoading={false}
+          archiveTransactionsTotal={120}
+          hasMoreArchiveTransactions={true}
+          onLoadMoreTransactions={onLoadMoreTransactions}
+          archiveTransactionsOffset={0}
+          archiveTransactions={[{
+            event_id: 'evt-1',
+            timestamp: '2026-05-14T20:00:30Z',
+            test_id: test.id,
+            test_name: test.name,
+            group: 'buyers',
+            action_name: 'CreateOrder',
+            duration_ms: 120,
+            success: true,
+          }]}
+          expandedArchiveEvent={null}
+          onExpandedArchiveEventChange={vi.fn()}
+        />,
+      )
+    })
+
+    // All un-sliced rows are rendered
+    expect(container.querySelectorAll('[data-testid="archive-analysis-nodes"] tbody tr')).toHaveLength(12)
+    expect(container.querySelectorAll('[data-testid="archive-analysis-edges"] tbody tr')).toHaveLength(12)
+    expect(container.textContent).toContain('SoapOp_9')
+    expect(container.textContent).toContain('Code_9')
+    expect(container.textContent).toContain('Cat_9')
+
+    // No summary timeline collapse/paging or event rows-per-page / Prev / Next buttons
+    expect(container.querySelector('select[aria-label="Archived event rows per page"]')).toBeNull()
+    expect(container.querySelector('.archive-timeline-toggle')).toBeNull()
+    expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent === 'Prev' || btn.textContent === 'Next' || btn.textContent === 'Previous')).toBe(false)
+    expect(container.textContent).toContain('1 of 120 archived events')
+
+    // Every table with tx-table is inside .table-viewport-wrap, .scenario-table-scroll, or .archive-events-table-wrap and has data-table-pagination="off"
+    const txTables = Array.from(container.querySelectorAll('table.tx-table'))
+    expect(txTables.length).toBeGreaterThanOrEqual(13)
+    for (const table of txTables) {
+      const hasViewportWrap = Boolean(table.closest('.table-viewport-wrap, .archive-events-table-wrap, .scenario-table-scroll'))
+      expect(hasViewportWrap).toBe(true)
+      if (!table.closest('.scenario-table-scroll')) {
+        expect(table.getAttribute('data-table-pagination')).toBe('off')
+      }
+    }
+
+    // Scroll near bottom on .archive-events-table-wrap triggers onLoadMoreTransactions
+    const eventsWrap = container.querySelector<HTMLDivElement>('.archive-events-table-wrap:has(.archive-events-table)')!
+    expect(eventsWrap).toBeTruthy()
+    Object.defineProperty(eventsWrap, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(eventsWrap, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(eventsWrap, 'scrollTop', { configurable: true, value: 750 })
+    await act(async () => {
+      eventsWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(onLoadMoreTransactions).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports embedded chrome, omitting duplicate primary action summary, and grouping bundle downloads', async () => {
+    const onDownloadBundle = vi.fn()
+    const reportWithRegion: RunArchiveReport = {
+      ...archiveReport,
+      by_region: {
+        'us-east': { transactions: 5, errors: 0, error_pct: 0, min_response_ms: 15, avg_response_ms: 42, max_response_ms: 70 },
+      },
+    }
+    await renderArchiveView('action-summary', reportWithRegion, test, vi.fn(), undefined, {
+      embedded: true,
+      omitPrimaryActionTable: true,
+    })
+    expect(container.querySelector('.archive-report-embedded')).not.toBeNull()
+    expect(container.querySelector('.archive-report-card')).toBeNull()
+    expect(container.textContent).not.toContain('Action summary')
+    expect(container.textContent).toContain('Region summary')
+
+    await renderArchiveView('report-assets', reportWithRegion, test, vi.fn(), undefined, {
+      embedded: true,
+      hideReportExports: true,
+      onDownloadBundle,
+    })
+    const groups = Array.from(container.querySelectorAll('.archive-artifact-group'))
+    const bundleGroup = groups.find(group => group.textContent?.includes('Bundle & report JSON'))
+    const jsonlGroup = groups.find(group => group.textContent?.includes('JSONL'))
+    expect(bundleGroup?.textContent).toContain('Download evidence bundle')
+    expect(bundleGroup?.textContent).toContain('Download report data JSON')
+    expect(jsonlGroup?.textContent).not.toContain('Download report data JSON')
+    const bundleBtn = Array.from(bundleGroup?.querySelectorAll('button') || []).find(btn => btn.textContent === 'Download evidence bundle')
+    expect(bundleBtn).toBeTruthy()
+    await act(async () => {
+      bundleBtn?.click()
+    })
+    expect(onDownloadBundle).toHaveBeenCalledTimes(1)
+  })
+
+  it('filters execution path nodes/links, splits long # identifiers cleanly, and supports row selection', async () => {
+    const onSelectNode = vi.fn()
+    const onSelectEdge = vi.fn()
+    const richAnalysis: NonNullable<Parameters<typeof TestExecutionArchive>[0]['archiveAnalysis']> = {
+      schema_version: '1',
+      test_id: 'run-1',
+      baseline_id: '',
+      graph: {
+        nodes: [
+          {
+            id: 'dep-1',
+            kind: 'dependency',
+            label: 'soap:host.test:38443#CreateOrder_POST',
+            runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140 }],
+          },
+          {
+            id: 'grp-1',
+            kind: 'group',
+            label: 'checkout_group',
+            runs: [{ run_id: 'run-1', transactions: 12, errors: 0, error_pct: 0, avg_response_ms: 90 }],
+          },
+        ],
+        edges: [
+          {
+            id: 'edge-1',
+            kind: 'group_action',
+            from: 'grp-1',
+            to: 'dep-1',
+            runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140 }],
+          },
+        ],
+      },
+      transactions: [],
+      count: 0,
+      total: 0,
+      limit: 50,
+      offset: 0,
+    }
+    await renderArchiveView('report-analysis', archiveReport, test, vi.fn(), undefined, {
+      embedded: true,
+      archiveAnalysis: richAnalysis,
+      onSelectAnalysisNode: onSelectNode,
+      onSelectAnalysisEdge: onSelectEdge,
+    })
+
+    const nodesTable = container.querySelector('[data-testid="archive-analysis-nodes"]')!
+    expect(nodesTable.querySelector('thead th')?.getAttribute('scope')).toBe('col')
+    expect(nodesTable.textContent).toContain('soap:host.test:38443#CreateOrder_POST')
+    expect(nodesTable.querySelector('.archive-analysis-id-primary')?.textContent).toBe('soap:host.test:38443')
+    expect(nodesTable.querySelector('.archive-analysis-id-secondary')?.textContent).toBe('CreateOrder_POST')
+
+    const nodeSelectBtn = nodesTable.querySelector<HTMLButtonElement>('.archive-analysis-row-select-btn')!
+    expect(nodeSelectBtn.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => {
+      nodeSelectBtn.click()
+    })
+    expect(onSelectNode).toHaveBeenCalledWith(richAnalysis.graph.nodes[0])
+
+    const edgesTable = container.querySelector('[data-testid="archive-analysis-edges"]')!
+    expect(edgesTable.querySelector('thead th')?.getAttribute('scope')).toBe('col')
+    const edgeSelectBtn = edgesTable.querySelector<HTMLButtonElement>('.archive-analysis-row-select-btn')!
+    await act(async () => {
+      edgeSelectBtn.click()
+    })
+    expect(onSelectEdge).toHaveBeenCalledWith(richAnalysis.graph.edges[0])
+
+    // Action selector includes "All actions" option so group-filtered drilldown stays valid.
+    await renderArchiveView('transactions', {
+      ...archiveReport,
+      by_action: {
+        CreateOrder_POST: { transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, min_response_ms: 80, max_response_ms: 240 },
+      },
+    }, test, vi.fn())
+    const actionSelect = container.querySelector<HTMLSelectElement>('select.archive-action-select')!
+    expect(Array.from(actionSelect.options).some(opt => opt.value === '' && opt.textContent === 'All actions')).toBe(true)
+    await renderArchiveView('report-analysis', archiveReport, test, vi.fn(), undefined, {
+      embedded: true,
+      archiveAnalysis: richAnalysis,
+      onSelectAnalysisNode: onSelectNode,
+      onSelectAnalysisEdge: onSelectEdge,
+    })
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="Filter execution path nodes and links"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(searchInput, 'checkout_group')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('[data-testid="archive-analysis-nodes"] tbody tr')).toHaveLength(1)
+
+    const linksToggle = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.startsWith('Links ('))!
+    await act(async () => { linksToggle.click() })
+    expect(container.querySelector('[data-testid="archive-analysis-nodes"]')).toBeNull()
+    expect(container.querySelector('[data-testid="archive-analysis-edges"]')).not.toBeNull()
+  })
+
   async function renderArchiveView(
     view: Parameters<typeof TestExecutionArchive>[0]['view'],
     report: RunArchiveReport = archiveReport,
     testRecord: TestSummary = test,
     onSelectAction: (action: string) => void = vi.fn(),
     manifest?: TestRunManifest | null,
+    extraProps?: Partial<Parameters<typeof TestExecutionArchive>[0]>,
   ) {
     await act(async () => {
       root.render(
@@ -1936,6 +2317,7 @@ describe('TestExecutionArchive', () => {
           archiveTransactions={[]}
           expandedArchiveEvent={null}
           onExpandedArchiveEventChange={vi.fn()}
+          {...extraProps}
         />,
       )
     })

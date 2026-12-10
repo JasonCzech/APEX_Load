@@ -119,6 +119,13 @@ type entraAuthorityStore interface {
 	EntraAuthority(context.Context) (string, int64, error)
 }
 
+// entraAuthorityReadError is the store's failure to read the durable Entra
+// authority, as resolveEntraAuthority returns it (its message and chain kept),
+// told apart from the authority's own answers (not activated, reset).
+type entraAuthorityReadError struct{ error }
+
+func (e entraAuthorityReadError) Unwrap() error { return e.error }
+
 // resolveEntraAuthority uses durable settings for hosted auth. It also
 // prevents a stale replica from serving its previous interactive provider.
 func resolveEntraAuthority(ctx context.Context, settings AuthSettings, store any) (AuthSettings, int64, error) {
@@ -132,8 +139,11 @@ func resolveEntraAuthority(ctx context.Context, settings AuthSettings, store any
 	ctx, cancel := context.WithTimeout(ctx, defaultCacheWriteTimeout)
 	defer cancel()
 	raw, generation, err := authority.EntraAuthority(ctx)
-	if err != nil || generation == 0 {
-		if err == nil && isEntraAuth(settings) {
+	if err != nil {
+		return settings, generation, entraAuthorityReadError{err}
+	}
+	if generation == 0 {
+		if isEntraAuth(settings) {
 			err = errors.New("Entra authentication has not been activated")
 		}
 		return settings, generation, err

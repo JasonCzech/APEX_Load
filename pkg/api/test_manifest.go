@@ -938,14 +938,24 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	if err := validateImmutableArchiveArtifactIntegrity(record.ArchivePath, archiveManifest); err != nil {
 		return err
 	}
+	localReadRecord := localStagedArchiveRecordForRead(record)
 	if err := tr.persistRunMonitorArchive(test.ProjectID, test.ID, record, archiveManifest, budget); err != nil {
+		return err
+	}
+	// Metric SLAs read the monitor evidence just written and the interval
+	// summaries; they are judged for every run, monitored or not.
+	metricSLACtx := budget.ctx
+	if metricSLACtx == nil {
+		metricSLACtx = context.Background()
+	}
+	if err := tr.persistRunMetricSLAs(metricSLACtx, record, archiveManifest); err != nil {
 		return err
 	}
 	if err := tr.persistIntervalDistributionArchive(context.Background(), test.ID, record, archiveManifest); err != nil {
 		// The sidecar is additive evidence; a later adjunct refresh retries it.
 		// Exemplars wait for it: they read its medians and are written once.
 		slog.Warn("failed to archive interval distributions", "test_id", test.ID, "error", err)
-	} else if err := tr.persistExemplarArchive(context.Background(), record, archiveManifest); err != nil {
+	} else if err := tr.persistExemplarArchive(context.Background(), localReadRecord, archiveManifest); err != nil {
 		slog.Warn("failed to archive exemplars", "test_id", test.ID, "error", err)
 	}
 	if err := tr.persistClockObservationArchive(context.Background(), test, record, archiveManifest); err != nil {
@@ -954,7 +964,7 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	if err := tr.persistTelemetrySourceArchive(context.Background(), test, record, archiveManifest); err != nil {
 		slog.Warn("failed to archive telemetry source epochs", "test_id", test.ID, "error", err)
 	}
-	if err := tr.persistTelemetryCoverage(context.Background(), test, record, archiveManifest); errors.Is(err, errTelemetrySegmentsUnreadable) {
+	if err := tr.persistTelemetryCoverage(context.Background(), test, localReadRecord, archiveManifest); errors.Is(err, errTelemetrySegmentsUnreadable) {
 		// Coverage is written once and depends on the run's policy segments:
 		// fail this step so it is retried, rather than publish without it.
 		return err
@@ -1009,6 +1019,11 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	}); err != nil {
 		return err
 	}
+	// Run-end reports staged by the auto-output worker join this version
+	// (EX6.4); earlier ones were copied with the archive and stay declared.
+	if err := tr.writeStagedReportAutoOutputs(test.ID, record.ArchivePath, archiveManifest, budget); err != nil {
+		return err
+	}
 	manifestData, err := json.MarshalIndent(archiveManifest, "", "  ")
 	if err != nil {
 		return err
@@ -1026,7 +1041,7 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	}
 	// Enrichment runs once the archive is final, for gated projects, before
 	// provider retention can expire the run's evidence.
-	tr.autoEnrichRCAEvidence(test, record, archiveManifest)
+	tr.autoEnrichRCAEvidence(test, localReadRecord, archiveManifest)
 	return nil
 }
 

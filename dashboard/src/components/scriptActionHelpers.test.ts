@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
+  actionContentTypeHeader,
   actionExecutionBlockers,
   actionRequiresReview,
   actionRowLabel,
@@ -9,6 +10,7 @@ import {
   humanizeActionType,
   httpSequenceRequests,
   rawHttpSequenceRequest,
+  setActionContentTypeHeader,
 } from './scriptActionHelpers'
 import { setCachedDslActionCatalog, type DslActionCatalog } from './dslActionCatalog'
 import type { ScriptActionDefinition } from '../types/scripts'
@@ -106,6 +108,21 @@ describe('HTTP request fidelity helpers', () => {
       'X-Map-Only': 'preserved',
     })
   })
+
+  it('preserves an earlier enabled header when followed by a disabled duplicate (Go ToMap parity)', () => {
+    expect(headerListToCompatibilityMap([
+      { name: 'Content-Type', value: 'application/json' },
+      { name: 'content-type', value: 'text/plain', enabled: false },
+      { name: 'X-Corr', value: 'abc' },
+      { name: 'X-Corr', value: 'disabled-dup', enabled: false },
+    ], {
+      'Content-Type': 'stale',
+      'X-Corr': 'stale',
+    })).toEqual({
+      'Content-Type': 'application/json',
+      'X-Corr': 'abc',
+    })
+  })
 })
 
 describe('durable execution blockers', () => {
@@ -166,5 +183,84 @@ describe('actionTypeSummary', () => {
 
   it('falls back when the catalog has not loaded', () => {
     expect(actionTypeSummary(action({ type: 'source_transaction' }), null)).toBe('Source transaction')
+  })
+})
+
+describe('Content-Type header helpers', () => {
+  it('reads the last enabled header_list Content-Type entry', () => {
+    expect(actionContentTypeHeader(action({
+      header_list: [
+        { name: 'Accept', value: 'application/json' },
+        { name: 'content-type', value: ' text/plain ' },
+        { name: 'Content-Type', value: 'application/json' },
+      ],
+      headers: { 'Content-Type': 'text/xml' },
+    }))).toBe('application/json')
+  })
+
+  it('returns empty when a disabled header_list Content-Type shadows action.headers', () => {
+    expect(actionContentTypeHeader(action({
+      header_list: [
+        { name: 'Content-Type', value: 'text/plain', enabled: false },
+      ],
+      headers: { 'Content-Type': 'application/json' },
+    }))).toBe('')
+  })
+
+  it('falls back to case-insensitive action.headers when header_list omits Content-Type', () => {
+    expect(actionContentTypeHeader(action({
+      header_list: [{ name: 'Accept', value: '*/*' }],
+      headers: { 'content-type': ' application/xml ' },
+    }))).toBe('application/xml')
+  })
+
+  it('normalizes case-variant Content-Type keys in action.headers so reads match writes', () => {
+    const updated = setActionContentTypeHeader(action({
+      headers: { 'content-type': 'text/plain', 'Content-Type': 'text/xml', Accept: 'application/json' },
+    }), 'application/json')
+    expect(updated.headers).toEqual({
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    })
+    expect(actionContentTypeHeader(updated)).toBe('application/json')
+  })
+
+  it('re-enables a disabled header_list Content-Type entry and syncs headers map', () => {
+    const updated = setActionContentTypeHeader(action({
+      header_list: [{ name: 'content-type', value: 'text/plain', enabled: false }],
+      headers: { Accept: '*/*', 'CONTENT-TYPE': 'text/xml' },
+    }), 'application/json')
+    expect(updated.header_list).toEqual([{ name: 'content-type', value: 'application/json', enabled: true }])
+    expect(updated.headers).toEqual({ Accept: '*/*', 'content-type': 'application/json' })
+    expect(actionContentTypeHeader(updated)).toBe('application/json')
+  })
+
+  it('updates the active Content-Type instead of re-enabling a trailing disabled duplicate, and disables extra active duplicates', () => {
+    const updatedAfterDisabled = setActionContentTypeHeader(action({
+      header_list: [
+        { name: 'Content-Type', value: 'text/plain' },
+        { name: 'content-type', value: 'text/xml', enabled: false },
+      ],
+      headers: { 'Content-Type': 'text/plain' },
+    }), 'application/json')
+    expect(updatedAfterDisabled.header_list).toEqual([
+      { name: 'Content-Type', value: 'application/json' },
+      { name: 'content-type', value: 'text/xml', enabled: false },
+    ])
+    expect(updatedAfterDisabled.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(actionContentTypeHeader(updatedAfterDisabled)).toBe('application/json')
+
+    const updatedDuplicateEnabled = setActionContentTypeHeader(action({
+      header_list: [
+        { name: 'Content-Type', value: 'text/plain' },
+        { name: 'content-type', value: 'text/xml' },
+      ],
+    }), 'application/json')
+    expect(updatedDuplicateEnabled.header_list).toEqual([
+      { name: 'Content-Type', value: 'text/plain', enabled: false },
+      { name: 'content-type', value: 'application/json' },
+    ])
+    expect(updatedDuplicateEnabled.headers).toEqual({ 'content-type': 'application/json' })
+    expect(actionContentTypeHeader(updatedDuplicateEnabled)).toBe('application/json')
   })
 })

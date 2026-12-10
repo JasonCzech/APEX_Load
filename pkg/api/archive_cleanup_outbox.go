@@ -199,7 +199,7 @@ func (s *Server) pruneSupersededArchiveVersion(ctx context.Context, record *stor
 		return fmt.Errorf("superseded run archive record is required")
 	}
 	if s.runner != nil {
-		if !s.runner.isExecutionLeader() {
+		if !s.runner.isPrimaryExecutionLeader() {
 			return errNotExecutionLeader
 		}
 		unlock := s.runner.lockArchiveCommitFence(record.TestID)
@@ -211,7 +211,7 @@ func (s *Server) pruneSupersededArchiveVersion(ctx context.Context, record *stor
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	releaseSource, err := lockArchivePublicationSource(ctx, record.TestID)
+	releaseSource, err := lockArchivePublicationSourceInRoot(ctx, archiveSlotRootForPath(record.ArchivePath), record.TestID)
 	if err != nil {
 		return err
 	}
@@ -294,7 +294,7 @@ func (s *Server) startArchiveCleanupRetry() {
 		ticker := time.NewTicker(archiveCleanupRetryInterval)
 		defer ticker.Stop()
 		runSweep := func() {
-			if !s.isExecutionLeader() {
+			if !s.isPrimaryExecutionLeader() {
 				return
 			}
 			sweepCtx, sweepCancel := context.WithTimeout(ctx, 10*time.Minute)

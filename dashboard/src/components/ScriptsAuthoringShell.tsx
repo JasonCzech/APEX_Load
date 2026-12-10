@@ -8,6 +8,7 @@ import type { ScriptsAuthoringSurfaceProps } from './ScriptsAuthoringSurface'
 import { type AuthoringState, type ImportedSaveResult, type ScriptsCreateOptionActions } from './useScriptsAuthoringState'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
+import ReturnBanner from './ux/ReturnBanner'
 
 const ScriptsAuthoringSurface = lazy(() => import('./ScriptsAuthoringSurface'))
 
@@ -33,6 +34,9 @@ interface Props {
   initialCreateWorkflow?: CreateWorkflow
   authoringState: AuthoringState
   initialEditTab?: string
+  initialFocusedDataSourceName?: string
+  initialFocusedParameterName?: string
+  initialFocusRequest?: number
   onEditWorkspaceChange?: (workspace: 'author' | 'debug') => void
   onEditTabChange?: (tab: string | null) => void
   projectId?: string
@@ -62,6 +66,7 @@ interface Props {
   onRecordMethodChange?: ScriptsAuthoringSurfaceProps['onRecordMethodChange']
   recordSession?: ScriptsAuthoringSurfaceProps['recordSession']
   onRecordSessionChange?: ScriptsAuthoringSurfaceProps['onRecordSessionChange']
+  returnTo?: string
   children: ReactNode
 }
 
@@ -69,6 +74,9 @@ export default function ScriptsAuthoringShell({
   initialCreateWorkflow,
   authoringState,
   initialEditTab,
+  initialFocusedDataSourceName,
+  initialFocusedParameterName,
+  initialFocusRequest,
   onEditWorkspaceChange,
   onEditTabChange,
   projectId,
@@ -97,6 +105,7 @@ export default function ScriptsAuthoringShell({
   onRecordMethodChange,
   recordSession,
   onRecordSessionChange,
+  returnTo,
   children,
 }: Props) {
   const [createOptionsWorkflow, setCreateOptionsWorkflow] = useState<CreateWorkflow>(initialCreateWorkflow || 'start-new')
@@ -182,11 +191,13 @@ export default function ScriptsAuthoringShell({
 
   if (authoringState.subView !== 'list') {
     return (
-      <LazyLoadBoundary title="Authoring tools could not be loaded.">
-        <Suspense fallback={<>
-          {authoringState.subView === 'create' && authoringState.draftInitiallyDirty && <LoadingDraftGuard name={authoringState.draftScript?.name || ''} />}
-          <LoadingState what="authoring tools" />
-        </>}>
+      <>
+        <ReturnBanner returnTo={returnTo} owner="scripts" />
+        <LazyLoadBoundary title="Authoring tools could not be loaded.">
+          <Suspense fallback={<>
+            {authoringState.subView === 'create' && authoringState.draftInitiallyDirty && <LoadingDraftGuard name={authoringState.draftScript?.name || ''} />}
+            <LoadingState what="authoring tools" />
+          </>}>
           <ScriptsAuthoringSurface
             subView={authoringState.subView}
             importLauncher={authoringState.importLauncher}
@@ -207,6 +218,9 @@ export default function ScriptsAuthoringShell({
             editingActivity={authoringState.editingActivity}
             editingWorkspace={authoringState.editingWorkspace}
             initialEditTab={initialEditTab}
+            initialFocusedDataSourceName={initialFocusedDataSourceName}
+            initialFocusedParameterName={initialFocusedParameterName}
+            initialFocusRequest={initialFocusRequest}
             onEditWorkspaceChange={onEditWorkspaceChange}
             onEditTabChange={onEditTabChange}
             secretStatusRevision={secretStatusRevision}
@@ -221,13 +235,15 @@ export default function ScriptsAuthoringShell({
             onEditDraft={onEditDraft}
             onReturnToDraftSource={onReturnToDraftSource}
             onHandoffFilesToImporter={onHandoffFilesToImporter}
+            canManageScripts={effectiveAccessLoaded ? Boolean(canManageScripts) : true}
             recordMethod={recordMethod}
             onRecordMethodChange={onRecordMethodChange}
             recordSession={recordSession}
             onRecordSessionChange={onRecordSessionChange}
           />
-        </Suspense>
-      </LazyLoadBoundary>
+          </Suspense>
+        </LazyLoadBoundary>
+      </>
     )
   }
 

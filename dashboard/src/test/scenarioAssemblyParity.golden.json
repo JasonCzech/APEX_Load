@@ -15,7 +15,6 @@
           "initialization": "at_runtime"
         }
       ],
-      "data_pools": [],
       "name": "Minimal",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -276,7 +275,6 @@
           "REGION": "us-east"
         }
       },
-      "data_pools": [],
       "name": "Canonical runtime",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -861,7 +859,6 @@
         "log_level": "warn",
         "auto_transactions": "none"
       },
-      "data_pools": [],
       "name": "Legacy top-level runtime",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -1109,7 +1106,6 @@
           "continue_on_error": true
         }
       },
-      "data_pools": [],
       "name": "Browser blocks",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -1350,7 +1346,6 @@
           "capture_document_metrics": true
         }
       },
-      "data_pools": [],
       "name": "Canonical browser config",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -1642,7 +1637,6 @@
           "start_offset": "1m"
         }
       ],
-      "data_pools": [],
       "name": "Group overrides",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -2049,7 +2043,6 @@
           "mean_ms": 0
         }
       },
-      "data_pools": [],
       "name": "Goal oriented",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -2365,15 +2358,6 @@
           }
         ]
       },
-      "data_pools": [
-        {
-          "pool_id": "pool-users",
-          "pool_name": "Users",
-          "alias": "users",
-          "access_mode": "read_only",
-          "selection_strategy": "unique"
-        }
-      ],
       "name": "Iterations, traffic and data",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -2477,7 +2461,6 @@
           "headless": false
         }
       },
-      "data_pools": [],
       "name": "Legacy aliases beside canonical sections",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"
@@ -2701,7 +2684,6 @@
           "level": "error"
         }
       },
-      "data_pools": [],
       "name": "Saved without groups",
       "project_id": "project-1",
       "workload_shape_id": "shape-1"

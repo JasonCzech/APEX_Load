@@ -1,6 +1,8 @@
 import type { SharedDataPool } from '../types/dataPools'
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import { isLiveTableDataset } from './liveTableDatasetLabels'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
 import { groupThousands } from '../utils/numberFormat'
 
@@ -23,6 +25,13 @@ export function sameDataset(a: ScriptDataSource | undefined, b: ScriptDataSource
   return a.name.trim().toLowerCase() === b.name.trim().toLowerCase()
     && (a.type || '').trim().toLowerCase() === (b.type || '').trim().toLowerCase()
     && (a.pool_id || '') === (b.pool_id || '')
+    && (!isLiveTableDataset(a) || liveTableIdentity(a) === liveTableIdentity(b))
+}
+
+/** A live table declaration's whole content, independent of key order. */
+function liveTableIdentity(source: ScriptDataSource): string {
+  const link = (source.live_table || {}) as Record<string, unknown>
+  return JSON.stringify([source.pool_name || '', source.columns || [], Object.keys(link).sort().map(key => [key, link[key]])])
 }
 
 /**
@@ -45,7 +54,7 @@ export function parameterColumnForLink(columns: string[], current: string | unde
 export function tableStepNameProblem(script: ScriptDefinition, name: string): string {
   const key = name.trim().toLowerCase()
   if (scriptDataUsage(script).some(usage => usage.alias.trim().toLowerCase() === key && usesTableSteps(usage))) {
-    return `Table steps use ${name.trim()} as a live table, which a scenario supplies. A data pool cannot stand in for it.`
+    return `Table steps use ${name.trim()} as a live table, not a data pool. Remove this dataset, then link a live table under its name.`
   }
   return ''
 }
@@ -79,7 +88,7 @@ export function linkNameProblem(script: ScriptDefinition, name: string): string 
   if (!trimmed) return 'Enter a dataset name.'
   if (!/^[\w-]+$/.test(trimmed)) return 'Use letters, digits, - and _ only, so steps can read it as {{data.<name>.<column>}}.'
   if ((script.data_sources || []).some(source => source.name.trim().toLowerCase() === trimmed.toLowerCase())) return `The script already has a dataset named ${trimmed}.`
-  if (tableStepNameProblem(script, trimmed)) return `Table steps use ${trimmed} as a live table, which a scenario supplies. Choose another name.`
+  if (tableStepNameProblem(script, trimmed)) return `Table steps use ${trimmed} as a live table. Link a live table under this name, or choose another name.`
   return ''
 }
 
@@ -95,7 +104,7 @@ export function datasetReadColumns(script: ScriptDefinition, name: string): stri
     if (usage.alias.trim().toLowerCase() === key) usage.columns.forEach(add)
   }
   for (const parameter of script.parameters || []) {
-    if ((parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
+    if (parameterReadsDataset(parameter) && (parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
   }
   return columns
 }
@@ -322,16 +331,12 @@ export function linkPickerVerdict(read: string[], pool: Pick<SharedDataPool, 'co
 // Go's \s and \w spelled out.
 const RUN_DATA_REFERENCE = /\{\{[ \t\n\f\r]*data\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)[ \t\n\f\r]*\}\}/g
 
-/** The controller's parameter type for file and list parameters (dsl.CanonicalParameterType). */
-function runParameterType(type: string | undefined): string {
-  return (type || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
 /**
  * The columns a run checks for a dataset name, exactly as the controller
  * reads them (dsl.ScriptDataReferences ColumnSpellings): {{data.<name>.<col>}}
  * in the config, steps and parameters (never in datasets' own content), and
- * the column of each file or list parameter that reads the name.
+ * the column of each dataset-backed parameter (file, list, or omitted type
+ * without inline values) that reads the name.
  */
 export function linkRunReadColumns(script: ScriptDefinition, name: string): string[] {
   const key = name.trim().toLowerCase()
@@ -345,8 +350,7 @@ export function linkRunReadColumns(script: ScriptDefinition, name: string): stri
     if (match[1].toLowerCase() === key) add(match[2])
   }
   for (const parameter of script.parameters || []) {
-    const type = runParameterType(parameter.type)
-    if ((type === 'file' || type === 'list') && (parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
+    if (parameterReadsDataset(parameter) && (parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
   }
   return columns
 }
@@ -432,5 +436,6 @@ export function linkedDatasetSubtitle(source: ScriptDataSource, parameterCount: 
 
 /** How a parameter's data source picker names a dataset: a link names its data pool. */
 export function linkedSourceLabel(source: Pick<ScriptDataSource, 'name' | 'type' | 'pool_name'>): string {
+  if ((source.type || '').trim().toLowerCase() === 'live_table') return `${source.name} (live table)`
   return isLinkedDataset(source) ? `${source.name} (data pool ${source.pool_name || 'to choose again'})` : source.name
 }

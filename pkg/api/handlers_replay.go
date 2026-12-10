@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/recordbridge"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -102,6 +104,20 @@ func decodeReplayStartBody(w http.ResponseWriter, r *http.Request, dst any) bool
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
 		return false
 	}
+	if keyRecorder, ok := dst.(interface {
+		setRawJSONKeys(map[string]json.RawMessage)
+	}); ok {
+		if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && trimmed[0] == '{' {
+			var keys map[string]json.RawMessage
+			if json.Unmarshal(trimmed, &keys) == nil {
+				normalized := make(map[string]json.RawMessage, len(keys))
+				for k, v := range keys {
+					normalized[strings.ToLower(k)] = v
+				}
+				keyRecorder.setRawJSONKeys(normalized)
+			}
+		}
+	}
 	var probe struct {
 		RuntimeOverrides json.RawMessage `json:"runtime_overrides"`
 	}
@@ -143,6 +159,9 @@ func bindDraftReplayRequestScript(w http.ResponseWriter, script *dsl.Script, pro
 
 func (s *Server) loadAuthorizedReplayStoredScript(w http.ResponseWriter, r *http.Request) (*StoredScript, bool) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -211,7 +230,10 @@ type replayExecutionPrepOptions struct {
 }
 
 type preparedReplayExecution struct {
-	Script            *dsl.Script
+	Script *dsl.Script
+	// LiveTableSeeds are the isolated tables the session runs: the request's
+	// seeds plus those derived from the script's live table declarations.
+	LiveTableSeeds    []engine.LiveTableSandboxSeed
 	Issues            []string
 	Warnings          []string
 	Preflight         *ReplayPreflight
@@ -369,13 +391,16 @@ func (s *Server) prepareReplayOrDebugExecution(
 	// Debug and replay HAR captures go to the controller-managed directory,
 	// as a run's do: no script value may point HAR output elsewhere. The
 	// prepared script is this session's own copy.
-	script.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	script.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
 	if opts.ExtraWarnings != nil {
 		warnings = append(warnings, opts.ExtraWarnings(script)...)
 	}
-	if !s.prepareReplayLiveTables(ctx, w, script, opts.LiveTableSeeds) {
+	liveTables, ok := s.prepareReplayLiveTables(ctx, w, script, opts.LiveTableSeeds)
+	if !ok {
 		return nil, false
 	}
+	script = liveTables.Script
+	linkChecks = append(linkChecks, liveTables.Checks...)
 	secretResolver := overlayRuntimeSecretResolver(opts.RuntimeSecretValues, s.runner.secretResolverForScript(script))
 	preflight := withoutSealedSessionSecretNames(script, buildReplayPreflight(script, opts.Variables, issues, warnings, secretResolver))
 	preflight.Checks = append(preflight.Checks, linkChecks...)
@@ -401,6 +426,7 @@ func (s *Server) prepareReplayOrDebugExecution(
 	}
 	return &preparedReplayExecution{
 		Script:            script,
+		LiveTableSeeds:    liveTables.Seeds,
 		Issues:            issues,
 		Warnings:          warnings,
 		Preflight:         preflight,
@@ -550,7 +576,7 @@ func (s *Server) handleReplayRequestContext(requestCtx context.Context, w http.R
 	}
 	report, err := s.runner.replayScriptDefinitionContext(replayCtx, script, engine.ReplayOptions{
 		ReplaySessionID: replaySessionID,
-		LiveTableSeeds:  req.LiveTableSeeds,
+		LiveTableSeeds:  preparedExec.LiveTableSeeds,
 		GroupName:       req.GroupName,
 		Iterations:      iterations,
 		RuntimeProfile:  &engine.ReplayRuntimeProfile{Name: "classic replay", CaptureMode: "diagnostic", LogLevel: "info", IgnoreThinkTime: ignoreThinkTime},
@@ -671,6 +697,11 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 	if !prepared {
 		return nil, nil, nil, "", nil, false
 	}
+	if strings.EqualFold(strings.TrimSpace(preparedScript.Protocol), "java_vuser") && config.JavaClasspathUploadEnabled() {
+		for i := range preparedScript.Config.JavaVuser.ClasspathAssets {
+			s.materializeJavaClasspathCapabilityIfMissing(preparedScript.ProjectID, &preparedScript.Config.JavaVuser.ClasspathAssets[i])
+		}
+	}
 	// Linked data pools become rows here, so classic replay, debug sessions
 	// and browser replay all read the same bounded sample. This runs after the
 	// author-input checks above: the rows are controller-supplied data, not
@@ -756,6 +787,17 @@ func (s *Server) configureReplaySessionReservations() {
 	s.replaySessionMu.Unlock()
 	if s.browserReplay != nil {
 		s.browserReplay.setSessionIDReserver(s.reserveReplaySessionIDContext)
+	}
+	// Only scale-out leases browser recording sessions durably (SO-04): HA
+	// without scale-out keeps recordings process-local, as before.
+	if s.browserRecording != nil && s.scaleOutEnabled {
+		s.browserRecording.SetSessionIDReserver(func(ctx context.Context, requested, projectID string) (string, func(), recordbridge.SessionLease, error) {
+			id, release, signal, err := s.reserveReplaySessionIDContext(ctx, requested, projectID)
+			if signal == nil {
+				return id, release, nil, err
+			}
+			return id, release, signal, err
+		})
 	}
 	if s.scriptDebug != nil {
 		s.scriptDebug.setSessionIDReserver(s.reserveReplaySessionIDContext)
@@ -920,8 +962,26 @@ func (s *Server) activatePendingReplaySessionID(executionCtx context.Context, se
 		if !supportsDurable || leaseStore == nil {
 			return fail(errReplaySessionLeaseUnavailable)
 		}
+		executionSlot := 0
+		executionLeaseOwner := ""
+		if s.leadership != nil {
+			executionSlot, _, executionLeaseOwner, _ = s.leadership.executionLeaseSlotAndTermWithName()
+		} else if s.runner != nil {
+			executionSlot = s.runner.runnerExecutionSlot()
+		}
+		if !s.haExecution {
+			executionLeaseOwner = ""
+		}
 		ctx, cancel := context.WithTimeout(leadershipCtx, replaySessionLeaseOperationTimeout(ttl))
-		result, err := leaseStore.TryAcquireReplaySessionLease(ctx, sessionID, ownerToken, projectID, ttl, maxReplaySessionReservations, maxReplaySessionReservationsPerProject)
+		var (
+			result storage.ReplaySessionLeaseAcquireResult
+			err    error
+		)
+		if slotStore, ok := leaseStore.(slotAwareReplaySessionLeaseStore); ok && (executionSlot > 0 || executionLeaseOwner != "") {
+			result, err = slotStore.TryAcquireReplaySessionLeaseWithSlot(ctx, sessionID, ownerToken, projectID, ttl, maxReplaySessionReservations, maxReplaySessionReservationsPerProject, executionSlot, executionLeaseOwner)
+		} else {
+			result, err = leaseStore.TryAcquireReplaySessionLease(ctx, sessionID, ownerToken, projectID, ttl, maxReplaySessionReservations, maxReplaySessionReservationsPerProject)
+		}
 		cancel()
 		if err != nil {
 			slog.Error("distributed replay session reservation failed", "session_id", sessionID, "project_id", projectID, "error", err)
@@ -1072,10 +1132,14 @@ func (s *Server) activatePendingReplaySessionID(executionCtx context.Context, se
 		// conservative even when the controller and database wall clocks differ.
 		retentionStartedAt := time.Now()
 		if leaseStore != nil {
-			ctx, cancel := context.WithTimeout(leadershipCtx, replaySessionLeaseOperationTimeout(ttl))
+			retainParent := context.Background()
+			if leadershipCtx != nil {
+				retainParent = context.WithoutCancel(leadershipCtx)
+			}
+			ctx, cancel := context.WithTimeout(retainParent, replaySessionLeaseOperationTimeout(ttl))
 			retained, err := leaseStore.RetainReplaySessionLease(ctx, sessionID, ownerToken, projectID, retentionTTL)
 			cancel()
-			if err != nil || !retained || leadershipCtx.Err() != nil {
+			if err != nil || !retained || (leadershipCtx != nil && leadershipCtx.Err() != nil) {
 				leaseSignal.fail(errReplaySessionLeaseLost)
 				releaseCtx, releaseCancel := context.WithTimeout(context.Background(), replaySessionLeaseOperationTimeout(ttl))
 				_, _ = leaseStore.ReleaseReplaySessionLease(releaseCtx, sessionID, ownerToken, projectID)

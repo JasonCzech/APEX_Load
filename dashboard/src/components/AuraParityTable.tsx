@@ -30,26 +30,28 @@ export default function AuraParityTable({ rows }: AuraParityTableProps) {
             {formatCount(row.browser_actions_per_request)} actions each. HTTP scripts: {formatCount(row.http_requests)} requests per instance
             ({row.http_instances} instances), {formatCount(row.http_actions_per_request)} actions each.
           </p>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th className="num">Browser calls</th>
-                <th className="num">HTTP calls</th>
-                <th>Differs</th>
-              </tr>
-            </thead>
-            <tbody>
-              {row.actions.map(action => (
-                <tr key={action.name} className={action.flagged ? 'is-flagged' : undefined}>
-                  <td>{action.name}</td>
-                  <td className="num">{formatCount(action.browser)}</td>
-                  <td className="num">{formatCount(action.http)}</td>
-                  <td>{action.flagged ? 'Yes' : ''}</td>
+          <div className="table-viewport-wrap">
+            <table className="data-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th className="num">Browser calls</th>
+                  <th className="num">HTTP calls</th>
+                  <th>Differs</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {row.actions.map(action => (
+                  <tr key={action.name} className={action.flagged ? 'is-flagged' : undefined}>
+                    <td>{action.name}</td>
+                    <td className="num">{formatCount(action.browser)}</td>
+                    <td className="num">{formatCount(action.http)}</td>
+                    <td>{action.flagged ? 'Yes' : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ))}
     </div>

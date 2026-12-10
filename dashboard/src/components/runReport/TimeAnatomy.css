@@ -10,31 +10,25 @@
 .run-report-time-anatomy,
 .run-report-anatomy-drawer,
 .wf-tooltip.rr-anatomy-tooltip {
-  --phase-dns: var(--chart-6, #ed499a);
-  --phase-connect: var(--chart-3, #c8800d);
-  --phase-tls: var(--chart-1, #895af4);
-  --phase-wait: var(--chart-5, #3a81f5);
-  --phase-receive: var(--chart-2, #17ac78);
-  --phase-total: #94a3b8;
-  --rr-anatomy-up: var(--danger, #ef4444);
-  --rr-anatomy-down: var(--success, #10b981);
-  --rr-anatomy-track: var(--subtle-fill, rgba(255, 255, 255, 0.035));
-  --rr-anatomy-rule: var(--border, rgba(255, 255, 255, 0.08));
+  --phase-dns: var(--chart-6);
+  --phase-connect: var(--chart-3);
+  --phase-tls: var(--chart-1);
+  --phase-wait: var(--chart-5);
+  --phase-receive: var(--chart-2);
+  --phase-total: var(--text-muted);
+  --rr-anatomy-up: var(--danger);
+  --rr-anatomy-down: var(--success);
+  --rr-anatomy-track: var(--subtle-fill);
+  --rr-anatomy-rule: var(--border);
 }
 
-:root[data-theme='light'] .run-report-time-anatomy,
-:root[data-theme='light'] .run-report-anatomy-drawer,
-:root[data-theme='light'] .wf-tooltip.rr-anatomy-tooltip,
-:root[data-theme='solarized-light'] .run-report-time-anatomy,
-:root[data-theme='solarized-light'] .run-report-anatomy-drawer,
-:root[data-theme='solarized-light'] .wf-tooltip.rr-anatomy-tooltip {
-  --phase-total: #475569;
-  --rr-anatomy-track: rgba(15, 23, 42, 0.05);
-}
-
-/* The untimed (no TTFB) remainder is hatched, so it never reads as a measured phase. */
+/* The untimed (no TTFB) remainder is hatched across all 5 themes so it never reads as a measured phase. */
 :is(.rr-anatomy-waterfall, .rr-anatomy-tooltip) .phase-total {
-  background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255, 255, 255, 0.18) 4px 6px);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--bg-primary) 28%, transparent) 4px 6px
+  );
 }
 
 /* Panel layout */
@@ -44,15 +38,15 @@
 .rr-anatomy-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
 .rr-anatomy-header h2 { margin: 0; }
 .rr-anatomy-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.rr-anatomy-picker select { max-width: min(100%, 360px); }
+.rr-anatomy-picker select { max-width: min(100%, 360px); border-radius: var(--radius-control); }
 .rr-anatomy-duration { margin: 0; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .rr-anatomy-note, .rr-anatomy-honesty { margin: 0; color: var(--text-secondary); font-size: 13px; }
 .rr-anatomy-callout {
   margin: 0;
   padding: 8px 12px;
-  border-inline-start: 3px solid var(--warning, #f59e0b);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--warning, #f59e0b) 8%, transparent);
+  border-inline-start: 3px solid var(--warning);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
 }
 
 /* Tail card */
@@ -68,7 +62,7 @@
   font-variant-numeric: tabular-nums;
 }
 .rr-anatomy-diverging-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rr-anatomy-diverging-track { position: relative; height: 14px; border-radius: 3px; background: var(--rr-anatomy-track); }
+.rr-anatomy-diverging-track { position: relative; height: 14px; border-radius: var(--radius-chip); background: var(--rr-anatomy-track); }
 .rr-anatomy-diverging-zero { position: absolute; inset-block: -2px; left: 50%; width: 1px; background: var(--text-secondary); }
 .rr-anatomy-diverging-bar { position: absolute; inset-block: 2px; border-radius: 2px; background: var(--rr-anatomy-up); }
 .rr-anatomy-negative .rr-anatomy-diverging-bar { background: var(--rr-anatomy-down); }
@@ -86,34 +80,52 @@
   overflow-wrap: anywhere;
   text-align: start;
 }
+.rr-anatomy-contributor {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
 .rr-anatomy-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .rr-anatomy-badge {
   padding: 2px 8px;
   border: 1px solid var(--rr-anatomy-rule);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text-secondary);
   font-size: 12px;
 }
-.rr-anatomy-chip-failed { border-color: color-mix(in srgb, var(--danger, #ef4444) 55%, transparent); }
+.rr-anatomy-chip-failed { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 .rr-anatomy-composition { margin: 0; font-variant-numeric: tabular-nums; }
 .rr-anatomy-breakdown { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 /* Statistic radiogroup */
 /* StatisticRadios is exported (the baseline comparison drawer reuses it
    outside the anatomy scopes), so its rule falls back to the theme border. */
-.rr-anatomy-stat { display: inline-flex; border: 1px solid var(--rr-anatomy-rule, var(--border)); border-radius: 6px; overflow: hidden; }
+.rr-anatomy-stat {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--rr-anatomy-rule, var(--border));
+  border-radius: var(--radius-control);
+  background: var(--subtle-fill);
+}
 .rr-anatomy-stat button {
   min-width: 44px;
   padding: 4px 10px;
   border: 0;
-  border-inline-end: 1px solid var(--rr-anatomy-rule, var(--border));
+  border-radius: var(--radius-chip);
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font: inherit;
   cursor: pointer;
 }
-.rr-anatomy-stat button:last-child { border-inline-end: 0; }
-.rr-anatomy-stat button.active { background: var(--accent-soft); color: var(--accent-text, var(--text-primary)); font-weight: 600; }
+.rr-anatomy-stat button.active {
+  border: 1px solid var(--rr-anatomy-rule, var(--border));
+  background: var(--bg-secondary);
+  color: var(--accent-text, var(--text-primary));
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
 .rr-anatomy-stat button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Report waterfalls */
@@ -123,27 +135,28 @@
 .rr-anatomy-facts code { overflow-wrap: anywhere; }
 
 /* Selected-row pane, coverage and audit */
-.rr-anatomy-row-pane { padding: 10px 12px; border: 1px solid var(--rr-anatomy-rule); border-radius: 8px; background: var(--bg-card); }
-.rr-anatomy-table-scroll { overflow-x: auto; }
+.rr-anatomy-row-pane { padding: 10px 12px; border: 1px solid var(--rr-anatomy-rule); border-radius: var(--radius-sm); background: var(--bg-card); }
+.rr-anatomy-table-scroll {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.rr-anatomy-table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
 .rr-anatomy-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 4px 12px; margin: 0 0 8px; }
 .rr-anatomy-facts dt { color: var(--text-secondary); overflow-wrap: anywhere; }
 .rr-anatomy-facts dd { margin: 0; overflow-wrap: anywhere; }
 .rr-anatomy-coverage { margin: 0; padding-inline-start: 18px; color: var(--text-secondary); font-size: 13px; }
-.rr-anatomy-summary-line { margin: 0 0 12px; line-height: 1.55; }
 
 /* Drawer */
-.rr-anatomy-drawer-overlay { justify-content: flex-end; align-items: stretch; }
-.run-report-anatomy-drawer {
-  display: flex;
-  flex-direction: column;
-  width: min(760px, 100vw);
-  max-width: 100vw;
-  max-height: 100vh;
-  margin: 0;
-  border-radius: 0;
-  overflow: hidden;
-}
-.rr-anatomy-drawer-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; overflow: auto; }
+.rr-anatomy-drawer-body { display: flex; flex-direction: column; gap: 10px; }
 .rr-anatomy-loading { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
 .rr-anatomy-spinner {
   width: 14px;

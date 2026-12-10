@@ -167,7 +167,7 @@ func buildScenarioAuthoringProjection(snapshot *storage.ScenarioAuthoringSnapsho
 		TelemetryAcceptancePolicyID: scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
 		Groups:                      make([]ScenarioAuthoringGroup, 0, len(groups)),
-		DataPools:                   make([]ScenarioAuthoringDataPoolBinding, 0, len(snapshot.DataPools)),
+		DataPools:                   []ScenarioAuthoringDataPoolBinding{},
 	}
 	if issue := storedRuntimeRowIssue("scenario", scenario.RuntimeSettings); issue != "" {
 		document.RuntimeSettingsIssues = append(document.RuntimeSettingsIssues, issue)
@@ -187,13 +187,8 @@ func buildScenarioAuthoringProjection(snapshot *storage.ScenarioAuthoringSnapsho
 			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 		})
 	}
-	for _, binding := range cloneScenarioDataPoolBindings(snapshot.DataPools) {
-		document.DataPools = append(document.DataPools, ScenarioAuthoringDataPoolBinding{
-			ID: binding.ID, PoolID: binding.PoolID, Alias: binding.Alias,
-			AccessMode: binding.AccessMode, SelectionStrategy: binding.SelectionStrategy,
-			LiveOptions: binding.LiveOptions, Scope: binding.Scope, ProjectTableID: binding.ProjectTableID,
-		})
-	}
+	// Scenario data bindings are retired: data_pools stays in the document,
+	// always empty, so existing clients keep parsing it.
 	placement := ScenarioAuthoringPlacement{ReleaseIDs: []string{}}
 	if assignment := snapshot.LibraryAssignment; assignment != nil {
 		if assignment.Application != nil {
@@ -229,7 +224,15 @@ func (tr *TestRunner) GetScenarioAuthoringDurable(id string) (*ScenarioAuthoring
 	store, supported := tr.scenarioStore.(storage.ScenarioAuthoringStore)
 	tr.mu.RUnlock()
 	if cached == nil {
-		return nil, false, nil
+		tr.refreshScenariosForHARead(true)
+		tr.mu.RLock()
+		resolved = tr.resolveRefKeyLocked(strings.TrimSpace(id))
+		cached = tr.scenarios[resolved]
+		store, supported = tr.scenarioStore.(storage.ScenarioAuthoringStore)
+		tr.mu.RUnlock()
+		if cached == nil {
+			return nil, false, nil
+		}
 	}
 	// A pending direct-import publication stays invisible, as on the
 	// ordinary read; global readers bypass the RBAC lookup that hides it.
@@ -241,6 +244,7 @@ func (tr *TestRunner) GetScenarioAuthoringDurable(id string) (*ScenarioAuthoring
 	}
 	snapshot, err := store.GetScenarioAuthoringSnapshot(resolved)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrScenarioAuthoringNotFound) {
+		tr.refreshScenariosAfterDurableMismatch()
 		return nil, false, nil
 	}
 	if err != nil {

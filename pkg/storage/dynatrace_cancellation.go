@@ -15,7 +15,7 @@ func (s *SQLiteStore) PollDynatraceCancellationJobs(now time.Time, limit int) ([
 	if now.IsZero() || limit < 1 || limit > 100 {
 		return nil, errors.New("invalid Dynatrace cancellation poll")
 	}
-	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND (state IN `+monitorJobEndedIn+` OR expires_at<=?) AND payload LIKE '%"pack":"dynatrace"%' AND payload LIKE '%"provider_cursor":%' ORDER BY expires_at,id LIMIT ?`, joinArgs(monitorJobEndedArgs, []any{now.UTC(), limit})...)
+	rows, err := s.db.Query(dynatraceCancellationJobsQuery, dynatraceCancellationJobsArgs(now, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -32,13 +32,31 @@ func (s *SQLiteStore) PollDynatraceCancellationJobs(now time.Time, limit int) ([
 	return out, nil
 }
 
+// dynatraceCancellationJobsQuery reads the jobs that may hold Dynatrace
+// cleanup work by the promoted pack and has_provider_cursor columns
+// (idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id), in expiry
+// order.
+var dynatraceCancellationJobsQuery = `SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE pack=? AND has_provider_cursor=? AND collector_id='' AND (state IN ` + monitorJobEndedIn + ` OR expires_at<=?) ORDER BY expires_at,id LIMIT ?`
+
+func dynatraceCancellationJobsArgs(now time.Time, limit int) []any {
+	return joinArgs([]any{monitorprovider.PackDynatrace, true}, monitorJobEndedArgs, []any{now.UTC(), limit})
+}
+
 func (s *SQLiteStore) ClearDynatraceCancellationCursorFenced(project, jobID, cursor, leaseName, owner string, generation uint64) (bool, error) {
 	if project == "" || jobID == "" || cursor == "" || len(cursor) > 16<<10 || leaseName != "" && (owner == "" || generation == 0) {
 		return false, errors.New("invalid Dynatrace cancellation completion")
 	}
-	var tx *storeTx
-	var err error
+	var (
+		slot int
+		tx   *storeTx
+		err  error
+	)
 	if leaseName != "" {
+		var slotErr error
+		slot, slotErr = resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, errors.New("monitor execution owner fence rejected")
+		}
 		tx, err = s.beginExecutionLeaseTermTransaction(leaseName, owner, generation)
 		if err == nil && tx == nil {
 			return false, errors.New("monitor execution owner fence rejected")
@@ -55,8 +73,12 @@ func (s *SQLiteStore) ClearDynatraceCancellationCursorFenced(project, jobID, cur
 	}
 	var body, state string
 	var expires time.Time
-	if err = tx.QueryRow(`SELECT payload,state,expires_at FROM run_monitor_jobs WHERE id=? AND project_id=? AND collector_id=''`, jobID, project).Scan(&body, &state, &expires); err != nil {
+	var currentSlot int
+	if err = tx.QueryRow(`SELECT j.payload,j.state,j.expires_at,t.execution_slot FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.id=? AND j.project_id=? AND j.collector_id=''`, jobID, project).Scan(&body, &state, &expires, &currentSlot); err != nil {
 		return false, err
+	}
+	if leaseName != "" && currentSlot != slot {
+		return false, errors.New("monitor execution owner fence rejected")
 	}
 	var job RunMonitorJob
 	if err = json.Unmarshal([]byte(body), &job); err != nil {
@@ -71,7 +93,11 @@ func (s *SQLiteStore) ClearDynatraceCancellationCursorFenced(project, jobID, cur
 	if err != nil {
 		return false, err
 	}
-	result, err := tx.Exec(`UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=? AND payload=?`, string(raw), jobID, project, body)
+	values, err := runMonitorJobPayloadValues(string(raw))
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.Exec(`UPDATE run_monitor_jobs SET `+runMonitorJobPayloadSet+` WHERE id=? AND project_id=? AND payload=?`, joinArgs(values, []any{jobID, project, body})...)
 	if err != nil {
 		return false, err
 	}

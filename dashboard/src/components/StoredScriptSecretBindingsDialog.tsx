@@ -21,16 +21,16 @@ function StoredSecretDialogFallback({ loading, reason, onReload, onClose }: { lo
         <div ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
           <div className="modal-header">
             <h3 id={titleId}>{loading ? 'Loading script secret bindings' : 'Script secret bindings'}</h3>
-            <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>×</button>
+            <button type="button" className="btn btn-ghost btn-sm" aria-label="Close" onClick={onClose}>Close</button>
           </div>
-          <div className="modal-body">
+          <div className="modal-form">
             <section role="status" aria-label="Loading script secret authoring">
               <p>{loading ? 'Loading protected script secret bindings…' : reason}</p>
             </section>
           </div>
-          <div className="modal-footer">
+          <div className="modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
             <button type="button" className="btn btn-secondary" disabled={loading} onClick={onReload}>Reload baseline</button>
-            <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
           </div>
         </div>
       </div>

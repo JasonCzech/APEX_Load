@@ -119,7 +119,7 @@ func (p *archiveRedactionProtocol) HealthCheck(_ context.Context) error { return
 func TestArchiveQueryEndpoints(t *testing.T) {
 	// These subtests assert on the built-in text PDF; Chromium output is compressed.
 	previousPDFRenderer := reportPDFChromiumRenderer
-	reportPDFChromiumRenderer = func(*RunArchiveReport, string, *ReportAnnotations, *TestRunManifest) ([]byte, error) {
+	reportPDFChromiumRenderer = func(*RunArchiveReport, RunArchiveReportProfile, *ReportAnnotations, *TestRunManifest) ([]byte, error) {
 		return nil, errors.New("chromium disabled for text assertions")
 	}
 	t.Cleanup(func() { reportPDFChromiumRenderer = previousPDFRenderer })
@@ -630,7 +630,9 @@ func TestArchiveQueryEndpoints(t *testing.T) {
 		if !archiveReportCSVHasRow(rows, "overview", "", "transactions") {
 			t.Fatalf("csv rows missing overview transactions: %#v", rows)
 		}
-		if !archiveReportCSVHasRow(rows, "action", "step-1", "transactions") {
+		// The actions section lists the population the page and the HTML
+		// report read: here the script transaction, not its request (EX6).
+		if !archiveReportCSVHasRow(rows, "action", "Archive API Script", "transactions") {
 			t.Fatalf("csv rows missing action transactions: %#v", rows)
 		}
 	})

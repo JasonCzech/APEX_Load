@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { RuntimeSectionHeading } from './RuntimeHeadingContext'
+import { useRuntimeCompanionRail } from '../runtime-settings/RuntimeCompanionRailContext'
 
 import { type ScenarioRuntimeSettingsDraft } from '../../types'
 import { type SOAPConfig } from '../../types/scripts'
@@ -64,6 +65,7 @@ const sameNamespaces = (a: Record<string, string>, b: Record<string, string>) =>
  * stored one comes back as "[REDACTED]" and is sent back unchanged, "" clears it.
  */
 export default function SoapOverrideTab({ effective, inherited, overridden, overrideValue, edit, renderField, scriptless, namespacesListedWhole, part }: SoapOverrideTabProps) {
+  const companionRail = useRuntimeCompanionRail()
   const [newPrefix, setNewPrefix] = useState('')
   const [newUri, setNewUri] = useState('')
   // A prefix edit that would be empty or collide with another row stays local
@@ -253,7 +255,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       </div>
       {renderField(NAMESPACES, 'Namespaces', (
         <div className="runtime-override-kv-table" role="group" aria-label="SOAP namespaces">
-          {perKey && (
+          {!companionRail && perKey && (
             <p className="form-hint" data-testid="soap-namespaces-merge-hint">
               Each script keeps its own namespaces. Prefixes added here are merged into each script's namespaces, and a prefix set here wins over the script's.
             </p>
@@ -263,7 +265,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
               This layer replaces each script's namespaces with the list below. Reset to inherited to merge prefixes into each script's namespaces instead.
             </p>
           )}
-          {!scriptless && namespaces.length === 0 && removedPrefixes.length === 0 && <p className="form-hint">No namespaces. Generated envelopes use the version default.</p>}
+          {!companionRail && !scriptless && namespaces.length === 0 && removedPrefixes.length === 0 && <p className="form-hint">No namespaces. Generated envelopes use the version default.</p>}
           {namespaces.map(([prefix, uri], position) => {
             const draftPrefix = prefixDrafts[position]
             const error = draftPrefix === undefined ? undefined : prefixError(position, draftPrefix)
@@ -403,11 +405,13 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
           </label>
         ))}
       </div>
-      <p className="form-hint">
-        {timestampOff
-          ? 'No wsu:Timestamp is sent, whatever the script or the layers below set.'
-          : `A TTL override sends a wsu:Timestamp on every request${inheritedTimestamp === undefined ? ', although the script sends none' : ''}. Leave it empty to inherit; the default TTL is 300 s (5 min). Choose Not sent to turn the timestamp off.`}
-      </p>
+      {!companionRail && (
+        <p className="form-hint">
+          {timestampOff
+            ? 'No wsu:Timestamp is sent, whatever the script or the layers below set.'
+            : `A TTL override sends a wsu:Timestamp on every request${inheritedTimestamp === undefined ? ', although the script sends none' : ''}. Leave it empty to inherit; the default TTL is 300 s (5 min). Choose Not sent to turn the timestamp off.`}
+        </p>
+      )}
       </>}
     </div>
   )

@@ -84,20 +84,12 @@ function trapTabKey(event: KeyboardEvent, dialog: HTMLElement) {
     return
   }
 
-  const first = focusable[0]
-  const last = focusable[focusable.length - 1]
-  const activeElement = document.activeElement
-
-  if (activeElement === dialog || !dialog.contains(activeElement)) {
+  const active = document.activeElement
+  const dir = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
+  if (!active || active === dialog || !dialog.contains(active)
+    || !focusable.some(el => (active.compareDocumentPosition(el) & dir) !== 0)) {
     event.preventDefault()
-    const recoveryTarget = event.shiftKey ? last : first
-    recoveryTarget.focus()
-  } else if (event.shiftKey && activeElement === first) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && activeElement === last) {
-    event.preventDefault()
-    first.focus()
+    ;(event.shiftKey ? focusable[focusable.length - 1] : focusable[0]).focus()
   }
 }
 

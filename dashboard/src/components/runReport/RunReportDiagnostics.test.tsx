@@ -20,7 +20,7 @@ it('shows the HTTP version mix, both ratios, the finding and per-version phases'
       finding: { breaches: [], summary: '50.0% of upgrade-eligible auto+h3 actions fell back to TCP.' },
     },
   } } as unknown as RunArchiveReport
-  act(() => root.render(<RunReportDiagnostics report={report} />))
+  act(() => root.render(<RunReportDiagnostics part="network" report={report} />))
   const mix = container.querySelector('table[aria-label="HTTP version mix"]')!
   expect(Array.from(mix.querySelectorAll('tbody tr')).map(row => row.textContent)).toEqual(['HTTP/22' + '50.0%', 'HTTP/31' + '25.0%', 'No response (version unknown)1' + '25.0%'])
   // The ratios read as the app states percentages (formatPercentValue, two places), like the model's own tests.
@@ -28,19 +28,30 @@ it('shows the HTTP version mix, both ratios, the finding and per-version phases'
   expect(container.textContent).toContain('QUIC failures66.67% (2 of 3 QUIC attempts)')
   expect(container.textContent).toContain('HTTP attempts (HTTP/3 actions)5')
   expect(container.textContent).toContain('Routing: Upgraded to HTTP/3 (2), Exact HTTP/3 policy (1), TCP: HTTP/3 not yet advertised (1)')
-  expect(container.querySelector('[role="note"]')?.textContent).toBe('Protocol Mix: 50.0% of upgrade-eligible auto+h3 actions fell back to TCP.')
+  expect(container.querySelector('[role="note"]')?.textContent).toBe('Protocol mix: 50.0% of upgrade-eligible auto+h3 actions fell back to TCP.')
   const phases = container.querySelector('table[aria-label="Network phases by HTTP version"]')!
   expect(Array.from(phases.querySelectorAll('tbody th')).map(cell => cell.textContent)).toEqual(['HTTP/2', 'HTTP/3'])
-  expect(container.querySelector('details[open]')?.querySelector('summary')?.textContent).toBe('HTTP versions')
+  expect(container.querySelector('.run-report-diagnostics-versions')?.contains(mix)).toBe(true)
+  expect(container.querySelector('.run-report-diagnostics-versions')?.contains(phases)).toBe(true)
+  const openSummary = container.querySelector('details[open]')?.querySelector('summary')
+  expect(openSummary?.querySelector('.rr-disclosure-title')?.textContent).toBe('HTTP versions')
+  expect(openSummary?.querySelector('.rr-disclosure-meta')?.textContent).toContain('50.0% HTTP/2')
+  expect(openSummary?.querySelector('.rr-disclosure-meta')?.textContent).toContain('Finding')
+  // The network part holds the phases only; the load generators' resource peaks are Infrastructure's.
+  expect(container.querySelectorAll('.run-report-diagnostics-overview .run-report-diagnostics-block')).toHaveLength(1)
+  expect(container.querySelector('.run-report-diagnostics-overview')?.textContent).toContain('Network phases')
+  expect(container.querySelector('.run-report-diagnostics-overview')?.textContent).not.toContain('Resource peaks')
   act(() => root.unmount())
 })
 
 it('renders an archive from before the version mix', () => {
   const container = document.createElement('div')
   const root = createRoot(container)
-  act(() => root.render(<RunReportDiagnostics report={{ network_phases: { samples: 1, overall: { count: 1, avg_ttfb_ms: 10 } } } as unknown as RunArchiveReport} />))
-  expect(container.textContent).toContain('Network phases')
+  act(() => root.render(<RunReportDiagnostics part="network" report={{ network_phases: { samples: 1, overall: { count: 1, avg_ttfb_ms: 10 } } } as unknown as RunArchiveReport} />))
+  expect(container.querySelector('.run-report-diagnostics-overview')?.textContent).toContain('Network phases')
   expect(container.textContent).not.toContain('HTTP versions')
+  act(() => root.render(<RunReportDiagnostics part="generators" report={{ network_phases: { samples: 1, overall: { count: 1, avg_ttfb_ms: 10 } } } as unknown as RunArchiveReport} />))
+  expect(container.querySelector('.run-report-diagnostics-overview')?.textContent).toContain('No resource peak summary was archived.')
   act(() => root.unmount())
 })
 
@@ -53,13 +64,21 @@ it('lists each load generator UDP limits and drops, and warns only for its own p
       warning: 'UDP packets were dropped on gen-0 during the run.' },
     { source: 'controller', udp_drops_at_end: { scope: 'network_namespace', receive_buffer_errors: 50, send_buffer_errors: 0, in_errors: 0 }, udp_drops_delta: { receive_buffer_errors: 45, send_buffer_errors: 0, in_errors: 0 } },
   ] } as unknown as RunArchiveReport
-  act(() => root.render(<RunReportDiagnostics report={report} />))
+  act(() => root.render(<RunReportDiagnostics part="generators" report={report} />))
   const rows = Array.from(container.querySelectorAll('table[aria-label="Load generator UDP"] tbody tr')).map(row => row.textContent)
   expect(rows[0]).toContain('gen-0')
   expect(rows[0]).toContain('65,536')
   expect(rows[0]).toContain('15')
   expect(rows[1]).toContain('45 (shared namespace)')
   expect(Array.from(container.querySelectorAll('[role="note"]')).map(note => note.textContent)).toEqual(['UDP packets were dropped on gen-0 during the run.'])
+  const udpSummary = container.querySelector('table[aria-label="Load generator UDP"]')?.closest('details')?.querySelector('summary')
+  expect(udpSummary?.querySelector('.rr-disclosure-title')?.textContent).toBe('Load generator UDP')
+  expect(udpSummary?.querySelector('.rr-disclosure-meta')?.textContent).toContain('2 sources')
+  expect(udpSummary?.querySelector('.rr-disclosure-meta')?.textContent).toContain('Drops warning')
+  act(() => root.render(<RunReportDiagnostics part="generators" report={{ host_network: [{ source: 'gen-1' }] } as unknown as RunArchiveReport} />))
+  const unavailableSummary = container.querySelector('table[aria-label="Load generator UDP"]')?.closest('details')?.querySelector('summary')
+  expect(unavailableSummary?.querySelector('.rr-disclosure-meta')?.textContent).toContain('1 source')
+  expect(unavailableSummary?.querySelector('.rr-disclosure-meta')?.textContent).toContain('Unavailable')
   act(() => root.unmount())
 })
 
@@ -72,7 +91,7 @@ it('lists the HTTP/3 preflight checks and opens on a failure', () => {
     { source: 'gen-a', group: 'buyers', origin: 'https://shop.example', policy: 'auto+h3', ok: true, handshake_ms: 4.2, address: '10.0.0.5:443' },
     { source: 'gen-a', group: 'buyers', origin: 'https://dead.example', policy: '3', ok: false, error_class: 'timeout', error: 'not_sent: timeout: no recent network activity' },
   ], unchecked: [{ source: 'gen-c', reason: 'generator does not support the HTTP/3 preflight' }] } } as unknown as RunArchiveReport
-  act(() => root.render(<RunReportDiagnostics report={report} />))
+  act(() => root.render(<RunReportDiagnostics part="generators" report={report} />))
   const table = container.querySelector('table[aria-label="HTTP/3 preflight"]')
   expect(table?.closest('details')?.open).toBe(true)
   const rows = Array.from(table?.querySelectorAll('tbody tr') ?? []).map(row => row.textContent)
@@ -84,6 +103,9 @@ it('lists the HTTP/3 preflight checks and opens on a failure', () => {
   expect(rows[4]).toContain('Not checked: generator does not support the HTTP/3 preflight')
   expect(container.textContent).toContain('Policy: report.')
   expect(container.textContent).toContain('3 more checks are not listed')
+  const preflightSummary = table?.closest('details')?.querySelector('summary')
+  expect(preflightSummary?.querySelector('.rr-disclosure-title')?.textContent).toBe('HTTP/3 preflight')
+  expect(preflightSummary?.querySelector('.rr-disclosure-meta')?.textContent).toContain('1 passed · 2 failed · 1 skipped')
   act(() => root.unmount())
 })
 
@@ -91,12 +113,12 @@ it('renders Java action diagnostics on the dedicated report and preserves older 
   const { javaHTTPFixture } = await import('../../utils/javaHttpTestFixtures')
   const container = document.createElement('div'), root = createRoot(container)
   try {
-    act(() => root.render(<RunReportDiagnostics report={{ by_action: { request: { transactions: 3, java_http: { ...javaHTTPFixture(), population: 2 } } } } as unknown as RunArchiveReport} />))
+    act(() => root.render(<RunReportDiagnostics part="network" report={{ by_action: { request: { transactions: 3, java_http: { ...javaHTTPFixture(), population: 2 } } } } as unknown as RunArchiveReport} />))
     const evidence = container.querySelector('[aria-label="Java HTTP representation diagnostics"]')!
     expect(evidence.textContent).toContain('Observed diagnostics: 1 of 2 action executions')
     expect(evidence.textContent).toContain('Retained response: 0 bytes mean')
     expect(evidence.textContent).toContain('Coverage incomplete')
-    act(() => root.render(<RunReportDiagnostics report={{ by_action: { request: { transactions: 2 } } } as unknown as RunArchiveReport} />))
+    act(() => root.render(<RunReportDiagnostics part="network" report={{ by_action: { request: { transactions: 2 } } } as unknown as RunArchiveReport} />))
     expect(container.querySelector('[aria-label="Java HTTP representation diagnostics"]')).toBeNull()
   } finally { act(() => root.unmount()) }
 })
@@ -106,9 +128,28 @@ it('renders archived Java evidence for more than 128 actions', async () => {
   const byAction = Object.fromEntries(Array.from({ length: 129 }, (_, i) => [`action-${i}`, { transactions: 1, java_http: { ...javaHTTPFixture(), population: 1 } }]))
   const container = document.createElement('div'), root = createRoot(container)
   try {
-    act(() => root.render(<RunReportDiagnostics report={{ by_action: byAction } as unknown as RunArchiveReport} />))
+    act(() => root.render(<RunReportDiagnostics part="network" report={{ by_action: byAction } as unknown as RunArchiveReport} />))
     const evidence = container.querySelector('[aria-label="Java HTTP representation diagnostics"]')!
     expect(evidence.textContent).not.toContain('could not be retained')
     expect(evidence.querySelectorAll('details')).toHaveLength(129)
   } finally { act(() => root.unmount()) }
+})
+
+it('splits network evidence from the load generators: each part shows only its own blocks', () => {
+  const report = {
+    network_phases: { samples: 1, overall: { count: 1, avg_ttfb_ms: 10 } },
+    resource_peaks: { cpu_process_pct: 50, mem_process_mb: 10, net_sent_kbps: 1, disk_write_kbps: 1 },
+    host_network: [{ source: 'gen-1' }],
+  } as unknown as RunArchiveReport
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  act(() => root.render(<RunReportDiagnostics part="network" report={report} />))
+  expect(container.textContent).toContain('TTFB')
+  expect(container.textContent).not.toContain('Resource peaks')
+  expect(container.textContent).not.toContain('Load generator UDP')
+  act(() => root.render(<RunReportDiagnostics part="generators" report={report} />))
+  expect(container.textContent).toContain('Resource peaks')
+  expect(container.textContent).toContain('Load generator UDP')
+  expect(container.textContent).not.toContain('TTFB')
+  act(() => root.unmount())
 })

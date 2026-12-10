@@ -21,15 +21,21 @@ func (s *Server) handleListExecutionPlanApprovals(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": approvals, "count": len(approvals), "limit": limit, "offset": offset})
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleApproveExecutionPlanApproval(w http.ResponseWriter, r *http.Request) {
 	s.resolveExecutionPlanApproval(w, r, true, "execution_plan.approval.approve")
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleRejectExecutionPlanApproval(w http.ResponseWriter, r *http.Request) {
 	s.resolveExecutionPlanApproval(w, r, false, "execution_plan.approval.reject")
 }
 
 func (s *Server) resolveExecutionPlanApproval(w http.ResponseWriter, r *http.Request, approve bool, action string) {
+	// Scale-out only: HA without scale-out serves these on every controller.
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	planID := r.PathValue("id")
 	approvalIDParam := r.PathValue("approval_id")
 	// Reason is optional.
@@ -44,7 +50,11 @@ func (s *Server) resolveExecutionPlanApproval(w http.ResponseWriter, r *http.Req
 	approval, found, err := s.executionPlanDomainService().ResolveApproval(planID, approvalIDParam, approve, actorSubject, strings.TrimSpace(body.Reason))
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		if found {

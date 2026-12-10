@@ -20,10 +20,10 @@
   -webkit-backdrop-filter: none;
 }
 
-/* Buttons: pill shape; secondary actions are cobalt outlines. The inset ring
+/* Buttons: control geometry; secondary actions are cobalt outlines. The inset ring
  * adds the second pixel of a 2px outline without changing button height. */
 :root[data-theme] body .btn {
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   font-weight: 700;
 }
 
@@ -41,17 +41,19 @@
   color: var(--accent-hover);
 }
 
-/* Tags: small square-cornered labels, as on att.com. Neutral tags use the
- * AT&T tag tint; status badges keep their semantic colours. */
+/* Tags & pills: passive status pills use --radius-pill; code/protocol chips use --radius-chip. */
 :root[data-theme] body .status-badge,
-:root[data-theme] body .script-health-token {
-  border-radius: 4px;
+:root[data-theme] body .pp-pill,
+:root[data-theme] body .repository-status-pill,
+:root[data-theme] body .run-report-verdict-badge {
+  border-radius: var(--radius-pill);
 }
 
 /* `protocol-badge` alone is a protocol tag; with a health class it is an
  * authoring-health badge that keeps its semantic colour. */
-:root[data-theme] body .protocol-badge {
-  border-radius: 4px;
+:root[data-theme] body .protocol-badge,
+:root[data-theme] body .script-health-token {
+  border-radius: var(--radius-chip);
 }
 
 :root[data-theme] body [class='protocol-badge'] {
@@ -72,7 +74,7 @@
 }
 
 /* Sidebar: brand-highlight marker on the current page (AT&T blue in Light). */
-:root[data-theme] body .sidebar .nav-item.active:not(.nav-item-primary) {
+:root[data-theme] body .sidebar .nav-item.active {
   box-shadow: inset 3px 0 0 var(--brand-highlight);
 }
 
@@ -83,8 +85,6 @@
   text-transform: uppercase;
 }
 
-:root[data-theme] body .script-health-token,
-:root[data-theme] body .pp-pill,
 :root[data-theme] body .access-status-badge,
 :root[data-theme] body .monitor-header-badge,
 :root[data-theme] body .status-badge.monitor-service-status {

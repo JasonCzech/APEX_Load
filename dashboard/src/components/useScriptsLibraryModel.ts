@@ -4,13 +4,15 @@ import { useApi } from '../hooks/useApi'
 import { StoredScript, TestSummary } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { parseDurationToSeconds } from '../utils/timeUtils'
+import { assignmentSummary } from './libraryAssignmentModel'
+import { formatActorSortValue, resolveCreatorAttribution } from './objectAttribution'
 import { loadAllTestSummaries } from './testCatalogPagination'
 
 type SortValue = string | number
 
 export const SCRIPT_RUN_CATALOG_CACHE_TTL_MS = 30_000
 
-export type ScriptLibrarySortField = 'name' | 'protocol' | 'version' | 'folder' | 'authoring_health' | 'created_at' | 'scenario_count' | 'associated_releases' | 'scenario_run_releases' | 'last_run_at'
+export type ScriptLibrarySortField = 'name' | 'protocol' | 'version' | 'folder' | 'authoring_health' | 'created_at' | 'created_by' | 'scenario_count' | 'assignment' | 'associated_releases' | 'scenario_run_releases' | 'last_run_at'
 export type ScriptRunSortField = 'name' | 'status' | 'scenario_id' | 'release_id' | 'start_time' | 'duration'
 
 interface UseScriptsLibraryModelOptions {
@@ -29,6 +31,7 @@ interface ScriptsLibraryModel {
   scriptRuns: Record<string, TestSummary[]>
   scriptRunErrors: Record<string, string>
   loadingRunsFor: string | null
+  ensureScriptRuns: (script: StoredScript) => Promise<void>
   onToggleScriptRuns: (script: StoredScript) => Promise<void>
   onRetryScriptRuns: (script: StoredScript) => Promise<void>
   innerSortField: ScriptRunSortField
@@ -53,8 +56,14 @@ function getScriptSortValue(script: StoredScript, field: ScriptLibrarySortField,
   if (field === 'authoring_health') {
     return script.authoring_health?.score ?? -1
   }
+  if (field === 'assignment') {
+    return assignmentSummary(script.library_assignment).toLowerCase()
+  }
+  if (field === 'created_by') {
+    return formatActorSortValue(resolveCreatorAttribution(script.activity))
+  }
   if (field === 'folder') {
-    return script.folder_id ? folderNameById[script.folder_id] || script.folder_id : 'Unfiled'
+    return script.folder_id ? (folderNameById[script.folder_id] || script.folder_id).toLowerCase() : '\uffff'
   }
   return String(script[field] || '').toLowerCase()
 }
@@ -177,6 +186,10 @@ export function useScriptsLibraryModel({ api, scripts, projectId, folderNameById
     }
   }, [loadRunCatalog, loadingRunsFor, projectId])
 
+  const ensureScriptRuns = useCallback(async (script: StoredScript) => {
+    await loadScriptRuns(script)
+  }, [loadScriptRuns])
+
   const onToggleScriptRuns = useCallback(async (script: StoredScript) => {
     if (expandedScriptId === script.id) {
       runRequestGenerationRef.current += 1
@@ -223,6 +236,7 @@ export function useScriptsLibraryModel({ api, scripts, projectId, folderNameById
     scriptRuns,
     scriptRunErrors,
     loadingRunsFor,
+    ensureScriptRuns,
     onToggleScriptRuns,
     onRetryScriptRuns,
     innerSortField,

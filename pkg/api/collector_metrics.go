@@ -9,7 +9,9 @@ package api
 // only health + last-seen are persisted on the collector row.
 
 import (
+	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -95,6 +97,64 @@ func (c *collectorMetricStore) delete(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.snapshots, id)
+}
+
+func (c *collectorMetricStore) putWithCache(ctx context.Context, cache CacheBackend, snap collectorMetricSnapshot) {
+	c.put(snap)
+	if cache == nil {
+		return
+	}
+	payload, err := json.Marshal(snap)
+	if err != nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, defaultCacheWriteTimeout)
+	defer cancel()
+	if err := cache.SetCollectorSnapshot(writeCtx, snap.CollectorID, payload, collectorSnapshotRetention); err != nil {
+		logCacheUnavailable("collector_metrics:write", "shared cache collector snapshot write unavailable; kept in local memory", "collector_id", snap.CollectorID, "err", err)
+	}
+}
+
+func (c *collectorMetricStore) getWithCache(ctx context.Context, cache CacheBackend, id string) (collectorMetricSnapshot, bool) {
+	localSnap, localOK := c.get(id)
+	if cache != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		readCtx, cancel := context.WithTimeout(ctx, defaultCacheWriteTimeout)
+		payload, ok, err := cache.GetCollectorSnapshot(readCtx, id)
+		cancel()
+		if err != nil {
+			logCacheUnavailable("collector_metrics:read", "shared cache collector snapshot read unavailable; reading local snapshot", "collector_id", id, "err", err)
+		} else if ok {
+			var snap collectorMetricSnapshot
+			if unmarshalErr := json.Unmarshal(payload, &snap); unmarshalErr == nil {
+				if localOK && localSnap.ReceivedAt.After(snap.ReceivedAt) {
+					return localSnap, true
+				}
+				return snap, true
+			}
+		}
+	}
+	return localSnap, localOK
+}
+
+func (c *collectorMetricStore) deleteWithCache(ctx context.Context, cache CacheBackend, id string) {
+	c.delete(id)
+	if cache == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	delCtx, cancel := context.WithTimeout(ctx, defaultCacheWriteTimeout)
+	defer cancel()
+	if err := cache.DeleteCollectorSnapshot(delCtx, id); err != nil {
+		logCacheUnavailable("collector_metrics:delete", "shared cache collector snapshot delete unavailable", "collector_id", id, "err", err)
+	}
 }
 
 type collectorHeartbeatRequest struct {
@@ -199,7 +259,7 @@ func (s *Server) handleCollectorHeartbeat(w http.ResponseWriter, r *http.Request
 		ReceivedAt:  now,
 		Packs:       packs,
 	}
-	s.collectorMetrics.put(snap)
+	s.collectorMetrics.putWithCache(r.Context(), s.cache, snap)
 	s.broadcastCollectorHeartbeat(snap, accepted)
 	w.Header().Set(collectoragent.ClockReceivedHeader, strconv.FormatInt(clockReceived.UnixNano(), 10))
 	w.Header().Set(collectoragent.ClockSentHeader, strconv.FormatInt(time.Now().UnixNano(), 10))
@@ -224,7 +284,7 @@ func (s *Server) handleGetCollectorMetrics(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	snap, ok := s.collectorMetrics.get(collector.ID)
+	snap, ok := s.collectorMetrics.getWithCache(r.Context(), s.cache, collector.ID)
 	if !ok {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"collector_id":           collector.ID,

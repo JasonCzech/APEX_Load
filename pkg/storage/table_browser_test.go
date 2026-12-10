@@ -120,7 +120,12 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 	if ref := column("project_secrets", "project_id").References; ref == nil || ref.Table != "projects" || !ref.Declared || ref.Column != "id" {
 		t.Errorf("project_secrets.project_id reference = %+v", ref)
 	}
-	if ref := column("tests", "timeslot_id").References; ref == nil || ref.Table != "capacity_reservations" || ref.Declared {
+	// A logical reference (schemacatalog.LogicalRefs) is shown undeclared;
+	// tests.timeslot_id has a foreign key since WP4.5.
+	if ref := column("capacity_reservations", "scenario_id").References; ref == nil || ref.Table != "scenarios" || ref.Declared {
+		t.Errorf("capacity_reservations.scenario_id reference = %+v", ref)
+	}
+	if ref := column("tests", "timeslot_id").References; ref == nil || ref.Table != "capacity_reservations" || !ref.Declared {
 		t.Errorf("tests.timeslot_id reference = %+v", ref)
 	}
 	if !column("schema_migrations", "version").Filterable || column("project_secrets", "provider").Filterable {
@@ -326,8 +331,9 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 	if _, err := browser.BrowseTableRow(ctx, "domains", browsePosition{Key: browseKey("no-such-domain")}.encode()); !errors.Is(err, ErrBrowseRowNotFound) {
 		t.Errorf("missing row: err = %v", err)
 	}
-	// The ledger of a baseline database holds one row; add rows below it so
-	// its integer key has pages to walk (the store is not reopened).
+	// The ledger of a fresh database holds the baseline plus applied
+	// migrations; add rows below it so its integer key has pages to walk
+	// (the store is not reopened).
 	expectedVersions := []string{}
 	for version := 1; version <= 24; version++ {
 		if _, err := s.db.Exec(`INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (?, ?, ?, ?)`,
@@ -336,7 +342,9 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 		}
 		expectedVersions = append(expectedVersions, fmt.Sprint(version))
 	}
-	expectedVersions = append(expectedVersions, fmt.Sprint(baselineSchemaVersion))
+	for _, release := range schemaReleasesFor(storeDialectSQLite) {
+		expectedVersions = append(expectedVersions, fmt.Sprint(release.Version))
+	}
 	if rows, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "schema_migrations", FilterColumn: "version", FilterValue: "1"}); err != nil || len(rows.Rows) != 1 {
 		t.Errorf("integer filter: %d rows, err %v", len(rows.Rows), err)
 	}
@@ -482,7 +490,8 @@ func TestTableBrowserNeverShowsSecretShapedColumns(t *testing.T) {
 		"local_auth_sessions.expires_at": true,
 		// Content digests identify data; they unlock nothing.
 		"execution_plan_approvals.plan_content_hash": true, "github_script_links.content_hash": true,
-		"live_table_journal.payload_hash": true, "live_tables.checkpoint_hash": true,
+		"script_debug_runs.script_content_hash": true,
+		"live_table_journal.payload_hash":       true, "live_tables.checkpoint_hash": true,
 		"live_tables.initial_checkpoint_hash": true, "monitor_collection_leases.identity_hash": true,
 		"monitor_collection_leases.scope_hash": true, "monitor_management_polls.identity_hash": true,
 		"monitor_management_polls.scope_hash": true, "project_live_table_instances.checkpoint_hash": true,

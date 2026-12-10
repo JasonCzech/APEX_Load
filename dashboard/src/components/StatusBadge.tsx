@@ -35,7 +35,7 @@ export default function StatusBadge({ status, stoppedByOperator }: Props) {
   return (
     <span className={`status-badge ${STATUS_STYLES[outcomeStatus] || STATUS_STYLES[normalizedStatus] || ''}`}>
       <span className="status-badge-label">
-        {outcomeStatus === 'STOPPED' ? 'Stopped by operator' : normalizedStatus || 'UNKNOWN'}
+        {outcomeStatus === 'STOPPED' ? 'Stopped by operator' : normalizedStatus === 'SHAKEOUT_REVIEW' ? 'Shakeout review' : normalizedStatus || 'UNKNOWN'}
       </span>
     </span>
   )

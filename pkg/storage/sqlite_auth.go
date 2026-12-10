@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -116,18 +117,14 @@ func normalizeServiceAccountAuthorization(account *ServiceAccount) error {
 	if err != nil {
 		return err
 	}
-	for label, scopedRoles := range map[string]map[string][]string{
-		"project":                account.ProjectRoles,
-		"domain":                 account.DomainRoles,
-		"application repository": account.RepositoryRoles,
-	} {
-		for scopeID, roles := range scopedRoles {
-			normalized, err := normalizeAuthorizationRoles(roles)
-			if err != nil {
-				return fmt.Errorf("%s %q roles: %w", label, strings.TrimSpace(scopeID), err)
-			}
-			scopedRoles[scopeID] = normalized
-		}
+	if account.ProjectRoles, err = normalizeServiceAccountScopedRoles("project", account.ProjectRoles, normalizeProjectID); err != nil {
+		return err
+	}
+	if account.DomainRoles, err = normalizeServiceAccountScopedRoles("domain", account.DomainRoles, normalizeDomainID); err != nil {
+		return err
+	}
+	if account.RepositoryRoles, err = normalizeServiceAccountScopedRoles("application repository", account.RepositoryRoles, strings.TrimSpace); err != nil {
+		return err
 	}
 	return nil
 }
@@ -217,10 +214,10 @@ func sortedGrantedScopeIDs(roles map[string][]string, normalize func(string) str
 	return ids
 }
 
-// lockServiceAccountRoleScopes validates every embedded scoped grant and pairs
+// lockServiceAccountRoleScopes validates every scoped grant row and pairs
 // the write with project/domain deletion. Lock order is deterministic across
 // controllers so overlapping account edits cannot deadlock each other merely
-// because JSON map iteration order differs.
+// because Go map iteration order differs.
 func lockServiceAccountRoleScopes(tx *storeTx, accounts ...*ServiceAccount) error {
 	domainRoles := map[string][]string{}
 	repositoryRoles := map[string][]string{}
@@ -338,28 +335,8 @@ func (s *SQLiteStore) SaveServiceAccount(account *ServiceAccount) error {
 }
 
 func (s *SQLiteStore) insertServiceAccount(tx authMutationTx, account *ServiceAccount) error {
-	globalRolesJSON, err := json.Marshal(account.GlobalRoles)
-	if err != nil {
-		return err
-	}
-	projectRolesJSON, err := json.Marshal(account.ProjectRoles)
-	if err != nil {
-		return err
-	}
-	domainRolesJSON, err := json.Marshal(account.DomainRoles)
-	if err != nil {
-		return err
-	}
-	repositoryRolesJSON, err := json.Marshal(account.RepositoryRoles)
-	if err != nil {
-		return err
-	}
-	scopesJSON, err := json.Marshal(account.Scopes)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(`INSERT INTO service_accounts (id, name, description, owner_id, contact_email, key_hash, active, global_roles_json, project_roles_json, domain_roles_json, repository_roles_json, scopes_json, created_at, updated_at, last_used_at, expires_at, key_rotated_at, rotation_interval_days)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := tx.Exec(`INSERT INTO service_accounts (id, name, description, owner_id, contact_email, key_hash, active, created_at, updated_at, last_used_at, expires_at, key_rotated_at, rotation_interval_days)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		account.ID,
 		account.Name,
 		account.Description,
@@ -367,11 +344,6 @@ func (s *SQLiteStore) insertServiceAccount(tx authMutationTx, account *ServiceAc
 		account.ContactEmail,
 		account.KeyHash,
 		s.boolValue(account.Active),
-		string(globalRolesJSON),
-		string(projectRolesJSON),
-		string(domainRolesJSON),
-		string(repositoryRolesJSON),
-		string(scopesJSON),
 		account.CreatedAt,
 		account.UpdatedAt,
 		account.LastUsedAt,
@@ -379,7 +351,10 @@ func (s *SQLiteStore) insertServiceAccount(tx authMutationTx, account *ServiceAc
 		account.KeyRotatedAt,
 		account.RotationIntervalDays,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return writeServiceAccountGrants(tx, account, false)
 }
 
 // UpdateServiceAccountMetadata performs an optimistic metadata-only update.
@@ -393,78 +368,33 @@ func (s *SQLiteStore) UpdateServiceAccountMetadata(account *ServiceAccount, expe
 	if err := normalizeServiceAccountAuthorization(account); err != nil {
 		return false, err
 	}
-	globalRolesJSON, err := json.Marshal(account.GlobalRoles)
-	if err != nil {
-		return false, err
-	}
-	projectRolesJSON, err := json.Marshal(account.ProjectRoles)
-	if err != nil {
-		return false, err
-	}
-	domainRolesJSON, err := json.Marshal(account.DomainRoles)
-	if err != nil {
-		return false, err
-	}
-	repositoryRolesJSON, err := json.Marshal(account.RepositoryRoles)
-	if err != nil {
-		return false, err
-	}
-	scopesJSON, err := json.Marshal(account.Scopes)
-	if err != nil {
-		return false, err
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	var currentProjectRolesJSON, currentDomainRolesJSON, currentRepositoryRolesJSON string
-	if err := tx.QueryRow(`SELECT COALESCE(project_roles_json, ''), COALESCE(domain_roles_json, ''), COALESCE(repository_roles_json, '')
-		FROM service_accounts WHERE id = ?`, account.ID).Scan(&currentProjectRolesJSON, &currentDomainRolesJSON, &currentRepositoryRolesJSON); err != nil {
+	current, err := getOneServiceAccount(context.Background(), tx, `sa.id = ?`, account.ID)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
 	}
-	currentScopes := &ServiceAccount{}
-	for _, encoded := range []struct {
-		label string
-		raw   string
-		into  *map[string][]string
-	}{
-		{label: "project", raw: currentProjectRolesJSON, into: &currentScopes.ProjectRoles},
-		{label: "domain", raw: currentDomainRolesJSON, into: &currentScopes.DomainRoles},
-		{label: "application repository", raw: currentRepositoryRolesJSON, into: &currentScopes.RepositoryRoles},
-	} {
-		if strings.TrimSpace(encoded.raw) == "" || strings.TrimSpace(encoded.raw) == "null" {
-			continue
-		}
-		if err := json.Unmarshal([]byte(encoded.raw), encoded.into); err != nil {
-			return false, fmt.Errorf("decode current service account %s roles: %w", encoded.label, err)
-		}
-	}
 	// Lock both the persisted and requested scopes. A role-removal edit must
 	// serialize with deletion of the old owner just as a role-addition edit does;
 	// otherwise deletion cleanup could overwrite unrelated concurrent changes.
-	if err := lockServiceAccountRoleScopeTransition(tx, currentScopes, account); err != nil {
+	if err := lockServiceAccountRoleScopeTransition(tx, current, account); err != nil {
 		return false, err
 	}
 	result, err := tx.Exec(`UPDATE service_accounts SET
 		name = ?, description = ?, owner_id = ?, contact_email = ?, active = ?,
-		global_roles_json = ?, project_roles_json = ?, domain_roles_json = ?,
-		repository_roles_json = ?, scopes_json = ?, updated_at = ?, expires_at = ?,
-		rotation_interval_days = ?
+		updated_at = ?, expires_at = ?, rotation_interval_days = ?
 		WHERE id = ? AND updated_at = ?`,
 		account.Name,
 		account.Description,
 		account.OwnerID,
 		account.ContactEmail,
 		s.boolValue(account.Active),
-		string(globalRolesJSON),
-		string(projectRolesJSON),
-		string(domainRolesJSON),
-		string(repositoryRolesJSON),
-		string(scopesJSON),
 		account.UpdatedAt,
 		account.ExpiresAt,
 		account.RotationIntervalDays,
@@ -478,160 +408,22 @@ func (s *SQLiteStore) UpdateServiceAccountMetadata(account *ServiceAccount, expe
 	if err != nil || rows != 1 {
 		return false, err
 	}
+	if err := writeServiceAccountGrants(tx, account, true); err != nil {
+		return false, err
+	}
 	return true, tx.Commit()
 }
 
 func (s *SQLiteStore) GetServiceAccount(id string) (*ServiceAccount, error) {
-	return s.getServiceAccountByQuery(serviceAccountSelectColumns()+` FROM service_accounts WHERE id = ?`, id)
+	return getOneServiceAccount(context.Background(), s.db, `sa.id = ?`, id)
 }
 
 func (s *SQLiteStore) GetServiceAccountByKeyHash(keyHash string) (*ServiceAccount, error) {
-	return s.getServiceAccountByQuery(serviceAccountSelectColumns()+` FROM service_accounts WHERE key_hash = ?`, keyHash)
-}
-
-func serviceAccountSelectColumns() string {
-	return `SELECT id, name, description, COALESCE(owner_id, ''), COALESCE(contact_email, ''), key_hash, active, global_roles_json, project_roles_json, COALESCE(domain_roles_json, ''), COALESCE(repository_roles_json, ''), COALESCE(scopes_json, ''), created_at, updated_at, last_used_at, expires_at, key_rotated_at, rotation_interval_days`
-}
-
-func (s *SQLiteStore) getServiceAccountByQuery(query string, args ...any) (*ServiceAccount, error) {
-	var account ServiceAccount
-	var active any
-	var globalRolesJSON string
-	var projectRolesJSON string
-	var domainRolesJSON string
-	var repositoryRolesJSON string
-	var scopesJSON string
-	var lastUsedAt sql.NullTime
-	var expiresAt sql.NullTime
-	var keyRotatedAt sql.NullTime
-	var rotationIntervalDays sql.NullInt64
-	err := s.db.QueryRow(query, args...).Scan(
-		&account.ID,
-		&account.Name,
-		&account.Description,
-		&account.OwnerID,
-		&account.ContactEmail,
-		&account.KeyHash,
-		&active,
-		&globalRolesJSON,
-		&projectRolesJSON,
-		&domainRolesJSON,
-		&repositoryRolesJSON,
-		&scopesJSON,
-		&account.CreatedAt,
-		&account.UpdatedAt,
-		&lastUsedAt,
-		&expiresAt,
-		&keyRotatedAt,
-		&rotationIntervalDays,
-	)
-	if err != nil {
-		return nil, err
-	}
-	account.Active = sqlBool(active)
-	if lastUsedAt.Valid {
-		account.LastUsedAt = &lastUsedAt.Time
-	}
-	if expiresAt.Valid {
-		account.ExpiresAt = &expiresAt.Time
-	}
-	if keyRotatedAt.Valid {
-		account.KeyRotatedAt = &keyRotatedAt.Time
-	}
-	if rotationIntervalDays.Valid {
-		account.RotationIntervalDays = int(rotationIntervalDays.Int64)
-	}
-	if err := json.Unmarshal([]byte(globalRolesJSON), &account.GlobalRoles); err != nil && strings.TrimSpace(globalRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(projectRolesJSON), &account.ProjectRoles); err != nil && strings.TrimSpace(projectRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(domainRolesJSON), &account.DomainRoles); err != nil && strings.TrimSpace(domainRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(repositoryRolesJSON), &account.RepositoryRoles); err != nil && strings.TrimSpace(repositoryRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(scopesJSON), &account.Scopes); err != nil && strings.TrimSpace(scopesJSON) != "" {
-		return nil, err
-	}
-	if account.ProjectRoles == nil {
-		account.ProjectRoles = map[string][]string{}
-	}
-	if account.DomainRoles == nil {
-		account.DomainRoles = map[string][]string{}
-	}
-	if account.RepositoryRoles == nil {
-		account.RepositoryRoles = map[string][]string{}
-	}
-	populateServiceAccountDerivedFields(&account)
-	return &account, nil
+	return getOneServiceAccount(context.Background(), s.db, `sa.key_hash = ?`, keyHash)
 }
 
 func (s *SQLiteStore) ListServiceAccounts() ([]*ServiceAccount, error) {
-	rows, err := s.db.Query(serviceAccountSelectColumns() + ` FROM service_accounts ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	accounts := []*ServiceAccount{}
-	for rows.Next() {
-		var account ServiceAccount
-		var active any
-		var globalRolesJSON string
-		var projectRolesJSON string
-		var domainRolesJSON string
-		var repositoryRolesJSON string
-		var scopesJSON string
-		var lastUsedAt sql.NullTime
-		var expiresAt sql.NullTime
-		var keyRotatedAt sql.NullTime
-		var rotationIntervalDays sql.NullInt64
-		if err := rows.Scan(&account.ID, &account.Name, &account.Description, &account.OwnerID, &account.ContactEmail, &account.KeyHash, &active, &globalRolesJSON, &projectRolesJSON, &domainRolesJSON, &repositoryRolesJSON, &scopesJSON, &account.CreatedAt, &account.UpdatedAt, &lastUsedAt, &expiresAt, &keyRotatedAt, &rotationIntervalDays); err != nil {
-			return nil, err
-		}
-		account.Active = sqlBool(active)
-		if lastUsedAt.Valid {
-			account.LastUsedAt = &lastUsedAt.Time
-		}
-		if expiresAt.Valid {
-			account.ExpiresAt = &expiresAt.Time
-		}
-		if keyRotatedAt.Valid {
-			account.KeyRotatedAt = &keyRotatedAt.Time
-		}
-		if rotationIntervalDays.Valid {
-			account.RotationIntervalDays = int(rotationIntervalDays.Int64)
-		}
-		if err := json.Unmarshal([]byte(globalRolesJSON), &account.GlobalRoles); err != nil && strings.TrimSpace(globalRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(projectRolesJSON), &account.ProjectRoles); err != nil && strings.TrimSpace(projectRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(domainRolesJSON), &account.DomainRoles); err != nil && strings.TrimSpace(domainRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(repositoryRolesJSON), &account.RepositoryRoles); err != nil && strings.TrimSpace(repositoryRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(scopesJSON), &account.Scopes); err != nil && strings.TrimSpace(scopesJSON) != "" {
-			return nil, err
-		}
-		if account.ProjectRoles == nil {
-			account.ProjectRoles = map[string][]string{}
-		}
-		if account.DomainRoles == nil {
-			account.DomainRoles = map[string][]string{}
-		}
-		if account.RepositoryRoles == nil {
-			account.RepositoryRoles = map[string][]string{}
-		}
-		populateServiceAccountDerivedFields(&account)
-		accounts = append(accounts, &account)
-	}
-	return accounts, rows.Err()
+	return queryServiceAccountsWithGrants(context.Background(), s.db, "", `created_at DESC, `+serviceAccountGrantOrder)
 }
 
 func (s *SQLiteStore) RotateServiceAccountKey(id string, keyHash string, updatedAt time.Time) error {
@@ -1963,52 +1755,149 @@ func auditEventInsert(event *AuditEvent) (string, []any, error) {
 		}, nil
 }
 
+// auditRetentionBatchRows bounds each retention DELETE statement, so a prune
+// of a long-neglected log holds its locks, and writes its WAL or undo, in
+// slices instead of one statement over every expired row.
+const auditRetentionBatchRows = 5000
+
+// auditRetentionTables are the tables retention prunes, in the order each
+// batch deletes from them.
+var auditRetentionTables = []insertSeqTable{objectActivityTable, auditEventsTable}
+
+// auditRetentionBoundQuery reads the created_at of the
+// auditRetentionBatchRows-th oldest row of table created before the bound
+// cutoff. SQLite returns the stored text, so binding it back compares with
+// the stored values exactly, whatever text form wrote them.
+func auditRetentionBoundQuery(dialect storeDialect, table insertSeqTable) string {
+	column := "created_at"
+	if dialect != storeDialectPostgres {
+		column = "CAST(created_at AS TEXT)"
+	}
+	return `SELECT ` + column + ` FROM ` + string(table) + ` WHERE created_at < ? ORDER BY created_at LIMIT 1 OFFSET ` + strconv.Itoa(auditRetentionBatchRows-1)
+}
+
+// auditRetentionDeleteStatement deletes the rows of table created before the
+// cutoff and before each of bounds further created_at bounds, all bound in
+// that order. With tie set it deletes instead the oldest
+// auditRetentionBatchRows of the rows created before the cutoff and at or
+// before each bound, oldest first in the order the history lists them.
+func auditRetentionDeleteStatement(dialect storeDialect, table insertSeqTable, bounds int, tie bool) string {
+	if !tie {
+		return `DELETE FROM ` + string(table) + ` WHERE created_at < ?` + strings.Repeat(` AND created_at < ?`, bounds)
+	}
+	key := "rowid"
+	if dialect == storeDialectPostgres {
+		key = "id"
+	}
+	return `DELETE FROM ` + string(table) + ` WHERE ` + key + ` IN (SELECT ` + key + ` FROM ` + string(table) +
+		` WHERE created_at < ?` + strings.Repeat(` AND created_at <= ?`, bounds) + ` ORDER BY ` + dialect.oldestFirst("") +
+		` LIMIT ` + strconv.Itoa(auditRetentionBatchRows) + `)`
+}
+
 // DeleteAuditEventsBefore prunes the object activity timeline and the audit log
-// to the same cutoff in one transaction, so a failure (or a concurrent reader)
-// never sees activity pruned while the audit rows for the same events are kept.
-func (s *SQLiteStore) DeleteAuditEventsBefore(cutoff time.Time) (int64, error) {
+// to the same cutoff in batches, oldest first, checking ctx between batches.
+// Each batch is one transaction with one time bound for both tables: the
+// cutoff, or the created_at of either table's 5,000th-oldest expired row when
+// that is earlier. It deletes the rows older than the bound from each table
+// (activity first, then audit), at most auditRetentionBatchRows per
+// statement, so between batches and after a failure both tables are pruned
+// to the same instant and no remaining row of either is older than a deleted
+// one. When rows sharing the bound's created_at are the oldest left, so there
+// is nothing older to delete, the batch deletes the oldest
+// auditRetentionBatchRows rows at or before the bound from each table
+// instead. Batches committed before a failure stay deleted, and the next prune
+// resumes from the oldest row left. It returns the number of audit rows
+// removed, including those of committed batches when it also returns an
+// error.
+func (s *SQLiteStore) DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	cutoff = cutoff.UTC()
+	var pruned int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return pruned, err
+		}
+		audit, more, err := s.deleteAuditRetentionBatch(cutoff)
+		if err != nil {
+			return pruned, err
+		}
+		pruned += audit
+		if !more {
+			return pruned, nil
+		}
+	}
+}
+
+// deleteAuditRetentionBatch runs one retention transaction. It returns the
+// audit rows it deleted and whether a table had more expired rows than one
+// batch takes, so another batch is due.
+func (s *SQLiteStore) deleteAuditRetentionBatch(cutoff time.Time) (int64, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM object_activity_events WHERE created_at < ?`, cutoff.UTC()); err != nil {
-		return 0, err
+	var bounds []any
+	for _, table := range auditRetentionTables {
+		var bound any
+		var err error
+		if s.db.dialect == storeDialectPostgres {
+			var at time.Time
+			err = tx.QueryRow(auditRetentionBoundQuery(s.db.dialect, table), cutoff).Scan(&at)
+			bound = at
+		} else {
+			var text string
+			err = tx.QueryRow(auditRetentionBoundQuery(s.db.dialect, table), cutoff).Scan(&text)
+			bound = text
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		bounds = append(bounds, bound)
 	}
-	result, err := tx.Exec(`DELETE FROM audit_events WHERE created_at < ?`, cutoff.UTC())
-	if err != nil {
-		return 0, err
+	args := append([]any{cutoff}, bounds...)
+	deleteFromEach := func(tie bool) ([]int64, error) {
+		deleted := make([]int64, len(auditRetentionTables))
+		for i, table := range auditRetentionTables {
+			result, err := tx.Exec(auditRetentionDeleteStatement(s.db.dialect, table, len(bounds), tie), args...)
+			if err != nil {
+				return nil, err
+			}
+			if deleted[i], err = result.RowsAffected(); err != nil {
+				return nil, err
+			}
+		}
+		return deleted, nil
 	}
-	affected, err := result.RowsAffected()
+	deleted, err := deleteFromEach(false)
 	if err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	if len(bounds) > 0 && deleted[0] == 0 && deleted[1] == 0 {
+		// The oldest rows left share the bound's created_at.
+		if deleted, err = deleteFromEach(true); err != nil {
+			return 0, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return affected, nil
+	return deleted[1], len(bounds) > 0, nil
 }
 
+// ListAuditEvents lists audit events newest first. With AfterID set it
+// resumes after that event (keyset paging) and Offset counts from there.
 func (s *SQLiteStore) ListAuditEvents(filter AuditEventFilter) ([]*AuditEvent, error) {
-	return s.listAuditEvents(filter, s.db.dialect.newestFirst(""))
-}
-
-// listAuditEvents reads audit events in the given ORDER BY, newestFirst for
-// every reader except the legacy object activity backfill.
-func (s *SQLiteStore) listAuditEvents(filter AuditEventFilter, order string) ([]*AuditEvent, error) {
-	if filter.Limit <= 0 {
-		filter.Limit = 100
+	query, args, found, err := s.auditEventsListQuery(filter)
+	if err != nil {
+		return nil, err
 	}
-	if filter.Offset < 0 {
-		filter.Offset = 0
+	if !found {
+		return []*AuditEvent{}, nil
 	}
-	where, args := buildAuditEventFilterWhere(filter)
-	query := strings.Builder{}
-	query.WriteString(`SELECT id, action, actor_type, actor_subject, actor_display_name, COALESCE(project_id, ''), COALESCE(domain_id, ''), resource_type, resource_id, status, details_json, created_at FROM audit_events`)
-	query.WriteString(where)
-	query.WriteString(` ORDER BY ` + order + ` LIMIT ? OFFSET ?`)
-	args = append(args, filter.Limit, filter.Offset)
-	rows, err := s.db.Query(query.String(), args...)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2026,6 +1915,32 @@ func (s *SQLiteStore) listAuditEvents(filter AuditEventFilter, order string) ([]
 		events = append(events, &event)
 	}
 	return events, rows.Err()
+}
+
+// auditEventsListQuery is the statement ListAuditEvents runs for filter;
+// found is false when filter.AfterID names no event, so the list is empty.
+func (s *SQLiteStore) auditEventsListQuery(filter AuditEventFilter) (query string, args []any, found bool, err error) {
+	if filter.Limit <= 0 {
+		filter.Limit = 100
+	}
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
+	where, args := buildAuditEventFilterWhere(filter)
+	var statement strings.Builder
+	statement.WriteString(`SELECT id, action, actor_type, actor_subject, actor_display_name, COALESCE(project_id, ''), COALESCE(domain_id, ''), resource_type, resource_id, status, details_json, created_at FROM audit_events`)
+	statement.WriteString(where)
+	if after := strings.TrimSpace(filter.AfterID); after != "" {
+		predicate, cursorArgs, found, err := s.listedAfter(auditEventsTable, after, where, args)
+		if err != nil || !found {
+			return "", nil, false, err
+		}
+		statement.WriteString(` AND ` + predicate)
+		args = append(args, cursorArgs...)
+	}
+	statement.WriteString(` ORDER BY ` + s.db.dialect.newestFirst("") + ` LIMIT ? OFFSET ?`)
+	args = append(args, filter.Limit, filter.Offset)
+	return statement.String(), args, true, nil
 }
 
 func (s *SQLiteStore) CountAuditEvents(filter AuditEventFilter) (int, error) {

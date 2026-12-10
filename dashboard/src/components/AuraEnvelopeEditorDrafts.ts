@@ -135,11 +135,20 @@ function entryOutcome(entry: Entry, script: ScriptDefinition, layoutChanged = fa
 // included); `placedOn` is the structured script the drafts' keys were
 // placed on. While the two lay steps out differently, the keys may name
 // other steps, so every draft is reported stale and never applied.
-export function useAuraEnvelopeDrafts(script: ScriptDefinition, onEdit: () => void, placedOn: ScriptDefinition = script) {
+export function useAuraEnvelopeDrafts(
+  script: ScriptDefinition,
+  onEdit: () => void,
+  placedOn: ScriptDefinition = script,
+  getLivePlacedOn?: () => ScriptDefinition,
+) {
   const [entries, setEntries] = useState<Record<string, Entry>>({})
   const entriesRef = useRef(entries)
   const placedOnRef = useRef(placedOn)
   placedOnRef.current = placedOn
+  const getLivePlacedOnRef = useRef(getLivePlacedOn)
+  getLivePlacedOnRef.current = getLivePlacedOn
+  const readPlacedOn = (explicit?: ScriptDefinition): ScriptDefinition =>
+    explicit ?? getLivePlacedOnRef.current?.() ?? placedOnRef.current
   // Draft slots the user removed (Reset, Discard), by entry id: undo never
   // brings them back.
   const removedSlots = useRef(new Map<number, Set<string>>())
@@ -153,8 +162,12 @@ export function useAuraEnvelopeDrafts(script: ScriptDefinition, onEdit: () => vo
     setEntries(next)
   }, [])
   const clear = useCallback(() => replace({}), [replace])
-  const layoutChangedFor = (target: ScriptDefinition) => target !== placedOnRef.current && Object.keys(entriesRef.current).length > 0
-    && scriptStepLayout(target) !== scriptStepLayout(placedOnRef.current)
+  const layoutChangedFor = (target: ScriptDefinition, livePlacedOn?: ScriptDefinition) => {
+    const reference = readPlacedOn(livePlacedOn)
+    return target !== reference
+      && Object.keys(entriesRef.current).length > 0
+      && scriptStepLayout(target) !== scriptStepLayout(reference)
+  }
   /** Discard one step's drafts, leaving every other step's. */
   const discard = useCallback((actionKey: string) => {
     if (!(actionKey in entriesRef.current)) return
@@ -184,9 +197,14 @@ export function useAuraEnvelopeDrafts(script: ScriptDefinition, onEdit: () => vo
    * still has the body it was typed on; otherwise it has no certain place and
    * is discarded. A draft the user removed is never brought back.
    */
-  const restore = useCallback((saved: AuraEnvelopeDraftSnapshot | undefined, restored: ScriptDefinition): AuraEnvelopeDraftRestore => {
+  const restore = useCallback((
+    saved: AuraEnvelopeDraftSnapshot | undefined,
+    restored: ScriptDefinition,
+    currentPlacedOn?: ScriptDefinition,
+  ): AuraEnvelopeDraftRestore => {
     const recorded = new Map(Object.entries(saved ?? {}).map(([key, entry]) => [entry.id, { key, entry }]))
-    const sameLayout = scriptStepLayout(restored) === scriptStepLayout(placedOnRef.current)
+    const reference = currentPlacedOn ?? getLivePlacedOnRef.current?.() ?? placedOnRef.current
+    const sameLayout = scriptStepLayout(restored) === scriptStepLayout(reference)
     const next: Record<string, Entry> = {}
     const unrecorded: Entry[] = []
     const reverted: string[] = []
@@ -253,6 +271,16 @@ export function useAuraEnvelopeDrafts(script: ScriptDefinition, onEdit: () => vo
       break
     }
   }
+  const getProblem = useCallback((target: ScriptDefinition, livePlacedOn?: ScriptDefinition): string => {
+    const liveEntries = Object.values(entriesRef.current)
+    const reference = livePlacedOn ?? getLivePlacedOnRef.current?.() ?? placedOnRef.current
+    const relaid = liveEntries.length > 0 && target !== reference && scriptStepLayout(target) !== scriptStepLayout(reference)
+    for (const entry of liveEntries) {
+      const outcome = entryOutcome(entry, target, relaid)
+      if ('problem' in outcome) return `${entry.actionName || 'Action'} · ${outcome.problem}`
+    }
+    return ''
+  }, [])
   const forAction = (actionKey: string, action: ScriptActionDefinition): AuraEnvelopeDraftOwner => {
     const entry = entries[actionKey]
     const staleMessage = !entry ? ''
@@ -284,9 +312,9 @@ export function useAuraEnvelopeDrafts(script: ScriptDefinition, onEdit: () => vo
       },
     }
   }
-  const resolve = <T extends ScriptDefinition>(base: T): T => {
+  const resolve = <T extends ScriptDefinition>(base: T, livePlacedOn?: ScriptDefinition): T => {
     let result = base
-    const relaid = layoutChangedFor(base)
+    const relaid = layoutChangedFor(base, livePlacedOn)
     for (const entry of Object.values(entriesRef.current)) {
       const outcome = entryOutcome(entry, result, relaid)
       if ('problem' in outcome) throw new Error(`Fix ${entry.actionName || 'action'} · ${outcome.problem}`)
@@ -296,5 +324,5 @@ export function useAuraEnvelopeDrafts(script: ScriptDefinition, onEdit: () => vo
     }
     return result
   }
-  return { count: current.length, problem, problemKey, clear, detach, discard, follow, forAction, resolve, restore, snapshot, hasPending: () => Object.keys(entriesRef.current).length > 0 }
+  return { count: current.length, problem, problemKey, getProblem, clear, detach, discard, follow, forAction, resolve, restore, snapshot, hasPending: () => Object.keys(entriesRef.current).length > 0 }
 }

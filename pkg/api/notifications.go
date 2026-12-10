@@ -45,6 +45,9 @@ var supportedNotificationEvents = map[string]struct{}{
 	"test_resumed":  {},
 	"test_failed":   {},
 	"test_complete": {},
+	// A run that ended ABORTED, by a user or by the controller (its
+	// aborted_by condition says which; test_aborted_notification.go).
+	notificationEventTestAborted: {},
 
 	"telemetry_degraded":  {},
 	"telemetry_breached":  {},
@@ -106,10 +109,18 @@ type notificationDispatcher struct {
 	client           *http.Client
 	deliverySlots    chan struct{}
 	destinationSlots []chan struct{}
-	closeOnce        sync.Once
-	closed           chan struct{}
-	ctx              context.Context
-	cancel           context.CancelFunc
+	// lifecycleMu orders admission against Shutdown: a delivery is counted
+	// in inflight only while closing is false, so no Add can race the Wait
+	// that Shutdown starts after setting closing.
+	lifecycleMu sync.Mutex
+	closing     bool
+	inflight    sync.WaitGroup
+	// pending counts admitted deliveries (retries included) not yet finished.
+	pending atomic.Int64
+	// ctx carries every delivery's requests and retry waits; cancel ends them
+	// once Shutdown's drain deadline passes.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func newNotificationDispatcher(client *http.Client) *notificationDispatcher {
@@ -125,7 +136,6 @@ func newNotificationDispatcher(client *http.Client) *notificationDispatcher {
 		client:           client,
 		deliverySlots:    make(chan struct{}, maxNotificationDeliveries),
 		destinationSlots: destinationSlots,
-		closed:           make(chan struct{}),
 		ctx:              ctx,
 		cancel:           cancel,
 	}
@@ -258,10 +268,12 @@ func (d *notificationDispatcher) tryDispatch(webhook NotificationWebhookSettings
 	if d == nil || d.deliverySlots == nil || len(d.destinationSlots) == 0 {
 		return false
 	}
-	select {
-	case <-d.closed:
+	// Every step below is non-blocking, so holding the lifecycle lock across
+	// admission costs nothing and keeps Shutdown from missing a delivery.
+	d.lifecycleMu.Lock()
+	defer d.lifecycleMu.Unlock()
+	if d.closing {
 		return false
-	default:
 	}
 	select {
 	case d.deliverySlots <- struct{}{}:
@@ -271,17 +283,18 @@ func (d *notificationDispatcher) tryDispatch(webhook NotificationWebhookSettings
 	destination := d.destinationSlots[notificationDestinationStripe(webhook.URL, len(d.destinationSlots))]
 	select {
 	case destination <- struct{}{}:
-	case <-d.closed:
-		<-d.deliverySlots
-		return false
 	default:
 		<-d.deliverySlots
 		return false
 	}
+	d.inflight.Add(1)
+	d.pending.Add(1)
 	go func() {
 		defer func() {
 			<-destination
 			<-d.deliverySlots
+			d.pending.Add(-1)
+			d.inflight.Done()
 		}()
 		d.postJSON(webhook, payload, dedupeKey, observe)
 	}()
@@ -297,18 +310,92 @@ func notificationDestinationStripe(rawURL string, stripes int) int {
 	return int(hash.Sum32() % uint32(stripes))
 }
 
-// Close prevents new deliveries. No persistent workers are retained: admitted
-// goroutines are bounded and terminate under the HTTP client's finite timeout.
+// Shutdown stops admitting deliveries and waits for the admitted ones,
+// retries included, to finish. When ctx ends first it cancels the deliveries
+// still in flight and returns how many there were, without waiting for their
+// goroutines to exit (cancellation aborts their request or retry wait
+// promptly). It is safe to call more than once and concurrently with
+// Dispatch; a nil ctx cancels at once.
+func (d *notificationDispatcher) Shutdown(ctx context.Context) int {
+	if d == nil {
+		return 0
+	}
+	d.lifecycleMu.Lock()
+	d.closing = true
+	d.lifecycleMu.Unlock()
+	drained := make(chan struct{})
+	go func() {
+		d.inflight.Wait()
+		close(drained)
+	}()
+	var expired <-chan struct{}
+	if ctx != nil {
+		expired = ctx.Done()
+	} else {
+		closedNow := make(chan struct{})
+		close(closedNow)
+		expired = closedNow
+	}
+	select {
+	case <-drained:
+		return 0
+	case <-expired:
+	}
+	select {
+	case <-drained:
+		return 0
+	default:
+	}
+	cancelled := int(d.pending.Load())
+	if d.cancel != nil {
+		d.cancel()
+	}
+	return cancelled
+}
+
+// Close stops admitting deliveries and cancels the ones in flight at once.
+// Graceful shutdown uses shutdownNotifications, which lets them finish first.
 func (d *notificationDispatcher) Close() {
-	if d == nil || d.closed == nil {
+	if d == nil {
 		return
 	}
-	d.closeOnce.Do(func() {
-		close(d.closed)
-		if d.cancel != nil {
-			d.cancel()
-		}
-	})
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	d.Shutdown(expired)
+}
+
+const (
+	// shutdownNotificationDrainWait caps how long a controller shutdown waits
+	// for admitted webhook deliveries (a test_aborted sent by the stop pass,
+	// for one). A slow but healthy endpoint answers well within it; a hung one
+	// would otherwise hold the pod in Terminating for the client's three
+	// attempts (up to about 19 s).
+	shutdownNotificationDrainWait = 10 * time.Second
+	// shutdownNotificationDrainReserve is left on the shutdown deadline for
+	// the teardown steps after the drain.
+	shutdownNotificationDrainReserve = 2 * time.Second
+)
+
+// shutdownNotifications drains d within the shutdown deadline (capped by
+// shutdownNotificationDrainWait, leaving shutdownNotificationDrainReserve),
+// then cancels what is left and logs how many deliveries that dropped.
+func shutdownNotifications(ctx context.Context, d *notificationDispatcher) {
+	if d == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waitUntil := time.Now().Add(shutdownNotificationDrainWait)
+	if deadline, ok := ctx.Deadline(); ok {
+		waitUntil = minTime(waitUntil, deadline.Add(-shutdownNotificationDrainReserve))
+	}
+	waitCtx, cancel := context.WithDeadline(ctx, waitUntil)
+	defer cancel()
+	started := time.Now()
+	if cancelled := d.Shutdown(waitCtx); cancelled > 0 {
+		slog.Warn("notification deliveries cancelled at the shutdown deadline", "deliveries", cancelled, "waited", time.Since(started).Round(time.Millisecond))
+	}
 }
 
 // notificationFormatUsesToken reports whether a format authenticates with the
@@ -494,7 +581,10 @@ func buildDynatraceNotificationPayload(webhook NotificationWebhookSettings, even
 		// A failed telemetry acceptance verdict is an error; an
 		// inconclusive one is an alert.
 		eventType = "ERROR_EVENT"
-	} else if event.Type == "telemetry_degraded" || event.Type == "fleet_alert" || event.Type == "fleet_degraded" || event.Type == "threshold_alert" || event.Type == "telemetry_acceptance" || event.Type == notificationEventRunValidity {
+	} else if event.Type == "telemetry_degraded" || event.Type == "fleet_alert" || event.Type == "fleet_degraded" || event.Type == "threshold_alert" || event.Type == "telemetry_acceptance" || event.Type == notificationEventRunValidity ||
+		(event.Type == notificationEventTestAborted && strings.EqualFold(event.Severity, "warning")) {
+		// A run the controller aborted (shutdown, failover) is an alert; one
+		// a user stopped is information.
 		eventType = "CUSTOM_ALERT"
 	}
 	payload := map[string]any{
@@ -545,6 +635,13 @@ func buildGrafanaNotificationPayload(event NotificationEvent) map[string]any {
 	}
 	if event.Type == notificationEventRunValidity && strings.TrimSpace(event.Status) != "" {
 		tags = append(tags, "validity:"+event.Status)
+	}
+	if event.Type == notificationEventTestAborted {
+		for _, condition := range event.Conditions {
+			if origin, ok := strings.CutPrefix(condition, "aborted_by="); ok {
+				tags = append(tags, "aborted_by:"+origin)
+			}
+		}
 	}
 	text := fmt.Sprintf("APEX Load %s: %s", humanizeNotificationEvent(event.Type), fallbackNotificationValue(event.TestName))
 	if strings.TrimSpace(event.Summary) != "" {

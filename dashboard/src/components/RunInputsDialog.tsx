@@ -1,6 +1,6 @@
 import DialogLayer from './ux/DialogLayer'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { ApiError } from '../hooks/apiClient'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -187,9 +187,9 @@ export default function RunInputsDialog({
 
   const shortRef = inputs.data?.test_id ? formatShortRunRef(inputs.data.test_id) : ''
 
-  return createPortal(
+  return (
     <DialogLayer>
-      <div className="editor-dialog-backdrop group-run-settings-overlay" role="presentation">
+      <div className="editor-dialog-backdrop group-run-settings-overlay" {...dialogBackdropProps(() => { if (!saving) void requestClose() })}>
         <div
           ref={dialogRef}
           className="editor-dialog group-run-settings-dialog run-inputs-dialog"
@@ -209,7 +209,7 @@ export default function RunInputsDialog({
             <button
               ref={closeButtonRef}
               type="button"
-              className="btn btn-sm"
+              className="btn btn-ghost btn-sm"
               onClick={() => { void requestClose() }}
               disabled={saving}
             >
@@ -267,13 +267,13 @@ export default function RunInputsDialog({
             </span>
             <div className="action-parameter-editor-actions group-run-settings-actions">
               {conflict && (
-                <button type="button" className="btn" onClick={() => { void reloadInputs() }} disabled={saving}>
+                <button type="button" className="btn btn-secondary" onClick={() => { void reloadInputs() }} disabled={saving}>
                   Reload inputs
                 </button>
               )}
               <button
                 type="button"
-                className="btn"
+                className="btn btn-secondary"
                 onClick={() => { void requestClose() }}
                 disabled={saving}
               >
@@ -293,7 +293,6 @@ export default function RunInputsDialog({
           </footer>
         </div>
       </div>
-    </DialogLayer>,
-    document.body,
+    </DialogLayer>
   )
 }

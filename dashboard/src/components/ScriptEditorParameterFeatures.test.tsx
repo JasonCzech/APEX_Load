@@ -105,7 +105,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
     })
 
     expect(container.querySelector('section[aria-label="Dataset events"]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="File type for events"]')?.textContent).toBe('jsonl')
+    expect(container.querySelector('[aria-label="File type for events"]')?.textContent).toBe('JSONL')
     expect(container.querySelector('select[aria-label="Delimiter for events"]')).toBeNull()
     expect(container.textContent).toContain('id ← $.id')
   })
@@ -157,10 +157,27 @@ describe('ParameterDataDialog non-delimited sources', () => {
     ))
 
     expect(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).toHaveLength(1)
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(0)
+    expect(container.querySelectorAll('nav[aria-label="Run-time data selection"] button')).toHaveLength(0)
+
+    const segment = (prefix: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+      .find(btn => btn.textContent?.startsWith(prefix))!
+    expect(segment('Parameters').textContent).toContain('(1)')
+    expect(segment('Datasets').textContent).toContain('(2)')
+    expect(segment('Supplied at run time').textContent).toContain('(1)')
+
+    act(() => segment('Datasets').click())
     expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(2)
-    expect(container.querySelectorAll('nav[aria-label="Scenario data selection"] button')).toHaveLength(1)
-    expect(Array.from(container.querySelectorAll('.data-workspace-count')).map(el => el.textContent)).toEqual(['1', '2', '1'])
-    expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent?.trim() === 'Datasets')).toBe(false)
+    expect(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).toHaveLength(0)
+
+    const search = container.querySelector<HTMLInputElement>('.parameter-workspace-nav input[type="search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'orders')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('nav[aria-label="Parameter selection"]')).toHaveLength(1)
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(1)
+    expect(container.querySelectorAll('nav[aria-label="Run-time data selection"]')).toHaveLength(1)
   })
 
   it('selecting a dataset reports the section and index', () => {
@@ -181,7 +198,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
     act(() => root.render(
       <ParameterDataDialog
         {...dialogProps(script, {
-          section: 'parameters',
+          section: 'datasets',
           onSectionChange,
           onSelectDataSource,
         })}
@@ -411,6 +428,11 @@ describe('ParameterDataDialog readOnly', () => {
     expect(container.querySelector('.parameter-detail-info')?.hasAttribute('hidden')).toBe(false)
     expect(container.querySelector('input[aria-label="Parameter name"]')).toBeNull()
     await act(async () => btn('Data')?.click())
+    const datasetsSegment = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+      .find(tab => tab.textContent?.startsWith('Datasets'))!
+    await act(async () => {
+      datasetsSegment.click()
+    })
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -491,14 +513,17 @@ describe('ParameterDataDialog readOnly', () => {
       tab => tab.textContent?.trim() === 'Data',
     )
     expect(dataTab?.getAttribute('aria-selected')).toBe('true')
-    const datasetBadge = container.querySelector('nav[aria-label="Dataset selection"]')?.textContent
-    expect(datasetBadge).toContain('Unreviewed raw changes')
-
     const usageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
       tab => tab.textContent?.trim() === 'Usage',
     ) as HTMLButtonElement
     await act(async () => usageTab.click())
     expect(onDetailTabChange).toHaveBeenCalledWith('usage')
+
+    const datasetsSegment = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+      .find(tab => tab.textContent?.startsWith('Datasets'))!
+    await act(async () => datasetsSegment.click())
+    const datasetBadge = container.querySelector('nav[aria-label="Dataset selection"]')?.textContent
+    expect(datasetBadge).toContain('Unreviewed raw changes')
   })
 
   it('moves "How this data is read" into an on-demand popup and leaves dataset overflow visible for full-height table sizing', async () => {
@@ -645,5 +670,85 @@ describe('ParameterDataDialog readOnly', () => {
     const refButton = container.querySelector<HTMLButtonElement>('.selected-parameter-ref')!
     expect(refButton.textContent?.trim()).toBe('Submit_Order · target · line 15')
     expect(refButton.getAttribute('aria-label')).toBe('Submit_Order · target · line 15 — open session_id usage')
+    expect(container.textContent).toContain('Sequential')
+
+    await act(async () => {
+      root.render(
+        <SelectedParameterDetails
+          parameter={{ name: 'session_id', type: 'list', values: ['abc'], selection: 'unique', update: 'once' }}
+          referenceLines={[15]}
+          usages={[{ path: 'actions[0].target', label: 'Submit_Order · target', line: 15 }]}
+          dataInfo={null}
+          onJumpToLine={vi.fn()}
+          onEditInDataTab={vi.fn()}
+        />,
+      )
+    })
+    const ddTexts = Array.from(container.querySelectorAll('.sidebar-definition dd')).map(dd => dd.textContent?.trim())
+    expect(ddTexts).toContain('Unique')
+    expect(ddTexts).not.toContain('unique')
+  })
+
+  it('defaults data-backed parameters to Data in read-only Debug mode, shows DebugReadOnlyBanner, and hides Delete dataset', async () => {
+    const script: ScriptDefinition = {
+      name: 'debug-data-defaults',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [{ name: 'Step', type: 'http', target: '/items/{{param.account_id}}' }],
+      data_sources: [
+        { name: 'accounts', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n101\n102\n' },
+      ],
+      parameters: [
+        { name: 'account_id', type: 'file', data_source: 'accounts', column: 'id' },
+      ],
+    }
+    const onEditInAuthor = vi.fn()
+    let section: 'parameters' | 'datasets' | 'shared' = 'parameters'
+    await act(async () => {
+      root.render(
+        <ParameterDataDialog
+          {...dialogProps(script, {
+            readOnly: true,
+            detailTab: undefined,
+            section,
+            onSectionChange: next => { section = next },
+            onEditInAuthor,
+          })}
+        />,
+      )
+    })
+
+    const banner = container.querySelector('.debug-readonly-banner')
+    expect(banner).not.toBeNull()
+    expect(banner?.textContent).toContain('Editing is off while debugging')
+    const editBtn = Array.from(banner?.querySelectorAll('button') || []).find(b => b.textContent?.trim() === 'Edit in Author') as HTMLButtonElement | undefined
+    expect(editBtn).toBeTruthy()
+    await act(async () => { editBtn?.click() })
+    expect(onEditInAuthor).toHaveBeenCalledTimes(1)
+
+    const dataTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Data')
+    expect(dataTab?.getAttribute('aria-selected')).toBe('true')
+
+    const datasetsSegment = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+      .find(tab => tab.textContent?.startsWith('Datasets'))!
+    await act(async () => { datasetsSegment.click() })
+    await act(async () => {
+      root.render(
+        <ParameterDataDialog
+          {...dialogProps(script, {
+            readOnly: true,
+            detailTab: undefined,
+            section,
+            onSectionChange: next => { section = next },
+            onEditInAuthor,
+          })}
+        />,
+      )
+    })
+
+    const deleteDatasetBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Delete dataset')
+    expect(deleteDatasetBtn).toBeUndefined()
   })
 })

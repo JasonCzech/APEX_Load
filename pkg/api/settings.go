@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -33,24 +34,48 @@ type SystemSettings struct {
 	// Revision is an internal opaque nonce persisted atomically with the settings
 	// document. Public handlers project it as "revision" and an ETag, never as
 	// "_revision".
-	Revision         string                   `json:"_revision,omitempty"`
-	General          GeneralSettings          `json:"general"`
-	Thresholds       ThresholdSettings        `json:"thresholds"`
-	CapacityPlanning CapacityPlanningSettings `json:"capacity_planning"`
-	ArchiveRetention ArchiveRetentionSettings `json:"archive_retention"`
-	ScheduleDefaults ScheduleDefaultsSettings `json:"schedule_defaults"`
-	Notifications    NotificationsSettings    `json:"notifications"`
-	Auth             AuthSettings             `json:"auth"`
-	GitHub           GitHubSettings           `json:"github"`
-	Prometheus       PrometheusSettings       `json:"prometheus"`
-	OpenSearch       OpenSearchSettings       `json:"opensearch"`
-	Grafana          GrafanaSettings          `json:"grafana"`
-	PowerBI          PowerBISettings          `json:"powerbi"`
-	AIAgent          AIAgentSettings          `json:"ai_agent"`
-	AdminSupport     AdminSupportSettings     `json:"admin_support"`
-	ClientApp        ClientAppSettings        `json:"client_app"`
-	ClientDownloads  ClientDownloadsSettings  `json:"client_downloads"`
-	ScriptImports    ScriptImportSettings     `json:"script_imports"`
+	Revision          string                    `json:"_revision,omitempty"`
+	General           GeneralSettings           `json:"general"`
+	Thresholds        ThresholdSettings         `json:"thresholds"`
+	CapacityPlanning  CapacityPlanningSettings  `json:"capacity_planning"`
+	ArchiveRetention  ArchiveRetentionSettings  `json:"archive_retention"`
+	ScheduleDefaults  ScheduleDefaultsSettings  `json:"schedule_defaults"`
+	Notifications     NotificationsSettings     `json:"notifications"`
+	Auth              AuthSettings              `json:"auth"`
+	GitHub            GitHubSettings            `json:"github"`
+	Prometheus        PrometheusSettings        `json:"prometheus"`
+	OpenSearch        OpenSearchSettings        `json:"opensearch"`
+	Grafana           GrafanaSettings           `json:"grafana"`
+	PowerBI           PowerBISettings           `json:"powerbi"`
+	AIAgent           AIAgentSettings           `json:"ai_agent"`
+	AdminSupport      AdminSupportSettings      `json:"admin_support"`
+	ClientApp         ClientAppSettings         `json:"client_app"`
+	ClientDownloads   ClientDownloadsSettings   `json:"client_downloads"`
+	ScriptImports     ScriptImportSettings      `json:"script_imports"`
+	ControllerScaling ControllerScalingSettings `json:"controller_scaling,omitzero"`
+	MetricSLAs        MetricSLASettings         `json:"metric_slas"`
+}
+
+// MetricSLASettings holds the deployment-wide metric SLA defaults. A default
+// selects a metric by name and unit and applies to every run that reports it;
+// scenarios inherit, override or turn off each default. A run freezes the set
+// in force when it starts, so editing defaults never changes a started run.
+type MetricSLASettings struct {
+	Defaults []analysis.MetricSLA `json:"defaults"`
+}
+
+// ControllerScalingSettings configures per-controller load thresholds and
+// hysteresis used for multi-controller placement, scale-out, and scale-in.
+type ControllerScalingSettings struct {
+	PlacementThreshold            float64 `json:"placement_threshold"`
+	ScaleOutThreshold             float64 `json:"scale_out_threshold"`
+	ReleaseHysteresis             float64 `json:"release_hysteresis"`
+	MaxActiveMetricStreamsPerSlot int     `json:"max_active_metric_streams_per_slot"`
+	MaxHostedSessionsPerSlot      int     `json:"max_hosted_sessions_per_slot"`
+	ScaleOutCooldownSeconds       int     `json:"scale_out_cooldown_seconds"`
+	ScaleInCooldownSeconds        int     `json:"scale_in_cooldown_seconds"`
+	MaxSlots                      int     `json:"max_slots,omitempty"`
+	Standbys                      *int    `json:"standbys,omitempty"`
 }
 
 // ScriptImportSettings contains system-admin policy gates for importing
@@ -790,19 +815,33 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 			Enabled:              false,
 			DefaultRetentionDays: 90,
 		},
-		ScheduleDefaults: defaultScheduleDefaultsSettings(),
-		Notifications:    NotificationsSettings{},
-		Auth:             defaultAuthSettings(),
-		GitHub:           defaultGitHubSettings(),
-		Prometheus:       defaultPrometheusSettings(),
-		OpenSearch:       normalizeOpenSearchSettings(OpenSearchSettings{}),
-		Grafana:          normalizeGrafanaSettings(GrafanaSettings{}),
-		PowerBI:          defaultPowerBISettings(),
-		AIAgent:          defaultAIAgentSettings(),
-		AdminSupport:     defaultAdminSupportSettings(),
-		ClientApp:        defaultClientAppSettings(),
-		ClientDownloads:  defaultClientDownloadsSettings(),
-		ScriptImports:    ScriptImportSettings{},
+		ScheduleDefaults:  defaultScheduleDefaultsSettings(),
+		Notifications:     NotificationsSettings{},
+		Auth:              defaultAuthSettings(),
+		GitHub:            defaultGitHubSettings(),
+		Prometheus:        defaultPrometheusSettings(),
+		OpenSearch:        normalizeOpenSearchSettings(OpenSearchSettings{}),
+		Grafana:           normalizeGrafanaSettings(GrafanaSettings{}),
+		PowerBI:           defaultPowerBISettings(),
+		AIAgent:           defaultAIAgentSettings(),
+		AdminSupport:      defaultAdminSupportSettings(),
+		ClientApp:         defaultClientAppSettings(),
+		ClientDownloads:   defaultClientDownloadsSettings(),
+		ScriptImports:     ScriptImportSettings{},
+		ControllerScaling: defaultControllerScalingSettings(),
+		MetricSLAs:        MetricSLASettings{Defaults: []analysis.MetricSLA{}},
+	}
+}
+
+func defaultControllerScalingSettings() ControllerScalingSettings {
+	return ControllerScalingSettings{
+		PlacementThreshold:            0.75,
+		ScaleOutThreshold:             0.80,
+		ReleaseHysteresis:             0.10,
+		MaxActiveMetricStreamsPerSlot: 64,
+		MaxHostedSessionsPerSlot:      32,
+		ScaleOutCooldownSeconds:       60,
+		ScaleInCooldownSeconds:        300,
 	}
 }
 
@@ -885,6 +924,17 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.ClientApp = in.ClientApp
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
+	out.ControllerScaling = cloneControllerScalingSettings(in.ControllerScaling)
+	out.MetricSLAs = cloneMetricSLASettings(in.MetricSLAs)
+	return out
+}
+
+func cloneControllerScalingSettings(in ControllerScalingSettings) ControllerScalingSettings {
+	out := in
+	if in.Standbys != nil {
+		v := *in.Standbys
+		out.Standbys = &v
+	}
 	return out
 }
 
@@ -944,7 +994,94 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.AdminSupport = normalizeAdminSupportSettings(out.AdminSupport)
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
 	out.ClientDownloads = normalizeClientDownloadsSettings(out.ClientDownloads)
+	out.ControllerScaling = normalizeControllerScalingSettings(out.ControllerScaling, raw)
+	out.MetricSLAs = normalizeLoadedMetricSLASettings(out.MetricSLAs)
 
+	return out
+}
+
+func cloneMetricSLASettings(in MetricSLASettings) MetricSLASettings {
+	return MetricSLASettings{Defaults: analysis.CloneMetricSLAs(in.Defaults)}
+}
+
+// normalizeLoadedMetricSLASettings bounds a stored defaults list without ever
+// failing: a structurally invalid, duplicate or over-limit entry (for example
+// from a hand-edited blob) is dropped so the rest of the settings still load.
+// Write-time validation rejects such entries instead of dropping them.
+func normalizeLoadedMetricSLASettings(in MetricSLASettings) MetricSLASettings {
+	out := MetricSLASettings{Defaults: make([]analysis.MetricSLA, 0, len(in.Defaults))}
+	seen := make(map[string]bool, len(in.Defaults))
+	for _, sla := range in.Defaults {
+		if seen[sla.ID] || len(out.Defaults) >= analysis.MaxMetricSLADefaults || sla.Validate(analysis.MetricSLAScopeSystemDefault) != nil {
+			continue
+		}
+		seen[sla.ID] = true
+		out.Defaults = append(out.Defaults, analysis.CloneMetricSLA(sla))
+	}
+	return out
+}
+
+// normalizeMetricSLASettingsForUpdate is the write-side counterpart: it only
+// canonicalises (a missing list becomes an empty one, entries are copied);
+// anything out of bounds is rejected by validateMetricSLADefaultsUpdate
+// rather than dropped.
+func normalizeMetricSLASettingsForUpdate(in MetricSLASettings) MetricSLASettings {
+	out := cloneMetricSLASettings(in)
+	if out.Defaults == nil {
+		out.Defaults = []analysis.MetricSLA{}
+	}
+	return out
+}
+
+// validateMetricSLADefaultsUpdate holds every write-time rule of the metric
+// SLA defaults: shape, list limit, unique ids, no source pin, and the
+// identity lock against the stored list. A stored default keeps its family,
+// metric and unit, because scenario overrides refer to defaults by id and
+// must not start applying to a different metric while the default exists.
+// To judge another metric, add a new default and remove the old one.
+func validateMetricSLADefaultsUpdate(candidate, stored []analysis.MetricSLA) error {
+	if err := analysis.ValidateMetricSLADefaults(candidate); err != nil {
+		return fmt.Errorf("metric_slas.%w", err)
+	}
+	previous := make(map[string]analysis.MetricSLA, len(stored))
+	for _, sla := range stored {
+		previous[sla.ID] = sla
+	}
+	for i, sla := range candidate {
+		if old, ok := previous[sla.ID]; ok && (old.Family != sla.Family || old.Metric != sla.Metric || old.Unit != sla.Unit) {
+			return fmt.Errorf("metric_slas.defaults[%d]: the metric of an existing default cannot change; add a new default and remove %q instead", i, sla.ID)
+		}
+	}
+	return nil
+}
+
+func normalizeControllerScalingSettings(in ControllerScalingSettings, raw string) ControllerScalingSettings {
+	defaults := defaultControllerScalingSettings()
+	out := in
+	if out.PlacementThreshold == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "placement_threshold") {
+		out.PlacementThreshold = defaults.PlacementThreshold
+	}
+	if out.ScaleOutThreshold == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "scale_out_threshold") {
+		out.ScaleOutThreshold = defaults.ScaleOutThreshold
+	}
+	if out.ReleaseHysteresis == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "release_hysteresis") {
+		out.ReleaseHysteresis = defaults.ReleaseHysteresis
+	}
+	if out.MaxActiveMetricStreamsPerSlot == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "max_active_metric_streams_per_slot") {
+		out.MaxActiveMetricStreamsPerSlot = defaults.MaxActiveMetricStreamsPerSlot
+	}
+	if out.MaxHostedSessionsPerSlot == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "max_hosted_sessions_per_slot") {
+		out.MaxHostedSessionsPerSlot = defaults.MaxHostedSessionsPerSlot
+	}
+	if out.ScaleOutCooldownSeconds == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "scale_out_cooldown_seconds") {
+		out.ScaleOutCooldownSeconds = defaults.ScaleOutCooldownSeconds
+	}
+	if out.ScaleInCooldownSeconds == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "scale_in_cooldown_seconds") {
+		out.ScaleInCooldownSeconds = defaults.ScaleInCooldownSeconds
+	}
+	if out.MaxSlots == 0 && rawJSONSectionHasKey(raw, "controller_scaling", "max_slots") {
+		out.MaxSlots = -1
+	}
 	return out
 }
 
@@ -1115,6 +1252,42 @@ func validateSystemSettings(settings SystemSettings) error {
 	if err := validateClientAppSettings(settings.ClientApp); err != nil {
 		return err
 	}
+	if settings.ControllerScaling != (ControllerScalingSettings{}) {
+		if err := validateControllerScalingSettings(settings.ControllerScaling); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateControllerScalingSettings(settings ControllerScalingSettings) error {
+	if !(settings.PlacementThreshold > 0 && settings.PlacementThreshold <= 1) {
+		return fmt.Errorf("controller_scaling.placement_threshold must be > 0 and <= 1")
+	}
+	if !(settings.ScaleOutThreshold >= settings.PlacementThreshold && settings.ScaleOutThreshold <= 1) {
+		return fmt.Errorf("controller_scaling.scale_out_threshold must be >= placement_threshold and <= 1")
+	}
+	if !(settings.ReleaseHysteresis >= 0.01 && settings.ReleaseHysteresis < settings.PlacementThreshold) {
+		return fmt.Errorf("controller_scaling.release_hysteresis must be >= 0.01 and < placement_threshold")
+	}
+	if settings.MaxActiveMetricStreamsPerSlot < 1 || settings.MaxActiveMetricStreamsPerSlot > maxCapacityUnit {
+		return fmt.Errorf("controller_scaling.max_active_metric_streams_per_slot must be between 1 and %d", maxCapacityUnit)
+	}
+	if settings.MaxHostedSessionsPerSlot < 1 || settings.MaxHostedSessionsPerSlot > maxCapacityUnit {
+		return fmt.Errorf("controller_scaling.max_hosted_sessions_per_slot must be between 1 and %d", maxCapacityUnit)
+	}
+	if settings.ScaleOutCooldownSeconds < 0 || settings.ScaleOutCooldownSeconds > 86400 {
+		return fmt.Errorf("controller_scaling.scale_out_cooldown_seconds must be between 0 and 86400")
+	}
+	if settings.ScaleInCooldownSeconds < 0 || settings.ScaleInCooldownSeconds > 86400 {
+		return fmt.Errorf("controller_scaling.scale_in_cooldown_seconds must be between 0 and 86400")
+	}
+	if settings.MaxSlots != 0 && (settings.MaxSlots < 1 || settings.MaxSlots > 64) {
+		return fmt.Errorf("controller_scaling.max_slots must be between 1 and 64")
+	}
+	if settings.Standbys != nil && (*settings.Standbys < 0 || *settings.Standbys > 64) {
+		return fmt.Errorf("controller_scaling.standbys must be between 0 and 64")
+	}
 	return nil
 }
 
@@ -1124,7 +1297,7 @@ func validateSystemSettings(settings SystemSettings) error {
 // fails validation is silently replaced with defaults (loadSystemSettings) or
 // bricks every subsequent fenced settings write (systemSettingsFromStoredValue).
 // Mirrors the validateReservationPools precedent.
-func validateSystemSettingsUpdateRules(settings SystemSettings) error {
+func validateSystemSettingsUpdateRules(settings SystemSettings, storedMetricSLADefaults []analysis.MetricSLA) error {
 	if isEntraAuth(settings.Auth) {
 		if err := validateEntraStartupSecrets(settings.Auth); err != nil {
 			return err
@@ -1155,7 +1328,7 @@ func validateSystemSettingsUpdateRules(settings SystemSettings) error {
 	if err := validateAdminSupportSettingsUpdateRules(settings.AdminSupport); err != nil {
 		return err
 	}
-	return nil
+	return validateMetricSLADefaultsUpdate(settings.MetricSLAs.Defaults, storedMetricSLADefaults)
 }
 
 func validateGrafanaSettings(settings GrafanaSettings) error {
@@ -1796,7 +1969,7 @@ func (tr *TestRunner) loadSystemSettings(defaultMaxConcurrent int) {
 		loaded.ClientDownloads = defaultClientDownloadsSettings()
 	}
 	loaded = normalizeLoadedSystemSettings(loaded, raw, defaultMaxConcurrent)
-	if err := validateSystemSettings(loaded); err != nil {
+	if err := validateLoadedSystemSettings(loaded, raw); err != nil {
 		tr.maxTests = tr.settings.General.MaxConcurrentTests
 		return
 	}
@@ -1808,6 +1981,16 @@ func (tr *TestRunner) loadSystemSettings(defaultMaxConcurrent int) {
 
 func (tr *TestRunner) GetSystemSettings() SystemSettings {
 	tr.refreshSystemSettingsFromStore(false)
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	return cloneSystemSettings(tr.settings)
+}
+
+// GetSystemSettingsDurable forces a store refresh before returning settings so
+// settings reads, diagnostics, and credential operations on any HA replica do
+// not observe the 2-second auth-middleware throttle window.
+func (tr *TestRunner) GetSystemSettingsDurable() SystemSettings {
+	tr.refreshSystemSettingsFromStore(true)
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
 	return cloneSystemSettings(tr.settings)
@@ -1832,7 +2015,7 @@ func systemSettingsFromStoredValue(raw string, fallback SystemSettings) (SystemS
 		loaded.ClientDownloads = defaultClientDownloadsSettings()
 	}
 	loaded = normalizeLoadedSystemSettings(loaded, raw, fallback.General.MaxConcurrentTests)
-	if err := validateSystemSettings(loaded); err != nil {
+	if err := validateLoadedSystemSettings(loaded, raw); err != nil {
 		return SystemSettings{}, fmt.Errorf("validate durable system settings: %w", err)
 	}
 	return loaded, nil
@@ -1937,11 +2120,13 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 			}
 		}
 		if err == nil {
-			err = validateSystemSettings(loaded)
+			err = validateLoadedSystemSettings(loaded, raw)
 		}
 
 		installed := false
 		reservationsDisabled := false
+		maxConcurrentIncreased := false
+		hasPendingTests := false
 		tr.settingsRefreshMu.Lock()
 		if err == nil && tr.settingsRevision == revision {
 			locked := true
@@ -1966,6 +2151,8 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 				// under mu and avoids cloning unbounded settings slices while writers
 				// are excluded.
 				reservationsDisabled = tr.settings.CapacityPlanning.PodReservationsEnabled && !loaded.CapacityPlanning.PodReservationsEnabled
+				maxConcurrentIncreased = loaded.General.MaxConcurrentTests > tr.settings.General.MaxConcurrentTests
+				hasPendingTests = tr.hasPendingTestsLocked()
 				tr.settings = loaded
 				tr.allowRetainedCredentialTransportEdits.Store(loaded.ScriptImports.AllowRetainedCredentialTransportEdits)
 				tr.maxTests = loaded.General.MaxConcurrentTests
@@ -1993,7 +2180,7 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 		tr.settingsRefreshMu.Unlock()
 		if installed {
 			tr.setNotificationSettings(loaded.Notifications)
-			if reservationsDisabled {
+			if hasPendingTests && (reservationsDisabled || maxConcurrentIncreased) {
 				go tr.promotePendingTests()
 			}
 		}
@@ -2001,7 +2188,22 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 	}
 }
 
+func validateLoadedSystemSettings(loaded SystemSettings, raw string) error {
+	if err := validateSystemSettings(loaded); err != nil {
+		return err
+	}
+	if rawJSONHasKey(raw, "controller_scaling") {
+		if err := validateControllerScalingSettings(loaded.ControllerScaling); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func redactedSystemSettingsResponse(settings SystemSettings) map[string]any {
+	if settings.ControllerScaling == (ControllerScalingSettings{}) {
+		settings.ControllerScaling = defaultControllerScalingSettings()
+	}
 	encoded, err := json.Marshal(settings)
 	if err != nil {
 		return map[string]any{}
@@ -2118,10 +2320,20 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	normalized.AdminSupport = normalizeAdminSupportSettings(normalized.AdminSupport)
 	normalized.ClientApp = normalizeClientAppSettings(normalized.ClientApp)
 	normalized.ClientDownloads = normalizeClientDownloadsSettings(normalized.ClientDownloads)
+	if normalized.ControllerScaling == (ControllerScalingSettings{}) {
+		normalized.ControllerScaling = defaultControllerScalingSettings()
+	}
+	normalized.MetricSLAs = normalizeMetricSLASettingsForUpdate(normalized.MetricSLAs)
 	if err := validateSystemSettings(normalized); err != nil {
 		return SystemSettings{}, err
 	}
-	if err := validateSystemSettingsUpdateRules(normalized); err != nil {
+	if normalized.Auth.Mode == authModeLocal && (tr.durableExecutionFence || tr.scaleOutEnabled) {
+		return SystemSettings{}, fmt.Errorf("auth.mode %q uses single-controller test sessions and is not permitted when multi-controller HA or scale-out is enabled", authModeLocal)
+	}
+	tr.mu.RLock()
+	storedMetricSLADefaults := analysis.CloneMetricSLAs(tr.settings.MetricSLAs.Defaults)
+	tr.mu.RUnlock()
+	if err := validateSystemSettingsUpdateRules(normalized, storedMetricSLADefaults); err != nil {
 		return SystemSettings{}, err
 	}
 	// Reject a pool-scoped reservation that points at a fleet pool which does not
@@ -2211,6 +2423,7 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	if tr.settingsStore != nil {
 		tr.systemSettingsRaw = string(encoded)
 	}
+	hasPendingTests := false
 	tr.mu.Lock()
 	tr.settings = normalized
 	tr.allowRetainedCredentialTransportEdits.Store(normalized.ScriptImports.AllowRetainedCredentialTransportEdits)
@@ -2219,15 +2432,26 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	// configured reservations), so a settings change must invalidate the cache.
 	tr.invalidateCapacityAdvisoryCacheLocked()
 	tr.publishRuntimeReadinessLocked(time.Now().UTC())
+	hasPendingTests = tr.hasPendingTestsLocked()
 	tr.mu.Unlock()
 	tr.settingsAuthRefreshAt = time.Now()
 	tr.setNotificationSettings(normalized.Notifications)
 	tr.settingsRefreshMu.Unlock()
-	if currentFallback.CapacityPlanning.PodReservationsEnabled && !normalized.CapacityPlanning.PodReservationsEnabled {
-		// Disabling reservations invalidates queued recovery-spare admission.
-		// Wake the leader even if no capacity completion would otherwise retry it.
+	if hasPendingTests && ((currentFallback.CapacityPlanning.PodReservationsEnabled && !normalized.CapacityPlanning.PodReservationsEnabled) ||
+		normalized.General.MaxConcurrentTests > currentFallback.General.MaxConcurrentTests) {
+		// Disabling reservations or raising global concurrency lets queued runs
+		// proceed without waiting for another test completion.
 		go tr.promotePendingTests()
 	}
 
 	return normalized, nil
+}
+
+func (tr *TestRunner) hasPendingTestsLocked() bool {
+	for _, candidate := range tr.tests {
+		if candidate != nil && candidate.Status == "PENDING" {
+			return true
+		}
+	}
+	return false
 }

@@ -156,6 +156,9 @@ export type {
   BrowserBenchmarkEvidenceResponse,
   BrowserBenchmarkProfile,
   CompetitiveParityArea,
+  ControllerInstanceView,
+  ControllerInstancesResponse,
+  ControllerScaleStateView,
   DeploymentIdentity,
   HealthResponse,
   ParityStatusArea,
@@ -184,6 +187,7 @@ export type {
   DashboardCapacityPlanningSettings,
   DashboardClientAppSettings,
   DashboardClientDownloadsSettings,
+  DashboardControllerScalingSettings,
   DashboardGeneralSettings,
   DashboardGitHubSettings,
   DashboardGrafanaSettings,
@@ -804,6 +808,28 @@ export interface RunContinuityStatus {
   failovers?: RunFailover[]
 }
 
+export interface RunArchiveImportProvenance {
+  imported_at: string
+  imported_by?: string
+  source_test_id?: string
+  source_ref_key?: string
+  source_project_id?: string
+  source_project_name?: string
+  source_domain_id?: string
+  source_domain_name?: string
+  source_application_name?: string
+  source_release_name?: string
+  source_instance_version?: string
+  exported_at?: string
+  format?: string
+}
+
+export interface RunDatasetImportResponse {
+  test: TestSummary
+  imported_from?: RunArchiveImportProvenance
+  warnings?: string[]
+}
+
 export interface TestSummary {
   analysis_policy_selections?: import('./types/analysisPolicies').RunAnalysisPolicySelections
   /** Safe configured capture identities; credentials are never part of this projection. */
@@ -838,6 +864,8 @@ export interface TestSummary {
   pending_since?: string
   pending_reason?: string
   queue_position?: number
+  execution_slot?: number
+  owner_controller_id?: string
   baseline_pinned?: boolean
   baseline_pinned_at?: string
   started_at?: string
@@ -884,6 +912,7 @@ export interface TestSummary {
   archive?: RunArchiveRecord
   archive_failure?: RunArchiveFailure
   archive_recovery?: RunArchiveRecovery
+  imported_from?: RunArchiveImportProvenance
   // backwards compat
   script_id?: string
   script_name?: string
@@ -1055,6 +1084,8 @@ export interface RunArchiveManifest {
   monitor_diagnostics_file?: string
   monitor_diagnostics_count?: number
   monitor_rule_results?: import('./types/runMonitoring').MonitorRuleResult[]
+  /** Metric SLA outcomes judged at run end (provider-pinned rules stay in monitor_rule_results). */
+  metric_sla_results?: import('./types/metricSla').MetricSLAResult[]
   source_coverage?: { mode: string; sources: Array<{ target: string; collected: boolean; generator_id?: string; region?: string; groups?: string[] }> }
   csv_exports?: Array<{ id: string; group: string; file_name: string; status: string; rows: number; error?: string }>
   termination_reason?: string
@@ -1079,6 +1110,18 @@ export interface RunArchiveManifest {
   transaction_count: number
   resource_sample_count: number
   interval_summary_count: number
+  exemplar_count?: number
+  exemplars_truncated?: boolean
+  telemetry_stage_distributions?: TelemetryStageDistribution[]
+  telemetry_validity_findings?: Array<{
+    compliant?: boolean
+    criterion?: string
+    details?: string[]
+    observed_ms?: number | null
+    status?: string
+    summary?: string
+    threshold_ms?: number
+  }>
   sla_breached?: boolean
   sla_details?: string[]
   transaction_rule_results?: TransactionSLARuleResult[]
@@ -1286,6 +1329,7 @@ export interface TestGroupParameterDataSource {
   type?: string
   columns?: string[]
   row_count?: number
+  column_row_counts?: Record<string, number>
 }
 
 export interface TestGroupRuntimeSettingsView {
@@ -1305,6 +1349,7 @@ export interface TestGroupRuntimeSettingsView {
   test_runtime_settings?: RuntimeSettingsOverride
   script_settings?: RuntimeSettingsOverride
   effective_settings?: RuntimeSettingsOverride
+  emitting_transaction_names?: string[]
   imported_runtime_source?: {
     files?: Record<string, Record<string, Record<string, string>>>
     dispositions?: Record<string, Record<string, Record<string, {
@@ -1848,6 +1893,10 @@ export interface IntervalSummaryRecord {
   error_pct: number
   total_transactions: number
   total_errors: number
+  /** How many seconds the interval's counts cover, ending at `timestamp` (absent on older archives). */
+  sample_window_seconds?: number
+  sla_eligible?: number
+  sla_missed?: number
   p50_ms: number
   p90_ms: number
   p95_ms: number
@@ -1878,6 +1927,8 @@ export interface IntervalTransactionMetrics {
   count: number
   errors: number
   avg_ms: number
+  sla_eligible?: number
+  sla_missed?: number
 }
 
 export interface GRPCDiagnostics {
@@ -2035,6 +2086,19 @@ export interface RunArchiveActionStats {
   p99_ms?: number
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
+  /**
+   * by_transaction rows only: 'script' for a transaction the script names,
+   * 'auto_request' for an automatic per-request row (named after a request of
+   * the same run). Omitted on older archives and when the requests went unclassified.
+   */
+  origin?: 'script' | 'auto_request' | string
+}
+
+/** A metric population's whole-run totals. */
+export type RunArchiveMetricPopulation = RunArchiveActionStats & {
+  average_rate_per_second?: number
+  /** The transaction population without its automatic per-request rows; omitted when there are no script rows. */
+  script_only?: RunArchiveActionStats & { average_rate_per_second?: number }
 }
 
 export interface RunArchiveResourcePeaks {
@@ -2128,6 +2192,12 @@ export interface RunArchiveOverview {
   peak_target_tps?: number
   max_throughput_gap_pct?: number
   throughput_missed_intervals?: number
+  /**
+   * A paced VUser run's throughput judged stage by stage against the pace
+   * each load stage could deliver. When present, findings use it instead of
+   * throughput_missed_intervals.
+   */
+  throughput_attainment?: RunArchiveThroughputAttainment | null
   peak_active_vusers: number
   browser?: BrowserLiveMetrics
   telemetry?: RunArchiveTelemetrySummary
@@ -2144,6 +2214,22 @@ export interface RunArchiveOverview {
     over_windows: number
     under_windows: number
   }
+}
+
+export interface RunArchiveThroughputAttainment {
+  basis: string
+  /** The unit of every stage's expected and achieved rate. */
+  unit?: string
+  stages: Array<{
+    group: string
+    stage_index: number
+    name?: string
+    expected: number
+    achieved: number
+    intervals: number
+    missed: boolean
+  }>
+  missed_stages: number
 }
 
 export interface RunArchiveLoadModelGoals {
@@ -2214,6 +2300,24 @@ export interface RunArchiveSummaryPoint {
   p95_ms: number
   total_transactions: number
   total_errors: number
+  sla_eligible?: number
+  sla_missed?: number
+  transactions?: Record<string, { name?: string; sla_eligible?: number; sla_missed?: number }>
+}
+
+/** One failing criterion of a verdict: the limit, how many transactions missed it, and the worst. */
+export interface RunArchiveVerdictReason {
+  /** Transaction latency, transaction error rate, or a failed metric SLA (counted in series). */
+  kind: 'latency' | 'error_rate' | 'metric_sla' | string
+  /** The criterion as a phrase: "P95 ≤ 800 ms", "error rate ≤ 1%", or the metric SLA's sentence. */
+  criterion: string
+  limit: number
+  /** "ms", "percent", or a metric SLA's unit. */
+  unit: string
+  failed: number
+  evaluated: number
+  /** The item furthest past the limit; over_pct is how far, as a percentage of the limit. */
+  worst?: { name: string; value: number; over_pct?: number | null } | null
 }
 
 export interface RunArchiveVerdict {
@@ -2221,6 +2325,10 @@ export interface RunArchiveVerdict {
   conditional: boolean
   failed: boolean
   explanation: string
+  /** Each failing criterion, latency first; `explanation` is built from them. */
+  reasons?: RunArchiveVerdictReason[]
+  /** Set when the per-transaction results fail but the end-of-run check did not flag a breach. */
+  note?: string
 }
 
 export interface RunArchiveSLARow {
@@ -2236,9 +2344,19 @@ export interface RunArchiveSLARow {
   has_sla: boolean
   error_pct: number
   result: string
-  result_kind: 'pass' | 'warn' | 'fail' | 'na' | string
+  /** 'na' is the older archives' kind for both not observed and no SLA. */
+  result_kind: 'pass' | 'warn' | 'fail' | 'not_observed' | 'no_sla' | 'na' | string
+  /** The result's stable key in the SLA status vocabulary (REPORT_SLA_STATUS_VOCABULARY); absent on older reports. */
+  result_status?: string
+  /** The P95 as a percentage of the latency SLA (P95 × 100 / limit, unrounded), when one was set. */
+  limit_pct?: number | null
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
+  response_time_sla_ms?: number
+  response_time_sla_required_met_pct?: number
+  response_time_sla_met_pct?: number
+  response_time_sla_status?: string
+  response_time_sla_threshold_source?: string
 }
 
 export interface RunArchiveSLARollup {
@@ -2260,7 +2378,53 @@ export interface IntegrationOutcome {
   evidence: { status: 'complete' | 'partial' | 'unavailable'; coverage_percent: number | null }
 }
 
+/** One headline number, computed once on the server (EX5.1); `value` is unformatted, null when nothing was measured. */
+export interface RunArchiveReportKpi {
+  id: 'avgResponseTime' | 'p95' | 'p99' | 'errorRate' | 'throughputPeak' | 'throughput' | 'vusersPeak' | string
+  label: string
+  unit: '' | 'ms' | '%' | '/s' | string
+  value: number | null
+  /** Percentiles: 'exact', or the percentile quality ('approximate', 'approximate_tdigest', 'averaged'). */
+  percentile_source?: string
+  approximate?: boolean
+  /** The goal throughput tile's target. */
+  target?: number
+}
+
+/** A population's KPI tiles, in the page's order. */
+export interface RunArchiveReportKpiSet {
+  population: string
+  label: string
+  count: number
+  errors: number
+  kpis: RunArchiveReportKpi[]
+}
+
+export interface RunArchiveBreachWindow {
+  /** Epoch milliseconds of the first and last interval over the limit. */
+  start_ms: number
+  end_ms: number
+}
+
+/** The run's breach windows (EX5.3): raw, as the timeline shades them, and sustained, as the run-shape strip does. */
+export interface RunArchiveBreachWindows {
+  /** What an interval's error rate counted: script transactions or every row as recorded. */
+  basis: 'script' | 'recorded' | string
+  p95_limit_ms?: number
+  max_error_pct?: number
+  interval_count: number
+  gap_count: number
+  raw: RunArchiveBreachWindow[]
+  sustained_metric: 'p95' | 'error_pct' | string
+  sustained_window_ms: number
+  sustained: RunArchiveBreachWindow[]
+}
+
 export interface RunArchiveReport {
+  /** Headline numbers per population: action, transaction (as recorded), unknown, and script (script transactions) (EX5.1). */
+  kpis?: Record<string, RunArchiveReportKpiSet>
+  kpi_default?: string
+  breach_windows?: RunArchiveBreachWindows
   telemetry_policy?: import('./types/telemetryPolicy').TelemetryPolicyEvidence
   /** The run's telemetry policy segments, when its policy changed while it ran (TEL-B). */
   telemetry_policy_segments?: import('./types/telemetryPolicy').TelemetryPolicySegmentReceipt[]
@@ -2277,11 +2441,14 @@ export interface RunArchiveReport {
   llm_inference?: RunArchiveLLMReport
   monitor_diagnostics?: import('./types/runMonitoring').RunMonitorDiagnostic[]
   monitor_rule_results?: import('./types/runMonitoring').MonitorRuleResult[]
+  /** Every metric SLA outcome: provider-pinned rules first (projected, `legacy`), then metric SLAs. */
+  metric_sla_results?: import('./types/metricSla').MetricSLAResult[]
+  metric_sla_rollup?: import('./types/metricSla').MetricSLARollup | null
   outcome?: IntegrationOutcome
   by_unknown?: Record<string, RunArchiveActionStats>
   by_request?: Record<string, RunArchiveActionStats>
   by_transaction?: Record<string, RunArchiveActionStats>
-  metric_populations?: Record<string, RunArchiveActionStats & { average_rate_per_second?: number }>
+  metric_populations?: Record<string, RunArchiveMetricPopulation>
   /** Per metric population, each group's totals and the transactions (or requests) inside it. */
   group_breakdown?: Record<string, Record<string, RunArchiveGroupBreakdown>>
   /** The populations that had more group and name pairs than the report keeps. */
@@ -2305,6 +2472,13 @@ export interface RunArchiveReport {
   http3_preflight?: RunArchiveHTTP3Preflight
   artifact_inventory?: RunArchiveArtifact[]
   integrity?: RunArchiveIntegrityReport
+  interval_scope?: {
+    from?: string
+    to?: string
+    vusers_min?: number
+    vusers_max?: number
+    vuser_groups?: string[]
+  }
   manifest: RunArchiveManifest
   overview: RunArchiveOverview
   verdict?: RunArchiveVerdict
@@ -2519,11 +2693,32 @@ export interface ReportAnnotations {
   verdict_profile?: string
   verdict_updated_at?: string
   verdict_updated_by?: string
+  /** The metric population the saved narrative was written for; absent on a generated one. */
+  narrative_population?: string
+  /** 2 when the population was recorded after EX5; absent for an earlier one (a `transaction` then stated every row's figures). */
+  narrative_population_version?: number
+}
+
+/**
+ * The generated text of each commentary field that has some, shown or not,
+ * as digests. A commentary save sends back the basis of the form it loaded
+ * (a save's response carries the entries forward): generated text resent
+ * unedited, or restored after an edit, is then recognised (and kept
+ * generated) without the run's archive, so the save is never refused because
+ * the archive cannot be read. Opaque to the dashboard: carry it whole, do not
+ * build or trim it.
+ */
+export interface ReportGeneratedBasis {
+  executive_narrative?: { population?: string; digest: string }
+  title?: string
+  section_comments?: Record<string, string>
 }
 
 export interface ReportAnnotationsResponse {
   annotations: ReportAnnotations
   sections: ReportCommentarySection[]
+  /** Present on a read and a commentary save; absent on a verdict-only save and from older servers. */
+  generated_basis?: ReportGeneratedBasis
 }
 
 export interface ReportAnnotationsInput {
@@ -2537,6 +2732,24 @@ export interface ReportAnnotationsInput {
   /** Verdict revision the editor loaded; a stale verdict change is refused with 409. */
   expected_verdict_updated_at?: string
   findings: ReportFinding[]
+  /** The population the narrative was written for: resent as loaded so a save never relabels it. */
+  narrative_population?: string
+  /** The generated basis of the read (or save) whose form this sends; omit when none was given. */
+  generated_basis?: ReportGeneratedBasis
+}
+
+/**
+ * A verdict-only annotations save (`verdict_only`): sets the run's analyst
+ * verdict and nothing else. The audience's commentary is neither sent nor
+ * written, so the save needs no archive and never conflicts with a
+ * commentary revision. Its response carries the commentary as stored (no
+ * generated text in empty fields): take only the verdict fields from it.
+ */
+export interface ReportVerdictInput {
+  verdict_override: string
+  verdict_explanation: string
+  /** Verdict revision the editor loaded; a stale verdict change is refused with 409 verdict_conflict. */
+  expected_verdict_updated_at?: string
 }
 
 export interface RunArchiveAnalysisStats {
@@ -3046,6 +3259,8 @@ export interface LiveMetrics {
   phase_percentiles?: PhasePercentileSet
   error_breakdown?: Record<string, number>
   transactions?: Record<string, TxMetrics>
+  sla_eligible?: number
+  sla_missed?: number
 	transaction_response_time_sla?: TransactionResponseTimeSLAResult[]
   dependency_health?: Record<string, TxMetrics>
   dependency_map?: LiveDependencyMap
@@ -3432,6 +3647,8 @@ export interface TxMetrics {
   correlation_count?: number
   count: number
   errors: number
+  sla_eligible?: number
+  sla_missed?: number
   bytes_sent?: number
   bytes_received?: number
   byte_evidence?: string
@@ -3468,6 +3685,8 @@ export interface TransactionGroupShare {
   tps: number
   count: number
   errors: number
+  sla_eligible?: number
+  sla_missed?: number
   avg_ms: number
   p50_ms: number
   p90_ms: number
@@ -3682,16 +3901,40 @@ export interface MetricsHistoryPoint {
   timestampMs?: number
   relativeMs?: number
   vusers: number
-  tps: number
+  /**
+   * Completions per second in the interval. 0 is a measured interval with
+   * none; null is an interval whose rate is not known (a lost window, or a
+   * population the interval cannot be split into).
+   */
+  tps: number | null
   /** Requests per second in the window (zero when it sent none). */
   requestRate?: number
+  /**
+   * Archived intervals: requests per second, requests sent and how many
+   * failed, summed from the groups' counters (absent when no group carries
+   * them). Not requestRate, which the Test execution charts draw.
+   */
+  archiveRequestRate?: number
+  archiveRequests?: number
+  archiveRequestErrors?: number
+  /** Archived intervals: how many seconds the interval's counts cover (its end is `timestampMs`). */
+  sampleWindowSeconds?: number
+  /** Archived intervals: 1 when the interval carries its per-transaction breakdown. */
+  transactionBreakdown?: number
+  /** 1 when the interval's script-only throughput is unknown: its transaction names overflowed the per-window cap. */
+  countBasisUnsplit?: number
   targetTps?: number
-  avgMs: number
-  errorPct: number
-  p50: number
-  p90: number
-  p95?: number
-  p99: number
+  /** Response times and percentiles: null when the interval measured no response (a gap, never 0 ms). */
+  avgMs: number | null
+  /** Errors over attempts; null when the interval had no attempts. */
+  errorPct: number | null
+  slaEligible?: number
+  slaMissed?: number
+  slaMissPct?: number
+  p50: number | null
+  p90: number | null
+  p95?: number | null
+  p99: number | null
   resourceSampleOnly?: number
   // System Resources
   cpuProcess?: number
@@ -3751,7 +3994,7 @@ export interface MetricsHistoryPoint {
   // Marks an unobserved interval with a value-less spacer row. Runtime graphs
   // may connect its surrounding samples without filling the missing values.
   isGapBoundary?: number
-  [key: string]: string | number | number[] | undefined
+  [key: string]: string | number | number[] | null | undefined
 }
 
 export interface APMIntegrationProfile {

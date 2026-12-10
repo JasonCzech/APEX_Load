@@ -1,0 +1,55 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_stable": true
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T18:21:31.788+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "lease_after_cold_start": {
+   "db_now": 1795803662.321667,
+   "expires_in": 26.761,
+   "generation": 1,
+   "owner": "controller-1/9c95904e-460e-4d9b-88a0-5146c7753b09/a65debb33c9a87eb/1",
+   "renewed_ago": 3.239
+  },
+  "startup_error_lines": {
+   "controller-1": 0,
+   "controller-2": 3,
+   "controller-3": 3
+  }
+ },
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "A1",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T18:20:40.388+00:00",
+ "t0": 1795803662.239197,
+ "test_id": "",
+ "title": "Cold start of three controllers on an empty database",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "50e31c5e5c94eb5c"
+}

@@ -18,23 +18,39 @@ func (s *SQLiteStore) HoldRunArchiveReplicaFloor(testID, token, fleet, namespace
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
 		if err != nil || !held {
 			return false, err
 		}
 	}
+	// The run's project before the intent row: the hold row is project-keyed
+	// (DeleteProject's order).
+	if err := keyShareRunProjectFirst(tx, testID); err != nil {
+		return false, err
+	}
 	query := `SELECT c.project_id, c.test_start_time, c.intent_token, c.exhausted, c.resolved
 		FROM run_archive_collection_intents c JOIN tests t ON t.id = c.test_id
-		WHERE c.test_id = ? AND c.project_id = COALESCE(NULLIF(t.project_id, ''), 'unassigned')
+		WHERE c.test_id = ? AND c.project_id = t.project_id
 		AND c.test_start_time = t.start_time`
+	queryArgs := []any{testID}
+	if expectedSlot != nil {
+		query += ` AND t.execution_slot = ?`
+		queryArgs = append(queryArgs, *expectedSlot)
+	}
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE OF c`
 	}
 	var project, currentToken string
 	var started time.Time
 	var exhausted, resolved int
-	if err := tx.QueryRow(query, testID).Scan(&project, &started, &currentToken, &exhausted, &resolved); err != nil {
+	if err := tx.QueryRow(query, queryArgs...).Scan(&project, &started, &currentToken, &exhausted, &resolved); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -84,7 +100,7 @@ func (s *SQLiteStore) GetRunArchiveReplicaFloor(fleet, namespace, workloadUID st
 		WHERE h.fleet_id = ? AND h.namespace = ? AND h.workload_uid = ?
 		AND c.project_id = h.project_id AND c.test_start_time = h.test_start_time
 		AND c.intent_token = h.intent_token AND c.resolved = 0 AND c.exhausted = 0
-		AND COALESCE(NULLIF(t.project_id, ''), 'unassigned') = h.project_id
+		AND t.project_id = h.project_id
 		AND t.start_time = h.test_start_time
 		AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = h.test_id)
 		AND NOT EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = h.test_id)`,
@@ -103,7 +119,7 @@ func (s *SQLiteStore) HasPendingRunArchiveReplicaHolds(fleet string) (bool, erro
 		WHERE h.fleet_id = ? AND c.project_id = h.project_id
 		AND c.test_start_time = h.test_start_time AND c.intent_token = h.intent_token
 		AND c.resolved = 0 AND c.exhausted = 0
-		AND COALESCE(NULLIF(t.project_id, ''), 'unassigned') = h.project_id
+		AND t.project_id = h.project_id
 		AND t.start_time = h.test_start_time
 		AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = h.test_id)
 		AND NOT EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = h.test_id)

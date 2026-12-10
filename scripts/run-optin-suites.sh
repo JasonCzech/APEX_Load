@@ -226,6 +226,11 @@ run_suite "multiproject_integration (multi-project concurrency on a disposable D
   "[[ ${run_all} == 1 ]]" \
   python3 scripts/multiproject/stack.py run
 
+run_suite "multirun_audit (multi-domain HA concurrency & fidelity audit suite C0-C9)" \
+  "APEXLOAD_RUN_MULTIRUN_AUDIT=1 and --all (Docker + ~6 GB container RAM)" \
+  '[[ ${run_all} == 1 && "${APEXLOAD_RUN_MULTIRUN_AUDIT:-0}" == "1" ]]' \
+  python3 scripts/multiproject/stack.py audit
+
 run_suite "performance smoke (perf evidence probes)" \
   "--all" "[[ ${run_all} == 1 ]]" \
   env APEXLOAD_RUN_PERFORMANCE_SMOKE=1 go test -count=1 ./pkg/perfevidence
@@ -251,6 +256,11 @@ run_suite "full PostgreSQL storage and API suites" \
   "--all and APEXLOAD_TEST_POSTGRES_URL (dedicated test database)" \
   "[[ ${run_all} == 1 && -n \"\${APEXLOAD_TEST_POSTGRES_URL:-}\" ]]" \
   go test -tags postgres_integration -p 1 -timeout=35m -count=1 ./pkg/storage ./pkg/api
+
+run_suite "multi-slot D5 scale-out PostgreSQL soak" \
+  "--all and APEXLOAD_TEST_POSTGRES_URL (dedicated test database)" \
+  "[[ ${run_all} == 1 && -n \"\${APEXLOAD_TEST_POSTGRES_URL:-}\" ]]" \
+  env APEXLOAD_RUN_SCALEOUT_SOAK=1 go test -tags postgres_integration -timeout=15m -count=1 -run '^TestScaleOutMultiSlotD5SoakPostgres$' ./pkg/api
 
 # These separate profiles provision their own pinned disposable broker.
 # --all is the sole opt-in; do not silently skip missing tools/required fixtures.

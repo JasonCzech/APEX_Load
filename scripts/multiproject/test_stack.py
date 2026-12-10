@@ -2,6 +2,7 @@
 
 python3 -m unittest discover -s scripts/multiproject -p 'test_*.py'
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -291,6 +292,35 @@ class CertificateTest(unittest.TestCase):
                                       capture_output=True, text=True, timeout=30).stdout
                 self.assertIn('DNS:apexload-' + role, text)
                 self.assertEqual((bundle / (role + '.key')).stat().st_mode & 0o777, 0o600)
+
+
+class AuditOverlayTest(unittest.TestCase):
+    def test_audit_overlay_yaml_exists_and_sets_resource_limits(self):
+        text = stack.AUDIT_OVERLAY_FILE.read_text()
+        for svc in (*stack.CONTROLLERS, *stack.GENERATORS, 'postgres', 'redis', 's3', 'target', 'router', 'audit-tools'):
+            self.assertRegex(text, r'\n  %s:\n' % re.escape(svc))
+        self.assertIn('"127.0.0.1::9091"', text)
+
+    def test_resolve_overlays_deduplicates_and_includes_audit_overlay(self):
+        ns = argparse.Namespace(overlay=[str(stack.AUDIT_OVERLAY_FILE)], audit=True)
+        resolved = stack.resolve_overlays(ns)
+        self.assertEqual(resolved, [str(stack.AUDIT_OVERLAY_FILE.resolve())])
+
+    def test_audit_suite_env_includes_metrics_and_compose_context(self):
+        state = {
+            'run_id': '0123456789abcdef',
+            'project': 'apexload-mp-0123456789ab',
+            'work': '/tmp/mp-work',
+            'ports': {'router': 1, 'target': 2, 'controller-1': 3, 'controller-2': 4},
+            'metrics_ports': {'controller-1': 9101, 'controller-2': 9102},
+        }
+        creds = stack.new_credentials()
+        env = stack.audit_suite_env(state, creds, evidence_dir='/tmp/aud-ev')
+        self.assertEqual(env['APEXLOAD_AUDIT_COMPOSE_PROJECT'], 'apexload-mp-0123456789ab')
+        self.assertEqual(env['APEXLOAD_AUDIT_METRICS_URLS'], 'http://127.0.0.1:9101/metrics,http://127.0.0.1:9102/metrics')
+        self.assertEqual(env['APEXLOAD_AUDIT_EVIDENCE_DIR'], '/tmp/aud-ev')
+        self.assertEqual(env['APEXLOAD_AUDIT_POSTGRES_PASSWORD'], creds['postgres'])
+        self.assertEqual(env['APEXLOAD_AUDIT_REDIS_PASSWORD'], creds['redis'])
 
 
 if __name__ == '__main__':

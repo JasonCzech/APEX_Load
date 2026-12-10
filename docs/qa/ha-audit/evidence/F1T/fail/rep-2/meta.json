@@ -1,0 +1,68 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [
+  "6839556e-bf05-473d-b663-4044e41756a7"
+ ],
+ "finished_utc": "2026-11-27T21:36:02.257+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "first_run_ended_seconds_after_postgres_back": 37.8,
+  "first_run_error": "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped",
+  "first_run_status": "FAILED",
+  "generation_at_end": 2,
+  "lease_renewed_ago_when_postgres_returned": 23.365,
+  "seconds_from_postgres_back_to_first_accepted_start": 37.8,
+  "start_attempts_after_outage": [
+   {
+    "answer": "",
+    "http": 200,
+    "seconds_after_postgres_back": 37.8,
+    "test_status_after": "started"
+   }
+  ]
+ },
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "F1T",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T21:32:05.551+00:00",
+ "t0": 1795815138.4393668,
+ "test_id": "77c9d973-0786-4384-abac-df6155221fe8",
+ "title": "PostgreSQL down for exactly two lease renewals (15 s), lease kept",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "9b236c92ce0b9976"
+}

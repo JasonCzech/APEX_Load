@@ -12,6 +12,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import type { ScriptDebugConcurrencySummary } from '../types/replay'
 import { parseInlineData } from './inlineDataCodec'
 import { ApiError } from '../hooks/apiClient'
 import { formatSnapshotRequestSection, formatSnapshotResponseSection } from '../utils/snapshotFormatUtils'
@@ -95,6 +96,8 @@ const apiMock = {
   getBrowserReplaySession: vi.fn(),
   startDraftScriptDebugSession: vi.fn(),
   startScriptDebugSession: vi.fn(),
+  preflightDraftScriptDebugConcurrency: vi.fn(),
+  preflightScriptDebugConcurrency: vi.fn(),
   previewBrowserToHTTP: vi.fn(),
   getScriptRecordingStatus: vi.fn(),
   pauseBrowserReplaySession: vi.fn(),
@@ -105,6 +108,13 @@ const apiMock = {
   stepScriptDebugSession: vi.fn(),
   stopScriptDebugSession: vi.fn(),
   getScriptDebugSession: vi.fn(),
+  exportScriptDebugSession: vi.fn(),
+  saveScriptDebugSession: vi.fn(),
+  listScriptDebugRuns: vi.fn(),
+  getScriptDebugRun: vi.fn(),
+  getScriptDebugRunEvidence: vi.fn(),
+  exportScriptDebugRun: vi.fn(),
+  deleteScriptDebugRun: vi.fn(),
   updateScriptDebugBreakpoints: vi.fn(),
   diagnoseScriptReplay: vi.fn(),
   diagnoseCorrelations: vi.fn(),
@@ -117,6 +127,7 @@ const apiMock = {
   createDataPool: vi.fn(),
   createDataPoolRow: vi.fn(),
   previewParameterAllocation: vi.fn(),
+  suggestParameterization: vi.fn(),
 }
 
 // A compatible controller echoes the binding it validated: the draft
@@ -827,6 +838,7 @@ describe('ScriptEditor', () => {
       success: true,
       events: [],
     }))
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-1', runs: [], count: 0, limit: 50 })
     apiMock.startDraftBrowserReplaySession.mockResolvedValue({
       session: {
           ...unavailableRuntimeMetadata('browser-replay-1', 'running', '1'),
@@ -926,6 +938,22 @@ describe('ScriptEditor', () => {
       },
     })
     apiMock.getScriptRecordingStatus.mockResolvedValue({ exists: false })
+    apiMock.preflightDraftScriptDebugConcurrency.mockResolvedValue({
+      valid: true,
+      issues: [],
+      warnings: [],
+      limits: { max_vusers: 50, max_duration_seconds: 600, max_iterations: 100, max_per_project: 1, max_active: 4 },
+      effective_settings: { pacing: 'None', think_time: 'As scripted', error_handling: 'Stop', log_level: 'info', network_profile: 'unlimited', iteration_cap: 3, iteration_cap_overridden: false, runtime_override_fields: [] },
+      data_requirements: [],
+    })
+    apiMock.preflightScriptDebugConcurrency.mockResolvedValue({
+      valid: true,
+      issues: [],
+      warnings: [],
+      limits: { max_vusers: 50, max_duration_seconds: 600, max_iterations: 100, max_per_project: 1, max_active: 4 },
+      effective_settings: { pacing: 'None', think_time: 'As scripted', error_handling: 'Stop', log_level: 'info', network_profile: 'unlimited', iteration_cap: 3, iteration_cap_overridden: false, runtime_override_fields: [] },
+      data_requirements: [],
+    })
     apiMock.pauseBrowserReplaySession.mockResolvedValue({ session: {
           ...unavailableRuntimeMetadata('debug-session-1', 'paused', '1'), status: 'paused' } })
     apiMock.resumeBrowserReplaySession.mockResolvedValue({ session: {
@@ -955,6 +983,7 @@ describe('ScriptEditor', () => {
     container.remove()
     resetCachedDslHelpCatalogForTests()
     activeWebSocketSubscribers.clear()
+    window.localStorage.clear()
     vi.clearAllMocks()
     window.location.hash = ''
   })
@@ -1087,7 +1116,7 @@ describe('ScriptEditor', () => {
       configureButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushReact()
-    expect(document.body.textContent).toContain('Secret Bindings · Checkout Flow')
+    expect(document.body.textContent).toContain('Secret bindings · Checkout Flow')
     expect(window.localStorage.getItem('apexload.settings.focusSection')).toBeNull()
     expect(window.location.hash).toBe('')
     await act(async () => {
@@ -1199,7 +1228,7 @@ describe('ScriptEditor', () => {
     expect(apiMock.updateScript).not.toHaveBeenCalled()
     expect(onSave).not.toHaveBeenCalled()
     expect(apiMock.startDraftScriptDebugSession).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain('Secret Bindings')
+    expect(document.body.querySelector('.script-secret-bindings-dialog')).toBeNull()
   })
 
   it('treats a fresh missing project status as authoritative over persisted configured status', async () => {
@@ -1250,7 +1279,7 @@ describe('ScriptEditor', () => {
     // Resolving it opens the script's secret bindings; nothing starts.
     await act(async () => { runButton?.click() })
     await flushReact()
-    expect(document.body.textContent).toContain('Secret Bindings · Checkout Flow')
+    expect(document.body.textContent).toContain('Secret bindings · Checkout Flow')
     expect(apiMock.startScriptDebugSession).not.toHaveBeenCalled()
   })
 
@@ -2145,8 +2174,17 @@ describe('ScriptEditor', () => {
     const version = region.querySelector<HTMLSelectElement>('select')!
     expect(version.value).toBe('1.1')
     expect(version.options[0].textContent).toContain('HTTP/2 required')
-    expect(region.textContent).toContain('Captured request HTTP versionHTTP/2')
-    expect(region.textContent).toContain('Captured response HTTP versionHTTP/1.1')
+    expect(region.querySelector('.http-captured-pill')?.textContent).toBe('Captured: HTTP/2 / HTTP/1.1')
+    expect(region.querySelector('button[aria-label="About request HTTP version"]')).toBeNull()
+    await act(async () => {
+      version.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      container.querySelector<HTMLButtonElement>('#author-companion-tab-help')?.click()
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('#script-details-panel')?.textContent).toMatch(/HTTP version|http_version/i)
     await act(async () => { version.value = 'auto'; version.dispatchEvent(new Event('change', { bubbles: true })) })
     await act(async () => { findCenterTab(container, 'DSL')?.click() })
     expect(JSON.parse(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value).http_version).toBe('auto')
@@ -2158,7 +2196,9 @@ describe('ScriptEditor', () => {
     expect(selected).not.toHaveProperty('http_version')
     expect(selected.vendor_extension).toEqual({ keep: true })
     await act(async () => { findCenterTab(container, 'Action editor')?.click() })
-    expect(container.querySelector('[aria-label="Request HTTP version policy"]')?.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required')
+    const regionAfter = container.querySelector('[aria-label="Request HTTP version policy"]')!
+    expect(regionAfter.querySelector<HTMLSelectElement>('select')?.value).toBe('inherit')
+    expect(regionAfter.querySelector('button[aria-label="About request HTTP version"]')).toBeNull()
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click(); await Promise.resolve() })
     expect(apiMock.createScript).toHaveBeenCalledTimes(1)
     const payload = apiMock.createScript.mock.calls[0][0] as ScriptDefinition
@@ -2307,7 +2347,7 @@ describe('ScriptEditor', () => {
 
       const dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
       const name = dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!
-      expect(name.value).toBe('Transaction 1')
+      expect(name.value).toBe('Home')
       expect(dialog.textContent).toContain('Times the 2 selected rows')
       await act(async () => { changeInputValue(name, 'Checkout') })
       await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
@@ -2318,6 +2358,17 @@ describe('ScriptEditor', () => {
 
       await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!.click() })
       expect(items()).toEqual(['1:Actions', '2:Home', '2:Cart', '2:Pay'])
+
+      // Wrapping a single action also defaults to its own name and can be accepted directly.
+      await act(async () => { row('Pay').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 60 })) })
+      await act(async () => {
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+          .find(item => item.textContent === 'Wrap in transaction…')!.click()
+      })
+      const singleDialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+      expect(singleDialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!.value).toBe('Pay')
+      await act(async () => { findButtonByText(singleDialog, 'Wrap')!.click() })
+      expect(items()).toEqual(['1:Actions', '2:Home', '2:Cart', '2:Pay', '3:Pay'])
     } finally {
       if (platform) Object.defineProperty(navigator, 'platform', platform)
       else delete (navigator as unknown as Record<string, unknown>).platform
@@ -2342,17 +2393,201 @@ describe('ScriptEditor', () => {
     }
 
     let choose = await openMenu('Checkout')
-    await act(async () => { choose('Rename transaction…').click() })
+    await act(async () => { choose('Edit transaction & SLA…').click() })
     const dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
-    expect(dialog.querySelector('h3')?.textContent).toBe('Rename transaction')
+    expect(dialog.querySelector('h3')?.textContent).toBe('Edit transaction & SLA')
     await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input')!, 'Basket') })
-    await act(async () => { findButtonByText(dialog, 'Rename')!.click() })
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
     expect(items()).toEqual(['1:Actions', '2:Basket', '3:Cart', '2:Pay'])
 
     choose = await openMenu('Basket')
     await act(async () => { choose('Remove transaction').click() })
     expect(items()).toEqual(['1:Actions', '2:Cart', '2:Pay'])
     expect(container.textContent).toContain('Removed the transaction Basket; its steps stay.')
+  })
+
+  it('offers to keep or remove sub-transactions when removing a transaction, always keeping contained actions', async () => {
+    const subMarker = (fn: string, name: string, parent = 'Checkout') => ({
+      name: `${fn} ${name}`,
+      type: 'source_transaction',
+      params: { function: fn, args: fn.includes('end') ? [name, 'LR_AUTO'] : [name, parent] },
+    }) as unknown as ScriptDefinition['actions'][number]
+    const txnMarker = (fn: string, name: string) => ({
+      name: `${fn} ${name}`,
+      type: 'source_transaction',
+      params: { function: fn, args: fn.includes('end') ? [name, 'LR_AUTO'] : [name] },
+    }) as unknown as ScriptDefinition['actions'][number]
+    const nestedScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        txnMarker('lr_start_transaction', 'Checkout'),
+        subMarker('lr_start_sub_transaction', 'Checkout||Submit'),
+        { ...initialScript.actions[0], name: 'Submit Cart', target: '/submit', metadata: { source_transaction: 'Checkout' } },
+        subMarker('lr_end_sub_transaction', 'Checkout||Submit'),
+        txnMarker('lr_start_transaction', 'Payment'),
+        { ...initialScript.actions[0], name: 'Pay', method: 'POST', target: '/pay' },
+        txnMarker('lr_end_transaction', 'Payment'),
+        txnMarker('lr_end_transaction', 'Checkout'),
+      ],
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={nestedScript} />) })
+    const tree = container.querySelector('nav[aria-label="Script outline"] [role="tree"]')!
+    const items = () => Array.from(tree.querySelectorAll('[role="treeitem"]')).map(item => `${item.getAttribute('aria-level')}:${item.getAttribute('data-tooltip')}`)
+    const openMenu = async (name: string) => {
+      const target = tree.querySelector<HTMLElement>(`[role="treeitem"][data-tooltip="${name}"]`)!
+      await act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+      return (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')).find(item => item.textContent === label)
+    }
+
+    // 1. Choose "Remove transaction only" (default) — outer wrapper goes, sub-transaction becomes standalone, all actions stay.
+    let choose = await openMenu('Checkout')
+    expect(choose('Remove transaction…')).toBeDefined()
+    await act(async () => { choose('Remove transaction…')!.click() })
+    let dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    expect(dialog.textContent).toContain('Actions inside are kept.')
+    expect(dialog.textContent).toContain('Remove transaction only')
+    expect(dialog.textContent).toContain('Remove transaction and all sub-transactions')
+    await act(async () => { findButtonByText(dialog, 'Remove')!.click() })
+    expect(document.querySelector('form[role="dialog"]')).toBeNull()
+    expect(items()).toEqual(['1:Actions', '2:Submit', '3:Submit Cart', '2:Payment', '3:Pay'])
+
+    // Undo restores Checkout with its children.
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!.click() })
+    expect(items()).toEqual(['1:Actions', '2:Checkout', '3:Submit — Submit Cart', '3:Payment', '4:Pay'])
+
+    // 2. Choose "Remove transaction and all sub-transactions" — both outer and inner wrappers go, all actions stay as plain steps.
+    choose = await openMenu('Checkout')
+    await act(async () => { choose('Remove transaction…')!.click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    const radios = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+    await act(async () => { radios[1].click() })
+    await act(async () => { findButtonByText(dialog, 'Remove')!.click() })
+    expect(items()).toEqual(['1:Actions', '2:Submit Cart', '2:Pay'])
+    expect(container.textContent).toContain('Removed the transaction Checkout and its 2 sub-transactions; its steps stay.')
+  })
+
+  it('wraps rows with an SLA in one undo step, edits and clears SLAs, and shows selected marker SLA controls', async () => {
+    const flowScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { ...initialScript.actions[0], name: 'Step1', target: '/s1' },
+        { ...initialScript.actions[0], name: 'Step2', target: '/s2' },
+        { ...initialScript.actions[0], name: 'Step3', target: '/s3' },
+        { ...initialScript.actions[0], name: 'GroupedStep', target: '/g', metadata: { source_transaction: 'GroupedOnly' } },
+      ],
+    }
+    await act(async () => { root.render(<ScriptEditor initialScript={flowScript} />) })
+    const tree = container.querySelector('nav[aria-label="Script outline"] [role="tree"]')!
+    const row = (name: string) => tree.querySelector<HTMLElement>(`[role="treeitem"][data-tooltip="${name}"]`)!
+    const openMenu = async (name: string) => {
+      await act(async () => { row(name).dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+      return (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')).find(item => item.textContent === label)!
+    }
+
+    // Wrap 3 rows with name Checkout and SLA 0.5 s.
+    await act(async () => { row('Step1').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { row('Step3').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })) })
+    await act(async () => { row('Step3').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+    const wrapItem = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+      .find(item => item.textContent === 'Wrap 3 rows in transaction…')!
+    await act(async () => { wrapItem.click() })
+
+    let dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    expect(dialog.textContent).toContain('think time excluded.')
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    const slaInput = dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!
+    await act(async () => { changeInputValue(slaInput, '0.5') })
+    await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
+
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 500 ms')
+
+    // One undo removes both the transaction markers and its SLA badge/config.
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!.click() })
+    expect(tree.querySelector('[role="treeitem"][data-tooltip="Checkout"]')).toBeNull()
+
+    // Re-wrap, then edit SLA via context menu without renaming, then clear SLA, then inspect marker card.
+    await act(async () => { row('Step1').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const singleWrap = await openMenu('Step1')
+    await act(async () => { singleWrap('Wrap in transaction…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!, '0.5') })
+    await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
+
+    // Opening Edit transaction & SLA and saving unchanged does not push a spurious undo step or mutate.
+    let menuChoice = await openMenu('Checkout')
+    await act(async () => { menuChoice('Edit transaction & SLA…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 500 ms')
+
+    menuChoice = await openMenu('Checkout')
+    await act(async () => { menuChoice('Edit transaction & SLA…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!, '1.5') })
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 1.5 s')
+
+    // Selected transaction marker displays Transaction SLA card in inspector.
+    expect(container.querySelector('.transaction-marker-sla-card')?.textContent).toContain('Transaction SLA')
+
+    // Wrapping another step into Checkout with blank SLA inputs preserves Checkout's existing SLA.
+    await act(async () => { row('Step3').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const wrapIntoExisting = await openMenu('Step3')
+    await act(async () => { wrapIntoExisting('Wrap in transaction…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
+    const checkoutRows = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"][data-tooltip="Checkout"]'))
+    expect(checkoutRows[0].querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 1.5 s')
+
+    menuChoice = await openMenu('Checkout')
+    await act(async () => { menuChoice('Clear transaction SLA').click() })
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')).toBeNull()
+
+    // Non-emitting grouped row disables Clear transaction SLA with reason.
+    const groupedChoice = await openMenu('GroupedOnly')
+    expect(groupedChoice('Clear transaction SLA')?.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('preserves target SLA and surfaces notice when renaming a transaction with its own SLA onto another SLA', async () => {
+    const marker = (fn: string, name: string) => ({ name: `${fn} ${name}`, type: 'source_transaction', params: { function: fn, args: fn.includes('end') ? [name, 'LR_AUTO'] : [name] } }) as unknown as ScriptDefinition['actions'][number]
+    const collisionScript: ScriptDefinition = {
+      ...initialScript,
+      config: {
+        ...initialScript.config,
+        transaction_sla: {
+          transactions: {
+            Draft: { threshold_ms: 400 },
+            Checkout: { threshold_ms: 1200 },
+          },
+        },
+      },
+      actions: [
+        marker('lr_start_transaction', 'Draft'),
+        { ...initialScript.actions[0], name: 'StepA', target: '/a' },
+        marker('lr_end_transaction', 'Draft'),
+        marker('lr_start_transaction', 'Checkout'),
+        { ...initialScript.actions[0], name: 'StepB', target: '/b' },
+        marker('lr_end_transaction', 'Checkout'),
+      ],
+    }
+    await act(async () => { root.render(<ScriptEditor initialScript={collisionScript} />) })
+    const tree = container.querySelector('nav[aria-label="Script outline"] [role="tree"]')!
+    const draftRow = tree.querySelector<HTMLElement>('[role="treeitem"][data-tooltip="Draft"]')!
+    await act(async () => { draftRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+    const editItem = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+      .find(item => item.textContent === 'Edit transaction & SLA…')!
+    await act(async () => { editItem.click() })
+    const dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
+
+    const checkoutRows = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"][data-tooltip="Checkout"]'))
+    expect(checkoutRows).toHaveLength(2)
+    expect(checkoutRows[0].querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 1.2 s')
+    expect(container.textContent).toContain('Kept existing SLA for "Checkout"')
   })
 
   it('renders grouped HTTP sequence actions with parent summary details', async () => {
@@ -2471,7 +2706,7 @@ describe('ScriptEditor', () => {
     const actionsLayoutRule = cssRule(editorCss, '.editor-body.workspace-author .actions-layout')
     const authorCenterRule = cssRule(editorCss, '.editor-body.workspace-author .author-code-center')
 
-    expect(editorCss).toContain('@media (min-width: 901px)')
+    expect(editorCss).toContain('@media (width > 900px)')
     expect(mainContentRule).toContain('display: flex;')
     expect(mainContentRule).toContain('overflow-y: hidden;')
     expect(topbarRule).toContain('margin-bottom: 20px;')
@@ -2912,11 +3147,25 @@ describe('ScriptEditor', () => {
       // step that later lands where the acknowledgment was never takes the user's steps before it by mistake.
       await cancel()
       await act(async () => { container.querySelector<HTMLElement>('[role="treeitem"][data-tooltip="Login"]')!.click() })
+      const sectionTabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+      await act(async () => { sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click() })
+      expect(sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].getAttribute('aria-selected')).toBe('true')
       await addAction()
       await act(async () => { placement().value = 'before'; placement().dispatchEvent(new Event('change', { bubbles: true })) })
       await act(async () => { changeInputValue(Array.from(document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')).find(label => label.textContent?.startsWith('Action name'))!.querySelector('input')!, 'Warm up') })
       await act(async () => { changeInputValue(document.querySelector<HTMLInputElement>('[role="dialog"] input[name="target"]')!, '/warm') })
-      await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent === 'Insert action')!.click() })
+      const frames: FrameRequestCallback[] = []
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { frames.push(cb); return frames.length })
+      try {
+        await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent === 'Insert action')!.click() })
+        expect(container.querySelector('.action-request-section')?.hasAttribute('hidden')).toBe(false)
+        await act(async () => { while (frames.length) frames.shift()!(0) })
+        const updatedTabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+        expect(updatedTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0].getAttribute('aria-selected')).toBe('true')
+        expect(document.activeElement).toBe(container.querySelector('.action-editor-panel input[data-author-field="name"]'))
+      } finally {
+        raf.mockRestore()
+      }
       const guard = container.querySelector<HTMLElement>('[role="treeitem"][data-tooltip="When a row was leased"]')!
       await act(async () => { guard.click() })
       await act(async () => { guard.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
@@ -2938,6 +3187,25 @@ describe('ScriptEditor', () => {
       expect(steps.find(step => step.name === 'Acknowledge the leased row')?.params).toMatchObject({ operation: 'ack', lease_ref: 'leased' })
       expect(steps.find(step => step.name === 'Take_a_job')?.params).toMatchObject({ result_prefix: 'leased_2' })
       expect(steps.find(step => step.name === 'Run_the_job')?.target).toBe('/jobs/{{var.leased_2.values.id}}')
+
+      // Starter block insertion from AuthorInsertDialog also resets to Request and hands focus to Name (not back to + Add Action).
+      await act(async () => { findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const starterFrames: FrameRequestCallback[] = []
+      const starterRaf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { starterFrames.push(cb); return starterFrames.length })
+      try {
+        const tabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+        await act(async () => { tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click() })
+        const addBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === '+ Add Action')!
+        addBtn.focus()
+        await addAction()
+        const starterCard = document.querySelector<HTMLButtonElement>('[role="dialog"] .starter-block-card')!
+        await act(async () => { starterCard.click() })
+        await act(async () => { while (starterFrames.length) starterFrames.shift()!(0) })
+        expect(container.querySelector('.action-request-section')?.hasAttribute('hidden')).toBe(false)
+        expect(document.activeElement).toBe(container.querySelector('.action-editor-panel input[data-author-field="name"]'))
+      } finally {
+        starterRaf.mockRestore()
+      }
     } finally {
       setCachedDslActionCatalog(null)
       apiMock.listAuthoringComponents.mockReset()
@@ -4337,20 +4605,23 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('context-signals')).toBe(true)
     expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Insights')
-    // The opening selection adds its Details tab alongside Help and Agent.
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+    // Consolidated top-level companion header has 3 tabs (Context | Help | Agent) and keeps Details inside Context.
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-header .script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
+    expect(Array.from(container.querySelectorAll('.script-json-context-subtabs .script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
       'Insights',
       'Parameters',
       'Details',
-      'Help',
-      'Agent',
     ])
     expect(container.querySelector('.json-source-map')).toBeNull()
     expect(container.querySelector('.json-source-map-scroll-thumb')).toBeNull()
     expect(container.querySelector('.json-source-map-line')).toBeNull()
   })
 
-  it('restores the active tab and an open request body after the fixed tabs, and drops unavailable ones', async () => {
+  it('restores the active tab, migrates legacy request-body storage to Action editor, and drops unavailable tabs', async () => {
     window.localStorage.setItem('scriptEditorCenterTabs:draft', JSON.stringify({
       tabs: ['script-json', 'request-body', 'parameter-data', 'configuration'],
       activeTabId: 'parameter-data',
@@ -4366,8 +4637,8 @@ describe('ScriptEditor', () => {
       'DSL',
       'Runtime settings',
       'Data and parameters',
-      'Request body',
     ])
+    expect(findCenterTab(container, 'Request body')).toBeUndefined()
     expect(findCenterTab(container, 'Configuration')).toBeUndefined()
 
     await act(async () => {
@@ -4414,6 +4685,64 @@ describe('ScriptEditor', () => {
     const sent = decodeURIComponent(payload.actions[0].body!.split('&')[0].slice('message='.length))
     expect(JSON.parse(sent).actions[0].params).toEqual({ recordId: '001NEW' })
     expect(payload.actions[0].body).toContain('aura.token={{var.aura_token}}')
+  })
+
+  it('admits validation and saves cleanly without laterEdits when valid unapplied Aura edits coexist with dirty Script JSON', async () => {
+    const message = JSON.stringify({ actions: [{ id: '1;a', descriptor: 'aura://RecordUiController/ACTION$getRecord', params: { recordId: '001OLD' } }] })
+    const auraBody = `message=${encodeURIComponent(message)}&aura.token={{var.aura_token}}`
+    const auraScript: ScriptDefinition = { ...initialScript, actions: [{ name: 'Aura_Record', type: 'request', method: 'POST', target: '/aura', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: auraBody }] }
+    window.localStorage.setItem('scriptEditorCenterTabs:draft', JSON.stringify({ tabs: ['script-json', 'request-body'], activeTabId: 'request-body' }))
+    apiMock.validateDraftScript.mockImplementation((_script, _projectId, _folderId, _vars, options) => Promise.resolve({
+      script_id: '',
+      valid: true,
+      issues: [],
+      warnings: [],
+      validated_fingerprint: (options as { fingerprint?: string } | undefined)?.fingerprint,
+    }) as never)
+    const onSaveSpy = vi.fn()
+    await act(async () => { root.render(<ScriptEditor initialScript={auraScript} projectId="project-1" onSave={onSaveSpy} />) })
+    const params = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(params, '{"recordId":"001DIRTYJSON"}')
+      params.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const jsonArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const parsedEnv = JSON.parse(jsonArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const base = parsedEnv.script ?? parsedEnv
+    await act(async () => {
+      changeTextareaValue(jsonArea, JSON.stringify({ script: { ...base, name: 'Aura + Dirty JSON' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Script validation passed.')
+
+    // Stage another valid unapplied Aura edit + dirty JSON and click Save script directly: laterEdits must remain absent.
+    await act(async () => { findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const paramsAgain = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(paramsAgain, '{"recordId":"002SAVE"}')
+      paramsAgain.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const jsonArea2 = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const parsedEnv2 = JSON.parse(jsonArea2.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const base2 = parsedEnv2.script ?? parsedEnv2
+    await act(async () => {
+      changeTextareaValue(jsonArea2, JSON.stringify({ script: { ...base2, name: 'Aura + Dirty JSON Saved' } }, null, 2))
+      await Promise.resolve()
+    })
+    const save = container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!
+    await act(async () => { save.click(); await Promise.resolve() })
+    expect(onSaveSpy).toHaveBeenCalledTimes(1)
+    expect(onSaveSpy.mock.calls[0]?.[1]?.laterEdits).toBeUndefined()
   })
 
   it('returns unapplied Aura edits to their step when a delete above it is undone', async () => {
@@ -4938,12 +5267,11 @@ describe('ScriptEditor', () => {
     expect(parameterDialog?.textContent).not.toContain('Auto Parameterization')
     expect(parameterDialog?.textContent).not.toContain('Named Parameters')
     expect(parameterDialog?.textContent).toContain('Counter')
-    // Right-hand Parameters palette remains open on Data and parameters and exposes Parameters | Help | Agent tabs.
+    // Right-hand companion on Data and parameters exposes Help | Agent tabs (Parameters palette stays on DSL per Decision 1).
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(false)
-    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Parameters')
     expect(
       Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
-    ).toEqual(['Parameters', 'Help', 'Agent'])
+    ).toEqual(['Help', 'Agent'])
     expect(parameterDialog?.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('COUNTER')
     expect(parameterDialog?.textContent).toContain('session_id')
 
@@ -5167,6 +5495,10 @@ describe('ScriptEditor', () => {
     expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('customer_email')
     expect((container.querySelector('.parameter-info-panel select[aria-label="Data source for customer_email"]') as HTMLSelectElement | null)?.value).toBe('customers')
     expect((container.querySelector('.parameter-info-panel select[aria-label="Column for customer_email"]') as HTMLSelectElement | null)?.value).toBe('email')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
     expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('customers')
     expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('2 rows · 2 cols · 1 parameter')
   })
@@ -5415,7 +5747,7 @@ describe('ScriptEditor', () => {
 
     expect(container.textContent).toContain('Applied auto-parameterization for 1 candidate.')
     expect(container.textContent).toContain('auto_params')
-    expect((container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null)?.value).toContain('{{data.auto_params.login_user}}')
+    expect((container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null)?.value).toContain('{{data.auto_params.login_user}}')
   })
 
   it('navigates auto parameterization suggestions across target, header, and body locations', async () => {
@@ -5610,8 +5942,8 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('fieldset')?.disabled).toBe(false)
 
     await openGroup('Error handling')
-    expect(verticalTabs()).toEqual(['Error handling', 'Logging'])
-    expect(subsections()).toEqual(['Error handling', 'Logging'])
+    expect(verticalTabs()).toEqual(['Error handling', 'Transaction SLAs', 'Logging'])
+    expect(subsections()).toEqual(['Error handling', 'Transaction SLAs', 'Logging'])
     const errorCheckboxList = findRuntimeCheckboxList(container, 'Continue on error')
     expect(errorCheckboxList).toBeTruthy()
     expect(errorCheckboxList?.textContent).toContain('Capture exchange snapshot on error')
@@ -5627,6 +5959,7 @@ describe('ScriptEditor', () => {
     expect(subsections()).toEqual(['HTTP timeouts', 'HTTP connection'])
     expect(container.querySelector('.http-transport-tabs')).toBeNull()
     const timeoutsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.runtime-subcategory-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'HTTP timeouts')
+    expect(timeoutsTab?.getAttribute('aria-controls')).toBe('runtime-subcategory-panel-transport_connections')
     await act(async () => { timeoutsTab?.click() })
     expect((container.querySelector('#http-transport-panel-timeouts') as HTMLElement).hidden).toBe(false)
     expect((container.querySelector('#http-transport-panel-connection') as HTMLElement).hidden).toBe(true)
@@ -5876,15 +6209,15 @@ describe('ScriptEditor', () => {
     })
     const runtimeText = container.textContent || ''
     expect(runtimeText).toContain('Runtime settings parity')
-    expect(runtimeText).toContain('Migration Readiness')
+    expect(runtimeText).toContain('Migration readiness')
     expect(runtimeText).toContain('72%')
     expect(runtimeText).toContain('Blocking runtime settings matched the selected block statuses')
     expect(runtimeText).toContain('Executed: Run Logic')
     expect(runtimeText).toContain('Partial: Logging')
     expect(runtimeText).toContain('Iterations')
     expect(runtimeText).toContain('default.cfg')
-    expect(runtimeText).toContain('Open Run Logic Settings')
-    expect(runtimeText).toContain('Open Logging Settings')
+    expect(runtimeText).toContain('Open run logic settings')
+    expect(runtimeText).toContain('Open logging settings')
     const centerTabLabels = Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())
     const sourceMappingTabIndex = centerTabLabels.indexOf('Source Mapping')
     expect(sourceMappingTabIndex).toBeGreaterThanOrEqual(0)
@@ -5948,7 +6281,7 @@ describe('ScriptEditor', () => {
     expect(metadataSection?.classList.contains('editor-support-dialog')).toBe(false)
     expect(metadataSection?.getAttribute('role')).toBeNull()
     expect(container.querySelector('.support-dialog-import')).toBeNull()
-    expect(metadataSection?.textContent).not.toContain('Parameter File Mappings')
+    expect(metadataSection?.textContent).not.toContain('Parameter file mappings')
     expect(container.querySelector('.imported-parameter-mappings-dialog')).toBeNull()
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6091,7 +6424,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('#imported-metadata-section')).not.toBeNull()
 
     const openRunLogicSettingsButton = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.trim() === 'Open Run Logic Settings',
+      button.textContent?.trim() === 'Open run logic settings',
     )
     expect(openRunLogicSettingsButton).toBeTruthy()
     if (!openRunLogicSettingsButton) {
@@ -6107,7 +6440,7 @@ describe('ScriptEditor', () => {
     expect(runtimeSectionText(container, 'runlogic')).toContain('Iterations')
 
     const openLoggingSettingsButton = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.trim() === 'Open Logging Settings',
+      button.textContent?.trim() === 'Open logging settings',
     )
     expect(openLoggingSettingsButton).toBeTruthy()
     if (!openLoggingSettingsButton) {
@@ -6160,7 +6493,6 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
-    expect(container.querySelector('nav[aria-label="Parameter selection"]')?.textContent).toContain('username')
     const readButton = Array.from(container.querySelectorAll<HTMLButtonElement>('section[aria-label="Dataset users"] button')).find(
       button => button.textContent?.trim() === 'How this data is read',
     )
@@ -6171,6 +6503,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('[aria-label="Dataset parameter mappings"]')?.textContent).toContain('username')
     expect(container.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"] .data-grid-table')).not.toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters'))?.click()
+    })
+    expect(container.querySelector('nav[aria-label="Parameter selection"]')?.textContent).toContain('username')
 
     expect(Array.from(container.querySelectorAll('button')).some(button =>
       button.textContent?.trim() === 'Open In Parameter Data',
@@ -6565,7 +6902,15 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-header-stats')).toBeNull()
     expect(findButtonByText(container, 'View rows →')).toBeUndefined()
     expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('city')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
     expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('3 rows · 2 cols')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters'))?.click()
+    })
 
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
     const cadence = container.querySelector('select[aria-label="Update cadence for city"]') as HTMLSelectElement | null
@@ -6823,6 +7168,2050 @@ describe('ScriptEditor', () => {
     ])
   })
 
+  it('merges parameter source files of different row counts without truncating longer files', async () => {
+    const unequalSourceMergeScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        {
+          name: 'username',
+          type: 'file',
+          data_source: 'Users.csv',
+          column: 'UserName',
+          selection: 'sequential',
+          update: 'each_iteration',
+        },
+        {
+          name: 'region',
+          type: 'file',
+          data_source: 'Regions.dat',
+          column: 'Region',
+          selection: 'sequential',
+          update: 'each_iteration',
+        },
+      ],
+      data_sources: [
+        {
+          name: 'Users.csv',
+          type: 'csv',
+          path: 'Users.csv',
+          strategy: 'sequential',
+          delimiter: 'comma',
+          first_row_header: true,
+          inline_data: 'UserName\nalice\nbob\ncarol\ndave',
+        },
+        {
+          name: 'Regions.dat',
+          type: 'dat',
+          path: 'Regions.dat',
+          strategy: 'sequential',
+          delimiter: 'comma',
+          first_row_header: true,
+          inline_data: 'Region\nUS\nCA',
+        },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={unequalSourceMergeScript} initialFocusedSection="parameter-data" />)
+    })
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const parameterDialog = container.querySelector('.parameter-data-dialog') as HTMLDivElement | null
+    const mergeButton = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
+    ) as HTMLButtonElement | undefined
+    expect(mergeButton?.disabled).toBe(false)
+
+    await act(async () => {
+      mergeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('Merged 2 parameter source files into merged_parameters.')
+    expect(parameterDialog?.textContent).toContain('2–4 rows · 2 cols · 2 parameters')
+    const gridInputs = Array.from(parameterDialog?.querySelectorAll<HTMLInputElement>('.data-grid-table tbody tr[data-grid-row] input') || [])
+    expect(gridInputs.map(input => input.value)).toEqual([
+      'alice', 'US',
+      'bob', 'CA',
+      'carol', '',
+      'dave', '',
+    ])
+    expect(gridInputs[5]?.placeholder).toBe('—')
+    expect(gridInputs[7]?.placeholder).toBe('—')
+
+    // Undo structural edit restores the two original sources cleanly.
+    const undoBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Undo structural edit',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      undoBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(parameterDialog?.textContent).toContain('Datasets (2)')
+
+    // Unreviewed raw edits block merging until applied or discarded.
+    const rawModeBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Raw mode',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      rawModeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const rawArea = parameterDialog?.querySelector<HTMLTextAreaElement>('.parameter-raw-editor textarea')
+    expect(rawArea).toBeTruthy()
+    await act(async () => {
+      changeTextareaValue(rawArea!, 'UserName\nalice\nbob\ncarol\ndave\neve')
+    })
+    const mergeAgainBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      mergeAgainBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or discard the data edits not applied yet before merging datasets.')
+    expect(parameterDialog?.textContent).toContain('Datasets (2)')
+
+    const discardRawBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Discard raw changes',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      discardRawBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    // Unapplied Source JSON edits also block merging instead of silently reverting on Save.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const codeArea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null
+    expect(codeArea).toBeTruthy()
+    await act(async () => {
+      changeTextareaValue(codeArea!, JSON.stringify({ script: { ...unequalSourceMergeScript, name: 'Dirty Source Draft' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const mergeWhenDirtyBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button')).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      mergeWhenDirtyBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or reset your Source changes first')
+    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Datasets (2)')
+  })
+
+  it('drops stale positional grid cell drafts when DSL JSON modifies data_sources before Apply or Save', async () => {
+    const jsonSyncScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential', update: 'each_iteration' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nalice\nbob' },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={jsonSyncScript} initialFocusedSection="parameter-data" />)
+    })
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    // Stage an unblurred positional cell draft on Row 2 ("bob" -> "STALE_CELL_DRAFT").
+    const row2Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')
+    expect(row2Input).toBeTruthy()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(row2Input!, 'STALE_CELL_DRAFT')
+      row2Input!.dispatchEvent(new Event('input', { bubbles: true }))
+      row2Input!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(row2Input?.value).toBe('STALE_CELL_DRAFT')
+
+    // Switch to DSL while RetainedPortalContent keeps DataRowGrid mounted, edit data_sources[0] in JSON, and Apply changes.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const codeArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')
+    expect(codeArea).toBeTruthy()
+    const updatedScript: ScriptDefinition = {
+      ...jsonSyncScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\ncharlie\ndave' },
+      ],
+    }
+    await act(async () => {
+      changeTextareaValue(codeArea!, JSON.stringify({ script: updatedScript }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByText(container, 'Apply changes')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    // Returning to Datasets shows "dave" on Row 2 (not "STALE_CELL_DRAFT"), and Save Script persists "charlie\ndave".
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const refreshedRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')
+    expect(refreshedRow2?.value).toBe('dave')
+
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
+    await act(async () => {
+      saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const createCalls = apiMock.createScript.mock.calls
+    const savedScript = createCalls[createCalls.length - 1]?.[0] as ScriptDefinition
+    expect(savedScript.data_sources?.[0]?.inline_data).toBe('username\ncharlie\ndave')
+
+    // Direct Save Script while jsonDirty (without clicking Apply changes first) also drops stale cell drafts,
+    // per-dataset undo history, and unreviewed raw drafts on JSON-modified data_sources.
+    await act(async () => {
+      root.render(<ScriptEditor key="direct-save" initialScript={jsonSyncScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addRowDirectBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => {
+      addRowDirectBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const undoBeforeJson = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(undoBeforeJson.disabled).toBe(false)
+
+    const row1Direct = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(row1Direct, 'STALE_ROW1_DRAFT')
+      row1Direct.dispatchEvent(new Event('input', { bubbles: true }))
+      row1Direct.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const directSaveScript: ScriptDefinition = {
+      ...jsonSyncScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nerin\nfrank' },
+      ],
+    }
+    const directCodeArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(directCodeArea, JSON.stringify({ script: directSaveScript }, null, 2))
+      await Promise.resolve()
+    })
+    const directSaveBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
+    await act(async () => {
+      directSaveBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const directCreateCalls = apiMock.createScript.mock.calls
+    const directSaved = directCreateCalls[directCreateCalls.length - 1]?.[0] as ScriptDefinition
+    expect(directSaved.data_sources?.[0]?.inline_data).toBe('username\nerin\nfrank')
+
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const undoAfterJsonSave = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(undoAfterJsonSave.disabled).toBe(true)
+
+    // Non-committing resolveDraft() callers while jsonDirty preserve dataset undo history;
+    // deleting an earlier dataset in JSON shifts untouched datasets' history and editor mode;
+    // and Undo/Redo clear orphaned unreviewed raw drafts.
+    const twoSourcesScript: ScriptDefinition = {
+      ...jsonSyncScript,
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nalice\nbob' },
+        { name: 'regions', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'region\nUS\nCA' },
+      ],
+    }
+    apiMock.validateDraftScript.mockResolvedValueOnce({ script_id: '', valid: true, issues: [], warnings: [] })
+    await act(async () => {
+      root.render(<ScriptEditor key="json-reindex-and-undo-raw" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectShiftRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectShiftRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    const addRowRegionsBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const undoRegionsBeforeDsl = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(undoRegionsBeforeDsl.disabled).toBe(false)
+    const rawModeRegionsBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Raw mode') as HTMLButtonElement
+    await act(async () => { rawModeRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector('textarea[aria-label="Raw data for regions"]')).not.toBeNull()
+
+    // Enter Full Script JSON, edit datasets (dirty JSON), click Download (non-committing resolveDraft),
+    // then Discard JSON edits: regions' Undo history must remain intact.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const reindexArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const tempDirtyJson: ScriptDefinition = {
+      ...twoSourcesScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\ntemp' },
+        { name: 'regions', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'region\ntemp_region' },
+      ],
+    }
+    await act(async () => { changeTextareaValue(reindexArea, JSON.stringify({ script: tempDirtyJson }, null, 2)); await Promise.resolve() })
+    const codePane = container.querySelector('.script-code-pane')!
+    await act(async () => { findButtonByText(codePane, 'Download')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+
+    // Now delete data_sources[0] ('users') in JSON so untouched 'regions' shifts from index 1 to index 0, and Apply changes.
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const shiftedArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const currentEnvelope = JSON.parse(shiftedArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const baseForShift = currentEnvelope.script ?? currentEnvelope
+    const shiftedScript: ScriptDefinition = {
+      ...baseForShift,
+      parameters: [{ name: 'region', type: 'file', data_source: 'regions', column: 'region' }],
+      data_sources: baseForShift.data_sources ? [baseForShift.data_sources[1]] : [],
+    }
+    await act(async () => { changeTextareaValue(shiftedArea, JSON.stringify({ script: shiftedScript }, null, 2)); await Promise.resolve() })
+    await act(async () => { findButtonByText(container, 'Apply changes')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    // Shifted 'regions' at index 0 kept Raw mode AND its Undo history!
+    const regionsRawArea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for regions"]')!
+    expect(regionsRawArea).not.toBeNull()
+    const shiftedUndoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(shiftedUndoBtn.disabled).toBe(false)
+
+    // Type an unreviewed raw draft, click Undo -> raw draft is cleared; click Redo -> unreviewed draft does NOT reappear.
+    await act(async () => {
+      const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      textareaSetter?.call(regionsRawArea, 'region\nORPHAN_UNREVIEWED')
+      regionsRawArea.dispatchEvent(new Event('input', { bubbles: true }))
+      regionsRawArea.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(regionsRawArea.value).toBe('region\nORPHAN_UNREVIEWED')
+    await act(async () => { shiftedUndoBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for regions"]')?.value).toBe('region\nUS\nCA')
+    const shiftedRedoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Redo') as HTMLButtonElement
+    await act(async () => { shiftedRedoBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for regions"]')?.value).not.toContain('ORPHAN_UNREVIEWED')
+
+    // Grid unmount cleanup must NOT overwrite a newly prepended/renamed dataset at index 0 after JSON Apply changes,
+    // and Validate committing a jsonDirty draft with a pending cell edit must preserve dataset Undo history.
+    apiMock.validateDraftScript.mockResolvedValueOnce({ script_id: '', valid: true, issues: [], warnings: [] })
+    await act(async () => {
+      root.render(<ScriptEditor key="grid-unmount-and-validate-history" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // 1. Type an unblurred cell draft in Grid mode on index 0 ('users'), prepend 'tokens' at index 0 in JSON, and Apply changes.
+    const usersRow1Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(usersRow1Input, 'STALE_UNMOUNT_EDIT')
+      usersRow1Input.dispatchEvent(new Event('input', { bubbles: true }))
+      usersRow1Input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const prependArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const prependedScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      data_sources: [
+        { name: 'tokens', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'token\ntok_1\ntok_2' },
+        ...twoSourcesScript.data_sources!,
+      ],
+    }
+    await act(async () => { changeTextareaValue(prependArea, JSON.stringify({ script: prependedScript }, null, 2)); await Promise.resolve() })
+    await act(async () => { findButtonByText(container, 'Apply changes')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    // Select 'tokens' at index 0 and verify its Row 1 is 'tok_1' (not overwritten with 'STALE_UNMOUNT_EDIT').
+    const selectTokensBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      .find(button => button.textContent?.includes('tokens'))!
+    await act(async () => { selectTokensBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, token for tokens"]')?.value).toBe('tok_1')
+
+    // 2. Add a row on 'tokens' (populating Undo history), stage an unblurred cell edit on 'tokens', edit script.name in JSON,
+    // and run Recheck script readiness: Undo history on 'tokens' must remain enabled after validation commits.
+    const addRowTokensBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowTokensBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const tokensRow1Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, token for tokens"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(tokensRow1Input, 'tok_1_validated')
+      tokensRow1Input.dispatchEvent(new Event('input', { bubbles: true }))
+      tokensRow1Input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const validateArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const currentValidateEnv = JSON.parse(validateArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const baseValidate = currentValidateEnv.script ?? currentValidateEnv
+    await act(async () => {
+      changeTextareaValue(validateArea, JSON.stringify({ script: { ...baseValidate, name: 'Renamed During Dirty JSON' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => { findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, token for tokens"]')?.value).toBe('tok_1_validated')
+    const tokensUndoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(tokensUndoBtn.disabled).toBe(false)
+
+    // 3. Clean-JSON (jsonDirty === false) validation on an imported script with a staged cell edit
+    // also preserves dataset Undo history even when validation attaches runtime_settings_parity metadata.
+    const importedCleanJsonScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      metadata: { import: { source: 'har' } },
+    }
+    apiMock.validateDraftScript.mockResolvedValueOnce({
+      script_id: '',
+      valid: true,
+      issues: [],
+      warnings: [],
+      runtime_settings_parity: { source_format: 'har', honored: ['http.request_timeout_ms'], ignored: [], unsupported: [] },
+    } as never)
+    await act(async () => {
+      root.render(<ScriptEditor key="clean-json-import-validate-history" initialScript={importedCleanJsonScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addRowImportedBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowImportedBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const importedRow1Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(importedRow1Input, 'alice_clean_json_validated')
+      importedRow1Input.dispatchEvent(new Event('input', { bubbles: true }))
+      importedRow1Input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_clean_json_validated')
+    const importedUndoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(importedUndoBtn.disabled).toBe(false)
+
+    // 4. Mid-flight cell edit E2 during Recheck script readiness on dirty JSON must NOT be dropped
+    // when the stale validation resolves, and unblurred cell edits mark a passed validation stale.
+    apiMock.validateDraftScript.mockReset()
+    let resolveInFlightValidation!: (res: unknown) => void
+    let capturedFingerprint: string | undefined
+    apiMock.validateDraftScript.mockImplementationOnce((_script, _projectId, _folderId, _vars, options) => {
+      capturedFingerprint = (options as { fingerprint?: string } | undefined)?.fingerprint
+      return new Promise(resolve => {
+        resolveInFlightValidation = resolve
+      })
+    })
+    await act(async () => {
+      root.render(<ScriptEditor key="midflight-validate-and-paste" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const midflightRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(midflightRow1, 'alice_E1')
+      midflightRow1.dispatchEvent(new Event('input', { bubbles: true }))
+      midflightRow1.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const midflightArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const midflightEnv = JSON.parse(midflightArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const midflightBase = midflightEnv.script ?? midflightEnv
+    await act(async () => {
+      changeTextareaValue(midflightArea, JSON.stringify({ script: { ...midflightBase, name: 'Midflight Dirty JSON' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    // While validateDraftScript is in flight, stage E2 on Row 2 ('bob' -> 'bob_E2').
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const midflightRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(midflightRow2, 'bob_E2')
+      midflightRow2.dispatchEvent(new Event('input', { bubbles: true }))
+      midflightRow2.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    // Resolve the superseded validation response (echoing the older D0+E1 fingerprint): E2 must remain intact.
+    await act(async () => {
+      resolveInFlightValidation({
+        script_id: '',
+        valid: true,
+        issues: [],
+        warnings: [],
+        validated_fingerprint: capturedFingerprint,
+      })
+      await Promise.resolve()
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_E1')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')?.value).toBe('bob_E2')
+
+    // 5. Pasting into one cell of a dataset preserves an unrelated unblurred cell draft on another row/column.
+    const multiColScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential', update: 'each_iteration' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username,region\nalice,US\nbob,CA' },
+      ],
+    }
+    apiMock.validateDraftScript.mockImplementation((_script, _projectId, _folderId, _vars, options) => Promise.resolve({
+      script_id: '',
+      valid: true,
+      issues: [],
+      warnings: [],
+      validated_fingerprint: (options as { fingerprint?: string } | undefined)?.fingerprint,
+    }) as never)
+    await act(async () => {
+      root.render(<ScriptEditor key="paste-preserves-unrelated-draft" initialScript={multiColScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Script validation passed.')
+
+    // Stage an unblurred edit on Row 2, username ('bob' -> 'bob_unblurred'): validation immediately becomes stale,
+    // and pasting 'UK' into Row 1, region must preserve 'bob_unblurred' on Row 2, username.
+    const pasteRow2User = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(pasteRow2User, 'bob_unblurred')
+      pasteRow2User.dispatchEvent(new Event('input', { bubbles: true }))
+      pasteRow2User.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).not.toContain('Script validation passed.')
+
+    const pasteRow1Region = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for users"]')!
+    await act(async () => {
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        value: { getData: (type: string) => (type === 'text/plain' ? 'UK\nAU' : '') },
+      })
+      pasteRow1Region.dispatchEvent(pasteEvent)
+      await Promise.resolve()
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for users"]')?.value).toBe('UK')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for users"]')?.value).toBe('AU')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')?.value).toBe('bob_unblurred')
+
+    // 6. Staging a cell edit and reverting via Escape while validation is in flight admits the valid result;
+    // rejecting in the microtask immediately after an unreverted cell edit ignores the superseded error.
+    let resolveEscapeValidation!: (res: unknown) => void
+    let escapeValidationFingerprint: string | undefined
+    apiMock.validateDraftScript.mockImplementationOnce((_script, _projectId, _folderId, _vars, options) => {
+      escapeValidationFingerprint = (options as { fingerprint?: string } | undefined)?.fingerprint
+      return new Promise(resolve => {
+        resolveEscapeValidation = resolve
+      })
+    })
+    await act(async () => {
+      root.render(<ScriptEditor key="escape-revert-and-sync-catch" initialScript={multiColScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const escapeCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(escapeCell, 'temp_during_validate')
+      escapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+      escapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await act(async () => {
+      resolveEscapeValidation({
+        script_id: '',
+        valid: true,
+        issues: [],
+        warnings: [],
+        validated_fingerprint: escapeValidationFingerprint,
+      })
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Script validation passed.')
+
+    let rejectSupersededValidation!: (err: Error) => void
+    apiMock.validateDraftScript.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectSupersededValidation = reject
+    }))
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(escapeCell, 'unreverted_sync_edit')
+      escapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+      rejectSupersededValidation(new Error('Stale superseded validation error'))
+      await Promise.resolve()
+    })
+    expect(container.textContent).not.toContain('Stale superseded validation error')
+
+    // 7. Escape-reverting a cell edit while a failing validation is in flight preserves the error banner after finally.
+    await act(async () => {
+      escapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    let rejectRevertedValidation!: (err: Error) => void
+    apiMock.validateDraftScript.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectRevertedValidation = reject
+    }))
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(escapeCell, 'reverted_during_reject')
+      escapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      escapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      rejectRevertedValidation(new Error('Persistent reverted validation error'))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Persistent reverted validation error')
+
+    // 8. Escape-reverting a cell edit in the same microtask before an in-flight Save settles adopts the saved document without laterEdits.
+    let resolveInFlightSave!: (res: unknown) => void
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => new Promise(resolve => {
+      resolveInFlightSave = () => resolve({
+        id: 'saved-after-escape',
+        name: (payload as ScriptDefinition).name,
+        script: payload,
+        content_revision: 'rev-escape-1',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      })
+    }))
+    const onSaveSpy = vi.fn()
+    await act(async () => {
+      root.render(<ScriptEditor key="save-escape-microtask" initialScript={multiColScript} initialFocusedSection="parameter-data" onSave={onSaveSpy} />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const saveEscapeCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(saveEscapeCell, 'alice_saved')
+      saveEscapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    // Stage a temporary edit so validationDocumentKeyRef renders stale, then press Escape and resolve Save in the same act turn.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(saveEscapeCell, 'temp_after_save_start')
+      saveEscapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      saveEscapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      resolveInFlightSave(undefined)
+      await Promise.resolve()
+    })
+    expect(onSaveSpy).toHaveBeenCalledTimes(1)
+    expect(onSaveSpy.mock.calls[0]?.[1]?.laterEdits).toBeUndefined()
+
+    // 9. Multi-cell unmount flush into Raw mode preserves ALL unblurred cell drafts via latestCommittedScriptRef,
+    // and canceling a Remove column review preserves in-progress cell drafts without orphaning state.
+    await act(async () => {
+      root.render(<ScriptEditor key="multi-cell-unmount-and-cancel-col-remove" initialScript={multiColScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const cellA = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    const cellB = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(cellA, 'alice_multi_1')
+      cellA.dispatchEvent(new Event('input', { bubbles: true }))
+      setter?.call(cellB, 'JP_multi_2')
+      cellB.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Click Remove column 2 ('region') and cancel the review: neither cellA nor cellB is visually reset!
+    const removeCol2 = container.querySelector<HTMLButtonElement>('button[aria-label="Remove column region"]')!
+    await act(async () => { removeCol2.click() })
+    await act(async () => { findButtonByText(document.body, 'Cancel')?.click() })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_multi_1')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for users"]')?.value).toBe('JP_multi_2')
+
+    // Unmount DataRowGrid by switching to Raw mode: BOTH cellA and cellB must be committed into raw CSV!
+    await act(async () => {
+      findButtonByText(container, 'Raw mode')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const rawTextareaAfterMulti = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for users"]')!
+    expect(rawTextareaAfterMulti.value).toContain('alice_multi_1,US')
+    expect(rawTextareaAfterMulti.value).toContain('bob,JP_multi_2')
+
+    // 10. Mid-flight cell edit while dirty-JSON validation is running aborts the stale validation response
+    // (!pendingEditsMatchValidationSnapshot()), and subsequent Save Script aligns and flushes the 1 -> 0 shifted edit.
+    let resolveShiftValidation!: (res: unknown) => void
+    let shiftValidationFingerprint: string | undefined
+    apiMock.validateDraftScript.mockImplementationOnce((_script, _projectId, _folderId, _vars, options) => {
+      shiftValidationFingerprint = (options as { fingerprint?: string } | undefined)?.fingerprint
+      return new Promise(resolve => {
+        resolveShiftValidation = resolve
+      })
+    })
+    await act(async () => {
+      root.render(<ScriptEditor key="dataset-shift-owner-and-visible-draft" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // Exercise slot-0 ('users') staging + paste so owners.delete runs on paste.
+    const slot0Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(slot0Input, 'alice_before_paste')
+      slot0Input.dispatchEvent(new Event('input', { bubbles: true }))
+      const pasteEv = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(pasteEv, 'clipboardData', {
+        value: { getData: (type: string) => (type === 'text/plain' ? 'alice_pasted\nbob_pasted' : '') },
+      })
+      slot0Input.dispatchEvent(pasteEv)
+      await Promise.resolve()
+    })
+    // Edit JSON to remove 'users' ([users, regions] -> [regions]) and start Recheck script readiness.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const shiftArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const shiftedOnlyRegions: ScriptDefinition = {
+      ...twoSourcesScript,
+      parameters: [twoSourcesScript.parameters![1]],
+      data_sources: [twoSourcesScript.data_sources![1]],
+      actions: [{ name: 'Get Region', type: 'request', method: 'GET', target: '/items?region={{param.region}}' }],
+    }
+    await act(async () => {
+      changeTextareaValue(shiftArea, JSON.stringify({ script: shiftedOnlyRegions }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    // While validation is in flight (slot-0 'users' still exists), select 'regions' at slot 1 and stage 'EU_shifted'.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const selectShiftedRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectShiftedRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const regionsRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(regionsRow1, 'EU_shifted')
+      regionsRow1.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Stale validation response is ignored while 'EU_shifted' remains staged on slot 1; Save Script then flushes it onto shifted slot 0.
+    await act(async () => {
+      resolveShiftValidation({
+        script_id: '',
+        valid: true,
+        issues: [],
+        warnings: [],
+        validated_fingerprint: shiftValidationFingerprint,
+      })
+      await Promise.resolve()
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')?.value).toBe('EU_shifted')
+    apiMock.createScript.mockResolvedValueOnce({
+      id: 'saved-shifted-regions',
+      name: shiftedOnlyRegions.name,
+      script: shiftedOnlyRegions,
+      content_revision: 'rev-shifted-1',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const savedShiftedPayload = apiMock.createScript.mock.calls[apiMock.createScript.mock.calls.length - 1]?.[0] as ScriptDefinition
+    expect(savedShiftedPayload.data_sources?.[0]?.inline_data).toBe('region\nEU_shifted\nCA')
+
+    // 10b. Real live dataset shift ([users, regions] -> [regions]) via replaceScriptWithHistory (Add Assertions repair on dirty JSON)
+    // while 'EU_repair_shifted' stays unblurred: transfers ownerToken 1 -> 0 and seeds initialDrafts into the remounted slot-0 DataRowGrid!
+    await act(async () => {
+      root.render(<ScriptEditor key="live-shift-unblurred-draft-remount" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const repairShiftArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(repairShiftArea, JSON.stringify({ script: shiftedOnlyRegions }, null, 2))
+      await Promise.resolve()
+    })
+    // Stage unblurred 'EU_repair_shifted' on 'regions' (still at slot 1 while jsonDirty === true).
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const selectRepairRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectRepairRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const repairRegionsRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(repairRegionsRow1, 'EU_repair_shifted')
+      repairRegionsRow1.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Apply 'Add Assertions' repair from DSL Insights -> replaceScriptWithHistory shifts 'regions' from index 1 to index 0!
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { container.querySelector<HTMLButtonElement>('#script-json-companion-tab-insights')?.click() })
+    await flushReact()
+    const repairDetails = Array.from(container.querySelectorAll<HTMLDetailsElement>('.editor-utility-sidebar details.utility-optional'))
+      .find(el => el.querySelector('summary')?.textContent?.includes('Repair and import review'))!
+    repairDetails.open = true
+    const addAssertionsBtn = Array.from(repairDetails.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Add Assertions')!
+    await act(async () => { addAssertionsBtn.click() })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    // Verify dataset nav now has only 1 dataset ('regions' at slot 0) AND the remounted DataRowGrid displays 'EU_repair_shifted'!
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(1)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')?.value).toBe('EU_repair_shifted')
+
+    // 11. Same-tick cell blur + column rename (and same-tick cell blur + Merge source files) read latestCommittedScriptRef
+    // so neither replaceScriptWithHistory nor mergeParameterSourceFiles clobbers the synchronous cell commit.
+    await act(async () => {
+      root.render(<ScriptEditor key="same-tick-commit-and-structural-ops" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const sameTickCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    const sameTickColHeader = container.querySelector<HTMLInputElement>('input[aria-label="Column 1 name for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(sameTickCell, 'alice_same_tick')
+      sameTickCell.dispatchEvent(new Event('input', { bubbles: true }))
+      setter?.call(sameTickColHeader, 'user_login')
+      sameTickColHeader.dispatchEvent(new Event('input', { bubbles: true }))
+      // Blur cell (mutates latestCommittedScriptRef synchronously) and immediately blur column rename (calls replaceScriptWithHistory) in the same tick!
+      sameTickCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      sameTickColHeader.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, user_login for users"]')?.value).toBe('alice_same_tick')
+    // Undo document change reverts ONLY the column rename ('user_login' -> 'username') without clobbering 'alice_same_tick'!
+    await act(async () => {
+      findButtonByTitle(container, 'Undo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_same_tick')
+
+    // Blur a cell edit and click Merge compatible sources in the same tick: merged dataset includes the same-tick cell value.
+    const preMergeCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    const mergeSidebarBtn = findButtonByText(container, 'Merge compatible sources')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(preMergeCell, 'bob_merged_same_tick')
+      preMergeCell.dispatchEvent(new Event('input', { bubbles: true }))
+      preMergeCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      mergeSidebarBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for merged_parameters"]')?.value).toBe('bob_merged_same_tick')
+
+    // 12. Mid-save cell edit on JSON-reordered datasets ([users, regions] -> [regions, users]) aligns sourceIndex
+    // in retainedDraft without cross-dataset corruption, and same-tick cell blur + Undo/Redo preserves the cell edit on Redo.
+    let resolveReorderedSave!: (res: unknown) => void
+    const reorderedSourcesScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      data_sources: [twoSourcesScript.data_sources![1], twoSourcesScript.data_sources![0]],
+    }
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => new Promise(resolve => {
+      resolveReorderedSave = () => resolve({
+        id: 'saved-reordered',
+        name: (payload as ScriptDefinition).name,
+        script: payload,
+        content_revision: 'rev-reordered-1',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      })
+    }))
+    const onReorderedSave = vi.fn()
+    await act(async () => {
+      root.render(<ScriptEditor key="mid-save-retained-draft-align" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" onSave={onReorderedSave} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const reorderSaveArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(reorderSaveArea, JSON.stringify({ script: reorderedSourcesScript }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    // While Save is in flight (committed UI still has [users, regions]), edit 'regions' at slot 1 to 'EU_mid_save'.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectMidSaveRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectMidSaveRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const midSaveRegionsCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(midSaveRegionsCell, 'EU_mid_save')
+      midSaveRegionsCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      resolveReorderedSave(undefined)
+      await Promise.resolve()
+    })
+    expect(onReorderedSave).toHaveBeenCalledTimes(1)
+    const saveMeta = onReorderedSave.mock.calls[0]?.[1] as { laterEdits?: boolean; retainedDraft?: ScriptDefinition; retainedJsonText?: string } | undefined
+    expect(saveMeta?.laterEdits).toBe(true)
+    expect(saveMeta?.retainedJsonText).toBeUndefined()
+    expect(saveMeta?.retainedDraft?.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nEU_mid_save\nCA' })
+    expect(saveMeta?.retainedDraft?.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // Remounting ScriptEditor with the create-to-edit retained handoff preserves 'EU_mid_save' in both Datasets and Save!
+    apiMock.updateScript.mockResolvedValueOnce({
+      id: 'saved-reordered',
+      name: reorderedSourcesScript.name,
+      script: saveMeta!.retainedDraft!,
+      content_revision: 'rev-reordered-2',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:01Z',
+    })
+    await act(async () => {
+      root.render(
+        <ScriptEditor
+          key="remounted-from-retained-handoff"
+          scriptId="saved-reordered"
+          initialScript={reorderedSourcesScript}
+          initialRetainedDraft={saveMeta?.retainedDraft}
+          initialRetainedJsonText={saveMeta?.retainedJsonText}
+          initialFocusedSection="parameter-data"
+        />,
+      )
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const remountSavedPayload = apiMock.updateScript.mock.calls[apiMock.updateScript.mock.calls.length - 1]?.[1] as ScriptDefinition
+    expect(remountSavedPayload.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nEU_mid_save\nCA' })
+    expect(remountSavedPayload.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // 13. Same-tick cell blur + Undo document change reverts ONLY the cell edit (preserving S1's 3 datasets),
+    // Redo restores the cell edit, and same-tick blur + Undo from an empty initial history also works cleanly.
+    await act(async () => {
+      root.render(<ScriptEditor key="same-tick-blur-undo-redo" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    // Push one structural edit onto editorHistory.past via Add dataset (S1 has 3 datasets).
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByText(container, 'Add dataset')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(3)
+    const selectUsersBeforeUndoBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('users'))!
+    await act(async () => { selectUsersBeforeUndoBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const undoRedoCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(undoRedoCell, 'alice_redo_preserved')
+      undoRedoCell.dispatchEvent(new Event('input', { bubbles: true }))
+      undoRedoCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      findButtonByTitle(container, 'Undo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // Undo reverted ONLY the cell edit back to S1 (keeping all 3 datasets, NOT jumping back 2 steps to S0!).
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(3)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice')
+    await act(async () => {
+      findButtonByTitle(container, 'Redo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(3)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_redo_preserved')
+
+    // Same-tick cell blur + Undo when initial editorHistory.past is empty ([]):
+    await act(async () => {
+      root.render(<ScriptEditor key="empty-past-same-tick-undo" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const emptyPastCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(emptyPastCell, 'alice_empty_past')
+      emptyPastCell.dispatchEvent(new Event('input', { bubbles: true }))
+      emptyPastCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      container.querySelector('.script-editor')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice')
+    await act(async () => {
+      findButtonByTitle(container, 'Redo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_empty_past')
+
+    // 14. Committed dataset edits (blurred cell edit + '+ Row') while jsonDirty === true propagate into dirty JSON
+    // both sequentially before Save AND during an in-flight Save race without silent data loss.
+    let resolveDirtyBlurSave!: (res: unknown) => void
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => Promise.resolve({
+      id: 'saved-dirty-blurred-seq',
+      name: (payload as ScriptDefinition).name,
+      script: payload,
+      content_revision: 'rev-dirty-seq-1',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }))
+    await act(async () => {
+      root.render(<ScriptEditor key="dirty-json-committed-dataset-edits" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const dirtyCommitArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(dirtyCommitArea, JSON.stringify({ script: { ...reorderedSourcesScript, name: 'Dirty JSON + Blurred Dataset' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectDirtyRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectDirtyRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const dirtyBlurredRegionsCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(dirtyBlurredRegionsCell, 'EU_blurred_dirty')
+      dirtyBlurredRegionsCell.dispatchEvent(new Event('input', { bubbles: true }))
+      dirtyBlurredRegionsCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    const addRowDirtyBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowDirtyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const seqSavedPayload = apiMock.createScript.mock.calls[0]?.[0] as ScriptDefinition
+    expect(seqSavedPayload.name).toBe('Dirty JSON + Blurred Dataset')
+    expect(seqSavedPayload.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nEU_blurred_dirty\nCA\n""' })
+    expect(seqSavedPayload.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // Mid-flight Save race with blurred cell commit while jsonDirty === true:
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => new Promise(resolve => {
+      resolveDirtyBlurSave = () => resolve({
+        id: 'saved-dirty-blurred-race',
+        name: (payload as ScriptDefinition).name,
+        script: payload,
+        content_revision: 'rev-dirty-race-1',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      })
+    }))
+    const onDirtyBlurRaceSave = vi.fn()
+    await act(async () => {
+      root.render(<ScriptEditor key="dirty-json-midflight-blur-save" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" onSave={onDirtyBlurRaceSave} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const raceArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(raceArea, JSON.stringify({ script: reorderedSourcesScript }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectRaceRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectRaceRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const raceRegionsRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(raceRegionsRow2, 'CA_mid_save_blurred')
+      raceRegionsRow2.dispatchEvent(new Event('input', { bubbles: true }))
+      raceRegionsRow2.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    await act(async () => {
+      resolveDirtyBlurSave(undefined)
+      await Promise.resolve()
+    })
+    expect(onDirtyBlurRaceSave).toHaveBeenCalledTimes(1)
+    const raceMeta = onDirtyBlurRaceSave.mock.calls[0]?.[1] as { laterEdits?: boolean; retainedDraft?: ScriptDefinition; retainedJsonText?: string } | undefined
+    expect(raceMeta?.laterEdits).toBe(true)
+    expect(raceMeta?.retainedJsonText).toBeUndefined()
+    expect(raceMeta?.retainedDraft?.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nUS\nCA_mid_save_blurred' })
+    expect(raceMeta?.retainedDraft?.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // 15. Round 18 regressions:
+    // (a) Dirty JSON + blurred cell edit keeps 'Undo structural edit' disabled, blocks Ctrl+Z, and blocks Data-and-parameters structural actions from wiping dirty JSON.
+    // (b) Same-tick changeJsonDraft + Save and same-tick 'Discard JSON edits' + Save read live JSON draft refs synchronously.
+    // (c) Dirty JSON + dataset history + same-tick cell focusout + Validate preserves dataSourceHistory.
+    // (d) Refused Remove row / Undo on a JSON-modified dataset keeps staged unblurred grid cell edits intact.
+    await act(async () => {
+      root.render(<ScriptEditor key="round18-guards-and-live-refs" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    // Record a dataset history entry on 'users' first (+ Row), then dirty Script JSON by changing script.name and modifying 'regions' only.
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addRowUsersInitialBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowUsersInitialBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r18JsonArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const r18ModifiedRegionsScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      name: 'Dirty JSON Guarded Name',
+      data_sources: [
+        { ...twoSourcesScript.data_sources![0]!, inline_data: 'username\nalice\nbob\n""' },
+        { ...twoSourcesScript.data_sources![1]!, inline_data: 'region\nAPAC_json_only\nCA' },
+      ],
+    }
+    await act(async () => {
+      changeTextareaValue(r18JsonArea, JSON.stringify({ script: r18ModifiedRegionsScript }, null, 2))
+      await Promise.resolve()
+    })
+
+    // Switch back to Data and parameters -> Datasets -> 'users' (unchanged in dirty JSON) and blur a cell edit so editorHistory.past becomes non-empty while jsonDirty === true.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const selectR18UsersBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('users'))!
+    await act(async () => { selectR18UsersBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const r18UsersRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(r18UsersRow1, 'alice_dirty_guarded')
+      r18UsersRow1.dispatchEvent(new Event('input', { bubbles: true }))
+      r18UsersRow1.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    // (15a) 'Undo structural edit' must remain disabled while jsonDirty === true, and Ctrl+Z + 'Add dataset' must be blocked without wiping dirty JSON!
+    const undoStructuralBtn = findButtonByText(container, 'Undo structural edit')!
+    expect(undoStructuralBtn.disabled).toBe(true)
+    await act(async () => {
+      container.querySelector('.script-editor')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+      findButtonByText(container, 'Add dataset')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or reset your Source changes first')
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(2)
+
+    // (15d) Switch to 'regions' (which was modified in unapplied Script JSON), stage an unblurred cell draft, and click Remove row 1:
+    // mutateDataSource refuses because 'regions' has unapplied JSON edits, AND the staged cell draft stays intact!
+    const selectR18RegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectR18RegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const r18RegionsRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      r18RegionsRow1.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(r18RegionsRow1, 'US_staged_preserved')
+      r18RegionsRow1.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const removeR18RegionsRow1 = container.querySelector<HTMLButtonElement>('button[aria-label="Remove row 1"]')!
+    await act(async () => {
+      removeR18RegionsRow1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or discard your Script JSON dataset edits before editing this dataset.')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')?.value).toBe('US_staged_preserved')
+    // Clear the staged draft on regions before testing validation on users:
+    await act(async () => {
+      const currentInput = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(currentInput, 'US')
+      currentInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // (15c) Select 'users' again (which has dataSourceHistory entries), blur a cell edit AND click 'Recheck script readiness' in the SAME tick while jsonDirty === true:
+    // validation commits the resolved draft AND preserves dataSourceHistory on 'users' so dataset Undo remains enabled!
+    await act(async () => { selectR18UsersBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    apiMock.validateDraftScript.mockImplementationOnce(async (_draft: unknown, _projectId?: unknown, _folderId?: unknown, _vars?: unknown, opts?: { fingerprint?: string }) => ({
+      valid: true,
+      issues: [],
+      warnings: [],
+      validated_draft_fingerprint: opts?.fingerprint,
+    }))
+    const r18UsersRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(r18UsersRow2, 'bob_same_tick_validate')
+      r18UsersRow2.dispatchEvent(new Event('input', { bubbles: true }))
+      r18UsersRow2.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const usersUndoBtnAfterValidate = Array.from(container.querySelectorAll('.parameter-editor button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(usersUndoBtnAfterValidate).toBeTruthy()
+    expect(usersUndoBtnAfterValidate.disabled).toBe(false)
+
+    // (15b) Same-tick changeJsonDraft + Save Script AND same-tick 'Discard JSON edits' + Save Script:
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementation((payload: unknown) => Promise.resolve({
+      id: 'saved-r18-sync-json',
+      name: (payload as ScriptDefinition).name,
+      script: payload,
+      content_revision: 'rev-r18-sync-1',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }))
+    await act(async () => {
+      root.render(<ScriptEditor key="round18-same-tick-json-change-and-reset" initialScript={twoSourcesScript} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const syncJsonArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(syncJsonArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Discarded Same Tick Name' } }, null, 2))
+      await Promise.resolve()
+    })
+    // Click 'Discard JSON edits' and 'Save Script' in the SAME tick: must save 'Combine Two Sources' (NOT 'Discarded Same Tick Name')!
+    await act(async () => {
+      findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect((apiMock.createScript.mock.calls[0]?.[0] as ScriptDefinition)?.name).toBe(twoSourcesScript.name)
+
+    // Same-tick changeJsonDraft + Save Script on a fresh editor: must save 'Same Tick Edited JSON Name'!
+    apiMock.createScript.mockClear()
+    await act(async () => {
+      root.render(<ScriptEditor key="round18-same-tick-json-change-only" initialScript={twoSourcesScript} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const sameTickEditArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(sameTickEditArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Same Tick Edited JSON Name' } }, null, 2))
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect((apiMock.createScript.mock.calls[0]?.[0] as ScriptDefinition)?.name).toBe('Same Tick Edited JSON Name')
+
+    // 16. Round 19 & Round 20 regressions:
+    // (a) Same-tick JSON edit + Download on a stored script exports the live modified draft rather than calling api.downloadScript(scriptId),
+    //     and same-tick 'Discard JSON edits' + Download transitions isLiveScriptEditorDirty back to false and calls api.downloadScript(scriptId).
+    // (b) Structural/field mutators (+ Add Action, Deep scan, Script name input) are blocked/disabled while jsonDirty === true.
+    // (c) Same-tick JSON edit + F5 Debug Run on a stored script sends the live modified script body, while same-tick invalid->valid JSON
+    //     introducing an unprobed secret waits on the secret probe instead of falling through replayStartGate.
+    apiMock.downloadScript.mockClear()
+    apiMock.suggestParameterization.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round19-stored-live-dirty-and-guards"
+            initialWorkspace="author"
+            scriptId="saved-r19-stored"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r19StoredArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r19StoredArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Same Tick Stored Download Name' } }, null, 2))
+      findButtonByText(container, 'Download')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.downloadScript).not.toHaveBeenCalled()
+
+    // While jsonDirty === true, Script name input and Author Runtime settings controls are disabled, and '+ Add Action' + 'Deep scan' are blocked unconditionally:
+    const sideScriptNameInput = container.querySelector<HTMLInputElement>('.side-panel-script-name input')!
+    expect(sideScriptNameInput).toBeTruthy()
+    expect(sideScriptNameInput.disabled).toBe(true)
+    await act(async () => { findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await flushReact()
+    expect(container.textContent).toContain('Apply or discard your DSL JSON edits before changing runtime settings here.')
+    expect(container.querySelector('fieldset.runtime-readonly-fieldset[disabled]')).toBeTruthy()
+    await act(async () => {
+      findButtonByText(container, '+ Add Action')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or reset your Source changes first, then change the steps.')
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, '+ Add parameter')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const deepScanBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Deep scan')!
+    expect(deepScanBtn).toBeTruthy()
+    await act(async () => { deepScanBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(apiMock.suggestParameterization).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Apply or reset your Source changes first, then change the steps.')
+
+    // Same-tick 'Discard JSON edits' + Download on the stored script transitions live dirty state back to false and calls api.downloadScript:
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    apiMock.downloadScript.mockClear()
+    await act(async () => {
+      findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findButtonByText(container, 'Download')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.downloadScript).toHaveBeenCalledWith('saved-r19-stored')
+
+    // (16c) Same-tick JSON edit + F5 Debug Run on a stored script sends the live modified script body unconditionally:
+    apiMock.startScriptDebugSession.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round19-stored-same-tick-debug-run"
+            initialWorkspace="author"
+            scriptId="saved-r19-debug"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r19DebugArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r19DebugArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Same Tick Stored Debug Name' } }, null, 2))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+    const [debugScriptId, debugReq] = apiMock.startScriptDebugSession.mock.calls[0] as [string, { script?: ScriptDefinition }]
+    expect(debugScriptId).toBe('saved-r19-debug')
+    expect(debugReq.script?.name).toBe('Same Tick Stored Debug Name')
+
+    // (16d) Non-vacuous waiting -> ready vs waiting -> checking-secrets F5 transitions:
+    // First prove '{broken-json' -> valid non-secret JSON + same-tick F5 DOES invoke startScriptDebugSession (proving F5 is NOT dropped by stale shortcut.disabled):
+    apiMock.startScriptDebugSession.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round21-invalid-to-valid-ready-f5"
+            initialWorkspace="author"
+            scriptId="saved-r21-ready"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r21ReadyArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r21ReadyArea, '{broken-json')
+      await Promise.resolve()
+    })
+    await flushReact()
+    await act(async () => {
+      changeTextareaValue(r21ReadyArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Recovered From Broken JSON' } }, null, 2))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+    expect((apiMock.startScriptDebugSession.mock.calls[0]?.[1] as { script?: ScriptDefinition })?.script?.name).toBe('Recovered From Broken JSON')
+
+    // Now prove '{broken-json' -> valid JSON introducing an unprobed secret + same-tick F5 blocks on live secret checking (without JSON parse error) and probes the secret on flush:
+    apiMock.startScriptDebugSession.mockClear()
+    apiMock.getProjectSecretStatuses.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round20-invalid-to-valid-secret-gate"
+            initialWorkspace="author"
+            scriptId="saved-r20-gate"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r20GateArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r20GateArea, '{broken-json')
+      await Promise.resolve()
+    })
+    await flushReact()
+    const scriptWithUnprobedSecret: ScriptDefinition = {
+      ...twoSourcesScript,
+      actions: [{
+        ...twoSourcesScript.actions[0]!,
+        headers: { Authorization: 'Bearer {{secret.UNPROBED_SAME_TICK_SECRET}}' },
+      }],
+    }
+    await act(async () => {
+      changeTextareaValue(r20GateArea, JSON.stringify({ script: scriptWithUnprobedSecret }, null, 2))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).not.toHaveBeenCalled()
+    await flushReact()
+    expect(apiMock.getProjectSecretStatuses).toHaveBeenCalledWith('project-1', ['UNPROBED_SAME_TICK_SECRET'])
+
+    // Also prove '{broken-json' -> 'Discard JSON edits' + same-tick F5 recomputes the clean stored script's secret gate (does NOT reuse stale jsonDirty/jsonParseMessage state):
+    apiMock.startScriptDebugSession.mockClear()
+    apiMock.getScriptSecretStatus.mockResolvedValueOnce({
+      script_id: 'saved-r21-discard-secret',
+      project_id: 'project-1',
+      required: ['STORED_ONLY_SECRET'],
+      configured: [],
+      missing: ['STORED_ONLY_SECRET'],
+      secrets: [{ name: 'STORED_ONLY_SECRET', configured: false }],
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+    })
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round21-discard-broken-json-restores-stored-secret-gate"
+            initialWorkspace="author"
+            scriptId="saved-r21-discard-secret"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r21DiscardArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r21DiscardArea, '{broken-json')
+      await Promise.resolve()
+    })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).not.toHaveBeenCalled()
+  }, 15_000)
+
+  it('guards same-tick Cmd/Ctrl+S on live catalog field draft problems', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [{ type: 'catalog_test', protocols: ['http'], summary: 'An action with JSON options.', fields: [{ name: 'params.options', kind: 'object' }] }],
+    })
+    try {
+      const catalogScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [{ name: 'Options', type: 'catalog_test', target: '', params: { options: { old: 'value' } } }],
+      }
+      apiMock.updateScript.mockClear()
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <ScriptEditor
+              key="round23-live-catalog-field-save"
+              scriptId="saved-r23-catalog"
+              initialScript={catalogScript}
+              projectId="project-1"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushReact()
+      const fieldInput = () => container.querySelector<HTMLTextAreaElement>('.catalog-action-form textarea')!
+      const blockedSaveKeydown = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+      await act(async () => {
+        changeTextareaValue(fieldInput(), '{"next":')
+        fieldInput().dispatchEvent(blockedSaveKeydown)
+        await Promise.resolve()
+      })
+      expect(blockedSaveKeydown.defaultPrevented).toBe(false)
+      await flushReact()
+      expect(apiMock.updateScript).not.toHaveBeenCalled()
+
+      // Now fix the invalid catalog field draft and press Cmd/Ctrl+S in the same tick -> saves cleanly:
+      const allowedSaveKeydown = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+      await act(async () => {
+        changeTextareaValue(fieldInput(), '{"next":"saved-same-tick"}')
+        fieldInput().dispatchEvent(allowedSaveKeydown)
+        await Promise.resolve()
+      })
+      expect(allowedSaveKeydown.defaultPrevented).toBe(true)
+      await flushReact()
+      expect(apiMock.updateScript).toHaveBeenCalledTimes(1)
+      expect((apiMock.updateScript.mock.calls[0]?.[1] as ScriptDefinition)?.actions?.[0]?.params).toEqual({
+        options: { next: 'saved-same-tick' },
+      })
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
+  })
+
+  it.each(['Step over block', 'Finish loop', 'Stop debugger'])('cancels CommandPalette %s trigger and same-tick debug shortcuts before React commits a WebSocket state change', async commandLabel => {
+    apiMock.stepScriptDebugSession.mockClear()
+    apiMock.stopScriptDebugSession.mockClear()
+    apiMock.resumeScriptDebugSession.mockClear()
+    apiMock.pauseScriptDebugSession.mockClear()
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      replay_session_id: 'debug-session-1',
+      debug_session_id: 'debug-session-1',
+      session: heldDebugSession('10'),
+    })
+    apiMock.getScriptDebugSession.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            scriptId="script-1"
+            initialScript={initialScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => {
+      findDebuggerRunButton(container)!.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+
+    const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (message: unknown) => void }).onMessage
+
+    // First verify same-tick WebSocket resumed -> F5 / F10 / F11 / Shift+F11 BEFORE React commits a re-render:
+    const resumedSession = {
+      ...heldDebugSession('11'),
+      status: 'running',
+      runtime_state: { ...heldDebugSession('11').runtime_state, state: 'unavailable', reason: 'not_paused', snapshot: null },
+    }
+    const sameTickF5 = new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true })
+    const sameTickF10 = new KeyboardEvent('keydown', { key: 'F10', bubbles: true, cancelable: true })
+    const sameTickF11 = new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })
+    const sameTickShiftF11 = new KeyboardEvent('keydown', { key: 'F11', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      socket()({ type: 'script_debug_resumed', debug_session_id: 'debug-session-1', session: resumedSession })
+      window.dispatchEvent(sameTickF5)
+      window.dispatchEvent(sameTickF10)
+      window.dispatchEvent(sameTickF11)
+      window.dispatchEvent(sameTickShiftF11)
+    })
+    expect(sameTickF10.defaultPrevented).toBe(false)
+    expect(sameTickF11.defaultPrevented).toBe(false)
+    expect(sameTickShiftF11.defaultPrevented).toBe(false)
+    expect(apiMock.resumeScriptDebugSession).not.toHaveBeenCalled()
+    expect(apiMock.pauseScriptDebugSession).not.toHaveBeenCalled()
+    expect(apiMock.stepScriptDebugSession).not.toHaveBeenCalled()
+
+    // Re-pause the session, open CommandPalette, and fire socket(completed) inside an earlier FIFO setTimeout(0)
+    // so CommandPalette's setTimeout(0) callback executes BEFORE act() flushes React's re-render:
+    await act(async () => {
+      socket()({ type: 'script_debug_paused', debug_session_id: 'debug-session-1', session: heldDebugSession('12') })
+    })
+    await flushReact()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }))
+    })
+    const palette = document.body.querySelector('[role="dialog"][aria-label="Command palette"]')!
+    expect(palette).toBeTruthy()
+    const option = Array.from(palette.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find(el => el.querySelector('.command-palette-item-label')?.textContent === commandLabel)!
+    expect(option).toBeTruthy()
+
+    const ended = {
+      ...heldDebugSession('13'),
+      status: 'completed',
+      completed_at: '2026-10-04T00:00:02Z',
+      runtime_state: { ...heldDebugSession('13').runtime_state, state: 'unavailable', reason: 'session_terminal', snapshot: null },
+    }
+    const sameTickShiftF5 = new KeyboardEvent('keydown', { key: 'F5', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      window.setTimeout(() => {
+        socket()({ type: 'script_debug_completed', debug_session_id: 'debug-session-1', session: ended })
+      }, 0)
+      option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      await new Promise(resolve => window.setTimeout(resolve, 0))
+      window.dispatchEvent(sameTickShiftF5)
+    })
+    expect(sameTickShiftF5.defaultPrevented).toBe(false)
+    await flushReact()
+    expect(apiMock.stepScriptDebugSession).not.toHaveBeenCalled()
+    expect(apiMock.stopScriptDebugSession).not.toHaveBeenCalled()
+  })
+
+  it('resolves same-tick structural edits + Cmd/Ctrl+S with unapplied Aura envelope drafts and disables Shift+F5 immediately on native replay dismiss', async () => {
+    await import('./ActionBodyWorkspace')
+    const message = JSON.stringify({ actions: [{ id: '1;a', descriptor: 'aura://RecordUiController/ACTION$getRecord', params: { recordId: '001OLD' } }] })
+    const auraBody = `message=${encodeURIComponent(message)}&aura.token={{var.aura_token}}`
+    const auraScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { ...initialScript.actions[0], name: 'Open Cart', target: '/cart' },
+        { name: 'Aura_Record', type: 'request', method: 'POST', target: '/aura', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: auraBody },
+      ],
+    }
+    window.localStorage.setItem('scriptEditorCenterTabs:saved-r24-aura', JSON.stringify({ tabs: ['script-json', 'request-body'], activeTabId: 'request-body' }))
+    apiMock.updateScript.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round24-aura-live-placed-on"
+            scriptId="saved-r24-aura"
+            initialScript={auraScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const actionRow = (name: string) => Array.from(container.querySelectorAll<HTMLElement>('.action-item')).find(row => row.textContent?.includes(name))
+    await act(async () => {
+      actionRow('Aura_Record')?.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    const params = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+    expect(params).toBeTruthy()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(params, '{"recordId":"001MOVED_SAME_TICK"}')
+      params.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flushReact()
+
+    // Delete 'Open Cart' (remapping Aura_Record from action:1 -> action:0) AND dispatch Cmd/Ctrl+S in the SAME synchronous turn before React commits:
+    const saveKeydown = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      actionRow('Open Cart')?.querySelector<HTMLButtonElement>('[aria-label="Delete action"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(saveKeydown)
+      await Promise.resolve()
+    })
+    expect(saveKeydown.defaultPrevented).toBe(true)
+    await flushReact()
+    expect(apiMock.updateScript).toHaveBeenCalledTimes(1)
+    const savedPayload = apiMock.updateScript.mock.calls[0]?.[1] as ScriptDefinition
+    expect(savedPayload.actions).toHaveLength(1)
+    expect(savedPayload.actions[0].name).toBe('Aura_Record')
+    const decodedMessage = decodeURIComponent(savedPayload.actions[0].body!.split('&')[0].slice('message='.length))
+    expect(JSON.parse(decodedMessage).actions[0].params).toEqual({ recordId: '001MOVED_SAME_TICK' })
+
+    // Also verify native browser replay Close (onDismissNativeReplay) + same-tick Shift+F5 disables Stop immediately without render-closure OR-fallback:
+    apiMock.stopBrowserReplaySession.mockClear()
+    apiMock.startDraftBrowserReplaySession.mockResolvedValueOnce({
+      replay_session_id: 'native-r24-1',
+      session: {
+        id: 'native-r24-1',
+        group: 'Native Flow-browser-replay',
+        protocol: 'browser',
+        status: 'running',
+        current_event_index: 0,
+        started_at: '2026-05-14T20:00:00Z',
+        events: [],
+      },
+    })
+    apiMock.getBrowserReplaySession.mockResolvedValue({
+      session: {
+        id: 'native-r24-1',
+        group: 'Native Flow-browser-replay',
+        protocol: 'browser',
+        status: 'running',
+        current_event_index: 0,
+        started_at: '2026-05-14T20:00:00Z',
+        events: [],
+      },
+    })
+    const browserDraft: ScriptDefinition = {
+      name: 'Native Flow',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open storefront', type: 'navigate', target: 'https://shop.example.test' }],
+    }
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider key="round24-native-dismiss-stop">
+          <ScriptEditor initialScript={browserDraft} projectId="project-1" initialWorkspace="debug" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const runNativeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Native browser replay"] button'))
+      .find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+    expect(runNativeBtn).toBeTruthy()
+    await act(async () => {
+      runNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    const closeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="replay-progress"] button'))
+      .find(btn => btn.textContent?.trim() === 'Close')!
+    expect(closeBtn).toBeTruthy()
+    const shiftF5AfterDismiss = new KeyboardEvent('keydown', { key: 'F5', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      closeBtn.click()
+      window.dispatchEvent(shiftF5AfterDismiss)
+    })
+    expect(shiftF5AfterDismiss.defaultPrevented).toBe(false)
+    expect(apiMock.stopBrowserReplaySession).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps debugBreakpoints, authorCodeFocus, and workspaceTab Escape synchronous across same-tick mutations', async () => {
+    // (1) Structural delete + same-tick F9 + same-tick F5 preserves remapped breakpoints and targets the remapped authorCodeFocus:
+    const threeStepScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { ...initialScript.actions[0], name: 'Step_A', target: '/a' },
+        { ...initialScript.actions[0], name: 'Step_B', target: '/b' },
+        { ...initialScript.actions[0], name: 'Step_C', target: '/c' },
+      ],
+    }
+    apiMock.startScriptDebugSession.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider key="round25-sync-bp-focus-esc">
+          <ScriptEditor scriptId="saved-r25" initialScript={threeStepScript} projectId="project-1" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const actionRow = (name: string) => Array.from(container.querySelectorAll<HTMLElement>('.action-item')).find(row => row.textContent?.includes(name))
+
+    // Select Step_C (index 2) and press F9 to set a breakpoint on Step_C, then select Step_B (index 1):
+    await act(async () => {
+      actionRow('Step_C')?.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      actionRow('Step_B')?.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+
+    // In one synchronous turn before React commits:
+    // - Delete Step_A (index 0) -> Step_B shifts 1->0, Step_C's breakpoint shifts 2->1
+    // - Press F9 -> toggles breakpoint on selected Step_B (now index 0, NOT Step_C at index 1!)
+    // - Press F5 -> starts debug session with BOTH breakpoints [{ action_index: 1 }, { action_index: 0 }]
+    await act(async () => {
+      actionRow('Step_A')?.querySelector<HTMLButtonElement>('[aria-label="Delete action"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+    const sentBps = (apiMock.startScriptDebugSession.mock.calls[0]?.[1] as { breakpoints?: Array<{ phase: string; action_index: number }> })?.breakpoints
+    expect(sentBps).toEqual([
+      { phase: 'action', action_index: 1 },
+      { phase: 'action', action_index: 0 },
+    ])
+
+    // (2) Switching Author -> Debug + same-tick Escape returns to Author immediately via workspaceTabRef.current:
+    await act(async () => {
+      findWorkspaceTab(container, 'Author')!.click()
+    })
+    await flushReact()
+    expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => {
+      findWorkspaceTab(container, 'Debug')!.click()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('keeps + Add Action phase, .script-editor Cmd/Ctrl+Z workspace guard, and inspectedUsageFocus focusKey synchronous across same-tick transitions', async () => {
+    const scriptWithInit: ScriptDefinition = {
+      ...initialScript,
+      config: { ...initialScript.config, base_url: 'https://api.example.com/{{param.session_id}}' },
+      init: [{ ...initialScript.actions[0], name: 'Init_Step_0', target: '/init0' }],
+      actions: [
+        {
+          type: 'http_sequence',
+          name: 'Seq_0',
+          target: '',
+          params: { requests: [{ type: 'request', name: 'Child_Req_0', method: 'GET', target: '/child0' }] },
+        } as unknown as ScriptDefinition['actions'][number],
+      ],
+    }
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor scriptId="saved-r27" initialScript={scriptWithInit} projectId="project-1" initialFocusedSection="parameter-data" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'Action editor')!.click() })
+    await flushReact()
+
+    // Select actions[0] first, then in ONE synchronous tick select Init_Step_0 and click '+ Add Action':
+    const selectRow = (label: string) => (
+      Array.from(container.querySelectorAll<HTMLElement>('nav[aria-label="Script outline"] [role="treeitem"]')).find(el => el.textContent?.includes(label))
+      || Array.from(container.querySelectorAll<HTMLElement>('.action-item')).find(row => row.textContent?.includes(label))?.querySelector<HTMLElement>('.action-row-select-btn')
+    )
+    await act(async () => {
+      selectRow('Seq_0')!.click()
+    })
+    await flushReact()
+    const addActionBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.author-edit-toolbar button')).find(btn => btn.textContent?.includes('+ Add Action'))!
+    await act(async () => {
+      selectRow('Init_Step_0')!.click()
+      addActionBtn().click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    const insertDialog = document.body.querySelector<HTMLElement>('.author-insert-dialog')!
+    expect(insertDialog).toBeTruthy()
+    expect((insertDialog.querySelector('select[aria-label="Phase"]') as HTMLSelectElement).value).toBe('init')
+    expect((insertDialog.querySelector('select[aria-label="Placement"]') as HTMLSelectElement).value).toBe('after')
+    const nameInput = Array.from(insertDialog.querySelectorAll<HTMLInputElement>('label input')).find(inp => inp.type !== 'search' && inp.name !== 'target')!
+    const targetInput = insertDialog.querySelector<HTMLInputElement>('input[name="target"]')!
+    await act(async () => {
+      changeInputValue(nameInput, 'Init_Step_1')
+      changeInputValue(targetInput, '/init1')
+    })
+    await act(async () => {
+      Array.from(insertDialog.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Insert action')!.click()
+    })
+    await flushReact()
+
+    // Verify + Add Action inserted into init (init has 2 steps, actions still has 1):
+    await act(async () => { findCenterTab(container, 'DSL')!.click() })
+    await flushReact()
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await flushReact()
+    const dslPanel = () => container.querySelector<HTMLElement>(`#${findCenterTab(container, 'DSL')!.getAttribute('aria-controls')}`)!
+    const readDslScript = () => (JSON.parse(dslPanel().querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value) as { script: ScriptDefinition }).script
+    expect(readDslScript().init).toHaveLength(2)
+    expect(readDslScript().actions).toHaveLength(1)
+    await act(async () => { findCenterTab(container, 'Action editor')!.click() })
+    await flushReact()
+
+    // Author -> Debug + same-tick Meta+Z on .script-editor must NOT undo while entering Debug:
+    const editorRoot = container.querySelector<HTMLElement>('.script-editor')!
+    let blockedUndo!: KeyboardEvent
+    await act(async () => {
+      findWorkspaceTab(container, 'Debug')!.click()
+      blockedUndo = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })
+      editorRoot.dispatchEvent(blockedUndo)
+    })
+    await flushReact()
+    expect(blockedUndo.defaultPrevented).toBe(false)
+    expect(readDslScript().init).toHaveLength(2)
+
+    // Debug -> Author + same-tick Meta+Z on .script-editor MUST undo immediately upon returning to Author:
+    let allowedUndo!: KeyboardEvent
+    await act(async () => {
+      findWorkspaceTab(container, 'Author')!.click()
+      allowedUndo = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })
+      editorRoot.dispatchEvent(allowedUndo)
+    })
+    await flushReact()
+    expect(allowedUndo.defaultPrevented).toBe(true)
+    await act(async () => { findCenterTab(container, 'DSL')!.click() })
+    await flushReact()
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await flushReact()
+    expect(readDslScript().init).toHaveLength(1)
+
+    // Expand Seq_0 so Child_Req_0 has a non-empty authorCodeFocus.key, select Child_Req_0, open Data & Parameters -> Usage,
+    // then in ONE synchronous tick select Init_Step_0 (key -> undefined) AND click the config.base_url usage jump:
+    const expandSeqBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.action-name-toggle')).find(btn => btn.textContent?.trim() === 'Seq_0')
+    expect(expandSeqBtn).toBeTruthy()
+    await act(async () => { expandSeqBtn!.click() })
+    await flushReact()
+    const childRowBtn = Array.from(container.querySelectorAll<HTMLElement>('.action-item-nested'))
+      .find(row => row.textContent?.includes('Child_Req_0'))
+      ?.querySelector<HTMLElement>('.action-row-select-btn')
+    expect(childRowBtn).toBeTruthy()
+    await act(async () => { childRowBtn!.click() })
+    await flushReact()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[role="tab"][aria-controls*="parameter-data"]')!.click() })
+    await flushReact()
+    const usageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]')).find(tab => tab.textContent?.trim() === 'Usage')!
+    expect(usageTab).toBeTruthy()
+    await act(async () => { usageTab.click() })
+    await flushReact()
+    const configUsageBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.parameter-usage-cell-btn')).find(btn => btn.textContent?.trim() === 'config.base_url')!
+    expect(configUsageBtn).toBeTruthy()
+    await act(async () => {
+      selectRow('Init_Step_0')!.click()
+      configUsageBtn.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.editor-toast.success')?.textContent).toContain('Parameter reference: config.base_url')
+    expect(dslPanel().querySelector('.script-code-title > span')?.textContent).toBe('Parameter: session_id (1 occurrence) · config.base_url')
+  })
+
+  it('blocks Run to selected action immediately when a same-tick socket message resumes the paused debugger', async () => {
+    const script = { ...initialScript, actions: [...initialScript.actions, { name: 'Run To target', type: 'GET', target: '/target' }] }
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({ session: heldDebugSession('10') })
+    apiMock.getScriptDebugSession.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor scriptId="script-1" initialScript={script} projectId="project-1" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await act(async () => {
+      findDebuggerRunButton(container)!.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    await act(async () => {
+      debugOutlineRow(container, 'Run To target')!.click()
+    })
+    await flushReact()
+    const runToBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Run to selected action')!
+    expect(runToBtn).toBeTruthy()
+    expect(runToBtn.disabled).toBe(false)
+
+    const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (message: unknown) => void }).onMessage
+    const resumed = {
+      ...heldDebugSession('11'),
+      status: 'running',
+      runtime_state: { ...heldDebugSession('11').runtime_state, state: 'unavailable', reason: 'not_paused', snapshot: null },
+    }
+    // Fire socket(resumed) and click 'Run to selected action' in the SAME tick before React commits:
+    await act(async () => {
+      socket()({ type: 'script_debug_resumed', debug_session_id: 'debug-session-1', session: resumed })
+      runToBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+    expect(apiMock.resumeScriptDebugSession).not.toHaveBeenCalled()
+  })
+
+  it('blocks concurrent Run native browser replay immediately when F5 starts a replay in the same tick', async () => {
+    const browserTwoStep: ScriptDefinition = {
+      name: 'Browser Native Guard',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open home', type: 'navigate', target: 'https://shop.example.test' }],
+    }
+    apiMock.startDraftScriptDebugSession.mockResolvedValueOnce({
+      replay_session_id: 'debug-session-2',
+      debug_session_id: 'debug-session-2',
+      session: { ...heldDebugSession('20'), protocol: 'browser' },
+    })
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor initialScript={browserTwoStep} projectId="project-1" initialWorkspace="debug" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const runNativeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Native browser replay"] button'))
+      .find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+    expect(runNativeBtn).toBeTruthy()
+    expect(runNativeBtn.disabled).toBe(false)
+    // Press F5 (synchronously sets latestStateRef.current.replayDebug.replaying = true) AND click Run native browser replay in the SAME tick before React disables the button:
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }))
+      runNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(apiMock.startDraftScriptDebugSession).toHaveBeenCalledTimes(1)
+    expect(apiMock.startDraftBrowserReplaySession).not.toHaveBeenCalled()
+  })
+
   it('omits the center remove row from the selected parameter detail', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} initialFocusedSection="parameter-data" />)
@@ -6920,6 +9309,118 @@ describe('ScriptEditor', () => {
       findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')?.value).toContain('Users.dat')
+  })
+
+  describe('opening focus from a link', () => {
+    const focusScript = (): ScriptDefinition => ({
+      ...initialScript,
+      actions: [
+        ...initialScript.actions,
+        { name: 'Read', type: 'request', method: 'GET', target: '/a/{{data.accounts.id}}/o/{{data.orders.id}}' } as unknown as ScriptDefinition['actions'][number],
+      ],
+      parameters: [
+        { name: 'username', type: 'file', update: 'each_iteration', selection: 'sequential', on_exhaustion: 'wrap', data_source: 'users', column: 'username' },
+        { name: 'Order_Id', type: 'counter', start: 1, end: 9, step: 1 } as unknown as NonNullable<ScriptDefinition['parameters']>[number],
+        { name: 'region', type: 'file', update: 'each_iteration', selection: 'sequential', on_exhaustion: 'wrap', data_source: 'regions', column: 'code' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', path: 'Users.dat', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice' },
+        { name: 'regions', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'code\neu' },
+      ],
+    })
+    const pressedSection = () => container.querySelector('[aria-label="Data workspace section"] button[aria-pressed="true"]')?.textContent || ''
+    const currentParameter = () => container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent || ''
+
+    it('selects the named parameter and wins over a dataset name', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="region" initialFocusedDataSourceName="users" />)
+      })
+      expect(pressedSection()).toMatch(/^Parameters/)
+      expect(currentParameter()).toContain('region')
+      expect((container.querySelector('select[aria-label="Data source for region"]') as HTMLSelectElement | null)?.value).toBe('regions')
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="order_id" />)
+      })
+      expect(currentParameter()).toContain('Order_Id')
+    })
+
+    it('says so when the named parameter is not in the script', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="missing" />)
+      })
+      expect(container.textContent).toContain('The link names the parameter missing, which this script does not have. The data tab is shown instead.')
+      // Picking a parameter settles the link's error.
+      const regionButton = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button')).find(button => button.textContent?.includes('region'))!
+      await act(async () => regionButton.click())
+      expect(container.textContent).not.toContain('The link names the parameter missing')
+    })
+
+    it('clears the link error when the author picks a section', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="missing" />)
+      })
+      expect(container.textContent).toContain('The link names the parameter missing')
+      const datasetsSection = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button')).find(button => button.textContent?.startsWith('Datasets'))!
+      await act(async () => datasetsSection.click())
+      expect(container.textContent).not.toContain('The link names the parameter missing')
+    })
+
+    it('applies a link to a retained unsaved draft, which then does not jump to its first problem', async () => {
+      const saved = focusScript()
+      const draft = { ...focusScript(), description: 'unsaved edits' }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-draft" initialScript={saved} initialRetainedDraft={draft} initialFocusedParameterName="region" initialFocusRequest={1} />)
+      })
+      await flushReact()
+      expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+      expect(currentParameter()).toContain('region')
+    })
+
+    it('keeps the dataset the link names when its parameter is missing', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedDataSourceName="regions" initialFocusedParameterName="missing" />)
+      })
+      expect(pressedSection()).toMatch(/^Datasets/)
+      expect(container.querySelector('section[aria-label="Dataset regions"]')).not.toBeNull()
+      expect(container.textContent).toContain('The link names the parameter missing')
+    })
+
+    it('selects the named run-time name, and ignores a name the script neither holds nor reads', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedDataSourceName="orders" />)
+      })
+      expect(pressedSection()).toMatch(/^Shared|^Supplied/)
+      expect(container.querySelector('nav[aria-label="Run-time data selection"] button[aria-current="true"]')?.textContent).toContain('orders')
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedDataSourceName="nowhere" />)
+      })
+      expect(pressedSection()).toMatch(/^Parameters/)
+    })
+
+    it('applies a new request for the open script once, and not the same request again', async () => {
+      const script = focusScript()
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={script} initialFocusedParameterName="region" initialFocusRequest={1} />)
+      })
+      expect(currentParameter()).toContain('region')
+      // The author moves on; the same request re-rendered does not pull them back.
+      const usernameButton = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button')).find(button => button.textContent?.includes('username'))!
+      await act(async () => usernameButton.click())
+      expect(currentParameter()).toContain('username')
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={script} initialFocusedParameterName="region" initialFocusRequest={1} />)
+      })
+      expect(currentParameter()).toContain('username')
+      // The same link followed again is a new request, and applies again.
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={script} initialFocusedParameterName="region" initialFocusRequest={2} />)
+      })
+      expect(currentParameter()).toContain('region')
+    })
   })
 
   it('saves a focused parameter-grid edit in the exact keyboard-save snapshot and keeps it undoable', async () => {
@@ -7361,7 +9862,14 @@ describe('ScriptEditor', () => {
   })
 
   it.each(['script', 'project'])('clears isolated sandbox inputs when switching %s scope', async scope => {
-    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />))
+    const liveTableScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        ...initialScript.actions,
+        { name: 'Take work', type: 'live_table', target: '', params: { alias: 'work', operation: 'pop', result_prefix: 'taken' } },
+      ],
+    }
+    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={liveTableScript} projectId="project-1" />))
     await act(async () => findOpenDebuggerButton(container)!.click())
     await act(async () => container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')!.click())
     const seedText = JSON.stringify([{ alias: 'work', columns: ['id'], rows: [{ values: { id: 'private-seed' } }] }])
@@ -7370,9 +9878,9 @@ describe('ScriptEditor', () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, seedText)
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />))
+    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={liveTableScript} projectId="project-1" />))
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Sandbox seeds (JSON)"]')?.value).toBe(seedText)
-    await act(async () => root.render(<ScriptEditor scriptId={scope === 'script' ? 'script-2' : 'script-1'} initialScript={initialScript} projectId={scope === 'project' ? 'project-2' : 'project-1'} />))
+    await act(async () => root.render(<ScriptEditor scriptId={scope === 'script' ? 'script-2' : 'script-1'} initialScript={liveTableScript} projectId={scope === 'project' ? 'project-2' : 'project-1'} />))
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Sandbox seeds (JSON)"]')?.value).toBe('')
   })
 
@@ -7556,8 +10064,26 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
     await act(async () => { findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    const optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
+    let optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
     await act(async () => { optionsButton.click() })
+    // Scripts without live_table actions omit Isolated live tables from Debug options.
+    expect(container.querySelector('[data-testid="debug-section-live-tables"]')).toBeNull()
+
+    const liveTableScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        ...initialScript.actions,
+        { name: 'Take work', type: 'live_table', target: '', params: { alias: 'work', operation: 'pop', result_prefix: 'taken' } },
+      ],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-1" initialScript={liveTableScript} projectId="project-1" />)
+    })
+    await flushReact()
+    optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
+    if (!container.querySelector('#debug-session-options')) {
+      await act(async () => { optionsButton.click() })
+    }
     expect(container.textContent).toContain('Project secret-store values are always hidden. Credentials and other values written in the script are shown in debugger sessions and exports.')
     expect(container.textContent).not.toContain('redacted automatically')
     expect(container.textContent).not.toContain('unredacted credentials')
@@ -7581,6 +10107,7 @@ describe('ScriptEditor', () => {
     expect(optionsButton.textContent).toContain('Debug options (2)')
     // Before any run, the effective configuration already reflects the choice.
     expect(failurePolicy()).toBe('Continue on error')
+    expect(container.querySelector<HTMLDetailsElement>('[data-testid="debug-section-live-tables"]')?.open).toBe(true)
     const seeds = [{ alias: 'work', columns: ['id'], rows: [{ values: { id: 'isolated-input' } }] }]
     const seedInput = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Sandbox seeds (JSON)"]')!
     await act(async () => {
@@ -8026,6 +10553,41 @@ describe('ScriptEditor', () => {
 
     expect(container.textContent).toContain('Debugger session expired. Start a new debug run to continue.')
     expect(container.textContent).toContain('Debugger session expired')
+  })
+
+  it('retires an active debugger session cleanly when polling returns 410 session_host_lost', async () => {
+    apiMock.startDraftScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+      group: 'Checkout Flow-debug',
+      protocol: 'http',
+      started_at: '2026-05-14T20:00:00Z',
+      success: true,
+      events: [],
+    }))
+    apiMock.getScriptDebugSession.mockRejectedValueOnce(new ApiError('session host controller was lost; start a new session', 410, {
+      error: 'session host controller was lost; start a new session',
+      code: 'session_host_lost',
+    }))
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} projectId="project-1" />)
+    })
+
+    const runReplayButton = findDebuggerRunButton(container)
+    expect(runReplayButton).toBeTruthy()
+    if (!runReplayButton) return
+
+    await act(async () => {
+      runReplayButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await flushReact()
+
+    expect(container.textContent).toContain('session host controller was lost')
+    expect(container.textContent).toContain('Session host controller lost')
+    expect(useWebSocketMock).toHaveBeenCalledWith(expect.objectContaining({
+      debugSessionId: 'debug-session-1',
+      enabled: true,
+    }))
   })
 
   it('does not dispatch duplicate replay starts on rapid clicks', async () => {
@@ -8591,7 +11153,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).not.toContain('untrusted-early-value')
     await act(async () => { resolveStart({ session: heldDebugSession() }); await Promise.resolve() })
     await flushReact()
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live Variables')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live variables')!.click())
     expect(container.querySelector('[aria-label="Variable watches"]')?.textContent).toContain('held-value')
     expect(container.querySelector('[aria-label="Variable watches"]')?.textContent).not.toContain('untrusted-early-value')
     expect(apiMock.getScriptDebugSession).toHaveBeenCalledWith('debug-session-1')
@@ -8603,7 +11165,7 @@ describe('ScriptEditor', () => {
     await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />))
     await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
     await flushReact()
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live Variables')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live variables')!.click())
     expect(apiMock.getScriptDebugSession).toHaveBeenCalledWith('debug-session-1')
     expect(container.querySelector('[aria-label="Variable watches"]')?.textContent).toContain('get-authorized-value')
   })
@@ -8615,7 +11177,7 @@ describe('ScriptEditor', () => {
     await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />))
     await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
     await flushReact()
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live Variables')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live variables')!.click())
     expect(container.querySelector('[aria-label="Variable watches"]')?.textContent).toContain('held-value')
     const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (message: unknown) => void }).onMessage
     await act(async () => socket()({ type: 'script_debug_action_started', debug_session_id: 'debug-session-1', session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', state_revision: '9007199254740994', status: 'running' }))
@@ -8716,7 +11278,7 @@ describe('ScriptEditor', () => {
     await act(async () => socket()({ type: 'script_debug_breakpoints_updated', debug_session_id: 'debug-session-1', session: { ...heldDebugSession('12', 'private-value'), breakpoints: requested, runtime_evidence_unavailable: true } }))
     await act(async () => { resolveUpdate({ session: acknowledgement }); await Promise.resolve() })
     expect(apiMock.resumeScriptDebugSession).toHaveBeenCalledWith('debug-session-1')
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live Variables')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live variables')!.click())
     expect(container.querySelector('[aria-label="Variable watches"]')?.textContent).toContain(RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE)
     expect(container.textContent).not.toContain('private-value')
     expect(container.textContent).not.toContain('stale-unmasked-value')
@@ -8731,7 +11293,7 @@ describe('ScriptEditor', () => {
     await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={script} projectId="project-1" />))
     await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
     await flushReact()
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live Variables')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live variables')!.click())
     const frame = container.querySelector<HTMLButtonElement>('[aria-label="Inspect runtime frame 2 source"]')
     expect(frame).not.toBeNull()
     expect(container.querySelector('[aria-label="Inspect runtime frame 1 source"]')).toBeNull()
@@ -8753,7 +11315,7 @@ describe('ScriptEditor', () => {
     const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (message: unknown) => void }).onMessage
     await act(async () => socket()({ type: 'script_debug_paused', debug_session_id: 'debug-session-1', session: heldDebugSession('11', 'new-held-private-value') }))
     await act(async () => { resolveGet({ session: { ...held, runtime_evidence_unavailable: true } }); await Promise.resolve() })
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live Variables')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live variables')!.click())
     expect(container.querySelector('[aria-label="Variable watches"]')?.textContent).toContain(RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE)
     for (const value of ['old-held-private-value', 'new-held-private-value', 'retained-private-body', 'retained-private-value']) expect(container.textContent).not.toContain(value)
     await act(async () => findButtonByTitle(container, 'Download Debug JSON')!.click())
@@ -8781,7 +11343,7 @@ describe('ScriptEditor', () => {
     expect(fullSize).toBeDefined()
     await act(async () => fullSize!.click())
     expect(container.querySelector('[aria-label="Replay Screenshot"]')).not.toBeNull()
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live Variables')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent === 'Live variables')!.click())
     await act(async () => { const select = container.querySelector('[aria-label="Variable watches"] select') as HTMLSelectElement; select.value = 'retained'; select.dispatchEvent(new Event('change', { bubbles: true })) })
     expect(container.querySelector('[aria-label="Variable watches"]')?.textContent).toContain('retained-runtime-value')
     await act(async () => socket()({ type: 'script_debug_condition', debug_session_id: 'foreign-session', runtime_evidence_unavailable: true }))
@@ -9442,7 +12004,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const sourceEditor = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const sourceEditor = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     await act(async () => {
       changeTextareaValue(sourceEditor, sourceEditor.value.replace('/login', '/login?draft=1'))
     })
@@ -9792,10 +12354,10 @@ describe('ScriptEditor', () => {
     const readinessCard = findReadinessCard(container)
     expect(readinessCard?.textContent).toContain('Authoring health')
     expect(readinessCard?.textContent).toContain('Blocked · 58')
-    expect(readinessCard?.textContent).toContain('Data-Source Fit')
+    expect(readinessCard?.textContent).toContain('Data-source fit')
     expect(readinessCard?.textContent).toContain('Unique data usage requires more rows than the data source provides.')
     expect(readinessCard?.textContent).toContain('Source users · Parameter login_email · Column email · 3/10 rows')
-    expect(readinessCard?.textContent).toContain('AI Draft Guardrails')
+    expect(readinessCard?.textContent).toContain('AI draft guardrails')
     expect(readinessCard?.textContent).toContain('AI-generated drafts require replay evidence before promotion.')
     expect(container.querySelector('.editor-feedback-strip')?.textContent || '').not.toContain('Authoring health')
   })
@@ -9864,7 +12426,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(approvalItem?.textContent).toContain('needs evidence')
     expect(approvalItem?.textContent).not.toContain('ready')
-    expect(approvalItem?.querySelector('button')?.disabled).toBe(true)
+    expect(approvalItem?.querySelector('button')).toBeNull()
 
   })
 
@@ -9935,8 +12497,9 @@ describe('ScriptEditor', () => {
     expect(approvalItem?.textContent).toContain('needs evidence')
     expect(approvalItem?.textContent).not.toContain('ready')
     const debugEvidenceItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
-      .find(item => item.textContent?.includes('Debug Evidence'))
+      .find(item => item.textContent?.includes('Debug evidence'))
     expect(debugEvidenceItem?.textContent).toContain('missing')
+    expect(debugEvidenceItem?.querySelector('button')).toBeNull()
   })
 
   it('requires a new replay after a configuration change even when the edited draft revalidates', async () => {
@@ -9970,7 +12533,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const sourceEditor = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const sourceEditor = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     // Only the configuration changes; the actions the replay ran are the same.
     await act(async () => {
       changeTextareaValue(sourceEditor, sourceEditor.value.replace('https://api.example.com', 'https://api2.example.com'))
@@ -9987,7 +12550,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(approvalItem?.textContent).toContain('needs evidence')
     const debugEvidenceItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
-      .find(item => item.textContent?.includes('Debug Evidence'))
+      .find(item => item.textContent?.includes('Debug evidence'))
     expect(debugEvidenceItem?.textContent).toContain('stale')
   })
 
@@ -10016,7 +12579,7 @@ describe('ScriptEditor', () => {
       findCenterTab(container, 'Runtime settings')?.click()
     })
     const debugEvidenceItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
-      .find(item => item.textContent?.includes('Debug Evidence'))
+      .find(item => item.textContent?.includes('Debug evidence'))
     expect(debugEvidenceItem?.textContent).toContain('passed')
     expect(debugEvidenceItem?.textContent).not.toContain('stale')
   })
@@ -10047,14 +12610,14 @@ describe('ScriptEditor', () => {
     const readyApprovalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(readyApprovalItem?.textContent).toContain('ready')
-    expect(readyApprovalItem?.querySelector('button')?.disabled).toBe(false)
+    expect(readyApprovalItem?.querySelector('button')).toBeNull()
     await act(async () => {
       findCenterTab(container, 'DSL')?.click()
     })
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const sourceEditor = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const sourceEditor = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     expect(sourceEditor.value).toContain('/login')
     await act(async () => {
       changeTextareaValue(sourceEditor, sourceEditor.value.replace('/login', '/login?fresh=1'))
@@ -10072,7 +12635,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(approvalItem?.textContent).toContain('needs evidence')
     expect(approvalItem?.textContent).not.toContain('ready')
-    expect(approvalItem?.querySelector('button')?.disabled).toBe(true)
+    expect(approvalItem?.querySelector('button')).toBeNull()
 
     await act(async () => {
       findCenterTab(container, 'DSL')?.click()
@@ -10080,7 +12643,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const editedAgain = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const editedAgain = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     await act(async () => {
       changeTextareaValue(editedAgain, editedAgain.value.replace('/login?fresh=1', '/login?fresh=2'))
     })
@@ -10102,7 +12665,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(validationStaleApprovalItem?.textContent).toContain('needs evidence')
     expect(validationStaleApprovalItem?.textContent).not.toContain('ready')
-    expect(validationStaleApprovalItem?.querySelector('button')?.disabled).toBe(true)
+    expect(validationStaleApprovalItem?.querySelector('button')).toBeNull()
   })
 
   it('uses backend validation preflight for edit-page debug readiness', async () => {
@@ -10466,7 +13029,7 @@ describe('ScriptEditor', () => {
     apiMock.updateScript.mockRejectedValueOnce(new ApiError('stale', 412))
     await act(async () => { root.render(<ScriptEditor scriptId="script-1" initialScript={pair.projection.script} initialAuthoring={pair} projectId="project-1" />) })
     await act(async () => { findCenterTab(container, 'DSL')!.click() })
-    const editor = () => container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!
+    const editor = () => container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!
     await act(async () => { changeTextareaValue(editor(), editor().value.replace('/login', '/login?local=1')) })
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click() })
     await flushReact()
@@ -10580,7 +13143,7 @@ describe('ScriptEditor', () => {
       await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('.side-panel-script-name input')!, 'Late created draft') })
     } else {
       await act(async () => { findCenterTab(container, 'DSL')!.click() })
-      const text = container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!
+      const text = container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!
       await act(async () => { changeTextareaValue(text, '{"name":"Incomplete local draft",') })
     }
     await act(async () => { complete(savedAuthoringFixture(initialScript, 'created-script')) })
@@ -10590,7 +13153,7 @@ describe('ScriptEditor', () => {
       expect(container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.disabled).toBe(false)
     } else {
       await act(async () => { findCenterTab(container, 'DSL')!.click() })
-      expect(container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete local draft",')
+      expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete local draft",')
       expect(container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.disabled).toBe(true)
     }
     expect(apiMock.createScript).toHaveBeenCalledTimes(1)
@@ -10605,13 +13168,13 @@ describe('ScriptEditor', () => {
     expect(apiMock.updateScript).not.toHaveBeenCalled()
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.disabled).toBe(true)
     await act(async () => { findCenterTab(container, 'DSL')!.click() })
-    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete retained JSON",')
+    expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete retained JSON",')
     apiMock.getScriptAuthoring.mockResolvedValueOnce(authoringFixture({ ...initialScript, name: 'Current server document' }, 'saved-retained'))
     await act(async () => { findButtonByText(container, 'Load current baseline')!.click() })
     await flushReact()
     expect(apiMock.getScriptAuthoring).toHaveBeenCalledTimes(1)
     await act(async () => { findButtonByText(container, 'Reload script and discard draft')!.click() })
-    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!.value).toContain('Current server document')
+    expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!.value).toContain('Current server document')
     expect(apiMock.updateScript).not.toHaveBeenCalled()
   })
 
@@ -11166,7 +13729,7 @@ describe('ScriptEditor', () => {
     await clickRuntimeCategory('Run logic')
 
     expect(activeRuntimeBodyText()).not.toContain('Block Scheduling')
-    expect(activeRuntimeBodyText()).toContain('Imported source runtime settings')
+    expect(activeRuntimeBodyText()).toContain('Imported block scheduling: sequential.')
     expect(activeRuntimeBodyText()).toContain('Shared iteration quota')
     expect(activeRuntimeBodyText()).toContain('Shared transaction limit')
     expect(activeRuntimeBodyText()).toContain('Workload arrival model')
@@ -11736,7 +14299,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('browser_select')
-    expect(container.textContent).toContain('Selector Override')
+    expect(container.textContent).toContain('Selector override')
     expect(container.textContent).toContain('Value')
   })
 
@@ -11969,7 +14532,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       variablesTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.textContent).toContain('Variable Timeline')
+    expect(container.textContent).toContain('Variable timeline')
     expect(container.textContent).toContain('csrf')
   })
 
@@ -12446,7 +15009,6 @@ describe('ScriptEditor', () => {
       actionItem.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click() })
     const textarea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(textarea).toBeTruthy()
     if (!textarea) {
@@ -12543,7 +15105,6 @@ describe('ScriptEditor', () => {
       actionItem.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click() })
     const textarea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(textarea).toBeTruthy()
     if (!textarea) {
@@ -12575,7 +15136,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -12639,7 +15200,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(refreshedTextarea?.value).toContain('{{param.login}}')
   })
 
@@ -12652,7 +15213,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -12721,7 +15282,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(refreshedTextarea?.value).toContain('{{param.login}}')
     expect(refreshedTextarea?.value).toContain('random_number')
     expect(refreshedTextarea?.value).toMatch(/"min":\s*5/)
@@ -12737,7 +15298,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) return
@@ -12771,7 +15332,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     const updatedJson = refreshedTextarea?.value || ''
     expect(updatedJson).toContain('"target": "{{param.session_id}}"')
     expect(updatedJson.match(/"name": "session_id"/g)).toHaveLength(1)
@@ -12809,7 +15370,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -12851,7 +15412,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     const updatedJson = refreshedTextarea?.value || ''
     expect(updatedJson).toContain('"target": "{{param.endpoint_path}}"')
     expect(updatedJson).toContain('"X-Return": "/login"')
@@ -12878,7 +15439,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -12923,7 +15484,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -12981,7 +15542,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(refreshedTextarea?.value).toContain('"type": "date_time"')
     expect(refreshedTextarea?.value).toContain('"format": "2006-01-02T15:04:05Z"')
     expect(refreshedTextarea?.value).toContain('"timezone": "UTC"')
@@ -13013,7 +15574,6 @@ describe('ScriptEditor', () => {
       actionItem.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click() })
     const textarea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(textarea).toBeTruthy()
     if (!textarea) {
@@ -13091,7 +15651,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -13124,7 +15684,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -13208,7 +15768,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.textContent).toContain('SOAP scripts reuse the HTTP transport model')
+    expect(container.textContent).toContain('SOAP scripts share the HTTP transport model')
 
     const soapToggle = runtimeGroupPill(container, 'SOAP settings')
     expect(soapToggle).toBeTruthy()
@@ -15807,6 +18367,11 @@ describe('ScriptEditor', () => {
       const onSave = vi.fn((saved: StoredScript) => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={saved.authoring_projection!.script} initialAuthoring={{ projection: saved.authoring_projection!, etag: `"script-authoring-v1:${saved.content_revision}"` }} projectId="project-1" onSave={onSave} />)) })
       await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={pair.projection.script} initialAuthoring={pair} projectId="project-1" onSave={onSave} />)) })
       await flushReact()
+      await act(async () => {
+        findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+      })
+      expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+      expect(document.activeElement).not.toBe(container.querySelector('.author-main-action [data-inspector-focus]'))
       expect(topbarDebug().textContent).toBe('Resolve 2 blockers')
       const before = Number(/^\d+/.exec(issueChip() || '0')?.[0] || 0)
       const frames = new Map<number, FrameRequestCallback>()
@@ -15818,6 +18383,8 @@ describe('ScriptEditor', () => {
         await flushReact()
         await act(async () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(1)) })
       } finally { requestFrame.mockRestore(); cancelFrame.mockRestore() }
+      // Resolve blockers returns narrow Author pane to 'editor' so the repair panel and step heading are visible and focused.
+      expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
       // The blocked step says why and offers the import's repair, focused.
       const panel = () => container.querySelector<HTMLElement>('[data-blocker-repair]')
       expect(selectionPath()).toContain('init[0]')
@@ -16082,6 +18649,32 @@ describe('ScriptEditor', () => {
       await flushReact()
       expect(codeArea().value).toBe(draftJson)
       expect(container.querySelector('.script-code-status.dirty')?.textContent).toContain('Unsaved JSON edits')
+
+      // Open request body while jsonDirty navigates without triggering a mutation error toast.
+      await act(async () => { findButtonByText(repairPanel(), 'Open request body')?.click() })
+      await flushReact()
+      expect(document.body.textContent).not.toContain('Apply or reset your Source changes first, then change the steps.')
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      expect(codeArea().value).toBe(draftJson)
+
+      // Reset JSON edits and verify Open request body switches ActionEditor back from Metadata to Request and focuses the body editor.
+      await act(async () => { findButtonByText(container, 'Discard JSON edits')?.click() })
+      await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+      const sectionTabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+      await act(async () => { sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[3].click() })
+      expect(sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0].getAttribute('aria-selected')).toBe('false')
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { cb(0); return 1 })
+      try {
+        await act(async () => { findButtonByText(repairPanel(), 'Open request body')?.click() })
+        await flushReact()
+        expect(sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0].getAttribute('aria-selected')).toBe('true')
+        const bodyInput = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]')
+        expect(bodyInput).toBeTruthy()
+        expect(document.activeElement).toBe(bodyInput)
+      } finally {
+        raf.mockRestore()
+      }
     })
 
     it('deletes a blocked step from Debug Problems, keeping its sequence and breakpoints valid', async () => {
@@ -16352,7 +18945,7 @@ describe('ScriptEditor', () => {
       // Run in step mode (starts paused)
       await act(async () => { debugBtn().click() })
       const menuLabels = Array.from(menu()?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') || []).map(item => item.textContent?.trim())
-      expect(menuLabels).toEqual(['Run a single iteration', 'Run 3 iterations', 'Run to breakpoint', 'Run to selected action', 'Run in step mode'])
+      expect(menuLabels).toEqual(['Run a single iteration', 'Run 3 iterations', 'Run to breakpoint', 'Run to selected action', 'Run in step mode', 'Run with multiple VUsers…'])
       const stepModeBtn = Array.from(menu()?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') || [])
         .find(item => item.textContent?.trim() === 'Run in step mode')!
       await act(async () => { stepModeBtn.click(); await Promise.resolve() })
@@ -16360,6 +18953,863 @@ describe('ScriptEditor', () => {
       expect(apiMock.startScriptDebugSession).toHaveBeenLastCalledWith('script-1', expect.objectContaining({
         start_paused: true,
       }))
+    })
+
+    it('opens the multi-VUser run dialog from Debug dropdown, strips single-user fields on start, disables step controls, and handles unsupported protocols', async () => {
+      // Unsupported protocol (browser) shows the menu item disabled with an explanatory reason.
+      const browserScript: ScriptDefinition = {
+        ...initialScript,
+        protocol: 'browser',
+        actions: [{ name: 'Navigate', type: 'navigate', target: 'https://shop.example.test' }],
+      } as ScriptDefinition
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-browser" initialScript={browserScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const browserMultiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      expect(browserMultiBtn.disabled).toBe(true)
+      expect(browserMultiBtn.title).toContain('HTTP, SOAP, WebSocket, and gRPC')
+    })
+
+    it('opens the multi-VUser run dialog from Debug dropdown, strips single-user fields on start, disables step controls, and updates strip from WS', async () => {
+      // HTTP script enables the item, opens the dialog, dispatches concurrency payload, disables stepping, and applies progress WS events.
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-session-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockImplementation(async (id: string) => ({
+        session: {
+          ...unavailableRuntimeMetadata(id, 'running', '1'),
+          id,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'running',
+          started_at: '2026-11-24T00:00:00Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+          },
+          events: [],
+        },
+      }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const httpMultiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      expect(httpMultiBtn.disabled).toBe(false)
+      await act(async () => { httpMultiBtn.click() })
+      await flushReact()
+
+      // Debounced preflight runs after 150ms and enables Start run.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog).not.toBeNull()
+      expect(dialog.textContent).toContain('Runtime settings used')
+      const startBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
+      expect(startBtn.disabled).toBe(false)
+      await act(async () => {
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      expect(sentPayload.concurrency).toMatchObject({ vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 } })
+      for (const forbidden of ['iterations', 'breakpoints', 'break_on_failure', 'start_paused', 'browser', 'live_table_seeds']) {
+        expect(Object.prototype.hasOwnProperty.call(sentPayload, forbidden)).toBe(false)
+      }
+
+      // Live run disables step/pause controls with exact tooltip and enables Stop.
+      const stepBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-step')!
+      const pauseBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-pause')!
+      const stopBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-stop')!
+      expect(stepBtn.disabled).toBe(true)
+      expect(stepBtn.title || stepBtn.getAttribute('data-tooltip')).toBe('Not available for a multi-VUser run')
+      expect(pauseBtn.disabled).toBe(true)
+      expect(pauseBtn.title || pauseBtn.getAttribute('data-tooltip')).toBe('Not available for a multi-VUser run')
+      expect(stopBtn.disabled).toBe(false)
+
+      // Progress WebSocket updates status strip without clearing session.
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket()({
+          type: 'script_debug_concurrency_progress',
+          debug_session_id: sentPayload.replay_session_id,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          progress: {
+            phase: 'steady',
+            planned_vusers: 5,
+            active_vusers: 4,
+            started_vusers: 5,
+            iterations_completed: 9,
+            requests: 27,
+            transactions: 9,
+            failures: 1,
+            elapsed_ms: 12_000,
+            requests_per_sec: 2.2,
+            errors_per_sec: 0.1,
+          },
+        })
+      })
+      await flushReact()
+      const strip = container.querySelector('[data-testid="concurrency-status-strip"]')!
+      expect(strip.textContent).toContain('4 of 5 VUsers active · 9 iterations · 1 error · 00:12')
+
+      // Live multi-VUser run disables outline gutter breakpoints and Break on failure; both re-enable after terminal completion.
+      const gutterBtn = container.querySelector<HTMLButtonElement>('button.script-outline-gutter')
+      expect(gutterBtn).not.toBeNull()
+      expect(gutterBtn!.disabled).toBe(true)
+      expect(gutterBtn!.title).toBe('Not available for a multi-VUser run')
+      await act(async () => { container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')?.click() })
+      await flushReact()
+      const breakOnFailBox = findInputByLabelText(container, 'Break on failure')!
+      expect(breakOnFailBox.disabled).toBe(true)
+
+      await act(async () => {
+        socket()({
+          type: 'script_debug_completed',
+          debug_session_id: sentPayload.replay_session_id,
+          session: {
+            ...unavailableRuntimeMetadata(String(sentPayload.replay_session_id), 'completed', '2'),
+            id: sentPayload.replay_session_id,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'completed',
+            log_level: 'info',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:15Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            events: [],
+          },
+          report: {
+            replay_session_id: sentPayload.replay_session_id,
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:15Z',
+            success: true,
+            events: [{
+              event_id: 'done-1',
+              event_index: 0,
+              phase: 'action',
+              action_index: 0,
+              action_name: initialScript.actions[0].name,
+              action_type: 'request',
+              target: '/',
+              started_at: '2026-11-24T00:00:01Z',
+              completed_at: '2026-11-24T00:00:02Z',
+              duration_ms: 1000,
+              success: true,
+              vuser_id: 0,
+              run_iteration: 1,
+            }],
+          },
+        })
+      })
+      await flushReact()
+      expect(findInputByLabelText(container, 'Break on failure')?.disabled).toBe(false)
+      expect(strip.textContent).toContain('Completed')
+    })
+
+    it('auto-opens concurrency Debug summary on completion, exports CSV, and prefills Edit & run', async () => {
+      const config = {
+        vusers: 6,
+        stop: { mode: 'iterations' as const, iterations_per_vuser: 2 },
+        ramp_up_seconds: 1,
+        think_time: 'ignore' as const,
+        capture: { sampled_vusers: 3 },
+      }
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-summary-session'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: { config },
+            events: [],
+          },
+        }
+      })
+      const summaryPayload = {
+        schema: 'apexload.script_debug_concurrency_summary.v1',
+        outcome: 'failed',
+        outcome_reasons: ['Requests failed on concurrent checkout'],
+        config,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:02Z',
+        elapsed_ms: 2000,
+        ramp_up_ms: 1000,
+        steady_state_ms: 1000,
+        vusers: { planned: 6, started: 6, peak_active: 6, init_failures: 0 },
+        iterations: { expected: 12, started: 12, completed: 12, passed: 10, failed: 2, interrupted: 0 },
+        totals: { requests: 12, request_failures: 2, request_interrupted: 0, transactions: 12, transaction_failures: 2, transaction_interrupted: 0, error_rate: 0.1667, bytes_sent: 0, bytes_received: 0, throughput_rps: 6, steady_state_rps: 6 },
+        requests: [{ name: 'Get homepage', phase: 'action', count: 12, failures: 2, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 40, p95_ms: 50, p99_ms: 60, max_ms: 70, bytes: 0 }],
+        error_groups: [{ class: 'http_5xx', action: 'Get homepage', phase: 'action', status_code: 500, message: 'HTTP 500', count: 2, vusers_affected: [0, 2], first_seen_offset_ms: 50, last_seen_offset_ms: 200 }],
+        evidence: { sampled_vuser_ids: [0, 1, 2], events_retained: 2, events_dropped: 0, failure_events_retained: 2, failure_events_dropped: 0, logs_retained: 2, logs_dropped: 0 },
+        reconciliation: { status: 'consistent', sink_transactions: 12, engine_transactions: 12, sink_transaction_failures: 2, engine_transaction_errors: 2, sink_iterations_completed: 12, engine_iterations_completed: 12, engine_dropped_results: 0 },
+      }
+      apiMock.getScriptDebugSession.mockImplementation(async (id: string) => ({
+        session: {
+          ...unavailableRuntimeMetadata(id, 'completed', '2'),
+          id,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'completed',
+          started_at: '2026-11-24T00:00:00Z',
+          completed_at: '2026-11-24T00:00:02Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: { config, summary: summaryPayload },
+          report: {
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            success: false,
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:02Z',
+            replay_session_id: id,
+            events: [],
+          },
+          events: [],
+        },
+      }))
+      apiMock.exportScriptDebugSession.mockResolvedValueOnce(new Blob(['section,name\nOverview,ok\n'], { type: 'text/csv' }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!.click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as { replay_session_id?: string }
+      const sid = String(sentPayload.replay_session_id)
+      const terminalReport = {
+        group: 'Checkout Flow-debug',
+        protocol: 'http',
+        success: false,
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:02Z',
+        replay_session_id: sid,
+        events: [],
+      }
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket()({
+          type: 'script_debug_completed',
+          debug_session_id: sid,
+          report: terminalReport,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'completed', '2'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'completed',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:02Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            report: terminalReport,
+            concurrency: {
+              config,
+              summary: summaryPayload,
+            },
+            events: [],
+          },
+        })
+      })
+      await flushReact()
+      await vi.waitFor(async () => {
+        await flushReact()
+        expect(container.querySelector('[data-testid="concurrency-debug-summary"]')).not.toBeNull()
+      }, { timeout: 3000 })
+
+      const summaryEl = container.querySelector('[data-testid="concurrency-debug-summary"]')!
+      expect(summaryEl.textContent).toContain('Failed')
+      expect(summaryEl.textContent).toContain('6 VUsers')
+
+      const exportCsvBtn = Array.from(summaryEl!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Export CSV'))!
+      await act(async () => { exportCsvBtn.click() })
+      await flushReact()
+      expect(apiMock.exportScriptDebugSession).toHaveBeenCalledWith(sid, 'csv')
+
+      const editAndRunBtn = Array.from(summaryEl!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Edit & run'))!
+      await act(async () => { editAndRunBtn.click() })
+      await flushReact()
+      const reopenDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(reopenDialog).not.toBeNull()
+      const dialogInputByLabel = (labelText: string) => {
+        const label = Array.from(reopenDialog.querySelectorAll<HTMLLabelElement>('label')).find(l => l.textContent?.includes(labelText))
+        const forId = label?.getAttribute('for')
+        return forId ? reopenDialog.querySelector<HTMLInputElement>(`[id="${forId}"]`) : label?.querySelector('input')
+      }
+      expect(dialogInputByLabel('VUsers')?.value).toBe('6')
+      expect(dialogInputByLabel('Iterations per VUser')?.value).toBe('2')
+    })
+
+    it('clears concurrency progress strip to Stopped when session polling expires with 404', async () => {
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-expire-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            log_level: 'info',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+              progress: {
+                phase: 'steady',
+                planned_vusers: 3,
+                active_vusers: 3,
+                started_vusers: 3,
+                iterations_completed: 2,
+                requests: 4,
+                transactions: 2,
+                failures: 0,
+                elapsed_ms: 3000,
+                requests_per_sec: 1.3,
+                errors_per_sec: 0,
+              },
+            },
+            events: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockRejectedValueOnce(new ApiError('not found', 404))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+      await flushReact()
+
+      const strip = container.querySelector('[data-testid="concurrency-status-strip"]')!
+      expect(strip.textContent).toContain('Stopped')
+      expect(strip.textContent).not.toContain('Steady')
+    })
+
+    it('admits in-flight concurrency cursor polls even when a same-revision script_debug_event WS message arrives first', async () => {
+      let resolvePoll!: (value: unknown) => void
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-race-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+            logs: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockImplementationOnce(() => new Promise(resolve => { resolvePoll = resolve }))
+
+      await act(async () => {
+        root.render(<KeyboardShortcutProvider>{withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)}</KeyboardShortcutProvider>)
+      })
+      await flushReact()
+      // Verify F9 shortcut actually toggles breakpoints while idle (non-vacuous provider wiring).
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+      })
+      await flushReact()
+      expect(container.querySelectorAll('.action-breakpoint-button.active').length).toBeGreaterThan(0)
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+      })
+      await flushReact()
+      expect(container.querySelectorAll('.action-breakpoint-button.active')).toHaveLength(0)
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      expect(apiMock.getScriptDebugSession).toHaveBeenCalledTimes(1)
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      const sid = String(sentPayload.replay_session_id)
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+
+      // WS event arrives while GET poll is still in flight at same state_revision '1'.
+      await act(async () => {
+        socket()({
+          type: 'script_debug_event',
+          debug_session_id: sid,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          state_revision: '1',
+          status: 'running',
+          event_index: 0,
+          event: {
+            event_id: 'ev-ws-0',
+            event_index: 0,
+            phase: 'action',
+            action_index: 0,
+            action_name: initialScript.actions[0].name,
+            action_type: 'request',
+            target: '/',
+            started_at: '2026-11-24T00:00:01Z',
+            completed_at: '2026-11-24T00:00:01.050Z',
+            duration_ms: 50,
+            success: true,
+            vuser_id: 0,
+            run_iteration: 1,
+          },
+        })
+      })
+      await flushReact()
+
+      // Resolve in-flight GET poll carrying retained logs (only delivered by polling).
+      await act(async () => {
+        resolvePoll({
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+            logs: [{
+              id: 'log-poll-1',
+              seq: 7,
+              timestamp: '2026-11-24T00:00:01Z',
+              level: 'info',
+              category: 'action',
+              message: 'Polled log survived concurrent WS event',
+              phase: 'action',
+              action_index: 0,
+              vuser_id: 0,
+              run_iteration: 1,
+            }],
+          },
+        })
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.textContent).toContain('Polled log survived concurrent WS event')
+
+      // Sending live steady progress and stopping immediately reflects stopping progress from stop response.
+      await act(async () => {
+        socket()({
+          type: 'script_debug_concurrency_progress',
+          debug_session_id: sid,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          progress: {
+            phase: 'steady',
+            planned_vusers: 3,
+            active_vusers: 3,
+            iterations_completed: 1,
+            requests: 2,
+            transactions: 0,
+            failures: 0,
+            elapsed_ms: 500,
+            requests_per_sec: 4,
+            errors_per_sec: 0,
+          },
+        })
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="concurrency-status-strip"]')?.textContent).toContain('Steady')
+
+      // Breakpoint keyboard shortcuts (F9 / Cmd+B) and Author gutter buttons are disabled during live concurrency runs.
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, metaKey: true, bubbles: true }))
+      })
+      expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      const authorGutterBtn = container.querySelector<HTMLButtonElement>('.action-breakpoint-button')
+      expect(authorGutterBtn).toBeTruthy()
+      expect(authorGutterBtn!.disabled).toBe(true)
+      expect(authorGutterBtn!.getAttribute('aria-label')).toBe('Not available for a multi-VUser run')
+      await act(async () => { authorGutterBtn!.click() })
+      expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+
+      apiMock.stopScriptDebugSession.mockResolvedValueOnce({
+        session: {
+          ...unavailableRuntimeMetadata(sid, 'running', '2'),
+          id: sid,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'running',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            progress: {
+              phase: 'stopping',
+              planned_vusers: 3,
+              active_vusers: 2,
+              iterations_completed: 2,
+              requests: 3,
+              transactions: 0,
+              failures: 0,
+              elapsed_ms: 800,
+              requests_per_sec: 3.7,
+              errors_per_sec: 0,
+            },
+          },
+          events: [],
+          logs: [],
+        },
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="concurrency-status-strip"] button')?.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="concurrency-status-strip"]')?.textContent).toContain('Stopping')
+    })
+
+    it('reconciles Checks & readiness button tone and accessible description across secret probe states, blockers, and validation errors', async () => {
+      const secretScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [{
+          ...initialScript.actions[0],
+          headers: { Authorization: 'Bearer {{secret.API_TOKEN}}' },
+        }],
+      }
+      let rejectProbe!: (err: Error) => void
+      apiMock.getProjectSecretStatuses.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectProbe = reject
+      }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={secretScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+
+      const readinessBtn = () => container.querySelector<HTMLButtonElement>('.debugger-readiness-trigger')!
+      const readinessDescription = () => {
+        const id = readinessBtn().getAttribute('aria-describedby')
+        return id ? document.getElementById(id)?.textContent : null
+      }
+
+      // 1. Pending secret probe -> warn + 'Checking credentials'
+      expect(readinessBtn().classList.contains('readiness-warn')).toBe(true)
+      expect(readinessDescription()).toBe('Checking credentials')
+      expect(readinessBtn().title).toBe('Checking credentials')
+
+      // 2. Probe failure -> warn + 'Credential status unavailable'
+      await act(async () => { rejectProbe(new Error('Secret store unreachable')) })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-warn')).toBe(true)
+      expect(readinessDescription()).toBe('Credential status unavailable')
+
+      // 3. Retry resolves with unconfigured secret -> bad + '1 replay blocker'
+      apiMock.getProjectSecretStatuses.mockResolvedValueOnce({
+        project_id: 'project-1',
+        capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, source_secret_migration_policy_enabled: false },
+        secrets: [{ name: 'API_TOKEN', configured: false }],
+      })
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const retryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Retry credential check')!
+      expect(retryBtn).toBeTruthy()
+      await act(async () => { retryBtn.click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(readinessDescription()).toBe('1 replay blocker')
+
+      // 4. Clean script where deferred Recheck rejects across validating=true -> false on non-DSL tab,
+      //    keeps topbar checked chip + Checks & readiness aligned across DSL tab switches, and clears on structured edit
+      const checkedChip = () => Array.from(container.querySelectorAll<HTMLElement>('.script-status-chip'))
+        .find(chip => /^(Unchecked|Recheck|Checked|Needs review|Checks failed):/.test(chip.textContent || ''))!
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-2" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+
+      let rejectValidate!: (err: Error) => void
+      apiMock.validateScript.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectValidate = reject
+      }))
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const recheckBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Recheck')!
+      await act(async () => { recheckBtn.click() })
+      // Commit render with validating === true (needsEagerCanonicalJson === true) before rejecting!
+      await flushReact()
+      expect(Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button')).some(button => button.textContent?.trim() === 'Checking…')).toBe(true)
+      await act(async () => { rejectValidate(new Error('Validation service offline')) })
+      await flushReact()
+
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(readinessDescription()).toBe('Validation service offline')
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: check failed; recheck this draft.')
+      expect(checkedChip().classList.contains('bad')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Checks failed:')).toBe(true)
+      expect(checkedChip().title).toBe('Validation evidence: check failed; recheck this draft. Checks & readiness has the details.')
+
+      // Switching to the DSL tab (needsEagerCanonicalJson false -> true) preserves the unbound failure.
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Checks failed:')).toBe(true)
+
+      // Editing a structured field (jsonDirty === false) clears the unbound failure across all surfaces.
+      const topbarName = container.querySelector<HTMLInputElement>('[data-testid="topbar-contribution"] input[aria-label="Script name"]')!
+      await act(async () => { changeInputValue(topbarName, 'Checkout Flow v2') })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Unchecked:')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: not checked.')
+    })
+
+    it('clears validationSidebarResult on Save after import-review validation and when fixing invalid Script JSON after a parse failure', async () => {
+      const updatedScript: ScriptDefinition = { ...initialScript, name: 'Edited Checkout Flow' }
+      apiMock.validateDraftScript.mockResolvedValueOnce({
+        valid: false,
+        issues: ['import fidelity blocker: Imported script needs import review before promotion: MANUAL_REVIEW.'],
+        warnings: [],
+      })
+      apiMock.updateScript.mockResolvedValueOnce(savedAuthoringFixture(updatedScript))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+
+      const nameInput = container.querySelector<HTMLInputElement>('[data-testid="topbar-contribution"] input[aria-label="Script name"]')!
+      await act(async () => { changeInputValue(nameInput, updatedScript.name) })
+      await flushReact()
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const readinessBtn = () => container.querySelector<HTMLButtonElement>('.debugger-readiness-trigger')!
+      const readinessDescription = () => {
+        const id = readinessBtn().getAttribute('aria-describedby')
+        return id ? document.getElementById(id)?.textContent : null
+      }
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const recheckBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Recheck')!
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+
+      expect(readinessBtn().classList.contains('readiness-warn')).toBe(true)
+      expect(readinessDescription()).toBe('Needs import review before promotion')
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: needs import review before promotion.')
+
+      // Saving clears validationSidebarResult alongside validationEvidence so Checks & readiness returns cleanly to ok / not checked.
+      const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] button'))
+        .find(button => button.textContent?.trim() === 'Save')!
+      await act(async () => { saveBtn.click(); await Promise.resolve() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: not checked.')
+      expect(container.querySelector('#debug-checks-readiness .readiness-validation-result')).toBeNull()
+
+      // Breaking Script JSON, failing Recheck, and then fixing JSON clears the unbound error immediately.
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      const editJsonBtn = findButtonByText(container, 'Edit JSON')
+      if (editJsonBtn) {
+        await act(async () => { editJsonBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      }
+      const codeArea = () => container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+      await act(async () => { changeTextareaValue(codeArea(), '{broken') })
+      await flushReact()
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(readinessDescription()).toBe('Fix the Script JSON before debugging.')
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: check failed; recheck this draft.')
+
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      await act(async () => { changeTextareaValue(codeArea(), JSON.stringify(updatedScript, null, 2)) })
+      await flushReact()
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: not checked.')
+      expect(container.querySelector('#debug-checks-readiness .readiness-validation-result')).toBeNull()
+    })
+
+    it('admits both passing and failing Recheck results when a valid unapplied Aura envelope draft is flushed', async () => {
+      const message = JSON.stringify({ actions: [{ id: '1;a', descriptor: 'aura://RecordUiController/ACTION$getRecord', params: { recordId: '001OLD' } }] })
+      const auraBody = `message=${encodeURIComponent(message)}&aura.token={{var.aura_token}}`
+      const auraScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [{ name: 'Aura_Record', type: 'request', method: 'POST', target: '/aura', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: auraBody }],
+      }
+      window.localStorage.setItem('scriptEditorCenterTabs:script-aura', JSON.stringify({ tabs: ['script-json', 'request-body'], activeTabId: 'request-body' }))
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-aura" initialScript={auraScript} projectId="project-1" />)) })
+      await flushReact()
+
+      const checkedChip = () => Array.from(container.querySelectorAll<HTMLElement>('.script-status-chip'))
+        .find(chip => /^(Unchecked|Recheck|Checked|Needs review|Checks failed):/.test(chip.textContent || ''))!
+      const typeAuraParams = async (text: string) => {
+        const paramsArea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+        expect(paramsArea).toBeTruthy()
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(paramsArea, text)
+          paramsArea.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await flushReact()
+      }
+
+      // 1. Valid unapplied Aura draft + passing Recheck in Debug is admitted (not dropped as superseded)
+      await typeAuraParams('{"recordId":"001NEW"}')
+      apiMock.validateDraftScript.mockResolvedValueOnce({ valid: true, issues: [], warnings: [] })
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const readinessBtn = () => container.querySelector<HTMLButtonElement>('.debugger-readiness-trigger')!
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const recheckBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Recheck')!
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+      expect(checkedChip().textContent?.startsWith('Checked:')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: passed.')
+
+      // 2. Valid unapplied Aura draft + rejected Recheck in Debug surfaces error (not dropped by validationRequestIsCurrent)
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      await typeAuraParams('{"recordId":"001THIRD"}')
+      apiMock.validateDraftScript.mockRejectedValueOnce(new Error('Aura validation failed'))
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Checks failed:')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: check failed; recheck this draft.')
     })
 
     it('places Close editor and History in the topbar in both Author mode and Debug mode', async () => {
@@ -16412,13 +19862,15 @@ describe('ScriptEditor', () => {
       await press('ArrowDown')
       expect(focusedLabel()).toBe('Run in step mode')
       await press('ArrowDown')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
+      await press('ArrowDown')
       expect(focusedLabel()).toBe('Run a single iteration')
       await press('ArrowUp')
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
       await press('Home')
       expect(focusedLabel()).toBe('Run a single iteration')
       await press('End')
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
 
       // Escape from a command closes the menu, returns focus to the trigger and
       // does not reach the Escape shortcut, which would leave the Debug workspace.
@@ -16462,7 +19914,7 @@ describe('ScriptEditor', () => {
       await act(async () => { trigger()!.focus() })
       await press('ArrowUp', trigger()!)
       expect(menu()).not.toBeNull()
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
       await press('Escape')
       expect(menu()).toBeNull()
 
@@ -18181,18 +21633,31 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
 
-    // Click "Add as extractor" on the local diff suggestion targeting #1 · Steps #1
-    const addFixBtn = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff steps"] button'))
-      .find(btn => btn.textContent === 'Add as extractor')!
-    expect(addFixBtn).toBeDefined()
+    // Click "Review & correlate…" on the local diff suggestion targeting #1 · Steps #1
+    let reviewFixBtn: HTMLButtonElement | undefined
+    await vi.waitFor(() => {
+      reviewFixBtn = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff findings"] button'))
+        .find(btn => btn.textContent === 'Review & correlate…')
+      expect(reviewFixBtn).toBeDefined()
+    })
     await act(async () => {
-      addFixBtn.click()
+      reviewFixBtn!.click()
     })
     await flushReact()
-    expect(container.querySelector('.editor-toast.success')?.textContent).toContain('Added extractor "csrf_token" on Issue csrf.')
+    const reviewDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(reviewDialog).not.toBeNull()
+    expect(reviewDialog.textContent).toContain('$.csrf_token')
+    const confirmBtn = Array.from(reviewDialog.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => btn.textContent === 'Add extractor only')!
+    expect(confirmBtn).toBeDefined()
+    await act(async () => {
+      confirmBtn.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.editor-toast.success')?.textContent).toContain('Saved {{var.csrf_token}} on Issue csrf.')
 
     // Click the #1 · Steps #1 step badge and verify it selects the nested step inside the transaction
-    const txnStepBadge = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff steps"] .correlation-step-badge'))
+    const txnStepBadge = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff findings"] .correlation-step-badge'))
       .find(btn => btn.textContent?.trim() === '#1 · Steps #1')!
     expect(txnStepBadge).toBeDefined()
     await act(async () => {
@@ -18201,6 +21666,7 @@ describe('ScriptEditor', () => {
     await flushReact()
     expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
     expect(container.querySelector('.inspector-selection-path')?.textContent).toContain('actions[0].control.steps[0]')
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')?.disabled).toBe(false)
   })
 
   it('undoes a parameter field edit from the Parameters toolbar', async () => {
@@ -18313,6 +21779,12 @@ describe('ScriptEditor', () => {
     }
     await act(async () => {
       root.render(<ScriptEditor initialScript={datasetScript} initialFocusedSection="parameter-data" />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
     })
     await flushReact()
 
@@ -18470,7 +21942,13 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
 
-    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).toBeNull()
+    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -18480,8 +21958,8 @@ describe('ScriptEditor', () => {
     expect(datasetTable()?.querySelector('input.data-grid-input')).toBeNull()
     expect(datasetTable()?.textContent).toContain('alice')
 
-    const toolbar = container.querySelector('.center-tab-panel.active .parameter-workspace-toolbar')!
-    await act(async () => { findButtonByText(toolbar, 'Edit in Author')?.click() })
+    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
+    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
     await flushReact()
 
     expect(modeChip('Author').classList.contains('active')).toBe(true)
@@ -18570,7 +22048,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
   })
 
-  it('omits the redundant debug read-only banner above Data and parameters while keeping toolbar Edit in Author and session-bar Debug options', async () => {
+  it('shows the debug read-only banner above Data and parameters while omitting duplicate toolbar Edit in Author and keeping session-bar Debug options', async () => {
     const modeChip = (label: string) =>
       Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
         chip => chip.textContent?.trim() === label,
@@ -18590,11 +22068,11 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     const activePanel = container.querySelector('.center-tab-panel.active')!
-    expect(activePanel.querySelector('.debug-readonly-banner')).toBeNull()
-    expect(activePanel.textContent).not.toContain('Editing is off while debugging. Switch to Author to change the script.')
-    expect(activePanel.textContent).not.toContain('Parameters cannot be overridden for a session')
-    expect(activePanel.textContent).not.toContain('Open Debug options')
-    expect(findButtonByText(activePanel.querySelector('.parameter-workspace-toolbar')!, 'Edit in Author')).toBeDefined()
+    const banner = activePanel.querySelector('.debug-readonly-banner')
+    expect(banner).not.toBeNull()
+    expect(banner?.textContent).toContain('Editing is off while debugging. Switch to Author to change the script.')
+    expect(findButtonByText(banner!, 'Edit in Author')).toBeDefined()
+    expect(findButtonByText(activePanel.querySelector('.parameter-workspace-toolbar')!, 'Edit in Author')).toBeUndefined()
 
     const debugOptionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
       button => button.textContent?.startsWith('Debug options'),
@@ -18603,8 +22081,8 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     expect(debugOptionsBtn.getAttribute('aria-expanded')).toBe('true')
-    const heading = Array.from(container.querySelectorAll('h3')).find(h => h.textContent === 'Session variables')
-    expect(heading).toBeDefined()
+    const variablesSummary = container.querySelector('[data-testid="debug-section-session-variables"] > summary')
+    expect(variablesSummary?.textContent).toContain('Session variables')
   })
 
   it('pastes a block into a dataset as one undoable change', async () => {
@@ -18632,6 +22110,12 @@ describe('ScriptEditor', () => {
 
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -18774,14 +22258,14 @@ describe('ScriptEditor', () => {
     }
 
     try {
-      // Unselected Action editor (`actions: []`) shows Insights | Help | Agent and keeps readiness proxy mounted.
+      // Unselected Action editor (`actions: []`) shows Context | Help | Agent and keeps readiness proxy mounted.
       await act(async () => {
         root.render(<ScriptEditor scriptId="script-e2-empty" projectId="project-1" initialScript={{ ...multiTabScript, actions: [] }} />)
       })
       await flushReact()
       expect(
         Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
-      ).toEqual(['Insights', 'Help', 'Agent'])
+      ).toEqual(['Context', 'Help', 'Agent'])
       const emptyHelpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
         .find(tab => tab.textContent?.trim() === 'Help')!
       await act(async () => { emptyHelpTab.click() })
@@ -18813,11 +22297,11 @@ describe('ScriptEditor', () => {
       expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
       expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Sends an HTTP POST request with a payload body.')
 
-      // Switch to DSL: header appends Help | Agent and outline step selection preserves Help instead of snapping to Details.
+      // Switch to DSL: top header consolidates to Context | Help | Agent and outline step selection preserves Help instead of snapping to Details.
       await act(async () => { findCenterTab(container, 'DSL')?.click() })
       await flushReact()
       const dslTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel .side-pane-header [role="tab"]'))
-      expect(dslTabs.map(tab => tab.textContent?.trim())).toEqual(['Insights', 'Parameters', 'Details', 'Help', 'Agent'])
+      expect(dslTabs.map(tab => tab.textContent?.trim())).toEqual(['Context', 'Help', 'Agent'])
 
       await act(async () => {
         dslTabs.find(tab => tab.textContent?.trim() === 'Help')?.click()
@@ -18932,7 +22416,7 @@ describe('ScriptEditor', () => {
       const editFullJsonBtn = findButtonByText(container, 'Edit in Full Script JSON')
       await act(async () => { editFullJsonBtn?.click() })
       await flushReact()
-      const dslTextarea = container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')
+      const dslTextarea = container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')
       const dslAgentComposer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
       await act(async () => {
         changeTextareaValue(dslAgentComposer, 'Check TLS')
@@ -19203,12 +22687,12 @@ describe('ScriptEditor', () => {
       expect(nextDebugReq).not.toHaveProperty('script')
       expect(nextDebugReq.runtime_overrides?.http?.tls?.min_version).toBe('1.3')
 
-      // Switch to Debug -> Runtime settings: Run configuration hides, Variables | Help | Agent remain, field selection shows provenance.
+      // Switch to Debug -> Runtime settings: Run configuration remains visible beside Variables | Help | Agent, field selection shows provenance.
       await returnToDebugger(container)
       await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
       await flushLazyModules()
       const debugRuntimeTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
-      expect(debugRuntimeTabs).toEqual([expect.stringMatching(/Variables$/), 'Help', 'Agent'])
+      expect(debugRuntimeTabs).toEqual([expect.stringMatching(/variables$/i), 'Run configuration', 'Help', 'Agent'])
       expect(debugPanel.textContent).toContain('Group: Target & identity')
       expect(debugPanel.textContent).not.toContain('Group: undefined')
       expect(debugPanel.textContent).not.toContain('Group: target_identity')
@@ -20009,7 +23493,7 @@ describe('ScriptEditor', () => {
         await Promise.resolve()
       })
 
-      // 1. Focus `target` in Action editor, then switch to Request body -> focus clears (shows Request body overview).
+      // 1. Focus `target` in Action editor, then switch center tab to DSL -> focus clears (shows action overview).
       await act(async () => {
         container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
           .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
@@ -20023,10 +23507,8 @@ describe('ScriptEditor', () => {
       })
       expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('target')
 
-      const editBodyBtn = findButtonByText(container, 'Edit request body in center')!
-      expect(editBodyBtn).toBeTruthy()
       await act(async () => {
-        editBodyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
       await flushReact()
       await act(async () => {
@@ -20235,9 +23717,6 @@ describe('ScriptEditor', () => {
         root.render(<ScriptEditor scriptId="script-draft-cancel" projectId="project-1" initialScript={draftCancelScript} />)
       })
       await flushReact()
-      await act(async () => {
-        Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click()
-      })
       const bodyArea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement
       const demoStart = bodyArea.value.indexOf('demo_seed')
       await act(async () => {
@@ -21278,7 +24757,7 @@ describe('ScriptEditor', () => {
     // Switching to Data and parameters and then DSL keeps Help selected automatically.
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
-    expect(container.querySelector('#script-details-panel #author-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
 
     await act(async () => { findCenterTab(container, 'DSL')?.click() })
     await act(async () => { await vi.dynamicImportSettled() })
@@ -21373,30 +24852,21 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
 
-    // ArrowRight on CenterTabbedPane transfers DOM focus and Delete on closeable Request body tab restores focus.
+    // ArrowRight and ArrowLeft on CenterTabbedPane transfer DOM focus cleanly across tabs.
     const actionListTab = findCenterTab(container, 'Action editor')!
     actionListTab.focus()
     await act(async () => {
       actionListTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
     })
     await flushReact()
-    expect(document.activeElement).toBe(findCenterTab(container, 'DSL'))
-    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
-    await flushReact()
-
-    const openBodyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Edit request body in center')!
-    expect(openBodyBtn).toBeTruthy()
-    await act(async () => { openBodyBtn.click() })
-    await flushReact()
-    const bodyTab = findCenterTab(container, 'Request body')!
-    expect(bodyTab).toBeTruthy()
-    bodyTab.focus()
+    const dslTab = findCenterTab(container, 'DSL')!
+    expect(document.activeElement).toBe(dslTab)
     await act(async () => {
-      bodyTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+      dslTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
     })
     await flushReact()
-    expect(findCenterTab(container, 'Request body')).toBeUndefined()
     expect(document.activeElement).toBe(findCenterTab(container, 'Action editor'))
+    expect(findCenterTab(container, 'Request body')).toBeUndefined()
 
     // Focusing a data-dsl-field while Agent is active sets a humanized cue and clears on tab switch.
     await act(async () => {
@@ -21440,11 +24910,26 @@ describe('ScriptEditor', () => {
     await flushReact()
     expect(container.querySelector('[data-testid="companion-help-updated-cue"]')).toBeNull()
 
-    // Sticky Agent mode resets to primary when jumping to DSL Parameters from Usage dialog.
+    // Sticky Agent mode persists into Data and parameters, and "Open Help" from its cue switches the shared Help | Agent header back to Help.
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
-    expect(container.querySelector('#script-details-panel #author-companion-tab-agent')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#script-details-panel [role="tablist"]')?.getAttribute('aria-label')).toBe('Data and parameters companion panel')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-agent')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-agent')?.getAttribute('aria-controls')).toBe('runtime-companion-panel-agent')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-help')?.hasAttribute('aria-controls')).toBe(false)
     const workspace = container.querySelector('[aria-label="Data and parameters"]')!
+    const dpInput = workspace.querySelector<HTMLElement>('.parameter-workspace-detail [data-parameter-field] input, .parameter-workspace-detail [data-parameter-field] select, .parameter-workspace-detail [data-parameter-field] textarea')
+    expect(dpInput).toBeTruthy()
+    await act(async () => { dpInput!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    await flushReact()
+    const dpCueBtn = container.querySelector<HTMLButtonElement>('[data-testid="companion-help-updated-cue"] button')
+    expect(dpCueBtn?.textContent).toBe('Open Help')
+    await act(async () => { dpCueBtn!.click() })
+    await flushReact()
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#runtime-companion-tab-agent')?.click()
+    })
     const usageTab = Array.from(workspace.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'Usage')!
     await act(async () => { usageTab.click() })
     const usageRowBtn = workspace.querySelector<HTMLButtonElement>('table.parameter-usage-table tbody tr button')!
@@ -22237,5 +25722,5340 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
     expect(container.querySelector('.script-save-status')?.textContent || '').not.toContain('Saved')
+  })
+
+  it('returns narrow Author panes to editor when collapsing sidebars and syncs narrow Debug Panel toggle', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    const editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    expect(editorEl).not.toBeNull()
+    const rectSpy = vi.spyOn(editorEl, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      bottom: 800,
+      right: 900,
+      width: 900,
+      height: 800,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+    try {
+      const authorPaneGroup = container.querySelector('[role="group"][aria-label="Author panes"]')!
+      await act(async () => {
+        findButtonByText(authorPaneGroup, 'Context')!.click()
+      })
+      expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+      const collapseRight = container.querySelector<HTMLButtonElement>('.editor-utility-sidebar button[aria-label="Collapse right sidebar"]')!
+      await act(async () => { collapseRight.click() })
+      expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(true)
+      expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+
+      await act(async () => {
+        findButtonByText(authorPaneGroup, 'Outline')!.click()
+      })
+      expect(editorEl.getAttribute('data-author-pane')).toBe('outline')
+      const collapseOutline = container.querySelector<HTMLButtonElement>('.actions-sidebar button[aria-label="Collapse outline side panel"]')!
+      await act(async () => { collapseOutline.click() })
+      expect(container.querySelector('.actions-sidebar')?.classList.contains('collapsed')).toBe(true)
+      expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+
+      const workspaceGroup = container.querySelector('[role="group"][aria-label="Script workspace"]')!
+      await act(async () => {
+        findButtonByText(workspaceGroup, 'Debug')!.click()
+      })
+      await flushReact()
+
+      const quickActions = container.querySelector('.script-ide-quick-actions')!
+      const panelBtn = () => Array.from(quickActions.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Panel'))!
+      const debugShell = () => container.querySelector('.debugger-shell')!
+
+      // At narrow container width (900 <= 1100), narrowPane starts on 'editor' so Detail is hidden and Panel is not pressed.
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('editor')
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('false')
+
+      await act(async () => { panelBtn().click() })
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('inspector')
+      expect(container.querySelector('#debug-detail-panel')?.classList.contains('collapsed')).toBe(false)
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('true')
+
+      await act(async () => { panelBtn().click() })
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('editor')
+      expect(container.querySelector('#debug-detail-panel')?.classList.contains('collapsed')).toBe(true)
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('false')
+
+      // Zoom compensation: zoomed-in width 1350px at --dashboard-zoom: 1.5 resolves to 900px local container width (<= 1100),
+      // while zoomed-out 840px at --dashboard-zoom: 0.7 resolves to 1200px (> 1100) via MutationObserver on root style.
+      rectSpy.mockReturnValue({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        bottom: 800,
+        right: 1350,
+        width: 1350,
+        height: 800,
+        toJSON: () => ({}),
+      } as DOMRect)
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('false')
+      await act(async () => { panelBtn().click() })
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('inspector')
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('true')
+
+      rectSpy.mockReturnValue({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        bottom: 800,
+        right: 840,
+        width: 840,
+        height: 800,
+        toJSON: () => ({}),
+      } as DOMRect)
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.7')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      // Unzoomed width > 1100 disables narrowDebugContainer, so Panel reflects !debugDetailCollapsed even when switching out.
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('true')
+
+      // Edit in Author from Debug resets narrowAuthorPane back to 'editor' even if Author visited Context earlier.
+      await act(async () => {
+        findButtonByText(workspaceGroup, 'Author')!.click()
+      })
+      await flushReact()
+      await act(async () => {
+        findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+      })
+      expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+      await act(async () => {
+        findButtonByText(workspaceGroup, 'Debug')!.click()
+      })
+      await flushReact()
+      await act(async () => {
+        findCenterTab(container, 'DSL')!.click()
+      })
+      await flushReact()
+      const editInAuthorBtn = findButtonByText(container.querySelector('.center-tab-panel.active .debug-readonly-banner')!, 'Edit in Author')!
+      await act(async () => { editInAuthorBtn.click() })
+      await flushReact()
+      expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      document.documentElement.style.removeProperty('--dashboard-zoom')
+      rectSpy.mockRestore()
+    }
+  })
+
+  it('switches narrow Author and Debug panes to editor from parameter usage lookups', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    const editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    const authorPaneGroup = container.querySelector('[role="group"][aria-label="Author panes"]')!
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    const paramUsageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data and parameters"] [role="tab"]'))
+      .find(button => button.textContent === 'Usage')!
+    await act(async () => { paramUsageTab.click() })
+    await act(async () => { findButtonByText(authorPaneGroup, 'Context')!.click() })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const showUsesBtn = findButtonByText(container.querySelector('[aria-label="Data and parameters"]')!, 'Show uses in DSL')!
+    expect(showUsesBtn).toBeTruthy()
+    await act(async () => { showUsesBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+
+    const workspaceGroup = container.querySelector('[role="group"][aria-label="Script workspace"]')!
+    await act(async () => { findButtonByText(workspaceGroup, 'Debug')!.click() })
+    await flushReact()
+
+    const accountPill = container.querySelector<HTMLButtonElement>('.debug-outline-parameters button')!
+    expect(accountPill).not.toBeNull()
+    await act(async () => { accountPill.click() })
+    await flushReact()
+
+    const debugPaneGroup = container.querySelector('[role="group"][aria-label="Debug panes"]')!
+    await act(async () => { findButtonByText(debugPaneGroup, 'Inspector')!.click() })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    const findUsagesBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-detail-panel button'))
+      .find(button => button.textContent === 'Find usages in source')!
+    expect(findUsagesBtn).toBeTruthy()
+    await act(async () => { findUsagesBtn.click() })
+    await flushReact()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+  })
+
+  it('switches narrow Author pane to editor from Review Selectors and Correlation Inspector action jumps', async () => {
+    const browserScript: ScriptDefinition = {
+      ...initialScript,
+      name: 'BrowserSelectorNarrowScript',
+      protocol: 'browser',
+      actions: [
+        { name: 'ClickBtn', type: 'browser_click', target: 'https://example.test/page', selector: 'div > span:nth-child(4)', assertions: [{ type: 'status_code', expected: 200 }] },
+      ],
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={browserScript} projectId="project-1" />) })
+    await flushReact()
+
+    const editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
+    await flushReact()
+    await act(async () => { container.querySelector<HTMLButtonElement>('#script-json-companion-tab-insights')!.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const repairDetails = Array.from(container.querySelectorAll<HTMLDetailsElement>('.editor-utility-sidebar details.utility-optional'))
+      .find(el => el.querySelector('summary')?.textContent?.includes('Repair and import review'))!
+    repairDetails.open = true
+    const reviewSelectorsBtn = Array.from(repairDetails.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Review Selectors')!
+    await act(async () => { reviewSelectorsBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+
+    const importedScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        initialScript.actions[0],
+        {
+          name: 'Complete Checkout',
+          type: 'request',
+          method: 'POST',
+          target: '/checkout',
+          body: '{"cart_id":"demo"}',
+          extractors: [],
+          assertions: [{ type: 'status_code', expected: 200 }],
+        },
+      ],
+      metadata: {
+        import: {
+          source: 'sample-import',
+          source_script_name: 'checkout.har',
+          preserved: {
+            correlation_suggestions: [
+              {
+                name: 'session_id',
+                source: 'response',
+                expression: '$.sessionId',
+                sample_value: 'abc123',
+                found_at: 'Step 1',
+                used_at: ['Step 2'],
+              },
+            ],
+          },
+        },
+      },
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={importedScript} />) })
+    await flushReact()
+
+    const updatedEditorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
+    await flushReact()
+    await act(async () => { container.querySelector<HTMLButtonElement>('#script-json-companion-tab-insights')!.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(updatedEditorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const openUseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open use Step 2: Complete Checkout for session_id"]')!
+    expect(openUseBtn).not.toBeNull()
+    await act(async () => { openUseBtn.click() })
+    await flushReact()
+    expect(updatedEditorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(container.querySelector('.action-item.active')?.textContent).toContain('Complete Checkout')
+  })
+
+  it('switches narrow Author pane to editor from import focus, insert think-time, and inspector ActionEditor jumps', async () => {
+    const importedSourceReviewScript: ScriptDefinition = {
+      ...initialScript,
+      metadata: {
+        import: {
+          source: 'enterprise_script_archive',
+          source_script_name: 'checkout.usr',
+          preserved: {
+            source_review: {
+              source_files: [
+                {
+                  path: 'Action.c',
+                  language: 'c',
+                  content: 'Action()\\n{\\n\\tweb_url("Login", "URL=https://example.com/login", LAST);\\n}',
+                },
+              ],
+              mappings: [
+                {
+                  id: 'login-action',
+                  source_file: 'Action.c',
+                  start_line: 3,
+                  end_line: 3,
+                  function: 'web_url',
+                  target_path: 'actions[0]',
+                  target_name: 'Login',
+                  target_kind: 'action',
+                  status: 'converted',
+                },
+              ],
+            },
+          },
+        },
+      },
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={importedSourceReviewScript} />) })
+    await flushReact()
+
+    let editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'Source Mapping')?.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const focusSelectedActionBtn = findButtonByText(container.querySelector('.editor-utility-sidebar')!, 'Focus Selected Action')!
+    expect(focusSelectedActionBtn).toBeTruthy()
+    await act(async () => { focusSelectedActionBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+
+    // Outline row menu -> Insert step after… -> Open think time settings returns narrow Author pane to editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Outline')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('outline')
+    const firstActionRow = container.querySelector<HTMLElement>('nav[aria-label="Script outline"] [role="tree"] [role="treeitem"][aria-level="2"]')!
+    expect(firstActionRow).not.toBeNull()
+    await act(async () => {
+      firstActionRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }))
+    })
+    const insertMenuItem = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+      .find(item => item.textContent === 'Insert step after…')!
+    expect(insertMenuItem).toBeTruthy()
+    await act(async () => { insertMenuItem.click() })
+    await flushReact()
+    await flushReact()
+
+    const thinkTimeHintBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent === 'Open think time settings')!
+    expect(thinkTimeHintBtn).toBeTruthy()
+    await act(async () => { thinkTimeHintBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
+
+    // ActionEditor Timing -> View all step think-time overrides resets narrow Author pane to editor.
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+    const authorCenter = container.querySelector('.author-code-center')!
+    const timingTab = Array.from(authorCenter.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent === 'Timing')!
+    expect(timingTab).toBeTruthy()
+    await act(async () => { timingTab.click() })
+    const thinkOverridesBtn = findButtonByText(authorCenter, 'View all step think-time overrides →')!
+    expect(thinkOverridesBtn).toBeTruthy()
+    await act(async () => { thinkOverridesBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
+
+    // CatalogActionForm -> Edit in DSL resets narrow Author pane to editor.
+    const catalogScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { name: 'Custom Step', type: 'custom_unknown', target: '/custom', assertions: [] },
+      ],
+    }
+    await act(async () => { root.render(<ScriptEditor initialScript={catalogScript} />) })
+    await flushReact()
+    editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+    const editInDslBtn = findButtonByText(container.querySelector('.author-code-center')!, 'Edit in DSL')!
+    expect(editInDslBtn).toBeTruthy()
+    await act(async () => { editInDslBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('switches narrow Debug pane to editor when debug completion opens Summary from Outline or Inspector', async () => {
+    const runningReport = {
+      group: 'Checkout Flow-debug',
+      protocol: 'http',
+      started_at: '2026-11-24T00:00:00Z',
+      success: true,
+      events: [{
+        phase: 'action' as const,
+        action_index: 0,
+        action_name: 'Read products',
+        action_type: 'GET',
+        target: '/api/products',
+        success: true,
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:01Z',
+        duration_ms: 12,
+      }],
+    }
+    const terminalReport = {
+      ...runningReport,
+      replay_session_id: 'debug-session-1',
+      completed_at: '2026-11-24T00:00:02Z',
+    }
+
+    for (const [index, paneLabel] of (['Outline', 'Inspector'] as const).entries()) {
+      if (index > 0) {
+        await act(async () => { root.unmount() })
+        window.localStorage.clear()
+        root = createRoot(container)
+      }
+      replaySessionIdMock.mockReturnValueOnce('debug-session-1')
+      apiMock.startScriptDebugSession.mockResolvedValueOnce({
+        ...debugSessionResponse(runningReport),
+        replay_session_id: 'debug-session-1',
+        debug_session_id: 'debug-session-1',
+        session: {
+          ...debugSessionResponse(runningReport).session,
+          id: 'debug-session-1',
+          status: 'running',
+        },
+      })
+      apiMock.getScriptDebugSession.mockReturnValue(new Promise(() => {}))
+
+      await act(async () => { root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />) })
+      await flushReact()
+      await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
+      await flushReact()
+
+      const debugPaneGroup = container.querySelector('[role="group"][aria-label="Debug panes"]')!
+      expect(debugPaneGroup).not.toBeNull()
+      await act(async () => { findButtonByText(debugPaneGroup, paneLabel)!.click() })
+      expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe(paneLabel === 'Outline' ? 'outline' : 'inspector')
+      expect(findCenterTab(container, 'Summary')?.getAttribute('aria-selected')).toBe('false')
+
+      const socket = useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }
+      await act(async () => {
+        socket.onMessage({
+          type: 'script_debug_completed',
+          debug_session_id: 'debug-session-1',
+          report: terminalReport,
+          session: {
+            ...debugSessionResponse(terminalReport).session,
+            ...unavailableRuntimeMetadata('debug-session-1', 'completed', '2'),
+            completed_at: terminalReport.completed_at,
+          },
+        })
+      })
+      await flushReact()
+
+      expect(findCenterTab(container, 'Summary')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    }
+  })
+
+  it('compensates Author and Debug splitters, fitAuthorRailToContent, and ARIA bounds for --dashboard-zoom', async () => {
+    const originalInnerWidth = window.innerWidth
+    const originalInnerHeight = window.innerHeight
+    const rect = (width: number, height = 900): DOMRect => ({
+      x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, width, height, toJSON: () => ({}),
+    })
+    try {
+      document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1500 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={initialScript} projectId="project-1" />)
+      })
+      await flushReact()
+
+      const actionsGrid = container.querySelector<HTMLElement>('.actions-content-grid')!
+      const authorRail = container.querySelector<HTMLElement>('#script-outline-panel')!
+      const authorUtility = container.querySelector<HTMLElement>('#script-details-panel')!
+      const outlineResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize outline panel (double-click to fit content)"]')!
+      const utilityResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize right sidebar"]')!
+
+      Object.defineProperty(authorRail, 'offsetWidth', { configurable: true, value: 240 })
+      vi.spyOn(actionsGrid, 'getBoundingClientRect').mockReturnValue(rect(1800))
+      vi.spyOn(authorRail, 'getBoundingClientRect').mockReturnValue(rect(360))
+      vi.spyOn(authorUtility, 'getBoundingClientRect').mockReturnValue(rect(480))
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      await flushReact()
+
+      // Visual 480 / 1.5 = 320; max = 1800 / 1.5 - 360 / 1.5 - 80 = 880.
+      expect(utilityResizer.getAttribute('aria-valuenow')).toBe('320')
+      expect(utilityResizer.getAttribute('aria-valuemax')).toBe('880')
+
+      await act(async () => {
+        utilityResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('296')
+
+      await act(async () => {
+        utilityResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: 500, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 455, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: 455, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('350')
+
+      // Zoom mutation updates Author utility ARIA bounds via MutationObserver.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '2')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(utilityResizer.getAttribute('aria-valuenow')).toBe('240')
+      expect(utilityResizer.getAttribute('aria-valuemax')).toBe('640')
+
+      // Zoom < 1 (0.7) scales Author ARIA bounds up and zero-width rect falls back to stored local width.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.7')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(utilityResizer.getAttribute('aria-valuenow')).toBe('686')
+      expect(utilityResizer.getAttribute('aria-valuemax')).toBe('1977')
+      await act(async () => {
+        utilityResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('1977')
+
+      vi.spyOn(authorUtility, 'getBoundingClientRect').mockReturnValue(rect(0, 0))
+      await act(async () => {
+        utilityResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('1953')
+      vi.spyOn(authorUtility, 'getBoundingClientRect').mockReturnValue(rect(480))
+
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+
+      // Author outline pointer drag and double-click fit divide rects and deltas by 1.5.
+      await act(async () => {
+        outlineResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 2, clientX: 200, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: 260, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, clientX: 260, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('authorRailWidth')).toBe('280')
+
+      vi.spyOn(authorRail, 'getBoundingClientRect').mockReturnValue(rect(450))
+      await act(async () => {
+        outlineResizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorRailWidth')).toBe('300')
+
+      // Switch to Debug and check Debugger splitters under --dashboard-zoom = 1.5.
+      await act(async () => {
+        findOpenDebuggerButton(container)!.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      const debuggerShell = container.querySelector<HTMLElement>('.debugger-shell')!
+      const debuggerRail = container.querySelector<HTMLElement>('.debugger-rail')!
+      const debuggerCenter = container.querySelector<HTMLElement>('.debugger-center')!
+      const actionsResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize actions panel"]')!
+      const panelResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize debug panel"]')!
+      const bottomResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize bottom panel"]')!
+
+      vi.spyOn(debuggerShell, 'getBoundingClientRect').mockReturnValue(rect(1500))
+      vi.spyOn(debuggerRail, 'getBoundingClientRect').mockReturnValue(rect(450))
+      vi.spyOn(debuggerCenter, 'getBoundingClientRect').mockReturnValue(rect(600))
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      await flushReact()
+
+      // Local widths: shell=1000, rail=300, center=400, varsMax=600, bottomMax=round(900*0.5/1.5)=300.
+      expect(panelResizer.getAttribute('aria-valuenow')).toBe('400')
+      expect(panelResizer.getAttribute('aria-valuemax')).toBe('600')
+      expect(bottomResizer.getAttribute('aria-valuemax')).toBe('300')
+
+      await act(async () => {
+        panelResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('debuggerVarsWidth')).toBe('376')
+
+      await act(async () => {
+        panelResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 3, clientX: 500, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 3, clientX: 440, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3, clientX: 440, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('debuggerVarsWidth')).toBe('440')
+
+      await act(async () => {
+        actionsResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 4, clientX: 300, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 4, clientX: 360, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 4, clientX: 360, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('debuggerRailWidth')).toBe('340')
+
+      await act(async () => {
+        bottomResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 5, clientX: 300, clientY: 600 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientX: 300, clientY: 540 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 5, clientX: 300, clientY: 540 }))
+      })
+      expect(window.localStorage.getItem('debuggerBottomHeight')).toBe('260')
+
+      // Zoom mutation updates Debug vars and bottom ARIA bounds via MutationObserver.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '2')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(panelResizer.getAttribute('aria-valuenow')).toBe('300')
+      expect(panelResizer.getAttribute('aria-valuemax')).toBe('425')
+      expect(bottomResizer.getAttribute('aria-valuemax')).toBe('225')
+
+      // Zoom < 1 (0.7) scales Debug bounds up, keyboard End applies zoom-compensated bottom max,
+      // and zero-width vars rect falls back to stored local width.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.7')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(panelResizer.getAttribute('aria-valuenow')).toBe('857')
+      expect(panelResizer.getAttribute('aria-valuemax')).toBe('1400')
+      expect(bottomResizer.getAttribute('aria-valuemax')).toBe('643')
+      await act(async () => {
+        bottomResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('debuggerBottomHeight')).toBe('643')
+
+      vi.spyOn(debuggerCenter, 'getBoundingClientRect').mockReturnValue(rect(0, 0))
+      await act(async () => {
+        panelResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('debuggerVarsWidth')).toBe('416')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      document.documentElement.style.removeProperty('--dashboard-zoom')
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
+    }
+  })
+
+  it('switches narrow Author and Debug panes to editor when navigating from stale Recording diff findings', async () => {
+    const staleDraftScript: ScriptDefinition = {
+      name: 'Stale Diff Script',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Cart', type: 'request', method: 'GET', target: '/cart' }],
+    }
+    const savedHeader = {
+      id: 'saved-stale-diff-1',
+      project_id: 'project-1',
+      script_id: 'script-stale-diff-1',
+      source_session_id: 'debug-session-stale-diff',
+      name: 'Stale diff run',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: '',
+      script_content_hash: 'sha256:stale-diff',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 150,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.15Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 1,
+        elapsed_ms: 150,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.15Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedEvents = [
+      {
+        event_id: 'ev-stale-1',
+        action_index: 0,
+        event_index: 0,
+        phase: 'action',
+        action_name: 'Get Cart',
+        action_type: 'request',
+        method: 'GET',
+        target: '/cart',
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.05Z',
+        duration_ms: 50,
+        status_code: 200,
+        success: true,
+      },
+      {
+        event_id: 'ev-stale-2',
+        action_index: 1,
+        event_index: 1,
+        phase: 'action',
+        action_name: 'Removed Submit',
+        action_type: 'request',
+        method: 'POST',
+        target: '/submit',
+        started_at: '2026-06-01T10:00:00.05Z',
+        completed_at: '2026-06-01T10:00:00.15Z',
+        duration_ms: 100,
+        status_code: 500,
+        success: false,
+        error_message: 'extractor "csrf_token" found no match',
+        diagnosis: {
+          category: 'correlation',
+          severity: 'error',
+          cause: 'extractor "csrf_token" found no match',
+        },
+      },
+    ]
+
+    apiMock.getScriptRecordingStatus.mockResolvedValue({
+      exists: true,
+      correlation_usable: true,
+      request_count: 2,
+      correlation_request_count: 2,
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-stale-diff-1',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedHeader, config: { group: 'Stale Diff Script-debug', protocol: 'http', iterations: 1, log_level: 'info' } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-stale-diff-1',
+      script_id: 'script-stale-diff-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-session-stale-diff',
+            group: 'Stale Diff Script-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:00:00Z',
+            completed_at: '2026-06-01T10:00:00.15Z',
+            success: false,
+            events: savedEvents,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Stale Diff Script', iterations: 1 },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-stale-diff-1" initialScript={staleDraftScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    // Leave Author narrow pane on 'inspector' and Overview & bulk active before switching to Debug.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+    const overviewBtn = findButtonByText(container, 'Overview & bulk')!
+    expect(overviewBtn).toBeDefined()
+    await act(async () => { overviewBtn.click() })
+    expect(overviewBtn.getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => {
+      findOpenDebuggerButton(container)!.click()
+    })
+    await flushLazy()
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Stale diff run"]')!.click()
+    })
+    await flushLazy()
+
+    // Switch to Recording diff sub-tab, then test Test & fix extractor (Outline -> editor),
+    // Compare with recording (Inspector -> editor), and Open in Author (stale action -> Author editor).
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-recording-diff')!.click()
+    })
+    await flushLazy()
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Outline')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('outline')
+    const testExtractorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-summary-panel-recording-diff button'))
+      .find(btn => btn.textContent?.trim() === 'Test & fix extractor')!
+    expect(testExtractorBtn).toBeDefined()
+    await act(async () => { testExtractorBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Request/Response')?.getAttribute('aria-selected')).toBe('true')
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+    const compareBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-request-body button'))
+      .find(btn => btn.textContent?.trim() === 'Compare with recording' || btn.textContent?.trim() === 'Compare with a recording')!
+    expect(compareBtn).toBeDefined()
+    await act(async () => { compareBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Summary')?.getAttribute('aria-selected')).toBe('true')
+
+    // Stale action_index=1 in Recording diff hits onSelectAction's else branch and restores Author pane to editor.
+    const openInAuthorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-summary-panel-recording-diff button'))
+      .find(btn => btn.textContent?.trim() === 'Open in Author')!
+    expect(openInAuthorBtn).toBeDefined()
+    await act(async () => { openInAuthorBtn.click() })
+    await flushLazy()
+
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+    expect(findButtonByText(container, 'Overview & bulk')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('restores the narrow Author pane to editor on auto-parameter candidate and action parameterization transitions', async () => {
+    const paramScript: ScriptDefinition = {
+      name: 'Narrow Author Param Sync',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{
+        name: 'Checkout',
+        type: 'POST',
+        target: '/orders?customer=cust_123',
+        headers: { 'X-Customer': 'cust_123' },
+        body: '{"token":"demo_seed"}',
+      }],
+    }
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={paramScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    // 1. Auto-parameter scan + selecting a candidate from Context restores narrowAuthorPane to 'editor'.
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushLazy()
+    const addParamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-actions button'))
+      .find(button => button.textContent?.trim() === '+ Add parameter')!
+    expect(addParamBtn).toBeDefined()
+    await act(async () => { addParamBtn.click() })
+    const autoBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.add-parameter-dialog button'))
+      .find(button => button.textContent?.trim() === 'Auto params')!
+    expect(autoBtn).toBeDefined()
+    await act(async () => { autoBtn.click() })
+    await flushLazy()
+
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+    const utilitySidebar = container.querySelector('.editor-utility-sidebar')!
+    const customerCandidate = Array.from(utilitySidebar.querySelectorAll<HTMLButtonElement>('.auto-parameter-candidate-select'))
+      .find(button => button.textContent?.includes('X-Customer'))!
+    expect(customerCandidate).toBeDefined()
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => { customerCandidate.click() })
+    await flushLazy()
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+
+    // 2. Opening a Parameterize selection -> File / data draft while narrow pane is on Context restores 'editor'.
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.click()
+    })
+    await flushLazy()
+    await act(async () => {
+      container.querySelector<HTMLElement>('.action-row-select-btn')?.click()
+    })
+    await flushLazy()
+
+    const bodyArea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    expect(bodyArea).not.toBeNull()
+    const demoStart = bodyArea.value.indexOf('demo_seed')
+    expect(demoStart).toBeGreaterThan(-1)
+    await act(async () => {
+      bodyArea.focus()
+      bodyArea.setSelectionRange(demoStart, demoStart + 'demo_seed'.length)
+      bodyArea.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 60 }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.action-parameter-menu button'))
+        .find(b => b.textContent?.includes('Parameterize selection'))?.click()
+    })
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.parameterize-dialog .parameter-choice-option'))
+        .find(b => b.textContent?.includes('File / data'))?.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('restores the narrow Author pane to editor from Resolve blockers and readiness gate selection', async () => {
+    const secretScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{
+        ...initialScript.actions[0],
+        headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' },
+      }],
+    }
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'script-secret-nav',
+      project_id: 'project-1',
+      required: ['LOGIN_TOKEN'],
+      configured: [],
+      missing: ['LOGIN_TOKEN'],
+      secrets: [{ name: 'LOGIN_TOKEN', configured: false }],
+      bindings: [{ name: 'LOGIN_TOKEN', configured: false, occurrence_count: 1, locations: ['/actions/0/headers/Authorization'] }],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-secret-nav" initialScript={secretScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    // 1. Leave Author narrow pane on 'inspector' and trigger Resolve 1 blocker from Debug (goToReplayBlocker).
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => {
+      findOpenDebuggerButton(container)!.click()
+    })
+    await flushLazy()
+
+    const resolveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Resolve 1 blocker'))!
+    expect(resolveBtn).toBeDefined()
+    await act(async () => { resolveBtn.click() })
+    await flushLazy()
+
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Close')?.click()
+    })
+
+    // 2. Leave Author narrow pane on 'inspector' with a review-gate action, switch to Debug,
+    //    and click the readiness gate item in Checks & readiness (selectReviewGate).
+    await act(async () => { root.unmount() })
+    window.localStorage.clear()
+    root = createRoot(container)
+    const gateScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{
+        ...initialScript.actions[0],
+        name: 'Legacy socket',
+        metadata: { execution_blocker: 'legacy_tls_replacement' },
+      }],
+    }
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'script-gate-nav',
+      project_id: 'project-1',
+      required: [],
+      configured: [],
+      missing: [],
+      secrets: [],
+      bindings: [],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+    })
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-gate-nav" initialScript={gateScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => {
+      findOpenDebuggerButton(container)!.click()
+    })
+    await flushLazy()
+
+    const readinessBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Checks & readiness')!
+    expect(readinessBtn).toBeDefined()
+    await act(async () => { readinessBtn.click() })
+    await flushLazy()
+
+    const readinessIssueBtn = container.querySelector<HTMLButtonElement>('.replay-preflight-gates button')!
+    expect(readinessIssueBtn).not.toBeNull()
+    await act(async () => { readinessIssueBtn.click() })
+    await flushLazy()
+
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('saves, reopens, inspects, compares, and deletes persisted single-user debug runs and handles 404 expiry', async () => {
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Runs Integration',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Cart', type: 'request', method: 'GET', target: '/cart' }],
+    }
+    const savedHeader = {
+      id: 'saved-run-1',
+      project_id: 'project-1',
+      script_id: 'script-saved-runs-1',
+      source_session_id: 'debug-session-1',
+      name: 'Cart baseline',
+      note: 'Verified cart lookup',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: 'scr-v1-abc',
+      script_content_hash: 'sha256:abc',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 120,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.12Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 120,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.12Z',
+        evidence_trimmed: true,
+        trimmed_counts: { screenshots: 1 },
+      },
+      evidence_bytes: 1024,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedMeta = {
+      ...savedHeader,
+      config: { group: 'Saved Runs Integration-debug', protocol: 'http', iterations: 1, log_level: 'info' },
+    }
+    const savedEvents = [{
+      event_id: 'ev-saved-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action',
+      action_name: 'Get Cart',
+      action_type: 'request',
+      method: 'GET',
+      target: '/cart',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.12Z',
+      duration_ms: 120,
+      status_code: 200,
+      success: true,
+    }]
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-saved-runs-1',
+      runs: [],
+      count: 0,
+      limit: 50,
+    })
+    apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+      replay_session_id: 'debug-session-1',
+      group: 'Saved Runs Integration-debug',
+      protocol: 'http',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.12Z',
+      success: true,
+      events: savedEvents,
+    }))
+    apiMock.saveScriptDebugSession.mockResolvedValueOnce({
+      run: savedMeta,
+      created: true,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({ run: savedMeta })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-run-1',
+      script_id: 'script-saved-runs-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-session-1',
+            group: 'Saved Runs Integration-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:00:00Z',
+            completed_at: '2026-06-01T10:00:00.12Z',
+            success: true,
+            events: savedEvents,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Saved Runs Integration', iterations: 1 },
+    })
+    apiMock.deleteScriptDebugRun.mockResolvedValue(undefined)
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-saved-runs-1" initialScript={scriptDef} projectId="project-1" />)
+    })
+    await flushReact()
+
+    const flushLazy = async () => {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+      })
+      await flushReact()
+    }
+
+    const debugBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+      .find(btn => btn.textContent?.trim() === 'Debug')!
+    await act(async () => { debugBtn.click() })
+    await flushLazy()
+
+    await act(async () => { findDebuggerRunButton(container)!.click() })
+    await flushLazy()
+
+    // Open Save run form, submit custom name/note, verify client_context omits variable values.
+    const summaryEl = container.querySelector<HTMLElement>('.center-tab-panel.active .debug-completion-summary')!
+    expect(summaryEl).not.toBeNull()
+    const saveRunBtn = Array.from(summaryEl.querySelectorAll('button')).find(b => b.textContent === 'Save run')!
+    await act(async () => { saveRunBtn.click() })
+    const form = summaryEl.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+    const noteEl = form.querySelector<HTMLTextAreaElement>('textarea')!
+    act(() => {
+      changeInputValue(form.querySelector<HTMLInputElement>('input')!, 'Cart baseline')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(noteEl, 'Verified cart lookup')
+      noteEl.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(apiMock.saveScriptDebugSession).toHaveBeenCalledWith('debug-session-1', expect.objectContaining({
+      name: 'Cart baseline',
+      note: 'Verified cart lookup',
+      client_context: expect.not.objectContaining({ variables: expect.anything(), breakpoints: expect.anything() }),
+    }))
+    expect(summaryEl.textContent).toContain('Saved: Cart baseline')
+    expect(container.querySelector('#center-tab-saved-runs')?.textContent).toContain('Saved runs 1')
+    expect(container.querySelector('details.debug-saved-runs')).toBeNull()
+
+    // Simulated reload: mount fresh editor with Saved runs (1), reopen, verify trimmed notice and drill-down.
+    await act(async () => { root.unmount() })
+    root = createRoot(container)
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-saved-runs-1',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    await act(async () => {
+      root.render(
+        <ScriptEditor
+          scriptId="script-saved-runs-1"
+          initialScript={scriptDef}
+          projectId="project-1"
+          initialWorkspace="debug"
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('details.debug-saved-runs')).toBeNull()
+    const savedRunsTab = container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!
+    expect(savedRunsTab.textContent).toContain('Saved runs 1')
+    await act(async () => { savedRunsTab.click() })
+    await flushLazy()
+    const savedRunsPanel = container.querySelector('#center-tab-panel-saved-runs')!
+    expect(savedRunsPanel.textContent).toContain('1 of 20 saved')
+    await act(async () => {
+      savedRunsPanel.querySelector<HTMLButtonElement>('button[aria-label="Open Cart baseline"]')!.click()
+    })
+    await flushLazy()
+    const reopenedSummary = container.querySelector<HTMLElement>('.center-tab-panel.active .debug-completion-summary')!
+    expect(reopenedSummary.textContent).toContain('Saved run')
+    expect(reopenedSummary.textContent).toContain('Some evidence was trimmed when this run was saved (1 screenshot).')
+
+    // Run a new live debug session (session-2) -> clears Saved run banner and opens timing diff against Cart baseline.
+    replaySessionIdMock.mockReturnValueOnce('debug-session-2')
+    const session2Report = {
+      replay_session_id: 'debug-session-2',
+      group: 'Saved Runs Integration-debug',
+      protocol: 'http',
+      started_at: '2026-06-01T10:05:00Z',
+      completed_at: '2026-06-01T10:05:00.09Z',
+      success: true,
+      events: [{ ...savedEvents[0], event_id: 'ev-live-2', duration_ms: 90 }],
+    }
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse(session2Report),
+      replay_session_id: 'debug-session-2',
+      debug_session_id: 'debug-session-2',
+      session: {
+        ...debugSessionResponse(session2Report).session,
+        ...unavailableRuntimeMetadata('debug-session-2', 'completed', '3'),
+      },
+    })
+    await act(async () => { findDebuggerRunButton(container)!.click() })
+    await flushLazy()
+    const liveSummary = container.querySelector<HTMLElement>('.center-tab-panel.active .debug-completion-summary')!
+    expect(liveSummary.querySelector('.debug-saved-run-banner')).toBeNull()
+    const historyDetails = container.querySelector<HTMLDetailsElement>('details.debug-run-history')!
+    expect(historyDetails.open).toBe(false)
+    await act(async () => { historyDetails.querySelector<HTMLElement>(':scope > summary')!.click() })
+    await flushLazy()
+    expect(container.querySelector('details.debug-run-diff-section')?.textContent).toContain('Cart baseline')
+
+    // Simulated 404 server expiry on save disables Save while preserving Export session.
+    apiMock.saveScriptDebugSession.mockRejectedValueOnce(new ApiError('script debug session not found', 404))
+    await act(async () => {
+      Array.from(liveSummary.querySelectorAll('button')).find(b => b.textContent === 'Save run')!.click()
+    })
+    const form2 = liveSummary.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+    await act(async () => {
+      form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(Array.from(liveSummary.querySelectorAll('button')).find(b => b.textContent === 'Save run')?.disabled).toBe(true)
+    expect(Array.from(liveSummary.querySelectorAll('button')).find(b => b.textContent === 'Export session')?.disabled).toBeFalsy()
+
+    // Delete Cart baseline with inline confirmation from the Saved runs center tab.
+    await act(async () => { container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click() })
+    await flushLazy()
+    const savedSectionAfter = container.querySelector('#center-tab-panel-saved-runs')!
+    await act(async () => {
+      savedSectionAfter.querySelector<HTMLButtonElement>('button[aria-label="Delete Cart baseline"]')!.click()
+    })
+    await act(async () => {
+      savedSectionAfter.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Cart baseline"]')!.click()
+    })
+    await flushReact()
+    expect(apiMock.deleteScriptDebugRun).toHaveBeenCalledWith('script-saved-runs-1', 'saved-run-1')
+    expect(container.querySelector('#center-tab-saved-runs')?.textContent).toBe('Saved runs')
+    expect(savedSectionAfter.textContent).toContain('No saved debug runs yet.')
+  })
+
+  it('binds Recording diff in a reopened saved run to savedRun evidence only when a recording exists', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Recording Diff',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Cart', type: 'request', method: 'GET', target: '/cart' }],
+    }
+    const savedHeader = {
+      id: 'saved-diff-1',
+      project_id: 'project-1',
+      script_id: 'script-diff-1',
+      source_session_id: 'debug-session-saved-diff',
+      name: 'Cart saved',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: '',
+      script_content_hash: 'sha256:diff',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 140,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.14Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 0,
+        failed_actions: 1,
+        elapsed_ms: 140,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.14Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedEvents = [{
+      event_id: 'ev-diff-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action',
+      action_name: 'Get Cart',
+      action_type: 'request',
+      method: 'GET',
+      target: '/cart',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.14Z',
+      duration_ms: 140,
+      status_code: 403,
+      success: false,
+      error_message: 'HTTP 403',
+    }]
+
+    apiMock.getScriptRecordingStatus.mockResolvedValue({
+      exists: true,
+      correlation_usable: true,
+      request_count: 1,
+      correlation_request_count: 1,
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-diff-1',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedHeader, config: { group: 'Saved Recording Diff-debug', protocol: 'http', iterations: 1, log_level: 'info' } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-diff-1',
+      script_id: 'script-diff-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-session-saved-diff',
+            group: 'Saved Recording Diff-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:00:00Z',
+            completed_at: '2026-06-01T10:00:00.14Z',
+            success: false,
+            events: savedEvents,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Saved Recording Diff', iterations: 1 },
+    })
+    apiMock.diagnoseScriptReplay.mockResolvedValue({
+      suggestions: [],
+      compared_recorded_steps: 1,
+      total_recorded_steps: 1,
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <ScriptEditor
+            scriptId="script-diff-1"
+            initialScript={scriptDef}
+            projectId="project-1"
+            initialWorkspace="debug"
+          />,
+        )
+      })
+      await flushLazy()
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Cart saved"]')!.click()
+      })
+      await flushLazy()
+
+      const recordingDiffTab = container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-recording-diff')!
+      expect(recordingDiffTab).not.toBeNull()
+      await act(async () => { recordingDiffTab.click() })
+      await flushLazy()
+
+      const diagnoseBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-summary-panel-recording-diff button'))
+        .find(b => b.textContent?.includes('Diagnose'))!
+      await act(async () => { diagnoseBtn.click() })
+      await flushReact()
+
+      expect(apiMock.diagnoseScriptReplay).toHaveBeenCalledWith('script-diff-1', expect.any(Array), 'debug-session-saved-diff')
+      expect(container.querySelector('#debug-summary-panel-recording-diff')?.textContent).toContain('No correlation issues detected')
+
+      // When no recording exists on the script, reopening a saved run hides Recording diff.
+      apiMock.getScriptRecordingStatus.mockResolvedValue({ exists: false })
+      await act(async () => { root.unmount() })
+      const root2 = createRoot(container)
+      try {
+        await act(async () => {
+          root2.render(
+            <ScriptEditor
+              scriptId="script-diff-1"
+              initialScript={scriptDef}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />,
+          )
+        })
+        await flushLazy()
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+        })
+        await flushLazy()
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Cart saved"]')!.click()
+        })
+        await flushLazy()
+        expect(container.querySelector('.center-tab-panel.active #debug-summary-tab-recording-diff')).toBeNull()
+      } finally {
+        await act(async () => { root2.unmount() })
+      }
+    } finally {
+      apiMock.getScriptRecordingStatus.mockResolvedValue({ exists: false })
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('ignores out-of-order saved-run open rejections and disables Edit/export-error cleanly across revision mismatch and action edits', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Race & Stale Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Home', type: 'request', method: 'GET', target: '/home' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-race-1', 'project-1')
+    const currentRev = pair.projection.content_revision
+
+    const makeHeader = (id: string, name: string, rev: string) => ({
+      id,
+      project_id: 'project-1',
+      script_id: 'script-race-1',
+      source_session_id: `sess-${id}`,
+      name,
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: rev,
+      script_content_hash: `sha256:${id}`,
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 80,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.08Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 0,
+        failed_actions: 1,
+        elapsed_ms: 80,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.08Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    })
+    const runA = makeHeader('run-a', 'Run A Slow', 'rev-old')
+    const runB = makeHeader('run-b', 'Run B Mismatch', 'rev-old')
+    const runMatch = makeHeader('run-match', 'Run Match Current', currentRev)
+    const byId = new Map([
+      [runA.id, runA],
+      [runB.id, runB],
+      [runMatch.id, runMatch],
+    ])
+    const makeEvidence = (run: typeof runA) => ({
+      run_id: run.id,
+      script_id: 'script-race-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: run.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: run.source_session_id,
+            group: 'Race & Stale Check-debug',
+            protocol: 'http',
+            started_at: run.started_at,
+            completed_at: run.completed_at,
+            success: false,
+            events: [{
+              event_id: `ev-${run.id}`,
+              action_index: 0,
+              event_index: 0,
+              phase: 'action',
+              action_name: 'Get Home',
+              action_type: 'request',
+              method: 'GET',
+              target: '/home',
+              started_at: run.started_at,
+              completed_at: run.completed_at,
+              duration_ms: 80,
+              status_code: 500,
+              success: false,
+              error_message: 'HTTP 500',
+            }],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Race & Stale Check', iterations: 1 },
+    })
+
+    let rejectRunA!: (err: unknown) => void
+    const deferredRunA = new Promise((_resolve, reject) => { rejectRunA = reject })
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-race-1',
+      runs: [runA, runB, runMatch],
+      count: 3,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockImplementation(async (_sid: string, runId: string) => {
+      if (runId === 'run-a') {
+        await deferredRunA
+      }
+      const meta = byId.get(runId) || runB
+      return { run: { ...meta, config: { protocol: 'http', iterations: 1 } } }
+    })
+    apiMock.getScriptDebugRunEvidence.mockImplementation(async (_sid: string, runId: string) => (
+      makeEvidence(byId.get(runId) || runB)
+    ))
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <TopbarContributionProvider>
+            <TopbarContributionHarness />
+            <RealScriptEditor
+              scriptId="script-race-1"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </TopbarContributionProvider>,
+        )
+      })
+      await flushLazy()
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+
+      // Start opening Run A (slow), then immediately click Open on Run B (fast).
+      act(() => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Run A Slow"]')!.click()
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Run B Mismatch"]')!.click()
+      })
+      await flushLazy()
+
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')?.textContent).toContain('Run B Mismatch')
+
+      // Reject slow Run A late -> must NOT clobber Run B Mismatch or leak alert into DebugSavedRuns.
+      await act(async () => {
+        rejectRunA(new Error('Run A load failed'))
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')?.textContent).toContain('Run B Mismatch')
+      expect(container.querySelector('#center-tab-panel-saved-runs [role="alert"]')).toBeNull()
+
+      // Mismatched revision marks Summary stale and disables Edit Get Home in Errors and warnings.
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('earlier draft')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-issues')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Edit Get Home"]')?.disabled).toBe(true)
+
+      // Saved-run export error surfaces cleanly via editor error banner rather than an unhandled rejection.
+      apiMock.exportScriptDebugRun.mockRejectedValueOnce(new Error('Saved run not found'))
+      await act(async () => {
+        const exportBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.center-tab-panel.active .debug-completion-summary button'))
+          .find(b => b.textContent === 'Export session')!
+        exportBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.textContent).toContain('Saved run not found')
+
+      // Opening the matching-revision run enables Edit Get Home cleanly (not stale).
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Run Match Current"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).not.toContain('earlier draft')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-issues')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Edit Get Home"]')?.disabled).toBe(false)
+
+      // Switch to Author, mutate the action target, then switch back to Debug -> Summary -> now stale and Edit disabled.
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      const targetInput = Array.from(container.querySelectorAll<HTMLInputElement>('.action-editor-panel input'))
+        .find(input => input.value === '/home')!
+      expect(targetInput).toBeDefined()
+      await act(async () => { changeInputValue(targetInput, '/home-edited') })
+      await flushReact()
+
+      const debugChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] button'))
+        .find(b => b.textContent?.trim() === 'Debug')!
+      await act(async () => { debugChip.click() })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('earlier draft')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-issues')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Edit Get Home"]')?.disabled).toBe(true)
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('clears openedSavedRun on native browser replay start and disables Apply suggested selector for stale saved browser runs', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const browserScript: ScriptDefinition = {
+      name: 'Browser Saved Guard',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open storefront', type: 'browser_goto', target: 'https://shop.example.test', selector: '#old' }],
+    }
+    const pair = authoringFixture(browserScript, 'script-br-saved', 'project-1')
+    const savedHeader = {
+      id: 'saved-br-1',
+      project_id: 'project-1',
+      script_id: 'script-br-saved',
+      source_session_id: 'debug-br-1',
+      name: 'Stale Browser Run',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'browser',
+      script_content_revision: 'rev-old',
+      script_content_hash: 'sha256:br-old',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 90,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.09Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'browser',
+        iterations: 1,
+        passed_actions: 0,
+        failed_actions: 1,
+        elapsed_ms: 90,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.09Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedEventWithLocator = {
+      event_id: 'bev-saved-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action' as const,
+      action_name: 'Open storefront',
+      action_type: 'browser_goto',
+      target: 'https://shop.example.test',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.09Z',
+      duration_ms: 90,
+      success: false,
+      error_message: 'selector not found',
+      diagnosis: { category: 'selector', cause: 'missing', confidence: 'high', suggested_locator: '#healed-login' },
+      repair_suggestions: [{ id: 'repair-br-1', action: 'Promote selector', reason: 'Self-healed locator', draft_patch_type: 'promote_selector', fields: { selector: '#healed-login' } }],
+    }
+
+    replaySessionIdMock.mockReturnValueOnce('live-br-match')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+      replay_session_id: 'live-br-match',
+      group: 'Browser Saved Guard-debug',
+      protocol: 'browser',
+      started_at: '2026-06-01T09:50:00Z',
+      completed_at: '2026-06-01T09:50:00.05Z',
+      success: true,
+      events: [{ ...savedEventWithLocator, event_id: 'bev-live', success: true, error_message: '', diagnosis: undefined, repair_suggestions: undefined }],
+    }))
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-br-saved',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedHeader, config: { protocol: 'browser', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-br-1',
+      script_id: 'script-br-saved',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-br-1',
+            group: 'Browser Saved Guard-debug',
+            protocol: 'browser',
+            started_at: savedHeader.started_at,
+            completed_at: savedHeader.completed_at,
+            success: false,
+            events: [savedEventWithLocator],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Browser Saved Guard', iterations: 1 },
+    })
+    apiMock.startBrowserReplaySession
+      .mockResolvedValueOnce({
+        replay_session_id: 'native-br-prior',
+        session: {
+          id: 'native-br-prior',
+          group: 'Browser Saved Guard-browser-replay',
+          protocol: 'browser',
+          status: 'running',
+          har_available: true,
+          started_at: '2026-06-01T09:55:00Z',
+          events: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        replay_session_id: 'native-br-2',
+        session: {
+          id: 'native-br-2',
+          group: 'Browser Saved Guard-browser-replay',
+          protocol: 'browser',
+          status: 'running',
+          started_at: '2026-06-01T10:10:00Z',
+          events: [],
+        },
+      })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <TopbarContributionProvider>
+            <TopbarContributionHarness />
+            <RealScriptEditor
+              scriptId="script-br-saved"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </TopbarContributionProvider>,
+        )
+      })
+      await flushLazy()
+
+      // First run a matching live browser debug session (sets replayEditableActionsKey === currentEditableActionsKey).
+      const liveRunBtn = container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action')!
+      expect(liveRunBtn).not.toBeNull()
+      await act(async () => { liveRunBtn.click() })
+      await flushLazy()
+
+    await act(async () => {
+      // First complete a native browser replay so nativeReplaySessionId/HarAvailable are populated.
+      const nativeRegionInitial = container.querySelector<HTMLElement>('[aria-label="Native browser replay"]')!
+      const runInitialNativeBtn = Array.from(nativeRegionInitial.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+      runInitialNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushLazy()
+    await act(async () => {
+      Array.from(activeWebSocketSubscribers).forEach(sub => sub.onMessage?.({
+        type: 'browser_replay_completed',
+        replay_session_id: 'native-br-prior',
+        report: {
+          replay_session_id: 'native-br-prior',
+          group: 'Browser Saved Guard-browser-replay',
+          protocol: 'browser',
+          started_at: '2026-06-01T09:55:00Z',
+          completed_at: '2026-06-01T09:55:01Z',
+          success: true,
+          har_available: true,
+          events: [{
+            event_id: 'native-ev-prior',
+            event_index: 0,
+            phase: 'action',
+            action_index: 0,
+            action_name: 'Open storefront',
+            action_type: 'browser_goto',
+            target: 'https://shop.example.test',
+            success: true,
+            duration_ms: 40,
+            started_at: '2026-06-01T09:55:00Z',
+            completed_at: '2026-06-01T09:55:01Z',
+          }],
+        },
+      }))
+      await Promise.resolve()
+    })
+    await flushLazy()
+
+    // Also open a stale/mismatched saved browser run -> prior CompletedNativeReplayCard ('Download replay HAR' / 'Issues found') MUST hide,
+    // and Apply/Use suggested selector MUST remain hidden/disabled even after a prior matching live run.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Stale Browser Run"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')?.textContent).toContain('Stale Browser Run')
+
+      const browserTab = findCenterTab(container, 'Browser Replay')!
+      await act(async () => { browserTab.click() })
+      await flushLazy()
+      expect(container.querySelector('[aria-label="Native browser replay"]')?.textContent).not.toContain('Download replay HAR')
+      expect(container.querySelector('[aria-label="Native browser replay"]')?.textContent).not.toContain('Issues found')
+      const evidenceBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Selected browser action evidence"] button'))
+        .map(b => b.textContent?.trim())
+      expect(evidenceBtns).not.toContain('Use suggested selector')
+      expect(evidenceBtns).not.toContain('Apply suggested selector')
+
+      // Start native browser replay -> must clear openedSavedRun and show native completion on Summary instead of snapping back.
+      const nativeRegion = container.querySelector<HTMLElement>('[aria-label="Native browser replay"]')!
+      const runNativeBtn = Array.from(nativeRegion.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+      await act(async () => {
+        runNativeBtn.click()
+        await Promise.resolve()
+      })
+      await flushLazy()
+
+      await act(async () => {
+        Array.from(activeWebSocketSubscribers).forEach(sub => sub.onMessage?.({
+          type: 'browser_replay_completed',
+          replay_session_id: 'native-br-2',
+          report: {
+            replay_session_id: 'native-br-2',
+            group: 'Browser Saved Guard-browser-replay',
+            protocol: 'browser',
+            started_at: '2026-06-01T10:10:00Z',
+            completed_at: '2026-06-01T10:10:01Z',
+            success: true,
+            events: [{
+              event_id: 'native-ev-2',
+              event_index: 0,
+              phase: 'action',
+              action_index: 0,
+              action_name: 'Open storefront',
+              action_type: 'browser_goto',
+              target: 'https://shop.example.test',
+              success: true,
+              duration_ms: 50,
+              started_at: '2026-06-01T10:10:00Z',
+              completed_at: '2026-06-01T10:10:01Z',
+            }],
+          },
+        }))
+        await Promise.resolve()
+      })
+      await flushLazy()
+
+      await act(async () => { findCenterTab(container, 'Summary')!.click() })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')).toBeNull()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('native-br-2')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('derives failure pin, Variable Timeline, and F9 breakpoint shortcut targets from the active saved run', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Timeline & F9 Saved Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Step One', type: 'request', method: 'GET', target: '/one' },
+        { name: 'Step Two', type: 'request', method: 'POST', target: '/two' },
+      ],
+    }
+    const pair = authoringFixture(scriptDef, 'script-tl-1', 'project-1')
+    const failedSaved = {
+      id: 'saved-tl-fail',
+      project_id: 'project-1',
+      script_id: 'script-tl-1',
+      source_session_id: 'sess-tl-fail',
+      name: 'Failed TL Run',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:tl-fail',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 110,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.11Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 1,
+        elapsed_ms: 110,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.11Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const passedSaved = {
+      ...failedSaved,
+      id: 'saved-tl-pass',
+      source_session_id: 'sess-tl-pass',
+      name: 'Passed TL Run',
+      outcome: 'passed',
+      script_content_revision: 'rev-older',
+      header: { ...failedSaved.header, outcome: 'passed', passed_actions: 2, failed_actions: 0 },
+    }
+    const failEvs = [
+      {
+        event_id: 'ev-tl-1', action_index: 0, event_index: 0, phase: 'action' as const, action_name: 'Step One',
+        action_type: 'request', method: 'GET', target: '/one', started_at: failedSaved.started_at, completed_at: failedSaved.started_at,
+        duration_ms: 40, status_code: 200, success: true, extractions: { csrf_tok: 'abc-123' },
+      },
+      {
+        event_id: 'ev-tl-2', action_index: 1, event_index: 1, phase: 'action' as const, action_name: 'Step Two',
+        action_type: 'request', method: 'POST', target: '/two', started_at: failedSaved.completed_at, completed_at: failedSaved.completed_at,
+        duration_ms: 70, status_code: 500, success: false, error_message: 'Step two boom',
+      },
+    ]
+    const passEvs = [
+      { ...failEvs[0], event_id: 'ev-p-1' },
+      { ...failEvs[1], event_id: 'ev-p-2', status_code: 200, success: true, error_message: '' },
+    ]
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-tl-1',
+      runs: [failedSaved, passedSaved],
+      count: 2,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockImplementation(async (_sid: string, runId: string) => ({
+      run: { ...(runId === failedSaved.id ? failedSaved : passedSaved), config: { protocol: 'http', iterations: 1 } },
+    }))
+    apiMock.getScriptDebugRunEvidence.mockImplementation(async (_sid: string, runId: string) => ({
+      run_id: runId,
+      script_id: 'script-tl-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: runId === failedSaved.id ? failedSaved.header : passedSaved.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: runId === failedSaved.id ? failedSaved.source_session_id : passedSaved.source_session_id,
+            group: 'Timeline & F9 Saved Check-debug',
+            protocol: 'http',
+            started_at: failedSaved.started_at,
+            completed_at: failedSaved.completed_at,
+            success: runId !== failedSaved.id,
+            events: runId === failedSaved.id ? failEvs : passEvs,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Timeline & F9 Saved Check', iterations: 1 },
+    }))
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <TopbarContributionProvider>
+              <TopbarContributionHarness />
+              <RealScriptEditor
+                scriptId="script-tl-1"
+                initialScript={pair.projection.script}
+                initialAuthoring={pair}
+                projectId="project-1"
+                initialWorkspace="debug"
+              />
+            </TopbarContributionProvider>
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // Open failed saved run (no prior live session) -> Variable Timeline populates, and selecting passing Step One shows First failing action pin for Step Two.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Failed TL Run"]')!.click()
+      })
+      await flushLazy()
+
+      const variablesTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-controls*="variables"]') ||
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Variables')
+      if (variablesTab) {
+        await act(async () => { variablesTab.click() })
+        await flushReact()
+      }
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).toContain('csrf_tok')
+
+      // Select passing Step One via Transactions inspect -> First failing action pin appears for Step Two, and F9 toggles breakpoint on Step One.
+      await act(async () => {
+        const inspectStepOne = container.querySelector<HTMLButtonElement>('.replay-variable-timeline-row')!
+        inspectStepOne.click()
+      })
+      await flushReact()
+      expect(container.querySelector('.replay-failure-pin')?.textContent).toContain('Step Two')
+      expect(debugOutlineGutter(container, 'Step One')?.className).toContain('none')
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(debugOutlineGutter(container, 'Step One')?.className).toContain('active')
+
+      // Now open the stale/mismatched passing saved run -> failure pin clears AND F9 on Step Two MUST NOT toggle from stale saved event.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Passed TL Run"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.replay-failure-pin')).toBeNull()
+      expect(debugOutlineGutter(container, 'Step Two')?.className).toContain('none')
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(debugOutlineGutter(container, 'Step Two')?.className).toContain('none')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('clears prior failing live pin/timeline and uses active saved run for toolbar Export and renderActionContextCard', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Live Fail Then Saved Pass',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Step One', type: 'request', method: 'GET', target: '/one' },
+        { name: 'Step Two', type: 'request', method: 'POST', target: '/two' },
+      ],
+    }
+    const pair = authoringFixture(scriptDef, 'script-tl-live-pass', 'project-1')
+    const passedSaved = {
+      id: 'saved-pass-after-live-fail',
+      project_id: 'project-1',
+      script_id: 'script-tl-live-pass',
+      source_session_id: 'sess-saved-pass-1',
+      name: 'Passed After Live Fail',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:pass-match',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 85,
+      started_at: '2026-06-01T10:05:00Z',
+      completed_at: '2026-06-01T10:05:00.085Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 2,
+        failed_actions: 0,
+        elapsed_ms: 85,
+        started_at: '2026-06-01T10:05:00Z',
+        completed_at: '2026-06-01T10:05:00.085Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:06:00Z',
+      expires_at: '2026-08-30T10:06:00Z',
+    }
+    const liveFailEvs = [
+      {
+        event_id: 'ev-live-1', action_index: 0, event_index: 0, phase: 'action' as const, action_name: 'Step One',
+        action_type: 'request', method: 'GET', target: '/one', started_at: '2026-06-01T09:59:00Z', completed_at: '2026-06-01T09:59:00.04Z',
+        duration_ms: 40, status_code: 200, success: true, extractions: { live_var: 'live-only' },
+      },
+      {
+        event_id: 'ev-live-2', action_index: 1, event_index: 1, phase: 'action' as const, action_name: 'Step Two',
+        action_type: 'request', method: 'POST', target: '/two', started_at: '2026-06-01T09:59:00.04Z', completed_at: '2026-06-01T09:59:00.12Z',
+        duration_ms: 80, status_code: 500, success: false, error_message: 'Live step two failed',
+      },
+    ]
+    const savedPassEvs = [
+      {
+        event_id: 'ev-saved-1', action_index: 0, event_index: 0, phase: 'action' as const, action_name: 'Step One',
+        action_type: 'request', method: 'GET', target: '/one', started_at: passedSaved.started_at, completed_at: passedSaved.started_at,
+        duration_ms: 42, status_code: 200, success: true, extractions: { saved_var: 'saved-ok' },
+        snapshot: { request_method: 'GET', request_url: 'https://shop.example.test/one', response_status: 200, response_body: '{"ok":true}' },
+      },
+      {
+        event_id: 'ev-saved-2', action_index: 1, event_index: 1, phase: 'action' as const, action_name: 'Step Two',
+        action_type: 'request', method: 'POST', target: '/two', started_at: passedSaved.completed_at, completed_at: passedSaved.completed_at,
+        duration_ms: 43, status_code: 200, success: true,
+      },
+    ]
+
+    replaySessionIdMock.mockReturnValueOnce('live-fail-before-saved')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse({
+        replay_session_id: 'live-fail-before-saved',
+        group: 'Live Fail Then Saved Pass-debug',
+        protocol: 'http',
+        started_at: '2026-06-01T09:59:00Z',
+        completed_at: '2026-06-01T09:59:00.12Z',
+        success: false,
+        events: liveFailEvs,
+      }, unavailableRuntimeMetadata('live-fail-before-saved', 'failed', '2')),
+      replay_session_id: 'live-fail-before-saved',
+      debug_session_id: 'live-fail-before-saved',
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-tl-live-pass',
+      runs: [passedSaved],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...passedSaved, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: passedSaved.id,
+      script_id: 'script-tl-live-pass',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: passedSaved.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: passedSaved.source_session_id,
+            group: 'Live Fail Then Saved Pass-debug',
+            protocol: 'http',
+            started_at: passedSaved.started_at,
+            completed_at: passedSaved.completed_at,
+            success: true,
+            events: savedPassEvs,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Live Fail Then Saved Pass', iterations: 1 },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['{"saved_run":"saved-pass-after-live-fail"}'], { type: 'application/json' }),
+      filename: 'saved-pass.json',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-tl-live-pass"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // 1. Run failing live session -> failure pin and live variable timeline appear.
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+      const variablesTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-controls*="variables"]') ||
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Variables')
+      if (variablesTab) {
+        await act(async () => { variablesTab.click() })
+        await flushReact()
+      }
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).toContain('live_var')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.replay-variable-timeline-row')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector('.replay-failure-pin')?.textContent).toContain('Step Two')
+
+      // 2. Open matching passing saved run -> prior failing live failure pin clears & saved_var replaces live_var.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Passed After Live Fail"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.replay-failure-pin')).toBeNull()
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).toContain('saved_var')
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).not.toContain('live_var')
+
+      // 3. Toolbar Export button exports the active saved run via api.exportScriptDebugRun (not the prior live replay).
+      const toolbarExportBtn = findButtonByTitle(container, 'Download Debug JSON')!
+      expect(toolbarExportBtn).toBeDefined()
+      await act(async () => {
+        toolbarExportBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-tl-live-pass', 'saved-pass-after-live-fail', 'json')
+
+      // 4. Switch to Author -> Context card renders saved run status WITHOUT 'before your latest edits'.
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      const contextTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(b => b.textContent?.trim() === 'Context')
+      if (contextTab) {
+        await act(async () => { contextTab.click() })
+        await flushReact()
+      }
+      const actionContextBeforeEdit = container.querySelector('.action-context-debug')?.textContent || ''
+      expect(actionContextBeforeEdit).toContain('Passed')
+      expect(actionContextBeforeEdit).toContain('200')
+      expect(actionContextBeforeEdit).not.toContain('before your latest edits')
+
+      // 5. Dirty the script in Author -> actionContextCard NOW shows 'before your latest edits'.
+      const targetInput = Array.from(container.querySelectorAll<HTMLInputElement>('.action-editor-panel input'))
+        .find(input => input.value === '/one')!
+      expect(targetInput).toBeDefined()
+      await act(async () => { changeInputValue(targetInput, '/one-dirty') })
+      await flushReact()
+      expect(container.querySelector('.action-context-debug')?.textContent).toContain('before your latest edits')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('blocks ResponseSelection on stale saved runs even after a matching live replay and renders toolbar Export without a prior live session', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Stale Response Selection Guard',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Step One', type: 'request', method: 'GET', target: '/one' },
+      ],
+    }
+    const pair = authoringFixture(scriptDef, 'script-resp-stale', 'project-1')
+    const staleSaved = {
+      id: 'saved-stale-resp',
+      project_id: 'project-1',
+      script_id: 'script-resp-stale',
+      source_session_id: 'sess-stale-resp',
+      name: 'Stale Resp Run',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: 'rev-older',
+      script_content_hash: 'sha256:older',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 35,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.035Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 35,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.035Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const respEvent = {
+      event_id: 'ev-stale-resp-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action' as const,
+      action_name: 'Step One',
+      action_type: 'request',
+      method: 'GET',
+      target: '/one',
+      started_at: staleSaved.started_at,
+      completed_at: staleSaved.completed_at,
+      duration_ms: 35,
+      status_code: 200,
+      success: true,
+      snapshot: {
+        request_method: 'GET',
+        request_url: 'https://shop.example.test/one',
+        response_status: 200,
+        response_body: '{"token":"tok-123"}',
+      },
+    }
+
+    replaySessionIdMock.mockReturnValueOnce('live-resp-match')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse({
+        replay_session_id: 'live-resp-match',
+        group: 'Stale Response Selection Guard-debug',
+        protocol: 'http',
+        started_at: '2026-06-01T10:02:00Z',
+        completed_at: '2026-06-01T10:02:00.03Z',
+        success: true,
+        events: [{ ...respEvent, event_id: 'ev-live-resp-1' }],
+      }, unavailableRuntimeMetadata('live-resp-match', 'completed', '2')),
+      replay_session_id: 'live-resp-match',
+      debug_session_id: 'live-resp-match',
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-resp-stale',
+      runs: [staleSaved],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...staleSaved, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: staleSaved.id,
+      script_id: 'script-resp-stale',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: staleSaved.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: staleSaved.source_session_id,
+            group: 'Stale Response Selection Guard-debug',
+            protocol: 'http',
+            started_at: staleSaved.started_at,
+            completed_at: staleSaved.completed_at,
+            success: true,
+            events: [respEvent],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Stale Response Selection Guard', iterations: 1 },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['{"saved_run":"saved-stale-resp"}'], { type: 'application/json' }),
+      filename: 'stale-resp.json',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-resp-stale"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // 1. No prior live replay -> open stale saved run -> toolbar Export MUST appear and call api.exportScriptDebugRun.
+      expect(findButtonByTitle(container, 'Download Debug JSON')).toBeUndefined()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Stale Resp Run"]')!.click()
+      })
+      await flushLazy()
+      const toolbarExportBtn = findButtonByTitle(container, 'Download Debug JSON')!
+      expect(toolbarExportBtn).toBeDefined()
+      await act(async () => {
+        toolbarExportBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-resp-stale', 'saved-stale-resp', 'json')
+
+      // 2. Switch to Request/Response -> ResponseSelection status button MUST be disabled on stale saved run.
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const statusBtnBeforeLive = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(b => b.textContent?.trim() === 'Check that the status is 200')!
+      expect(statusBtnBeforeLive).toBeDefined()
+      expect(statusBtnBeforeLive.disabled).toBe(true)
+
+      // 3. Run a matching live debug session -> ResponseSelection status button becomes enabled for live replay.
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const statusBtnLive = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(b => b.textContent?.trim() === 'Check that the status is 200')!
+      expect(statusBtnLive.disabled).toBe(false)
+
+      // 4. Reopen stale saved run AFTER matching live replay -> ResponseSelection status button MUST be disabled again,
+      // and Author Context card MUST still show 'before your latest edits'.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Stale Resp Run"]')!.click()
+      })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const statusBtnAfterStale = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(b => b.textContent?.trim() === 'Check that the status is 200')!
+      expect(statusBtnAfterStale.disabled).toBe(true)
+
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      const contextTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(b => b.textContent?.trim() === 'Context')
+      if (contextTab) {
+        await act(async () => { contextTab.click() })
+        await flushReact()
+      }
+      expect(container.querySelector('.action-context-debug')?.textContent).toContain('before your latest edits')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('resets DebugRuntimeSettingsWorkspace concurrencyVUsers back to 1 VUser when opening a 1-VUser saved run after a live multi-VUser run', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Conc To Single Guard',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Step One', type: 'request', method: 'GET', target: '/one' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-conc-to-single', 'project-1')
+    const savedSingle = {
+      id: 'saved-single-after-conc',
+      project_id: 'project-1',
+      script_id: 'script-conc-to-single',
+      source_session_id: 'sess-single-1',
+      name: 'Single After Conc',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:single-conc',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 40,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.04Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 40,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.04Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 256,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+      const sid = payload.replay_session_id || 'multi-vuser-live-1'
+      return {
+        replay_session_id: sid,
+        debug_session_id: sid,
+        session: {
+          ...unavailableRuntimeMetadata(sid, 'running', '1'),
+          id: sid,
+          mode: 'concurrency',
+          group: 'Conc To Single Guard-debug',
+          protocol: 'http',
+          status: 'running',
+          started_at: '2026-06-01T10:05:00Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 2 } },
+          },
+          events: [],
+        },
+      }
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-conc-to-single',
+      runs: [savedSingle],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedSingle, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedSingle.id,
+      script_id: 'script-conc-to-single',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedSingle.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: savedSingle.source_session_id,
+            group: 'Conc To Single Guard-debug',
+            protocol: 'http',
+            started_at: savedSingle.started_at,
+            completed_at: savedSingle.completed_at,
+            success: true,
+            events: [{
+              event_id: 'ev-single-1',
+              action_index: 0,
+              event_index: 0,
+              phase: 'action',
+              action_name: 'Step One',
+              action_type: 'request',
+              method: 'GET',
+              target: '/one',
+              started_at: savedSingle.started_at,
+              completed_at: savedSingle.completed_at,
+              duration_ms: 40,
+              status_code: 200,
+              success: true,
+            }],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Conc To Single Guard', iterations: 1 },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <TopbarContributionProvider>
+              <TopbarContributionHarness />
+              <RealScriptEditor
+                scriptId="script-conc-to-single"
+                initialScript={pair.projection.script}
+                initialAuthoring={pair}
+                projectId="project-1"
+                initialWorkspace="debug"
+              />
+            </TopbarContributionProvider>
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // Launch & complete live 5-VUser concurrency run.
+      const debugBtn = container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn.click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      const socket = (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket({
+          type: 'script_debug_completed',
+          debug_session_id: sentPayload.replay_session_id,
+          session: {
+            ...unavailableRuntimeMetadata(String(sentPayload.replay_session_id), 'completed', '2'),
+            id: sentPayload.replay_session_id,
+            mode: 'concurrency',
+            group: 'Conc To Single Guard-debug',
+            protocol: 'http',
+            status: 'completed',
+            log_level: 'info',
+            started_at: '2026-06-01T10:05:00Z',
+            completed_at: '2026-06-01T10:05:10Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 2 } },
+            },
+            events: [],
+          },
+          report: {
+            replay_session_id: sentPayload.replay_session_id,
+            group: 'Conc To Single Guard-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:05:00Z',
+            completed_at: '2026-06-01T10:05:10Z',
+            success: true,
+            events: [{
+              event_id: 'done-c-1',
+              event_index: 0,
+              phase: 'action',
+              action_index: 0,
+              action_name: 'Step One',
+              action_type: 'request',
+              started_at: '2026-06-01T10:05:00Z',
+              completed_at: '2026-06-01T10:05:01Z',
+              duration_ms: 1000,
+              success: true,
+            }],
+          },
+        })
+      })
+      await flushLazy()
+
+      await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+      await flushLazy()
+      expect(container.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent).toContain('5 VUsers')
+
+      // Open the saved 1-VUser run -> Runtime settings must switch back to 1 VUser contract (no leak of live 5 VUsers).
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Single After Conc"]')!.click()
+      })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+      await flushLazy()
+      const contractText = container.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent || ''
+      expect(contractText).toContain('1 VUser')
+      expect(contractText).not.toContain('5 VUsers')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('opens ReplayScreenshotDialog on a saved run even after a runtime-evidence-unavailable live session', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Screenshot Saved Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Step Shot', type: 'request', method: 'GET', target: '/shot' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-shot-saved', 'project-1')
+    const savedWithShot = {
+      id: 'saved-shot-1',
+      project_id: 'project-1',
+      script_id: 'script-shot-saved',
+      source_session_id: 'sess-shot-1',
+      name: 'Shot Saved Run',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:shot-1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 50,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 50,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.05Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII='
+
+    replaySessionIdMock.mockReturnValueOnce('live-shot-unavail')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse({
+        replay_session_id: 'live-shot-unavail',
+        group: 'Screenshot Saved Check-debug',
+        protocol: 'http',
+        started_at: '2026-06-01T09:58:00Z',
+        completed_at: '2026-06-01T09:58:00.05Z',
+        success: false,
+        runtime_evidence_unavailable: true,
+        events: [{
+          event_id: 'ev-live-unavail',
+          action_index: 0,
+          event_index: 0,
+          phase: 'action',
+          action_name: 'Step Shot',
+          action_type: 'request',
+          method: 'GET',
+          target: '/shot',
+          started_at: '2026-06-01T09:58:00Z',
+          completed_at: '2026-06-01T09:58:00.05Z',
+          duration_ms: 50,
+          success: false,
+        }],
+      }, {
+        ...unavailableRuntimeMetadata('live-shot-unavail', 'failed', '2'),
+        runtime_evidence_unavailable: true,
+      }),
+      replay_session_id: 'live-shot-unavail',
+      debug_session_id: 'live-shot-unavail',
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-shot-saved',
+      runs: [savedWithShot],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedWithShot, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedWithShot.id,
+      script_id: 'script-shot-saved',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedWithShot.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: savedWithShot.source_session_id,
+            group: 'Screenshot Saved Check-debug',
+            protocol: 'http',
+            started_at: savedWithShot.started_at,
+            completed_at: savedWithShot.completed_at,
+            success: true,
+            events: [{
+              event_id: 'ev-saved-shot-1',
+              action_index: 0,
+              event_index: 0,
+              phase: 'action',
+              action_name: 'Step Shot',
+              action_type: 'request',
+              method: 'GET',
+              target: '/shot',
+              started_at: savedWithShot.started_at,
+              completed_at: savedWithShot.completed_at,
+              duration_ms: 50,
+              status_code: 200,
+              success: true,
+              snapshot: {
+                request_method: 'GET',
+                request_url: 'https://shop.example.test/shot',
+                response_status: 200,
+                screenshot_base64: pngBase64,
+              },
+            }],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Screenshot Saved Check', iterations: 1 },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-shot-saved"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // 1. Live session with runtime_evidence_unavailable: true.
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+
+      // 2. Open saved run with screenshot_base64 -> opening full-size screenshot dialog MUST succeed.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Shot Saved Run"]')!.click()
+      })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const networkPanel = await openInspectorTab(container, 'Network')
+      const viewBtn = Array.from(networkPanel.querySelectorAll('button')).find(b => b.textContent?.includes('View full size'))!
+      expect(viewBtn).toBeDefined()
+      await act(async () => { viewBtn.click() })
+      await flushReact()
+      expect(container.querySelector('[aria-label="Replay Screenshot"]')).not.toBeNull()
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('reopens a saved multi-VUser debug run read-only, shows Fails only under concurrency, displays trimmed notice, and exports CSV/JSON via saved run endpoint', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Concurrency Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'GET race', type: 'request', method: 'GET', target: '/race' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-conc-saved', 'project-1')
+    const config = {
+      vusers: 4,
+      stop: { mode: 'iterations' as const, iterations_per_vuser: 2 },
+      ramp_up_seconds: 1,
+      think_time: 'ignore' as const,
+      capture: { sampled_vusers: 2 },
+    }
+    const summaryPayload = {
+      schema: 'apexload.script_debug_concurrency_summary.v1',
+      outcome: 'failed' as const,
+      outcome_reasons: ['Race conflict under 4 VUsers'],
+      config,
+      script_id: 'script-conc-saved',
+      script_name: 'Saved Concurrency Check',
+      content_hash: 'sha256:conc-saved-1',
+      content_revision: pair.projection.content_revision,
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:00:02Z',
+      elapsed_ms: 2000,
+      ramp_up_ms: 1000,
+      steady_state_ms: 1000,
+      vusers: { planned: 4, started: 4, peak_active: 4, init_failures: 0 },
+      iterations: { expected: 8, started: 8, completed: 8, passed: 6, failed: 2, interrupted: 0 },
+      totals: { requests: 8, request_failures: 2, request_interrupted: 0, transactions: 8, transaction_failures: 2, transaction_interrupted: 0, error_rate: 0.25, bytes_sent: 0, bytes_received: 0, throughput_rps: 4, steady_state_rps: 4 },
+      requests: [{ name: 'GET race', phase: 'action', count: 8, failures: 2, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 40, p95_ms: 50, p99_ms: 60, max_ms: 70, bytes: 0 }],
+      error_groups: [{ class: 'http_5xx', action: 'GET race', phase: 'action', status_code: 500, message: 'HTTP 500', count: 2, vusers_affected: [1, 3], first_seen_offset_ms: 50, last_seen_offset_ms: 200 }],
+      vuser_rows: [],
+      timeline: [],
+      evidence: { sampled_vuser_ids: [0, 1], events_retained: 1, events_dropped: 2, failure_events_retained: 1, failure_events_dropped: 0, logs_retained: 1, logs_dropped: 1 },
+      reconciliation: { status: 'consistent' as const, sink_transactions: 8, engine_transactions: 8, sink_transaction_failures: 2, engine_transaction_errors: 2, sink_iterations_completed: 8, engine_iterations_completed: 8, engine_dropped_results: 0 },
+    }
+    const savedConcurrencyHeader = {
+      id: 'saved-conc-1',
+      project_id: 'project-1',
+      script_id: 'script-conc-saved',
+      source_session_id: 'sess-conc-saved-src',
+      name: '4 VUser Race Snapshot',
+      note: 'Captured race failure',
+      mode: 'concurrency' as const,
+      outcome: 'failed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:conc-saved-1',
+      vusers: 4,
+      stop_mode: 'iterations',
+      iterations: 8,
+      duration_ms: 2000,
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:00:02Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        vusers: 4,
+        stop_mode: 'iterations',
+        iterations: 8,
+        error_rate: 0.25,
+        elapsed_ms: 2000,
+        started_at: '2026-11-24T10:00:00Z',
+        completed_at: '2026-11-24T10:00:02Z',
+        evidence_trimmed: true,
+        trimmed_counts: { dropped_sampled_success_events: 2 },
+      },
+      evidence_bytes: 1024,
+      created_by: 'editor@example.test',
+      created_at: '2026-11-24T10:01:00Z',
+      expires_at: '2027-02-22T10:01:00Z',
+    }
+
+    replaySessionIdMock.mockReturnValueOnce('live-single-pass-before-conc-saved')
+    const singlePassReport = {
+      replay_session_id: 'live-single-pass-before-conc-saved',
+      group: 'Saved Concurrency Check-debug',
+      protocol: 'http',
+      started_at: '2026-11-24T09:58:00Z',
+      completed_at: '2026-11-24T09:58:00.05Z',
+      success: true,
+      events: [{
+        event_id: 'ev-single-pass-1',
+        action_index: 0,
+        event_index: 0,
+        phase: 'action',
+        action_name: 'GET race',
+        action_type: 'request',
+        method: 'GET',
+        target: '/race',
+        started_at: '2026-11-24T09:58:00Z',
+        completed_at: '2026-11-24T09:58:00.05Z',
+        duration_ms: 50,
+        status_code: 200,
+        success: true,
+      }],
+    }
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse(singlePassReport, {
+        ...unavailableRuntimeMetadata('live-single-pass-before-conc-saved', 'completed', '2'),
+        id: 'live-single-pass-before-conc-saved',
+        content_hash: 'sha256:conc-saved-1',
+        report: { ...singlePassReport, script_hash: 'deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567' },
+      }),
+      replay_session_id: 'live-single-pass-before-conc-saved',
+      debug_session_id: 'live-single-pass-before-conc-saved',
+    })
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-conc-saved',
+      runs: [savedConcurrencyHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: {
+        ...savedConcurrencyHeader,
+        config: { protocol: 'http', concurrency: config },
+        summary: summaryPayload,
+      },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedConcurrencyHeader.id,
+      script_id: 'script-conc-saved',
+      project_id: 'project-1',
+      mode: 'concurrency',
+      header: savedConcurrencyHeader.header,
+      evidence: {
+        session: {
+          id: savedConcurrencyHeader.source_session_id,
+          mode: 'concurrency',
+          status: 'failed',
+          group: 'Saved Concurrency Check-debug',
+          protocol: 'http',
+          log_level: 'info',
+          current_event_index: 1,
+          concurrency: { config, summary: summaryPayload },
+        },
+        events: [{
+          event_id: 'ev-conc-1',
+          event_index: 0,
+          action_index: 0,
+          phase: 'action',
+          action_name: 'GET race',
+          action_type: 'request',
+          method: 'GET',
+          target: '/race',
+          started_at: '2026-11-24T10:00:00Z',
+          completed_at: '2026-11-24T10:00:00.05Z',
+          duration_ms: 50,
+          status_code: 500,
+          success: false,
+          vuser_id: 1,
+          run_iteration: 1,
+        }],
+        logs: [{ id: 'log-conc-1', timestamp: '2026-11-24T10:00:00.05Z', level: 'error', category: 'action', message: 'race failed', vuser_id: 1 }],
+      },
+      client_context: { script_name: 'Saved Concurrency Check', iterations: 2, ignore_think_time: true },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['csv-or-json'], { type: 'text/csv' }),
+      filename: 'saved-conc-export.csv',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-conc-saved"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+      })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open 4 VUser Race Snapshot"]')!.click()
+      })
+      await flushLazy()
+
+      await vi.waitFor(async () => {
+        await flushLazy()
+        expect(container.querySelector('[data-testid="concurrency-debug-summary"]')).not.toBeNull()
+      }, { timeout: 3000 })
+      const summaryEl = container.querySelector('[data-testid="concurrency-debug-summary"]')!
+      expect(summaryEl).not.toBeNull()
+      expect(summaryEl.textContent).toContain('Saved run')
+      expect(summaryEl.textContent).toContain('4 VUser Race Snapshot')
+      expect(summaryEl.textContent).toContain('2 sampled passing events')
+      expect(summaryEl.textContent).toContain('Fails only under concurrency')
+      expect(summaryEl.textContent).toContain('GET race')
+
+      const btnLabels = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).map(b => b.textContent?.trim())
+      expect(btnLabels).not.toContain('Re-run')
+      expect(btnLabels).not.toContain('Edit & run')
+      expect(btnLabels).not.toContain('Download HAR')
+      expect(btnLabels).not.toContain('Download log')
+
+      const exportCsvBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export CSV')!
+      await act(async () => {
+        exportCsvBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-conc-saved', 'saved-conc-1', 'csv')
+
+      const exportJsonBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export JSON')!
+      await act(async () => {
+        exportJsonBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-conc-saved', 'saved-conc-1', 'json')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('supports direct export from Saved runs without replacing a live session, Author fallback from saved-runs, and returning to Saved runs on Close saved run', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Tab Nav Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Status', type: 'request', method: 'GET', target: '/status' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-saved-nav', 'project-1')
+    const savedHeader = {
+      id: 'saved-nav-1',
+      project_id: 'project-1',
+      script_id: 'script-saved-nav',
+      source_session_id: 'sess-nav-saved',
+      name: 'Nav Saved Run',
+      note: 'Check navigation',
+      mode: 'script_debug' as const,
+      outcome: 'passed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:nav-1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 45,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.045Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 45,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.045Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2099-08-30T10:01:00Z',
+    }
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-saved-nav',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedHeader, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedHeader.id,
+      script_id: 'script-saved-nav',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: debugSessionResponse({
+          replay_session_id: savedHeader.source_session_id,
+          group: 'Saved Tab Nav Check-debug',
+          protocol: 'http',
+          started_at: savedHeader.started_at,
+          completed_at: savedHeader.completed_at,
+          success: true,
+          events: [{
+            event_id: 'ev-nav-saved',
+            action_index: 0,
+            event_index: 0,
+            phase: 'action',
+            action_name: 'Get Status',
+            action_type: 'request',
+            method: 'GET',
+            target: '/status',
+            started_at: savedHeader.started_at,
+            completed_at: savedHeader.completed_at,
+            duration_ms: 45,
+            status_code: 200,
+            success: true,
+          }],
+        }).session,
+      },
+      client_context: { script_name: 'Saved Tab Nav Check', iterations: 1 },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['{"saved_run":"saved-nav-1"}'], { type: 'application/json' }),
+      filename: 'nav-saved.json',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-saved-nav"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // Deep-linked directly to saved-runs tab.
+      expect(container.querySelector('#center-tab-saved-runs')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('#center-tab-panel-saved-runs .debug-saved-runs-workspace')).not.toBeNull()
+
+      // Switch to Author while saved-runs is active -> falls back to Action editor and hides Saved runs tab.
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-saved-runs')).toBeNull()
+      expect(container.querySelector('#center-tab-action-list')?.getAttribute('aria-selected')).toBe('true')
+
+      // Switch back to Debug -> run a live debug session.
+      const debugChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Debug')!
+      await act(async () => { debugChip.click() })
+      await flushLazy()
+
+      replaySessionIdMock.mockReturnValueOnce('live-nav-session')
+      apiMock.startScriptDebugSession.mockResolvedValueOnce({
+        ...debugSessionResponse({
+          replay_session_id: 'live-nav-session',
+          group: 'Saved Tab Nav Check-debug',
+          protocol: 'http',
+          started_at: '2026-06-01T10:05:00Z',
+          completed_at: '2026-06-01T10:05:00.04Z',
+          success: true,
+          events: [{
+            event_id: 'ev-nav-live',
+            action_index: 0,
+            event_index: 0,
+            phase: 'action',
+            action_name: 'Get Status',
+            action_type: 'request',
+            method: 'GET',
+            target: '/status',
+            started_at: '2026-06-01T10:05:00Z',
+            completed_at: '2026-06-01T10:05:00.04Z',
+            duration_ms: 40,
+            status_code: 200,
+            success: true,
+          }],
+        }, unavailableRuntimeMetadata('live-nav-session', 'completed', '2')),
+        replay_session_id: 'live-nav-session',
+        debug_session_id: 'live-nav-session',
+      })
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('live-nav-session')
+
+      // Direct export from Saved runs tab exports saved-nav-1 without replacing live-nav-session in Summary.
+      await act(async () => { container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click() })
+      await flushLazy()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="JSON export for Nav Saved Run"]')!.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-saved-nav', 'saved-nav-1', 'json')
+      await act(async () => { findCenterTab(container, 'Summary')!.click() })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')).toBeNull()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('live-nav-session')
+
+      // Verify Debug surface focus label when no step is selected (empty-actions script on Saved runs tab).
+      const emptyScriptPair = authoringFixture({
+        name: 'Saved Tab Empty Actions',
+        version: '1.0',
+        protocol: 'http',
+        config: { base_url: 'https://shop.example.test' },
+        actions: [],
+      }, 'script-saved-nav-empty', 'project-1')
+      apiMock.listScriptDebugRuns.mockResolvedValueOnce({
+        script_id: 'script-saved-nav-empty',
+        runs: [],
+        count: 0,
+        limit: 50,
+      })
+      const emptyContainer = document.createElement('div')
+      document.body.appendChild(emptyContainer)
+      const rootEmpty = createRoot(emptyContainer)
+      try {
+        await act(async () => {
+          rootEmpty.render(
+            <KeyboardShortcutProvider>
+              <RealScriptEditor
+                scriptId="script-saved-nav-empty"
+                initialScript={emptyScriptPair.projection.script}
+                initialAuthoring={emptyScriptPair}
+                projectId="project-1"
+                initialWorkspace="debug"
+                initialCenterTab="saved-runs"
+              />
+            </KeyboardShortcutProvider>,
+          )
+        })
+        await flushLazy()
+        await act(async () => {
+          emptyContainer.querySelector<HTMLButtonElement>('#debug-companion-tab-agent')?.click()
+          await vi.dynamicImportSettled()
+          await Promise.resolve()
+        })
+        expect(emptyContainer.querySelector('[aria-labelledby="debug-companion-tab-agent"]')?.textContent).toContain('Debug surface: Saved runs')
+      } finally {
+        await act(async () => { rootEmpty.unmount() })
+        emptyContainer.remove()
+      }
+
+      // Unmount and remount fresh (no live session), open saved run, click Close saved run -> returns to Saved runs tab.
+      await act(async () => { root.unmount() })
+      const root2 = createRoot(container)
+      try {
+        await act(async () => {
+          root2.render(
+            <KeyboardShortcutProvider>
+              <RealScriptEditor
+                scriptId="script-saved-nav"
+                initialScript={pair.projection.script}
+                initialAuthoring={pair}
+                projectId="project-1"
+                initialWorkspace="debug"
+                initialCenterTab="saved-runs"
+              />
+            </KeyboardShortcutProvider>,
+          )
+        })
+        await flushLazy()
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>('#center-tab-panel-saved-runs button[aria-label="Open Nav Saved Run"]')!.click()
+        })
+        await flushLazy()
+        expect(container.querySelector('#center-tab-debug-summary')?.getAttribute('aria-selected')).toBe('true')
+        const storedCenterTabs = JSON.parse(window.localStorage.getItem('scriptEditorCenterTabs:script-saved-nav') || '{}') as { tabs?: string[] }
+        expect(storedCenterTabs.tabs || []).not.toContain('saved-runs')
+        expect(storedCenterTabs.tabs || []).not.toContain('debug-summary')
+        const closeSavedBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.debug-saved-run-banner button'))
+          .find(b => b.textContent?.trim() === 'Close saved run')!
+        await act(async () => { closeSavedBtn.click() })
+        await flushLazy()
+        expect(container.querySelector('#center-tab-saved-runs')?.getAttribute('aria-selected')).toBe('true')
+      } finally {
+        await act(async () => { root2.unmount() })
+      }
+    } finally {
+      window.localStorage.removeItem('scriptEditorCenterTabs:script-saved-nav')
+      window.localStorage.removeItem('scriptEditorCenterTabs:script-saved-nav-empty')
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('clears savedDebugRuns synchronously on script/project switch, preserves openedSavedRun across in-place Save echoes, handles cancelled desktop exports, and clears active openedSavedRun on delete', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptA: ScriptDefinition = {
+      name: 'Script Alpha Saved',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get A', type: 'request', method: 'GET', target: '/a' }],
+    }
+    const scriptB: ScriptDefinition = {
+      name: 'Script Beta Saved',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get B', type: 'request', method: 'GET', target: '/b' }],
+    }
+    const pairA = authoringFixture(scriptA, 'script-switch-a', 'project-1')
+    const pairB = authoringFixture(scriptB, 'script-switch-b', 'project-1')
+
+    const headerA1 = {
+      id: 'run-switch-a1',
+      project_id: 'project-1',
+      script_id: 'script-switch-a',
+      source_session_id: 'sess-a1',
+      name: 'Alpha Run One',
+      note: '',
+      mode: 'script_debug' as const,
+      outcome: 'passed' as const,
+      protocol: 'http',
+      script_content_revision: pairA.projection.content_revision,
+      script_content_hash: 'sha256:a1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 40,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.04Z',
+      header: { outcome: 'passed', protocol: 'http', iterations: 1, passed_actions: 1, failed_actions: 0, elapsed_ms: 40, evidence_trimmed: false },
+      evidence_bytes: 256,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-02T10:01:00Z',
+      expires_at: '2099-08-30T10:01:00Z',
+    }
+    const headerA2 = {
+      ...headerA1,
+      id: 'run-switch-a2',
+      source_session_id: 'sess-a2',
+      name: 'Alpha Run Two',
+      mode: 'concurrency' as const,
+      vusers: 3,
+      created_at: '2026-06-01T10:01:00Z',
+      header: { outcome: 'passed', protocol: 'http', vusers: 3, stop_mode: 'iterations', iterations: 6, error_rate: 0, elapsed_ms: 40, evidence_trimmed: false },
+    }
+
+    let resolveOpenA1!: (value: unknown) => void
+    let resolveExportA1!: (value: { blob: Blob; filename: string }) => void
+    let resolveExportA2!: (value: { blob: Blob; filename: string }) => void
+
+    apiMock.listScriptDebugRuns.mockImplementation(async (sid: string) => {
+      if (sid === 'script-switch-a') {
+        return { script_id: sid, runs: [headerA1, headerA2], count: 2, limit: 50 }
+      }
+      throw new Error('Beta runs fetch failed')
+    })
+    apiMock.getScriptDebugRun.mockImplementation(async () => ({
+      run: { ...headerA1, config: { protocol: 'http', iterations: 1 } },
+    }))
+    apiMock.getScriptDebugRunEvidence.mockImplementation(() => new Promise(done => { resolveOpenA1 = done }))
+    apiMock.deleteScriptDebugRun.mockResolvedValue({ deleted: true })
+    apiMock.exportScriptDebugRun.mockImplementation((_sid: string, runId: string) => (
+      new Promise(done => {
+        if (runId === 'run-switch-a1') resolveExportA1 = done
+        else resolveExportA2 = done
+      })
+    ))
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-switch-a"
+              initialScript={pairA.projection.script}
+              initialAuthoring={pairA}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-saved-runs')?.textContent).toContain('2')
+
+      // Concurrent multi-row exports maintain independent row busy locks, and desktop cancel reports Export cancelled.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="JSON export for Alpha Run One"]')!.click()
+        container.querySelector<HTMLButtonElement>('button[aria-label="CSV export for Alpha Run Two"]')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open Alpha Run One"]')?.disabled).toBe(true)
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open Alpha Run Two"]')?.disabled).toBe(true)
+      ;(window as typeof window & { go?: { main?: { App?: { SaveFileDialogNative: () => Promise<string>; WriteFileBase64: () => Promise<void> } } } }).go = {
+        main: {
+          App: {
+            SaveFileDialogNative: vi.fn().mockResolvedValue(''),
+            WriteFileBase64: vi.fn(),
+          },
+        },
+      }
+      await act(async () => {
+        resolveExportA1({ blob: new Blob(['{}'], { type: 'application/json' }), filename: 'a1.json' })
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.textContent).toContain('Export cancelled.')
+      expect(container.textContent).not.toContain('Exported Alpha Run One')
+      delete (window as typeof window & { go?: unknown }).go
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open Alpha Run One"]')?.disabled).toBe(false)
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open Alpha Run Two"]')?.disabled).toBe(true)
+      await act(async () => {
+        resolveExportA2({ blob: new Blob(['ok'], { type: 'text/csv' }), filename: 'a2.csv' })
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      // Switch scriptId -> render #1 clears Alpha badge & rows synchronously BEFORE Beta fetch settles, and stays cleared if Beta fetch rejects.
+      let rejectPendingList!: (err: Error) => void
+      apiMock.listScriptDebugRuns.mockImplementationOnce(() => new Promise((_, reject) => { rejectPendingList = reject }))
+      await act(async () => {
+        flushSync(() => {
+          root.render(
+            <KeyboardShortcutProvider>
+              <RealScriptEditor
+                scriptId="script-switch-b"
+                initialScript={pairB.projection.script}
+                initialAuthoring={pairB}
+                projectId="project-1"
+                initialWorkspace="debug"
+                initialCenterTab="saved-runs"
+              />
+            </KeyboardShortcutProvider>,
+          )
+        })
+        expect(container.querySelector('#center-tab-saved-runs')?.textContent).toBe('Saved runs')
+        expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).not.toContain('Alpha Run One')
+      })
+      await act(async () => {
+        rejectPendingList(new Error('Beta runs fetch failed'))
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-saved-runs')?.textContent).toBe('Saved runs')
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).toContain('Beta runs fetch failed')
+
+      // Switch back to Script A, open Alpha Run One, verify in-place Save echo preserves openedSavedRun, and then delete active run.
+      apiMock.getScriptDebugRunEvidence.mockReset()
+      apiMock.getScriptDebugRunEvidence.mockImplementationOnce(() => new Promise(done => { resolveOpenA1 = done }))
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-switch-a"
+              initialScript={pairA.projection.script}
+              initialAuthoring={pairA}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-saved-runs')?.textContent).toContain('2')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Open Alpha Run One"]')!.click()
+      })
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Delete Alpha Run One"]')?.disabled).toBe(true)
+      await act(async () => {
+        resolveOpenA1({
+          run_id: 'run-switch-a1',
+          script_id: 'script-switch-a',
+          project_id: 'project-1',
+          mode: 'script_debug',
+          header: headerA1.header,
+          evidence: {
+            session: debugSessionResponse({
+              replay_session_id: 'sess-a1',
+              group: 'Script Alpha Saved-debug',
+              protocol: 'http',
+              started_at: headerA1.started_at,
+              completed_at: headerA1.completed_at,
+              success: true,
+              events: [],
+            }).session,
+          },
+          client_context: { script_name: 'Script Alpha Saved', iterations: 1 },
+        })
+      })
+      await flushLazy()
+      expect(container.querySelector('.debug-saved-run-banner')?.textContent).toContain('Alpha Run One')
+
+      // Edit action target and perform an in-place Save echo: openedSavedRun remains open and transitions to stale rather than vanishing.
+      const savedScriptDef: ScriptDefinition = {
+        ...scriptA,
+        actions: [{ name: 'Get A', type: 'request', method: 'GET', target: '/a-v2' }],
+      }
+      const echoBaseline = authoringFixture(savedScriptDef, 'script-switch-a', 'project-1', 'b')
+      const echoStored = savedAuthoringFixture(savedScriptDef, 'script-switch-a', 'project-1', 'b')
+      apiMock.updateScript.mockResolvedValueOnce(echoStored)
+      let latestInitialScript = pairA.projection.script
+      let latestAuthoring = pairA
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-switch-a"
+              initialScript={latestInitialScript}
+              initialAuthoring={latestAuthoring}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="debug-summary"
+              onSave={(saved) => {
+                if (saved.script) latestInitialScript = saved.script
+                latestAuthoring = echoBaseline
+              }}
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      const targetInput = container.querySelector<HTMLInputElement>('[data-dsl-field="target"] input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(targetInput, '/a-v2')
+        targetInput.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const saveBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!
+      await act(async () => { saveBtn.click(); await Promise.resolve() })
+      await flushLazy()
+      expect(apiMock.updateScript).toHaveBeenCalled()
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-switch-a"
+              initialScript={latestInitialScript}
+              initialAuthoring={latestAuthoring}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      const debugChipAfterSave = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Debug')!
+      await act(async () => { debugChipAfterSave.click() })
+      await flushLazy()
+      await act(async () => { container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click() })
+      await flushLazy()
+      expect(container.querySelector('.debug-saved-runs-active-banner')?.textContent).toContain('Alpha Run One')
+      expect(container.querySelector('tr[data-saved-run-id="run-switch-a1"] .debug-saved-run-revision-pill')?.textContent).toBe('Earlier')
+      await act(async () => { container.querySelector<HTMLButtonElement>('#center-tab-debug-summary')!.click() })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active')?.textContent).toContain('These results describe an earlier draft. Start a new run from the Debug menu to check your current changes.')
+      await act(async () => { container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click() })
+      await flushLazy()
+
+      // Delete the active openedSavedRun -> invokes deleteScriptDebugRun, clears active indicator/banner, and updates count to 1.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Delete Alpha Run One"]')!.click()
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Alpha Run One"]')!.click()
+      })
+      await flushLazy()
+      expect(apiMock.deleteScriptDebugRun).toHaveBeenCalledWith('script-switch-a', 'run-switch-a1')
+      expect(container.querySelector('.debug-saved-runs-active-banner')).toBeNull()
+      expect(container.querySelector('#center-tab-saved-runs .center-tab-indicator')).toBeNull()
+      expect(container.querySelector('#center-tab-saved-runs')?.textContent).toContain('1')
+    } finally {
+      delete (window as typeof window & { go?: unknown }).go
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('completes listScriptDebugRuns across initialScript null->object hydration, prevents stale list overwrites on delete, and handles exportConcurrency cancel/scope transitions', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptHydrate: ScriptDefinition = {
+      name: 'Script Hydrate Saved',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Hydrate', type: 'request', method: 'GET', target: '/hydrate' }],
+    }
+    const pairHydrate = authoringFixture(scriptHydrate, 'script-hydrate-1', 'project-1')
+    const pairOther = authoringFixture(scriptHydrate, 'script-hydrate-2', 'project-1')
+
+    const hydrateRun1 = {
+      id: 'run-hyd-1',
+      project_id: 'project-1',
+      script_id: 'script-hydrate-1',
+      source_session_id: 'sess-hyd-1',
+      name: 'Hydrate Single Run',
+      note: '',
+      mode: 'script_debug' as const,
+      outcome: 'passed' as const,
+      protocol: 'http',
+      script_content_revision: pairHydrate.projection.content_revision,
+      script_content_hash: 'sha256:hyd1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 40,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.04Z',
+      header: { outcome: 'passed', protocol: 'http', iterations: 1, passed_actions: 1, failed_actions: 0, elapsed_ms: 40, evidence_trimmed: false },
+      evidence_bytes: 256,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-02T10:01:00Z',
+      expires_at: '2099-08-30T10:01:00Z',
+    }
+    const hydConcConfig = {
+      vusers: 2,
+      stop: { mode: 'iterations' as const, iterations_per_vuser: 1 },
+      ramp_up_seconds: 0.5,
+      think_time: 'ignore' as const,
+      capture: { sampled_vusers: 2 },
+    }
+    const hydrateConcSummary: ScriptDebugConcurrencySummary = {
+      schema: 'apexload.script_debug_concurrency_summary.v1',
+      outcome: 'passed' as const,
+      outcome_reasons: [],
+      config: hydConcConfig,
+      script_id: 'script-hydrate-1',
+      script_name: 'Script Hydrate Saved',
+      content_hash: 'sha256:hyd2',
+      content_revision: pairHydrate.projection.content_revision,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:01Z',
+      elapsed_ms: 1000,
+      ramp_up_ms: 500,
+      steady_state_ms: 500,
+      vusers: { planned: 2, started: 2, peak_active: 2, init_failures: 0 },
+      iterations: { expected: 2, started: 2, completed: 2, passed: 2, failed: 0, interrupted: 0 },
+      totals: { requests: 2, request_failures: 0, request_interrupted: 0, transactions: 2, transaction_failures: 0, transaction_interrupted: 0, error_rate: 0, bytes_sent: 0, bytes_received: 0, throughput_rps: 2, steady_state_rps: 2 },
+      requests: [],
+      error_groups: [],
+      vuser_rows: [],
+      timeline: [],
+      evidence: { sampled_vuser_ids: [0, 1], events_retained: 0, events_dropped: 0, failure_events_retained: 0, failure_events_dropped: 0, logs_retained: 0, logs_dropped: 0 },
+      reconciliation: { status: 'consistent', sink_transactions: 2, engine_transactions: 2, sink_transaction_failures: 0, engine_transaction_errors: 0, sink_iterations_completed: 2, engine_iterations_completed: 2, engine_dropped_results: 0 },
+    }
+    const hydrateRunConc = {
+      ...hydrateRun1,
+      id: 'run-hyd-conc',
+      source_session_id: 'sess-hyd-conc',
+      name: 'Hydrate Concurrency Run',
+      mode: 'concurrency' as const,
+      vusers: 2,
+      created_at: '2026-06-01T10:01:00Z',
+      header: { outcome: 'passed', protocol: 'http', vusers: 2, stop_mode: 'iterations', iterations: 2, error_rate: 0, elapsed_ms: 1000, evidence_trimmed: false },
+    }
+
+    let resolveInitialList!: (value: { script_id: string; runs: Array<typeof hydrateRun1 | typeof hydrateRunConc>; count: number; limit: number }) => void
+    let resolveStaleRefresh!: (value: { script_id: string; runs: Array<typeof hydrateRun1 | typeof hydrateRunConc>; count: number; limit: number }) => void
+    let resolveAuthRefresh!: (value: { script_id: string; runs: Array<typeof hydrateRunConc>; count: number; limit: number }) => void
+    let resolveExportCsv!: (value: { blob: Blob; filename: string }) => void
+
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(scriptHydrate, 'script-hydrate-1', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(pairHydrate)
+    apiMock.listScriptDebugRuns.mockImplementationOnce(
+      () => new Promise(done => { resolveInitialList = done }),
+    )
+    apiMock.deleteScriptDebugRun.mockResolvedValue({ deleted: true })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      // 1. Mount unhydrated (initialScript=null) directly on ?workspace=debug&tab=saved-runs, hydrate to object while listScriptDebugRuns is pending, then resolve list.
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-hydrate-1"
+              initialScript={null}
+              initialAuthoring={null}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).toContain('Loading saved debug runs…')
+
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-hydrate-1"
+              initialScript={pairHydrate.projection.script}
+              initialAuthoring={pairHydrate}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      await act(async () => {
+        resolveInitialList({
+          script_id: 'script-hydrate-1',
+          runs: [hydrateRun1, hydrateRunConc],
+          count: 2,
+          limit: 50,
+        })
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).not.toContain('Loading saved debug runs…')
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).toContain('Hydrate Single Run')
+      expect(container.querySelector('#center-tab-saved-runs')?.textContent).toContain('2')
+
+      // 2. Start Refresh (returns stale [run-hyd-1, run-hyd-conc]), delete run-hyd-1 mid-flight, then resolve stale refresh and scheduled authoritative refresh.
+      apiMock.listScriptDebugRuns
+        .mockImplementationOnce(() => new Promise(done => { resolveStaleRefresh = done }))
+        .mockImplementationOnce(() => new Promise(done => { resolveAuthRefresh = done }))
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.debug-saved-runs-header-actions button')!.click()
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Delete Hydrate Single Run"]')!.click()
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Hydrate Single Run"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).not.toContain('Hydrate Single Run')
+
+      await act(async () => {
+        resolveStaleRefresh({
+          script_id: 'script-hydrate-1',
+          runs: [hydrateRun1, hydrateRunConc],
+          count: 2,
+          limit: 50,
+        })
+        await Promise.resolve()
+      })
+      await flushLazy()
+      // Deleted row must NOT resurrect even before the authoritative refresh settles.
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).not.toContain('Hydrate Single Run')
+
+      await act(async () => {
+        resolveAuthRefresh({
+          script_id: 'script-hydrate-1',
+          runs: [hydrateRunConc],
+          count: 1,
+          limit: 50,
+        })
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-saved-runs')?.textContent).toContain('1')
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).not.toContain('Hydrate Single Run')
+
+      // 3. Open saved concurrency run in Summary -> verify exportConcurrency handles desktop cancel and script-switch guard cleanly.
+      apiMock.getScriptDebugRun.mockResolvedValueOnce({
+        run: {
+          ...hydrateRunConc,
+          config: { protocol: 'http', concurrency: hydConcConfig },
+          summary: hydrateConcSummary,
+        },
+      })
+      apiMock.getScriptDebugRunEvidence.mockResolvedValueOnce({
+        run_id: hydrateRunConc.id,
+        script_id: 'script-hydrate-1',
+        project_id: 'project-1',
+        mode: 'concurrency',
+        header: hydrateRunConc.header,
+        evidence: {
+          session: {
+            id: hydrateRunConc.source_session_id,
+            mode: 'concurrency',
+            status: 'completed',
+            group: 'Script Hydrate Saved-debug',
+            protocol: 'http',
+            log_level: 'info',
+            current_event_index: 0,
+            concurrency: { config: hydConcConfig, summary: hydrateConcSummary },
+          },
+          events: [],
+          logs: [],
+        },
+        client_context: { script_name: 'Script Hydrate Saved', iterations: 2 },
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Open Hydrate Concurrency Run"]')!.click()
+      })
+      await vi.waitFor(async () => {
+        await flushLazy()
+        expect(container.querySelector('[data-testid="concurrency-debug-summary"]')).not.toBeNull()
+      }, { timeout: 3000 })
+      const summaryEl = container.querySelector('[data-testid="concurrency-debug-summary"]')!
+      expect(summaryEl).not.toBeNull()
+
+      const writeFileMock = vi.fn()
+      ;(window as typeof window & { go?: { main?: { App?: { SaveFileDialogNative: () => Promise<string>; WriteFileBase64: typeof writeFileMock } } } }).go = {
+        main: {
+          App: {
+            SaveFileDialogNative: vi.fn().mockResolvedValue(''),
+            WriteFileBase64: writeFileMock,
+          },
+        },
+      }
+      apiMock.exportScriptDebugRun.mockResolvedValueOnce({
+        blob: new Blob(['{}'], { type: 'application/json' }),
+        filename: 'hyd-conc.json',
+      })
+      const exportJsonBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export JSON')!
+      await act(async () => {
+        exportJsonBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.textContent).toContain('Export cancelled.')
+      expect(writeFileMock).not.toHaveBeenCalled()
+
+      // Switch scripts while exportConcurrency Export CSV is awaiting API -> desktop bridge never writes stale export.
+      const saveDialogAfterSwitch = vi.fn().mockResolvedValue('/tmp/should-not-write.csv')
+      ;(window as typeof window & { go?: { main?: { App?: { SaveFileDialogNative: typeof saveDialogAfterSwitch; WriteFileBase64: typeof writeFileMock } } } }).go = {
+        main: {
+          App: {
+            SaveFileDialogNative: saveDialogAfterSwitch,
+            WriteFileBase64: writeFileMock,
+          },
+        },
+      }
+      apiMock.exportScriptDebugRun.mockImplementationOnce(() => new Promise(done => { resolveExportCsv = done }))
+      apiMock.listScriptDebugRuns.mockResolvedValueOnce({ script_id: 'script-hydrate-2', runs: [], count: 0, limit: 50 })
+      const exportCsvBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export CSV')!
+      await act(async () => {
+        exportCsvBtn.click()
+      })
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-hydrate-2"
+              initialScript={pairOther.projection.script}
+              initialAuthoring={pairOther}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await act(async () => {
+        resolveExportCsv({ blob: new Blob(['ok'], { type: 'text/csv' }), filename: 'hyd-conc.csv' })
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(saveDialogAfterSwitch).not.toHaveBeenCalled()
+    } finally {
+      delete (window as typeof window & { go?: unknown }).go
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('keeps concurrent multi-row deletes independently locked and reports saved-run open failures without duplicate editor toast alerts', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Script Multi Delete Open Err',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Index', type: 'request', method: 'GET', target: '/' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-multi-del-1', 'project-1')
+    const baseHeader = {
+      outcome: 'passed',
+      protocol: 'http',
+      iterations: 1,
+      passed_actions: 1,
+      failed_actions: 0,
+      elapsed_ms: 40,
+      evidence_trimmed: false,
+    }
+    const runOne = {
+      id: 'run-md-1',
+      project_id: 'project-1',
+      script_id: 'script-multi-del-1',
+      source_session_id: 'sess-md-1',
+      name: 'First Pending Run',
+      note: '',
+      mode: 'script_debug' as const,
+      outcome: 'passed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:md1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 40,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.04Z',
+      header: baseHeader,
+      evidence_bytes: 256,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-02T10:03:00Z',
+      expires_at: '2099-08-30T10:03:00Z',
+    }
+    const runTwo = {
+      ...runOne,
+      id: 'run-md-2',
+      source_session_id: 'sess-md-2',
+      name: 'Second Pending Run',
+      created_at: '2026-06-02T10:02:00Z',
+    }
+    const runThree = {
+      ...runOne,
+      id: 'run-md-3',
+      source_session_id: 'sess-md-3',
+      name: 'Third Broken Run',
+      created_at: '2026-06-02T10:01:00Z',
+    }
+
+    let resolveDeleteOne!: (value: { deleted: boolean }) => void
+    let resolveDeleteTwo!: (value: { deleted: boolean }) => void
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(scriptDef, 'script-multi-del-1', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(pair)
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-multi-del-1',
+      runs: [runOne, runTwo, runThree],
+      count: 3,
+      limit: 50,
+    })
+    apiMock.deleteScriptDebugRun
+      .mockImplementationOnce(() => new Promise(done => { resolveDeleteOne = done }))
+      .mockImplementationOnce(() => new Promise(done => { resolveDeleteTwo = done }))
+    apiMock.getScriptDebugRun.mockImplementation(async (_sid: string, runId: string) => {
+      if (runId === 'run-md-3') throw new Error('Saved debug run evidence is corrupted')
+      return { run: runOne }
+    })
+    apiMock.getScriptDebugRunEvidence.mockImplementation(async (_sid: string, runId: string) => {
+      if (runId === 'run-md-3') throw new Error('Saved debug run evidence is corrupted')
+      return {
+        run_id: runId,
+        script_id: 'script-multi-del-1',
+        project_id: 'project-1',
+        mode: 'script_debug',
+        header: baseHeader,
+        evidence: {
+          session: {
+            id: runId === 'run-md-1' ? 'sess-md-1' : 'sess-md-2',
+            mode: 'script_debug',
+            status: 'completed',
+            group: 'Script Multi Delete Open Err-debug',
+            protocol: 'http',
+            log_level: 'info',
+            current_event_index: 0,
+            report: {
+              replay_session_id: runId === 'run-md-1' ? 'sess-md-1' : 'sess-md-2',
+              group: 'Script Multi Delete Open Err-debug',
+              protocol: 'http',
+              started_at: '2026-06-01T10:00:00Z',
+              completed_at: '2026-06-01T10:00:00.04Z',
+              success: true,
+              events: [],
+            },
+          },
+          events: [],
+          logs: [],
+        },
+        client_context: { script_name: 'Script Multi Delete Open Err', iterations: 1 },
+      }
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-multi-del-1"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // Start delete on Row 1, then open and confirm delete on Row 2 while Row 1 is still in flight.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Delete First Pending Run"]')!.click()
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete First Pending Run"]')!.click()
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Delete Second Pending Run"]')!.click()
+      })
+      // Row 1 must stay locked and show Deleting… even after Row 2 opens confirmation.
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Delete First Pending Run"]')?.textContent).toBe('Deleting…')
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Delete First Pending Run"]')?.disabled).toBe(true)
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open First Pending Run"]')?.disabled).toBe(true)
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Second Pending Run"]')!.click()
+      })
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Second Pending Run"]')?.textContent).toBe('Deleting…')
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Second Pending Run"]')?.disabled).toBe(true)
+
+      // Resolve Row 2 first; Row 1 must stay locked until Row 1 settles.
+      await act(async () => {
+        resolveDeleteTwo({ deleted: true })
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).not.toContain('Second Pending Run')
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Delete First Pending Run"]')?.textContent).toBe('Deleting…')
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Delete First Pending Run"]')?.disabled).toBe(true)
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open First Pending Run"]')?.disabled).toBe(true)
+
+      await act(async () => {
+        resolveDeleteOne({ deleted: true })
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.textContent).not.toContain('First Pending Run')
+
+      // Opening Third Broken Run surfaces a single contextual alert in Saved runs with no duplicate editor error toast.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Open Third Broken Run"]')!.click()
+        await Promise.resolve()
+      })
+      await flushLazy()
+      const panelAlerts = container.querySelectorAll('#center-tab-panel-saved-runs [role="alert"]')
+      expect(panelAlerts).toHaveLength(1)
+      expect(panelAlerts[0].textContent).toContain('Saved debug run evidence is corrupted')
+      expect(container.querySelector('.editor-toast.error')).toBeNull()
+
+      // Clicking Refresh clears the actionError banner, and folderId transitions suppress late export/delete rejections.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.debug-saved-runs-header-actions button')!.click()
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelectorAll('#center-tab-panel-saved-runs [role="alert"]')).toHaveLength(0)
+
+      let rejectStaleExport!: (reason: Error) => void
+      apiMock.exportScriptDebugRun.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => { rejectStaleExport = reject }),
+      )
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="JSON export for Third Broken Run"]')!.click()
+      })
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-multi-del-1"
+              folderId="folder-2"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      await act(async () => {
+        rejectStaleExport(new Error('Stale scope export error'))
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelectorAll('#center-tab-panel-saved-runs [role="alert"]')).toHaveLength(0)
+
+      let rejectStaleDelete!: (reason: Error) => void
+      apiMock.deleteScriptDebugRun.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => { rejectStaleDelete = reject }),
+      )
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Delete Third Broken Run"]')!.click()
+      })
+      const confirmThirdBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Third Broken Run"]')!
+      confirmThirdBtn.focus()
+      await act(async () => {
+        confirmThirdBtn.click()
+        confirmThirdBtn.blur()
+      })
+      expect(document.activeElement).toBe(document.body)
+
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-multi-del-1"
+              folderId="folder-3"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      await act(async () => {
+        rejectStaleDelete(new Error('Stale scope delete error'))
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelectorAll('#center-tab-panel-saved-runs [role="alert"]')).toHaveLength(0)
+      expect(container.querySelector('button[aria-label="Confirm delete Third Broken Run"]')).toBeNull()
+      expect(document.activeElement).not.toBe(document.body)
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.contains(document.activeElement)).toBe(true)
+
+      // Subsequent Refresh restores focus to the Refresh button rather than replaying any stale after-delete focus target.
+      const refreshBtn = container.querySelector<HTMLButtonElement>('.debug-saved-runs-header-actions button')!
+      refreshBtn.focus()
+      await act(async () => {
+        refreshBtn.click()
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(document.activeElement).toBe(container.querySelector('.debug-saved-runs-header-actions button'))
+
+      // Switching folderId while Cancel delete holds live focus (no .blur()) recovers focus inside Saved runs rather than body.
+      act(() => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="Delete Third Broken Run"]')!.click()
+      })
+      const cancelLiveBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Cancel delete Third Broken Run"]')!
+      expect(document.activeElement).toBe(cancelLiveBtn)
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-multi-del-1"
+              folderId="folder-4"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+      expect(container.querySelector('button[aria-label="Cancel delete Third Broken Run"]')).toBeNull()
+      expect(document.activeElement).not.toBe(document.body)
+      expect(container.querySelector('#center-tab-panel-saved-runs')?.contains(document.activeElement)).toBe(true)
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('preserves keyboard focus across View saved runs, View summary, and Summary Close saved run transitions', async () => {
+    const scriptDef: ScriptDefinition = {
+      name: 'Cross Tab Focus Flow',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Checkout', type: 'request', method: 'GET', target: '/checkout' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-ct-1', 'project-1')
+    const liveEvents = [{
+      event_id: 'ev-ct-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action',
+      action_name: 'Get Checkout',
+      action_type: 'request',
+      method: 'GET',
+      target: '/checkout',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      duration_ms: 50,
+      status_code: 200,
+      success: true,
+    }]
+    const savedHeader = {
+      id: 'saved-ct-1',
+      project_id: 'project-1',
+      script_id: 'script-ct-1',
+      source_session_id: 'debug-session-1',
+      name: 'Cross Tab Saved Run',
+      note: '',
+      mode: 'script_debug' as const,
+      outcome: 'passed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:ct1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 50,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 50,
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2099-08-30T10:01:00Z',
+    }
+    const savedMeta = {
+      ...savedHeader,
+      config: { group: 'Cross Tab Focus Flow-debug', protocol: 'http', iterations: 1, log_level: 'info' },
+    }
+    const report = {
+      replay_session_id: 'debug-session-1',
+      group: 'Cross Tab Focus Flow-debug',
+      protocol: 'http',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      success: true,
+      events: liveEvents,
+    }
+
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(scriptDef, 'script-ct-1', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(pair)
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-ct-1', runs: [], count: 0, limit: 50 })
+    apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse(report))
+    apiMock.saveScriptDebugSession.mockResolvedValueOnce({ run: savedMeta, created: true })
+    apiMock.getScriptDebugRun.mockResolvedValue({ run: savedMeta })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-ct-1',
+      script_id: 'script-ct-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: { session: debugSessionResponse(report).session },
+      client_context: { script_name: 'Cross Tab Focus Flow', iterations: 1 },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-ct-1" initialScript={scriptDef} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    const debugBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+      .find(btn => btn.textContent?.trim() === 'Debug')!
+    await act(async () => { debugBtn.click() })
+    await flushLazy()
+
+    await act(async () => { findDebuggerRunButton(container)!.click() })
+    await flushLazy()
+
+    const summaryEl = container.querySelector<HTMLElement>('.center-tab-panel.active .debug-completion-summary')!
+    const saveRunBtn = Array.from(summaryEl.querySelectorAll('button')).find(b => b.textContent === 'Save run')!
+    await act(async () => { saveRunBtn.click() })
+    const form = summaryEl.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+    act(() => {
+      changeInputValue(form.querySelector<HTMLInputElement>('input')!, 'Cross Tab Saved Run')
+    })
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushLazy()
+
+    // 1. Clicking View saved runs moves focus onto the newly saved run in Saved runs (without dropping to body).
+    const viewSavedLink = container.querySelector<HTMLButtonElement>('.debug-saved-status-link')!
+    viewSavedLink.focus()
+    await act(async () => { viewSavedLink.click() })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).toBe(
+      container.querySelector('tr[data-saved-run-id="saved-ct-1"] .debug-saved-run-select-btn'),
+    )
+
+    // Re-mount cleanly without a live session, reopen the saved run, return to Saved runs, then verify View summary + Summary Close saved run.
+    await act(async () => { root.unmount() })
+    root = createRoot(container)
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-ct-1', runs: [savedHeader], count: 1, limit: 50 })
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-ct-1"
+          initialScript={pair.projection.script}
+          initialAuthoring={pair}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="saved-runs"
+        />,
+      )
+    })
+    await flushLazy()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Open Cross Tab Saved Run"]')!.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.classList.contains('active')).toBe(true)
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+
+    // 1b. Re-opening the already-active row from Saved runs still focuses the Summary heading cleanly.
+    const reopenBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open Cross Tab Saved Run"]')!
+    reopenBtn.focus()
+    await act(async () => {
+      reopenBtn.click()
+      reopenBtn.blur()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).toBe(
+      container.querySelector('#center-tab-panel-debug-summary .debug-summary-heading h2'),
+    )
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+
+    // 2. Clicking View summary focuses the Summary heading when returning to an already-opened run.
+    const viewSummaryBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.debug-saved-runs-active-banner button'),
+    ).find(b => b.textContent === 'View summary')!
+    viewSummaryBtn.focus()
+    await act(async () => { viewSummaryBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).toBe(
+      container.querySelector('#center-tab-panel-debug-summary .debug-summary-heading h2'),
+    )
+
+    // 3. Clicking Close saved run inside the Summary banner returns focus to the closed run row in Saved runs.
+    const closeBannerBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.debug-saved-run-banner button'),
+    ).find(b => b.textContent === 'Close saved run')!
+    closeBannerBtn.focus()
+    await act(async () => { closeBannerBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).toBe(
+      container.querySelector('tr[data-saved-run-id="saved-ct-1"] .debug-saved-run-select-btn'),
+    )
+
+    // 4. Switching Debug -> Author -> Debug does not replay-steal orphaned focus from a consumed request.
+    const authorWorkspaceBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'),
+    ).find(btn => btn.textContent?.trim() === 'Author')!
+    await act(async () => { authorWorkspaceBtn.click() })
+    await flushLazy()
+    const debugWorkspaceBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'),
+    ).find(btn => btn.textContent?.trim() === 'Debug')!
+    await act(async () => {
+      debugWorkspaceBtn.click()
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).toBe(document.body)
+
+    // 5. A cross-tab focus request queued on script-ct-1 cannot steal orphaned focus after switching to script-ct-2.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Open Cross Tab Saved Run"]')!.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.classList.contains('active')).toBe(true)
+
+    const scriptDef2: ScriptDefinition = { ...scriptDef, name: 'Second Script Focus Flow' }
+    const pair2 = authoringFixture(scriptDef2, 'script-ct-2', 'project-1')
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(scriptDef2, 'script-ct-2', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(pair2)
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-ct-2', runs: [], count: 0, limit: 50 })
+
+    const closeBannerBtn2 = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.debug-saved-run-banner button'),
+    ).find(b => b.textContent === 'Close saved run')!
+    closeBannerBtn2.focus()
+    await act(async () => {
+      closeBannerBtn2.click()
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      root.render(
+        <RealScriptEditor
+          scriptId="script-ct-2"
+          initialScript={pair2.projection.script}
+          initialAuthoring={pair2}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="saved-runs"
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).not.toBe(
+      container.querySelector('#center-tab-panel-saved-runs .debug-saved-runs-heading h2'),
+    )
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('never steals focus from external controls or open dialogs during async saved-run opens or View summary transitions', async () => {
+    const scriptDef: ScriptDefinition = {
+      name: 'Async Focus Guard Script',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Status', type: 'request', method: 'GET', target: '/status' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-fg-1', 'project-1')
+    const baseEvents = [{
+      event_id: 'ev-fg-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action' as const,
+      action_name: 'Get Status',
+      action_type: 'request',
+      method: 'GET',
+      target: '/status',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      duration_ms: 50,
+      status_code: 200,
+      success: true,
+    }]
+    const makeSingleHeader = (id: string, name: string) => ({
+      id,
+      project_id: 'project-1',
+      script_id: 'script-fg-1',
+      source_session_id: `sess-${id}`,
+      name,
+      note: '',
+      mode: 'script_debug' as const,
+      outcome: 'passed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:fg1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 50,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 50,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.05Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2099-08-30T10:01:00Z',
+    })
+    const runOne = makeSingleHeader('saved-fg-1', 'Focus Run One')
+    const runTwo = makeSingleHeader('saved-fg-2', 'Focus Run Two')
+    const concConfig = {
+      vusers: 2,
+      stop: { mode: 'iterations' as const, iterations_per_vuser: 1 },
+      ramp_up_seconds: 0,
+      think_time: 'ignore' as const,
+      capture: { sampled_vusers: 1 },
+    }
+    const concSummary = {
+      schema: 'apexload.script_debug_concurrency_summary.v1',
+      outcome: 'passed' as const,
+      outcome_reasons: [],
+      config: concConfig,
+      script_id: 'script-fg-1',
+      script_name: 'Async Focus Guard Script',
+      content_hash: 'sha256:fg1',
+      content_revision: pair.projection.content_revision,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      elapsed_ms: 50,
+      ramp_up_ms: 0,
+      steady_state_ms: 50,
+      vusers: { planned: 2, started: 2, peak_active: 2, init_failures: 0 },
+      iterations: { expected: 2, started: 2, completed: 2, passed: 2, failed: 0, interrupted: 0 },
+      totals: { requests: 2, request_failures: 0, request_interrupted: 0, transactions: 2, transaction_failures: 0, transaction_interrupted: 0, error_rate: 0, bytes_sent: 0, bytes_received: 0, throughput_rps: 40, steady_state_rps: 40 },
+      requests: [{ name: 'Get Status', phase: 'action', count: 2, failures: 0, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 30, p95_ms: 40, p99_ms: 50, max_ms: 50, bytes: 0 }],
+      error_groups: [],
+      vuser_rows: [],
+      timeline: [],
+      evidence: { sampled_vuser_ids: [0], events_retained: 1, events_dropped: 0, failure_events_retained: 0, failure_events_dropped: 0, logs_retained: 0, logs_dropped: 0 },
+      reconciliation: { status: 'consistent' as const, sink_transactions: 2, engine_transactions: 2, sink_transaction_failures: 0, engine_transaction_errors: 0, sink_iterations_completed: 2, engine_iterations_completed: 2, engine_dropped_results: 0 },
+    }
+    const runThree = {
+      id: 'saved-fg-3',
+      project_id: 'project-1',
+      script_id: 'script-fg-1',
+      source_session_id: 'sess-saved-fg-3',
+      name: 'Focus Run Three Concurrency',
+      note: '',
+      mode: 'concurrency' as const,
+      outcome: 'passed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:fg1',
+      vusers: 2,
+      stop_mode: 'iterations',
+      iterations: 2,
+      duration_ms: 50,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        vusers: 2,
+        stop_mode: 'iterations',
+        iterations: 2,
+        error_rate: 0,
+        elapsed_ms: 50,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.05Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2099-08-30T10:01:00Z',
+    }
+    const reportFor = (id: string) => ({
+      replay_session_id: `sess-${id}`,
+      group: 'Async Focus Guard Script-debug',
+      protocol: 'http',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      success: true,
+      events: baseEvents,
+    })
+
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(scriptDef, 'script-fg-1', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(pair)
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-fg-1',
+      runs: [runOne, runTwo, runThree],
+      count: 3,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockImplementation(async (_sid: string, runId: string) => {
+      if (runId === 'saved-fg-3') {
+        return { run: { ...runThree, config: { protocol: 'http', concurrency: concConfig }, summary: concSummary } }
+      }
+      const header = runId === 'saved-fg-2' ? runTwo : runOne
+      return { run: { ...header, config: { group: 'Async Focus Guard Script-debug', protocol: 'http', iterations: 1, log_level: 'info' } } }
+    })
+
+    let resolveEvidence!: (value: unknown) => void
+    const deferredEvidence = () => new Promise(resolve => { resolveEvidence = resolve })
+    apiMock.getScriptDebugRunEvidence.mockImplementation(async (_sid: string, runId: string) => {
+      if (runId === 'saved-fg-1') {
+        return {
+          run_id: 'saved-fg-1',
+          script_id: 'script-fg-1',
+          project_id: 'project-1',
+          mode: 'script_debug',
+          header: runOne.header,
+          evidence: { session: debugSessionResponse(reportFor('saved-fg-1')).session },
+          client_context: { script_name: 'Async Focus Guard Script', iterations: 1 },
+        }
+      }
+      return deferredEvidence()
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+    const renderWithGuards = async (showDialog: boolean) => {
+      await act(async () => {
+        root.render(
+          <>
+            <button id="ext-focus-guard" type="button">External action</button>
+            <RealScriptEditor
+              scriptId="script-fg-1"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+              initialCenterTab="saved-runs"
+            />
+            {showDialog && (
+              <div role="dialog" aria-modal="true" aria-label="Sample modal">
+                <button id="dlg-focus-guard" type="button">Modal action</button>
+              </div>
+            )}
+          </>,
+        )
+      })
+      await flushLazy()
+    }
+
+    await renderWithGuards(false)
+    const extBtn = () => container.querySelector<HTMLButtonElement>('#ext-focus-guard')!
+    const dlgBtn = () => container.querySelector<HTMLButtonElement>('#dlg-focus-guard')!
+
+    // 1. Open Run One cleanly first so it becomes active, then verify View summary does not steal external focus.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Open Focus Run One"]')!.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.classList.contains('active')).toBe(true)
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+
+    const viewSummaryBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.debug-saved-runs-active-banner button'),
+    ).find(b => b.textContent === 'View summary')!
+    extBtn().focus()
+    await act(async () => { viewSummaryBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).toBe(extBtn())
+
+    // 2. Async Open on non-active single-user Run Two must NOT steal external focus while request is in flight.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Open Focus Run Two"]')!.click()
+      await Promise.resolve()
+    })
+    extBtn().focus()
+    expect(document.activeElement).toBe(extBtn())
+    await act(async () => {
+      resolveEvidence({
+        run_id: 'saved-fg-2',
+        script_id: 'script-fg-1',
+        project_id: 'project-1',
+        mode: 'script_debug',
+        header: runTwo.header,
+        evidence: { session: debugSessionResponse(reportFor('saved-fg-2')).session },
+        client_context: { script_name: 'Async Focus Guard Script', iterations: 1 },
+      })
+      await Promise.resolve()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.textContent).toContain('Focus Run Two')
+    expect(document.activeElement).toBe(extBtn())
+
+    // 3. Re-opening already-active Run Two asynchronously must NOT steal open dialog focus.
+    apiMock.getScriptDebugRunEvidence.mockImplementationOnce(() => deferredEvidence())
+    await renderWithGuards(true)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Open Focus Run Two"]')!.click()
+      await Promise.resolve()
+    })
+    dlgBtn().focus()
+    expect(document.activeElement).toBe(dlgBtn())
+    await act(async () => {
+      resolveEvidence({
+        run_id: 'saved-fg-2',
+        script_id: 'script-fg-1',
+        project_id: 'project-1',
+        mode: 'script_debug',
+        header: runTwo.header,
+        evidence: { session: debugSessionResponse(reportFor('saved-fg-2')).session },
+        client_context: { script_name: 'Async Focus Guard Script', iterations: 1 },
+      })
+      await Promise.resolve()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.classList.contains('active')).toBe(true)
+    expect(document.activeElement).toBe(dlgBtn())
+
+    // 4. Async Open on non-active concurrency Run Three must NOT steal open dialog focus when mounting DebugConcurrencySummary.
+    apiMock.getScriptDebugRunEvidence.mockImplementationOnce(() => deferredEvidence())
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Open Focus Run Three Concurrency"]')!.click()
+      await Promise.resolve()
+    })
+    dlgBtn().focus()
+    expect(document.activeElement).toBe(dlgBtn())
+    await act(async () => {
+      resolveEvidence({
+        run_id: 'saved-fg-3',
+        script_id: 'script-fg-1',
+        project_id: 'project-1',
+        mode: 'concurrency',
+        header: runThree.header,
+        evidence: {
+          session: {
+            id: runThree.source_session_id,
+            mode: 'concurrency',
+            status: 'completed',
+            group: 'Async Focus Guard Script-debug',
+            protocol: 'http',
+            log_level: 'info',
+            current_event_index: 0,
+            concurrency: { config: concConfig, summary: concSummary },
+          },
+          events: [],
+          logs: [],
+        },
+        client_context: { script_name: 'Async Focus Guard Script', iterations: 2, ignore_think_time: true },
+      })
+      await Promise.resolve()
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-debug-summary')?.textContent).toContain('Focus Run Three Concurrency')
+    expect(document.activeElement).toBe(dlgBtn())
+  })
+
+  it('resets narrow Debug pane to editor on route sync, Author-to-Debug return on Saved runs, and script switches', async () => {
+    const scriptDef1: ScriptDefinition = {
+      name: 'Narrow Debug Route One',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Catalog', type: 'request', method: 'GET', target: '/catalog' }],
+    }
+    const scriptDef2: ScriptDefinition = {
+      ...scriptDef1,
+      name: 'Narrow Debug Route Two',
+    }
+    const pair1 = authoringFixture(scriptDef1, 'script-nr-1', 'project-1')
+    const pair2 = authoringFixture(scriptDef2, 'script-nr-2', 'project-1')
+    apiMock.getScript.mockImplementation(async (id: string) =>
+      id === 'script-nr-2'
+        ? savedAuthoringFixture(scriptDef2, 'script-nr-2', 'project-1')
+        : savedAuthoringFixture(scriptDef1, 'script-nr-1', 'project-1'),
+    )
+    apiMock.getScriptAuthoring.mockImplementation(async (id: string) => (id === 'script-nr-2' ? pair2 : pair1))
+    apiMock.listScriptDebugRuns.mockImplementation(async (id: string) => ({
+      script_id: id,
+      runs: [],
+      count: 0,
+      limit: 50,
+    }))
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-1"
+          initialScript={pair1.projection.script}
+          initialAuthoring={pair1}
+          projectId="project-1"
+          initialWorkspace="debug"
+        />,
+      )
+    })
+    await flushLazy()
+
+    // 1. Route sync to Saved runs resets narrow Debug pane from Inspector to Editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-1"
+          initialScript={pair1.projection.script}
+          initialAuthoring={pair1}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="saved-runs"
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+
+    // 1b. Clearing initialCenterTab ('saved-runs' -> undefined) falls back to Request/Response and resets narrow pane to Editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-1"
+          initialScript={pair1.projection.script}
+          initialAuthoring={pair1}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab={undefined}
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-action-list')?.classList.contains('active')).toBe(true)
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+
+    // 1c. Route sync to explicit initialCenterTab="action-list" resets narrow pane from Inspector to Editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-1"
+          initialScript={pair1.projection.script}
+          initialAuthoring={pair1}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="action-list"
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-action-list')?.classList.contains('active')).toBe(true)
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+
+    // 1d. Debug(action-list) -> Inspector -> Author -> Debug resets narrow pane to Editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    const authorBtn0 = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+      .find(btn => btn.textContent?.trim() === 'Author')!
+    await act(async () => { authorBtn0.click() })
+    await flushLazy()
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+
+    const debugBtn0 = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+      .find(btn => btn.textContent?.trim() === 'Debug')!
+    await act(async () => { debugBtn0.click() })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-action-list')?.classList.contains('active')).toBe(true)
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+
+    // Switch back to Saved runs for Scenario 2.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#center-tab-saved-runs')!.click()
+    })
+    await flushLazy()
+
+    // 2. Debug(Saved runs) -> Inspector -> Author -> Debug restores Saved runs with narrow pane back on Editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    const authorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+      .find(btn => btn.textContent?.trim() === 'Author')!
+    await act(async () => { authorBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+
+    const debugBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+      .find(btn => btn.textContent?.trim() === 'Debug')!
+    await act(async () => { debugBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+
+    // 3. Switching scriptId on mounted editor resets narrow Debug pane from Inspector to Editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-2"
+          initialScript={pair2.projection.script}
+          initialAuthoring={pair2}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="saved-runs"
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-saved-runs')?.classList.contains('active')).toBe(true)
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+
+    // 4. Post-mount Author route sync with Debug-only tab normalizes back to action-list via onCenterTabChange.
+    const onCenterTabChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-2"
+          initialScript={pair2.projection.script}
+          initialAuthoring={pair2}
+          projectId="project-1"
+          initialWorkspace="author"
+          initialCenterTab="action-list"
+          onCenterTabChange={onCenterTabChange}
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    onCenterTabChange.mockClear()
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-2"
+          initialScript={pair2.projection.script}
+          initialAuthoring={pair2}
+          projectId="project-1"
+          initialWorkspace="author"
+          initialCenterTab="saved-runs"
+          onCenterTabChange={onCenterTabChange}
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('#center-tab-panel-action-list')?.classList.contains('active')).toBe(true)
+    expect(onCenterTabChange).toHaveBeenLastCalledWith('action-list')
+
+    // 5. Route sync switching Author -> Debug with unavailable initialCenterTab still resets narrow Debug pane to Editor.
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-2"
+          initialScript={pair2.projection.script}
+          initialAuthoring={pair2}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="action-list"
+          onCenterTabChange={onCenterTabChange}
+        />,
+      )
+    })
+    await flushLazy()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-2"
+          initialScript={pair2.projection.script}
+          initialAuthoring={pair2}
+          projectId="project-1"
+          initialWorkspace="author"
+          initialCenterTab="action-list"
+          onCenterTabChange={onCenterTabChange}
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    onCenterTabChange.mockClear()
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-2"
+          initialScript={pair2.projection.script}
+          initialAuthoring={pair2}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="browser-replay"
+          onCenterTabChange={onCenterTabChange}
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(container.querySelector('#center-tab-panel-action-list')?.classList.contains('active')).toBe(true)
+    expect(onCenterTabChange).toHaveBeenLastCalledWith('action-list')
+
+    // 6. Browser-script Author -> Debug route sync with unavailable tab normalizes to browser-replay (not source).
+    const browserDef: ScriptDefinition = {
+      name: 'Narrow Browser Route',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open Checkout', type: 'browser_goto', target: 'https://shop.example.test/checkout' }],
+    }
+    const browserPair = authoringFixture(browserDef, 'script-nr-browser', 'project-1')
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(browserDef, 'script-nr-browser', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(browserPair)
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-nr-browser', runs: [], count: 0, limit: 50 })
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-browser"
+          initialScript={browserPair.projection.script}
+          initialAuthoring={browserPair}
+          projectId="project-1"
+          initialWorkspace="author"
+          initialCenterTab="action-list"
+          onCenterTabChange={onCenterTabChange}
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    onCenterTabChange.mockClear()
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-nr-browser"
+          initialScript={browserPair.projection.script}
+          initialAuthoring={browserPair}
+          projectId="project-1"
+          initialWorkspace="debug"
+          initialCenterTab="imported-metadata"
+          onCenterTabChange={onCenterTabChange}
+        />,
+      )
+    })
+    await flushLazy()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(container.querySelector('#center-tab-panel-browser-replay')?.classList.contains('active')).toBe(true)
+    expect(onCenterTabChange).toHaveBeenLastCalledWith('browser-replay')
+  })
+
+  it('uses Help label across Author and Debug rails, keeps editable transaction cards in Action editor, and clears stale focus on Overview & bulk', async () => {
+    const txnScript: ScriptDefinition = {
+      name: 'Transaction Relocation',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Checkout', type: 'transaction', target: 'Checkout' },
+      ],
+    }
+    const pair = authoringFixture(txnScript, 'script-txn-reloc', 'project-1')
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(txnScript, 'script-txn-reloc', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(pair)
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-txn-reloc', runs: [], count: 0, limit: 50 })
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-txn-reloc"
+          initialScript={pair.projection.script}
+          initialAuthoring={pair}
+          projectId="project-1"
+          initialWorkspace="author"
+          initialCenterTab="action-list"
+        />,
+      )
+    })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
+
+    const authorRailTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]')).map(b => b.textContent?.trim())
+    expect(authorRailTabs).toContain('Context')
+    expect(authorRailTabs).toContain('Help')
+    expect(authorRailTabs).not.toContain('Contextual help')
+
+    const contextTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]')).find(b => b.textContent?.trim() === 'Context')!
+    await act(async () => { contextTab.click() })
+    const detailsSubTab = container.querySelector<HTMLButtonElement>('#script-json-companion-tab-details')
+    if (detailsSubTab) {
+      await act(async () => { detailsSubTab.click() })
+    }
+    const submitRow = container.querySelector<HTMLElement>('[role="treeitem"]')
+    if (submitRow) {
+      await act(async () => { submitRow.click() })
+    }
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="action-context-transaction-summary"]')).not.toBeNull()
+    expect(container.querySelector('.author-main-action')?.textContent).toContain('Transaction')
+
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]')).find(b => b.textContent?.trim() === 'Help')!
+    await act(async () => { helpTab.click() })
+    const overviewBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Overview & bulk')!
+    await act(async () => { overviewBtn.click() })
+    expect(overviewBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="contextual-help-focused-item"]')).toBeNull()
   })
 })

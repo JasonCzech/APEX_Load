@@ -48,6 +48,9 @@ func (s *Server) activitySnapshot(kind, id string) (activitySnapshot, bool) {
 	var object any
 	switch kind {
 	case "script":
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		obj, ok := s.runner.GetScript(id)
 		if !ok {
 			return v, false
@@ -58,6 +61,9 @@ func (s *Server) activitySnapshot(kind, id string) (activitySnapshot, bool) {
 		v.incarnation = obj.CreatedAt
 		object = obj.Script
 	case "scenario":
+		if s.runner != nil {
+			s.runner.refreshScenariosForHARead(true)
+		}
 		obj, ok := s.runner.GetScenario(id)
 		if !ok {
 			return v, false
@@ -606,7 +612,7 @@ func (s *Server) handleProjectActivity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	f := storage.ObjectActivityFilter{ProjectID: r.PathValue("id"), ResourceType: kind, ResourceTypes: allowed, ResourceID: q.Get("resource_id"), ActorSubject: q.Get("actor_subject"), Action: q.Get("action"), Search: q.Get("q"), Limit: limit + 1, Offset: offset}
+	f := storage.ObjectActivityFilter{ProjectID: r.PathValue("id"), ResourceType: kind, ResourceTypes: allowed, ResourceID: q.Get("resource_id"), ActorSubject: q.Get("actor_subject"), Action: q.Get("action"), Search: q.Get("q"), Limit: limit + 1, Offset: offset, AfterID: strings.TrimSpace(q.Get("after"))}
 	for _, v := range []struct {
 		key string
 		dst **time.Time

@@ -54,7 +54,7 @@ func assertDeleteAuditEventsBeforeIsAtomic(t *testing.T, store *SQLiteStore, fai
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
 
 	remove := failpoint(t, store, "audit_events", "DELETE")
-	if pruned, err := store.DeleteAuditEventsBefore(cutoff); err == nil {
+	if pruned, err := store.DeleteAuditEventsBefore(t.Context(), cutoff); err == nil {
 		t.Fatalf("prune with failing audit delete = %d, nil; want an error", pruned)
 	}
 	if got := countRows("object_activity_events"); got != 1 {
@@ -65,7 +65,7 @@ func assertDeleteAuditEventsBeforeIsAtomic(t *testing.T, store *SQLiteStore, fai
 	}
 	remove()
 
-	pruned, err := store.DeleteAuditEventsBefore(cutoff)
+	pruned, err := store.DeleteAuditEventsBefore(t.Context(), cutoff)
 	if err != nil || pruned != 1 {
 		t.Fatalf("prune = %d, %v; want 1 audit row", pruned, err)
 	}

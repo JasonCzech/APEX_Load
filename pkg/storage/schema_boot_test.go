@@ -38,7 +38,7 @@ type bootStatementSummary struct {
 }
 
 // isBootDDLStatement reports DDL, including the guarded PL/pgSQL DO blocks
-// (foreign-key add blocks, insert_seq, the BIGINT and TIMESTAMPTZ repairs)
+// (foreign-key add blocks, insert_seq, the trigger-function search_path pins)
 // and TimescaleDB's CREATE EXTENSION and create_hypertable: init() issues each
 // only when the catalog says it has work to do. The restart tests run without
 // TimescaleDB, so its gate (timescaleSetupCurrent) is covered only by
@@ -80,9 +80,11 @@ func summarizeBootStatements(events []QueryEvent) bootStatementSummary {
 // the search_path and schema checks, the trigger-function and privilege
 // checks, and the one-statement insert_seq drift check). The budgets leave
 // room above those counts; a test log line prints the measured count. The
-// PostgreSQL headroom is small (46 of 50): a new check at the baseline start
-// should fold into an existing statement, or raise the budget on purpose.
-var upToDateRestartStatementBudget = map[string]int{"SQLite": 45, "PostgreSQL": 50}
+// PostgreSQL headroom is small: a new check at the baseline start should fold
+// into an existing statement, or raise the budget on purpose. WP5.4 raised it
+// to 53 on purpose: its run change trigger function and trigger add to the
+// per-routine checks (50 measured 2026-11-24).
+var upToDateRestartStatementBudget = map[string]int{"SQLite": 45, "PostgreSQL": 53}
 
 func assertQuietRestart(t *testing.T, dialect string, events []QueryEvent) {
 	t.Helper()

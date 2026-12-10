@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -45,6 +46,19 @@ type sqlStore struct {
 	// initDeadline bounds PostgreSQL initialization: waiting for the
 	// initialization lock and retrying DDL that hit lock_timeout.
 	initDeadline time.Time
+	// readOnlyOpen is set when this process may not write the SQLite file:
+	// mode=ro, immutable=1, or a file it may not write. Repair mode then
+	// reports only, and nothing is marked repairable.
+	readOnlyOpen bool
+	// schemaDrift is what the last init() found different from the golden
+	// catalog and the tracking checks, and when (schema_repair.go).
+	schemaDrift atomic.Pointer[schemaDriftRecord]
+	// hypertables are the TimescaleDB hypertables the last drift check
+	// found (nil before it ran), for the online builder.
+	hypertables atomic.Pointer[map[string]bool]
+
+	sweptSessionTombstonesMu sync.Mutex
+	sweptSessionTombstones   map[string]SweptReplaySessionTombstone
 }
 
 type SQLiteStore = sqlStore
@@ -106,6 +120,42 @@ type storeDB struct {
 	// database (schema_baseline.go): every statement then runs in its one
 	// transaction, and BeginTx opens a savepoint inside it.
 	schemaBuild *schemaBuildTx
+	// localFences holds the lease holders' local-deadline providers that
+	// bound fenced transactions (scheduler_lease_local_fence.go).
+	localFences *schedulerLeaseLocalFences
+	// leaseDB is a small pool reserved for scheduler lease acquire, renew,
+	// read and release on PostgreSQL (nil elsewhere): fenced writes and other
+	// work that exhaust the main pool cannot starve a healthy leader's renewal
+	// of a connection (HA-19, R-01). See leasePool.
+	leaseDB *storeDB
+	// leaseConnector is the connector of the lease pool (set on leaseDB only).
+	leaseConnector *leaseConnector
+}
+
+// postgresLeasePoolConns is the size of the PostgreSQL lease pool: one lease
+// call at a time per lease holder, plus one so a release or read is not
+// queued behind a renewal.
+const postgresLeasePoolConns = 2
+
+// ExecutionLeaseName is the scheduler lease that elects the execution leader.
+// Its holder's fenced writes are bounded by its local lease deadline (HA-19),
+// and its renewals use the reserved PostgreSQL lease pool.
+const ExecutionLeaseName = "controller-execution-leader"
+
+// leasePoolFor is the pool the scheduler lease calls for lease name use: the
+// reserved lease pool for the execution leases (primary slot 0 or worker
+// slots) when there is one, else this pool. Only the execution leases are
+// reserved: other leases (the scenario scheduler, secret-reference mutations)
+// may wait on a row lock without a deadline and must not take the connections
+// execution lease renewals need. SQLite has a single connection, which every
+// statement shares, so there is nothing to reserve there.
+func (db *storeDB) leasePoolFor(name string) *storeDB {
+	if db != nil && db.leaseDB != nil {
+		if _, isExecutionLease := ExecutionSlotForLeaseName(name); isExecutionLease {
+			return db.leaseDB
+		}
+	}
+	return db
 }
 
 // storeTxHandle is what a storeTx runs on: a *sql.Tx, or a savepoint inside
@@ -119,9 +169,25 @@ type storeTxHandle interface {
 type storeTx struct {
 	tx      storeTxHandle
 	dialect storeDialect
+	// readOnly records sql.TxOptions{ReadOnly: true} so read transactions skip
+	// slot-awareness GUC initialization on PostgreSQL.
+	readOnly          bool
+	slotAwareDeclared bool
 	// ended is set by the first Commit or Rollback, so only that one is
 	// reported to the query observer (observedTxEnd).
 	ended atomic.Bool
+	// localFences, cancel and the fence fields bound a fenced transaction by
+	// its writer's local lease deadline (scheduler_lease_local_fence.go).
+	// cancel ends the BeginTx context, which makes database/sql roll the
+	// transaction back; it is nil for a schema-build savepoint.
+	localFences        *schedulerLeaseLocalFences
+	cancel             context.CancelFunc
+	fenceMu            sync.Mutex
+	fence              *storeTxLeaseFence
+	fenceCancels       []context.CancelFunc
+	fenceRollbackStops []func() bool
+	statementParent    context.Context
+	statementCtx       context.Context
 }
 
 const (
@@ -206,6 +272,8 @@ type IntervalSummaryRecord struct {
 	ErrorPct                 float64                                `json:"error_pct"`
 	TotalTx                  int64                                  `json:"total_transactions"`
 	TotalErrors              int64                                  `json:"total_errors"`
+	SLAEligible              *int64                                 `json:"sla_eligible,omitempty"`
+	SLAMissed                *int64                                 `json:"sla_missed,omitempty"`
 	P50Ms                    float64                                `json:"p50_ms"`
 	P90Ms                    float64                                `json:"p90_ms"`
 	P95Ms                    float64                                `json:"p95_ms"`
@@ -255,11 +323,13 @@ type IntervalNetworkPhasesRecord struct {
 // attempts, Errors is a subset of Count, and TPS is the successful transaction
 // rate for the interval.
 type IntervalTransactionRecord struct {
-	Name   string  `json:"name"`
-	TPS    float64 `json:"tps"`
-	Count  int64   `json:"count"`
-	Errors int64   `json:"errors"`
-	AvgMs  float64 `json:"avg_ms"`
+	Name        string  `json:"name"`
+	TPS         float64 `json:"tps"`
+	Count       int64   `json:"count"`
+	Errors      int64   `json:"errors"`
+	AvgMs       float64 `json:"avg_ms"`
+	SLAEligible *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64  `json:"sla_missed,omitempty"`
 }
 
 // sqliteDSN adds pragmas for integrity and the controller's high-read,
@@ -353,7 +423,9 @@ func openSQLiteStore(path string) (*SQLiteStore, error) {
 		return nil, err
 	}
 	dsn := sqliteDSN(path)
+	readOnlyOpen := preflight.location.readOnly || preflight.exists && preflight.readOnly
 	if preflight.exists && (preflight.immutable || preflight.readOnly && (!preflight.wal || preflight.location.readOnly)) {
+		readOnlyOpen = true
 		// journal_mode(WAL) would have to rewrite a read-only rollback-journal
 		// file (a VACUUM INTO backup kept read-only, say): open it read-only;
 		// a clean WAL file in a read-only directory also immutable=1.
@@ -377,6 +449,10 @@ func openSQLiteStore(path string) (*SQLiteStore, error) {
 	// calling ListUserRoleBindings for each).
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+	if err := requireSQLiteForeignKeys(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	s := newSQLStore(db, storeDialectSQLite, StoreBackendInfo{
 		Type:             "sqlite",
@@ -385,12 +461,33 @@ func openSQLiteStore(path string) (*SQLiteStore, error) {
 		LeaseCapability:  true,
 		DSN:              path,
 	})
+	s.readOnlyOpen = readOnlyOpen
 	if err := s.init(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 
 	return s, nil
+}
+
+// ErrSQLiteForeignKeysOff refuses a SQLite database path whose pragmas turn
+// foreign-key enforcement off (_pragma=foreign_keys(0), say). The schema's
+// ownership graph is its foreign keys: run, project and scenario deletes rely
+// on ON DELETE CASCADE and SET NULL (no manual child deletes remain), so with
+// enforcement off a delete would leave orphaned rows behind.
+var ErrSQLiteForeignKeysOff = errors.New("the SQLite database path turns foreign keys off (a _pragma=foreign_keys setting); APEX Load needs foreign-key enforcement: remove that setting from the database path")
+
+// requireSQLiteForeignKeys checks, before the store reads or writes
+// anything, that the connection enforces foreign keys.
+func requireSQLiteForeignKeys(db *sql.DB) error {
+	var enabled int
+	if err := db.QueryRow(`PRAGMA foreign_keys`).Scan(&enabled); err != nil {
+		return fmt.Errorf("failed to open sqlite db: read foreign_keys: %w", err)
+	}
+	if enabled != 1 {
+		return ErrSQLiteForeignKeysOff
+	}
+	return nil
 }
 
 func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timescaleDB bool) (*PostgresStore, error) {
@@ -423,6 +520,31 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 		_ = db.Close()
 		return nil, err
 	}
+	// Scheduler lease calls get their own small pool, so a main pool held by
+	// fenced writes (or anything else) cannot keep a renewal from a connection.
+	// Its connections are opened within a connect timeout (leaseConnector), so
+	// a dial that hangs after a failover fails while the term leaves time to
+	// dial again; a pooled connection that may have gone dead with a lease
+	// call given up is checked within that timeout before reuse
+	// (leaseConnector.checkPooled). The main pool is left as configured. The startup check
+	// below gets the longer startup bound: a slow lookup here would stop the
+	// controller, not just delay a lease call.
+	leaseConnector, err := postgresLeaseConnector(databaseURL, options)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to open postgres lease pool: %w", err)
+	}
+	leaseConns := sql.OpenDB(leaseConnector)
+	leaseConns.SetMaxOpenConns(postgresLeasePoolConns)
+	leaseConns.SetMaxIdleConns(postgresLeasePoolConns)
+	leaseConns.SetConnMaxLifetime(options.ConnMaxLifetime)
+	leaseConns.SetConnMaxIdleTime(options.ConnMaxIdleTime)
+	if err := leaseConns.PingContext(withSchedulerLeaseStartupConnect(context.Background())); err != nil {
+		_ = leaseConns.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to ping postgres lease pool: %w", err)
+	}
+	s.db.leaseDB = &storeDB{db: leaseConns, dialect: storeDialectPostgres, localFences: s.db.localFences, leaseConnector: leaseConnector}
 	// After initializePostgres returned: its session and lock are released.
 	s.startOnlineSchemaBuilder()
 	return &PostgresStore{SQLiteStore: s}, nil
@@ -481,8 +603,9 @@ func applyConnectionOptions(db *sql.DB, options StoreConnectionOptions) {
 func newSQLStore(db *sql.DB, dialect storeDialect, info StoreBackendInfo) *SQLiteStore {
 	return &SQLiteStore{
 		db: &storeDB{
-			db:      db,
-			dialect: dialect,
+			db:          db,
+			dialect:     dialect,
+			localFences: &schedulerLeaseLocalFences{},
 		},
 		backend:     info,
 		timescaleDB: info.TimescaleDBEnabled,
@@ -562,15 +685,64 @@ func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, 
 	if db.initializationConn != nil {
 		beginner = db.initializationConn
 	}
-	tx, err := observedBeginTx(ctx, beginner, db.dialect, opts)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	txCtx, cancel := context.WithCancel(ctx)
+	tx, err := observedBeginTx(txCtx, beginner, db.dialect, opts)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	return &storeTx{tx: tx, dialect: db.dialect}, nil
+	return &storeTx{
+		tx:          tx,
+		dialect:     db.dialect,
+		readOnly:    opts != nil && opts.ReadOnly,
+		localFences: db.localFences,
+		cancel:      cancel,
+	}, nil
+}
+
+// ensureSlotAware declares apexload.slot_aware = '1' transaction-locally on
+// PostgreSQL before the first mutating statement touching a slot-guarded table.
+// PostgreSQL triggers read current_setting('apexload.slot_aware', true) to
+// reject pre-WP2.1 builds that do not honor multi-controller slot ownership.
+func (tx *storeTx) ensureSlotAware(ctx context.Context, query string) error {
+	if tx == nil || tx.dialect != storeDialectPostgres || tx.readOnly || tx.slotAwareDeclared {
+		return nil
+	}
+	if !statementTouchesSlotGuardedTable(query) {
+		return nil
+	}
+	if _, err := observedExecContext(tx.statementContext(ctx), tx.tx, tx.dialect, `SELECT set_config('apexload.slot_aware', '1', true)`); err != nil {
+		return err
+	}
+	tx.slotAwareDeclared = true
+	return nil
+}
+
+func statementTouchesSlotGuardedTable(query string) bool {
+	cleaned := sqlCodeOnly(query)
+	return postgresDMLStatement.MatchString(cleaned) && postgresSlotGuardedTables.MatchString(cleaned)
+}
+
+// statementHasReturning reports whether query carries a top-level RETURNING
+// clause so read-write transactions running INSERT/UPDATE/DELETE ... RETURNING
+// via QueryContext/QueryRowContext also declare slot awareness first.
+func statementHasReturning(query string) bool {
+	return postgresReturningClause.MatchString(sqlCodeOnly(query))
+}
+
+func statementIsRollbackToSavepoint(query string) bool {
+	return postgresRollbackToSavepoint.MatchString(sqlCodeOnly(query))
 }
 
 func (db *storeDB) Close() error {
-	return db.db.Close()
+	err := db.db.Close()
+	if db.leaseDB != nil {
+		err = errors.Join(err, db.leaseDB.Close())
+	}
+	return err
 }
 
 func (db *storeDB) Ping() error {
@@ -584,7 +756,17 @@ func (tx *storeTx) Exec(query string, args ...any) (sql.Result, error) {
 }
 
 func (tx *storeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return observedExecContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	if err := tx.ensureSlotAware(ctx, query); err != nil {
+		return nil, tx.leaseDeadlineError(err)
+	}
+	if tx.dialect == storeDialectPostgres && !tx.readOnly && statementIsRollbackToSavepoint(query) {
+		// ROLLBACK TO SAVEPOINT undoes any transaction-local set_config calls
+		// made inside the savepoint, so force the next slot-guarded write to
+		// re-declare apexload.slot_aware = '1'.
+		tx.slotAwareDeclared = false
+	}
+	result, err := observedExecContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return result, tx.leaseDeadlineError(err)
 }
 
 func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
@@ -592,7 +774,13 @@ func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
 }
 
 func (tx *storeTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return observedQueryContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	if tx.dialect == storeDialectPostgres && !tx.readOnly && !tx.slotAwareDeclared && statementHasReturning(query) {
+		if err := tx.ensureSlotAware(ctx, query); err != nil {
+			return nil, tx.leaseDeadlineError(err)
+		}
+	}
+	rows, err := observedQueryContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return rows, tx.leaseDeadlineError(err)
 }
 
 func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
@@ -600,14 +788,38 @@ func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
 }
 
 func (tx *storeTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return observedQueryRowContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	if tx.dialect == storeDialectPostgres && !tx.readOnly && !tx.slotAwareDeclared && statementHasReturning(query) {
+		if err := tx.ensureSlotAware(ctx, query); err != nil {
+			failedCtx, cancel := context.WithCancelCause(tx.statementContext(ctx))
+			cancel(err)
+			return observedQueryRowContext(failedCtx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+		}
+	}
+	return observedQueryRowContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
+// Commit refuses a fenced transaction whose writer's local lease deadline has
+// passed: it rolls it back and returns ErrSchedulerLeaseLocalDeadline, so a
+// deposed writer never sends a COMMIT after its own lease has ended. A COMMIT
+// sent before the deadline is not cancelled when the deadline passes while
+// it is in flight, so its reported outcome is the database's. The rollback is
+// disarmed first and the deadline checked after, so no COMMIT leaves once the
+// deadline has passed.
 func (tx *storeTx) Commit() error {
+	defer tx.releaseLeaseFence()
+	disarmed := tx.disarmLeaseRollback()
+	if !disarmed || tx.leaseDeadlinePassed() {
+		_ = observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
+		return ErrSchedulerLeaseLocalDeadline
+	}
+	// A COMMIT that was sent reports the database's outcome as it is, never
+	// relabelled: it may be ambiguous, and only the refusal above is known
+	// to have rolled back.
 	return observedTxEnd(tx, tx.tx.Commit, QueryOperationCommit, "COMMIT")
 }
 
 func (tx *storeTx) Rollback() error {
+	defer tx.releaseLeaseFence()
 	return observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
 }
 
@@ -646,14 +858,27 @@ var (
 		{regexp.MustCompile(`(?i)\bbaseline_pinned\s+INTEGER\s+DEFAULT\s+0\b`), "baseline_pinned BOOLEAN DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bbase_missing\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "base_missing BOOLEAN NOT NULL DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bactive\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+1\b`), "active BOOLEAN NOT NULL DEFAULT TRUE"},
+		// run_monitor_jobs' promoted payload flags (WP5.6), always bound as Go bools.
+		{regexp.MustCompile(`(?i)\bhas_provider_cursor\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "has_provider_cursor BOOLEAN NOT NULL DEFAULT FALSE"},
+		{regexp.MustCompile(`(?i)\bretired_continuations_pending\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "retired_continuations_pending BOOLEAN NOT NULL DEFAULT FALSE"},
+		// tests.scenario_auto_assigned (scripts-only run scenarios), bound as a Go bool.
+		{regexp.MustCompile(`(?i)\bscenario_auto_assigned\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "scenario_auto_assigned BOOLEAN NOT NULL DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)shakeout_enabled\s*,\s*0\s*\)`), "COALESCE(${1}shakeout_enabled, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)resource_baseline_enabled\s*,\s*0\s*\)`), "COALESCE(${1}resource_baseline_enabled, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)auto_promote_on_heal\s*,\s*0\s*\)`), "COALESCE(${1}auto_promote_on_heal, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)enabled\s*,\s*1\s*\)`), "COALESCE(${1}enabled, TRUE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)baseline_pinned\s*,\s*0\s*\)`), "COALESCE(${1}baseline_pinned, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)base_missing\s*,\s*0\s*\)`), "COALESCE(${1}base_missing, FALSE)"},
+		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)scenario_auto_assigned\s*,\s*0\s*\)`), "COALESCE(${1}scenario_auto_assigned, FALSE)"},
+		// scheduler_leases.slot_aware (migration 105), bound as a Go bool.
+		{regexp.MustCompile(`(?i)\bslot_aware\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "slot_aware BOOLEAN NOT NULL DEFAULT FALSE"},
+		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)slot_aware\s*,\s*0\s*\)`), "COALESCE(${1}slot_aware, FALSE)"},
 		{regexp.MustCompile(`(?i)\bactive\s*=\s*1\b`), "active = TRUE"},
 	}
+	postgresReturningClause     = regexp.MustCompile(`(?i)\bRETURNING\b`)
+	postgresRollbackToSavepoint = regexp.MustCompile(`(?i)^\s*ROLLBACK\s+(?:TRANSACTION\s+|WORK\s+)?TO\b`)
+	postgresDMLStatement        = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE)\b`)
+	postgresSlotGuardedTables   = regexp.MustCompile(`(?i)\b(tests|scheduler_leases|projects|capacity_reservations|replay_session_leases|test_quota_reservations|fleet_pools|execution_targets|provisioning_requests|capacity_instance_intents|controller_scale_state|live_tables)\b`)
 	// postgresDDLIntegerType widens every remaining DDL INTEGER to BIGINT. SQLite
 	// INTEGER is a 64-bit type, so the schema freely stores int64 values in it
 	// (duration_ns, cumulative_pause_ns, byte sizes, unix-ms stamps, lease
@@ -662,6 +887,20 @@ var (
 	// postgresSQLRewrites so the BOOLEAN entries above claim their columns first,
 	// and only on DDL: DML casts such as CAST(value AS INTEGER) are unchanged.
 	postgresDDLIntegerType = regexp.MustCompile(`(?i)\bINTEGER\b`)
+	// postgresDDLRealType widens every DDL REAL to DOUBLE PRECISION (WP3.6).
+	// SQLite REAL is an 8-byte IEEE float; a literal PostgreSQL real is
+	// float4 (about 7 significant digits), so 123456.789 would read back as
+	// 123456.79. Like the INTEGER widening it runs only on DDL code segments:
+	// quoted identifiers, string literals and comments are never touched, and
+	// the word boundary leaves identifiers such as real_time alone (an
+	// underscore is a word character).
+	postgresDDLRealType = regexp.MustCompile(`(?i)\bREAL\b`)
+	// postgresTableDDLStatement recognises the statements the DDL-only
+	// rewrites apply to: CREATE or ALTER TABLE with any whitespace (newlines,
+	// tabs) between the words and an optional GLOBAL/LOCAL and
+	// TEMP/TEMPORARY/UNLOGGED modifier. Word boundaries keep identifiers such
+	// as alter_table_log from counting.
+	postgresTableDDLStatement = regexp.MustCompile(`(?i)\b(?:CREATE|ALTER)\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\b`)
 )
 
 func rewriteSQL(query string, dialect storeDialect) string {
@@ -682,8 +921,7 @@ func rewritePostgresSQL(query string) string {
 	}
 	ddl := false
 	rewriteSQLCodeSegments(rewritten, func(code string) string {
-		upper := strings.ToUpper(code)
-		ddl = ddl || strings.Contains(upper, "CREATE TABLE") || strings.Contains(upper, "ALTER TABLE")
+		ddl = ddl || postgresTableDDLStatement.MatchString(code)
 		return code
 	})
 	rewritten = rewriteSQLCodeSegments(rewritten, func(code string) string {
@@ -695,6 +933,7 @@ func rewritePostgresSQL(query string) string {
 		}
 		if ddl {
 			code = postgresDDLIntegerType.ReplaceAllString(code, "BIGINT")
+			code = postgresDDLRealType.ReplaceAllString(code, "DOUBLE PRECISION")
 		}
 		return code
 	})
@@ -948,6 +1187,51 @@ func sqlBool(value any) bool {
 	default:
 		return false
 	}
+}
+
+// DatabasePoolStats summarizes live connection-pool usage for the primary
+// database handle and, on PostgreSQL, the reserved execution-lease pool.
+type DatabasePoolStats struct {
+	PrimaryOpen         int
+	PrimaryInUse        int
+	PrimaryIdle         int
+	PrimaryMaxOpen      int
+	PrimaryWaitCount    int64
+	PrimaryWaitDuration time.Duration
+	HasLeasePool        bool
+	LeaseOpen           int
+	LeaseInUse          int
+	LeaseIdle           int
+	LeaseMaxOpen        int
+	LeaseWaitCount      int64
+	LeaseWaitDuration   time.Duration
+}
+
+// DatabasePoolStats returns the current connection-pool statistics for the store.
+func (s *SQLiteStore) DatabasePoolStats() DatabasePoolStats {
+	if s == nil || s.db == nil || s.db.db == nil {
+		return DatabasePoolStats{}
+	}
+	primary := s.db.db.Stats()
+	out := DatabasePoolStats{
+		PrimaryOpen:         primary.OpenConnections,
+		PrimaryInUse:        primary.InUse,
+		PrimaryIdle:         primary.Idle,
+		PrimaryMaxOpen:      primary.MaxOpenConnections,
+		PrimaryWaitCount:    primary.WaitCount,
+		PrimaryWaitDuration: primary.WaitDuration,
+	}
+	if s.db.leaseDB != nil && s.db.leaseDB.db != nil {
+		lease := s.db.leaseDB.db.Stats()
+		out.HasLeasePool = true
+		out.LeaseOpen = lease.OpenConnections
+		out.LeaseInUse = lease.InUse
+		out.LeaseIdle = lease.Idle
+		out.LeaseMaxOpen = lease.MaxOpenConnections
+		out.LeaseWaitCount = lease.WaitCount
+		out.LeaseWaitDuration = lease.WaitDuration
+	}
+	return out
 }
 
 func (s *SQLiteStore) Close() error {

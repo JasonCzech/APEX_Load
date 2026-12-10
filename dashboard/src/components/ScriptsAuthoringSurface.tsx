@@ -13,7 +13,18 @@ import ImportDestinationFolder from './ImportDestinationFolder'
 import { ImportDestinationContext, ImportDestinationLabelContext, ImportFolderSuggestionContext } from './importDestinationContext'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import LoadingState from './ux/LoadingState'
-import { ImportReviewedHelpContext, type ImportReviewedHelpState, useImportRightRailState } from './importRightRailState'
+import {
+  createImportReviewRailStore,
+  ImportCoverageContext,
+  ImportReviewedHelpContext,
+  ImportReviewRailHostContext,
+  ImportReviewRailStoreContext,
+  type ImportCoverageData,
+  type ImportReviewedHelpState,
+  type ImportReviewRailHostInfo,
+  type ImportReviewRailStore,
+  useImportRightRailState,
+} from './importRightRailState'
 import { isOpenCollectionFileName, isSupportedNativeImportFileName } from '../nativeImportRouting'
 import { importJunkReason } from '../utils/importJunkFiles'
 
@@ -48,6 +59,11 @@ export interface ScriptsAuthoringSurfaceProps {
   editingActivity?: ObjectActivitySummary
   editingWorkspace?: 'author' | 'debug'
   initialEditTab?: string
+  /** Opening focus for the saved script's data tab; draft and import editors use their own. */
+  initialFocusedDataSourceName?: string
+  initialFocusedParameterName?: string
+  /** Numbers each focus request, so the same link followed again applies again. */
+  initialFocusRequest?: number
   onEditWorkspaceChange?: (workspace: 'author' | 'debug') => void
   onEditTabChange?: (tab: string | null) => void
   secretStatusRevision?: number
@@ -67,6 +83,7 @@ export interface ScriptsAuthoringSurfaceProps {
   onEditDraft: (script: ScriptDefinition, focus?: DraftEditorFocus, returnTarget?: AuthoringReturnTarget | null, options?: { initiallyDirty?: boolean }) => void
   /** Transfers already-dropped files from EnterpriseArchiveImport to another importer without re-picking. */
   onHandoffFilesToImporter?: (launcher: string, files: File[], mode?: string | null) => void
+  canManageScripts?: boolean
   /** Recording Studio's method and session, when the page holds them (to route them). */
   recordMethod?: ScriptsRecordMethod
   onRecordMethodChange?: (method: ScriptsRecordMethod, choice: { byUser: boolean }) => void
@@ -99,9 +116,19 @@ function createOptionsSurface(
   rightRailCollapsed = false,
   publishReviewedHelp: ((state: ImportReviewedHelpState) => void) | null = null,
   destinationLabel = '',
+  publishCoverage: ((coverage: ImportCoverageData | null) => void) | null = null,
+  reviewRailStore: ImportReviewRailStore | null = null,
+  railHostInfo?: ImportReviewRailHostInfo,
 ) {
   const hasRail = Boolean(rightRail)
   const showRail = hasRail && !hidden
+  const effectiveHostInfo: ImportReviewRailHostInfo = railHostInfo ?? {
+    hosted: hasRail,
+    railCollapsed: rightRailCollapsed,
+    reviewPanelVisible: hasRail && !rightRailCollapsed,
+    openRailReview: () => {},
+    destinationLabel,
+  }
   const innerFieldset = (
     <fieldset
       className={hasRail ? 'import-operation-gate scripts-import-main' : 'import-operation-gate'}
@@ -109,16 +136,22 @@ function createOptionsSurface(
       aria-label="Script import controls"
       aria-busy={destinationOperationBusy}
     >
-      {/* The importer's review shows the destination at its Save step. */}
-      <ImportReviewedHelpContext.Provider value={publishReviewedHelp}>
-        <ImportDestinationContext.Provider value={destination}>
-          <ImportDestinationLabelContext.Provider value={destination ? destinationLabel : ''}>
-            <ImportFolderSuggestionContext.Provider value={suggestFolderName}>
-              {content}
-            </ImportFolderSuggestionContext.Provider>
-          </ImportDestinationLabelContext.Provider>
-        </ImportDestinationContext.Provider>
-      </ImportReviewedHelpContext.Provider>
+      {/* The importer's review shows the destination in the right rail (or inline when standalone). */}
+      <ImportReviewRailStoreContext.Provider value={reviewRailStore}>
+        <ImportReviewRailHostContext.Provider value={effectiveHostInfo}>
+          <ImportCoverageContext.Provider value={publishCoverage}>
+            <ImportReviewedHelpContext.Provider value={publishReviewedHelp}>
+              <ImportDestinationContext.Provider value={destination}>
+                <ImportDestinationLabelContext.Provider value={destination ? destinationLabel : ''}>
+                  <ImportFolderSuggestionContext.Provider value={suggestFolderName}>
+                    {content}
+                  </ImportFolderSuggestionContext.Provider>
+                </ImportDestinationLabelContext.Provider>
+              </ImportDestinationContext.Provider>
+            </ImportReviewedHelpContext.Provider>
+          </ImportCoverageContext.Provider>
+        </ImportReviewRailHostContext.Provider>
+      </ImportReviewRailStoreContext.Provider>
     </fieldset>
   )
   // Keep the parent tree stable when toggling hidden so retained importers
@@ -247,6 +280,9 @@ function ScriptsAuthoringContent({
   editingActivity,
   editingWorkspace,
   initialEditTab,
+  initialFocusedDataSourceName,
+  initialFocusedParameterName,
+  initialFocusRequest,
   onEditWorkspaceChange,
   onEditTabChange,
   secretStatusRevision = 0,
@@ -262,6 +298,7 @@ function ScriptsAuthoringContent({
   onImported,
   onEditDraft,
   onHandoffFilesToImporter,
+  canManageScripts = true,
   onReturnToDraftSource,
   recordMethod,
   onRecordMethodChange,
@@ -299,6 +336,26 @@ function ScriptsAuthoringContent({
       onSelectedLabelChange={setDestinationFolderLabel}
     />
   )
+  const railDestinationFolderControl = useMemo(() => (
+    <ImportDestinationFolder
+      variant="rail"
+      projectId={projectId}
+      value={destinationFolderId}
+      onChange={setDestinationFolderId}
+      disabled={importOperationBusy}
+      onOperationBusyChange={setDestinationOperationBusy}
+      suggestedName={suggestedFolderName}
+      onSelectedLabelChange={setDestinationFolderLabel}
+    />
+  ), [
+    destinationFolderId,
+    importOperationBusy,
+    projectId,
+    setDestinationFolderId,
+    setDestinationFolderLabel,
+    setDestinationOperationBusy,
+    suggestedFolderName,
+  ])
   // Empty string is "project root"; the save APIs expect null rather than "".
   const destinationFolderValue = destinationFolderId || null
   // An edited script's folder comes from the library list; when it is not
@@ -308,8 +365,26 @@ function ScriptsAuthoringContent({
   const takenScriptNames = subView === 'edit' && !editedEntry
     ? []
     : libraryScripts.filter(script => script.id !== editingId && (script.folder_id || null) === (nameFolder || null)).map(script => script.name)
-  const { collapsed: railCollapsed, toggleCollapsed: toggleRailCollapsed, activeTab: railTab, selectTab: selectRailTab } = useImportRightRailState()
+  const { collapsed: railCollapsed, toggleCollapsed: toggleRailCollapsed, activeTab: railTab, selectTab: selectRailTab, openRailReview } = useImportRightRailState()
   const [reviewedHelp, setReviewedHelp] = useState<ImportReviewedHelpState>({ script: null, surface: 'imported-metadata' })
+  const publishReviewedHelp = useCallback((next: ImportReviewedHelpState) => {
+    setReviewedHelp(prev => (prev.script === next.script && prev.surface === next.surface ? prev : next))
+  }, [])
+  const [importCoverage, setImportCoverage] = useState<ImportCoverageData | null>(null)
+  const reviewRailStore = useMemo(() => createImportReviewRailStore(), [])
+  const retainedOrActiveImportSubView = (subView === 'create' || subView === 'edit') && draftReturnTarget
+    ? draftReturnTarget.subView
+    : subView
+  useEffect(() => {
+    reviewRailStore.reset()
+  }, [projectId, retainedOrActiveImportSubView, reviewRailStore])
+  const railHostInfo = useMemo<ImportReviewRailHostInfo>(() => ({
+    hosted: true,
+    railCollapsed,
+    reviewPanelVisible: !railCollapsed && railTab === 'review',
+    openRailReview,
+    destinationLabel: destinationFolderLabel,
+  }), [destinationFolderLabel, openRailReview, railCollapsed, railTab])
   const [yamlSelection, setYamlSelection] = useState<{
     files: File[] | null | undefined
     choice: 'bruno' | 'openapi' | null
@@ -326,19 +401,24 @@ function ScriptsAuthoringContent({
       onSelectTab={selectRailTab}
       reviewedScript={reviewedHelp.script}
       reviewedSurface={reviewedHelp.surface}
+      coverage={importCoverage}
+      reviewRailStore={reviewRailStore}
     />
   )
   const renderCreateOptionsSurface = (content: ReactNode, hidden = false, rightRailSourceKey: string | null = null) =>
     createOptionsSurface(
       content,
       hidden,
-      destinationFolderControl,
+      rightRailSourceKey ? railDestinationFolderControl : destinationFolderControl,
       destinationOperationBusy,
       setSuggestedFolderName,
       rightRailSourceKey ? renderImportRail(rightRailSourceKey) : null,
       railCollapsed,
-      setReviewedHelp,
+      publishReviewedHelp,
       destinationFolderLabel,
+      setImportCoverage,
+      rightRailSourceKey ? reviewRailStore : null,
+      rightRailSourceKey ? railHostInfo : undefined,
     )
   const enterpriseArchiveEditReturnTarget: AuthoringReturnTarget = {
     subView: 'import',
@@ -385,12 +465,16 @@ function ScriptsAuthoringContent({
   const renderEnterpriseArchiveImportSurface = (hidden = false) => createOptionsSurface(
     <EnterpriseArchiveImport initialFiles={importFiles || undefined} projectId={projectId} folderId={destinationFolderValue} onImported={onImported} onEdit={openEnterpriseArchiveDraftInEditor} onHandoffFilesToImporter={onHandoffFilesToImporter} onClose={onOpenCreateOptions} onOperationBusyChange={setImportOperationBusy} />,
     hidden,
-    destinationFolderControl,
+    railDestinationFolderControl,
     destinationOperationBusy,
     setSuggestedFolderName,
     renderImportRail('enterprise_archive'),
     railCollapsed,
-    setReviewedHelp,
+    publishReviewedHelp,
+    destinationFolderLabel,
+    setImportCoverage,
+    reviewRailStore,
+    railHostInfo,
   )
   const effectiveProtocolLauncher = importLauncher ?? (draftReturnTarget?.subView === 'protocol-import' ? draftReturnTarget.importLauncher ?? null : null)
   const effectiveProtocolMode = importLauncher ? importMode : (draftReturnTarget?.subView === 'protocol-import' ? draftReturnTarget.importMode ?? null : importMode)
@@ -440,7 +524,7 @@ function ScriptsAuthoringContent({
     setYamlSelection(previous => ({ files: importFiles, choice: previous.choice }))
   }, [effectiveProtocolLauncher, importFiles, yamlSelection.files])
   const protocolRightRailKey = effectiveProtocolLauncher === 'yaml_chooser'
-    ? (effectiveYamlChoice === 'bruno' ? 'bruno' : 'openapi')
+    ? (effectiveYamlChoice === 'bruno' ? 'bruno' : effectiveYamlChoice === 'openapi' ? 'openapi' : 'yaml')
     : (effectiveProtocolLauncher || 'traffic_har')
   const protocolFiles = useMemo(
     () => pickSupportedImportFiles(effectiveProtocolLauncher, importFiles),
@@ -481,12 +565,16 @@ function ScriptsAuthoringContent({
         onOperationBusyChange={setImportOperationBusy}
       />,
       hidden,
-      destinationFolderControl,
+      railDestinationFolderControl,
       destinationOperationBusy,
       setSuggestedFolderName,
       renderImportRail(protocolRightRailKey),
       railCollapsed,
-      setReviewedHelp,
+      publishReviewedHelp,
+      destinationFolderLabel,
+      setImportCoverage,
+      reviewRailStore,
+      railHostInfo,
     )
   }
   const jmeterImportEditReturnTarget: AuthoringReturnTarget = {
@@ -592,7 +680,11 @@ function ScriptsAuthoringContent({
     setSuggestedFolderName,
     renderImportRail('bruno'),
     railCollapsed,
-    setReviewedHelp,
+    publishReviewedHelp,
+    destinationFolderLabel,
+    setImportCoverage,
+    reviewRailStore,
+    railHostInfo,
   )
   const renderRecorderSurface = (hidden = false) => createOptionsSurface(
     // A recording opened in the editor, saved or not, closes back to the
@@ -724,7 +816,7 @@ function ScriptsAuthoringContent({
         || draftReturnTarget?.subView === 'sample'
         || draftReturnTarget?.subView === 'bruno-import'
         || draftReturnTarget?.subView === 'recorder'
-      const editor = <div className="page">{editingId && editingScript?.archived_at && <ObjectHistory key={editingId} projectId={projectId} resourceType="script" resourceId={editingId} activity={editingActivity} />}{editingScript?.archived_at ? <section aria-label="Archived script"><h2>{editingScript.name} — Archived</h2><p>Restore this script from the library before editing or executing it.</p>{!onReturnToScenario && <button className="btn btn-secondary" onClick={onOpenLibrary}>Back to library</button>}<pre className="object-archive-content">{JSON.stringify(editingScript, null, 2)}</pre></section> : <>{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor returnTarget={retainsImportSurface && draftReturnTarget ? { label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource } : undefined} onReturnToScenario={onReturnToScenario} scriptId={editingId} initialScript={editingScript} initialAuthoring={editingAuthoring} initialRetainedDraft={editingRetainedDraft} initialRetainedNeedsReview={editingRetainedNeedsReview} initialRetainedJsonText={editingRetainedJsonText} initialRetainedCreatedSecretNames={editingRetainedCreatedSecretNames} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={editorCloseHandler} activity={editingActivity} initialWorkspace={editingWorkspace} initialCenterTab={initialEditTab} onWorkspaceChange={onEditWorkspaceChange} onCenterTabChange={onEditTabChange} secretStatusRevision={secretStatusRevision} /></>}</div>
+      const editor = <div className="page">{editingId && editingScript?.archived_at && <ObjectHistory key={editingId} projectId={projectId} resourceType="script" resourceId={editingId} activity={editingActivity} />}{editingScript?.archived_at ? <section aria-label="Archived script"><h2>{editingScript.name} — Archived</h2><p>Restore this script from the library before editing or executing it.</p>{!onReturnToScenario && <button className="btn btn-secondary" onClick={onOpenLibrary}>Back to library</button>}<pre className="object-archive-content">{JSON.stringify(editingScript, null, 2)}</pre></section> : <>{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor returnTarget={retainsImportSurface && draftReturnTarget ? { label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource } : undefined} onReturnToScenario={onReturnToScenario} scriptId={editingId} initialScript={editingScript} initialAuthoring={editingAuthoring} initialRetainedDraft={editingRetainedDraft} initialRetainedNeedsReview={editingRetainedNeedsReview} initialRetainedJsonText={editingRetainedJsonText} initialRetainedCreatedSecretNames={editingRetainedCreatedSecretNames} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={editorCloseHandler} activity={editingActivity} initialWorkspace={editingWorkspace} initialCenterTab={initialEditTab} initialFocusedDataSourceName={initialFocusedDataSourceName || null} initialFocusedParameterName={initialFocusedParameterName || null} initialFocusRequest={initialFocusRequest} onWorkspaceChange={onEditWorkspaceChange} onCenterTabChange={onEditTabChange} secretStatusRevision={secretStatusRevision} canEditSavedDebugRuns={canManageScripts} /></>}</div>
       if (draftReturnTarget?.subView === 'import') {
         return <div className="scripts-authoring-stack">{renderEnterpriseArchiveImportSurface(true)}{renderEditorWithSuspense(editor)}</div>
       }
@@ -790,7 +882,11 @@ function ScriptsAuthoringContent({
         null,
         renderImportRail('oracle_ebusiness_review'),
         railCollapsed,
-        setReviewedHelp,
+        publishReviewedHelp,
+        '',
+        setImportCoverage,
+        reviewRailStore,
+        railHostInfo,
       )
     default:
       return null

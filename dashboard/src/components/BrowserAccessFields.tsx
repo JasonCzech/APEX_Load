@@ -67,7 +67,7 @@ export function BrowserAccessFields({ browser, onChange }: {
           <h5>Client certificates</h5>
           {certificates.length === 0 && <div className="cell-muted">No client certificates defined.</div>}
           {certificates.map((certificate, index) => (
-            <div key={`browser-client-certificate-${index}`} className="form-grid" data-testid="browser-client-certificate">
+            <div key={`browser-client-certificate-${index}`} className="form-grid runtime-repeat-card" data-testid="browser-client-certificate">
               <label><span>Certificate origin</span>
                 <input aria-label={`Certificate ${index + 1} origin`} value={certificate.origin || ''} placeholder="https://mtls.example.test" onChange={event => updateCertificate(index, 'origin', event.target.value)} /></label>
               <label><span>Certificate file</span>

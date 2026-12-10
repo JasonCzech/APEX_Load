@@ -128,6 +128,17 @@ func validateLivePayload(payload []byte, maximum int) error {
 	return nil
 }
 
+func resolveLiveTableExecutionSlot(term LiveTableExecutionTerm) (int, bool, error) {
+	if term == (LiveTableExecutionTerm{}) {
+		return 0, false, nil
+	}
+	slot, err := resolveFencedExecutionSlot(term.LeaseName)
+	if err != nil {
+		return 0, false, ErrLiveTableFenced
+	}
+	return slot, true, nil
+}
+
 func (s *SQLiteStore) beginLiveTableTx(ctx context.Context, term LiveTableExecutionTerm) (*storeTx, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -183,6 +194,10 @@ func (s *SQLiteStore) InitializeLiveTable(ctx context.Context, r LiveTableRecord
 	if r.ID == "" || r.TestID == "" || r.ProjectID == "" || r.RunIncarnation == "" || r.Alias == "" || r.SeedDigest == "" || len(r.SeedMetadata) > 1<<20 || (r.Profile != "native" && r.Profile != "vts" && r.Profile != "native_queue" && r.Profile != "vts_columns") || (r.Durability != "memory" && r.Durability != "durable") || (r.Durability == "durable" && term.Generation == 0) {
 		return nil, errors.New("invalid live table initialization")
 	}
+	expectedSlot, fencedSlot, err := resolveLiveTableExecutionSlot(term)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.beginLiveTableTx(ctx, term)
 	if err != nil {
 		return nil, err
@@ -191,12 +206,20 @@ func (s *SQLiteStore) InitializeLiveTable(ctx context.Context, r LiveTableRecord
 	if _, err := lockProjectForOwnedMutationContext(ctx, tx, r.ProjectID); err != nil {
 		return nil, err
 	}
+	testQuery := `SELECT project_id,status,execution_slot FROM tests WHERE id=?`
+	if tx.dialect == storeDialectPostgres {
+		testQuery += ` FOR UPDATE`
+	}
 	var projectID, status string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(project_id,''),status FROM tests WHERE id=?`, r.TestID).Scan(&projectID, &status); err != nil {
+	var actualSlot int
+	if err := tx.QueryRowContext(ctx, testQuery, r.TestID).Scan(&projectID, &status, &actualSlot); err != nil {
 		return nil, err
 	}
 	if normalizeProjectID(projectID) != r.ProjectID {
 		return nil, ErrLiveTableConflict
+	}
+	if fencedSlot && actualSlot != expectedSlot {
+		return nil, ErrLiveTableFenced
 	}
 	if status != "INITIALIZING" && status != "STARTING" && status != "RUNNING" && status != "PAUSED" && status != "QUEUED" {
 		return nil, ErrLiveTableClosed
@@ -240,6 +263,10 @@ func (s *SQLiteStore) ClaimLiveTable(ctx context.Context, id string, term LiveTa
 	if term.Generation == 0 {
 		return ErrLiveTableFenced
 	}
+	expectedSlot, _, err := resolveLiveTableExecutionSlot(term)
+	if err != nil {
+		return err
+	}
 	tx, err := s.beginLiveTableTx(ctx, term)
 	if err != nil {
 		return err
@@ -253,13 +280,49 @@ func (s *SQLiteStore) ClaimLiveTable(ctx context.Context, id string, term LiveTa
 	if err != nil {
 		return err
 	}
-	if (r.Durability != "durable" && r.State != "closed") || r.OwnerGeneration > term.Generation || (r.OwnerGeneration == term.Generation && r.OwnerID != term.OwnerID) {
+	var testStatus string
+	var actualSlot int
+	// Plain SELECT (no FOR UPDATE) preserves PostgreSQL lock order against
+	// DeleteTestIfLeaseHeld, which locks tests before deleting live_tables.
+	testErr := tx.QueryRow(`SELECT status, execution_slot FROM tests WHERE id=?`, r.TestID).Scan(&testStatus, &actualSlot)
+	exists := !errors.Is(testErr, sql.ErrNoRows)
+	if testErr != nil && exists {
+		return testErr
+	}
+	if !exists && expectedSlot != 0 {
+		return ErrLiveTableFenced
+	}
+	slotZeroTerminalAdopt := false
+	revivedWorkerReclaim := false
+	if exists {
+		if expectedSlot == 0 && r.State == "closed" && isTerminalRunStatus(testStatus) && actualSlot > 0 {
+			slotLeaseName, leaseErr := ExecutionLeaseNameForSlot(actualSlot)
+			if leaseErr != nil {
+				return leaseErr
+			}
+			held, heldErr := schedulerLeaseUnexpiredInTx(tx, tx.dialect, slotLeaseName)
+			if heldErr != nil {
+				return heldErr
+			}
+			slotZeroTerminalAdopt = !held
+		}
+		if expectedSlot > 0 && actualSlot == expectedSlot && r.State == "closed" && isTerminalRunStatus(testStatus) && r.OwnerLeaseName == ExecutionLeaseName {
+			revivedWorkerReclaim = true
+		}
+		if actualSlot != expectedSlot && !slotZeroTerminalAdopt {
+			return ErrLiveTableFenced
+		}
+	}
+	if r.Durability != "durable" && r.State != "closed" {
+		return ErrLiveTableFenced
+	}
+	if !slotZeroTerminalAdopt && !revivedWorkerReclaim && (r.OwnerGeneration > term.Generation || (r.OwnerGeneration == term.Generation && r.OwnerID != term.OwnerID)) {
 		return ErrLiveTableFenced
 	}
 	if r.State != "active" && r.State != "closed" {
 		return ErrLiveTableClosed
 	}
-	if r.OwnerLeaseName != term.LeaseName && !(r.Durability == "memory" && r.State == "closed" && r.OwnerLeaseName == "") {
+	if !slotZeroTerminalAdopt && !revivedWorkerReclaim && r.OwnerLeaseName != term.LeaseName && !(r.Durability == "memory" && r.State == "closed" && r.OwnerLeaseName == "") {
 		return ErrLiveTableFenced
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE live_tables SET owner_lease_name=?,owner_id=?,owner_generation=?,updated_at=? WHERE id=?`, term.LeaseName, term.OwnerID, term.Generation, time.Now().UTC(), id)
@@ -476,8 +539,55 @@ func (s *SQLiteStore) CloseLiveTable(ctx context.Context, id string, revision ui
 
 func liveTableSchemaStatements() []string {
 	return []string{
-		`CREATE TABLE IF NOT EXISTS live_tables(id TEXT PRIMARY KEY,test_id TEXT NOT NULL,project_id TEXT NOT NULL,run_incarnation TEXT NOT NULL,alias TEXT NOT NULL,profile TEXT NOT NULL,durability TEXT NOT NULL,state TEXT NOT NULL,seed_digest TEXT NOT NULL,seed_metadata TEXT NOT NULL,owner_lease_name TEXT NOT NULL,owner_id TEXT NOT NULL,owner_generation BIGINT NOT NULL,revision BIGINT NOT NULL,checkpoint_revision BIGINT NOT NULL,created_at DATETIME NOT NULL,updated_at DATETIME NOT NULL,initial_checkpoint_hash TEXT NOT NULL,checkpoint_payload TEXT NOT NULL,checkpoint_hash TEXT NOT NULL,journal_bytes BIGINT NOT NULL,journal_count BIGINT NOT NULL,UNIQUE(test_id,run_incarnation,alias))`,
-		`CREATE TABLE IF NOT EXISTS live_table_journal(table_id TEXT NOT NULL,revision BIGINT NOT NULL,previous_revision BIGINT NOT NULL,payload TEXT NOT NULL,payload_hash TEXT NOT NULL,created_at DATETIME NOT NULL,PRIMARY KEY(table_id,revision))`,
-		`CREATE TABLE IF NOT EXISTS live_table_finalizations(table_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,mode TEXT NOT NULL,request_digest TEXT NOT NULL,output_pool_id TEXT NOT NULL,state TEXT NOT NULL,result_json TEXT NOT NULL,created_at DATETIME NOT NULL,updated_at DATETIME NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS live_tables (
+			id TEXT PRIMARY KEY,
+			test_id TEXT NOT NULL,
+			project_id TEXT NOT NULL,
+			run_incarnation TEXT NOT NULL,
+			alias TEXT NOT NULL,
+			profile TEXT NOT NULL,
+			durability TEXT NOT NULL,
+			state TEXT NOT NULL,
+			seed_digest TEXT NOT NULL,
+			seed_metadata TEXT NOT NULL,
+			owner_lease_name TEXT NOT NULL,
+			owner_id TEXT NOT NULL,
+			owner_generation BIGINT NOT NULL,
+			revision BIGINT NOT NULL,
+			checkpoint_revision BIGINT NOT NULL,
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL,
+			initial_checkpoint_hash TEXT NOT NULL,
+			checkpoint_payload TEXT NOT NULL,
+			checkpoint_hash TEXT NOT NULL,
+			journal_bytes BIGINT NOT NULL,
+			journal_count BIGINT NOT NULL,
+			UNIQUE(test_id,run_incarnation,alias),
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS live_table_journal (
+			table_id TEXT NOT NULL,
+			revision BIGINT NOT NULL,
+			previous_revision BIGINT NOT NULL,
+			payload TEXT NOT NULL,
+			payload_hash TEXT NOT NULL,
+			created_at DATETIME NOT NULL,
+			PRIMARY KEY(table_id,revision),
+			FOREIGN KEY(table_id) REFERENCES live_tables(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS live_table_finalizations (
+			table_id TEXT PRIMARY KEY,
+			project_id TEXT NOT NULL,
+			mode TEXT NOT NULL,
+			request_digest TEXT NOT NULL,
+			output_pool_id TEXT NOT NULL,
+			state TEXT NOT NULL,
+			result_json TEXT NOT NULL,
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(table_id) REFERENCES live_tables(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+		)`,
 	}
 }

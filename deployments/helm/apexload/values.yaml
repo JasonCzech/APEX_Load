@@ -106,6 +106,45 @@ controller:
     # EndpointSlice address family for the leader-only controller Service.
     # Set IPv6 for IPv6-only clusters.
     endpointAddressType: IPv4
+  scaleOut:
+    enabled: false
+    # Upper bound on active execution slots. When unset (null), defaults to 2
+    # in fixed-replica mode (matching 3 default controller replicas: slots 0-1
+    # + 1 standby) and 8 when controller.scaleOut.autoscaling.enabled=true.
+    maxSlots: null
+    standbys: 1
+    autoscaling:
+      enabled: false
+      pollingInterval: 15
+      cooldownPeriod: 120
+      minReplicaCount: null
+      maxReplicaCount: null
+      prometheusServerAddress: ""
+    # Out-of-band Secret required when controller.scaleOut.enabled=true (key
+    # defaults to peer.key with a 32-byte key or a peer key ring JSON
+    # {"active": ..., "previous": ...}). The chart does not generate it, so
+    # every controller replica reads the same key ring. Controllers hot-reload
+    # the file, so keys rotate without a restart: see "Peer key rotation" in
+    # docs/ENTERPRISE_PLATFORM_RUNBOOK.md.
+    peerSecretName: apexload-controller-peer
+    peerSecretKey: peer.key
+    peerScheme: ""
+    # Optional Secret holding the PEM CA certificate used to verify HTTPS peer
+    # forwarding requests (APEXLOAD_CONTROLLER_PEER_CA_FILE).
+    peerCASecretName: ""
+    peerCASecretKey: ca.crt
+    # Optional Secret holding tls.crt and tls.key for the controller pod HTTPS
+    # listener (APEXLOAD_CONTROLLER_TLS_CERT_FILE / APEXLOAD_CONTROLLER_TLS_KEY_FILE).
+    peerTLSSecretName: ""
+    # Optional TLS ServerName override verified by peers connecting to Pod IPs
+    # (defaults to apexload-controller.<namespace>.svc.cluster.local when peerTLSSecretName is set).
+    peerTLSServerName: ""
+    # Dedicated controller-to-controller port (APEXLOAD_CONTROLLER_PEER_ADDR).
+    # Internal commands and forwarded requests travel only on this port, which
+    # no Service exposes and the NetworkPolicy opens only to controller pods;
+    # the API port refuses /internal/ and ignores peer headers. Must differ
+    # from the controller.addr port and 9091 (metrics).
+    peerPort: 8090
   # Startup probe on /api/v1/system/health (the liveness endpoint). Until it
   # succeeds, Kubernetes runs neither the liveness nor the readiness probe.
   # The first start on an empty PostgreSQL schema builds the whole baseline in
@@ -168,6 +207,7 @@ archiveStaging:
 
 generator:
   replicas: 2
+  workerSlotReplicas: 0
   serviceAccountName: apexload-generator
   grpcTlsSecretName: apexload-generator-grpc-tls
   maxVUsers: 10000
@@ -343,6 +383,7 @@ keda:
   fleetID: ""
   enabled: true
   minReplicaCount: 2
+  workerMinReplicaCount: 0
   maxReplicaCount: 50
   pollingInterval: 15
   cooldownPeriod: 300

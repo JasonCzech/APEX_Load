@@ -402,7 +402,7 @@ func TestCrashMidBuildLeavesABuildableFile(t *testing.T) {
 			}
 			status, err := reopened.SchemaStatus()
 			_ = reopened.Close()
-			if err != nil || len(status.Applied) != 1 {
+			if err != nil || len(status.Applied) != len(schemaReleasesFor(storeDialectSQLite)) {
 				t.Fatalf("ledger = %#v, %v", status, err)
 			}
 		})

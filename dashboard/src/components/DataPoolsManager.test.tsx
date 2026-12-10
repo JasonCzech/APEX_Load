@@ -397,7 +397,7 @@ describe('DataPoolsManager', () => {
       await flushPromises()
       const section = container.querySelector('#settings-section-data-pools')!
       const rows = Array.from(section.querySelectorAll('.settings-release-row'))
-      expect(rows.map(row => row.querySelector('small')?.textContent)).toEqual([expect.stringContaining('Used by 1 scenario'), expect.stringContaining('Not bound by a scenario')])
+      expect(rows.map(row => row.querySelector('small')?.textContent)).toEqual([expect.stringContaining('Used by 1 scenario'), expect.stringContaining('Not used by a script')])
       // The open pool links its scenario at the Data step, where the binding is changed.
       const link = section.querySelector<HTMLAnchorElement>('.shared-asset-used-by a')
       expect(link?.textContent).toBe('Checkout run')
@@ -543,13 +543,16 @@ describe('DataPoolsManager', () => {
 
     const section = container.querySelector('#settings-section-data-pools')
     expect(section?.textContent).toContain('Showing 100 of 101 rows')
-    const loadMore = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent?.includes('Load more rows (1 remaining)'))
-    expect(loadMore).toBeTruthy()
-    if (!loadMore) return
+    expect(Array.from(section?.querySelectorAll('button') || []).find(button => button.textContent?.includes('Load more rows'))).toBeUndefined()
+    const scrollEl = section?.querySelector('.data-grid-scroll') as HTMLDivElement | null
+    expect(scrollEl).toBeTruthy()
+    if (!scrollEl) return
 
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
     await act(async () => {
-      loadMore.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     await flushPromises()
 
@@ -610,13 +613,15 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     const section = container.querySelector('#settings-section-data-pools')
-    const loadMore = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent?.includes('Load more rows'))
-    expect(loadMore).toBeTruthy()
-    if (!loadMore) return
+    const scrollEl = section?.querySelector('.data-grid-scroll') as HTMLDivElement | null
+    expect(scrollEl).toBeTruthy()
+    if (!scrollEl) return
 
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
     await act(async () => {
-      loadMore.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     await flushPromises()
     await flushPromises()
@@ -1484,8 +1489,11 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     await flushPromises()
     const section = container.querySelector('#settings-section-data-pools')
-    const loadMore = Array.from(section?.querySelectorAll('button') || []).find(button => button.textContent?.includes('Load more rows'))!
-    await act(async () => loadMore.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const scrollEl = section?.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })))
     await flushPromises()
     const cell = dataPoolCell(section, 'customer_id, row 101')!
     await setFieldValue(cell, 'C-mine')
@@ -1606,6 +1614,58 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('1 shown')
     expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('0 rows')
+  })
+
+  it('allows Save and leave to commit a pending CSV import draft and blocks when the import fails', async () => {
+    const pool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id'], created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool, rows: [], total: 0 })
+    apiMock.importDataPoolRows
+      .mockResolvedValueOnce({ dry_run: true, mode: 'append', columns: ['customer_id'], row_count: 1, sample_rows: [{ customer_id: 'C-1' }], warnings: [] })
+      .mockRejectedValueOnce(new Error('network timeout'))
+      .mockResolvedValueOnce({ mode: 'append', columns: ['customer_id'], imported: 1, total: 1, warnings: [] })
+
+    const leave = vi.fn()
+    function Probe() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => { void runner.runGuarded(leave) }}>Leave page</button>
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <div id="settings-section-data-pools">
+            <TestDataSection project={projectContextMock.activeProject!} canManage={true} />
+          </div>
+          <Probe />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const fileInput = container.querySelector('#settings-section-data-pools input[type="file"]') as HTMLInputElement
+    const file = new File(['customer_id\nC-1\n'], 'customers.csv', { type: 'text/csv' })
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true })
+    await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })) })
+    await flushPromises()
+    expect(container.textContent).toContain('Import preview')
+
+    const leaveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Leave page')!
+    await act(async () => { leaveBtn.click() })
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Save changes')!.click()
+    })
+    await flushPromises()
+    expect(leave).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Network timeout')
+
+    await act(async () => { leaveBtn.click() })
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Save changes')!.click()
+    })
+    await flushPromises()
+    expect(leave).toHaveBeenCalledTimes(1)
   })
 })
 

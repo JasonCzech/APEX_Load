@@ -378,6 +378,7 @@ func installBrowserRecorderBackend(t *testing.T, server *Server, fake *fakeBrows
 	server.browserRecording.Close()
 	server.browserRecording = NewBrowserRecordingManager(server.hub, recordbridge.RecordingManagerOptions{RecorderFactory: fake.factory()})
 	server.browserRecording.SetHARArtifactDir(server.runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	server.configureReplaySessionReservations()
 	t.Cleanup(server.browserRecording.Close)
 }
 

@@ -205,7 +205,7 @@ test('current paused values and parameter receipts survive inspection without co
   await stableInspections(request, before)
   expect(observed).toHaveLength(startCount)
   await openDebugSidePanel(page)
-  await page.getByRole('tab', { name: 'Live Variables', exact: true }).click()
+  await page.getByRole('tab', { name: 'Live variables', exact: true }).click()
   const watches = page.getByRole('region', { name: 'Variable watches', exact: true })
   await expect(watches.getByRole('combobox', { name: 'Values at', exact: true })).toHaveValue('current')
   await expect(page.getByRole('region', { name: 'Parameter runtime receipts', exact: true })).toContainText('not evaluated')
@@ -238,7 +238,7 @@ test('current paused values and parameter receipts survive inspection without co
   await stableInspections(request, afterRequest)
   await page.screenshot({ path: testInfo.outputPath('paused-runtime-receipts.png'), fullPage: true })
   // The sidebar starts as a collapsed icon rail; collapse it only if it was expanded.
-  const collapseSidebar = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+  const collapseSidebar = page.getByRole('button', { name: 'Hide', exact: true })
   if (await collapseSidebar.isVisible()) await collapseSidebar.click()
   await expect(page.locator('.sidebar')).toHaveClass(/collapsed/)
   try {
@@ -317,7 +317,7 @@ test('foreach receipts retain original row ordinals and restore enclosing bindin
     expect(snapshot.frames).toContainEqual(expect.objectContaining({ kind: 'foreach', iteration_path: [row] }))
     expect(binding(snapshot, 'row.person')).toMatchObject({ value: row === 1 ? 'row-one' : 'row-two' })
     await stableInspections(request, before)
-    await page.getByRole('tab', { name: 'Live Variables', exact: true }).click()
+    await page.getByRole('tab', { name: 'Live variables', exact: true }).click()
     const frames = page.getByRole('region', { name: 'Active runtime frames', exact: true })
     await expect(frames).toContainText(`iteration ${row}`)
     await frames.getByRole('button', { name: 'Inspect runtime frame 2 source', exact: true }).click()
@@ -346,12 +346,21 @@ test('foreach receipts retain original row ordinals and restore enclosing bindin
 
 test('Run To continues after its breakpoint socket precedes the HTTP acknowledgement', async ({ page }) => {
   test.setTimeout(90_000)
-  let breakpointSocket: { session?: RuntimeSession } | undefined
-  await page.routeWebSocket('**/api/v1/ws**', socket => {
+  let perSessionBreakpoint: { session?: RuntimeSession } | undefined
+  let anyBreakpoint: { session?: RuntimeSession } | undefined
+  const seenSocketPaths = new Set<string>()
+  await page.routeWebSocket(/\/api\/v1\/(?:ws|script-debug\/sessions\/[^/]+\/events)/, socket => {
+    const pathname = new URL(socket.url()).pathname
     const server = socket.connectToServer()
     server.onMessage(message => {
       const event = JSON.parse(message.toString()) as { type?: string; session?: RuntimeSession }
-      if (event.type === 'script_debug_breakpoints_updated') breakpointSocket = event
+      if (event.type === 'script_debug_breakpoints_updated') {
+        seenSocketPaths.add(pathname)
+        anyBreakpoint = event
+        if (pathname.includes('/script-debug/sessions/')) {
+          perSessionBreakpoint = event
+        }
+      }
       socket.send(message)
     })
   })
@@ -388,7 +397,8 @@ test('Run To continues after its breakpoint socket precedes the HTTP acknowledge
     await page.locator('.topbar-debug-action-run').click()
     await page.getByRole('menuitem', { name: 'Run to selected action', exact: true }).click()
     await expect.poll(() => fetchedAcknowledgement?.id).toBe(initial.id)
-    await expect.poll(() => breakpointSocket?.session?.state_revision).toBe(fetchedAcknowledgement!.state_revision)
+    await expect.poll(() => perSessionBreakpoint?.session?.state_revision ?? anyBreakpoint?.session?.state_revision).toBe(fetchedAcknowledgement!.state_revision)
+    await expect.poll(() => seenSocketPaths.has(`/api/v1/script-debug/sessions/${initial.id}/events`)).toBe(true)
     // The real published session has reached and changed the page before the
     // successful HTTP command acknowledgement is allowed to arrive.
     await expect(page.locator('.debugger-statusbar').getByText('1 breakpoint', { exact: true })).toBeVisible()

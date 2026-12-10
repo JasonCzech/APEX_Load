@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -74,6 +75,9 @@ func (c *secretCollector) collectDataSource(raw map[string]any) {
 	if !ok {
 		return
 	}
+	// Scan every physical record in InlineData regardless of ColumnRowCounts so
+	// any unblanked sensitive literal in inactive tail rows is still collected for
+	// cross-field redaction alongside projectDataSourceTable's full-sheet masking.
 	for rowIndex := dataStart; rowIndex < len(records); rowIndex++ {
 		for columnIndex, sensitive := range sensitiveIndexes {
 			if sensitive && columnIndex < len(records[rowIndex]) {
@@ -103,6 +107,9 @@ func projectDataSourceTable(
 	if !sensitive {
 		return source.InlineData, false, true
 	}
+	// Scan every physical record in InlineData regardless of ColumnRowCounts so
+	// any unblanked sensitive literal in inactive tail rows is still collected for
+	// cross-field redaction alongside projectDataSourceTable's full-sheet masking.
 	for rowIndex := dataStart; rowIndex < len(records); rowIndex++ {
 		for columnIndex, protected := range sensitiveIndexes {
 			if !protected || columnIndex >= len(records[rowIndex]) {
@@ -122,7 +129,7 @@ func projectDataSourceTable(
 	writer.Comma = dsl.ResolveDataSourceDelimiter(source, source.InlineData)
 	writer.UseCRLF = strings.Contains(source.InlineData, "\r\n")
 	for _, record := range records {
-		if err := writer.Write(record); err != nil {
+		if err := writeProjectedDataSourceRecord(&output, writer, writer.Comma, writer.UseCRLF, record); err != nil {
 			return "", false, false
 		}
 	}
@@ -140,6 +147,59 @@ func projectDataSourceTable(
 	return projected, true, true
 }
 
+func writeProjectedDataSourceRecord(
+	output *bytes.Buffer,
+	writer *csv.Writer,
+	delimiter rune,
+	useCRLF bool,
+	record []string,
+) error {
+	lineEnding := "\n"
+	if useCRLF {
+		lineEnding = "\r\n"
+	}
+	if len(record) == 1 && record[0] == "" {
+		writer.Flush()
+		if err := writer.Error(); err != nil {
+			return err
+		}
+		output.WriteString("\"\"" + lineEnding)
+		return nil
+	}
+	if unicode.IsSpace(delimiter) {
+		hasEmpty := false
+		for _, cell := range record {
+			if cell == "" {
+				hasEmpty = true
+				break
+			}
+		}
+		if hasEmpty {
+			writer.Flush()
+			if err := writer.Error(); err != nil {
+				return err
+			}
+			for i, cell := range record {
+				if i > 0 {
+					output.WriteRune(delimiter)
+				}
+				if cell == "" {
+					output.WriteString("\"\"")
+				} else if strings.ContainsRune(cell, delimiter) || strings.ContainsAny(cell, "\"\r\n\t,") {
+					output.WriteByte('"')
+					output.WriteString(strings.ReplaceAll(cell, "\"", "\"\""))
+					output.WriteByte('"')
+				} else {
+					output.WriteString(cell)
+				}
+			}
+			output.WriteString(lineEnding)
+			return nil
+		}
+	}
+	return writer.Write(record)
+}
+
 func parseSensitiveDataSource(
 	source dsl.DataSource,
 	requiredColumns []string,
@@ -152,6 +212,7 @@ func parseSensitiveDataSource(
 	reader.Comma = dsl.ResolveDataSourceDelimiter(source, source.InlineData)
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 
 	records := make([][]string, 0, 16)
 	cellCount := 0

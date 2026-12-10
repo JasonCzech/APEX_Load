@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useEffect, type CSSProperties } from 'react'
 import type { ImportedDashboardResolvedPanel, TestSummary } from '../../types'
 import { useImportedDashboardGraphs } from '../useImportedDashboardGraphs'
 import PrometheusPanelCard from '../PrometheusPanelCard'
@@ -6,6 +6,8 @@ import PrometheusPanelCard from '../PrometheusPanelCard'
 interface Props {
   test: TestSummary | null
   baselineTest?: TestSummary | null
+  /** Told whether the run has imported dashboard panels, once that is known (null while loading). */
+  onAvailabilityChange?: (present: boolean | null) => void
 }
 
 // ImportedDashboardPanels renders the imported Grafana dashboard panels captured for a
@@ -14,8 +16,8 @@ interface Props {
 // snapshot rather than re-querying Prometheus — so results survive Prometheus retention
 // and later edits to the dashboard definitions. It renders nothing when the run had no
 // imported dashboards.
-export default function ImportedDashboardPanels({ test, baselineTest }: Props) {
-  const { importedDashboards, importedDashboardsLoading, importedDashboardsError } = useImportedDashboardGraphs(
+export default function ImportedDashboardPanels({ test, baselineTest, onAvailabilityChange }: Props) {
+  const { importedDashboards, importedDashboardsLoading, importedDashboardsError, importedDashboardsSettled } = useImportedDashboardGraphs(
     test,
     [],
     test?.project_id,
@@ -23,6 +25,9 @@ export default function ImportedDashboardPanels({ test, baselineTest }: Props) {
   const { importedDashboards: baselineDashboards } = useImportedDashboardGraphs(baselineTest ?? null, [], baselineTest?.project_id)
 
   const dashboardsWithPanels = importedDashboards.filter(dashboard => dashboard.panels.length > 0)
+  // A load error leaves the panel (and its alert) on the page: it counts as present.
+  const available = dashboardsWithPanels.length > 0 || Boolean(importedDashboardsError) ? true : importedDashboardsLoading || !importedDashboardsSettled ? null : false
+  useEffect(() => { onAvailabilityChange?.(available) }, [available, onAvailabilityChange])
   if (!importedDashboardsLoading && !importedDashboardsError && dashboardsWithPanels.length === 0) {
     return null
   }
@@ -31,7 +36,7 @@ export default function ImportedDashboardPanels({ test, baselineTest }: Props) {
     <section className="run-report-panel imported-dashboards-report" aria-label="Imported dashboards">
       <div className="run-report-section-heading">
         <div>
-          <h2>Imported Dashboards</h2>
+          <h2>Imported dashboards</h2>
           <p>Grafana panels captured over the run window.</p>
         </div>
       </div>

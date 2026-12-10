@@ -21,29 +21,36 @@ import (
 //
 // Keys are "<function>/<StoreMethod>".
 var testStoreWriteCallSitesOffLock = map[string]string{
-	"saveManagedTestRecordSnapshot/SaveTestWithRunMonitors":                                            "same snapshot path: callers wrap the whole projection and atomic monitor write in trackDurableWrite",
-	"saveManagedTestStartSnapshot/SaveTest":                                                            "persistManagedTestStartOutsideLockLocked releases tr.mu around this call (testexecution.go)",
-	"saveManagedTestStartSnapshot/SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease":               "same start path: tr.mu is released across the durable start transition",
-	"saveManagedTestStartSnapshot/SaveTestStartIfNoDeploymentLease":                                    "same start path: tr.mu is released across the durable start transition",
-	"endExecutionPlanStagedTestWithTerm/UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld": "the function takes tr.mu.RLock itself, so no caller can hold the write lock",
-	"endExecutionPlanStagedTestWithTerm/UpdateTestStatusIfActiveAndMaterializationKey":                 "the function takes tr.mu.RLock itself, so no caller can hold the write lock",
-	"captureImportedDashboardSnapshotAttempt/SaveGrafanaDashboardSnapshot":                             "runs on the archive-finalization outbox worker under a context deadline, never under tr.mu",
-	"persistManagedTestRuntimeRepair/RepairTestRuntimeSnapshotIfLeaseHeld":                             "runtime hydration; every caller runs it outside tr.mu (see the comment in bindCapacityTimeslot)",
-	"persistManagedTestRuntimeRepair/RepairTestRuntimeSnapshot":                                        "runtime hydration; every caller runs it outside tr.mu",
-	"saveManagedTestRecordSnapshot/SaveTestIfLeaseHeld":                                                "only reached through saveManagedTestRecord, which wraps the whole projection-and-write in trackDurableWrite",
-	"saveManagedTestRecordSnapshot/SaveTest":                                                           "only reached through saveManagedTestRecord, which wraps the whole projection-and-write in trackDurableWrite",
-	"persistManagedTestShakeoutTransition/TransitionTestFromShakeout":                                  "the shakeout callback releases tr.mu across this write (testexecution.go)",
-	"persistInitialArchiveProvenance/SaveTestInitialProvenanceIfLeaseHeld":                             "the function releases tr.mu before issuing the write",
-	"persistInitialArchiveProvenance/SaveTestInitialProvenance":                                        "the function releases tr.mu before issuing the write",
-	"persistStoredTestStatus/UpdateTestStatusIfActiveAndLeaseHeld":                                     "persistStoredTestStatus increments durableWritesInFlight directly for its whole body",
-	"persistStoredTestStatus/UpdateTestStatusIfActive":                                                 "persistStoredTestStatus increments durableWritesInFlight directly for its whole body",
-	"persistStoredTestStatus/UpdateTestStatus":                                                         "persistStoredTestStatus increments durableWritesInFlight directly for its whole body",
-	"markTestPendingLockedWithExpectedTerm/TransitionTestToPending":                                    "explicitly unlocks tr.mu around the transition (\"storage latency must not hold tr.mu\")",
-	"saveNewManagedTestRecordWithTerm/CreateTestIfAbsentIfLeaseTermHeld":                               "creation path; both callers release tr.mu before persisting",
-	"saveNewManagedTestRecordWithTerm/CreateTestIfAbsent":                                              "creation path; both callers release tr.mu before persisting",
-	"saveNewManagedTestRecordWithTerm/SaveTest":                                                        "creation path; the compatibility branch serializes on compatCreateMu, not tr.mu",
-	"saveNewManagedTestRecordWithTerm/CreateTestAndBindCapacityReservationIfLeaseTermHeld":             "creation path; both callers release tr.mu before persisting",
-	"saveNewManagedTestRecordWithTerm/CreateTestAndBindCapacityReservation":                            "creation path; both callers release tr.mu before persisting",
+	"saveManagedTestRecordSnapshot/SaveTestWithRunMonitors":                                                                "same snapshot path: callers wrap the whole projection and atomic monitor write in trackDurableWrite",
+	"saveManagedTestStartSnapshot/SaveTest":                                                                                "persistManagedTestStartOutsideLockLocked releases tr.mu around this call (testexecution.go)",
+	"saveManagedTestStartSnapshot/SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease":                                   "same start path: tr.mu is released across the durable start transition",
+	"saveManagedTestStartSnapshot/SaveTestStartWithGrantAcceptance":                                                        "same start path: tr.mu is released across the durable grant-acceptance start transition",
+	"saveManagedTestStartSnapshot/SaveTestStartInlineShakeoutLaunch":                                                       "same start path: tr.mu is released across the durable inline-shakeout launch transition",
+	"saveManagedTestStartSnapshot/SaveTestStartIfNoDeploymentLease":                                                        "same start path: tr.mu is released across the durable start transition",
+	"endExecutionPlanStagedTestWithTermAndOrigin/UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld":            "the function takes tr.mu.RLock itself, so no caller can hold the write lock",
+	"endExecutionPlanStagedTestWithTermAndOrigin/UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary": "the function takes tr.mu.RLock itself, so no caller can hold the write lock",
+	"endExecutionPlanStagedTestWithTermAndOrigin/UpdateTestStatusIfActiveAndMaterializationKey":                            "the function takes tr.mu.RLock itself, so no caller can hold the write lock",
+	"endExecutionPlanStagedTestWithTermAndOrigin/UpdateTestStatusIfActiveAndMaterializationKeyWithSummary":                 "the function takes tr.mu.RLock itself, so no caller can hold the write lock",
+	"captureImportedDashboardSnapshotAttempt/SaveGrafanaDashboardSnapshot":                                                 "runs on the archive-finalization outbox worker under a context deadline, never under tr.mu",
+	"persistManagedTestRuntimeRepair/RepairTestRuntimeSnapshotIfLeaseHeld":                                                 "runtime hydration; every caller runs it outside tr.mu (see the comment in bindCapacityTimeslot)",
+	"persistManagedTestRuntimeRepair/RepairTestRuntimeSnapshot":                                                            "runtime hydration; every caller runs it outside tr.mu",
+	"saveManagedTestRecordSnapshot/SaveTestIfLeaseHeld":                                                                    "only reached through saveManagedTestRecord, which wraps the whole projection-and-write in trackDurableWrite",
+	"saveManagedTestRecordSnapshot/SaveTest":                                                                               "only reached through saveManagedTestRecord, which wraps the whole projection-and-write in trackDurableWrite",
+	"persistManagedTestShakeoutTransition/TransitionTestFromShakeout":                                                      "the shakeout callback releases tr.mu across this write (testexecution.go)",
+	"persistInitialArchiveProvenance/SaveTestInitialProvenanceIfLeaseHeld":                                                 "the function releases tr.mu before issuing the write",
+	"persistInitialArchiveProvenance/SaveTestInitialProvenance":                                                            "the function releases tr.mu before issuing the write",
+	"persistStoredTestStatusWithSummary/UpdateTestStatusIfActiveAndLeaseHeld":                                              "persistStoredTestStatusWithSummary increments durableWritesInFlight directly for its whole body",
+	"persistStoredTestStatusWithSummary/UpdateTestStatusIfActiveAndLeaseHeldWithSummary":                                   "persistStoredTestStatusWithSummary increments durableWritesInFlight directly for its whole body",
+	"persistStoredTestStatusWithSummary/UpdateTestStatusIfActive":                                                          "persistStoredTestStatusWithSummary increments durableWritesInFlight directly for its whole body",
+	"persistStoredTestStatusWithSummary/UpdateTestStatusIfActiveWithSummary":                                               "persistStoredTestStatusWithSummary increments durableWritesInFlight directly for its whole body",
+	"persistStoredTestStatusWithSummary/UpdateTestStatus":                                                                  "persistStoredTestStatusWithSummary increments durableWritesInFlight directly for its whole body",
+	"persistStoredTestStatusWithSummary/UpdateTestStatusWithSummary":                                                       "persistStoredTestStatusWithSummary increments durableWritesInFlight directly for its whole body",
+	"markTestPendingLockedWithExpectedTerm/TransitionTestToPending":                                                        "explicitly unlocks tr.mu around the transition (\"storage latency must not hold tr.mu\")",
+	"saveNewManagedTestRecordWithTerm/CreateTestIfAbsentIfLeaseTermHeld":                                                   "creation path; both callers release tr.mu before persisting",
+	"saveNewManagedTestRecordWithTerm/CreateTestIfAbsent":                                                                  "creation path; both callers release tr.mu before persisting",
+	"saveNewManagedTestRecordWithTerm/SaveTest":                                                                            "creation path; the compatibility branch serializes on compatCreateMu, not tr.mu",
+	"saveNewManagedTestRecordWithTerm/CreateTestAndBindCapacityReservationIfLeaseTermHeld":                                 "creation path; both callers release tr.mu before persisting",
+	"saveNewManagedTestRecordWithTerm/CreateTestAndBindCapacityReservation":                                                "creation path; both callers release tr.mu before persisting",
 }
 
 // storeReadMethodPrefixes are the accessor prefixes treated as reads. Anything
@@ -52,6 +59,7 @@ var testStoreWriteCallSitesOffLock = map[string]string{
 var storeReadMethodPrefixes = []string{
 	"Get", "List", "Latest", "Count", "Load", "Find", "Has", "Exists",
 	"Lookup", "Read", "Fetch", "Query", "Select", "Stream", "Resolve", "ForEach",
+	"SchedulerLeaseState",
 }
 
 type testStoreWriteCallSite struct {
@@ -112,7 +120,7 @@ func TestEveryTestStoreWriteIsCountedOrDocumented(t *testing.T) {
 
 // TestAllowlistedUncountedWritesStillReachTheGauge checks the two allowlist
 // reasons that are mechanically checkable, so the entries cannot quietly become
-// false: persistStoredTestStatus must still increment the gauge itself, and the
+// false: persistStoredTestStatusWithSummary must still increment the gauge itself, and the
 // snapshot save must still be reached only from inside a trackDurableWrite.
 func TestAllowlistedUncountedWritesStillReachTheGauge(t *testing.T) {
 	fset := token.NewFileSet()
@@ -127,7 +135,7 @@ func TestAllowlistedUncountedWritesStillReachTheGauge(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			if fn.Name.Name == "persistStoredTestStatus" {
+			if fn.Name.Name == "persistStoredTestStatusWithSummary" {
 				ast.Inspect(fn.Body, func(node ast.Node) bool {
 					call, isCall := node.(*ast.CallExpr)
 					if !isCall {
@@ -165,7 +173,7 @@ func TestAllowlistedUncountedWritesStillReachTheGauge(t *testing.T) {
 		}
 	}
 	if !incrementsGauge {
-		t.Error("persistStoredTestStatus no longer increments durableWritesInFlight itself, but testStoreWriteCallSitesOffLock still exempts its store calls on that basis")
+		t.Error("persistStoredTestStatusWithSummary no longer increments durableWritesInFlight itself, but testStoreWriteCallSitesOffLock still exempts its store calls on that basis")
 	}
 	if snapshotCallSites == 0 {
 		t.Error("found no saveManagedTestRecordSnapshot call sites; the allowlist entries that depend on its single tracked caller are stale")

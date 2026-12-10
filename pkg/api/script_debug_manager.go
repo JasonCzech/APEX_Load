@@ -79,7 +79,23 @@ type ScriptDebugLogEntry struct {
 	// EventIndex identifies the replay event this line reports. Only the
 	// per-event result line carries it, so clients can attribute log lines to
 	// one event by identity instead of counting lines per action.
-	EventIndex *int `json:"event_index,omitempty"`
+	EventIndex   *int  `json:"event_index,omitempty"`
+	VUserID      *int  `json:"vuser_id,omitempty"`
+	RunIteration int   `json:"run_iteration,omitempty"`
+	Seq          int64 `json:"seq,omitempty"`
+}
+
+func cloneScriptDebugLogEntry(entry ScriptDebugLogEntry) ScriptDebugLogEntry {
+	cloned := entry
+	if entry.EventIndex != nil {
+		idx := *entry.EventIndex
+		cloned.EventIndex = &idx
+	}
+	if entry.VUserID != nil {
+		vu := *entry.VUserID
+		cloned.VUserID = &vu
+	}
+	return cloned
 }
 
 type ScriptDebugSession struct {
@@ -92,6 +108,7 @@ type ScriptDebugSession struct {
 	Mode                       string                     `json:"mode,omitempty"`
 	ScriptID                   string                     `json:"script_id,omitempty"`
 	ProjectID                  string                     `json:"project_id,omitempty"`
+	ContentHash                string                     `json:"content_hash,omitempty"`
 	Status                     string                     `json:"status"`
 	Group                      string                     `json:"group"`
 	Protocol                   string                     `json:"protocol"`
@@ -116,8 +133,9 @@ type ScriptDebugSession struct {
 	Logs                  []ScriptDebugLogEntry       `json:"logs,omitempty"`
 	RawOutput             []string                    `json:"raw_output,omitempty"`
 	logBytes              int
-	FinalReport           *engine.ReplayReport `json:"report,omitempty"`
-	Error                 string               `json:"error,omitempty"`
+	FinalReport           *engine.ReplayReport           `json:"report,omitempty"`
+	Error                 string                         `json:"error,omitempty"`
+	Concurrency           *ScriptDebugSessionConcurrency `json:"concurrency,omitempty"`
 	// ConditionEvidence carries the most recent evaluated operands/result for each
 	// control_if / control_loop container, keyed by conditionEvidenceKey, so the
 	// debugger can show why a branch was taken or a loop pass ran.
@@ -153,6 +171,8 @@ type ScriptDebugSession struct {
 	// A terminal-looking status without this proof must be cleared/retired when
 	// cancellation reconciliation observes a lost fence.
 	terminalFenceEstablished bool
+	resolvedContentRevision  string
+	configuredIterations     int
 	retainedEventJSONBytes   int
 	eventJSONBytes           []int
 	executionContext         context.Context
@@ -162,6 +182,16 @@ type ScriptDebugSession struct {
 	runtimeRevision          uint64
 	runtimeRevisionExhausted bool
 	runtimeUnavailableReason string
+	nextLogSeq               int64
+	concurrencyEngine        *engine.MultiGroupEngine
+	concurrencySink          *scriptDebugConcurrencySink
+	concurrencyRetention     *concurrencyRetentionBuffer
+	concurrencyStopStage     int
+	concurrencyStopTimer     *time.Timer
+	concurrencyOperatorStop  bool
+	concurrencyServerStopped bool
+	concurrencyFinalizing    bool
+	concurrencyStopReason    string
 }
 
 type ScriptDebugManager struct {
@@ -177,12 +207,14 @@ type ScriptDebugManager struct {
 	// which scans every session. It is always acquired after m.mu (read) and
 	// before any session mutex, and never blocks progress paths that only need
 	// the manager read lock.
-	correlationBudgetMu sync.Mutex
-	janitorCancel       context.CancelFunc
-	closed              bool
-	closeOnce           sync.Once
-	closeDone           chan struct{}
-	closeTimeout        time.Duration
+	correlationBudgetMu            sync.Mutex
+	janitorCancel                  context.CancelFunc
+	savedRunPruner                 func(time.Time)
+	closed                         bool
+	closeOnce                      sync.Once
+	closeDone                      chan struct{}
+	closeTimeout                   time.Duration
+	concurrencyGracefulStopTimeout time.Duration
 }
 
 func NewScriptDebugManager(hub *Hub) *ScriptDebugManager {
@@ -205,6 +237,41 @@ func (m *ScriptDebugManager) setCompletionHook(hook replayCompletionHook) {
 
 func (m *ScriptDebugManager) setSessionIDReserver(reserve replaySessionIDReserver) {
 	m.reserveID = reserve
+}
+
+// ActiveSessionCount returns the number of script-debug or classic-replay
+// sessions currently queued, running, or paused in this manager.
+func (m *ScriptDebugManager) ActiveSessionCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	count := 0
+	for _, s := range m.sessions {
+		if s == nil {
+			continue
+		}
+		s.mu.RLock()
+		status := s.Status
+		s.mu.RUnlock()
+		switch status {
+		case ScriptDebugQueued, ScriptDebugRunning, ScriptDebugPaused:
+			count++
+		}
+	}
+	return count
+}
+
+// SetSavedRunPruner registers a durable cleanup callback invoked after each
+// PruneExpired pass once manager locks are dropped.
+func (m *ScriptDebugManager) SetSavedRunPruner(fn func(time.Time)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.savedRunPruner = fn
+	m.mu.Unlock()
 }
 
 func (m *ScriptDebugManager) StartJanitor(ctx context.Context) {
@@ -247,6 +314,7 @@ func (m *ScriptDebugManager) Close() {
 		type closeCleanup struct {
 			session   *ScriptDebugSession
 			releaseID func()
+			mge       *engine.MultiGroupEngine
 		}
 		now := m.retention.clock()
 		m.mu.Lock()
@@ -266,6 +334,15 @@ func (m *ScriptDebugManager) Close() {
 				session.terminalAt = &terminalAt
 			}
 			session.rejectCorrelationEvidenceLocked("debugger manager closed")
+			if session.concurrencyStopTimer != nil {
+				session.concurrencyStopTimer.Stop()
+				session.concurrencyStopTimer = nil
+			}
+			if session.concurrencySink != nil {
+				session.concurrencySink.markEvidenceUnavailable()
+			}
+			session.Concurrency = nil
+			mge := session.concurrencyEngine
 			// Drop replay/debug artifacts, which can contain raw credentials and
 			// values, while an uncooperative protocol drains.
 			session.CurrentAction = nil
@@ -283,12 +360,17 @@ func (m *ScriptDebugManager) Close() {
 			session.releaseID = nil
 			session.signalStateChangedLocked()
 			session.mu.Unlock()
-			cleanups = append(cleanups, closeCleanup{session: session, releaseID: releaseID})
+			cleanups = append(cleanups, closeCleanup{session: session, releaseID: releaseID, mge: mge})
 			delete(m.sessions, id)
 		}
 		m.mu.Unlock()
 		if cancelJanitor != nil {
 			cancelJanitor()
+		}
+		for _, cleanup := range cleanups {
+			if cleanup.mge != nil {
+				cleanup.mge.Stop()
+			}
 		}
 
 		waitFor := make([]<-chan struct{}, 0, len(cleanups)*2)
@@ -322,6 +404,47 @@ func (m *ScriptDebugManager) Start(scriptID string, script *dsl.Script, req Scri
 // StartChecked starts a session without ever replacing an existing global
 // session capability and reports a collision to transport callers.
 func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, req ScriptDebugStartRequest) (*ScriptDebugSession, error) {
+	if req.Concurrency != nil {
+		mode := strings.ToLower(strings.TrimSpace(req.Mode))
+		if mode != "" && mode != "script_debug" && mode != "concurrency" {
+			if req.releaseExecutionContext != nil {
+				req.releaseExecutionContext()
+			}
+			return nil, fmt.Errorf("concurrency mode is only supported for script-debug sessions")
+		}
+		if err := validateConcurrencyStartRequest(&req); err != nil {
+			if req.releaseExecutionContext != nil {
+				req.releaseExecutionContext()
+			}
+			return nil, err
+		}
+		projectID := ""
+		if script != nil {
+			projectID = normalizeProjectID(script.ProjectID)
+		}
+		basePreflight := req.Preflight
+		if basePreflight == nil {
+			if script == nil {
+				if req.releaseExecutionContext != nil {
+					req.releaseExecutionContext()
+				}
+				return nil, fmt.Errorf("script is required")
+			}
+			issues := validateScriptForReplay(script)
+			basePreflight = withoutSealedSessionSecretNames(script, buildReplayPreflight(script, nil, issues, nil, req.SecretResolver))
+		}
+		plan := evaluateScriptDebugConcurrencyPreflight(
+			m,
+			projectID,
+			script,
+			*req.Concurrency,
+			runtimeOverrideAppliedPaths(req.RuntimeOverrides),
+			req.LogLevel,
+			req.ContinueOnError,
+			basePreflight,
+		)
+		return m.StartConcurrencyChecked(scriptID, script, req, plan, nil)
+	}
 	if err := replayReviewGateError(script); err != nil {
 		if req.releaseExecutionContext != nil {
 			req.releaseExecutionContext()
@@ -387,6 +510,7 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 		Mode:                         normalizeReplaySessionMode(req.Mode),
 		ScriptID:                     scriptID,
 		ProjectID:                    normalizeProjectID(script.ProjectID),
+		ContentHash:                  actionGraphDigest,
 		Status:                       ScriptDebugRunning,
 		Group:                        groupName,
 		Protocol:                     script.Protocol,
@@ -407,6 +531,8 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 		reservation:                  leaseSignal,
 		releaseID:                    releaseReservation,
 		workerDone:                   make(chan struct{}),
+		resolvedContentRevision:      strings.TrimSpace(req.ResolvedContentRevision),
+		configuredIterations:         iterations,
 	}
 	if req.StartPaused {
 		session.Status = ScriptDebugPaused
@@ -467,6 +593,7 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 			LiveTableSeeds:  req.LiveTableSeeds,
 			ReplaySessionID: sessionID,
 			GroupName:       groupName,
+			ScriptRevision:  session.resolvedContentRevision,
 			RuntimeProfile:  &session.RuntimeProfile,
 			Variables:       req.Variables,
 			RedactionRules:  req.RedactionRules,
@@ -621,6 +748,9 @@ func (m *ScriptDebugManager) reconcileWorkerCancellation(workerCtx, executionCtx
 			return
 		}
 		live := session.Status == ScriptDebugRunning || session.Status == ScriptDebugPaused
+		if session.Mode == "concurrency" && session.concurrencyOperatorStop && fenceErr == nil {
+			return
+		}
 		if !live && (session.terminalFenceEstablished || fenceErr == nil) {
 			// Normal completion and the explicit/idle/Close paths all establish
 			// terminal state before canceling the worker context. Once a terminal
@@ -641,6 +771,20 @@ func (m *ScriptDebugManager) reconcileWorkerCancellation(workerCtx, executionCtx
 		session.FinalReport = nil
 		session.stepOnce = false
 		session.clearStepLocked()
+		if session.concurrencyStopTimer != nil {
+			session.concurrencyStopTimer.Stop()
+			session.concurrencyStopTimer = nil
+		}
+		if session.concurrencySink != nil {
+			session.concurrencySink.markEvidenceUnavailable()
+		}
+		if session.Concurrency != nil {
+			session.Concurrency.Progress = nil
+			session.Concurrency.Summary = nil
+		}
+		if mge := session.concurrencyEngine; mge != nil {
+			go mge.Stop()
+		}
 		session.rejectCorrelationEvidenceLocked("debugger session lost its execution integrity fence")
 		session.appendLogLocked("error", "session", session.Error, "", nil)
 		terminalAt := m.retention.clock()
@@ -664,8 +808,12 @@ func (m *ScriptDebugManager) PruneExpired() int {
 	now := m.retention.clock()
 	m.mu.Lock()
 	removed, releases := m.pruneExpiredLocked(now)
+	pruner := m.savedRunPruner
 	m.mu.Unlock()
 	releaseRetainedReplaySessionSignals(releases)
+	if pruner != nil {
+		pruner(now)
+	}
 	return removed
 }
 
@@ -795,16 +943,40 @@ func (m *ScriptDebugManager) cancelSessionLocked(session *ScriptDebugSession, no
 		// A stopped status does not prove the replay goroutine has exited. Preserve
 		// the active capacity lease until the worker completion path runs so an
 		// adapter that ignores cancellation cannot be hidden behind a tombstone.
+		session.concurrencyServerStopped = true
+		trimmedReason := strings.TrimSpace(reason)
 		if err := session.reservation.failureOrExpired(time.Now()); err != nil {
 			session.Status = ScriptDebugFailed
 			session.Error = err.Error()
+			session.concurrencyStopReason = err.Error()
 			session.rejectCorrelationEvidenceLocked("debugger session lost its replay-session integrity fence")
+			if session.concurrencySink != nil {
+				session.concurrencySink.markEvidenceUnavailable()
+			}
 		} else {
 			session.Status = ScriptDebugStopped
+			if trimmedReason != "" {
+				session.Error = trimmedReason
+			}
+			session.concurrencyStopReason = trimmedReason
 			session.rejectCorrelationEvidenceLocked("debugger session was stopped before replay completion")
+			if session.concurrencySink != nil && trimmedReason != "" {
+				session.appendConcurrencyControlLogLocked("warn", trimmedReason, now)
+			}
 		}
 		session.stepOnce = false
 		session.clearStepLocked()
+		if session.concurrencyStopTimer != nil {
+			session.concurrencyStopTimer.Stop()
+			session.concurrencyStopTimer = nil
+		}
+		if session.Concurrency != nil {
+			session.Concurrency.Progress = nil
+			session.Concurrency.Summary = nil
+		}
+		if mge := session.concurrencyEngine; mge != nil {
+			go mge.Stop()
+		}
 		if reason != "" {
 			session.appendLogLocked("warn", "control", reason, "", nil)
 		}
@@ -863,6 +1035,17 @@ func (m *ScriptDebugManager) abandonUnresponsiveWorker(session *ScriptDebugSessi
 	session.Error = "replay worker ignored cancellation past the abandon grace period; session orphaned and its lease force-released"
 	session.rejectCorrelationEvidenceLocked("debugger session was orphaned after its worker ignored cancellation")
 	session.appendLogLocked("error", "session", session.Error, "", nil)
+	if session.concurrencyStopTimer != nil {
+		session.concurrencyStopTimer.Stop()
+		session.concurrencyStopTimer = nil
+	}
+	if session.concurrencySink != nil {
+		session.concurrencySink.markEvidenceUnavailable()
+	}
+	if session.Concurrency != nil {
+		session.Concurrency.Progress = nil
+		session.Concurrency.Summary = nil
+	}
 	terminalAt := m.retention.clock()
 	if session.terminalAt == nil {
 		session.terminalAt = &terminalAt
@@ -1066,10 +1249,18 @@ func (m *ScriptDebugManager) Get(sessionID string) (*ScriptDebugSession, bool) {
 }
 
 func (m *ScriptDebugManager) GetForProject(sessionID, projectID string) (*ScriptDebugSession, bool) {
-	return m.getForProject(sessionID, projectID)
+	return m.getForProjectWithCursors(sessionID, projectID, nil, nil)
+}
+
+func (m *ScriptDebugManager) GetForProjectWithCursors(sessionID, projectID string, eventsAfter *int, logsAfter *int64) (*ScriptDebugSession, bool) {
+	return m.getForProjectWithCursors(sessionID, projectID, eventsAfter, logsAfter)
 }
 
 func (m *ScriptDebugManager) getForProject(sessionID, projectID string) (*ScriptDebugSession, bool) {
+	return m.getForProjectWithCursors(sessionID, projectID, nil, nil)
+}
+
+func (m *ScriptDebugManager) getForProjectWithCursors(sessionID, projectID string, eventsAfter *int, logsAfter *int64) (*ScriptDebugSession, bool) {
 	now := m.retention.clock()
 	var pruneReleases []*replaySessionLeaseSignal
 	defer func() { releaseRetainedReplaySessionSignals(pruneReleases) }()
@@ -1089,7 +1280,7 @@ func (m *ScriptDebugManager) getForProject(sessionID, projectID string) (*Script
 		return nil, false
 	}
 	session.lastActivityAt = now
-	snapshot := session.snapshotLocked()
+	snapshot := session.snapshotWithCursorsLocked(eventsAfter, logsAfter)
 	session.mu.Unlock()
 	m.mu.Unlock()
 	return snapshot, true
@@ -1162,6 +1353,8 @@ func (m *ScriptDebugManager) CorrelationObservations(sessionID, projectID, scrip
 	return observations, nil
 }
 
+var errScriptDebugCSVConcurrencyOnly = errors.New("CSV export is only supported for multi-VUser concurrency debug sessions")
+
 func (m *ScriptDebugManager) Pause(sessionID string) (*ScriptDebugSession, bool, bool) {
 	return m.updateStatus(sessionID, "", ScriptDebugPaused, false, "script_debug_paused", "Debugger paused")
 }
@@ -1170,12 +1363,20 @@ func (m *ScriptDebugManager) PauseForProject(sessionID, projectID string) (*Scri
 	return m.updateStatus(sessionID, projectID, ScriptDebugPaused, false, "script_debug_paused", "Debugger paused")
 }
 
+func (m *ScriptDebugManager) PauseForProjectChecked(sessionID, projectID string) (*ScriptDebugSession, bool, bool, error) {
+	return m.updateStatusChecked(sessionID, projectID, ScriptDebugPaused, false, "script_debug_paused", "Debugger paused")
+}
+
 func (m *ScriptDebugManager) Resume(sessionID string) (*ScriptDebugSession, bool, bool) {
 	return m.updateStatus(sessionID, "", ScriptDebugRunning, false, "script_debug_resumed", "Debugger resumed")
 }
 
 func (m *ScriptDebugManager) ResumeForProject(sessionID, projectID string) (*ScriptDebugSession, bool, bool) {
 	return m.updateStatus(sessionID, projectID, ScriptDebugRunning, false, "script_debug_resumed", "Debugger resumed")
+}
+
+func (m *ScriptDebugManager) ResumeForProjectChecked(sessionID, projectID string) (*ScriptDebugSession, bool, bool, error) {
+	return m.updateStatusChecked(sessionID, projectID, ScriptDebugRunning, false, "script_debug_resumed", "Debugger resumed")
 }
 
 func (m *ScriptDebugManager) Step(sessionID string) (*ScriptDebugSession, bool, bool) {
@@ -1195,10 +1396,19 @@ func (m *ScriptDebugManager) StepModeForProject(sessionID, projectID, mode strin
 	return m.stepModeForProject(sessionID, projectID, mode)
 }
 
+func (m *ScriptDebugManager) StepModeForProjectChecked(sessionID, projectID, mode string) (*ScriptDebugSession, bool, bool, error) {
+	return m.stepModeForProjectChecked(sessionID, projectID, mode)
+}
+
 func (m *ScriptDebugManager) stepModeForProject(sessionID, projectID, mode string) (*ScriptDebugSession, bool, bool) {
+	session, ok, changed, _ := m.stepModeForProjectChecked(sessionID, projectID, mode)
+	return session, ok, changed
+}
+
+func (m *ScriptDebugManager) stepModeForProjectChecked(sessionID, projectID, mode string) (*ScriptDebugSession, bool, bool, error) {
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	if mode != scriptStepOver && mode != scriptStepLoopEnd {
-		return m.updateStatus(sessionID, projectID, ScriptDebugRunning, true, "script_debug_resumed", "Debugger stepping one action")
+		return m.updateStatusChecked(sessionID, projectID, ScriptDebugRunning, true, "script_debug_resumed", "Debugger stepping one action")
 	}
 	now := m.retention.clock()
 	var pruneReleases []*replaySessionLeaseSignal
@@ -1208,7 +1418,7 @@ func (m *ScriptDebugManager) stepModeForProject(sessionID, projectID, mode strin
 	session, ok := m.sessions[sessionID]
 	if !ok {
 		m.mu.Unlock()
-		return nil, false, false
+		return nil, false, false, nil
 	}
 
 	session.mu.Lock()
@@ -1217,7 +1427,12 @@ func (m *ScriptDebugManager) stepModeForProject(sessionID, projectID, mode strin
 		!replaySessionProjectMatches(session.ProjectID, projectID) {
 		session.mu.Unlock()
 		m.mu.Unlock()
-		return nil, false, false
+		return nil, false, false, nil
+	}
+	if session.Mode == "concurrency" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return nil, true, false, errScriptDebugNotAvailableForConcurrency
 	}
 	session.lastActivityAt = now
 	changed := false
@@ -1249,7 +1464,7 @@ func (m *ScriptDebugManager) stepModeForProject(sessionID, projectID, mode strin
 	if changed {
 		m.broadcastIfCurrent("script_debug_resumed", session, snapshot.CurrentEventIndex, nil, nil, nil)
 	}
-	return snapshot, true, changed
+	return snapshot, true, changed, nil
 }
 
 func stepModeLogMessage(mode string) string {
@@ -1264,6 +1479,11 @@ func stepModeLogMessage(mode string) string {
 }
 
 func (m *ScriptDebugManager) updateStatus(sessionID, projectID string, nextStatus string, stepOnce bool, messageType string, logMessage string) (*ScriptDebugSession, bool, bool) {
+	session, ok, changed, _ := m.updateStatusChecked(sessionID, projectID, nextStatus, stepOnce, messageType, logMessage)
+	return session, ok, changed
+}
+
+func (m *ScriptDebugManager) updateStatusChecked(sessionID, projectID string, nextStatus string, stepOnce bool, messageType string, logMessage string) (*ScriptDebugSession, bool, bool, error) {
 	now := m.retention.clock()
 	var pruneReleases []*replaySessionLeaseSignal
 	defer func() { releaseRetainedReplaySessionSignals(pruneReleases) }()
@@ -1272,7 +1492,7 @@ func (m *ScriptDebugManager) updateStatus(sessionID, projectID string, nextStatu
 	session, ok := m.sessions[sessionID]
 	if !ok {
 		m.mu.Unlock()
-		return nil, false, false
+		return nil, false, false, nil
 	}
 
 	session.mu.Lock()
@@ -1281,7 +1501,12 @@ func (m *ScriptDebugManager) updateStatus(sessionID, projectID string, nextStatu
 		!replaySessionProjectMatches(session.ProjectID, projectID) {
 		session.mu.Unlock()
 		m.mu.Unlock()
-		return nil, false, false
+		return nil, false, false, nil
+	}
+	if session.Mode == "concurrency" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return nil, true, false, errScriptDebugNotAvailableForConcurrency
 	}
 	session.lastActivityAt = now
 	changed := false
@@ -1314,7 +1539,7 @@ func (m *ScriptDebugManager) updateStatus(sessionID, projectID string, nextStatu
 	if changed {
 		m.broadcastIfCurrent(messageType, session, snapshot.CurrentEventIndex, nil, nil, nil)
 	}
-	return snapshot, true, changed
+	return snapshot, true, changed, nil
 }
 
 func (m *ScriptDebugManager) Stop(sessionID string) (*ScriptDebugSession, bool) {
@@ -1346,6 +1571,86 @@ func (m *ScriptDebugManager) stopForProject(sessionID, projectID string) (*Scrip
 		return nil, false
 	}
 	session.lastActivityAt = now
+	if session.Mode == "concurrency" {
+		var (
+			mge              = session.concurrencyEngine
+			cancelFn         = session.cancel
+			armTimer         bool
+			triggerGraceful  bool
+			triggerImmediate bool
+			markFailedFence  bool
+		)
+		if !replaySessionStatusTerminal(session.Status) {
+			if err := session.reservation.failureOrExpired(time.Now()); err != nil {
+				session.Status = ScriptDebugFailed
+				session.Error = err.Error()
+				session.rejectCorrelationEvidenceLocked("debugger session lost its replay-session integrity fence")
+				markFailedFence = true
+				if session.concurrencyStopTimer != nil {
+					session.concurrencyStopTimer.Stop()
+					session.concurrencyStopTimer = nil
+				}
+				if cancelFn != nil {
+					cancelFn()
+				}
+				m.scheduleWorkerAbandonBackstopLocked(session)
+				session.signalStateChangedLocked()
+			} else if !session.concurrencyFinalizing {
+				session.concurrencyOperatorStop = true
+				if session.concurrencySink != nil {
+					session.concurrencySink.stoppedByOperator.Store(true)
+				}
+				if session.Concurrency != nil && session.Concurrency.Progress != nil {
+					session.Concurrency.Progress.Phase = "stopping"
+				}
+				if session.concurrencyStopStage == 0 {
+					session.concurrencyStopStage = 1
+					triggerGraceful = true
+					armTimer = mge != nil
+					session.appendConcurrencyControlLogLocked("warn", "Graceful stop requested; waiting for in-flight actions", now)
+				} else if session.concurrencyStopStage == 1 {
+					session.concurrencyStopStage = 2
+					triggerImmediate = true
+					if session.concurrencyStopTimer != nil {
+						session.concurrencyStopTimer.Stop()
+						session.concurrencyStopTimer = nil
+					}
+					session.appendConcurrencyControlLogLocked("warn", "Immediate stop requested", now)
+					m.scheduleWorkerAbandonBackstopLocked(session)
+				}
+				session.signalStateChangedLocked()
+			}
+		}
+		if replaySessionStatusTerminal(session.Status) && session.terminalAt == nil {
+			terminalAt := now
+			session.terminalAt = &terminalAt
+		}
+		shouldBroadcastProgress := triggerGraceful || triggerImmediate
+		snapshot := session.snapshotLocked()
+		session.mu.Unlock()
+		m.mu.Unlock()
+		if markFailedFence {
+			m.broadcastTerminal("script_debug_failed", session, snapshot.CurrentEventIndex, nil, nil, nil)
+			return snapshot, true
+		}
+		if shouldBroadcastProgress {
+			m.broadcastIfCurrent("script_debug_concurrency_progress", session, -1, nil, nil, nil)
+		}
+		if triggerGraceful && mge != nil {
+			mge.GracefulStop()
+			if armTimer {
+				m.armConcurrencyHardStopTimer(session, mge)
+			}
+		} else if triggerImmediate {
+			if mge != nil {
+				mge.Stop()
+			} else if cancelFn != nil {
+				cancelFn()
+			}
+		}
+		return snapshot, true
+	}
+
 	if (session.Status == ScriptDebugRunning || session.Status == ScriptDebugPaused) && session.cancel != nil {
 		session.invalidateRuntimeStateLocked(ScriptDebugRuntimeSessionTerminal)
 		// Keep the lease active while cancellation drains. Retention begins only
@@ -1382,14 +1687,20 @@ func (m *ScriptDebugManager) stopForProject(sessionID, projectID string) (*Scrip
 }
 
 func (m *ScriptDebugManager) UpdateBreakpoints(sessionID string, breakpoints []ScriptDebugBreakpoint) (*ScriptDebugSession, bool) {
-	return m.updateBreakpointsForProject(sessionID, "", breakpoints)
+	session, ok, _ := m.updateBreakpointsForProjectChecked(sessionID, "", breakpoints)
+	return session, ok
 }
 
 func (m *ScriptDebugManager) UpdateBreakpointsForProject(sessionID, projectID string, breakpoints []ScriptDebugBreakpoint) (*ScriptDebugSession, bool) {
-	return m.updateBreakpointsForProject(sessionID, projectID, breakpoints)
+	session, ok, _ := m.updateBreakpointsForProjectChecked(sessionID, projectID, breakpoints)
+	return session, ok
 }
 
-func (m *ScriptDebugManager) updateBreakpointsForProject(sessionID, projectID string, breakpoints []ScriptDebugBreakpoint) (*ScriptDebugSession, bool) {
+func (m *ScriptDebugManager) UpdateBreakpointsForProjectChecked(sessionID, projectID string, breakpoints []ScriptDebugBreakpoint) (*ScriptDebugSession, bool, error) {
+	return m.updateBreakpointsForProjectChecked(sessionID, projectID, breakpoints)
+}
+
+func (m *ScriptDebugManager) updateBreakpointsForProjectChecked(sessionID, projectID string, breakpoints []ScriptDebugBreakpoint) (*ScriptDebugSession, bool, error) {
 	now := m.retention.clock()
 	var pruneReleases []*replaySessionLeaseSignal
 	defer func() { releaseRetainedReplaySessionSignals(pruneReleases) }()
@@ -1398,7 +1709,7 @@ func (m *ScriptDebugManager) updateBreakpointsForProject(sessionID, projectID st
 	session, ok := m.sessions[sessionID]
 	if !ok {
 		m.mu.Unlock()
-		return nil, false
+		return nil, false, nil
 	}
 
 	session.mu.Lock()
@@ -1407,7 +1718,12 @@ func (m *ScriptDebugManager) updateBreakpointsForProject(sessionID, projectID st
 		!replaySessionProjectMatches(session.ProjectID, projectID) {
 		session.mu.Unlock()
 		m.mu.Unlock()
-		return nil, false
+		return nil, false, nil
+	}
+	if session.Mode == "concurrency" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return nil, true, errScriptDebugNotAvailableForConcurrency
 	}
 	session.lastActivityAt = now
 	session.Breakpoints = normalizeDebugBreakpoints(breakpoints)
@@ -1418,18 +1734,24 @@ func (m *ScriptDebugManager) updateBreakpointsForProject(sessionID, projectID st
 	session.mu.Unlock()
 	m.mu.Unlock()
 	m.broadcastIfCurrent("script_debug_breakpoints_updated", session, snapshot.CurrentEventIndex, nil, nil, nil)
-	return snapshot, true
+	return snapshot, true, nil
 }
 
 func (m *ScriptDebugManager) SetBreakOnFailure(sessionID string, enabled bool) (*ScriptDebugSession, bool) {
-	return m.setBreakOnFailureForProject(sessionID, "", enabled)
+	session, ok, _ := m.setBreakOnFailureForProjectChecked(sessionID, "", enabled)
+	return session, ok
 }
 
 func (m *ScriptDebugManager) SetBreakOnFailureForProject(sessionID, projectID string, enabled bool) (*ScriptDebugSession, bool) {
-	return m.setBreakOnFailureForProject(sessionID, projectID, enabled)
+	session, ok, _ := m.setBreakOnFailureForProjectChecked(sessionID, projectID, enabled)
+	return session, ok
 }
 
-func (m *ScriptDebugManager) setBreakOnFailureForProject(sessionID, projectID string, enabled bool) (*ScriptDebugSession, bool) {
+func (m *ScriptDebugManager) SetBreakOnFailureForProjectChecked(sessionID, projectID string, enabled bool) (*ScriptDebugSession, bool, error) {
+	return m.setBreakOnFailureForProjectChecked(sessionID, projectID, enabled)
+}
+
+func (m *ScriptDebugManager) setBreakOnFailureForProjectChecked(sessionID, projectID string, enabled bool) (*ScriptDebugSession, bool, error) {
 	now := m.retention.clock()
 	var pruneReleases []*replaySessionLeaseSignal
 	defer func() { releaseRetainedReplaySessionSignals(pruneReleases) }()
@@ -1438,7 +1760,7 @@ func (m *ScriptDebugManager) setBreakOnFailureForProject(sessionID, projectID st
 	session, ok := m.sessions[sessionID]
 	if !ok {
 		m.mu.Unlock()
-		return nil, false
+		return nil, false, nil
 	}
 
 	session.mu.Lock()
@@ -1447,7 +1769,12 @@ func (m *ScriptDebugManager) setBreakOnFailureForProject(sessionID, projectID st
 		!replaySessionProjectMatches(session.ProjectID, projectID) {
 		session.mu.Unlock()
 		m.mu.Unlock()
-		return nil, false
+		return nil, false, nil
+	}
+	if session.Mode == "concurrency" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return nil, true, errScriptDebugNotAvailableForConcurrency
 	}
 	session.lastActivityAt = now
 	session.BreakOnFailure = enabled
@@ -1461,7 +1788,7 @@ func (m *ScriptDebugManager) setBreakOnFailureForProject(sessionID, projectID st
 	session.mu.Unlock()
 	m.mu.Unlock()
 	m.broadcastIfCurrent("script_debug_options_updated", session, snapshot.CurrentEventIndex, nil, nil, nil)
-	return snapshot, true
+	return snapshot, true, nil
 }
 
 func (m *ScriptDebugManager) Export(sessionID string, format string) ([]byte, string, bool) {
@@ -1472,21 +1799,145 @@ func (m *ScriptDebugManager) ExportForProject(sessionID, projectID, format strin
 	return m.exportForProject(sessionID, projectID, format)
 }
 
-func (m *ScriptDebugManager) exportForProject(sessionID, projectID, format string) ([]byte, string, bool) {
-	session, ok := m.getForProject(sessionID, projectID)
+func (m *ScriptDebugManager) ExportForProjectChecked(sessionID, projectID, format string) ([]byte, string, bool, error) {
+	return m.exportForProjectChecked(sessionID, projectID, format)
+}
+
+type scriptDebugSaveSnapshot struct {
+	Session         *ScriptDebugSession
+	Iterations      int
+	ContentRevision string
+	Redaction       *engine.RedactionConfig
+}
+
+var (
+	errScriptDebugReplayNotSavable           = errors.New("replay sessions cannot be saved; only debugger sessions are eligible")
+	errScriptDebugSessionNotTerminalOrFenced = errors.New("debug session must finish cleanly before it can be saved")
+	errScriptDebugDraftNotSavable            = errors.New("save the script to keep runs; export is available")
+	errScriptDebugEvidenceUnavailable        = errors.New("runtime evidence is unavailable for this session")
+)
+
+// SnapshotForSave validates that the session is an eligible terminal fenced
+// debugger session for a stored script and returns an isolated snapshot copy.
+func (m *ScriptDebugManager) SnapshotForSave(sessionID, projectID string) (scriptDebugSaveSnapshot, bool, error) {
+	if m == nil {
+		return scriptDebugSaveSnapshot{}, false, nil
+	}
+	now := m.retention.clock()
+	var pruneReleases []*replaySessionLeaseSignal
+	defer func() { releaseRetainedReplaySessionSignals(pruneReleases) }()
+	m.mu.Lock()
+	_, pruneReleases = m.pruneExpiredLocked(now)
+	session, ok := m.sessions[sessionID]
 	if !ok {
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, false, nil
+	}
+
+	session.mu.Lock()
+	session.reconcileRuntimeStateLocked()
+	if session.reservation.failureOrExpired(time.Now()) != nil ||
+		!replaySessionProjectMatches(session.ProjectID, projectID) {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, false, nil
+	}
+	mode := normalizeReplaySessionMode(session.Mode)
+	if mode == "replay" || mode == "browser_replay" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugReplayNotSavable
+	}
+	if !replaySessionStatusTerminal(session.Status) || !session.terminalFenceEstablished {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugSessionNotTerminalOrFenced
+	}
+	if strings.TrimSpace(session.ScriptID) == "" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugDraftNotSavable
+	}
+	unavailable := session.RuntimeEvidenceUnavailable ||
+		(session.FinalReport != nil && session.FinalReport.RuntimeEvidenceUnavailable) ||
+		(session.concurrencySink != nil && session.concurrencySink.evidenceUnavailable.Load())
+	if unavailable {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
+	}
+	if mode == "concurrency" {
+		if session.Concurrency == nil || session.Concurrency.Summary == nil {
+			session.mu.Unlock()
+			m.mu.Unlock()
+			return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
+		}
+	} else if session.FinalReport == nil {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
+	}
+	session.lastActivityAt = now
+	snapshot := session.snapshotLocked()
+	var redaction *engine.RedactionConfig
+	if session.concurrencySink != nil {
+		redaction = session.concurrencySink.redaction.Load()
+	}
+	iterations := max(1, session.configuredIterations)
+	contentRevision := session.resolvedContentRevision
+	session.mu.Unlock()
+	m.mu.Unlock()
+	return scriptDebugSaveSnapshot{
+		Session:         snapshot,
+		Iterations:      iterations,
+		ContentRevision: contentRevision,
+		Redaction:       redaction,
+	}, true, nil
+}
+
+func (m *ScriptDebugManager) exportForProject(sessionID, projectID, format string) ([]byte, string, bool) {
+	payload, ct, ok, err := m.exportForProjectChecked(sessionID, projectID, format)
+	if err != nil {
 		return nil, "", false
 	}
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "log", "txt", "text":
-		return []byte(strings.Join(session.RawOutput, "\n")), "text/plain; charset=utf-8", true
-	default:
-		payload, err := json.MarshalIndent(map[string]any{"session": session}, "", "  ")
-		if err != nil {
-			return []byte("{}"), "application/json", true
-		}
-		return payload, "application/json", true
+	return payload, ct, ok
+}
+
+func (m *ScriptDebugManager) exportForProjectChecked(sessionID, projectID, format string) ([]byte, string, bool, error) {
+	session, ok := m.getForProject(sessionID, projectID)
+	if !ok {
+		return nil, "", false, nil
 	}
+	normalizedFormat := strings.ToLower(strings.TrimSpace(format))
+	if session.Mode == "concurrency" {
+		switch normalizedFormat {
+		case "log", "txt", "text":
+			return []byte(strings.Join(session.RawOutput, "\n")), "text/plain; charset=utf-8", true, nil
+		case "csv":
+			return buildConcurrencySessionExportCSV(session), "text/csv; charset=utf-8", true, nil
+		default:
+			payload, ct := buildConcurrencySessionExportJSON(session)
+			return payload, ct, true, nil
+		}
+	}
+	switch normalizedFormat {
+	case "csv":
+		return nil, "", true, errScriptDebugCSVConcurrencyOnly
+	case "log", "txt", "text":
+		return []byte(strings.Join(session.RawOutput, "\n")), "text/plain; charset=utf-8", true, nil
+	default:
+		payload, ct := buildSingleSessionExportJSON(session)
+		return payload, ct, true, nil
+	}
+}
+
+// buildSingleSessionExportJSON encodes a non-concurrency debug session as indented JSON.
+func buildSingleSessionExportJSON(session *ScriptDebugSession) ([]byte, string) {
+	payload, err := json.MarshalIndent(map[string]any{"session": session}, "", "  ")
+	if err != nil {
+		return []byte("{}"), "application/json"
+	}
+	return payload, "application/json"
 }
 
 // retireUnfencedSession removes a terminal record that could not retain its
@@ -1536,7 +1987,7 @@ func (m *ScriptDebugManager) broadcast(messageType string, session *ScriptDebugS
 	switch messageType {
 	case "script_debug_action", "script_debug_action_started", "action_started",
 		"script_debug_event", "script_debug_action_completed", "script_debug_action_failed",
-		"script_debug_condition":
+		"script_debug_condition", "script_debug_concurrency_progress":
 		full = false
 	}
 	session.mu.Lock()
@@ -1548,6 +1999,15 @@ func (m *ScriptDebugManager) broadcast(messageType string, session *ScriptDebugS
 		} else {
 			fullSession = session.snapshotLocked()
 		}
+	}
+	var progressCopy *ScriptDebugConcurrencyProgress
+	if messageType == "script_debug_concurrency_progress" {
+		if replaySessionStatusTerminal(session.Status) || session.Concurrency == nil || session.Concurrency.Progress == nil {
+			session.mu.Unlock()
+			return
+		}
+		cp := *session.Concurrency.Progress
+		progressCopy = &cp
 	}
 	message := map[string]any{
 		"type":                messageType,
@@ -1564,6 +2024,9 @@ func (m *ScriptDebugManager) broadcast(messageType string, session *ScriptDebugS
 	if full {
 		message["session"] = fullSession
 		message["state_revision"] = fullSession.StateRevision
+	}
+	if progressCopy != nil {
+		message["progress"] = progressCopy
 	}
 	if report != nil {
 		report = cloneBrowserReplayReport(report)
@@ -1661,6 +2124,7 @@ func (m *ScriptDebugManager) finishWorker(session *ScriptDebugSession) {
 	}
 	session.invalidateRuntimeStateLocked(ScriptDebugRuntimeSessionTerminal)
 	session.workerFinished = true
+	session.concurrencyEngine = nil
 	retired := session.retired
 	done := session.workerDone
 	releaseID := session.releaseID
@@ -1699,10 +2163,21 @@ func (s *ScriptDebugSession) terminalSnapshot() *ScriptDebugSession {
 }
 
 func (s *ScriptDebugSession) snapshotLocked() *ScriptDebugSession {
-	clone := s.snapshotBaseLocked()
-	clone.FinalReport = cloneBrowserReplayReport(s.FinalReport)
-	if s.RuntimeEvidenceUnavailable {
-		engine.OmitUnavailableReplayReport(clone.FinalReport)
+	return s.snapshotWithCursorsLocked(nil, nil)
+}
+
+func (s *ScriptDebugSession) snapshotWithCursorsLocked(eventsAfter *int, logsAfter *int64) *ScriptDebugSession {
+	clone := s.snapshotBaseWithOptionsLocked(false)
+	hasCursor := eventsAfter != nil || logsAfter != nil
+	if s.FinalReport != nil {
+		fr := cloneBrowserReplayReport(s.FinalReport)
+		if hasCursor && fr != nil {
+			fr.Events = nil
+		}
+		clone.FinalReport = fr
+		if s.RuntimeEvidenceUnavailable {
+			engine.OmitUnavailableReplayReport(clone.FinalReport)
+		}
 	}
 	if s.CurrentAction != nil {
 		clone.CurrentAction = cloneScriptDebugAction(s.CurrentAction)
@@ -1717,21 +2192,142 @@ func (s *ScriptDebugSession) snapshotLocked() *ScriptDebugSession {
 			clone.CurrentEvent = omitUnavailableScriptDebugEvent(&currentEvent)
 		}
 	}
-	if len(s.Events) > 0 {
-		clone.Events = make([]engine.ReplayActionEvent, len(s.Events))
-		for i, event := range s.Events {
-			clone.Events[i] = cloneBrowserReplayEvent(event)
+	if s.Mode == "concurrency" && s.concurrencyRetention != nil && s.concurrencySink != nil {
+		s.concurrencySink.retentionMu.Lock()
+		if !s.RuntimeEvidenceUnavailable && !s.concurrencySink.evidenceUnavailable.Load() {
+			clone.Events = s.concurrencyRetention.sliceEventsLocked(eventsAfter)
+			clone.Logs, clone.RawOutput = s.concurrencyRetention.sliceLogsLocked(logsAfter)
+			clone.DroppedEventCount = s.concurrencyRetention.failureEventsDropped + s.concurrencyRetention.sampledEventsDropped
+		} else {
+			clone.Events = nil
+			clone.Logs = nil
+			clone.RawOutput = nil
 		}
-		if s.RuntimeEvidenceUnavailable {
+		s.concurrencySink.retentionMu.Unlock()
+		return clone
+	}
+	if len(s.Events) > 0 {
+		if eventsAfter != nil {
+			cutoff := *eventsAfter
+			for _, event := range s.Events {
+				if event.EventIndex > cutoff {
+					clone.Events = append(clone.Events, cloneBrowserReplayEvent(event))
+				}
+			}
+		} else {
+			clone.Events = make([]engine.ReplayActionEvent, len(s.Events))
+			for i, event := range s.Events {
+				clone.Events[i] = cloneBrowserReplayEvent(event)
+			}
+		}
+		if s.RuntimeEvidenceUnavailable && len(clone.Events) > 0 {
 			projection := &engine.ReplayReport{Events: clone.Events}
 			engine.OmitUnavailableReplayReport(projection)
 			clone.Events = projection.Events
 		}
 	}
+	if logsAfter != nil && !s.RuntimeEvidenceUnavailable {
+		cutoff := *logsAfter
+		var filteredLogs []ScriptDebugLogEntry
+		var filteredRaw []string
+		for i, entry := range clone.Logs {
+			if entry.Seq > cutoff {
+				filteredLogs = append(filteredLogs, entry)
+				if i < len(clone.RawOutput) {
+					filteredRaw = append(filteredRaw, clone.RawOutput[i])
+				}
+			}
+		}
+		clone.Logs = filteredLogs
+		clone.RawOutput = filteredRaw
+	}
 	return clone
 }
 
+func cloneScriptDebugSessionConcurrency(src *ScriptDebugSessionConcurrency, omitEvidence bool) *ScriptDebugSessionConcurrency {
+	if src == nil {
+		return nil
+	}
+	out := &ScriptDebugSessionConcurrency{
+		Config: src.Config,
+	}
+	if src.Config.Capture.SampledVUsers != nil {
+		v := *src.Config.Capture.SampledVUsers
+		out.Config.Capture.SampledVUsers = &v
+	}
+	if src.Progress != nil {
+		p := *src.Progress
+		out.Progress = &p
+	}
+	if src.Summary != nil {
+		sum := *src.Summary
+		sum.Config = out.Config
+		sum.OutcomeReasons = slices.Clone(src.Summary.OutcomeReasons)
+		sum.Caveats = slices.Clone(src.Summary.Caveats)
+		sum.Warnings = slices.Clone(src.Summary.Warnings)
+		sum.StartedAt = cloneReplaySessionTime(src.Summary.StartedAt)
+		sum.CompletedAt = cloneReplaySessionTime(src.Summary.CompletedAt)
+		if len(src.Summary.Transactions) > 0 {
+			sum.Transactions = make([]ScriptDebugConcurrencyMetricRow, len(src.Summary.Transactions))
+			for i, r := range src.Summary.Transactions {
+				rc := r
+				if r.ErrorBreakdown != nil {
+					rc.ErrorBreakdown = make(map[string]int64, len(r.ErrorBreakdown))
+					for k, v := range r.ErrorBreakdown {
+						rc.ErrorBreakdown[k] = v
+					}
+				}
+				sum.Transactions[i] = rc
+			}
+		}
+		if len(src.Summary.Requests) > 0 {
+			sum.Requests = make([]ScriptDebugConcurrencyMetricRow, len(src.Summary.Requests))
+			for i, r := range src.Summary.Requests {
+				rc := r
+				if r.ErrorBreakdown != nil {
+					rc.ErrorBreakdown = make(map[string]int64, len(r.ErrorBreakdown))
+					for k, v := range r.ErrorBreakdown {
+						rc.ErrorBreakdown[k] = v
+					}
+				}
+				sum.Requests[i] = rc
+			}
+		}
+		if len(src.Summary.VUserRows) > 0 {
+			sum.VUserRows = make([]ScriptDebugConcurrencyVUserRow, len(src.Summary.VUserRows))
+			for i, row := range src.Summary.VUserRows {
+				rc := row
+				if row.FirstError != nil {
+					fe := *row.FirstError
+					rc.FirstError = &fe
+				}
+				sum.VUserRows[i] = rc
+			}
+		}
+		if len(src.Summary.ErrorGroups) > 0 {
+			sum.ErrorGroups = make([]ScriptDebugConcurrencyErrorGroup, len(src.Summary.ErrorGroups))
+			for i, eg := range src.Summary.ErrorGroups {
+				ec := eg
+				ec.VUsersAffected = slices.Clone(eg.VUsersAffected)
+				ec.SampleEventIDs = slices.Clone(eg.SampleEventIDs)
+				sum.ErrorGroups[i] = ec
+			}
+		}
+		sum.Timeline = slices.Clone(src.Summary.Timeline)
+		sum.Evidence.SampledVUserIDs = slices.Clone(src.Summary.Evidence.SampledVUserIDs)
+		if omitEvidence {
+			omitConcurrencySummaryEvidence(&sum)
+		}
+		out.Summary = &sum
+	}
+	return out
+}
+
 func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
+	return s.snapshotBaseWithOptionsLocked(true)
+}
+
+func (s *ScriptDebugSession) snapshotBaseWithOptionsLocked(includeConcurrencyLogs bool) *ScriptDebugSession {
 	runtimeState := s.runtimeStateLocked()
 	clone := &ScriptDebugSession{
 		SessionIncarnation:         s.SessionIncarnation,
@@ -1743,6 +2339,7 @@ func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
 		Mode:                       s.Mode,
 		ScriptID:                   s.ScriptID,
 		ProjectID:                  s.ProjectID,
+		ContentHash:                s.ContentHash,
 		Status:                     s.Status,
 		Group:                      s.Group,
 		Protocol:                   s.Protocol,
@@ -1758,6 +2355,7 @@ func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
 		RunID:                      s.RunID,
 		ContinueOnError:            s.ContinueOnError,
 		Error:                      s.Error,
+		Concurrency:                cloneScriptDebugSessionConcurrency(s.Concurrency, s.RuntimeEvidenceUnavailable),
 	}
 	if len(s.Breakpoints) > 0 {
 		clone.Breakpoints = make([]ScriptDebugBreakpoint, len(s.Breakpoints))
@@ -1783,13 +2381,25 @@ func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
 		clone.Error = "Runtime evidence unavailable"
 		return clone
 	}
-	if len(s.Logs) > 0 {
-		clone.Logs = append([]ScriptDebugLogEntry(nil), s.Logs...)
-		for i := range clone.Logs {
-			if clone.Logs[i].EventIndex != nil {
-				eventIndex := *clone.Logs[i].EventIndex
-				clone.Logs[i].EventIndex = &eventIndex
+	if includeConcurrencyLogs && s.Mode == "concurrency" && s.concurrencyRetention != nil && s.concurrencySink != nil {
+		s.concurrencySink.retentionMu.Lock()
+		if !s.concurrencySink.evidenceUnavailable.Load() {
+			clone.Logs, clone.RawOutput = s.concurrencyRetention.sliceLogsLocked(nil)
+			clone.DroppedEventCount = s.concurrencyRetention.failureEventsDropped + s.concurrencyRetention.sampledEventsDropped
+		}
+		s.concurrencySink.retentionMu.Unlock()
+		if len(s.ConditionEvidence) > 0 {
+			clone.ConditionEvidence = make(map[string]engine.ConditionEvidence, len(s.ConditionEvidence))
+			for key, evidence := range s.ConditionEvidence {
+				clone.ConditionEvidence[key] = evidence
 			}
+		}
+		return clone
+	}
+	if len(s.Logs) > 0 {
+		clone.Logs = make([]ScriptDebugLogEntry, len(s.Logs))
+		for i := range s.Logs {
+			clone.Logs[i] = cloneScriptDebugLogEntry(s.Logs[i])
 		}
 	}
 	if len(s.RawOutput) > 0 {
@@ -1843,6 +2453,17 @@ func cloneScriptDebugAction(action *engine.ReplayDebugAction) *engine.ReplayDebu
 // omitRuntimeEvidenceLocked invalidates every public cache once credential
 // classification fails. Private diagnosis is also rejected as incomplete.
 // The engine's terminal report retains bounded structural/numeric outcomes.
+func (s *ScriptDebugSession) appendConcurrencyControlLogLocked(level, message string, ts time.Time) {
+	if s == nil || s.concurrencySink == nil || s.concurrencySink.evidenceUnavailable.Load() {
+		return
+	}
+	s.concurrencySink.retentionMu.Lock()
+	if !s.concurrencySink.evidenceUnavailable.Load() && s.concurrencyRetention != nil {
+		s.concurrencyRetention.appendLog(s.LogLevel, level, "control", message, "", nil, 0, nil, ts)
+	}
+	s.concurrencySink.retentionMu.Unlock()
+}
+
 func (s *ScriptDebugSession) omitRuntimeEvidenceLocked() {
 	if s.RuntimeEvidenceUnavailable {
 		return
@@ -1855,6 +2476,15 @@ func (s *ScriptDebugSession) omitRuntimeEvidenceLocked() {
 	s.Logs, s.RawOutput, s.ConditionEvidence = nil, nil, nil
 	s.logBytes = 0
 	s.Error = "Runtime evidence unavailable"
+	if s.concurrencySink != nil {
+		s.concurrencySink.markEvidenceUnavailable()
+	}
+	if s.Concurrency != nil && s.Concurrency.Summary != nil {
+		omitConcurrencySummaryEvidence(s.Concurrency.Summary)
+	}
+	if s.FinalReport != nil {
+		engine.OmitUnavailableReplayReport(s.FinalReport)
+	}
 	s.rejectCorrelationEvidenceLocked("runtime evidence unavailable")
 }
 
@@ -1866,6 +2496,7 @@ func (s *ScriptDebugSession) appendLogLocked(level string, category string, mess
 	if debugLogLevelWeight(level) > debugLogLevelWeight(s.LogLevel) {
 		return
 	}
+	s.nextLogSeq++
 	entry := ScriptDebugLogEntry{
 		ID:        uuid.New().String(),
 		Timestamp: time.Now(),
@@ -1873,6 +2504,7 @@ func (s *ScriptDebugSession) appendLogLocked(level string, category string, mess
 		Category:  strings.TrimSpace(category),
 		Message:   strings.TrimSpace(message),
 		Raw:       strings.TrimSpace(raw),
+		Seq:       s.nextLogSeq,
 	}
 	if event != nil {
 		entry.Phase = event.Phase
@@ -2535,7 +3167,7 @@ func normalizeDebugBreakpoints(input []ScriptDebugBreakpoint) []ScriptDebugBreak
 
 func normalizeReplaySessionMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "replay", "browser_replay", "script_debug":
+	case "replay", "browser_replay", "script_debug", "concurrency":
 		return strings.ToLower(strings.TrimSpace(mode))
 	default:
 		return "script_debug"
@@ -2951,9 +3583,13 @@ func sortedMapKeys(m map[string]string) []string {
 }
 
 func formatDebugLogLine(entry ScriptDebugLogEntry) string {
+	vuTag := ""
+	if entry.VUserID != nil {
+		vuTag = fmt.Sprintf(" [VU %d]", *entry.VUserID)
+	}
 	location := ""
 	if entry.Phase != "" {
 		location = fmt.Sprintf(" %s[%d]", entry.Phase, entry.ActionIndex)
 	}
-	return fmt.Sprintf("[%s] %-5s %-12s%s %s", entry.Timestamp.Format(time.RFC3339), strings.ToUpper(entry.Level), entry.Category, location, entry.Message)
+	return fmt.Sprintf("[%s] %-5s %-12s%s%s %s", entry.Timestamp.Format(time.RFC3339), strings.ToUpper(entry.Level), entry.Category, vuTag, location, entry.Message)
 }

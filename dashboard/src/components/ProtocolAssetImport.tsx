@@ -1,4 +1,5 @@
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import { importSourceName } from '../appTopbar'
 import { ImportConversionDetails, ImportEvidenceFacts } from './ImportConversionDetails'
 import HarCaptureGuideButton from './HarCaptureGuideButton'
@@ -11,7 +12,7 @@ import TabList from './ux/TabList'
 import { carryPreAppliedCorrelations, exclusionRefusedBeforeCommit, filesHaveIdenticalBytes, harShapingApplied, sourceSecretSessionAfterExclusion, statsAfterExclusion, withoutSourceValues } from './ProtocolAssetImportModel'
 import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 import './ProtocolAssetImport.css'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useAsyncTask } from '../hooks/useAsyncTask'
 import { useApi } from '../hooks/useApi'
@@ -19,7 +20,14 @@ import { type BrowserReplayReport, type BrowserReplayStartResponse, type ReplayR
 import { type AgentforceReview, type AgentforceTransformChange, type AsyncAPIImportResult, type AsyncAPISupportMatrixEntry, type BrokerConfigImportResult, type BrokerConfigSupportMatrixEntry, type BrowserRecordingImportResult, type CloudTestImportResult, type CloudTestSupportMatrixEntry, type DevWebImportResult, type DevWebSupportMatrixEntry, type EventHubsCaptureImportResult, type EventHubsCaptureSupportMatrixEntry, type HARImportResult, type HARImportSummary, type K6ImportResult, type K6SupportMatrixEntry, type MulesoftReview, type OpenAPICorrelation, type OpenAPIImportResult, type OpenAPISupportMatrixEntry, type PostmanImportResult, type PostmanSupportMatrixEntry, type RAMLImportResult, type RAMLSupportMatrixEntry, type SalesforceImportResult, type SalesforceReview, type SecretBindingSelection, type SharedValues, type WSDLImportResult } from '../types/scriptImports'
 import { type ScriptDefinition, type SourceReview } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
-import ImportCoverageButton from './ImportCoverageButton'
+import {
+  type ImportCoverageData,
+  type ImportCoverageTone,
+  useImportReviewRailHost,
+  usePublishImportCoverage,
+  usePublishImportReviewRail,
+} from './importRightRailState'
+import { type ImportReviewTab } from './ImportReviewTabs'
 import ImportDropzone from './ImportDropzone'
 import { describeWorking } from './dropIngestFeedback'
 import BrowserReplayProgress from './BrowserReplayProgress'
@@ -485,63 +493,146 @@ function useReplaceTargetPicker(
   return { scripts, scriptId, setScriptId, search, setSearch, offset, setOffset, count }
 }
 
-function sourceImportSupportHasLimitations(support: SourceImportSupportState | null): support is SourceImportSupportState {
-  if (!support || support.entries.length === 0) return false
-  return support.notes.length > 0 || support.entries.some(entry => (
-    sourceImportCoverageKey(entry) !== 'supported' || Boolean(entry.review_required) || Boolean(entry.notes)
-  ))
+function sourceImportCoverageTone(key: string): ImportCoverageTone {
+  switch (key) {
+    case 'supported':
+      return 'success'
+    case 'review_required':
+    case 'review_only':
+      return 'warning'
+    case 'unsupported':
+      return 'neutral'
+    default:
+      return 'info'
+  }
 }
 
-function SourceImportCoveragePanel({ kind, support }: { kind: ImportKind; support: SourceImportSupportState }) {
+function fallbackProtocolCoverageData(kind: ImportKind): ImportCoverageData | null {
+  switch (kind) {
+    case 'har':
+      return {
+        subtitle: 'Browser HAR 1.2 traffic conversion with 2-HAR diff and Salesforce Aura awareness',
+        supportedProtocols: ['HTTP/1.1', 'HTTP/2', 'HTTP/3 (via Transport)', 'Salesforce Lightning / Aura'],
+        sections: [
+          {
+            key: 'supported',
+            tone: 'success',
+            title: 'Converted natively',
+            unitSingular: 'capability',
+            unitPlural: 'capabilities',
+            preview: 'HAR 1.2 requests, 2-HAR correlation diff, step transactions, concurrency',
+            items: [
+              { id: 'har-http', label: 'HAR 1.2 request & response pairs', detail: 'Headers, cookies, bodies, status assertions, and correlation extractors' },
+              { id: 'har-diff', label: '2-HAR session comparison', detail: 'Isolates dynamic session tokens and record IDs across matched captures' },
+              { id: 'har-sf', label: 'Salesforce Lightning / Aura framing', detail: 'Hoists login/logout, decodes Aura envelopes, and groups parallel requests' },
+            ],
+          },
+          {
+            key: 'review_required',
+            tone: 'warning',
+            title: 'Review required',
+            unitSingular: 'case',
+            unitPlural: 'cases',
+            preview: 'Unexported POST bodies, truncated captures, recorded credentials',
+            items: [
+              { id: 'har-body', label: 'Requests missing exported bodies', detail: 'Flagged as replay blockers with one-click draft exclusion' },
+              { id: 'har-creds', label: 'Recorded sign-in credentials', detail: 'Migrate into Project Secrets or bind secret references before replay' },
+            ],
+          },
+        ],
+      }
+    case 'wsdl':
+      return {
+        subtitle: 'WSDL 1.1 / SOAP service definition import into executable SOAP actions',
+        supportedProtocols: ['SOAP 1.1', 'SOAP 1.2'],
+        sections: [
+          {
+            key: 'supported',
+            tone: 'success',
+            title: 'Converted natively',
+            unitSingular: 'construct',
+            unitPlural: 'constructs',
+            preview: 'SOAP bindings, operations, envelope templates, SOAPAction headers',
+            items: [
+              { id: 'wsdl-ops', label: 'PortType & Binding operations', detail: 'Generates one SOAP action per bound operation with sample XML payload' },
+              { id: 'wsdl-ver', label: 'SOAP 1.1 & SOAP 1.2 envelopes', detail: 'Configures envelope namespace and SOAPAction header automatically' },
+            ],
+          },
+          {
+            key: 'review_required',
+            tone: 'warning',
+            title: 'Review required',
+            unitSingular: 'construct',
+            unitPlural: 'constructs',
+            preview: 'External XSD imports, WS-Security headers, concrete endpoint URLs',
+            items: [
+              { id: 'wsdl-xsd', label: 'External XSD schema imports', detail: 'Remote schema locations are not fetched; populate placeholder fields before replay' },
+              { id: 'wsdl-wsse', label: 'WS-Security & mTLS policies', detail: 'Bind credentials and TLS settings under Credentials and Runtime settings' },
+            ],
+          },
+        ],
+      }
+    case 'recorder-export':
+      return {
+        subtitle: 'Chrome DevTools Recorder JSON and Playwright script import into Browser VUsers',
+        supportedProtocols: ['Browser (Playwright / Chromium replay)'],
+        sections: [
+          {
+            key: 'supported',
+            tone: 'success',
+            title: 'Converted natively',
+            unitSingular: 'step',
+            unitPlural: 'steps',
+            preview: 'Navigate, click, fill/change, key events, multi-selector fallbacks',
+            items: [
+              { id: 'rec-steps', label: 'Navigation & interaction steps', detail: 'Maps navigate, click, fill, select, press, and waitForElement actions' },
+              { id: 'rec-sel', label: 'Selector candidate ranking', detail: 'Preserves ARIA role, CSS, XPath, and text fallback candidates for self-heal' },
+            ],
+          },
+          {
+            key: 'review_required',
+            tone: 'warning',
+            title: 'Review required',
+            unitSingular: 'step',
+            unitPlural: 'steps',
+            preview: 'Custom JS assertions, cross-origin frames, file downloads',
+            items: [
+              { id: 'rec-degraded', label: 'Degraded or imperative script steps', detail: 'Listed in Recorder Step Mapping for manual review before saving' },
+            ],
+          },
+        ],
+      }
+    default:
+      return null
+  }
+}
+
+function buildProtocolImportCoverageData(
+  kind: ImportKind,
+  support: SourceImportSupportState | null,
+): ImportCoverageData | null {
+  if (!support) return fallbackProtocolCoverageData(kind)
   const sections = summarizeSourceImportCoverage(support.entries)
-  const protocolTargets = sourceImportProtocolTargets[kind] || []
-  if (sections.length === 0) return null
-  return (
-    <ImportCoverageButton
-      title="Import Coverage"
-      subtitle="Supported protocols and limitations"
-      triggerAriaLabel={`${copy[kind].title} coverage`}
-    >
-      {protocolTargets.length > 0 && (
-        <div className="source-import-protocol-card">
-          <span className="source-import-coverage-label">Supported protocols</span>
-          <strong>{protocolTargets.join(' • ')}</strong>
-        </div>
-      )}
-      <div className="source-import-coverage-grid">
-        {sections.map(section => (
-          <div className={`source-import-coverage-card coverage-${section.key}`} key={section.key}>
-            <span className="source-import-coverage-label">{section.title}</span>
-            <strong>{section.items.length} {section.items.length === 1 ? 'construct' : 'constructs'}</strong>
-            <small>{section.preview}</small>
-          </div>
-        ))}
-      </div>
-      <div className="source-import-coverage-details">
-        <h4>Coverage Details</h4>
-        {sections.map(section => (
-          <details key={section.key} data-coverage={section.key}>
-            <summary>{section.title} ({section.items.length})</summary>
-            <p className="source-import-coverage-hint">{section.hint}</p>
-            <ul>
-              {section.items.map(entry => (
-                <li key={entry.id}>
-                  <strong>{entry.construct}</strong>
-                  {entry.notes ? <> — {entry.notes}</> : null}
-                </li>
-              ))}
-            </ul>
-          </details>
-        ))}
-        {support.notes.length > 0 && (
-          <details data-coverage="notes">
-            <summary>Importer Notes ({support.notes.length})</summary>
-            <ul>{support.notes.map((note, index) => <li key={`source-import-note-${index}`}>{note}</li>)}</ul>
-          </details>
-        )}
-      </div>
-    </ImportCoverageButton>
-  )
+  if (sections.length === 0 && support.notes.length === 0) return fallbackProtocolCoverageData(kind)
+  return {
+    subtitle: 'Supported protocols and limitations',
+    supportedProtocols: sourceImportProtocolTargets[kind] || [],
+    sections: sections.map(section => ({
+      key: section.key,
+      tone: sourceImportCoverageTone(section.key),
+      title: section.title,
+      unitSingular: 'construct',
+      unitPlural: 'constructs',
+      preview: section.preview,
+      hint: section.hint,
+      items: section.items.map(entry => ({
+        id: entry.id,
+        label: entry.construct,
+        detail: entry.notes,
+      })),
+    })),
+    notes: support.notes,
+  }
 }
 
 function salesforceReviewForImport(result?: ProtocolImportResult | null, script?: ScriptDefinition | null): SalesforceReview | null {
@@ -765,6 +856,7 @@ function importDraftHasExpired(result: ProtocolImportResult | null | undefined):
 
 export default function ProtocolAssetImport({ kind, initialFile, initialComparisonFile, initialMode, projectId, folderId, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
   const api = useApi()
+  const hasTopbar = useHasTopbarContributionProvider()
   const navigationGuard = useNavigationGuardRunner()
   const importScenario = useImportScenario(projectId)
   const sourceSecretSessions = useSourceSecretSessionLifecycle(api.discardImportSecretSession)
@@ -973,6 +1065,11 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   allowRecorderDraftSaveRef.current = allowRecorderDraftSave
   const [recorderDraftNotice, setRecorderDraftNotice] = useState('')
   const [sourceImportSupport, setSourceImportSupport] = useState<SourceImportSupportState | null>(null)
+  const importCoverageData = useMemo(
+    () => buildProtocolImportCoverageData(kind, sourceImportSupport),
+    [kind, sourceImportSupport],
+  )
+  usePublishImportCoverage(importCoverageData)
   const [openAPISaveMode, setOpenAPISaveMode] = useState<'create' | 'replace'>('create')
   const [openAPIReplaceMode, setOpenAPIReplaceMode] = useState<'full' | 'merge_by_operation_id'>('full')
   const openAPIReplaceTarget = useReplaceTargetPicker(api, kind, projectId, kind === 'openapi' && openAPISaveMode === 'replace')
@@ -1700,10 +1797,17 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   const cloudTestResult = kind === 'cloudtest' ? result as CloudTestImportResult | null | undefined : undefined
   const harDiff = harSummary?.har_diff
   const harShaping = harShapingApplied(kind === 'har' ? reviewedScript : null, result?.warnings)
+  const railHost = useImportReviewRailHost()
+  const offloadToRail = railHost.hosted
+  const [requestedReviewTab, setRequestedReviewTab] = useState<{ tab: ImportReviewTab; revision: number } | null>(null)
   const toolbarSaveDisabled = operationBusy || settingsEditing || importDraftExpired
   const reviewResultRef = useRef<HTMLDivElement>(null)
   // The review's own Save step prepares credentials before it saves.
   const focusReviewSaveStep = () => {
+    if (offloadToRail) {
+      setRequestedReviewTab(previous => ({ tab: 'credentials', revision: (previous?.revision ?? 0) + 1 }))
+      return
+    }
     const header = reviewResultRef.current?.querySelector<HTMLElement>('.script-import-review-header')
     header?.scrollIntoView({ block: 'start' })
     header?.focus()
@@ -2748,6 +2852,258 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
         ...(confirmationWarnings.length ? { warnings: confirmationWarnings, scriptWarnings: confirmationScriptWarnings } : {}),
       }
     : savedResult
+  const showAsyncAPIInRail = offloadToRail && railHost.reviewPanelVisible && Boolean(result && asyncAPIMultiScript)
+  const latestAsyncAPIRailCallbacksRef = useRef({
+    saveAll: handleSaveAllAsyncAPIScripts,
+    select: selectAsyncAPIReviewScript,
+  })
+  latestAsyncAPIRailCallbacksRef.current = {
+    saveAll: handleSaveAllAsyncAPIScripts,
+    select: selectAsyncAPIReviewScript,
+  }
+  usePublishImportReviewRail(
+    'host',
+    showAsyncAPIInRail
+      ? {
+          active: true,
+          scriptsSection: {
+            title: 'Generated scripts',
+            countLabel: String(generatedScripts.length),
+            listAriaLabel: 'Generated AsyncAPI scripts',
+            selectedId: String(selectedScriptIndex),
+            onSelectById: (id: string) => latestAsyncAPIRailCallbacksRef.current.select(Number(id)),
+            items: visibleAsyncAPIScripts.map((script, visibleIndex) => {
+              const index = asyncAPIScriptPageStart + visibleIndex
+              return {
+                id: String(index),
+                title: script.name,
+                meta: script.protocol,
+                statusLabel: asyncAPISavedScripts[index] ? 'Saved' : undefined,
+                selected: index === selectedScriptIndex,
+                disabled: saveAllPreparing || saveTask.pending || reviewMutationBusy,
+                onSelect: () => latestAsyncAPIRailCallbacksRef.current.select(index),
+              }
+            }),
+            pagination: generatedScripts.length > ASYNCAPI_SCRIPT_PAGE_SIZE ? {
+              ariaLabel: 'Generated AsyncAPI script pages',
+              statusText: `Showing ${asyncAPIScriptPageStart + 1}–${Math.min(asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE, generatedScripts.length)} of ${generatedScripts.length}`,
+              prevLabel: 'Previous scripts',
+              nextLabel: 'Next scripts',
+              prevDisabled: saveAllPreparing || saveTask.pending || reviewMutationBusy || asyncAPIScriptPageStart === 0,
+              nextDisabled: saveAllPreparing || saveTask.pending || reviewMutationBusy || asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE >= generatedScripts.length,
+              onPrev: () => latestAsyncAPIRailCallbacksRef.current.select(Math.max(0, asyncAPIScriptPageStart - ASYNCAPI_SCRIPT_PAGE_SIZE), true),
+              onNext: () => latestAsyncAPIRailCallbacksRef.current.select(asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE, true),
+            } : undefined,
+          },
+          extraTargets: (
+            <div className="import-review-rail-script-actions">
+              <button
+                className="btn btn-secondary btn-sm"
+                type="button"
+                onClick={() => void latestAsyncAPIRailCallbacksRef.current.saveAll()}
+                disabled={importDraftExpired || asyncAPIPendingScriptIndices.length === 0 || saveTask.pending || saveAllPreparing || reviewMutationBusy || Boolean(asyncAPISaveAllDisabledReason)}
+                aria-describedby={asyncAPISaveAllDisabledReason ? 'asyncapi-save-all-disabled-reason' : undefined}
+                title={importDraftExpired
+                  ? 'Re-run the import to obtain a fresh credential-preserving draft before saving.'
+                  : asyncAPISaveAllDisabledReason || undefined}
+              >
+                {saveTask.pending ? 'Saving…' : saveAllPreparing ? 'Preparing credentials…' : asyncAPISaveAllLabel}
+              </button>
+              {asyncAPISaveAllDisabledReason && (
+                <p id="asyncapi-save-all-disabled-reason" className="sample-import-warning" role="status">
+                  <strong>Why Save remaining is unavailable:</strong> {asyncAPISaveAllDisabledReason}
+                </p>
+              )}
+            </div>
+          ),
+        }
+      : null,
+    [
+      showAsyncAPIInRail,
+      result,
+      projectId,
+      folderId,
+      saveChoices,
+      selectedScriptIndex,
+      asyncAPIScriptPageStart,
+      asyncAPISavedScripts,
+      saveAllPreparing,
+      saveTask.pending,
+      reviewMutationBusy,
+      importDraftExpired,
+      asyncAPIPendingScriptIndices.length,
+      asyncAPISaveAllDisabledReason,
+      asyncAPISaveAllLabel,
+    ],
+  )
+
+  const openAPISaveTargetBlock = kind === 'openapi' ? (
+    <div className="sample-import-review-block">
+      <h4>Save target</h4>
+      <div className="sample-import-grid">
+        <label className="sample-import-field">
+          <span>Mode</span>
+          <select value={openAPISaveMode} disabled={saveTargetLocked} onChange={event => setOpenAPISaveMode(event.target.value as 'create' | 'replace')}>
+            <option value="create">Create new script</option>
+            <option value="replace">Replace existing script</option>
+          </select>
+        </label>
+        {openAPISaveMode === 'create' && saveChoices.updateTargetFor(selectedScriptIndex) && (
+          <p className="sample-import-save-target-note">Saving updates the script imported before as a new version (see Imported before). Choose Replace existing script to replace a different one.</p>
+        )}
+        {openAPISaveMode === 'replace' && (
+          <>
+            <label className="sample-import-field">
+              <span>Find script</span>
+              <input
+                type="search" autoComplete="off"
+                value={openAPIReplaceTarget.search}
+                disabled={saveTargetLocked}
+                onChange={event => {
+                  openAPIReplaceTarget.setSearch(event.target.value)
+                  openAPIReplaceTarget.setOffset(0)
+                  openAPIReplaceTarget.setScriptId('')
+                }}
+                placeholder="Search by name or reference"
+              />
+            </label>
+            <label className="sample-import-field">
+              <span>Script</span>
+              <select value={openAPIReplaceTarget.scriptId} disabled={saveTargetLocked} onChange={event => openAPIReplaceTarget.setScriptId(event.target.value)}>
+                <option value="">Select script</option>
+                {openAPIReplaceTarget.scripts.map(script => (
+                  <option key={script.id} value={script.id}>{script.name}</option>
+                ))}
+              </select>
+            </label>
+            <nav className="sample-import-script-pagination" aria-label="OpenAPI replacement script pages">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={saveTargetLocked || openAPIReplaceTarget.offset === 0}
+                onClick={() => {
+                  openAPIReplaceTarget.setOffset(Math.max(0, openAPIReplaceTarget.offset - REPLACE_TARGET_PAGE_SIZE))
+                  openAPIReplaceTarget.setScriptId('')
+                }}
+              >
+                Previous
+              </button>
+              <span>
+                {openAPIReplaceTarget.count === 0
+                  ? 'No matching scripts'
+                  : `Showing ${openAPIReplaceTarget.offset + 1}–${Math.min(openAPIReplaceTarget.offset + openAPIReplaceTarget.scripts.length, openAPIReplaceTarget.count)} of ${openAPIReplaceTarget.count}`}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={saveTargetLocked || openAPIReplaceTarget.offset + openAPIReplaceTarget.scripts.length >= openAPIReplaceTarget.count}
+                onClick={() => {
+                  openAPIReplaceTarget.setOffset(openAPIReplaceTarget.offset + REPLACE_TARGET_PAGE_SIZE)
+                  openAPIReplaceTarget.setScriptId('')
+                }}
+              >
+                Next
+              </button>
+            </nav>
+            <label className="sample-import-field">
+              <span>Replace mode</span>
+              <select value={openAPIReplaceMode} disabled={saveTargetLocked} onChange={event => setOpenAPIReplaceMode(event.target.value as 'full' | 'merge_by_operation_id')}>
+                <option value="full">Full replacement</option>
+                <option value="merge_by_operation_id">Merge by operation id</option>
+              </select>
+            </label>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null
+
+  const postmanSaveTargetBlock = kind === 'postman' ? (
+    <div className="sample-import-review-block">
+      <h4>Save target</h4>
+      <div className="sample-import-grid">
+        <label className="sample-import-field">
+          <span>Mode</span>
+          <select value={postmanSaveMode} disabled={saveTargetLocked} onChange={event => setPostmanSaveMode(event.target.value as 'create' | 'replace')}>
+            <option value="create">Create new script</option>
+            <option value="replace">Replace existing script</option>
+          </select>
+        </label>
+        {postmanSaveMode === 'create' && saveChoices.updateTargetFor(selectedScriptIndex) && (
+          <p className="sample-import-save-target-note">Saving updates the script imported before as a new version (see Imported before). Choose Replace existing script to replace a different one.</p>
+        )}
+        {postmanSaveMode === 'replace' && (
+          <>
+            <label className="sample-import-field">
+              <span>Find script</span>
+              <input
+                type="search" autoComplete="off"
+                value={postmanReplaceTarget.search}
+                disabled={saveTargetLocked}
+                onChange={event => {
+                  postmanReplaceTarget.setSearch(event.target.value)
+                  postmanReplaceTarget.setOffset(0)
+                  postmanReplaceTarget.setScriptId('')
+                }}
+                placeholder="Search by name or reference"
+              />
+            </label>
+            <label className="sample-import-field">
+              <span>Script</span>
+              <select value={postmanReplaceTarget.scriptId} disabled={saveTargetLocked} onChange={event => postmanReplaceTarget.setScriptId(event.target.value)}>
+                <option value="">Select script</option>
+                {postmanReplaceTarget.scripts.map(script => (
+                  <option key={script.id} value={script.id}>{script.name}</option>
+                ))}
+              </select>
+            </label>
+            <nav className="sample-import-script-pagination" aria-label="Postman replacement script pages">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={saveTargetLocked || postmanReplaceTarget.offset === 0}
+                onClick={() => {
+                  postmanReplaceTarget.setOffset(Math.max(0, postmanReplaceTarget.offset - REPLACE_TARGET_PAGE_SIZE))
+                  postmanReplaceTarget.setScriptId('')
+                }}
+              >
+                Previous
+              </button>
+              <span>
+                {postmanReplaceTarget.count === 0
+                  ? 'No matching scripts'
+                  : `Showing ${postmanReplaceTarget.offset + 1}–${Math.min(postmanReplaceTarget.offset + postmanReplaceTarget.scripts.length, postmanReplaceTarget.count)} of ${postmanReplaceTarget.count}`}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={saveTargetLocked || postmanReplaceTarget.offset + postmanReplaceTarget.scripts.length >= postmanReplaceTarget.count}
+                onClick={() => {
+                  postmanReplaceTarget.setOffset(postmanReplaceTarget.offset + REPLACE_TARGET_PAGE_SIZE)
+                  postmanReplaceTarget.setScriptId('')
+                }}
+              >
+                Next
+              </button>
+            </nav>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null
+
+  const conversionDetailsFacts = stats
+    ? Object.entries(stats)
+        .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+        .map(([key, value]) => {
+          const text = key.replace(/_/g, ' ')
+          return {
+            label: offloadToRail ? text.charAt(0).toUpperCase() + text.slice(1) : text,
+            value,
+          }
+        })
+    : []
+
   return (
     <div className="sample-import">
       <ImportSaveConfirmation
@@ -2764,8 +3120,10 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
       />
       <div className="sample-import-header">
         <div>
-          <h2>{labels.title}</h2>
-          <p className="sample-import-subtitle">{labels.subtitle}</p>
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>{labels.title}</h2>
+          {(!offloadToRail || !result) && (
+            <p className="sample-import-subtitle">{labels.subtitle}</p>
+          )}
         </div>
         <div className="sample-import-actions compact">
           {kind === 'har' && <HarCaptureGuideButton />}
@@ -2778,13 +3136,15 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
         </div>
       </div>
 
-      <ImportWorkflowGuide stage={savedResult ? 'saved' : result ? 'review' : 'source'} />
+      {(!offloadToRail || !result) && (
+        <ImportWorkflowGuide stage={savedResult ? 'saved' : result ? 'review' : 'source'} />
+      )}
 
       <details className="import-source-setup" open={!result}>
         <summary>{kind === 'har' ? 'Source & conversion options — option changes wait for Re-inspect HARs' : 'Source & conversion options — changing these requires a new review'}</summary>
       <div className="sample-import-card" aria-busy={convertTask.pending || undefined}>
-        <div className="sample-import-grid">
-          <div className="sample-import-field sample-import-span-2">
+        <div className="sample-import-grid two-col">
+          <div className="sample-import-field sample-import-span-2" data-help-topic="import.source_file">
             <span>File</span>
             <ImportDropzone
               accept={labels.accept}
@@ -2810,7 +3170,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           </div>
           {kind === 'postman' && (
             <>
-              <div className="sample-import-field sample-import-span-2">
+              <div className="sample-import-field sample-import-span-2" data-help-topic="import.postman_environment">
                 <span>Environment File</span>
                 <ImportDropzone
                   accept={POSTMAN_ENVIRONMENT_ACCEPT}
@@ -2823,43 +3183,43 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   workingLabel={sourceWorkingLabel(postmanEnvironmentFile)}
                 />
               </div>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.postman_think_time">
                 <span>Default think time (ms)</span>
                 <input type="number" min={0} value={postmanThinkTimeMs} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setPostmanThinkTimeMs(Math.max(0, Number(event.target.value) || 0)) }} />
               </label>
-              <label className="sample-toggle">
+              <label className="sample-toggle" data-help-topic="import.postman_assertions">
                 <input type="checkbox" checked={postmanIncludeAssertions} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setPostmanIncludeAssertions(event.target.checked) }} />
                 Add status assertions
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Bind detected parameters to a generated CSV data source so each virtual user replays with varying data.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.postman_data_source" title="Bind detected parameters to a generated CSV data source so each virtual user replays with varying data.">
                 <input type="checkbox" checked={postmanUseDataSource} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setPostmanUseDataSource(event.target.checked) }} />
                 Generate parameter data source
               </label>
             </>
           )}
           {supportsScriptName && (
-            <label className="sample-import-field">
+            <label className="sample-import-field" data-help-topic="import.script_name">
               <span>Script Name</span>
               <input value={name} disabled={scriptNameLocked} onChange={event => handleScriptNameChange(event.target.value, true)} placeholder={scriptNamePlaceholder(kind)} />
             </label>
           )}
           {supportsBaseURL && (
-            <label className="sample-import-field">
+            <label className="sample-import-field" data-help-topic="import.base_url">
               <span>Base URL Override</span>
               <input value={baseURL} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setBaseURL(event.target.value) }} placeholder="https://api.example.com" />
             </label>
           )}
           {kind === 'asyncapi' && (
             <>
-              <label className="sample-import-field">
-                <span>Broker Override</span>
+              <label className="sample-import-field" data-help-topic="import.asyncapi_brokers">
+                <span>Broker override</span>
                 <input value={asyncAPIBrokers} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIBrokers(event.target.value) }} placeholder="broker-a:9092, broker-b:9092" />
               </label>
-              <label className="sample-import-field">
-                <span>Channel Filter</span>
+              <label className="sample-import-field" data-help-topic="import.asyncapi_channels">
+                <span>Channel filter</span>
                 <input value={asyncAPIChannels} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIChannels(event.target.value) }} placeholder="orders.created, payments.*" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Serialization</span>
                 <select value={asyncAPISerialization} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISerialization(event.target.value) }}>
                   <option value="">From spec / raw</option>
@@ -2867,34 +3227,34 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   <option value="avro">Avro</option>
                 </select>
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Schema Registry URL</span>
                 <input value={asyncAPISchemaRegistryURL} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISchemaRegistryURL(event.target.value) }} placeholder="https://registry.example.com" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Schema ID</span>
                 <input type="number" min={0} value={asyncAPISchemaID} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISchemaID(event.target.value) }} placeholder="42" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Subject</span>
                 <input value={asyncAPISubject} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISubject(event.target.value) }} placeholder="orders-value" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.postman_think_time">
                 <span>Think time (ms)</span>
                 <input type="number" min={0} value={asyncAPIThinkTimeMs} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIThinkTimeMs(Math.max(0, Number(event.target.value) || 0)) }} />
               </label>
-              <label className="sample-toggle">
+              <label className="sample-toggle" data-help-topic="import.asyncapi_mock">
                 <input type="checkbox" checked={asyncAPIMock} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIMock(event.target.checked) }} />
                 Use mock broker
               </label>
-              <label className="sample-toggle">
+              <label className="sample-toggle" data-help-topic="import.postman_assertions">
                 <input type="checkbox" checked={asyncAPIIncludeAssertions} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIIncludeAssertions(event.target.checked) }} />
                 Include replay assertions
               </label>
             </>
           )}
           {kind === 'wsdl' && (
-            <label className="sample-import-field">
+            <label className="sample-import-field" data-help-topic="import.soap_version">
               <span>SOAP version</span>
               <select value={soapVersion} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setSoapVersion(event.target.value) }}>
                 <option value="1.1">SOAP 1.1</option>
@@ -2904,7 +3264,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           )}
           {kind === 'har' && (
             <>
-              <div className="sample-import-field sample-import-span-2">
+              <div className="sample-import-field sample-import-span-2" data-help-topic="import.har_comparison">
                 <span>Comparison HAR (optional)</span>
                 <ImportDropzone
                   accept={labels.accept}
@@ -2920,38 +3280,40 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 {/* Said before the upload, so the duplicate is not sent twice. */}
                 {duplicateHARWarning && !result && <p className="sample-import-warning" role="status">{duplicateHARWarning}</p>}
               </div>
-              <label className="sample-import-field">
-                <span>Retention Days</span>
+              <label className="sample-import-field" data-help-topic="import.har_retention_days">
+                <span>Retention days</span>
                 <input type="number" min={1} value={retentionDays} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setRetentionDays(Math.max(1, Number(event.target.value) || 1)) }} />
               </label>
-              <label className="sample-toggle sample-import-span-2">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_include_static">
                 <input type="checkbox" checked={includeStaticAssets} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setIncludeStaticAssets(event.target.checked) }} />
                 Include static assets
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Split the recording into user steps at each recorded pause longer than the think-time threshold, and time each step as a transaction named for its page. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_step_transactions" title="Split the recording into user steps at each recorded pause longer than the think-time threshold, and time each step as a transaction named for its page. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
                 <input type="checkbox" ref={element => { if (element) element.indeterminate = stepTransactions === undefined && !result }} checked={stepTransactions ?? harShaping.stepTransactions} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setStepTransactions(event.target.checked) }} />
                 Time each user step as a transaction{stepTransactions === undefined && !result ? ' (automatic for Salesforce recordings)' : ''}
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Group consecutive requests the browser had in flight at the same time and replay each group concurrently, as the recording sent them, instead of one after another. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_concurrency" title="Group consecutive requests the browser had in flight at the same time and replay each group concurrently, as the recording sent them, instead of one after another. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
                 <input type="checkbox" ref={element => { if (element) element.indeterminate = recordedConcurrency === undefined && !result }} checked={recordedConcurrency ?? harShaping.recordedConcurrency} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setRecordedConcurrency(event.target.checked) }} />
                 Replay parallel browser requests concurrently{recordedConcurrency === undefined && !result ? ' (automatic for Salesforce-aware recordings)' : ''}
               </label>
-              <label className="sample-toggle sample-import-span-2" title={includeStaticAssets
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_filter_telemetry" title={includeStaticAssets
                 ? 'Including static assets keeps every recorded request, telemetry beacons among them. Clear Include static assets to filter beacons.'
                 : 'Exclude browser telemetry beacons such as Salesforce Aura InstrumentationBeacon and o11y client-monitoring POSTs that add noise and unexported-body replay blockers.'}>
                 <input type="checkbox" checked={filterClientTelemetry && !includeStaticAssets} disabled={sourceMutationLocked || includeStaticAssets} onChange={event => { stageConversionOptionChange(); setFilterClientTelemetry(event.target.checked) }} />
                 Filter client telemetry beacons{includeStaticAssets ? ' (off while static assets are included)' : ''}
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Import the complete entries of a HAR file that was cut off partway through. The script ends where the capture was cut.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_salvage" title="Import the complete entries of a HAR file that was cut off partway through. The script ends where the capture was cut.">
                 <input type="checkbox" checked={salvageTruncatedHAR} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setSalvageTruncatedHAR(event.target.checked) }} />
                 Recover the complete entries of a truncated HAR
               </label>
-              <HTTPVersionModeField className="sample-import-field sample-import-span-2" value={harHTTPVersionMode} disabled={sourceMutationLocked}
-                onChange={mode => { stageConversionOptionChange(); setHARHTTPVersionMode(mode) }} />
+              <div className="sample-import-span-2" data-help-topic="import.http_version_mode">
+                <HTTPVersionModeField className="sample-import-field" value={harHTTPVersionMode} disabled={sourceMutationLocked}
+                  onChange={mode => { stageConversionOptionChange(); setHARHTTPVersionMode(mode) }} />
+              </div>
             </>
           )}
           {supportsAgentforceTransform && file && (
-            <label className="sample-toggle sample-import-span-2" title="If an Agentforce Agent API conversation is detected, rewrite the script to acquire an OAuth2 token, correlate the session id, consume SSE, and end the session.">
+            <label className="sample-toggle sample-import-span-2" data-help-topic="import.agentforce" title="If an Agentforce Agent API conversation is detected, rewrite the script to acquire an OAuth2 token, correlate the session id, consume SSE, and end the session.">
               <input type="checkbox" checked={agentforceReplayReady} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setAgentforceReplayReady(event.target.checked) }} />
               Make Agentforce replay-ready (if an Agent API flow is detected)
             </label>
@@ -2988,10 +3350,6 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
       <div className="sr-only" role="status">{showConversionNotice ? conversionNotice : ''}</div>
       {showConversionNotice && <p className="sample-import-muted" aria-hidden="true">{conversionNotice}</p>}
 
-      {sourceImportSupportHasLimitations(sourceImportSupport) && (
-        <SourceImportCoveragePanel kind={kind} support={sourceImportSupport} />
-      )}
-
 
       {result && reviewedScript && (
         <div className={`sample-import-result${kind === 'har' ? ' har-stage2-scope' : ''}`} ref={reviewResultRef}>
@@ -3009,8 +3367,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               </label>
               {salesforceReview?.detected ? (
                 <div className="har-stage2-profile" role="group" aria-label="Conversion profile">
-                  <button type="button" className="btn btn-sm" aria-pressed={harSalesforceNative} disabled={harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(true)}>Salesforce-aware HTTP (Recommended)</button>
-                  <button type="button" className="btn btn-sm" aria-pressed={!harSalesforceNative} disabled={!harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(false)}>Generic HAR</button>
+                  <button type="button" className="btn btn-secondary btn-sm" aria-pressed={harSalesforceNative} disabled={harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(true)}>Salesforce-aware HTTP (Recommended)</button>
+                  <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!harSalesforceNative} disabled={!harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(false)}>Generic HAR</button>
                 </div>
               ) : (
                 <span className="tag-chip">Profile: Standard HTTP HAR</span>
@@ -3019,7 +3377,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               {harOptionsStaged && (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={reinspectHARs} disabled={operationBusy || !file || projectScopeRequired} title="Conversion options changed since this review. Re-inspecting replaces the review.">Re-inspect HARs</button>
               )}
-              {!savedResult && (
+              {!savedResult && (!offloadToRail || secretBindingRequirements.length > 0) && (
                 <div className={`har-stage2-save${secretBindingRequirements.length === 0 ? ' script-import-review-actions' : ''}`} role="group" aria-label="Save reviewed draft">
                   {secretBindingRequirements.length > 0 ? (
                     <button type="button" className="btn btn-primary btn-sm" onClick={focusReviewSaveStep}>Choose credentials to save</button>
@@ -3041,8 +3399,15 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           )}
           <ScriptImportReview
             tabbed
+            requestedTab={requestedReviewTab}
+            extraSaveTargets={offloadToRail && (openAPISaveTargetBlock || postmanSaveTargetBlock) ? <>{openAPISaveTargetBlock}{postmanSaveTargetBlock}</> : undefined}
+            extraSaveTargetsKey={offloadToRail && (kind === 'openapi' || kind === 'postman')
+              ? `${kind}:${openAPISaveMode}:${openAPIReplaceMode}:${openAPIReplaceTarget.search}:${openAPIReplaceTarget.scriptId}:${openAPIReplaceTarget.offset}:${openAPIReplaceTarget.count}:${openAPIReplaceTarget.scripts.map(s => s.id).join(',')}:${postmanSaveMode}:${postmanReplaceTarget.search}:${postmanReplaceTarget.scriptId}:${postmanReplaceTarget.offset}:${postmanReplaceTarget.count}:${postmanReplaceTarget.scripts.map(s => s.id).join(',')}:${saveTargetLocked}:${Boolean(saveChoices.updateTargetFor(selectedScriptIndex))}`
+              : undefined}
+            extraReferenceContent={offloadToRail && kind !== 'har' ? <ImportConversionDetails facts={conversionDetailsFacts} /> : undefined}
+            extraReferenceKey={offloadToRail && kind !== 'har' ? conversionDetailsFacts.map(fact => `${fact.label}:${fact.value}`).join('|') : undefined}
             existingScripts={{ choices: saveChoices, labels: generatedScripts.map(script => script.name) }}
-            batchControls={<> {kind === 'asyncapi' && generatedScripts.length > 1 && (
+            batchControls={!showAsyncAPIInRail ? <> {kind === 'asyncapi' && generatedScripts.length > 1 && (
               <div className="sample-import-review-block">
                 <h4>Generated scripts</h4>
                 {generatedScripts.length > ASYNCAPI_SCRIPT_PAGE_SIZE && (
@@ -3110,11 +3475,11 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   </p>
                 )}
               </div>
-            )} </>}
+            )} </> : undefined}
             title={reviewMode === 'validation' ? 'Validation Review' : 'Review Generated Script'}
             reviewGeneration={reviewScope}
             subtitleInline={kind === 'har'}
-            hideHeaderActions={kind === 'har' && secretBindingRequirements.length === 0 && !savedResult}
+            hideHeaderActions={!offloadToRail && kind === 'har' && secretBindingRequirements.length === 0 && !savedResult}
             showOriginalDiagnostics={kind !== 'har'}
             subtitle={savedResult && !asyncAPIMultiScript ? 'Saved to the script library. Open a saved script above or import more files.' : `${countLabel(actionCount, 'action')} generated from ${generatedFromLabel(kind)}.${reviewMode === 'validation' ? ` This preview came from a dry-run validation; nothing has been saved.${kind === 'har' ? ' A saved validation draft keeps no full source text and cannot move recorded credentials into project secrets; use Inspect & review to save with both.' : ' You can still save the reviewed script if the output looks correct.'}` : ''}`}
             saveLabel={savedResult && !asyncAPIMultiScript ? 'Saved to script library' : asyncAPISelectedSaveLabel || cloudTestSaveLabel || ((kind === 'postman' && postmanSaveMode === 'replace') || (kind === 'openapi' && openAPISaveMode === 'replace') ? 'Replace script' : 'Save draft')}
@@ -3336,155 +3701,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 )}
               </div>
             )}
-            {kind === 'openapi' && (
-              <div className="sample-import-review-block">
-                <h4>Save Target</h4>
-                <div className="sample-import-grid">
-                  <label className="sample-import-field">
-                    <span>Mode</span>
-                    <select value={openAPISaveMode} disabled={saveTargetLocked} onChange={event => setOpenAPISaveMode(event.target.value as 'create' | 'replace')}>
-                      <option value="create">Create new script</option>
-                      <option value="replace">Replace existing script</option>
-                    </select>
-                  </label>
-                  {openAPISaveMode === 'create' && saveChoices.updateTargetFor(selectedScriptIndex) && (
-                    <p className="sample-import-save-target-note">Saving updates the script imported before as a new version (see Imported before). Choose Replace existing script to replace a different one.</p>
-                  )}
-                  {openAPISaveMode === 'replace' && (
-                    <>
-                      <label className="sample-import-field">
-                        <span>Find script</span>
-                        <input
-                          type="search" autoComplete="off"
-                          value={openAPIReplaceTarget.search}
-                          disabled={saveTargetLocked}
-                          onChange={event => {
-                            openAPIReplaceTarget.setSearch(event.target.value)
-                            openAPIReplaceTarget.setOffset(0)
-                            openAPIReplaceTarget.setScriptId('')
-                          }}
-                          placeholder="Search by name or reference"
-                        />
-                      </label>
-                      <label className="sample-import-field">
-                        <span>Script</span>
-                        <select value={openAPIReplaceTarget.scriptId} disabled={saveTargetLocked} onChange={event => openAPIReplaceTarget.setScriptId(event.target.value)}>
-                          <option value="">Select script</option>
-                          {openAPIReplaceTarget.scripts.map(script => (
-                            <option key={script.id} value={script.id}>{script.name}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <nav className="sample-import-script-pagination" aria-label="OpenAPI replacement script pages">
-                        <button
-                          type="button"
-                          disabled={saveTargetLocked || openAPIReplaceTarget.offset === 0}
-                          onClick={() => {
-                            openAPIReplaceTarget.setOffset(Math.max(0, openAPIReplaceTarget.offset - REPLACE_TARGET_PAGE_SIZE))
-                            openAPIReplaceTarget.setScriptId('')
-                          }}
-                        >
-                          Previous
-                        </button>
-                        <span>
-                          {openAPIReplaceTarget.count === 0
-                            ? 'No matching scripts'
-                            : `Showing ${openAPIReplaceTarget.offset + 1}–${Math.min(openAPIReplaceTarget.offset + openAPIReplaceTarget.scripts.length, openAPIReplaceTarget.count)} of ${openAPIReplaceTarget.count}`}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={saveTargetLocked || openAPIReplaceTarget.offset + openAPIReplaceTarget.scripts.length >= openAPIReplaceTarget.count}
-                          onClick={() => {
-                            openAPIReplaceTarget.setOffset(openAPIReplaceTarget.offset + REPLACE_TARGET_PAGE_SIZE)
-                            openAPIReplaceTarget.setScriptId('')
-                          }}
-                        >
-                          Next
-                        </button>
-                      </nav>
-                      <label className="sample-import-field">
-                        <span>Replace Mode</span>
-                        <select value={openAPIReplaceMode} disabled={saveTargetLocked} onChange={event => setOpenAPIReplaceMode(event.target.value as 'full' | 'merge_by_operation_id')}>
-                          <option value="full">Full replacement</option>
-                          <option value="merge_by_operation_id">Merge by operation id</option>
-                        </select>
-                      </label>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-            {kind === 'postman' && (
-              <div className="sample-import-review-block">
-                <h4>Save Target</h4>
-                <div className="sample-import-grid">
-                  <label className="sample-import-field">
-                    <span>Mode</span>
-                    <select value={postmanSaveMode} disabled={saveTargetLocked} onChange={event => setPostmanSaveMode(event.target.value as 'create' | 'replace')}>
-                      <option value="create">Create new script</option>
-                      <option value="replace">Replace existing script</option>
-                    </select>
-                  </label>
-                  {postmanSaveMode === 'create' && saveChoices.updateTargetFor(selectedScriptIndex) && (
-                    <p className="sample-import-save-target-note">Saving updates the script imported before as a new version (see Imported before). Choose Replace existing script to replace a different one.</p>
-                  )}
-                  {postmanSaveMode === 'replace' && (
-                    <>
-                      <label className="sample-import-field">
-                        <span>Find script</span>
-                        <input
-                          type="search" autoComplete="off"
-                          value={postmanReplaceTarget.search}
-                          disabled={saveTargetLocked}
-                          onChange={event => {
-                            postmanReplaceTarget.setSearch(event.target.value)
-                            postmanReplaceTarget.setOffset(0)
-                            postmanReplaceTarget.setScriptId('')
-                          }}
-                          placeholder="Search by name or reference"
-                        />
-                      </label>
-                      <label className="sample-import-field">
-                        <span>Script</span>
-                        <select value={postmanReplaceTarget.scriptId} disabled={saveTargetLocked} onChange={event => postmanReplaceTarget.setScriptId(event.target.value)}>
-                          <option value="">Select script</option>
-                          {postmanReplaceTarget.scripts.map(script => (
-                            <option key={script.id} value={script.id}>{script.name}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <nav className="sample-import-script-pagination" aria-label="Postman replacement script pages">
-                        <button
-                          type="button"
-                          disabled={saveTargetLocked || postmanReplaceTarget.offset === 0}
-                          onClick={() => {
-                            postmanReplaceTarget.setOffset(Math.max(0, postmanReplaceTarget.offset - REPLACE_TARGET_PAGE_SIZE))
-                            postmanReplaceTarget.setScriptId('')
-                          }}
-                        >
-                          Previous
-                        </button>
-                        <span>
-                          {postmanReplaceTarget.count === 0
-                            ? 'No matching scripts'
-                            : `Showing ${postmanReplaceTarget.offset + 1}–${Math.min(postmanReplaceTarget.offset + postmanReplaceTarget.scripts.length, postmanReplaceTarget.count)} of ${postmanReplaceTarget.count}`}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={saveTargetLocked || postmanReplaceTarget.offset + postmanReplaceTarget.scripts.length >= postmanReplaceTarget.count}
-                          onClick={() => {
-                            postmanReplaceTarget.setOffset(postmanReplaceTarget.offset + REPLACE_TARGET_PAGE_SIZE)
-                            postmanReplaceTarget.setScriptId('')
-                          }}
-                        >
-                          Next
-                        </button>
-                      </nav>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
+            {(!offloadToRail || !railHost.reviewPanelVisible) && openAPISaveTargetBlock}
+            {(!offloadToRail || !railHost.reviewPanelVisible) && postmanSaveTargetBlock}
 
             {kind === 'har' && reviewedScript && (
               <HarCorrelationStudio
@@ -3683,10 +3901,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 ) : null}
               </div>
             )}
-            {kind !== 'har' && (
-              <ImportConversionDetails facts={stats ? Object.entries(stats)
-                .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
-                .map(([key, value]) => ({ label: key.replace(/_/g, ' '), value })) : []} />
+            {(!offloadToRail || !railHost.reviewPanelVisible) && kind !== 'har' && (
+              <ImportConversionDetails facts={conversionDetailsFacts} />
             )}
           </ScriptImportReview>
         </div>

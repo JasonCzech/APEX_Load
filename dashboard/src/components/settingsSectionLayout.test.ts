@@ -26,6 +26,7 @@ describe('settingsSectionLayout', () => {
     expect(mergeSettingsOrder(['projects', 'general'])).toEqual([
       'general',
       'thresholds',
+      'metric-slas',
       'capacity',
       'domains',
       'feature-access',
@@ -39,6 +40,7 @@ describe('settingsSectionLayout', () => {
     expect(mergeSettingsOrder(['general', 'thresholds', 'capacity', 'applications', 'projects', 'data-pools', 'integrations'] as never)).toEqual([
       'general',
       'thresholds',
+      'metric-slas',
       'capacity',
       'domains',
       'feature-access',

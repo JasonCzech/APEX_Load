@@ -680,6 +680,33 @@ func (o *sqliteStoreOverlay) CheckBrowserAcceptanceDependencies(a0 *storage.Feat
 	return o.base().CheckBrowserAcceptanceDependencies(a0)
 }
 
+func (o *sqliteStoreOverlay) CheckScaleOutDisableBlockersContext(a0 context.Context) (storage.ScaleOutDisableBlockers, error) {
+	if fake, ok := o.fake.(interface {
+		CheckScaleOutDisableBlockersContext(context.Context) (storage.ScaleOutDisableBlockers, error)
+	}); ok {
+		return fake.CheckScaleOutDisableBlockersContext(a0)
+	}
+	return o.base().CheckScaleOutDisableBlockersContext(a0)
+}
+
+func (o *sqliteStoreOverlay) CheckTestDeletionAllowedForSlot(a0 string, a1 int) (storage.LeaseFencedDeleteResult, error) {
+	if fake, ok := o.fake.(interface {
+		CheckTestDeletionAllowedForSlot(string, int) (storage.LeaseFencedDeleteResult, error)
+	}); ok {
+		return fake.CheckTestDeletionAllowedForSlot(a0, a1)
+	}
+	return o.base().CheckTestDeletionAllowedForSlot(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) CheckWorkerSlotEmptinessContext(a0 context.Context, a1 int) (storage.WorkerSlotEmptiness, error) {
+	if fake, ok := o.fake.(interface {
+		CheckWorkerSlotEmptinessContext(context.Context, int) (storage.WorkerSlotEmptiness, error)
+	}); ok {
+		return fake.CheckWorkerSlotEmptinessContext(a0, a1)
+	}
+	return o.base().CheckWorkerSlotEmptinessContext(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ClaimAdminSupportRequestDeliveryAttempt(a0 context.Context, a1 string, a2 int, a3 time.Time, a4 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ClaimAdminSupportRequestDeliveryAttempt(context.Context, string, int, time.Time, time.Time) (bool, error)
@@ -887,6 +914,15 @@ func (o *sqliteStoreOverlay) ClaimReplayArtifactCleanupAfter(a0 context.Context,
 	return o.base().ClaimReplayArtifactCleanupAfter(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ClaimReportAutoOutput(a0 string, a1 string, a2 string, a3 time.Duration) (*storage.ReportAutoOutput, bool, error) {
+	if fake, ok := o.fake.(interface {
+		ClaimReportAutoOutput(string, string, string, time.Duration) (*storage.ReportAutoOutput, bool, error)
+	}); ok {
+		return fake.ClaimReportAutoOutput(a0, a1, a2, a3)
+	}
+	return o.base().ClaimReportAutoOutput(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ClaimReverseGeneratorIdentity(a0 string, a1 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ClaimReverseGeneratorIdentity(string, string) (bool, error)
@@ -894,6 +930,15 @@ func (o *sqliteStoreOverlay) ClaimReverseGeneratorIdentity(a0 string, a1 string)
 		return fake.ClaimReverseGeneratorIdentity(a0, a1)
 	}
 	return o.base().ClaimReverseGeneratorIdentity(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ClaimReverseGeneratorIdentityIfTargetExists(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		ClaimReverseGeneratorIdentityIfTargetExists(string, string) (bool, error)
+	}); ok {
+		return fake.ClaimReverseGeneratorIdentityIfTargetExists(a0, a1)
+	}
+	return o.base().ClaimReverseGeneratorIdentityIfTargetExists(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) ClaimRunArchiveCollectionAttempt(a0 string, a1 string, a2 int, a3 string, a4 string) (bool, error) {
@@ -1056,6 +1101,15 @@ func (o *sqliteStoreOverlay) CommitImportBatch(a0 *storage.ImportBatchCommit) (*
 	return o.base().CommitImportBatch(a0)
 }
 
+func (o *sqliteStoreOverlay) CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 int64, a4 storage.ControllerScaleState) (bool, bool, storage.ControllerScaleState, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(context.Context, string, uint64, int64, storage.ControllerScaleState) (bool, bool, storage.ControllerScaleState, error)
+	}); ok {
+		return fake.CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) CompareAndSwapAuthoringSession(a0 *storage.AuthoringSession, a1 time.Time, a2 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CompareAndSwapAuthoringSession(*storage.AuthoringSession, time.Time, string) (bool, error)
@@ -1063,6 +1117,15 @@ func (o *sqliteStoreOverlay) CompareAndSwapAuthoringSession(a0 *storage.Authorin
 		return fake.CompareAndSwapAuthoringSession(a0, a1, a2)
 	}
 	return o.base().CompareAndSwapAuthoringSession(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) CompareAndSwapBrowserRecordingSaveLocator(a0 storage.BrowserRecordingSaveLocator, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSwapBrowserRecordingSaveLocator(storage.BrowserRecordingSaveLocator, string) (bool, error)
+	}); ok {
+		return fake.CompareAndSwapBrowserRecordingSaveLocator(a0, a1)
+	}
+	return o.base().CompareAndSwapBrowserRecordingSaveLocator(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) CompareAndSwapExecutionPlan(a0 *storage.ExecutionPlan, a1 int64) (bool, error) {
@@ -1126,6 +1189,24 @@ func (o *sqliteStoreOverlay) CompareAndSwapLibraryImportClaims(a0 string, a1 str
 		return fake.CompareAndSwapLibraryImportClaims(a0, a1)
 	}
 	return o.base().CompareAndSwapLibraryImportClaims(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) CompareAndSwapRunReportAnnotations(a0 storage.RunReportRecord, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSwapRunReportAnnotations(storage.RunReportRecord, string) (bool, error)
+	}); ok {
+		return fake.CompareAndSwapRunReportAnnotations(a0, a1)
+	}
+	return o.base().CompareAndSwapRunReportAnnotations(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) CompareAndSwapRunReportVerdict(a0 storage.RunReportRecord, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSwapRunReportVerdict(storage.RunReportRecord, string) (bool, error)
+	}); ok {
+		return fake.CompareAndSwapRunReportVerdict(a0, a1)
+	}
+	return o.base().CompareAndSwapRunReportVerdict(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) CompareAndSwapScenarioScheduleOccurrence(a0 *storage.ScenarioScheduleOccurrence, a1 int64) (bool, error) {
@@ -1401,6 +1482,24 @@ func (o *sqliteStoreOverlay) CountDataPoolRows(a0 string) (int, error) {
 	return o.base().CountDataPoolRows(a0)
 }
 
+func (o *sqliteStoreOverlay) CountRunIntervalRows(a0 context.Context, a1 string) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		CountRunIntervalRows(context.Context, string) (int64, error)
+	}); ok {
+		return fake.CountRunIntervalRows(a0, a1)
+	}
+	return o.base().CountRunIntervalRows(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) CountRunIntervalRowsWithLatency(a0 context.Context, a1 string) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		CountRunIntervalRowsWithLatency(context.Context, string) (int64, error)
+	}); ok {
+		return fake.CountRunIntervalRowsWithLatency(a0, a1)
+	}
+	return o.base().CountRunIntervalRowsWithLatency(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CountScenarioScheduleOccurrencesByStatus() (map[string]int, error) {
 	if fake, ok := o.fake.(interface {
 		CountScenarioScheduleOccurrencesByStatus() (map[string]int, error)
@@ -1446,6 +1545,15 @@ func (o *sqliteStoreOverlay) CreateCapacityInstanceIntent(a0 *storage.CapacityIn
 	return o.base().CreateCapacityInstanceIntent(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateCapacityInstanceIntentIfLeaseTermHeld(a0 *storage.CapacityInstanceIntent, a1 string, a2 string, a3 string, a4 string, a5 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, string, string, string, string, uint64) (bool, error)
+	}); ok {
+		return fake.CreateCapacityInstanceIntentIfLeaseTermHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().CreateCapacityInstanceIntentIfLeaseTermHeld(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) CreateCloudConnection(a0 *storage.CloudConnection) error {
 	if fake, ok := o.fake.(interface {
 		CreateCloudConnection(*storage.CloudConnection) error
@@ -1455,6 +1563,15 @@ func (o *sqliteStoreOverlay) CreateCloudConnection(a0 *storage.CloudConnection) 
 	return o.base().CreateCloudConnection(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateCloudConnectionIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.CloudConnection) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateCloudConnectionIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection) (bool, error)
+	}); ok {
+		return fake.CreateCloudConnectionIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().CreateCloudConnectionIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) CreateClusterConnection(a0 *storage.ClusterConnection) error {
 	if fake, ok := o.fake.(interface {
 		CreateClusterConnection(*storage.ClusterConnection) error
@@ -1462,6 +1579,15 @@ func (o *sqliteStoreOverlay) CreateClusterConnection(a0 *storage.ClusterConnecti
 		return fake.CreateClusterConnection(a0)
 	}
 	return o.base().CreateClusterConnection(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateClusterConnectionIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ClusterConnection) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateClusterConnectionIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection) (bool, error)
+	}); ok {
+		return fake.CreateClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().CreateClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) CreateConfluenceConnection(a0 *storage.ConfluenceConnection) error {
@@ -1608,6 +1734,15 @@ func (o *sqliteStoreOverlay) CreateExecutionTarget(a0 *storage.ExecutionTarget) 
 	return o.base().CreateExecutionTarget(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateExecutionTargetIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ExecutionTarget) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateExecutionTargetIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget) (bool, error)
+	}); ok {
+		return fake.CreateExecutionTargetIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().CreateExecutionTargetIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) CreateExternalResultImportIfAbsent(a0 *storage.ExternalResultImport) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CreateExternalResultImportIfAbsent(*storage.ExternalResultImport) (bool, error)
@@ -1626,6 +1761,15 @@ func (o *sqliteStoreOverlay) CreateFleetPoolWithMembers(a0 *storage.FleetPool, a
 	return o.base().CreateFleetPoolWithMembers(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) CreateFleetPoolWithMembersIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.FleetPool, a4 []*storage.FleetPoolMember) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateFleetPoolWithMembersIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember) (bool, error)
+	}); ok {
+		return fake.CreateFleetPoolWithMembersIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().CreateFleetPoolWithMembersIfLeaseHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) CreateImportAsset(a0 *storage.ImportAsset) error {
 	if fake, ok := o.fake.(interface {
 		CreateImportAsset(*storage.ImportAsset) error
@@ -1633,6 +1777,15 @@ func (o *sqliteStoreOverlay) CreateImportAsset(a0 *storage.ImportAsset) error {
 		return fake.CreateImportAsset(a0)
 	}
 	return o.base().CreateImportAsset(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateMonitoringCollector(a0 *storage.MonitoringCollector) error {
+	if fake, ok := o.fake.(interface {
+		CreateMonitoringCollector(*storage.MonitoringCollector) error
+	}); ok {
+		return fake.CreateMonitoringCollector(a0)
+	}
+	return o.base().CreateMonitoringCollector(a0)
 }
 
 func (o *sqliteStoreOverlay) CreateOrGetAdminSupportRequest(a0 context.Context, a1 *storage.AdminSupportRequest) (*storage.AdminSupportRequest, bool, error) {
@@ -1741,6 +1894,15 @@ func (o *sqliteStoreOverlay) CreateProvisioningRequestIfAbsent(a0 *storage.Provi
 	return o.base().CreateProvisioningRequestIfAbsent(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateProvisioningRequestIfAbsentIfLeaseTermHeld(a0 context.Context, a1 string, a2 string, a3 uint64, a4 *storage.ProvisioningRequest) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateProvisioningRequestIfAbsentIfLeaseTermHeld(context.Context, string, string, uint64, *storage.ProvisioningRequest) (bool, bool, error)
+	}); ok {
+		return fake.CreateProvisioningRequestIfAbsentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().CreateProvisioningRequestIfAbsentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) CreateRCAAnalysis(a0 string, a1 string, a2 string, a3 []byte, a4 time.Time) (*storage.RCAAnalysis, bool, error) {
 	if fake, ok := o.fake.(interface {
 		CreateRCAAnalysis(string, string, string, []byte, time.Time) (*storage.RCAAnalysis, bool, error)
@@ -1775,6 +1937,24 @@ func (o *sqliteStoreOverlay) CreateRCACritique(a0 storage.RCACritique) (*storage
 		return fake.CreateRCACritique(a0)
 	}
 	return o.base().CreateRCACritique(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateReportDefinition(a0 *storage.StoredReportDefinition) error {
+	if fake, ok := o.fake.(interface {
+		CreateReportDefinition(*storage.StoredReportDefinition) error
+	}); ok {
+		return fake.CreateReportDefinition(a0)
+	}
+	return o.base().CreateReportDefinition(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateReusableBlock(a0 *storage.ReusableBlock) error {
+	if fake, ok := o.fake.(interface {
+		CreateReusableBlock(*storage.ReusableBlock) error
+	}); ok {
+		return fake.CreateReusableBlock(a0)
+	}
+	return o.base().CreateReusableBlock(a0)
 }
 
 func (o *sqliteStoreOverlay) CreateRuntimeSecretProvisioningAttempt(a0 *storage.RuntimeSecretProvisioningAttempt) (bool, error) {
@@ -1971,6 +2151,15 @@ func (o *sqliteStoreOverlay) CreateTestNoteAndArchiveRefresh(a0 *storage.TestNot
 	return o.base().CreateTestNoteAndArchiveRefresh(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateTestNoteAndArchiveRefreshIfLeaseHeld(a0 *storage.TestNote, a1 string, a2 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateTestNoteAndArchiveRefreshIfLeaseHeld(*storage.TestNote, string, string) (bool, error)
+	}); ok {
+		return fake.CreateTestNoteAndArchiveRefreshIfLeaseHeld(a0, a1, a2)
+	}
+	return o.base().CreateTestNoteAndArchiveRefreshIfLeaseHeld(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) DataPoolRowsPageState(a0 string) (string, int, error) {
 	if fake, ok := o.fake.(interface {
 		DataPoolRowsPageState(string) (string, int, error)
@@ -1989,6 +2178,15 @@ func (o *sqliteStoreOverlay) DataPoolRowsRevision(a0 string) (string, int, error
 	return o.base().DataPoolRowsRevision(a0)
 }
 
+func (o *sqliteStoreOverlay) DatabasePoolStats() storage.DatabasePoolStats {
+	if fake, ok := o.fake.(interface {
+		DatabasePoolStats() storage.DatabasePoolStats
+	}); ok {
+		return fake.DatabasePoolStats()
+	}
+	return o.base().DatabasePoolStats()
+}
+
 func (o *sqliteStoreOverlay) DeferAnalysisCleanupJob(a0 storage.AnalysisCleanupJob, a1 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		DeferAnalysisCleanupJob(storage.AnalysisCleanupJob, time.Time) error
@@ -1996,6 +2194,15 @@ func (o *sqliteStoreOverlay) DeferAnalysisCleanupJob(a0 storage.AnalysisCleanupJ
 		return fake.DeferAnalysisCleanupJob(a0, a1)
 	}
 	return o.base().DeferAnalysisCleanupJob(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) DeferReportAutoOutputs(a0 string, a1 time.Duration, a2 time.Duration, a3 string) error {
+	if fake, ok := o.fake.(interface {
+		DeferReportAutoOutputs(string, time.Duration, time.Duration, string) error
+	}); ok {
+		return fake.DeferReportAutoOutputs(a0, a1, a2, a3)
+	}
+	return o.base().DeferReportAutoOutputs(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteApplication(a0 string) error {
@@ -2017,6 +2224,15 @@ func (o *sqliteStoreOverlay) DeleteArchiveFinalizationJob(a0 string) error {
 		return fake.DeleteArchiveFinalizationJob(a0)
 	}
 	return o.base().DeleteArchiveFinalizationJob(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteArchiveFinalizationJobIfLeaseHeld(a0 string, a1 string, a2 string, a3 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, bool, error)
+	}); ok {
+		return fake.DeleteArchiveFinalizationJobIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteArchiveFinalizationJobIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteArchiveFinalizationJobIfToken(a0 string, a1 string) (bool, error) {
@@ -2051,13 +2267,13 @@ func (o *sqliteStoreOverlay) DeleteArchiveVersionCleanupJob(a0 string) error {
 	return o.base().DeleteArchiveVersionCleanupJob(a0)
 }
 
-func (o *sqliteStoreOverlay) DeleteAuditEventsBefore(a0 time.Time) (int64, error) {
+func (o *sqliteStoreOverlay) DeleteAuditEventsBefore(a0 context.Context, a1 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
-		DeleteAuditEventsBefore(time.Time) (int64, error)
+		DeleteAuditEventsBefore(context.Context, time.Time) (int64, error)
 	}); ok {
-		return fake.DeleteAuditEventsBefore(a0)
+		return fake.DeleteAuditEventsBefore(a0, a1)
 	}
-	return o.base().DeleteAuditEventsBefore(a0)
+	return o.base().DeleteAuditEventsBefore(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) DeleteAuthoringSession(a0 string) error {
@@ -2072,6 +2288,15 @@ func (o *sqliteStoreOverlay) DeleteAuthoringSessionUnlessApproving(a0 string) (b
 		return fake.DeleteAuthoringSessionUnlessApproving(a0)
 	}
 	return o.base().DeleteAuthoringSessionUnlessApproving(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteBrowserRecordingSaveLocator(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteBrowserRecordingSaveLocator(string, string) (bool, error)
+	}); ok {
+		return fake.DeleteBrowserRecordingSaveLocator(a0, a1)
+	}
+	return o.base().DeleteBrowserRecordingSaveLocator(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) DeleteCapacityReservation(a0 string) error {
@@ -2106,6 +2331,24 @@ func (o *sqliteStoreOverlay) DeleteCloudConnectionIfUnreferenced(a0 string) (boo
 	return o.base().DeleteCloudConnectionIfUnreferenced(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteCloudConnectionIfUnreferencedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteCloudConnectionIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok {
+		return fake.DeleteCloudConnectionIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteCloudConnectionIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) DeleteClusterConnectionIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteClusterConnectionIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok {
+		return fake.DeleteClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) DeleteClusterConnectionIfUnreferenced(a0 string) (bool, error) {
 	if fake, ok := o.fake.(interface{ DeleteClusterConnectionIfUnreferenced(string) (bool, error) }); ok {
 		return fake.DeleteClusterConnectionIfUnreferenced(a0)
@@ -2120,6 +2363,15 @@ func (o *sqliteStoreOverlay) DeleteConfluenceConnection(a0 string, a1 string) (b
 		return fake.DeleteConfluenceConnection(a0, a1)
 	}
 	return o.base().DeleteConfluenceConnection(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) DeleteControllerInstanceContext(a0 context.Context, a1 string, a2 string) error {
+	if fake, ok := o.fake.(interface {
+		DeleteControllerInstanceContext(context.Context, string, string) error
+	}); ok {
+		return fake.DeleteControllerInstanceContext(a0, a1, a2)
+	}
+	return o.base().DeleteControllerInstanceContext(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) DeleteCorrelationRuleset(a0 string) error {
@@ -2191,6 +2443,15 @@ func (o *sqliteStoreOverlay) DeleteDomainDeploymentTarget(a0 string) error {
 		return fake.DeleteDomainDeploymentTarget(a0)
 	}
 	return o.base().DeleteDomainDeploymentTarget(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteDomainDeploymentTargetIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteDomainDeploymentTargetIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
+	}); ok {
+		return fake.DeleteDomainDeploymentTargetIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteDomainDeploymentTargetIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteDynatraceConnection(a0 string, a1 string) (bool, error) {
@@ -2295,6 +2556,15 @@ func (o *sqliteStoreOverlay) DeleteExecutionTargetIfUnreferenced(a0 string) (boo
 	return o.base().DeleteExecutionTargetIfUnreferenced(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteExecutionTargetIfUnreferencedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteExecutionTargetIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok {
+		return fake.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteExecutionTargetIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) DeleteExpiredGrafanaImportSessions(a0 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteExpiredGrafanaImportSessions(time.Time) (int64, error)
@@ -2352,6 +2622,15 @@ func (o *sqliteStoreOverlay) DeleteFleetPool(a0 string) error {
 	return o.base().DeleteFleetPool(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteFleetPoolIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteFleetPoolIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
+	}); ok {
+		return fake.DeleteFleetPoolIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteFleetPoolIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) DeleteFolder(a0 string) error {
 	if fake, ok := o.fake.(interface{ DeleteFolder(string) error }); ok {
 		return fake.DeleteFolder(a0)
@@ -2364,6 +2643,15 @@ func (o *sqliteStoreOverlay) DeleteGeneratorMetadata(a0 string) error {
 		return fake.DeleteGeneratorMetadata(a0)
 	}
 	return o.base().DeleteGeneratorMetadata(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteGeneratorMetadataIfLeaseTermHeld(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteGeneratorMetadataIfLeaseTermHeld(context.Context, string, string, uint64, string) (bool, error)
+	}); ok {
+		return fake.DeleteGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().DeleteGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) DeleteGitHubCheckIntent(a0 string) error {
@@ -2521,6 +2809,15 @@ func (o *sqliteStoreOverlay) DeletePrometheusConnectionIfRevision(a0 string, a1 
 	return o.base().DeletePrometheusConnectionIfRevision(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) DeletePrunedIntervalRows(a0 context.Context, a1 string, a2 int) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		DeletePrunedIntervalRows(context.Context, string, int) (int64, error)
+	}); ok {
+		return fake.DeletePrunedIntervalRows(a0, a1, a2)
+	}
+	return o.base().DeletePrunedIntervalRows(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) DeleteRejectedCapacityReservationsBefore(a0 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteRejectedCapacityReservationsBefore(time.Time) (int64, error)
@@ -2535,6 +2832,15 @@ func (o *sqliteStoreOverlay) DeleteRelease(a0 string) error {
 		return fake.DeleteRelease(a0)
 	}
 	return o.base().DeleteRelease(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteReportDefinitionIfRevision(a0 string, a1 string, a2 int64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteReportDefinitionIfRevision(string, string, int64) (bool, error)
+	}); ok {
+		return fake.DeleteReportDefinitionIfRevision(a0, a1, a2)
+	}
+	return o.base().DeleteReportDefinitionIfRevision(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) DeleteRepositoryCategory(a0 string) error {
@@ -2556,6 +2862,15 @@ func (o *sqliteStoreOverlay) DeleteRunArchive(a0 string) error {
 		return fake.DeleteRunArchive(a0)
 	}
 	return o.base().DeleteRunArchive(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteRunArchiveCollectionSource(a0 string, a1 string, a2 string, a3 storage.RunArchiveCollectionSource, a4 string, a5 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteRunArchiveCollectionSource(string, string, string, storage.RunArchiveCollectionSource, string, string) (bool, error)
+	}); ok {
+		return fake.DeleteRunArchiveCollectionSource(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().DeleteRunArchiveCollectionSource(a0, a1, a2, a3, a4, a5)
 }
 
 func (o *sqliteStoreOverlay) DeleteRunArchiveIfUnchanged(a0 *storage.RunArchiveRecord) (bool, error) {
@@ -2683,6 +2998,15 @@ func (o *sqliteStoreOverlay) DeleteScriptAuthoringIfCurrent(a0 string, a1 storag
 	return o.base().DeleteScriptAuthoringIfCurrent(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) DeleteScriptDebugRun(a0 context.Context, a1 string, a2 string, a3 string) error {
+	if fake, ok := o.fake.(interface {
+		DeleteScriptDebugRun(context.Context, string, string, string) error
+	}); ok {
+		return fake.DeleteScriptDebugRun(a0, a1, a2, a3)
+	}
+	return o.base().DeleteScriptDebugRun(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) DeleteScriptIfUnchanged(a0 string, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteScriptIfUnchanged(string, time.Time) (bool, error)
@@ -2761,6 +3085,15 @@ func (o *sqliteStoreOverlay) DeleteTestNoteAndArchiveRefresh(a0 string, a1 strin
 	return o.base().DeleteTestNoteAndArchiveRefresh(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) DeleteTestNoteAndArchiveRefreshIfLeaseHeld(a0 string, a1 string, a2 string, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteTestNoteAndArchiveRefreshIfLeaseHeld(string, string, string, string) (bool, error)
+	}); ok {
+		return fake.DeleteTestNoteAndArchiveRefreshIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteTestNoteAndArchiveRefreshIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) DeleteUsageAccountingSnapshotsBefore(a0 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteUsageAccountingSnapshotsBefore(time.Time) (int64, error)
@@ -2823,6 +3156,15 @@ func (o *sqliteStoreOverlay) DetachProjectLiveTableAttachments(a0 context.Contex
 		return fake.DetachProjectLiveTableAttachments(a0, a1, a2, a3, a4)
 	}
 	return o.base().DetachProjectLiveTableAttachments(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) DiscardPreparation(a0 string, a1 int64, a2 string, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DiscardPreparation(string, int64, string, string) (bool, error)
+	}); ok {
+		return fake.DiscardPreparation(a0, a1, a2, a3)
+	}
+	return o.base().DiscardPreparation(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DynatraceCollectorPublicKey(a0 string, a1 string, a2 string, a3 time.Time) (string, error) {
@@ -3082,6 +3424,15 @@ func (o *sqliteStoreOverlay) FinishReplayArtifactCleanup(a0 context.Context, a1 
 	return o.base().FinishReplayArtifactCleanup(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) FinishReportAutoOutput(a0 string, a1 string, a2 string, a3 int, a4 string, a5 string, a6 string) error {
+	if fake, ok := o.fake.(interface {
+		FinishReportAutoOutput(string, string, string, int, string, string, string) error
+	}); ok {
+		return fake.FinishReportAutoOutput(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().FinishReportAutoOutput(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) FinishTelemetryNotificationDelivery(a0 context.Context, a1 storage.TelemetryNotificationDelivery, a2 string, a3 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		FinishTelemetryNotificationDelivery(context.Context, storage.TelemetryNotificationDelivery, string, time.Time) (bool, error)
@@ -3283,6 +3634,13 @@ func (o *sqliteStoreOverlay) GetBaselineComparison(a0 string, a1 string, a2 stri
 	return o.base().GetBaselineComparison(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) GetBrowserRecordingSaveLocator(a0 string) (string, error) {
+	if fake, ok := o.fake.(interface{ GetBrowserRecordingSaveLocator(string) (string, error) }); ok {
+		return fake.GetBrowserRecordingSaveLocator(a0)
+	}
+	return o.base().GetBrowserRecordingSaveLocator(a0)
+}
+
 func (o *sqliteStoreOverlay) GetBrunoNativeImportByIdempotencyKey(a0 string, a1 string) (*storage.BrunoNativeImportCommitResult, error) {
 	if fake, ok := o.fake.(interface {
 		GetBrunoNativeImportByIdempotencyKey(string, string) (*storage.BrunoNativeImportCommitResult, error)
@@ -3353,6 +3711,15 @@ func (o *sqliteStoreOverlay) GetConfluencePublication(a0 string, a1 string) (*st
 		return fake.GetConfluencePublication(a0, a1)
 	}
 	return o.base().GetConfluencePublication(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetControllerScaleStateContext(a0 context.Context) (storage.ControllerScaleState, error) {
+	if fake, ok := o.fake.(interface {
+		GetControllerScaleStateContext(context.Context) (storage.ControllerScaleState, error)
+	}); ok {
+		return fake.GetControllerScaleStateContext(a0)
+	}
+	return o.base().GetControllerScaleStateContext(a0)
 }
 
 func (o *sqliteStoreOverlay) GetCorrelationRuleset(a0 string) (*storage.CorrelationRuleset, error) {
@@ -3990,6 +4357,15 @@ func (o *sqliteStoreOverlay) GetReplayArtifactReceipt(a0 context.Context, a1 str
 	return o.base().GetReplayArtifactReceipt(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) GetReportDefinition(a0 string) (storage.StoredReportDefinition, error) {
+	if fake, ok := o.fake.(interface {
+		GetReportDefinition(string) (storage.StoredReportDefinition, error)
+	}); ok {
+		return fake.GetReportDefinition(a0)
+	}
+	return o.base().GetReportDefinition(a0)
+}
+
 func (o *sqliteStoreOverlay) GetRepositoryCategory(a0 string) (*storage.RepositoryCategory, error) {
 	if fake, ok := o.fake.(interface {
 		GetRepositoryCategory(string) (*storage.RepositoryCategory, error)
@@ -4015,6 +4391,13 @@ func (o *sqliteStoreOverlay) GetReusableBlock(a0 string) (*storage.ReusableBlock
 		return fake.GetReusableBlock(a0)
 	}
 	return o.base().GetReusableBlock(a0)
+}
+
+func (o *sqliteStoreOverlay) GetReverseGeneratorOwner(a0 string) (string, error) {
+	if fake, ok := o.fake.(interface{ GetReverseGeneratorOwner(string) (string, error) }); ok {
+		return fake.GetReverseGeneratorOwner(a0)
+	}
+	return o.base().GetReverseGeneratorOwner(a0)
 }
 
 func (o *sqliteStoreOverlay) GetRunAnnotations(a0 string, a1 string) (storage.RunAnnotationSet, error) {
@@ -4071,6 +4454,15 @@ func (o *sqliteStoreOverlay) GetRunArchiveReplicaFloor(a0 string, a1 string, a2 
 	return o.base().GetRunArchiveReplicaFloor(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) GetRunChangeHead() (storage.RunChangeHead, error) {
+	if fake, ok := o.fake.(interface {
+		GetRunChangeHead() (storage.RunChangeHead, error)
+	}); ok {
+		return fake.GetRunChangeHead()
+	}
+	return o.base().GetRunChangeHead()
+}
+
 func (o *sqliteStoreOverlay) GetRunMonitorJob(a0 string, a1 string) (*storage.RunMonitorJob, error) {
 	if fake, ok := o.fake.(interface {
 		GetRunMonitorJob(string, string) (*storage.RunMonitorJob, error)
@@ -4078,6 +4470,22 @@ func (o *sqliteStoreOverlay) GetRunMonitorJob(a0 string, a1 string) (*storage.Ru
 		return fake.GetRunMonitorJob(a0, a1)
 	}
 	return o.base().GetRunMonitorJob(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetRunReportAnnotations(a0 string, a1 string) (string, error) {
+	if fake, ok := o.fake.(interface {
+		GetRunReportAnnotations(string, string) (string, error)
+	}); ok {
+		return fake.GetRunReportAnnotations(a0, a1)
+	}
+	return o.base().GetRunReportAnnotations(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetRunReportVerdict(a0 string) (string, error) {
+	if fake, ok := o.fake.(interface{ GetRunReportVerdict(string) (string, error) }); ok {
+		return fake.GetRunReportVerdict(a0)
+	}
+	return o.base().GetRunReportVerdict(a0)
 }
 
 func (o *sqliteStoreOverlay) GetScenario(a0 string) (*storage.Scenario, []storage.ScenarioScript, error) {
@@ -4206,6 +4614,24 @@ func (o *sqliteStoreOverlay) GetScriptAuthoringSnapshotByRefKey(a0 string) (*sto
 	return o.base().GetScriptAuthoringSnapshotByRefKey(a0)
 }
 
+func (o *sqliteStoreOverlay) GetScriptDebugRunFull(a0 context.Context, a1 string, a2 string, a3 string) (*storage.ScriptDebugRun, error) {
+	if fake, ok := o.fake.(interface {
+		GetScriptDebugRunFull(context.Context, string, string, string) (*storage.ScriptDebugRun, error)
+	}); ok {
+		return fake.GetScriptDebugRunFull(a0, a1, a2, a3)
+	}
+	return o.base().GetScriptDebugRunFull(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) GetScriptDebugRunMeta(a0 context.Context, a1 string, a2 string, a3 string) (*storage.ScriptDebugRunMeta, error) {
+	if fake, ok := o.fake.(interface {
+		GetScriptDebugRunMeta(context.Context, string, string, string) (*storage.ScriptDebugRunMeta, error)
+	}); ok {
+		return fake.GetScriptDebugRunMeta(a0, a1, a2, a3)
+	}
+	return o.base().GetScriptDebugRunMeta(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) GetScriptRecording(a0 string) (*storage.ScriptRecordingRecord, error) {
 	if fake, ok := o.fake.(interface {
 		GetScriptRecording(string) (*storage.ScriptRecordingRecord, error)
@@ -4312,6 +4738,33 @@ func (o *sqliteStoreOverlay) GetTestNote(a0 string) (*storage.TestNote, error) {
 	return o.base().GetTestNote(a0)
 }
 
+func (o *sqliteStoreOverlay) GetTestQuotaReservation(a0 context.Context, a1 string) (*storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		GetTestQuotaReservation(context.Context, string) (*storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.GetTestQuotaReservation(a0, a1)
+	}
+	return o.base().GetTestQuotaReservation(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetTestsByIDs(a0 []string) ([]*storage.TestRecord, error) {
+	if fake, ok := o.fake.(interface {
+		GetTestsByIDs([]string) ([]*storage.TestRecord, error)
+	}); ok {
+		return fake.GetTestsByIDs(a0)
+	}
+	return o.base().GetTestsByIDs(a0)
+}
+
+func (o *sqliteStoreOverlay) GetThresholdEvaluation(a0 string) (*storage.ThresholdEvaluationRecord, error) {
+	if fake, ok := o.fake.(interface {
+		GetThresholdEvaluation(string) (*storage.ThresholdEvaluationRecord, error)
+	}); ok {
+		return fake.GetThresholdEvaluation(a0)
+	}
+	return o.base().GetThresholdEvaluation(a0)
+}
+
 func (o *sqliteStoreOverlay) GetThresholdIncident(a0 string) (*storage.ThresholdIncident, error) {
 	if fake, ok := o.fake.(interface {
 		GetThresholdIncident(string) (*storage.ThresholdIncident, error)
@@ -4348,6 +4801,15 @@ func (o *sqliteStoreOverlay) GetUserBySubjectContext(a0 context.Context, a1 stri
 	return o.base().GetUserBySubjectContext(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) GiveUpReportAutoOutput(a0 string, a1 string, a2 string, a3 string, a4 string) error {
+	if fake, ok := o.fake.(interface {
+		GiveUpReportAutoOutput(string, string, string, string, string) error
+	}); ok {
+		return fake.GiveUpReportAutoOutput(a0, a1, a2, a3, a4)
+	}
+	return o.base().GiveUpReportAutoOutput(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) HasPendingRunArchiveReplicaHolds(a0 string) (bool, error) {
 	if fake, ok := o.fake.(interface{ HasPendingRunArchiveReplicaHolds(string) (bool, error) }); ok {
 		return fake.HasPendingRunArchiveReplicaHolds(a0)
@@ -4373,6 +4835,15 @@ func (o *sqliteStoreOverlay) HideEvaluationJob(a0 string, a1 string, a2 time.Tim
 	return o.base().HideEvaluationJob(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) HighestActiveWorkerSlotContext(a0 context.Context) (int, error) {
+	if fake, ok := o.fake.(interface {
+		HighestActiveWorkerSlotContext(context.Context) (int, error)
+	}); ok {
+		return fake.HighestActiveWorkerSlotContext(a0)
+	}
+	return o.base().HighestActiveWorkerSlotContext(a0)
+}
+
 func (o *sqliteStoreOverlay) HoldRunArchiveReplicaFloor(a0 string, a1 string, a2 string, a3 string, a4 string, a5 int, a6 string, a7 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		HoldRunArchiveReplicaFloor(string, string, string, string, string, int, string, string) (bool, error)
@@ -4389,6 +4860,15 @@ func (o *sqliteStoreOverlay) ImportBatchSnapshots(a0 string, a1 []string) (map[s
 		return fake.ImportBatchSnapshots(a0, a1)
 	}
 	return o.base().ImportBatchSnapshots(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ImportCompletedRCAAnalysis(a0 *storage.RCAAnalysis, a1 []storage.RCACritique) error {
+	if fake, ok := o.fake.(interface {
+		ImportCompletedRCAAnalysis(*storage.RCAAnalysis, []storage.RCACritique) error
+	}); ok {
+		return fake.ImportCompletedRCAAnalysis(a0, a1)
+	}
+	return o.base().ImportCompletedRCAAnalysis(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) InitializeLiveTable(a0 context.Context, a1 storage.LiveTableRecord, a2 []byte, a3 storage.LiveTableExecutionTerm) (*storage.LiveTableRecord, error) {
@@ -4416,6 +4896,15 @@ func (o *sqliteStoreOverlay) InsertDataPool(a0 *storage.SharedDataPool) error {
 		return fake.InsertDataPool(a0)
 	}
 	return o.base().InsertDataPool(a0)
+}
+
+func (o *sqliteStoreOverlay) IntervalRowsPrunedAt(a0 context.Context, a1 string) (*time.Time, error) {
+	if fake, ok := o.fake.(interface {
+		IntervalRowsPrunedAt(context.Context, string) (*time.Time, error)
+	}); ok {
+		return fake.IntervalRowsPrunedAt(a0, a1)
+	}
+	return o.base().IntervalRowsPrunedAt(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) InvalidateDynatraceSecretPreparations(a0 string, a1 string, a2 time.Time) ([]storage.Preparation, error) {
@@ -4466,6 +4955,15 @@ func (o *sqliteStoreOverlay) IsMonitorArtifactReferenced(a0 string, a1 string) (
 		return fake.IsMonitorArtifactReferenced(a0, a1)
 	}
 	return o.base().IsMonitorArtifactReferenced(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) IssueTestStartGrantIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 storage.TestStartGrantInput) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		IssueTestStartGrantIfLeaseHeld(context.Context, string, uint64, storage.TestStartGrantInput) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.IssueTestStartGrantIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().IssueTestStartGrantIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) JoinReplayArtifactWriter(a0 context.Context, a1 string, a2 string, a3 string, a4 string) (bool, error) {
@@ -4565,6 +5063,15 @@ func (o *sqliteStoreOverlay) ListActiveDataPoolRowsPageAfter(a0 string, a1 strin
 		return fake.ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
 	}
 	return o.base().ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) ListActiveTestQuotaReservations(a0 context.Context, a1 string) ([]*storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ListActiveTestQuotaReservations(context.Context, string) ([]*storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ListActiveTestQuotaReservations(a0, a1)
+	}
+	return o.base().ListActiveTestQuotaReservations(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) ListAdminSupportRequests(a0 context.Context, a1 storage.AdminSupportRequestFilter) ([]storage.AdminSupportRequest, int, error) {
@@ -4963,6 +5470,15 @@ func (o *sqliteStoreOverlay) ListElasticContinuationCleanupJobs(a0 string, a1 st
 	return o.base().ListElasticContinuationCleanupJobs(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) ListElasticContinuationCleanupJobsForSlot(a0 string, a1 string, a2 string, a3 int, a4 int) ([]storage.RunMonitorJob, string, error) {
+	if fake, ok := o.fake.(interface {
+		ListElasticContinuationCleanupJobsForSlot(string, string, string, int, int) ([]storage.RunMonitorJob, string, error)
+	}); ok {
+		return fake.ListElasticContinuationCleanupJobsForSlot(a0, a1, a2, a3, a4)
+	}
+	return o.base().ListElasticContinuationCleanupJobsForSlot(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) ListElasticInspectionCleanup(a0 string, a1 string, a2 int) ([]*storage.ElasticInspection, error) {
 	if fake, ok := o.fake.(interface {
 		ListElasticInspectionCleanup(string, string, int) ([]*storage.ElasticInspection, error)
@@ -5287,6 +5803,15 @@ func (o *sqliteStoreOverlay) ListIncompleteGitHubCheckLinks(a0 int) ([]*storage.
 	return o.base().ListIncompleteGitHubCheckLinks(a0)
 }
 
+func (o *sqliteStoreOverlay) ListIntervalRowRetentionCandidates(a0 context.Context, a1 time.Time, a2 int) ([]string, error) {
+	if fake, ok := o.fake.(interface {
+		ListIntervalRowRetentionCandidates(context.Context, time.Time, int) ([]string, error)
+	}); ok {
+		return fake.ListIntervalRowRetentionCandidates(a0, a1, a2)
+	}
+	return o.base().ListIntervalRowRetentionCandidates(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) ListLatestAnalysisDefinitions(a0 string, a1 string) ([]storage.AnalysisDefinition, error) {
 	if fake, ok := o.fake.(interface {
 		ListLatestAnalysisDefinitions(string, string) ([]storage.AnalysisDefinition, error)
@@ -5312,6 +5837,15 @@ func (o *sqliteStoreOverlay) ListLibraryAssignments(a0 string, a1 []string) (map
 		return fake.ListLibraryAssignments(a0, a1)
 	}
 	return o.base().ListLibraryAssignments(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListLiveControllerInstancesContext(a0 context.Context) ([]storage.ControllerInstanceRecord, error) {
+	if fake, ok := o.fake.(interface {
+		ListLiveControllerInstancesContext(context.Context) ([]storage.ControllerInstanceRecord, error)
+	}); ok {
+		return fake.ListLiveControllerInstancesContext(a0)
+	}
+	return o.base().ListLiveControllerInstancesContext(a0)
 }
 
 func (o *sqliteStoreOverlay) ListLiveTablesForRun(a0 context.Context, a1 string, a2 string) ([]storage.LiveTableRecord, error) {
@@ -5395,6 +5929,15 @@ func (o *sqliteStoreOverlay) ListPendingGitHubCheckIntents(a0 int) ([]*storage.G
 	return o.base().ListPendingGitHubCheckIntents(a0)
 }
 
+func (o *sqliteStoreOverlay) ListPendingReportAutoOutputs(a0 int, a1 time.Duration) ([]storage.ReportAutoOutput, error) {
+	if fake, ok := o.fake.(interface {
+		ListPendingReportAutoOutputs(int, time.Duration) ([]storage.ReportAutoOutput, error)
+	}); ok {
+		return fake.ListPendingReportAutoOutputs(a0, a1)
+	}
+	return o.base().ListPendingReportAutoOutputs(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListPodCapacityReservations() ([]storage.PodCapacityReservation, error) {
 	if fake, ok := o.fake.(interface {
 		ListPodCapacityReservations() ([]storage.PodCapacityReservation, error)
@@ -5449,6 +5992,15 @@ func (o *sqliteStoreOverlay) ListProjectLiveTableRunAttachments(a0 context.Conte
 	return o.base().ListProjectLiveTableRunAttachments(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListProjectLiveTableScriptLinks(a0 string) ([]storage.ProjectLiveTableScriptLink, error) {
+	if fake, ok := o.fake.(interface {
+		ListProjectLiveTableScriptLinks(string) ([]storage.ProjectLiveTableScriptLink, error)
+	}); ok {
+		return fake.ListProjectLiveTableScriptLinks(a0)
+	}
+	return o.base().ListProjectLiveTableScriptLinks(a0)
+}
+
 func (o *sqliteStoreOverlay) ListProjectLiveTables(a0 context.Context, a1 string) ([]storage.ProjectLiveTableDefinition, error) {
 	if fake, ok := o.fake.(interface {
 		ListProjectLiveTables(context.Context, string) ([]storage.ProjectLiveTableDefinition, error)
@@ -5465,15 +6017,6 @@ func (o *sqliteStoreOverlay) ListProjectSecretMetadata(a0 string) ([]storage.Pro
 		return fake.ListProjectSecretMetadata(a0)
 	}
 	return o.base().ListProjectSecretMetadata(a0)
-}
-
-func (o *sqliteStoreOverlay) ListProjectSharedAssetBindings(a0 string) ([]storage.SharedAssetScenarioBinding, error) {
-	if fake, ok := o.fake.(interface {
-		ListProjectSharedAssetBindings(string) ([]storage.SharedAssetScenarioBinding, error)
-	}); ok {
-		return fake.ListProjectSharedAssetBindings(a0)
-	}
-	return o.base().ListProjectSharedAssetBindings(a0)
 }
 
 func (o *sqliteStoreOverlay) ListProjectSharedAssetScripts(a0 string, a1 bool) ([]storage.SharedAssetScript, error) {
@@ -5557,6 +6100,15 @@ func (o *sqliteStoreOverlay) ListProvisioningRequests(a0 string, a1 int, a2 int)
 	return o.base().ListProvisioningRequests(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListPrunedRunsWithIntervalRows(a0 context.Context, a1 int) ([]string, error) {
+	if fake, ok := o.fake.(interface {
+		ListPrunedRunsWithIntervalRows(context.Context, int) ([]string, error)
+	}); ok {
+		return fake.ListPrunedRunsWithIntervalRows(a0, a1)
+	}
+	return o.base().ListPrunedRunsWithIntervalRows(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListRCAAutoAdmissions(a0 context.Context, a1 string, a2 int) ([]storage.RCAAutoAdmission, string, error) {
 	if fake, ok := o.fake.(interface {
 		ListRCAAutoAdmissions(context.Context, string, int) ([]storage.RCAAutoAdmission, string, error)
@@ -5611,6 +6163,24 @@ func (o *sqliteStoreOverlay) ListReleasesByProject(a0 string, a1 bool) ([]*stora
 	return o.base().ListReleasesByProject(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListReportAutoOutputs(a0 string) ([]storage.ReportAutoOutput, error) {
+	if fake, ok := o.fake.(interface {
+		ListReportAutoOutputs(string) ([]storage.ReportAutoOutput, error)
+	}); ok {
+		return fake.ListReportAutoOutputs(a0)
+	}
+	return o.base().ListReportAutoOutputs(a0)
+}
+
+func (o *sqliteStoreOverlay) ListReportDefinitions(a0 string) ([]storage.StoredReportDefinition, error) {
+	if fake, ok := o.fake.(interface {
+		ListReportDefinitions(string) ([]storage.StoredReportDefinition, error)
+	}); ok {
+		return fake.ListReportDefinitions(a0)
+	}
+	return o.base().ListReportDefinitions(a0)
+}
+
 func (o *sqliteStoreOverlay) ListRepositoryCategories(a0 string) ([]*storage.RepositoryCategory, error) {
 	if fake, ok := o.fake.(interface {
 		ListRepositoryCategories(string) ([]*storage.RepositoryCategory, error)
@@ -5647,6 +6217,15 @@ func (o *sqliteStoreOverlay) ListRunArchivesByTestIDs(a0 []string) (map[string]*
 	return o.base().ListRunArchivesByTestIDs(a0)
 }
 
+func (o *sqliteStoreOverlay) ListRunChangesAfter(a0 int64, a1 int) ([]storage.RunChange, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunChangesAfter(int64, int) ([]storage.RunChange, error)
+	}); ok {
+		return fake.ListRunChangesAfter(a0, a1)
+	}
+	return o.base().ListRunChangesAfter(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEvidenceReceipt, error) {
 	if fake, ok := o.fake.(interface {
 		ListRunEvidenceReceipts(string) ([]storage.RunEvidenceReceipt, error)
@@ -5654,6 +6233,15 @@ func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEv
 		return fake.ListRunEvidenceReceipts(a0)
 	}
 	return o.base().ListRunEvidenceReceipts(a0)
+}
+
+func (o *sqliteStoreOverlay) ListRunLatencyAfter(a0 context.Context, a1 string, a2 storage.RunLatencyCursor, a3 int) ([]storage.RunLatencyRow, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunLatencyAfter(context.Context, string, storage.RunLatencyCursor, int) ([]storage.RunLatencyRow, error)
+	}); ok {
+		return fake.ListRunLatencyAfter(a0, a1, a2, a3)
+	}
+	return o.base().ListRunLatencyAfter(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) ListRunMonitorJobs(a0 string, a1 string) ([]storage.RunMonitorJob, error) {
@@ -5800,6 +6388,15 @@ func (o *sqliteStoreOverlay) ListScriptAuthoringSnapshots(a0 string, a1 *string)
 	return o.base().ListScriptAuthoringSnapshots(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListScriptDebugRuns(a0 context.Context, a1 string, a2 string, a3 string, a4 int) ([]storage.ScriptDebugRunHeader, error) {
+	if fake, ok := o.fake.(interface {
+		ListScriptDebugRuns(context.Context, string, string, string, int) ([]storage.ScriptDebugRunHeader, error)
+	}); ok {
+		return fake.ListScriptDebugRuns(a0, a1, a2, a3, a4)
+	}
+	return o.base().ListScriptDebugRuns(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) ListScripts(a0 string, a1 *string) ([]*dsl.Script, error) {
 	if fake, ok := o.fake.(interface {
 		ListScripts(string, *string) ([]*dsl.Script, error)
@@ -5899,6 +6496,15 @@ func (o *sqliteStoreOverlay) ListThresholdIncidents(a0 string, a1 int, a2 int, a
 	return o.base().ListThresholdIncidents(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) ListThresholdIncidentsForTest(a0 string, a1 string) ([]storage.ThresholdIncident, error) {
+	if fake, ok := o.fake.(interface {
+		ListThresholdIncidentsForTest(string, string) ([]storage.ThresholdIncident, error)
+	}); ok {
+		return fake.ListThresholdIncidentsForTest(a0, a1)
+	}
+	return o.base().ListThresholdIncidentsForTest(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListUsageAccountingSnapshots(a0 string, a1 int, a2 int) ([]*storage.UsageAccountingSnapshot, error) {
 	if fake, ok := o.fake.(interface {
 		ListUsageAccountingSnapshots(string, int, int) ([]*storage.UsageAccountingSnapshot, error)
@@ -5924,6 +6530,15 @@ func (o *sqliteStoreOverlay) ListUsers(a0 storage.UserFilter) ([]*storage.User, 
 		return fake.ListUsers(a0)
 	}
 	return o.base().ListUsers(a0)
+}
+
+func (o *sqliteStoreOverlay) LiveExecutionLeaseGenerationsContext(a0 context.Context) ([]storage.LiveExecutionLeaseGeneration, error) {
+	if fake, ok := o.fake.(interface {
+		LiveExecutionLeaseGenerationsContext(context.Context) ([]storage.LiveExecutionLeaseGeneration, error)
+	}); ok {
+		return fake.LiveExecutionLeaseGenerationsContext(a0)
+	}
+	return o.base().LiveExecutionLeaseGenerationsContext(a0)
 }
 
 func (o *sqliteStoreOverlay) LoadSchemaCatalog(a0 context.Context) (*storage.SchemaCatalog, error) {
@@ -5953,6 +6568,33 @@ func (o *sqliteStoreOverlay) LookupReplayArtifactScope(a0 context.Context, a1 st
 	return o.base().LookupReplayArtifactScope(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) LookupReplaySessionLeaseContext(a0 context.Context, a1 string) (storage.ReplaySessionLeaseRoutingInfo, error) {
+	if fake, ok := o.fake.(interface {
+		LookupReplaySessionLeaseContext(context.Context, string) (storage.ReplaySessionLeaseRoutingInfo, error)
+	}); ok {
+		return fake.LookupReplaySessionLeaseContext(a0, a1)
+	}
+	return o.base().LookupReplaySessionLeaseContext(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) LookupSweptReplaySessionTombstone(a0 string) (storage.SweptReplaySessionTombstone, bool) {
+	if fake, ok := o.fake.(interface {
+		LookupSweptReplaySessionTombstone(string) (storage.SweptReplaySessionTombstone, bool)
+	}); ok {
+		return fake.LookupSweptReplaySessionTombstone(a0)
+	}
+	return o.base().LookupSweptReplaySessionTombstone(a0)
+}
+
+func (o *sqliteStoreOverlay) LookupTestRoutingInfoContext(a0 context.Context, a1 string) (storage.TestRoutingInfo, error) {
+	if fake, ok := o.fake.(interface {
+		LookupTestRoutingInfoContext(context.Context, string) (storage.TestRoutingInfo, error)
+	}); ok {
+		return fake.LookupTestRoutingInfoContext(a0, a1)
+	}
+	return o.base().LookupTestRoutingInfoContext(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) MarkArchiveCleanupJobFailed(a0 string, a1 error, a2 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		MarkArchiveCleanupJobFailed(string, error, time.Time) error
@@ -5980,6 +6622,15 @@ func (o *sqliteStoreOverlay) MarkArchiveFinalizationJobFailedIfToken(a0 string, 
 	return o.base().MarkArchiveFinalizationJobFailedIfToken(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(a0 string, a1 string, a2 error, a3 time.Time, a4 string, a5 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(string, string, error, time.Time, string, string) (bool, error)
+	}); ok {
+		return fake.MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) MarkArchiveVersionCleanupJobFailed(a0 string, a1 error, a2 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		MarkArchiveVersionCleanupJobFailed(string, error, time.Time) error
@@ -6005,6 +6656,15 @@ func (o *sqliteStoreOverlay) MarkProjectLiveTableAttachmentSettled(a0 context.Co
 		return fake.MarkProjectLiveTableAttachmentSettled(a0, a1, a2, a3)
 	}
 	return o.base().MarkProjectLiveTableAttachmentSettled(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) MaxExecutionLeaseGenerationContext(a0 context.Context) (uint64, error) {
+	if fake, ok := o.fake.(interface {
+		MaxExecutionLeaseGenerationContext(context.Context) (uint64, error)
+	}); ok {
+		return fake.MaxExecutionLeaseGenerationContext(a0)
+	}
+	return o.base().MaxExecutionLeaseGenerationContext(a0)
 }
 
 func (o *sqliteStoreOverlay) MoveFolder(a0 string, a1 *string) error {
@@ -6035,6 +6695,15 @@ func (o *sqliteStoreOverlay) MoveTest(a0 string, a1 *string) error {
 		return fake.MoveTest(a0, a1)
 	}
 	return o.base().MoveTest(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) MoveTestIfLeaseHeld(a0 string, a1 *string, a2 string, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		MoveTestIfLeaseHeld(string, *string, string, string) (bool, error)
+	}); ok {
+		return fake.MoveTestIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().MoveTestIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) MutateDirectoryRoleMapping(a0 context.Context, a1 storage.DirectoryMappingMutation) (storage.DirectoryRoleMapping, error) {
@@ -6071,6 +6740,15 @@ func (o *sqliteStoreOverlay) NativeIntervalEvidenceTrimmed(a0 context.Context, a
 		return fake.NativeIntervalEvidenceTrimmed(a0, a1)
 	}
 	return o.base().NativeIntervalEvidenceTrimmed(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) NewestTestHistoryTimestamp(a0 context.Context, a1 string) (time.Time, bool, error) {
+	if fake, ok := o.fake.(interface {
+		NewestTestHistoryTimestamp(context.Context, string) (time.Time, bool, error)
+	}); ok {
+		return fake.NewestTestHistoryTimestamp(a0, a1)
+	}
+	return o.base().NewestTestHistoryTimestamp(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) NextEntraGraphSequence(a0 context.Context, a1 int64) (int64, error) {
@@ -6116,6 +6794,15 @@ func (o *sqliteStoreOverlay) OnboardEntraUser(a0 context.Context, a1 storage.Ent
 	return o.base().OnboardEntraUser(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) OpenPreparation(a0 string) (*storage.Preparation, error) {
+	if fake, ok := o.fake.(interface {
+		OpenPreparation(string) (*storage.Preparation, error)
+	}); ok {
+		return fake.OpenPreparation(a0)
+	}
+	return o.base().OpenPreparation(a0)
+}
+
 func (o *sqliteStoreOverlay) PatchGeneratorMetadata(a0 string, a1 storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error) {
 	if fake, ok := o.fake.(interface {
 		PatchGeneratorMetadata(string, storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)
@@ -6134,6 +6821,15 @@ func (o *sqliteStoreOverlay) PatchGeneratorMetadataIfCapacityAttemptHeld(a0 stri
 	return o.base().PatchGeneratorMetadataIfCapacityAttemptHeld(a0, a1, a2, a3, a4, a5, a6)
 }
 
+func (o *sqliteStoreOverlay) PatchGeneratorMetadataIfLeaseTermHeld(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string, a5 storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error) {
+	if fake, ok := o.fake.(interface {
+		PatchGeneratorMetadataIfLeaseTermHeld(context.Context, string, string, uint64, string, storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error)
+	}); ok {
+		return fake.PatchGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().PatchGeneratorMetadataIfLeaseTermHeld(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) PatchMonitoringCollector(a0 string, a1 string, a2 *string, a3 *string, a4 *string, a5 *[]string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		PatchMonitoringCollector(string, string, *string, *string, *string, *[]string) (bool, error)
@@ -6150,6 +6846,15 @@ func (o *sqliteStoreOverlay) PollDirectRunMonitorJobs(a0 time.Time) ([]storage.R
 		return fake.PollDirectRunMonitorJobs(a0)
 	}
 	return o.base().PollDirectRunMonitorJobs(a0)
+}
+
+func (o *sqliteStoreOverlay) PollDirectRunMonitorJobsForSlot(a0 time.Time, a1 int) ([]storage.RunMonitorJob, error) {
+	if fake, ok := o.fake.(interface {
+		PollDirectRunMonitorJobsForSlot(time.Time, int) ([]storage.RunMonitorJob, error)
+	}); ok {
+		return fake.PollDirectRunMonitorJobsForSlot(a0, a1)
+	}
+	return o.base().PollDirectRunMonitorJobsForSlot(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) PollDynatraceCancellationJobs(a0 time.Time, a1 int) ([]storage.RunMonitorJob, error) {
@@ -6177,6 +6882,15 @@ func (o *sqliteStoreOverlay) PollRunMonitorJobs(a0 string, a1 string, a2 time.Ti
 		return fake.PollRunMonitorJobs(a0, a1, a2)
 	}
 	return o.base().PollRunMonitorJobs(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) PreparationIdempotencyKeyUsed(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		PreparationIdempotencyKeyUsed(string, string) (bool, error)
+	}); ok {
+		return fake.PreparationIdempotencyKeyUsed(a0, a1)
+	}
+	return o.base().PreparationIdempotencyKeyUsed(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) PrepareArchiveFinalizationManifestIfToken(a0 string, a1 string, a2 *storage.RunArchiveRecord, a3 string) (bool, error) {
@@ -6224,6 +6938,15 @@ func (o *sqliteStoreOverlay) PruneEntraAuth(a0 context.Context, a1 time.Time) er
 	return o.base().PruneEntraAuth(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) PruneExpiredScriptDebugRuns(a0 context.Context, a1 time.Time) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		PruneExpiredScriptDebugRuns(context.Context, time.Time) (int64, error)
+	}); ok {
+		return fake.PruneExpiredScriptDebugRuns(a0, a1)
+	}
+	return o.base().PruneExpiredScriptDebugRuns(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) PruneManagementPolls(a0 string, a1 time.Time, a2 int) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		PruneManagementPolls(string, time.Time, int) (int64, error)
@@ -6240,6 +6963,24 @@ func (o *sqliteStoreOverlay) PruneProjectLiveTableInstances(a0 context.Context, 
 		return fake.PruneProjectLiveTableInstances(a0, a1, a2)
 	}
 	return o.base().PruneProjectLiveTableInstances(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) PruneRunChangeLog(a0 time.Time, a1 int) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		PruneRunChangeLog(time.Time, int) (int64, error)
+	}); ok {
+		return fake.PruneRunChangeLog(a0, a1)
+	}
+	return o.base().PruneRunChangeLog(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) PruneRunIntervalRows(a0 context.Context, a1 string, a2 time.Time, a3 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		PruneRunIntervalRows(context.Context, string, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.PruneRunIntervalRows(a0, a1, a2, a3)
+	}
+	return o.base().PruneRunIntervalRows(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) PublishAnalysisImportAttempt(a0 context.Context, a1 storage.AnalysisAttemptPublication) (*storage.AnalysisImport, error) {
@@ -6292,6 +7033,15 @@ func (o *sqliteStoreOverlay) PublishRunEvidenceReceipts(a0 string) (int64, error
 		return fake.PublishRunEvidenceReceipts(a0)
 	}
 	return o.base().PublishRunEvidenceReceipts(a0)
+}
+
+func (o *sqliteStoreOverlay) QueryDataPoolRows(a0 context.Context, a1 string, a2 storage.DataPoolRowQuery) (storage.DataPoolRowQueryResult, error) {
+	if fake, ok := o.fake.(interface {
+		QueryDataPoolRows(context.Context, string, storage.DataPoolRowQuery) (storage.DataPoolRowQueryResult, error)
+	}); ok {
+		return fake.QueryDataPoolRows(a0, a1, a2)
+	}
+	return o.base().QueryDataPoolRows(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) QueueMonitorObjectCleanup(a0 string, a1 string, a2 string) error {
@@ -6364,6 +7114,15 @@ func (o *sqliteStoreOverlay) RebindArchiveRefreshToFinalization(a0 string, a1 st
 	return o.base().RebindArchiveRefreshToFinalization(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) RebindIdleFleetPoolSlotIfLeaseHeld(a0 context.Context, a1 string, a2 int, a3 func(projectID string) (bool, error), a4 string, a5 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RebindIdleFleetPoolSlotIfLeaseHeld(context.Context, string, int, func(projectID string) (bool, error), string, uint64) (bool, error)
+	}); ok {
+		return fake.RebindIdleFleetPoolSlotIfLeaseHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().RebindIdleFleetPoolSlotIfLeaseHeld(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) ReconcileExhaustedRunArchiveFailures(a0 string, a1 string, a2 int) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		ReconcileExhaustedRunArchiveFailures(string, string, int) (int64, error)
@@ -6391,6 +7150,15 @@ func (o *sqliteStoreOverlay) RecordDynatraceRunTraceIDsFencedContext(a0 context.
 	return o.base().RecordDynatraceRunTraceIDsFencedContext(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
+func (o *sqliteStoreOverlay) RecordRunArchiveCollectionReplacedSources(a0 string, a1 string, a2 []string, a3 string, a4 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RecordRunArchiveCollectionReplacedSources(string, string, []string, string, string) (bool, error)
+	}); ok {
+		return fake.RecordRunArchiveCollectionReplacedSources(a0, a1, a2, a3, a4)
+	}
+	return o.base().RecordRunArchiveCollectionReplacedSources(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RecordThresholdEvaluation(a0 string, a1 string, a2 string, a3 time.Time, a4 bool, a5 []storage.ThresholdIncident) error {
 	if fake, ok := o.fake.(interface {
 		RecordThresholdEvaluation(string, string, string, time.Time, bool, []storage.ThresholdIncident) error
@@ -6416,6 +7184,33 @@ func (o *sqliteStoreOverlay) RecoverEntraAuth(a0 context.Context, a1 string, a2 
 		return fake.RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
 	}
 	return o.base().RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
+}
+
+func (o *sqliteStoreOverlay) RefreshReportAutoOutputClaim(a0 string, a1 string, a2 string, a3 int, a4 string) error {
+	if fake, ok := o.fake.(interface {
+		RefreshReportAutoOutputClaim(string, string, string, int, string) error
+	}); ok {
+		return fake.RefreshReportAutoOutputClaim(a0, a1, a2, a3, a4)
+	}
+	return o.base().RefreshReportAutoOutputClaim(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) RefuseGrantedTestsForTerm(a0 context.Context, a1 string, a2 string, a3 uint64) (bool, int, error) {
+	if fake, ok := o.fake.(interface {
+		RefuseGrantedTestsForTerm(context.Context, string, string, uint64) (bool, int, error)
+	}); ok {
+		return fake.RefuseGrantedTestsForTerm(a0, a1, a2, a3)
+	}
+	return o.base().RefuseGrantedTestsForTerm(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) RegisterSchedulerLeaseLocalDeadline(a0 storage.SchedulerLeaseLocalDeadline) func() {
+	if fake, ok := o.fake.(interface {
+		RegisterSchedulerLeaseLocalDeadline(storage.SchedulerLeaseLocalDeadline) func()
+	}); ok {
+		return fake.RegisterSchedulerLeaseLocalDeadline(a0)
+	}
+	return o.base().RegisterSchedulerLeaseLocalDeadline(a0)
 }
 
 func (o *sqliteStoreOverlay) ReleaseAuthoringMutationReceiptLease(a0 string, a1 string) (bool, error) {
@@ -6504,13 +7299,49 @@ func (o *sqliteStoreOverlay) ReleaseSchedulerLease(a0 string, a1 string) error {
 	return o.base().ReleaseSchedulerLease(a0, a1)
 }
 
-func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseTermIfTestsIdle(a0 string, a1 string, a2 uint64) (bool, error) {
+func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseContext(a0 context.Context, a1 string, a2 string) error {
 	if fake, ok := o.fake.(interface {
-		ReleaseSchedulerLeaseTermIfTestsIdle(string, string, uint64) (bool, error)
+		ReleaseSchedulerLeaseContext(context.Context, string, string) error
 	}); ok {
-		return fake.ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2)
+		return fake.ReleaseSchedulerLeaseContext(a0, a1, a2)
 	}
-	return o.base().ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2)
+	return o.base().ReleaseSchedulerLeaseContext(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseTermIfTestsIdle(a0 context.Context, a1 string, a2 string, a3 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseSchedulerLeaseTermIfTestsIdle(context.Context, string, string, uint64) (bool, error)
+	}); ok {
+		return fake.ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2, a3)
+	}
+	return o.base().ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 uint64, a6 int, a7 int, a8 *time.Time, a9 bool) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(context.Context, string, uint64, string, int, uint64, int, int, *time.Time, bool) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+	}
+	return o.base().ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+}
+
+func (o *sqliteStoreOverlay) ReleaseTestQuotaReservationFloorIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 int, a6 *time.Time, a7 bool) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseTestQuotaReservationFloorIfLeaseHeld(context.Context, string, uint64, string, int, int, *time.Time, bool) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ReleaseTestQuotaReservationFloorIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().ReleaseTestQuotaReservationFloorIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+func (o *sqliteStoreOverlay) ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int) (bool, bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(context.Context, string, uint64, string, int) (bool, bool, bool, error)
+	}); ok {
+		return fake.ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) RenewAnalysisImportAttempt(a0 context.Context, a1 string, a2 string, a3 string, a4 int64, a5 time.Duration) (time.Time, error) {
@@ -6716,6 +7547,15 @@ func (o *sqliteStoreOverlay) RequestEntraGraphSync(a0 context.Context, a1 int64,
 	return o.base().RequestEntraGraphSync(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RequeueReportAutoOutputClaim(a0 string, a1 string, a2 string, a3 int) error {
+	if fake, ok := o.fake.(interface {
+		RequeueReportAutoOutputClaim(string, string, string, int) error
+	}); ok {
+		return fake.RequeueReportAutoOutputClaim(a0, a1, a2, a3)
+	}
+	return o.base().RequeueReportAutoOutputClaim(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ReserveDynatraceScan(a0 string, a1 string, a2 string, a3 int64, a4 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ReserveDynatraceScan(string, string, string, int64, time.Time) (bool, error)
@@ -6759,6 +7599,31 @@ func (o *sqliteStoreOverlay) ResetAcceptedRunEvidenceReceipts(a0 string, a1 uint
 		return fake.ResetAcceptedRunEvidenceReceipts(a0, a1)
 	}
 	return o.base().ResetAcceptedRunEvidenceReceipts(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ResetUnboundIntendedSlotsContext(a0 context.Context) error {
+	if fake, ok := o.fake.(interface{ ResetUnboundIntendedSlotsContext(context.Context) error }); ok {
+		return fake.ResetUnboundIntendedSlotsContext(a0)
+	}
+	return o.base().ResetUnboundIntendedSlotsContext(a0)
+}
+
+func (o *sqliteStoreOverlay) ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 uint64, a6 int, a7 *time.Time) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(context.Context, string, uint64, string, int, uint64, int, *time.Time) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+func (o *sqliteStoreOverlay) ResizeTestQuotaReservationIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 *time.Time) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ResizeTestQuotaReservationIfLeaseHeld(context.Context, string, uint64, string, int, *time.Time) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ResizeTestQuotaReservationIfLeaseHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().ResizeTestQuotaReservationIfLeaseHeld(a0, a1, a2, a3, a4, a5)
 }
 
 func (o *sqliteStoreOverlay) ResolveAnalysisAttemptPublication(a0 context.Context, a1 string, a2 string, a3 string, a4 string) (storage.AnalysisAttemptResolution, error) {
@@ -6887,6 +7752,24 @@ func (o *sqliteStoreOverlay) RestoreAuthoringMutationReceiptTombstones(a0 string
 	return o.base().RestoreAuthoringMutationReceiptTombstones(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RestoreTelemetryPolicySegments(a0 string, a1 []storage.TelemetryPolicySegment) error {
+	if fake, ok := o.fake.(interface {
+		RestoreTelemetryPolicySegments(string, []storage.TelemetryPolicySegment) error
+	}); ok {
+		return fake.RestoreTelemetryPolicySegments(a0, a1)
+	}
+	return o.base().RestoreTelemetryPolicySegments(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) RestoreThresholdEvaluationAndIncidents(a0 string, a1 string, a2 string, a3 *storage.ThresholdEvaluationRecord, a4 []storage.ThresholdIncident) error {
+	if fake, ok := o.fake.(interface {
+		RestoreThresholdEvaluationAndIncidents(string, string, string, *storage.ThresholdEvaluationRecord, []storage.ThresholdIncident) error
+	}); ok {
+		return fake.RestoreThresholdEvaluationAndIncidents(a0, a1, a2, a3, a4)
+	}
+	return o.base().RestoreThresholdEvaluationAndIncidents(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RetainElasticInspectionCleanup(a0 string, a1 string, a2 []*analysis.ProviderContinuation, a3 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		RetainElasticInspectionCleanup(string, string, []*analysis.ProviderContinuation, time.Time) (bool, error)
@@ -6932,6 +7815,15 @@ func (o *sqliteStoreOverlay) RetireProjectLiveTableAttachment(a0 context.Context
 	return o.base().RetireProjectLiveTableAttachment(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RetractRunArchiveCollectionSources(a0 string, a1 string, a2 []string, a3 []string, a4 string, a5 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RetractRunArchiveCollectionSources(string, string, []string, []string, string, string) (bool, error)
+	}); ok {
+		return fake.RetractRunArchiveCollectionSources(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().RetractRunArchiveCollectionSources(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) RevokeEntraSession(a0 context.Context, a1 string) error {
 	if fake, ok := o.fake.(interface {
 		RevokeEntraSession(context.Context, string) error
@@ -6946,6 +7838,24 @@ func (o *sqliteStoreOverlay) RevokeGitHubConnection(a0 string, a1 time.Time) err
 		return fake.RevokeGitHubConnection(a0, a1)
 	}
 	return o.base().RevokeGitHubConnection(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) RotateSchedulerLeaseTerm(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string, a5 time.Duration, a6 []string) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		RotateSchedulerLeaseTerm(context.Context, string, string, uint64, string, time.Duration, []string) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
+}
+
+func (o *sqliteStoreOverlay) RotateSchedulerLeaseTermAtLeast(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string, a5 time.Duration, a6 []string, a7 uint64) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		RotateSchedulerLeaseTermAtLeast(context.Context, string, string, uint64, string, time.Duration, []string, uint64) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.RotateSchedulerLeaseTermAtLeast(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().RotateSchedulerLeaseTermAtLeast(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
 func (o *sqliteStoreOverlay) RotateServiceAccountKey(a0 string, a1 string, a2 time.Time) error {
@@ -6964,6 +7874,24 @@ func (o *sqliteStoreOverlay) RotateServiceAccountKeyIfUnchanged(a0 string, a1 st
 		return fake.RotateServiceAccountKeyIfUnchanged(a0, a1, a2, a3)
 	}
 	return o.base().RotateServiceAccountKeyIfUnchanged(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) RunIntervalRowsRetainedFrom(a0 context.Context, a1 string) (time.Time, bool, error) {
+	if fake, ok := o.fake.(interface {
+		RunIntervalRowsRetainedFrom(context.Context, string) (time.Time, bool, error)
+	}); ok {
+		return fake.RunIntervalRowsRetainedFrom(a0, a1)
+	}
+	return o.base().RunIntervalRowsRetainedFrom(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) SampleSealedKeys(a0 context.Context, a1 storage.SealedKeySampleRequest) (storage.SealedKeySampleSet, error) {
+	if fake, ok := o.fake.(interface {
+		SampleSealedKeys(context.Context, storage.SealedKeySampleRequest) (storage.SealedKeySampleSet, error)
+	}); ok {
+		return fake.SampleSealedKeys(a0, a1)
+	}
+	return o.base().SampleSealedKeys(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) SaveAnalysisDefinition(a0 storage.AnalysisDefinition, a1 int64) (*storage.AnalysisDefinition, error) {
@@ -7056,6 +7984,15 @@ func (o *sqliteStoreOverlay) SaveArchiveFinalizationJobIfOrphanForRun(a0 *storag
 	return o.base().SaveArchiveFinalizationJobIfOrphanForRun(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(a0 *storage.ArchiveFinalizationJob, a1 string, a2 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(*storage.ArchiveFinalizationJob, string, string) (bool, bool, error)
+	}); ok {
+		return fake.SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(a0, a1, a2)
+	}
+	return o.base().SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) SaveArchiveVersionCleanupJob(a0 *storage.ArchiveVersionCleanupJob) error {
 	if fake, ok := o.fake.(interface {
 		SaveArchiveVersionCleanupJob(*storage.ArchiveVersionCleanupJob) error
@@ -7135,6 +8072,15 @@ func (o *sqliteStoreOverlay) SaveComparisonPolicy(a0 string, a1 string, a2 int64
 		return fake.SaveComparisonPolicy(a0, a1, a2, a3)
 	}
 	return o.base().SaveComparisonPolicy(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) SaveControllerScaleStateIfPrimaryLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 storage.ControllerScaleState) (bool, storage.ControllerScaleState, error) {
+	if fake, ok := o.fake.(interface {
+		SaveControllerScaleStateIfPrimaryLeaseHeld(context.Context, string, uint64, storage.ControllerScaleState) (bool, storage.ControllerScaleState, error)
+	}); ok {
+		return fake.SaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().SaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) SaveCorrelationRuleset(a0 *storage.CorrelationRuleset) error {
@@ -7288,6 +8234,15 @@ func (o *sqliteStoreOverlay) SaveFleetPool(a0 *storage.FleetPool) error {
 	return o.base().SaveFleetPool(a0)
 }
 
+func (o *sqliteStoreOverlay) SaveFleetPoolIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.FleetPool) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveFleetPoolIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool) (bool, error)
+	}); ok {
+		return fake.SaveFleetPoolIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().SaveFleetPoolIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) SaveFleetPoolMembers(a0 string, a1 []*storage.FleetPoolMember) error {
 	if fake, ok := o.fake.(interface {
 		SaveFleetPoolMembers(string, []*storage.FleetPoolMember) error
@@ -7430,6 +8385,15 @@ func (o *sqliteStoreOverlay) SaveHistory(a0 string, a1 time.Time, a2 any) error 
 	return o.base().SaveHistory(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) SaveHistoryBatch(a0 []storage.HistoryBatchItem) error {
+	if fake, ok := o.fake.(interface {
+		SaveHistoryBatch([]storage.HistoryBatchItem) error
+	}); ok {
+		return fake.SaveHistoryBatch(a0)
+	}
+	return o.base().SaveHistoryBatch(a0)
+}
+
 func (o *sqliteStoreOverlay) SaveLegacySignInAudit(a0 context.Context, a1 int64, a2 *storage.AuditEvent) error {
 	if fake, ok := o.fake.(interface {
 		SaveLegacySignInAudit(context.Context, int64, *storage.AuditEvent) error
@@ -7509,15 +8473,6 @@ func (o *sqliteStoreOverlay) SaveMonitorSource(a0 storage.MonitorSource, a1 int6
 		return fake.SaveMonitorSource(a0, a1)
 	}
 	return o.base().SaveMonitorSource(a0, a1)
-}
-
-func (o *sqliteStoreOverlay) SaveMonitoringCollector(a0 *storage.MonitoringCollector) error {
-	if fake, ok := o.fake.(interface {
-		SaveMonitoringCollector(*storage.MonitoringCollector) error
-	}); ok {
-		return fake.SaveMonitoringCollector(a0)
-	}
-	return o.base().SaveMonitoringCollector(a0)
 }
 
 func (o *sqliteStoreOverlay) SaveObjectActivity(a0 *storage.ObjectActivityEvent) error {
@@ -7615,15 +8570,6 @@ func (o *sqliteStoreOverlay) SaveRepositoryCategory(a0 *storage.RepositoryCatego
 	return o.base().SaveRepositoryCategory(a0)
 }
 
-func (o *sqliteStoreOverlay) SaveReusableBlock(a0 *storage.ReusableBlock) error {
-	if fake, ok := o.fake.(interface {
-		SaveReusableBlock(*storage.ReusableBlock) error
-	}); ok {
-		return fake.SaveReusableBlock(a0)
-	}
-	return o.base().SaveReusableBlock(a0)
-}
-
 func (o *sqliteStoreOverlay) SaveRunAnnotations(a0 string, a1 string, a2 storage.RunAnnotationSet, a3 int64) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		SaveRunAnnotations(string, string, storage.RunAnnotationSet, int64) (bool, error)
@@ -7658,6 +8604,24 @@ func (o *sqliteStoreOverlay) SaveRunArchiveFailure(a0 *storage.RunArchiveFailure
 		return fake.SaveRunArchiveFailure(a0, a1, a2)
 	}
 	return o.base().SaveRunArchiveFailure(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SaveRunArchiveWithoutAutoPublish(a0 *storage.RunArchiveRecord) error {
+	if fake, ok := o.fake.(interface {
+		SaveRunArchiveWithoutAutoPublish(*storage.RunArchiveRecord) error
+	}); ok {
+		return fake.SaveRunArchiveWithoutAutoPublish(a0)
+	}
+	return o.base().SaveRunArchiveWithoutAutoPublish(a0)
+}
+
+func (o *sqliteStoreOverlay) SaveRunReportAnnotations(a0 storage.RunReportRecord) error {
+	if fake, ok := o.fake.(interface {
+		SaveRunReportAnnotations(storage.RunReportRecord) error
+	}); ok {
+		return fake.SaveRunReportAnnotations(a0)
+	}
+	return o.base().SaveRunReportAnnotations(a0)
 }
 
 func (o *sqliteStoreOverlay) SaveScenario(a0 *storage.Scenario, a1 []storage.ScenarioScript) error {
@@ -7737,6 +8701,15 @@ func (o *sqliteStoreOverlay) SaveScript(a0 *dsl.Script) error {
 		return fake.SaveScript(a0)
 	}
 	return o.base().SaveScript(a0)
+}
+
+func (o *sqliteStoreOverlay) SaveScriptDebugRun(a0 context.Context, a1 storage.ScriptDebugRun) (*storage.ScriptDebugRun, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveScriptDebugRun(context.Context, storage.ScriptDebugRun) (*storage.ScriptDebugRun, bool, error)
+	}); ok {
+		return fake.SaveScriptDebugRun(a0, a1)
+	}
+	return o.base().SaveScriptDebugRun(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) SaveScriptRecording(a0 *storage.ScriptRecordingRecord) error {
@@ -7827,6 +8800,24 @@ func (o *sqliteStoreOverlay) SaveTestStartIfNoDeploymentLease(a0 *storage.TestRe
 	return o.base().SaveTestStartIfNoDeploymentLease(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) SaveTestStartInlineShakeoutLaunch(a0 *storage.TestRecord, a1 string, a2 string, a3 storage.TestStartInlineShakeoutLaunch, a4 string, a5 string, a6 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveTestStartInlineShakeoutLaunch(*storage.TestRecord, string, string, storage.TestStartInlineShakeoutLaunch, string, string, string) (bool, error)
+	}); ok {
+		return fake.SaveTestStartInlineShakeoutLaunch(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().SaveTestStartInlineShakeoutLaunch(a0, a1, a2, a3, a4, a5, a6)
+}
+
+func (o *sqliteStoreOverlay) SaveTestStartWithGrantAcceptance(a0 *storage.TestRecord, a1 string, a2 string, a3 storage.TestStartGrantAcceptance, a4 string, a5 string, a6 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveTestStartWithGrantAcceptance(*storage.TestRecord, string, string, storage.TestStartGrantAcceptance, string, string, string) (bool, error)
+	}); ok {
+		return fake.SaveTestStartWithGrantAcceptance(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().SaveTestStartWithGrantAcceptance(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) SaveTestWithRunMonitors(a0 *storage.TestRecord, a1 string, a2 string, a3 bool) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		SaveTestWithRunMonitors(*storage.TestRecord, string, string, bool) (bool, error)
@@ -7893,6 +8884,38 @@ func (o *sqliteStoreOverlay) SchedulerContentVersion() (string, error) {
 	return o.base().SchedulerContentVersion()
 }
 
+func (o *sqliteStoreOverlay) SchedulerLeaseOwnerContext(a0 context.Context, a1 string) (string, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SchedulerLeaseOwnerContext(context.Context, string) (string, bool, error)
+	}); ok {
+		return fake.SchedulerLeaseOwnerContext(a0, a1)
+	}
+	return o.base().SchedulerLeaseOwnerContext(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) SchedulerLeaseStateContext(a0 context.Context, a1 string) (storage.SchedulerLeaseState, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SchedulerLeaseStateContext(context.Context, string) (storage.SchedulerLeaseState, bool, error)
+	}); ok {
+		return fake.SchedulerLeaseStateContext(a0, a1)
+	}
+	return o.base().SchedulerLeaseStateContext(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) SchemaDriftCheckedAt() time.Time {
+	if fake, ok := o.fake.(interface{ SchemaDriftCheckedAt() time.Time }); ok {
+		return fake.SchemaDriftCheckedAt()
+	}
+	return o.base().SchemaDriftCheckedAt()
+}
+
+func (o *sqliteStoreOverlay) SchemaDriftReport() []storage.SchemaDrift {
+	if fake, ok := o.fake.(interface{ SchemaDriftReport() []storage.SchemaDrift }); ok {
+		return fake.SchemaDriftReport()
+	}
+	return o.base().SchemaDriftReport()
+}
+
 func (o *sqliteStoreOverlay) SchemaStatus() (storage.SchemaStatus, error) {
 	if fake, ok := o.fake.(interface {
 		SchemaStatus() (storage.SchemaStatus, error)
@@ -7947,6 +8970,42 @@ func (o *sqliteStoreOverlay) SetTestComparisonBaseline(a0 string, a1 *time.Time)
 	return o.base().SetTestComparisonBaseline(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) SetTestComparisonBaselineIfLeaseHeld(a0 string, a1 *time.Time, a2 string, a3 string) (bool, []storage.TestBaselineState, error) {
+	if fake, ok := o.fake.(interface {
+		SetTestComparisonBaselineIfLeaseHeld(string, *time.Time, string, string) (bool, []storage.TestBaselineState, error)
+	}); ok {
+		return fake.SetTestComparisonBaselineIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().SetTestComparisonBaselineIfLeaseHeld(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) SetTestExecutionSlot(a0 context.Context, a1 string, a2 int) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SetTestExecutionSlot(context.Context, string, int) (bool, error)
+	}); ok {
+		return fake.SetTestExecutionSlot(a0, a1, a2)
+	}
+	return o.base().SetTestExecutionSlot(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SetTestIntendedSlot(a0 context.Context, a1 string, a2 int, a3 string, a4 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SetTestIntendedSlot(context.Context, string, int, string, uint64) (bool, error)
+	}); ok {
+		return fake.SetTestIntendedSlot(a0, a1, a2, a3, a4)
+	}
+	return o.base().SetTestIntendedSlot(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) StampIntervalRowsPruned(a0 context.Context, a1 string, a2 time.Time, a3 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		StampIntervalRowsPruned(context.Context, string, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.StampIntervalRowsPruned(a0, a1, a2, a3)
+	}
+	return o.base().StampIntervalRowsPruned(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) StartAdmissionRevision() (int64, error) {
 	if fake, ok := o.fake.(interface{ StartAdmissionRevision() (int64, error) }); ok {
 		return fake.StartAdmissionRevision()
@@ -7972,6 +9031,24 @@ func (o *sqliteStoreOverlay) StopRunMonitors(a0 string, a1 string, a2 time.Time)
 	return o.base().StopRunMonitors(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) SweepDeadSlotReplaySessionLeasesContext(a0 context.Context) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		SweepDeadSlotReplaySessionLeasesContext(context.Context) (int64, error)
+	}); ok {
+		return fake.SweepDeadSlotReplaySessionLeasesContext(a0)
+	}
+	return o.base().SweepDeadSlotReplaySessionLeasesContext(a0)
+}
+
+func (o *sqliteStoreOverlay) SweepDeadSlotReplaySessionLeasesDetailedContext(a0 context.Context) ([]storage.SweptReplaySessionTombstone, error) {
+	if fake, ok := o.fake.(interface {
+		SweepDeadSlotReplaySessionLeasesDetailedContext(context.Context) ([]storage.SweptReplaySessionTombstone, error)
+	}); ok {
+		return fake.SweepDeadSlotReplaySessionLeasesDetailedContext(a0)
+	}
+	return o.base().SweepDeadSlotReplaySessionLeasesDetailedContext(a0)
+}
+
 func (o *sqliteStoreOverlay) SweepManagementPollRetention(a0 context.Context, a1 time.Time, a2 int) (int64, int64, error) {
 	if fake, ok := o.fake.(interface {
 		SweepManagementPollRetention(context.Context, time.Time, int) (int64, int64, error)
@@ -7979,6 +9056,15 @@ func (o *sqliteStoreOverlay) SweepManagementPollRetention(a0 context.Context, a1
 		return fake.SweepManagementPollRetention(a0, a1, a2)
 	}
 	return o.base().SweepManagementPollRetention(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) TerminateExpiredSchedulerLeaseTerm(a0 context.Context, a1 string, a2 string, a3 uint64, a4 time.Duration) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		TerminateExpiredSchedulerLeaseTerm(context.Context, string, string, uint64, time.Duration) (bool, error)
+	}); ok {
+		return fake.TerminateExpiredSchedulerLeaseTerm(a0, a1, a2, a3, a4)
+	}
+	return o.base().TerminateExpiredSchedulerLeaseTerm(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) ThresholdIncidentCounts(a0 string) (int, int, int, error) {
@@ -8094,6 +9180,15 @@ func (o *sqliteStoreOverlay) TryAcquireReplaySessionLease(a0 context.Context, a1
 	return o.base().TryAcquireReplaySessionLease(a0, a1, a2, a3, a4, a5, a6)
 }
 
+func (o *sqliteStoreOverlay) TryAcquireReplaySessionLeaseWithSlot(a0 context.Context, a1 string, a2 string, a3 string, a4 time.Duration, a5 int, a6 int, a7 int, a8 string) (storage.ReplaySessionLeaseAcquireResult, error) {
+	if fake, ok := o.fake.(interface {
+		TryAcquireReplaySessionLeaseWithSlot(context.Context, string, string, string, time.Duration, int, int, int, string) (storage.ReplaySessionLeaseAcquireResult, error)
+	}); ok {
+		return fake.TryAcquireReplaySessionLeaseWithSlot(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().TryAcquireReplaySessionLeaseWithSlot(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+}
+
 func (o *sqliteStoreOverlay) TryAcquireSchedulerLease(a0 string, a1 string, a2 time.Time, a3 time.Duration) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		TryAcquireSchedulerLease(string, string, time.Time, time.Duration) (bool, error)
@@ -8110,6 +9205,15 @@ func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseTerm(a0 string, a1 string, 
 		return fake.TryAcquireSchedulerLeaseTerm(a0, a1, a2, a3)
 	}
 	return o.base().TryAcquireSchedulerLeaseTerm(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseTermContext(a0 context.Context, a1 string, a2 string, a3 time.Time, a4 time.Duration) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		TryAcquireSchedulerLeaseTermContext(context.Context, string, string, time.Time, time.Duration) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.TryAcquireSchedulerLeaseTermContext(a0, a1, a2, a3, a4)
+	}
+	return o.base().TryAcquireSchedulerLeaseTermContext(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseWithGeneration(a0 string, a1 string, a2 time.Time, a3 time.Duration) (bool, uint64, error) {
@@ -8166,6 +9270,15 @@ func (o *sqliteStoreOverlay) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHe
 	return o.base().UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(a0, a1, a2, a3, a4, a5, a6)
 }
 
+func (o *sqliteStoreOverlay) UpdateCapacityInstanceIntentIfLeaseTermHeld(a0 *storage.CapacityInstanceIntent, a1 time.Time, a2 string, a3 string, a4 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, time.Time, string, string, uint64) (bool, error)
+	}); ok {
+		return fake.UpdateCapacityInstanceIntentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateCapacityInstanceIntentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) UpdateCapacityInstanceIntentIfUnchanged(a0 *storage.CapacityInstanceIntent, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateCapacityInstanceIntentIfUnchanged(*storage.CapacityInstanceIntent, time.Time) (bool, error)
@@ -8220,6 +9333,15 @@ func (o *sqliteStoreOverlay) UpdateCloudConnectionHealth(a0 string, a1 string, a
 	return o.base().UpdateCloudConnectionHealth(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) UpdateCloudConnectionHealthIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 string, a5 string, a6 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateCloudConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
+	}); ok {
+		return fake.UpdateCloudConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateCloudConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) UpdateCloudConnectionIfUnchanged(a0 *storage.CloudConnection, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateCloudConnectionIfUnchanged(*storage.CloudConnection, time.Time) (bool, error)
@@ -8227,6 +9349,15 @@ func (o *sqliteStoreOverlay) UpdateCloudConnectionIfUnchanged(a0 *storage.CloudC
 		return fake.UpdateCloudConnectionIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateCloudConnectionIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateCloudConnectionIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.CloudConnection, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateCloudConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateCloudConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateCloudConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) UpdateClusterConnectionHealth(a0 string, a1 string, a2 string, a3 time.Time) error {
@@ -8238,6 +9369,15 @@ func (o *sqliteStoreOverlay) UpdateClusterConnectionHealth(a0 string, a1 string,
 	return o.base().UpdateClusterConnectionHealth(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) UpdateClusterConnectionHealthIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 string, a5 string, a6 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateClusterConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
+	}); ok {
+		return fake.UpdateClusterConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateClusterConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) UpdateClusterConnectionIfUnchanged(a0 *storage.ClusterConnection, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateClusterConnectionIfUnchanged(*storage.ClusterConnection, time.Time) (bool, error)
@@ -8245,6 +9385,15 @@ func (o *sqliteStoreOverlay) UpdateClusterConnectionIfUnchanged(a0 *storage.Clus
 		return fake.UpdateClusterConnectionIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateClusterConnectionIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateClusterConnectionIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ClusterConnection, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateClusterConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateClusterConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateClusterConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) UpdateConfluenceConnectionHealth(a0 string, a1 string, a2 string, a3 string, a4 time.Time, a5 time.Time) error {
@@ -8490,6 +9639,15 @@ func (o *sqliteStoreOverlay) UpdateExecutionTargetHealth(a0 string, a1 string, a
 	return o.base().UpdateExecutionTargetHealth(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) UpdateExecutionTargetHealthIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 string, a5 string, a6 time.Time, a7 storage.TargetCapabilities) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateExecutionTargetHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time, storage.TargetCapabilities) (bool, error)
+	}); ok {
+		return fake.UpdateExecutionTargetHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().UpdateExecutionTargetHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
 func (o *sqliteStoreOverlay) UpdateExecutionTargetIfUnchanged(a0 *storage.ExecutionTarget, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateExecutionTargetIfUnchanged(*storage.ExecutionTarget, time.Time) (bool, error)
@@ -8497,6 +9655,24 @@ func (o *sqliteStoreOverlay) UpdateExecutionTargetIfUnchanged(a0 *storage.Execut
 		return fake.UpdateExecutionTargetIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateExecutionTargetIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateExecutionTargetIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ExecutionTarget, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateExecutionTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateExecutionTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateExecutionTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) UpdateFleetPoolAndRebindSlotIfLeaseHeld(a0 context.Context, a1 int, a2 *storage.FleetPool, a3 []*storage.FleetPoolMember, a4 bool, a5 time.Time, a6 func(projectID string) (bool, error), a7 string, a8 uint64) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateFleetPoolAndRebindSlotIfLeaseHeld(context.Context, int, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time, func(projectID string) (bool, error), string, uint64) (bool, bool, error)
+	}); ok {
+		return fake.UpdateFleetPoolAndRebindSlotIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().UpdateFleetPoolAndRebindSlotIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8)
 }
 
 func (o *sqliteStoreOverlay) UpdateFleetPoolDesiredSize(a0 string, a1 int, a2 time.Time) error {
@@ -8515,6 +9691,15 @@ func (o *sqliteStoreOverlay) UpdateFleetPoolIfUnchanged(a0 *storage.FleetPool, a
 		return fake.UpdateFleetPoolIfUnchanged(a0, a1, a2, a3)
 	}
 	return o.base().UpdateFleetPoolIfUnchanged(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) UpdateFleetPoolIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.FleetPool, a4 []*storage.FleetPoolMember, a5 bool, a6 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateFleetPoolIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateFleetPoolIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateFleetPoolIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
 }
 
 func (o *sqliteStoreOverlay) UpdateFolderIfUnchanged(a0 *storage.Folder, a1 time.Time) (bool, error) {
@@ -8686,6 +9871,15 @@ func (o *sqliteStoreOverlay) UpdateReleaseIfUnchanged(a0 *storage.Release, a1 ti
 		return fake.UpdateReleaseIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateReleaseIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateReportDefinitionIfRevision(a0 *storage.StoredReportDefinition, a1 int64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateReportDefinitionIfRevision(*storage.StoredReportDefinition, int64) (bool, error)
+	}); ok {
+		return fake.UpdateReportDefinitionIfRevision(a0, a1)
+	}
+	return o.base().UpdateReportDefinitionIfRevision(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) UpdateRepositoryCategoryIfUnchanged(a0 *storage.RepositoryCategory, a1 time.Time) (bool, error) {
@@ -8898,6 +10092,15 @@ func (o *sqliteStoreOverlay) UpdateTestNoteAndArchiveRefreshIfUnchanged(a0 *stor
 	return o.base().UpdateTestNoteAndArchiveRefreshIfUnchanged(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) UpdateTestNoteAndArchiveRefreshIfUnchangedAndLeaseHeld(a0 *storage.TestNote, a1 time.Time, a2 string, a3 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestNoteAndArchiveRefreshIfUnchangedAndLeaseHeld(*storage.TestNote, time.Time, string, string) (bool, bool, error)
+	}); ok {
+		return fake.UpdateTestNoteAndArchiveRefreshIfUnchangedAndLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().UpdateTestNoteAndArchiveRefreshIfUnchangedAndLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) UpdateTestStatus(a0 string, a1 string, a2 *time.Time, a3 string) error {
 	if fake, ok := o.fake.(interface {
 		UpdateTestStatus(string, string, *time.Time, string) error
@@ -8925,6 +10128,15 @@ func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndLeaseHeld(a0 string, a1 
 	return o.base().UpdateTestStatusIfActiveAndLeaseHeld(a0, a1, a2, a3, a4, a5)
 }
 
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string, a5 string, a6 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndLeaseHeldWithSummary(string, string, *time.Time, string, string, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKey(a0 string, a1 string, a2 string, a3 *time.Time, a4 string) (storage.TestStatusTransitionResult, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateTestStatusIfActiveAndMaterializationKey(string, string, string, *time.Time, string) (storage.TestStatusTransitionResult, error)
@@ -8943,6 +10155,42 @@ func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyAndLea
 	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0 string, a1 string, a2 string, a3 *time.Time, a4 string, a5 string, a6 string, a7 string, a8 uint64) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(string, string, string, *time.Time, string, string, string, string, uint64) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0 string, a1 string, a2 string, a3 *time.Time, a4 string, a5 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(string, string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0, a1, a2, a3, a4, a5)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveWithSummary(string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveWithSummary(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateTestStatusIfActiveWithSummary(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string) error {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusWithSummary(string, string, *time.Time, string, string) error
+	}); ok {
+		return fake.UpdateTestStatusWithSummary(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateTestStatusWithSummary(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) UpdateTestVUserScale(a0 storage.TestVUserScaleUpdate) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateTestVUserScale(storage.TestVUserScaleUpdate) (bool, error)
@@ -8959,6 +10207,15 @@ func (o *sqliteStoreOverlay) UpdateTestVUserScaleIfLeaseHeld(a0 storage.TestVUse
 		return fake.UpdateTestVUserScaleIfLeaseHeld(a0, a1, a2)
 	}
 	return o.base().UpdateTestVUserScaleIfLeaseHeld(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestVUserScaleIfLeaseTermHeld(a0 storage.TestVUserScaleUpdate, a1 string, a2 string, a3 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestVUserScaleIfLeaseTermHeld(storage.TestVUserScaleUpdate, string, string, uint64) (bool, error)
+	}); ok {
+		return fake.UpdateTestVUserScaleIfLeaseTermHeld(a0, a1, a2, a3)
+	}
+	return o.base().UpdateTestVUserScaleIfLeaseTermHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) UpdateUserActive(a0 string, a1 bool, a2 time.Time) error {
@@ -9006,6 +10263,15 @@ func (o *sqliteStoreOverlay) UpdateUserIdentitySeen(a0 string, a1 string, a2 str
 	return o.base().UpdateUserIdentitySeen(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) UpsertControllerInstanceContext(a0 context.Context, a1 storage.ControllerInstanceRecord, a2 time.Duration) (storage.ControllerInstanceRecord, error) {
+	if fake, ok := o.fake.(interface {
+		UpsertControllerInstanceContext(context.Context, storage.ControllerInstanceRecord, time.Duration) (storage.ControllerInstanceRecord, error)
+	}); ok {
+		return fake.UpsertControllerInstanceContext(a0, a1, a2)
+	}
+	return o.base().UpsertControllerInstanceContext(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) UpsertDomainDeploymentTargetIfUnchanged(a0 *storage.DomainDeploymentTarget, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpsertDomainDeploymentTargetIfUnchanged(*storage.DomainDeploymentTarget, time.Time) (bool, error)
@@ -9013,6 +10279,15 @@ func (o *sqliteStoreOverlay) UpsertDomainDeploymentTargetIfUnchanged(a0 *storage
 		return fake.UpsertDomainDeploymentTargetIfUnchanged(a0, a1)
 	}
 	return o.base().UpsertDomainDeploymentTargetIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.DomainDeploymentTarget, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.DomainDeploymentTarget, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) ValidateRunMonitorReadiness(a0 string, a1 string, a2 string, a3 time.Time) error {
@@ -9040,6 +10315,15 @@ func (o *sqliteStoreOverlay) VisitEntraUserPages(a0 context.Context, a1 storage.
 		return fake.VisitEntraUserPages(a0, a1, a2, a3, a4)
 	}
 	return o.base().VisitEntraUserPages(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) VoidTestStartGrantIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 string, a5 bool) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		VoidTestStartGrantIfLeaseHeld(context.Context, string, uint64, string, string, bool) (bool, bool, error)
+	}); ok {
+		return fake.VoidTestStartGrantIfLeaseHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().VoidTestStartGrantIfLeaseHeld(a0, a1, a2, a3, a4, a5)
 }
 
 // storeInterfaceOverlay presents a fake that holds a storage.Store in its Store field
@@ -9162,6 +10446,24 @@ func (o *storeInterfaceOverlay) CreateExecutionPlanScheduleOccurrenceIfAbsent(a0
 	return o.base().CreateExecutionPlanScheduleOccurrenceIfAbsent(a0)
 }
 
+func (o *storeInterfaceOverlay) CreateMonitoringCollector(a0 *storage.MonitoringCollector) error {
+	if fake, ok := o.fake.(interface {
+		CreateMonitoringCollector(*storage.MonitoringCollector) error
+	}); ok {
+		return fake.CreateMonitoringCollector(a0)
+	}
+	return o.base().CreateMonitoringCollector(a0)
+}
+
+func (o *storeInterfaceOverlay) CreateReusableBlock(a0 *storage.ReusableBlock) error {
+	if fake, ok := o.fake.(interface {
+		CreateReusableBlock(*storage.ReusableBlock) error
+	}); ok {
+		return fake.CreateReusableBlock(a0)
+	}
+	return o.base().CreateReusableBlock(a0)
+}
+
 func (o *storeInterfaceOverlay) CreateTestNote(a0 *storage.TestNote) error {
 	if fake, ok := o.fake.(interface{ CreateTestNote(*storage.TestNote) error }); ok {
 		return fake.CreateTestNote(a0)
@@ -9176,13 +10478,13 @@ func (o *storeInterfaceOverlay) DeleteApplication(a0 string) error {
 	return o.base().DeleteApplication(a0)
 }
 
-func (o *storeInterfaceOverlay) DeleteAuditEventsBefore(a0 time.Time) (int64, error) {
+func (o *storeInterfaceOverlay) DeleteAuditEventsBefore(a0 context.Context, a1 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
-		DeleteAuditEventsBefore(time.Time) (int64, error)
+		DeleteAuditEventsBefore(context.Context, time.Time) (int64, error)
 	}); ok {
-		return fake.DeleteAuditEventsBefore(a0)
+		return fake.DeleteAuditEventsBefore(a0, a1)
 	}
-	return o.base().DeleteAuditEventsBefore(a0)
+	return o.base().DeleteAuditEventsBefore(a0, a1)
 }
 
 func (o *storeInterfaceOverlay) DeleteCapacityReservation(a0 string) error {
@@ -10447,15 +11749,6 @@ func (o *storeInterfaceOverlay) SaveHistory(a0 string, a1 time.Time, a2 any) err
 	return o.base().SaveHistory(a0, a1, a2)
 }
 
-func (o *storeInterfaceOverlay) SaveMonitoringCollector(a0 *storage.MonitoringCollector) error {
-	if fake, ok := o.fake.(interface {
-		SaveMonitoringCollector(*storage.MonitoringCollector) error
-	}); ok {
-		return fake.SaveMonitoringCollector(a0)
-	}
-	return o.base().SaveMonitoringCollector(a0)
-}
-
 func (o *storeInterfaceOverlay) SaveObjectRepository(a0 *storage.ObjectRepository) error {
 	if fake, ok := o.fake.(interface {
 		SaveObjectRepository(*storage.ObjectRepository) error
@@ -10504,15 +11797,6 @@ func (o *storeInterfaceOverlay) SaveRepositoryCategory(a0 *storage.RepositoryCat
 		return fake.SaveRepositoryCategory(a0)
 	}
 	return o.base().SaveRepositoryCategory(a0)
-}
-
-func (o *storeInterfaceOverlay) SaveReusableBlock(a0 *storage.ReusableBlock) error {
-	if fake, ok := o.fake.(interface {
-		SaveReusableBlock(*storage.ReusableBlock) error
-	}); ok {
-		return fake.SaveReusableBlock(a0)
-	}
-	return o.base().SaveReusableBlock(a0)
 }
 
 func (o *storeInterfaceOverlay) SaveRunArchive(a0 *storage.RunArchiveRecord) error {

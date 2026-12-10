@@ -17,6 +17,7 @@ import {
   iterationErrorCopy,
   iterationErrorIsBusy,
   iterationIdentityLabel,
+  iterationIdentityNoun as identityNoun,
   iterationParams,
   iterationPartialCopy,
   iterationReadyAnnouncement,
@@ -35,6 +36,8 @@ interface Props {
   /** The iteration to show; set by the chips, the form, or another panel. */
   target: IterationReplayTarget | null
   onTargetChange: (target: IterationReplayTarget) => void
+  /** Omit outer panel card and heading when embedded inside a RunReport disclosure. */
+  embedded?: boolean
 }
 
 type LoadState =
@@ -50,17 +53,6 @@ const PHASE_ROWS: readonly [keyof ArchiveWaterfallRow['phases'], string, string?
 ]
 
 const LEGACY_COPY = 'Legacy archive: rows carry a VUser ID but no lifetime, so a reused VUser ID can mix another VUser\'s rows into this iteration.'
-
-/**
- * The index counts VUser identities, not VUsers: a lifetime per VUser run (a
- * restarted or re-ramped VUser counts again), else a legacy VUser ID.
- */
-function identityNoun(index: RunArchiveIterationIndex | null | undefined): string {
-  const one = index?.identities === 1
-  const quality = index?.identity_quality
-  if (quality && quality.legacy === 0 && quality.lifetime > 0) return one ? 'VUser lifetime' : 'VUser lifetimes'
-  return one ? 'VUser identity' : 'VUser identities'
-}
 
 function statusText(node: IterationWaterfallNode): string {
   if (node.kind === 'think') return 'Not recorded'
@@ -107,11 +99,11 @@ function NodeDrawer({ node, data, thinkGapMs }: { node: IterationWaterfallNode; 
             {row.retried && <><dt>Retries</dt><dd>Retried</dd></>}
             {source && <><dt>Timing</dt><dd title={source.description}>{source.label}</dd></>}
           </dl>
-          {row.population !== 'transaction' && <table className="tx-table">
+          {row.population !== 'transaction' && <div className="table-viewport-wrap"><table className="tx-table" data-table-pagination="off">
             <caption className="sr-only">Phases of {row.action_name}</caption>
             <thead><tr><th scope="col">Phase</th><th scope="col">Time</th></tr></thead>
             <tbody>{PHASE_ROWS.map(([field, name, definition]) => <tr key={field}><th scope="row" title={definition}>{name}</th><td>{formatAnatomyMs(row.phases?.[field] ?? 0)}</td></tr>)}</tbody>
-          </table>}
+          </table></div>}
         </>}
       </div>
     </div>
@@ -119,7 +111,7 @@ function NodeDrawer({ node, data, thinkGapMs }: { node: IterationWaterfallNode; 
 }
 
 /** R4: one VUser iteration rebuilt from the archive as a debug-style waterfall. */
-export default function IterationReplay({ testId, index, target, onTargetChange }: Props) {
+export default function IterationReplay({ testId, index, target, onTargetChange, embedded = false }: Props) {
   const api = useApi()
   const headingId = useId()
   const formId = useId()
@@ -170,15 +162,18 @@ export default function IterationReplay({ testId, index, target, onTargetChange 
   const span = index?.span
   const approximate = span?.percentile_quality ? ' (approximate)' : ''
 
-  return (
-    <section className="run-report-panel run-report-time-anatomy run-report-iteration-replay" data-report-focus="iteration-replay" aria-labelledby={headingId}>
-      <header className="rr-anatomy-header">
-        <h2 id={headingId}>Iteration replay</h2>
-        {hasIndex && span && span.samples > 0 && <p className="rr-anatomy-duration">
-          {formatCount(index?.iterations_total)} iterations from {formatCount(index?.identities)} {identityNoun(index)}{(index?.identities_evicted ?? 0) > 0 && ' (an evicted one that wrote again counts twice)'} · span P50 {formatAnatomyMs(span.p50_ms)}{approximate} · P95 {formatAnatomyMs(span.p95_ms)}{approximate} · max {formatAnatomyMs(span.max_ms)}
-          {(index?.partial_iterations ?? 0) > 0 && <> · span of {formatCount(span.samples)} whole iterations ({formatCount(index?.partial_iterations)} cut short by the test's stop or split are left out)</>}
-        </p>}
-      </header>
+  const content = (
+    <>
+      {embedded && <h2 id={headingId} className="sr-only">Iteration replay</h2>}
+      {(!embedded || (hasIndex && span && span.samples > 0)) && (
+        <header className="rr-anatomy-header">
+          {!embedded && <h2 id={headingId}>Iteration replay</h2>}
+          {hasIndex && span && span.samples > 0 && <p className="rr-anatomy-duration">
+            {formatCount(index?.iterations_total)} iterations from {formatCount(index?.identities)} {identityNoun(index)}{(index?.identities_evicted ?? 0) > 0 && ' (an evicted one that wrote again counts twice)'} · span P50 {formatAnatomyMs(span.p50_ms)}{approximate} · P95 {formatAnatomyMs(span.p95_ms)}{approximate} · max {formatAnatomyMs(span.max_ms)}
+            {(index?.partial_iterations ?? 0) > 0 && <> · span of {formatCount(span.samples)} whole iterations ({formatCount(index?.partial_iterations)} cut short by the test's stop or split are left out)</>}
+          </p>}
+        </header>
+      )}
       <p className="rr-anatomy-note">One VUser iteration rebuilt from the archived rows. Think time and pacing between transactions are not recorded, so they show as gaps.</p>
 
       {!index && <p className="rr-anatomy-callout">No iteration index in this report: the archive has no rows with a VUser iteration.</p>}
@@ -234,6 +229,16 @@ export default function IterationReplay({ testId, index, target, onTargetChange 
           emptyMessage="No rows in this iteration."
         />
       </>}
+    </>
+  )
+
+  return (
+    <section
+      className={embedded ? 'run-report-time-anatomy run-report-iteration-replay' : 'run-report-panel run-report-time-anatomy run-report-iteration-replay'}
+      data-report-focus="iteration-replay"
+      aria-labelledby={headingId}
+    >
+      {content}
     </section>
   )
 }

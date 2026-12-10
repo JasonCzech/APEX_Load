@@ -92,3 +92,6 @@ testdata/
 !pkg/convert/enterprisearchive/testdata/sapgui_functions_26_1.txt
 !pkg/convert/enterprisearchive/testdata/web_http_functions_26_1.txt
 !pkg/convert/enterprisearchive/testdata/java_lr_functions_26_1.txt
+# Schema golden files embedded by pkg/storage/schema_golden.go via //go:embed.
+!pkg/storage/testdata/schema-head.sqlite.json
+!pkg/storage/testdata/schema-head.postgres.json

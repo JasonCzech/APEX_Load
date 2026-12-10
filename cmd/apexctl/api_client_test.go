@@ -486,3 +486,207 @@ func TestApiClientReadsAuthHeadersFromEnvironment(t *testing.T) {
 		t.Fatalf("GetTestStatus returned error: %v", err)
 	}
 }
+
+func TestGetSLAStatusWaitsWhileTerminalEvidenceIsPending(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls <= 6 {
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"terminal metric SLA evidence is not yet available","code":"sla_status_pending"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"test_id":"t","status":"COMPLETE","sla_breached":true}`))
+	}))
+	defer server.Close()
+	client := NewApiClient(server.URL)
+	var waits []time.Duration
+	client.pollWait = func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	}
+	report, err := client.GetSLAStatusContext(context.Background(), "t")
+	if err != nil || report == nil || !report.SLABreached {
+		t.Fatalf("pending SLA status must be waited out: %+v %v", report, err)
+	}
+	if len(waits) == 0 || waits[0] != 5*time.Second {
+		t.Fatalf("Retry-After not honoured: %v", waits)
+	}
+
+	// Any other 503 is still an error after the transport retries.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"controller is not the leader"}`))
+	}))
+	defer other.Close()
+	client = NewApiClient(other.URL)
+	client.pollWait = func(context.Context, time.Duration) error { return nil }
+	if _, err := client.GetSLAStatusContext(context.Background(), "t"); err == nil {
+		t.Fatal("an unrelated 503 must not be waited on forever")
+	}
+}
+
+func TestGetSLAStatusPendingResetsTransientRetries(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		switch {
+		case calls >= 9:
+			_, _ = w.Write([]byte(`{"test_id":"t","status":"COMPLETE"}`))
+		case calls%2 == 1:
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"terminal metric SLA evidence is not yet available","code":"sla_status_pending"}`))
+		}
+	}))
+	defer server.Close()
+	client := NewApiClient(server.URL)
+	client.pollWait = func(context.Context, time.Duration) error { return nil }
+	if _, err := client.GetSLAStatusContext(context.Background(), "t"); err != nil {
+		t.Fatalf("blips spread across a pending wait must not end it: %v (calls %d)", err, calls)
+	}
+}
+
+func TestWaitForTestFailsIncompleteSLAEvidence(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/tests/t1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"t1","status":"COMPLETE"}`))
+	})
+	mux.HandleFunc("/api/v1/tests/t1/sla-status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"test_id":"t1","status":"COMPLETE","sla_incomplete":true}`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	result, err := NewApiClient(server.URL).WaitForTest("t1", "json", 10*time.Second)
+	var incomplete *slaIncompleteError
+	if !errors.As(err, &incomplete) || result == nil || result.SLASummary == nil || !result.SLASummary.Incomplete {
+		t.Fatalf("result=%#v err=%v, want an incomplete SLA failure", result, err)
+	}
+	if code := testRunExitCode(true, "COMPLETE", false, err); code != exitCodeTestFailure {
+		t.Fatalf("exit %d, want 1", code)
+	}
+}
+
+func TestGetSLAStatusIsPointInTime(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"terminal metric SLA evidence is not yet available","code":"sla_status_pending"}`))
+	}))
+	defer server.Close()
+	client := NewApiClient(server.URL)
+	client.pollWait = func(context.Context, time.Duration) error {
+		t.Fatal("apexctl status must not wait")
+		return nil
+	}
+	if _, err := client.GetSLAStatus("t"); !errors.Is(err, errSLAStatusPending) {
+		t.Fatalf("want a pending error, got %v", err)
+	}
+}
+
+func TestWaitForTestDoesNotWaitOnPendingSLAForFailedRun(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/tests/t1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"t1","status":"FAILED"}`))
+	})
+	mux.HandleFunc("/api/v1/tests/t1/sla-status", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"terminal transaction SLA evidence is not yet available","code":"sla_status_pending"}`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := NewApiClient(server.URL)
+	client.pollWait = func(context.Context, time.Duration) error {
+		t.Fatal("a failed run must not wait for a pending SLA outcome")
+		return nil
+	}
+	_, err := client.WaitForTest("t1", "json", time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "status failed") {
+		t.Fatalf("want the failed status, got %v", err)
+	}
+}
+
+func TestSLAStatusPendingBodyMatchesTheControllerContract(t *testing.T) {
+	// The controller answers pending with this exact body (pkg/api
+	// writeSLAStatusPending); 5xx error text is scrubbed, so only the code
+	// identifies it.
+	if !slaStatusPendingBody([]byte(`{"code":"sla_status_pending","error":"terminal metric SLA evidence is not yet available"}`)) {
+		t.Fatal("the controller's pending body is not recognised")
+	}
+	if slaStatusPendingBody([]byte(`{"error":"internal server error","ref":"abc"}`)) {
+		t.Fatal("a scrubbed 5xx is not pending")
+	}
+}
+
+func TestFailedRunVerdictSurvivesAnUnavailableSLAStatus(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/tests/t1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"t1","status":"FAILED"}`))
+	})
+	mux.HandleFunc("/api/v1/tests/t1/sla-status", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"internal server error","ref":"x"}`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	_, err := NewApiClient(server.URL).WaitForTest("t1", "json", time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "status failed") {
+		t.Fatalf("the failed status decides, whatever the SLA read returned: %v", err)
+	}
+}
+
+func TestPendingWaitIsCappedWhateverTheCallerDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":"sla_status_pending","error":"pending"}`))
+	}))
+	defer server.Close()
+	client := NewApiClient(server.URL)
+	clock := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	client.nowFunc = func() time.Time { return clock }
+	client.pollWait = func(_ context.Context, delay time.Duration) error {
+		clock = clock.Add(delay)
+		if clock.Sub(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)) > 2*slaStatusPendingWait {
+			t.Fatal("the pending wait ran past its cap")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Hour)
+	defer cancel()
+	if _, err := client.GetSLAStatusContext(ctx, "t"); !errors.Is(err, errSLAStatusPending) {
+		t.Fatalf("want the capped pending error, got %v", err)
+	}
+}
+
+func TestDoLongSyncContextRaisesDefaultTimeoutAndRespectsCallerDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client := NewApiClient(server.URL)
+	if client.Client.Timeout != 30*time.Second {
+		t.Fatalf("default timeout = %s, want 30s", client.Client.Timeout)
+	}
+	resp, err := client.doLongSyncContextWithHeaders(context.Background(), http.MethodPost, "/api/v1/tests/t1/start", nil, "application/json", nil)
+	if err != nil {
+		t.Fatalf("doLongSyncContextWithHeaders = %v", err)
+	}
+	_ = resp.Body.Close()
+
+	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer slowServer.Close()
+	slowClient := NewApiClient(slowServer.URL)
+	shortCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	err = slowClient.startTestContext(shortCtx, "t1")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected caller deadline exceeded, got %v", err)
+	}
+}

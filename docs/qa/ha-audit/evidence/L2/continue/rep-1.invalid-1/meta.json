@@ -1,0 +1,62 @@
+{
+ "expect": {
+  "convergence_bound": 180,
+  "runs_must_end": true
+ },
+ "extra_tests": [
+  "88d6f725-b3f2-4a5f-823e-7337126bd793",
+  "7d298997-05d5-4e11-b5dc-eeda16c3baa8",
+  "da2a2406-45d3-462a-b902-64464b38e958",
+  "b09d30b0-08a5-43e4-a015-b96d3a801419",
+  "29ef068f-f5b9-474d-8fd0-674f3453fa2e",
+  "35adfe81-d8d6-44fb-bb7e-6695df46029d",
+  "e15ee250-ba5c-4ca7-9de0-f115a442e808",
+  "294d4a03-e86f-4962-8048-ae3bc3ef3595",
+  "3dac27a6-8c43-4497-90a8-8c24af89bcab",
+  "12eceb8f-0374-4352-8b8b-c4fc736e0921",
+  "9f36fed6-8bb4-4eee-9f23-7ec1f94e4421",
+  "09d329fe-156d-4736-a0ba-7cf422dd8906",
+  "404f8e43-88ff-4f56-bc99-e05cdf041b09",
+  "e330290a-3c11-4e35-94d3-29436d83fd6b",
+  "e54ff131-b2fe-4fd9-8166-15ef8c5ee408",
+  "e16f219c-7a61-4f42-b7ed-a353a42f6ce6",
+  "38f40472-926b-4998-b66d-d5ee1d0ea939",
+  "4a47cbee-b64f-42c3-95d7-6ffb3abe4d14",
+  "cb95d1ec-1505-4592-93b8-75d9af33b227"
+ ],
+ "finished_utc": "2026-11-27T17:33:41.412+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 10,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "soak_seconds": 7200,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "LabError: test create failed: HTTP 503 {'error': 'internal server error', 'ref': '17a89179f32b77a9'}",
+ "scenario": "L2",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T16:39:29.002+00:00",
+ "t0": 1795797589.671726,
+ "test_id": "",
+ "title": "Soak: back-to-back continue-policy runs with one seeded random fault each",
+ "tooling_commit": "3e7ff14eb",
+ "tooling_dirty": true
+}

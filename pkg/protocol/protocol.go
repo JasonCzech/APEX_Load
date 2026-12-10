@@ -944,6 +944,7 @@ type Result struct {
 	DependencyType      string               // Classified dependency type (http, jms_queue, etc.)
 	DependencyTarget    string               // Classified downstream target (host, queue, topic, etc.)
 	DNSTime             time.Duration        // DNS lookup time (if applicable)
+	ConnectionWaitTime  time.Duration        `json:"connection_wait_time,omitempty"` // Pool wait before connection acquisition
 	ConnectTime         time.Duration        // Connection establishment time (if applicable)
 	TLSTime             time.Duration
 	TTFB                time.Duration

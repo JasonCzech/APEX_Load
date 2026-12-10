@@ -502,7 +502,7 @@ select_changed_go_tests() {
   while IFS= read -r changed_dir; do
     [[ -z "${changed_dir}" ]] && continue
     case "${changed_dir}" in
-      _retired/*|dashboard/*|deployments/azure/*|deployments/aws/*|deployments/helm/*|deployments/docker/*|.github/*|mcp/*|pkg/api/static*)
+      _retired|_retired/*|dashboard|dashboard/*|deployments/azure|deployments/azure/*|deployments/aws|deployments/aws/*|deployments/helm|deployments/helm/*|deployments/docker|deployments/docker/*|.github|.github/*|mcp|mcp/*|pkg/api/static*)
         continue
         ;;
       third_party/playwright-go|third_party/playwright-go/*)
@@ -513,16 +513,22 @@ select_changed_go_tests() {
     # Walk up to nearest Go package directory when an embedded/testdata/SQL file changed.
     probe_dir="${changed_dir}"
     while [[ "${probe_dir}" != "." && "${probe_dir}" != "/" ]]; do
-      if [[ -d "${probe_dir}" ]] && compgen -G "${probe_dir}/*.go" >/dev/null; then
-        if [[ "${probe_dir}" == "pkg/api" ]]; then
-          run_changed_api=1
-        elif [[ "${probe_dir}" == "pkg/storage" ]]; then
-          run_changed_storage=1
-        else
-          changed_race_pkgs+=("./${probe_dir}")
-        fi
-        break
-      fi
+      case "/${probe_dir}/" in
+        */_*/*|*/.*/*|*/testdata/*)
+          ;;
+        *)
+          if [[ -d "${probe_dir}" ]] && compgen -G "${probe_dir}/*.go" >/dev/null; then
+            if [[ "${probe_dir}" == "pkg/api" ]]; then
+              run_changed_api=1
+            elif [[ "${probe_dir}" == "pkg/storage" ]]; then
+              run_changed_storage=1
+            else
+              changed_race_pkgs+=("./${probe_dir}")
+            fi
+            break
+          fi
+          ;;
+      esac
       if [[ "${probe_dir}" != */* ]]; then
         break
       fi
@@ -1034,6 +1040,11 @@ if [[ "${run_postgres}" -eq 1 ]]; then
   fi
   APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${pg_password}@127.0.0.1:${pg_port}/apexload?sslmode=disable" \
     go test -tags postgres_integration -p 1 -timeout=35m -count=1 ./pkg/storage ./pkg/api
+  # The PostgreSQL query-plan guard skips below the M fixture (plans follow
+  # table size); the M fixture is set for that test alone, as in CI.
+  APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${pg_password}@127.0.0.1:${pg_port}/apexload?sslmode=disable" \
+  APEXLOAD_SCALE_FIXTURE=M \
+    go test -tags postgres_integration -timeout=20m -count=1 -run '^TestSchemaQueryPlansPostgres$' ./pkg/storage
   docker rm --force "${pg_container}" >/dev/null 2>&1 || true
   pg_container=""
 fi

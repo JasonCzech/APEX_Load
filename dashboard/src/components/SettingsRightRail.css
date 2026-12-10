@@ -133,6 +133,9 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.settings-companion-card-header > .settings-companion-card-heading {
   flex: 1 1 160px;
 }
 
@@ -226,6 +229,13 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   overflow-wrap: anywhere;
 }
 
+.settings-help-kv dd button,
+.settings-help-kv dd .btn {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
 .settings-help-subsection {
   display: flex;
   flex-direction: column;
@@ -311,6 +321,10 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
 }
 
 .settings-configured-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -416,6 +430,7 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -478,8 +493,8 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   color: var(--text-primary);
 }
 
-/* Wide desktop (>= 1321px): three columns with viewport-bounded sticky right rail. */
-@media (min-width: 1321px) {
+/* Wide desktop (> 1320px): three columns with viewport-bounded sticky right rail. */
+@media (width > 1320px) {
   body .settings-tabbed-layout.has-settings-right-rail:not(.navigation-collapsed):not(.right-rail-collapsed) {
     grid-template-columns: 264px minmax(0, 1fr) 320px;
   }
@@ -497,7 +512,7 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   }
 
   body .help-columns.has-help-right-rail:not(.right-rail-collapsed) {
-    grid-template-columns: 264px minmax(0, 1fr) 300px;
+    grid-template-columns: 264px minmax(0, 1fr) 320px;
   }
 
   body .help-columns.has-help-right-rail.right-rail-collapsed {
@@ -519,11 +534,12 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
     width: 36px;
     min-height: 160px;
     max-height: var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+    max-height: var(--settings-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px));
   }
 }
 
 /* Medium desktop (1101px–1320px): keep left rail + generous center column, stack right rail below .settings-main. */
-@media (min-width: 1101px) and (max-width: 1320px) {
+@media (width > 1100px) and (width <= 1320px) {
   body :is(.settings-tabbed-layout.has-settings-right-rail:not(.navigation-collapsed), .help-columns.has-help-right-rail) > :is(.settings-right-rail, .settings-right-rail-restore) {
     grid-column: 2;
   }
@@ -547,7 +563,7 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
 }
 
 /* Narrow viewports (<= 1100px): single column stack, full-width horizontal restore strip. */
-@media (max-width: 1100px) {
+@media (width <= 1100px) {
   body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > :is(.settings-right-rail, .settings-right-rail-restore) {
     position: static;
     max-height: none;

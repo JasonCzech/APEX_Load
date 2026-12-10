@@ -71,7 +71,8 @@ vi.mock('../hooks/useApi', () => ({
   useOptionalApi: () => sharedApiMock,
 }))
 
-vi.mock('./dslParameterCatalog', () => ({
+vi.mock('./dslParameterCatalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('./dslParameterCatalog')>()),
   useDslParameterCatalog: () => ({
     catalog: {
       types: [{ type: 'list', label: 'Custom list', description: 'List values' }],
@@ -208,6 +209,36 @@ describe('ExecutionPlansPanel', () => {
     expect([...actions.querySelectorAll('.ux-row-actions-menu button')].map(button => button.textContent)).toEqual(['Edit', 'Schedules', 'Approvals', 'Delete'])
   })
 
+  it('omits the More menu when paired with the Details inspector and selects on row click', async () => {
+    const onInspectPlan = vi.fn()
+    const onRequestOpenDetails = vi.fn()
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({})], count: 1 })
+    await act(async () => {
+      root.render(
+        <ExecutionPlansPanel
+          projectId="proj-a"
+          canManage
+          onInspectPlan={onInspectPlan}
+          onRequestOpenDetails={onRequestOpenDetails}
+        />,
+      )
+    })
+    await flush()
+
+    const actions = container.querySelector('.pp-row-actions') as HTMLElement
+    expect(actions.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect([...actions.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['Run'])
+
+    onInspectPlan.mockClear()
+    onRequestOpenDetails.mockClear()
+    const titleButton = container.querySelector('.pp-row .workspace-row-primary') as HTMLButtonElement
+    await act(async () => { titleButton.click() })
+    expect(onRequestOpenDetails).toHaveBeenCalled()
+    expect(onInspectPlan).toHaveBeenCalledWith(expect.objectContaining({
+      plan: expect.objectContaining({ id: 'p1', name: 'nightly' }),
+    }))
+  })
+
   it('names each entry for its scenario and tells duplicate scenario names apart', async () => {
     plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ entries: [{ order: 0, scenario_id: 's1', enabled: true }] })], count: 1 })
     await act(async () => {
@@ -257,7 +288,7 @@ describe('ExecutionPlansPanel', () => {
     expect(plansApiMock.updateExecutionPlan).toHaveBeenCalledWith('p1', expect.objectContaining({ revision: 7, name: 'renamed' }))
   })
 
-  it('keeps a live override as saved and shows the scenario live tables', async () => {
+  it('keeps a live override as saved and notes run-scoped tables in a sequential plan', async () => {
     const live = { pool_id: '', alias: 'work', access_mode: 'live' as const, selection_strategy: 'lease' as const, scope: 'run' as const, live_options: { profile: 'native_queue' as const, seed_policy: 'empty' as const, columns: ['job_id'] } }
     const existing = plan({ run_mode: 'sequential', entries: [{ order: 0, scenario_id: 's1', enabled: true, data_pools: [live] }] })
     plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [existing], count: 1 })
@@ -280,7 +311,7 @@ describe('ExecutionPlansPanel', () => {
     await flush()
     const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]')
     expect(inputsDialog?.textContent).toContain('work — live table, this run only')
-    expect(inputsDialog?.textContent).toContain("The scenario's live tables: jobs (this run only).")
+    // Scenario data bindings are retired: the note names no scenario live tables.
     expect(inputsDialog?.textContent).toContain('rows do not pass from one entry to the next')
     await act(async () => {
       Array.from(inputsDialog?.querySelectorAll<HTMLButtonElement>('button') || []).find(button => button.textContent === 'Cancel')?.click()
@@ -922,7 +953,7 @@ describe('ExecutionPlansPanel', () => {
     expect(dialog.textContent).toContain('elapsed')
     expect(dialog.textContent).not.toContain('updating…')
     await act(async () => {
-      ;([...dialog.querySelectorAll('button')].find(b => b.textContent === 'Open run') as HTMLElement).click()
+      ;([...dialog.querySelectorAll('a, button')].find(b => b.textContent === 'Open run') as HTMLElement).click()
     })
     expect(onOpenTest).toHaveBeenCalledWith('t1')
 
@@ -2062,5 +2093,35 @@ describe('ExecutionPlansPanel', () => {
       expect(inputsDialog.querySelector('.ux-notice-error')).toBeNull()
       expect(applyBtn.disabled).toBe(false)
     })
+  })
+
+  it('tracks active run mode filters accurately in LibraryToolbar filterCount', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({
+      execution_plans: [plan({ id: 'p1', name: 'nightly', run_mode: 'sequential' }), plan({ id: 'p2', name: 'burst', run_mode: 'parallel' })],
+      count: 2,
+    })
+
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+
+    const filtersToggle = container.querySelector<HTMLButtonElement>('button.ux-library-filters-toggle')!
+    expect(filtersToggle).not.toBeNull()
+    expect(filtersToggle.querySelector('.ux-library-filters-count')).toBeNull()
+
+    await act(async () => { filtersToggle.click() })
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Filter execution plans by run mode"]')!
+    await act(async () => {
+      select.value = 'parallel'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(filtersToggle.querySelector('.ux-library-filters-count')?.textContent).toBe('1')
+
+    await act(async () => {
+      select.value = 'all'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(filtersToggle.querySelector('.ux-library-filters-count')).toBeNull()
   })
 })

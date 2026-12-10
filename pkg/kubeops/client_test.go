@@ -81,6 +81,52 @@ func TestClientRolloutRestartPatchesWorkloadTemplateAnnotation(t *testing.T) {
 	}
 }
 
+func TestClientPatchPodAnnotations(t *testing.T) {
+	var seenPatches []map[string]any
+	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireBearer(t, r, "token-a")
+		if r.Method != http.MethodPatch {
+			t.Fatalf("method = %s, want PATCH", r.Method)
+		}
+		if want := "/api/v1/namespaces/apex/pods/apexload-controller-abc"; r.URL.Path != want {
+			t.Fatalf("path = %q, want %q", r.URL.Path, want)
+		}
+		if got := r.Header.Get("Content-Type"); !strings.Contains(got, "application/merge-patch+json") {
+			t.Fatalf("Content-Type = %q", got)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode patch body: %v", err)
+		}
+		seenPatches = append(seenPatches, body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cleanup()
+
+	cost := "-2147483647"
+	if err := client.PatchPodAnnotations(context.Background(), "apex", "apexload-controller-abc", map[string]*string{
+		"controller.kubernetes.io/pod-deletion-cost": &cost,
+	}); err != nil {
+		t.Fatalf("PatchPodAnnotations(set) error = %v", err)
+	}
+	if err := client.PatchPodAnnotations(context.Background(), "apex", "apexload-controller-abc", map[string]*string{
+		"controller.kubernetes.io/pod-deletion-cost": nil,
+	}); err != nil {
+		t.Fatalf("PatchPodAnnotations(clear) error = %v", err)
+	}
+	if len(seenPatches) != 2 {
+		t.Fatalf("seenPatches = %d, want 2", len(seenPatches))
+	}
+	if got := nestedString(seenPatches[0], "metadata", "annotations", "controller.kubernetes.io/pod-deletion-cost"); got != "-2147483647" {
+		t.Fatalf("first patch annotation = %q, want -2147483647", got)
+	}
+	meta := seenPatches[1]["metadata"].(map[string]any)
+	ann := meta["annotations"].(map[string]any)
+	if val, exists := ann["controller.kubernetes.io/pod-deletion-cost"]; !exists || val != nil {
+		t.Fatalf("second patch expected explicit null to clear annotation, got exists=%v val=%v", exists, val)
+	}
+}
+
 func TestClientScaleStatefulSetPatchesReplicas(t *testing.T) {
 	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requireBearer(t, r, "token-a")
@@ -448,5 +494,42 @@ func TestClientListPodsPreservesImmutableUIDAndNode(t *testing.T) {
 	}
 	if pods[1].UID != "" || pods[1].NodeName != "" || pods[1].Namespace != "apex" {
 		t.Fatalf("fabricated missing placement: %+v", pods[1])
+	}
+}
+
+func TestClientListPodsExtractsReplicaSetOwnerAndAnnotations(t *testing.T) {
+	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireBearer(t, r, "token-a")
+		_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"ctrl-a","namespace":"apex","uid":"u1","annotations":{"controller.kubernetes.io/pod-deletion-cost":"-2147483647"},"ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"ctrl-rs-1","uid":"rs-uid-1","controller":true}]},"status":{"podIP":"10.0.0.5","phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}`))
+	}))
+	defer cleanup()
+	pods, err := client.ListPods(context.Background(), "apex", "app=controller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pods) != 1 {
+		t.Fatalf("pods=%d, want 1", len(pods))
+	}
+	if pods[0].OwnerReplicaSetUID != "rs-uid-1" || pods[0].OwnerReplicaSetName != "ctrl-rs-1" {
+		t.Fatalf("ReplicaSet owner mismatch: %+v", pods[0])
+	}
+	if got := pods[0].Annotations["controller.kubernetes.io/pod-deletion-cost"]; got != "-2147483647" {
+		t.Fatalf("annotations = %#v, want pod-deletion-cost", pods[0].Annotations)
+	}
+}
+
+func TestClientPatchPodAnnotationsVerifiesReadback(t *testing.T) {
+	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireBearer(t, r, "token-a")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"metadata":{"name":"apexload-controller-abc","annotations":{}}}`))
+	}))
+	defer cleanup()
+	cost := "-2147483647"
+	err := client.PatchPodAnnotations(context.Background(), "apex", "apexload-controller-abc", map[string]*string{
+		"controller.kubernetes.io/pod-deletion-cost": &cost,
+	})
+	if err == nil || !strings.Contains(err.Error(), "readback") {
+		t.Fatalf("expected annotation readback mismatch error, got %v", err)
 	}
 }

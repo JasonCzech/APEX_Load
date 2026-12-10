@@ -47,6 +47,7 @@ type apiRouteMiddlewareStack struct {
 	cors        func(http.Handler) http.Handler
 	log         func(http.Handler) http.Handler
 	auth        func(http.Handler) http.Handler
+	routeWrap   func(apiRouteSpec, http.Handler) http.Handler
 	specialized map[string]func(http.Handler) http.Handler
 }
 
@@ -100,21 +101,25 @@ func preserveRawAccessRequirementsForMethod(catalog apiRouteCatalog, method stri
 func (s *Server) registerAPIRouteCatalog(catalog apiRouteCatalog, stack apiRouteMiddlewareStack) {
 	for _, route := range catalog.Routes {
 		handler := route.Handler(s)
+		var wrapped http.Handler
 		switch route.MiddlewareProfile {
 		case apiRouteMiddlewarePublic:
-			handler = stack.cors(stack.log(withAPIRouteRequestTimeout(handler, route.RequestTimeout)))
+			wrapped = withAPIRouteRequestTimeout(handler, route.RequestTimeout)
 		case apiRouteMiddlewareAuthenticated:
-			handler = stack.cors(stack.log(withAPIRouteRequestTimeout(stack.auth(handler), route.RequestTimeout)))
+			wrapped = withAPIRouteRequestTimeout(stack.auth(handler), route.RequestTimeout)
 		case apiRouteMiddlewareSpecialized:
 			mw, ok := stack.specialized[route.SpecializedAuthMiddleware]
 			if !ok || mw == nil {
 				panic("api: missing specialized route middleware " + route.SpecializedAuthMiddleware)
 			}
-			handler = stack.cors(stack.log(withAPIRouteRequestTimeout(mw(handler), route.RequestTimeout)))
+			wrapped = withAPIRouteRequestTimeout(mw(handler), route.RequestTimeout)
 		default:
 			panic("api: unsupported route middleware profile")
 		}
-		s.mux.Handle(route.Method+" "+route.Path, handler)
+		if stack.routeWrap != nil {
+			wrapped = stack.routeWrap(route, wrapped)
+		}
+		s.mux.Handle(route.Method+" "+route.Path, stack.cors(stack.log(wrapped)))
 	}
 }
 

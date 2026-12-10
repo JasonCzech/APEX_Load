@@ -10,6 +10,8 @@ import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
 import { DurationHint, RuntimeUnitHint } from './MillisecondsInput'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
+import FieldHelpTip from './ux/FieldHelpTip'
 import { LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { isExchangeCaptureApplicable } from './runtimeSettingsModel'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
@@ -20,7 +22,7 @@ import {
   SCRIPT_TRANSACTION_SLA_NON_PHASE_METRICS,
   SCRIPT_TRANSACTION_SLA_PHASE_OPTIONS,
   SCRIPT_TRANSACTION_SLA_SEVERITY_OPTIONS,
-  collectScriptTransactionNames,
+  collectScriptTransactionEntries,
   isTransactionSLADurationMetric,
   parseCommaList,
 } from './scriptEditorRuntimeSettingsModel'
@@ -57,6 +59,7 @@ function catalogDefaultPlaceholder(path: string): string {
  * which are edited in the script source.
  */
 function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefinition; updateField: RuntimeSettingsSectionProps['onUpdateField'] }) {
+  const companionRail = useRuntimeCompanionRail()
   const protocolMix = script.config.results?.protocol_mix
   const showProtocolMix = runtimeCatalogPathAppliesToProtocol('results.protocol_mix.min_samples', script.protocol)
   const showTraceCarrier = runtimeCatalogPathAppliesToProtocol('observability.trace_carrier', script.protocol)
@@ -113,7 +116,7 @@ function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefini
               )
             })}
           </div>
-          <p className="form-hint">Ratios run from 0 to 1. The run report flags the protocol mix when a run with at least the minimum sample count exceeds a ratio.</p>
+          {!companionRail && <p className="form-hint">Ratios run from 0 to 1. The run report flags the protocol mix when a run with at least the minimum sample count exceeds a ratio.</p>}
         </div>
       )}
       <div className="settings-sub-group" data-testid="script-observability-fields">
@@ -176,6 +179,7 @@ function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefini
  * property analytics capture) and the VUser log.
  */
 export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const companionRail = useRuntimeCompanionRail()
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -183,7 +187,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
   const transactionRules = script.goal_config?.transaction_rules || []
   // Settings edits keep the step lists, so the walk reruns only when the steps change.
   const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
-  const knownTransactionNames = useMemo(() => collectScriptTransactionNames({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
+  const knownTransactionNames = useMemo(() => collectScriptTransactionEntries({ init: initSteps, actions: actionSteps, teardown: teardownSteps }).map(entry => entry.name), [initSteps, actionSteps, teardownSteps])
   const commitTransactionRules = (nextRules: TransactionSLARule[]) => {
     updateField('goal_config', {
       ...(script.goal_config || {}),
@@ -234,9 +238,6 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
       </button>
       {runtimeSectionIsActive('errors') && (
         <div className="section-body">
-          {isExchangeCaptureApplicable(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
-          <PropertyAnalyticsFields value={script.config.results?.property_analytics} onChange={value => updateField('config.results', { ...script.config.results, property_analytics: value })} />
-          <ResultDiagnosticsFields script={script} updateField={updateField} />
           <div className="form-grid">
             <div className="runtime-checkbox-list">
               <label data-catalog-path="config.error_handling.continue_on_error" className="form-field">
@@ -306,14 +307,14 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                 }}
               />
             </label>
-            <label data-catalog-path="config.error_handling.honor_retry_after">
-              <span>{runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}</span>
+            <label className="checkbox-label" data-catalog-path="config.error_handling.honor_retry_after">
               <input
                 type="checkbox"
                 aria-label={runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}
                 checked={script.config.error_handling?.honor_retry_after || false}
                 onChange={e => updateField('config.error_handling', { ...script.config.error_handling, honor_retry_after: e.target.checked })}
               />
+              <span>{runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}</span>
             </label>
             <label data-catalog-path="config.error_handling.retry_after_max_ms">
               <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_after_max_ms')}</span>
@@ -328,7 +329,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   retry_after_max_ms: e.target.value.trim() === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
                 })}
               />
-              <DurationHint valueMs={script.config.error_handling?.retry_after_max_ms} />
+              <RuntimeUnitHint path="config.error_handling.retry_after_max_ms" value={script.config.error_handling?.retry_after_max_ms} />
             </label>
             {(script.config.error_handling?.max_retries || 0) > 0 && (
               <>
@@ -365,9 +366,12 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
               </>
             )}
           </div>
+          {isExchangeCaptureApplicable(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
+          <PropertyAnalyticsFields value={script.config.results?.property_analytics} onChange={value => updateField('config.results', { ...script.config.results, property_analytics: value })} />
+          <ResultDiagnosticsFields script={script} updateField={updateField} />
           <fieldset data-testid="script-transaction-sla-rules">
-            <legend>Transaction &amp; phase SLA rules</legend>
-            <p>Attach pass/fail or warning thresholds to named business transactions across all phases or an individual network phase (DNS, Connect, TLS, Server, or Download).</p>
+            <legend>End-of-run aggregate SLA rules</legend>
+            {!companionRail && <p>Evaluated by apexctl at the end of a CLI run against aggregate transaction metrics across all phases or an individual network phase (DNS, Connect, TLS, Server, or Download). For per-sample response-time SLAs shared across dashboard runs, scenarios, and charts, use Transaction SLAs.</p>}
             <datalist id={transactionDatalistId}>
               {knownTransactionNames.map(name => (
                 <option key={name} value={name}>{name}</option>
@@ -382,7 +386,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                 : [...SCRIPT_TRANSACTION_SLA_DURATION_METRICS, ...SCRIPT_TRANSACTION_SLA_NON_PHASE_METRICS]
               const hasCustomMetric = Boolean(rule.metric) && !standardMetricOptions.some(option => option.value === rule.metric)
               return (
-                <div key={index} className="form-grid">
+                <div key={index} className="form-grid runtime-repeat-card">
                   <label>
                     <span>Transaction</span>
                     <input
@@ -451,6 +455,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                         threshold: e.target.value.trim() === '' ? Number.NaN : Number(e.target.value),
                       })}
                     />
+                    {isTransactionSLADurationMetric(rule.metric) && <DurationHint valueMs={rule.threshold} />}
                   </label>
                   <label>
                     <span>Severity</span>
@@ -493,6 +498,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
 }
 
 export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const companionRail = useRuntimeCompanionRail()
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -501,7 +507,7 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
       <button className="section-toggle" aria-expanded={runtimeSectionIsActive('log')} onClick={() => selectRuntimeSettingsSection('log')}>
         <RuntimeSectionIcon section="log" />
         <span className="section-label">Logging</span>
-        <span className="section-summary">{script.config.log?.level || 'standard'}</span>
+        <span className="section-summary">{LOG_LEVEL_OPTIONS.find(option => option.value === (script.config.log?.level || 'standard'))?.label || script.config.log?.level || 'Standard'}</span>
         <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('log') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('log') && (
@@ -524,12 +530,19 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
               </label>
               {/* Governs RUN OUTPUT only and defaults OFF. Turning it on never edits the
                   script; the stored script always keeps its literal credential values. */}
-              <label data-catalog-path="config.log.redact_run_evidence" className="checkbox-label">
-                <input type="checkbox" checked={Boolean(script.config.log?.redact_run_evidence)}
-                  onChange={e => updateField('config.log', { ...script.config.log, redact_run_evidence: e.target.checked })} />
-                <span>{RUN_EVIDENCE_REDACTION_LABEL}</span>
-              </label>
-              <p className="new-test-inline-note">{RUN_EVIDENCE_REDACTION_NOTE}</p>
+              <div className="field-label-with-help">
+                <label data-catalog-path="config.log.redact_run_evidence" className="checkbox-label">
+                  <input type="checkbox" checked={Boolean(script.config.log?.redact_run_evidence)}
+                    onChange={e => updateField('config.log', { ...script.config.log, redact_run_evidence: e.target.checked })} />
+                  <span>{RUN_EVIDENCE_REDACTION_LABEL}</span>
+                </label>
+                {companionRail && (
+                  <FieldHelpTip label="About run evidence redaction" title="Run evidence redaction">
+                    {RUN_EVIDENCE_REDACTION_NOTE}
+                  </FieldHelpTip>
+                )}
+              </div>
+              {!companionRail && <p className="form-hint">{RUN_EVIDENCE_REDACTION_NOTE}</p>}
               <label data-catalog-path="config.log.extended_options" className="checkbox-label">
                 <input type="checkbox" checked={script.config.log?.extended_options?.includes('parameter_substitution') || false}
                   onChange={e => updateField('config.log', {
@@ -540,7 +553,7 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
                   })} />
                 <span>Parameter substitution</span>
               </label>
-              <label className="checkbox-label">
+              <label data-catalog-path="config.log.extended_options" className="checkbox-label">
                 <input type="checkbox" checked={script.config.log?.extended_options?.includes('data_returned') || false}
                   onChange={e => updateField('config.log', {
                     ...script.config.log,
@@ -550,17 +563,21 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
                   })} />
                 <span>Data returned by server</span>
               </label>
-              <label className="checkbox-label">
-                <input type="checkbox" checked={script.config.log?.extended_options?.includes('advanced_trace') || false}
-                  onChange={e => updateField('config.log', {
-                    ...script.config.log,
-                    extended_options: e.target.checked
-                      ? [...new Set([...(script.config.log?.extended_options || []), 'advanced_trace'])]
-                      : (script.config.log?.extended_options || []).filter(option => option !== 'advanced_trace'),
-                  })} />
-                <span>Advanced trace</span>
-              </label>
-              <p className="new-test-inline-note">Captures DNS/connect/TLS/TTFB timings, socket reuse, TLS cipher/ALPN, compression ratios, and cookie counts when extended logging is active.</p>
+              <div className="field-label-with-help">
+                <label data-catalog-path="config.log.extended_options" className="checkbox-label">
+                  <input type="checkbox" checked={script.config.log?.extended_options?.includes('advanced_trace') || false}
+                    onChange={e => updateField('config.log', {
+                      ...script.config.log,
+                      extended_options: e.target.checked
+                        ? [...new Set([...(script.config.log?.extended_options || []), 'advanced_trace'])]
+                        : (script.config.log?.extended_options || []).filter(option => option !== 'advanced_trace'),
+                    })} />
+                  <span>Advanced trace</span>
+                </label>
+                <FieldHelpTip label="About advanced trace" title="Advanced trace">
+                  Captures DNS/connect/TLS/TTFB timings, socket reuse, TLS cipher/ALPN, compression ratios, and cookie counts when extended logging is active.
+                </FieldHelpTip>
+              </div>
             </div>
           </div>
         </div>

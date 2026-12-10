@@ -78,8 +78,8 @@ test('execution plan entry edits layer one field, refuse a typed password and ke
   } })))
   await page.goto(`/#/tests?view=plans&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('button', { name: 'More actions for Runtime override plan', exact: true }).click()
-  await page.getByRole('group', { name: 'Actions for Runtime override plan' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.locator('.pp-row').filter({ hasText: 'Runtime override plan' }).locator('.workspace-row-primary').click()
+  await page.getByTestId('execution-plans-right-rail').getByRole('button', { name: 'Edit', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit execution plan', exact: true })
   const runtime = page.getByTestId('plan-entry-runtime-dialog')
 
@@ -168,6 +168,7 @@ test('debugger session override reaches the controller, and Promote writes it to
   await mode.getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: /^Debug options \(\d+\)$/ }).click()
   const options = page.getByRole('region', { name: 'Debug options' })
+  await options.locator('[data-testid="debug-section-session-overrides"] > summary').click()
   const session = options.getByRole('region', { name: 'Session overrides' })
   await session.getByRole('textbox', { name: 'Base URL', exact: true }).fill(target.url)
   await expect(page.getByRole('button', { name: 'Debug options (1)', exact: true })).toBeVisible()
@@ -272,4 +273,128 @@ test('Author Runtime settings Help companion rail shows group overview and conte
   await sidebar.getByRole('button', { name: 'Group overview', exact: true }).click()
   await expect(overview).toBeVisible()
   await expect(overview).toContainText('Security, proxy & auth')
+})
+
+test('scenario builder transaction SLA overrides sync between runtime settings tab and inline SLA panel, reset cleanly, and save', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = idOf(await json(await request.post('/api/v1/scripts', {
+    data: {
+      project_id: workspace.projectId,
+      script: {
+        name: 'Tx_SLA_Override_Script',
+        version: '1',
+        protocol: 'http',
+        config: {
+          base_url: 'http://127.0.0.1:1',
+          transaction_sla: {
+            default_threshold_ms: 2000,
+            transactions: {
+              Login: { threshold_ms: 500, required_met_pct: 99 },
+              Checkout: { threshold_ms: 1200 },
+              Browse: { threshold_ms: 800 },
+            },
+          },
+        },
+        actions: [
+          { name: 'Start Login', type: 'source_transaction', params: { function: 'lr_start_transaction', args: ['Login'] } },
+          { name: 'GET /login', type: 'GET', target: '/login' },
+          { name: 'End Login', type: 'source_transaction', params: { function: 'lr_end_transaction', args: ['Login', 'LR_AUTO'] } },
+          { name: 'Start Checkout', type: 'source_transaction', params: { function: 'lr_start_transaction', args: ['Checkout'] } },
+          { name: 'POST /checkout', type: 'POST', target: '/checkout' },
+          { name: 'End Checkout', type: 'source_transaction', params: { function: 'lr_end_transaction', args: ['Checkout', 'LR_AUTO'] } },
+          { name: 'Start Browse', type: 'source_transaction', params: { function: 'lr_start_transaction', args: ['Browse'] } },
+          { name: 'GET /browse', type: 'GET', target: '/browse' },
+          { name: 'End Browse', type: 'source_transaction', params: { function: 'lr_end_transaction', args: ['Browse', 'LR_AUTO'] } },
+        ],
+      },
+    },
+  })))
+  const scenarioId = await seedScenario(request, workspace, scriptId, 'Tx SLA Scenario')
+
+  await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
+  await page.reload()
+  await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Tx SLA Scenario' }), 'Tx SLA Scenario')
+  await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Run settings/ }).click()
+
+  // Step 1: Override Login target in Runtime settings -> Transaction SLAs tab (keeps 99% from script)
+  await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+  await page.getByLabel('Runtime scope', { exact: true }).selectOption('0')
+  await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Errors, logging & diagnostics/ }).click()
+
+  const loginRowTab = page.locator('tr[data-sla-override-row="Login"]')
+  await expect(loginRowTab).toContainText('≤ 500 ms · 99%')
+  await expect(loginRowTab).toContainText('Script value')
+
+  const loginTargetTab = loginRowTab.getByLabel('Override target (s) for Login')
+  await loginTargetTab.click()
+  await loginTargetTab.pressSequentially('0.4')
+  await loginTargetTab.press('Enter')
+  await expect(loginRowTab).toContainText('≤ 400 ms · 99%')
+  await expect(loginRowTab).toContainText('Group override')
+
+  // Step 2: Verify inline SLA panel under Advanced settings stays synchronized & edits sync back
+  await page.getByRole('tab', { name: 'Advanced settings', exact: true }).click()
+  await expect(page.getByTestId('sla-group-coverage-0')).toContainText('3 script SLAs · 1 override')
+  await page.getByRole('button', { name: 'Per-transaction SLAs', exact: true }).click()
+
+  const inlinePanel = page.getByTestId('sla-group-per-tx-0')
+  await expect(inlinePanel.locator('tr[data-sla-override-row="Login"]').getByLabel('Override target (s) for Login')).toHaveValue('0.4')
+  const checkoutTargetInline = inlinePanel.locator('tr[data-sla-override-row="Checkout"]').getByLabel('Override target (s) for Checkout')
+  await checkoutTargetInline.click()
+  await checkoutTargetInline.pressSequentially('1.5')
+  await checkoutTargetInline.press('Enter')
+  await expect(page.getByTestId('sla-group-coverage-0')).toContainText('3 script SLAs · 2 overrides')
+
+  // Step 3: Return to Runtime settings tab, see Checkout = 1.5s, and Reset Login to inherited
+  await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Errors, logging & diagnostics/ }).click()
+  await expect(page.locator('tr[data-sla-override-row="Checkout"]').getByLabel('Override target (s) for Checkout')).toHaveValue('1.5')
+  await page.getByRole('button', { name: 'Reset Login SLA override', exact: true }).click()
+  await expect(page.locator('tr[data-sla-override-row="Login"]')).toContainText('≤ 500 ms · 99%')
+
+  // Step 4: Save scenario and verify partial row + created test frozen policy
+  await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Review/ }).click()
+  const saved = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === `/api/v1/scenarios/${scenarioId}`)
+  await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
+  const saveResp = await saved
+  expect(saveResp.ok(), await saveResp.text()).toBeTruthy()
+  const storedScenario = await json(await request.get(`/api/v1/scenarios/${scenarioId}`)) as {
+    duration: string
+    scripts: Array<{ name: string; script_id: string; vusers: number; runtime_settings?: { override_fields?: string[]; transaction_sla?: { transactions?: Record<string, { threshold_ms?: number }> } } }>
+  }
+  expect(storedScenario.scripts[0].runtime_settings?.override_fields).toEqual(['transaction_sla.transactions.Checkout'])
+  expect(storedScenario.scripts[0].runtime_settings?.transaction_sla?.transactions).toEqual({ Checkout: { threshold_ms: 1500 } })
+
+  // Create a test from the saved scenario and confirm the frozen policy matches what the editor showed.
+  const createdTest = await json(await request.post('/api/v1/tests', {
+    data: {
+      name: 'Tx SLA Frozen Policy Run',
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      release_id: workspace.releaseId,
+      scenario_id: scenarioId,
+      duration: storedScenario.duration || '1m',
+      groups: storedScenario.scripts.map(g => ({
+        name: g.name,
+        script_id: g.script_id,
+        vusers: g.vusers || 1,
+        runtime_settings: g.runtime_settings,
+      })),
+    },
+  })) as { id: string }
+  const testDetail = await json(await request.get(`/api/v1/tests/${createdTest.id}`)) as {
+    groups: Array<{
+      resolved_transaction_sla?: {
+        default_threshold_ms?: number
+        transactions?: Record<string, { threshold_ms?: number; required_met_pct?: number; threshold_source?: string }>
+      }
+    }>
+  }
+  const policy = testDetail.groups[0]?.resolved_transaction_sla
+  expect(policy?.default_threshold_ms).toBe(2000)
+  expect(policy?.transactions?.Login).toMatchObject({ threshold_ms: 500, required_met_pct: 99, threshold_source: 'script' })
+  expect(policy?.transactions?.Checkout).toMatchObject({ threshold_ms: 1500, required_met_pct: 95, threshold_source: 'group_override' })
+  expect(policy?.transactions?.Browse).toMatchObject({ threshold_ms: 800, required_met_pct: 95, threshold_source: 'script' })
 })

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -92,5 +93,54 @@ func TestAppDynamicsCIPendingReconciliationAfterEveryTerminalLoadStatus(t *testi
 		if err := validateCIRunAPIResponse(response, "run"); err == nil {
 			t.Fatalf("reconciliation before terminal load status %s accepted", status)
 		}
+	}
+}
+
+func TestCIMetricSLAsFileFlag(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "")
+	if layer, err := loadCIMetricSLAs(context.Background(), ""); err != nil || layer != nil {
+		t.Fatal("omitted metric SLA file must stay nil", err)
+	}
+	file := filepath.Join(t.TempDir(), "metric-slas.json")
+	for _, tc := range []struct {
+		body      string
+		wantError bool
+	}{
+		{`{"overrides":{"route-latency":{"threshold":250}},"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"fail","enabled":true}]}`, false},
+		{`{}`, false},
+		{`[]`, true},
+		{`{"extra_slas":[]}`, true}, // an unknown key (for example a mistyped "additional")
+		{`{"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"p99","comparator":"lt","threshold":80,"severity":"fail","enabled":true}]}`, true},
+		{`{"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"fail","Enabled":true}]}`, false},
+		{`{"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"fail"}]}`, true},
+		{`{} {}`, true},
+		{`null`, true},
+		{`  `, true},
+	} {
+		if err := os.WriteFile(file, []byte(tc.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		layer, err := loadCIMetricSLAs(context.Background(), file)
+		if (err != nil) != tc.wantError {
+			t.Fatalf("%s: %v", tc.body, err)
+		}
+		if !tc.wantError && layer == nil {
+			t.Fatalf("%s: explicit layer became nil", tc.body)
+		}
+	}
+	if err := os.WriteFile(file, []byte(`{"overrides":{"route-latency":{"threshold":250}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	layer, err := loadCIMetricSLAs(context.Background(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := CIRunRequest{ScriptID: "script", Goals: CIGoals{MetricSLAs: layer}}
+	body, _ := json.Marshal(request.Goals)
+	if !strings.Contains(string(body), `"metric_slas":{"overrides":{"route-latency":{"threshold":250}}}`) {
+		t.Fatalf("goals body %s", body)
+	}
+	if deriveCIIdempotencyKey(request) == deriveCIIdempotencyKey(CIRunRequest{ScriptID: "script"}) {
+		t.Fatal("metric SLAs must change the derived idempotency key")
 	}
 }

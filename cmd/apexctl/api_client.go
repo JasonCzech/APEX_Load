@@ -7,14 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/archivecontract"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/runcontract"
@@ -26,6 +30,7 @@ type ApiClient struct {
 	APIKey      string
 	BearerToken string
 	PollTimeout time.Duration
+	nowFunc     func() time.Time
 	// TelemetryPolicy chooses the created run's telemetry acceptance policy;
 	// the controller must echo it before the run starts.
 	TelemetryPolicy string
@@ -110,7 +115,17 @@ func (c *ApiClient) doContext(ctx context.Context, method string, path string, b
 	return c.doContextWithHeaders(ctx, method, path, body, contentType, nil)
 }
 
+const longSyncRequestTimeout = 6 * time.Minute
+
 func (c *ApiClient) doContextWithHeaders(ctx context.Context, method string, path string, body io.Reader, contentType string, headers http.Header) (*http.Response, error) {
+	return c.doContextWithHeadersAndTimeout(ctx, method, path, body, contentType, headers, 0)
+}
+
+func (c *ApiClient) doLongSyncContextWithHeaders(ctx context.Context, method string, path string, body io.Reader, contentType string, headers http.Header) (*http.Response, error) {
+	return c.doContextWithHeadersAndTimeout(ctx, method, path, body, contentType, headers, longSyncRequestTimeout)
+}
+
+func (c *ApiClient) doContextWithHeadersAndTimeout(ctx context.Context, method string, path string, body io.Reader, contentType string, headers http.Header, minTimeout time.Duration) (*http.Response, error) {
 	req, err := c.newRequest(method, path, body, contentType)
 	if err != nil {
 		return nil, err
@@ -126,6 +141,9 @@ func (c *ApiClient) doContextWithHeaders(ctx context.Context, method string, pat
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	clientCopy := *client
+	if minTimeout > 0 && clientCopy.Timeout > 0 && clientCopy.Timeout < minTimeout {
+		clientCopy.Timeout = minTimeout
+	}
 	baseRedirectPolicy := client.CheckRedirect
 	clientCopy.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 10 && baseRedirectPolicy == nil {
@@ -323,7 +341,10 @@ func (c *ApiClient) runPreparedTestContext(ctx context.Context, scriptName strin
 	// controller becomes unavailable while polling, so JSON/JUnit evidence can
 	// point operators at the still-running server-side run.
 	pollStarted := time.Now()
-	result, err := c.pollTestContext(ctx, testID, format, goalConfig != nil, pollStarted)
+	// The SLA outcome is always read: system default metric SLAs can judge
+	// a run that carries no goals of its own.
+	expectSLA := true
+	result, err := c.pollTestContext(ctx, testID, format, expectSLA, pollStarted)
 	if result == nil {
 		result = partial
 		result.Duration = time.Since(pollStarted)
@@ -668,7 +689,7 @@ func (c *ApiClient) startTest(testID string) error {
 }
 
 func (c *ApiClient) startTestContext(ctx context.Context, testID string) error {
-	resp, err := c.doContext(ctx, http.MethodPost, "/api/v1/tests/"+url.PathEscape(testID)+"/start", nil, "application/json")
+	resp, err := c.doLongSyncContextWithHeaders(ctx, http.MethodPost, "/api/v1/tests/"+url.PathEscape(testID)+"/start", nil, "application/json", nil)
 	if err != nil {
 		return err
 	}
@@ -751,7 +772,7 @@ func (c *ApiClient) pollTestContext(ctx context.Context, testID string, format s
 				}
 			}
 			if expectSLA {
-				sla, err := c.GetSLAStatusContext(ctx, testID)
+				sla, err := c.terminalSLAStatus(ctx, testID, test.Status)
 				if err != nil {
 					if ctx.Err() != nil && c.PollTimeout > 0 {
 						return res, timeoutError()
@@ -760,13 +781,21 @@ func (c *ApiClient) pollTestContext(ctx context.Context, testID string, format s
 				}
 				if sla != nil {
 					res.SLASummary = &SLASummary{
-						Evaluated:              sla.SLAEvaluated,
-						Breached:               sla.SLABreached,
-						Details:                append([]string(nil), sla.Details...),
-						TransactionRuleResults: append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
+						Evaluated:                         sla.SLAEvaluated,
+						Breached:                          sla.SLABreached,
+						Incomplete:                        sla.SLAIncomplete,
+						Details:                           append([]string(nil), sla.Details...),
+						TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
+						TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
+						MetricSLAResults:                  analysis.CloneMetricSLAResults(finalMetricSLAResults(sla)),
 					}
 					if sla.SLABreached {
 						return res, fmt.Errorf("SLA breached: %s", strings.Join(sla.Details, "; "))
+					}
+					// A failed run is reported by its status (as apexctl
+					// wait does), not as an incomplete SLA outcome.
+					if sla.SLAIncomplete && !isFailedTestStatus(test.Status) {
+						return res, &slaIncompleteError{}
 					}
 				}
 			}
@@ -828,9 +857,11 @@ func (c *ApiClient) WaitForTest(testID, format string, timeout time.Duration) (*
 	if err != nil {
 		return nil, err
 	}
-	timeout = test.Duration + 30*time.Minute
+	// The default also covers a finished run's SLA outcome that is still
+	// pending while its archive finalizes.
+	timeout = test.Duration + 30*time.Minute + slaStatusPendingWait
 	if timeout <= 0 {
-		timeout = 30 * time.Minute
+		timeout = 30*time.Minute + slaStatusPendingWait
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), start.Add(timeout))
 	defer cancel()
@@ -922,20 +953,26 @@ func (c *ApiClient) resolveTestResultContext(ctx context.Context, testID string,
 			HTTPVersions: httpVersionsFromLive(test.LiveMetrics),
 		}
 	}
-	sla, err := c.GetSLAStatusContext(ctx, testID)
+	sla, err := c.terminalSLAStatus(ctx, testID, test.Status)
 	if err != nil {
 		return res, fmt.Errorf("fetch SLA status: %w", err)
 	}
 	if sla != nil {
 		res.SLASummary = &SLASummary{
-			Evaluated:              sla.SLAEvaluated,
-			Breached:               sla.SLABreached,
-			Details:                append([]string(nil), sla.Details...),
-			TransactionRuleResults: append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
+			Evaluated:                         sla.SLAEvaluated,
+			Breached:                          sla.SLABreached,
+			Incomplete:                        sla.SLAIncomplete,
+			Details:                           append([]string(nil), sla.Details...),
+			TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
+			TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
+			MetricSLAResults:                  analysis.CloneMetricSLAResults(finalMetricSLAResults(sla)),
 		}
 	}
 	if isFailedTestStatus(test.Status) {
 		return res, fmt.Errorf("test completed with status %s", strings.ToLower(test.Status))
+	}
+	if sla != nil && sla.SLAIncomplete && !sla.SLABreached {
+		return res, &slaIncompleteError{}
 	}
 	return res, nil
 }
@@ -971,24 +1008,589 @@ func (c *ApiClient) VerifyArchive(testID string) (*archivecontract.RunArchiveInt
 	return &report, nil
 }
 
+// GetSLAStatus is a point-in-time read: a finished run whose archive is still
+// being finalized returns errSLAStatusPending instead of waiting for it.
 func (c *ApiClient) GetSLAStatus(testID string) (*runcontract.SLABreachReport, error) {
-	return c.GetSLAStatusContext(context.Background(), testID)
+	return c.getSLAStatus(context.Background(), testID, false)
 }
 
+// slaStatusPendingBody reports the controller's machine-readable pending
+// answer (5xx error text is scrubbed, so the code field is what identifies it).
+func slaStatusPendingBody(body []byte) bool {
+	var payload struct {
+		Code string `json:"code"`
+	}
+	return json.Unmarshal(body, &payload) == nil && payload.Code == "sla_status_pending"
+}
+
+// errSLAStatusPending is a finished run whose SLA outcome is still being
+// judged (its archive is finalizing).
+var errSLAStatusPending = errors.New("the SLA outcome is still pending: the run's archive is being finalized")
+
+// slaStatusPendingWait bounds how long a finished run's SLA status may stay
+// pending (archive finalization still judging it) when the caller set no
+// deadline of its own.
+const slaStatusPendingWait = 35 * time.Minute // above the controller's 30-minute finalization attempt
+
+// terminalSLAStatus reads a finished run's SLA status. A run whose terminal
+// status already fails it does not wait for a pending outcome (the verdict is
+// failed either way); its SLA details are shown when already available.
+func (c *ApiClient) terminalSLAStatus(ctx context.Context, testID, status string) (*runcontract.SLABreachReport, error) {
+	if !isFailedTestStatus(status) {
+		return c.GetSLAStatusContext(ctx, testID)
+	}
+	report, err := c.getSLAStatus(ctx, testID, false)
+	if err != nil && ctx.Err() == nil {
+		// The failed status is the verdict; SLA details are a best effort
+		// (pending, or the archive failed or is unreadable).
+		return nil, nil
+	}
+	return report, err
+}
+
+// GetSLAStatusContext waits while a finished run's SLA outcome is pending.
 func (c *ApiClient) GetSLAStatusContext(ctx context.Context, testID string) (*runcontract.SLABreachReport, error) {
-	resp, err := c.doStatusReadContext(ctx, "/api/v1/tests/"+url.PathEscape(testID)+"/sla-status")
+	return c.getSLAStatus(ctx, testID, true)
+}
+
+func (c *ApiClient) getSLAStatus(ctx context.Context, testID string, waitPending bool) (*runcontract.SLABreachReport, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, slaStatusPendingWait)
+		defer cancel()
+	}
+	path := "/api/v1/tests/" + url.PathEscape(testID) + "/sla-status"
+	const maxTransientRetries = 3
+	transient := 0
+	// The pending wait is bounded on its own, from the first pending
+	// answer, whatever longer deadline the caller set.
+	var pendingDeadline time.Time
+	for {
+		resp, err := c.doContext(ctx, http.MethodGet, path, nil, "")
+		if err == nil && resp.StatusCode == http.StatusOK {
+			defer resp.Body.Close()
+			var report runcontract.SLABreachReport
+			if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
+				return nil, err
+			}
+			return &report, nil
+		}
+		if ctx.Err() != nil {
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			return nil, fmt.Errorf("SLA status was not available when the wait ended: %w", ctx.Err())
+		}
+		var detail []byte
+		if err == nil {
+			detail, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			// A finished run whose archive is still being finalized answers
+			// 503 "... evidence is not yet available": its SLA outcome is
+			// pending, not failed. Wait for it at the poll cadence (a
+			// distributed run's finalization can take minutes).
+			if resp.StatusCode == http.StatusServiceUnavailable && slaStatusPendingBody(detail) {
+				if !waitPending {
+					return nil, errSLAStatusPending
+				}
+				if pendingDeadline.IsZero() {
+					pendingDeadline = c.now().Add(slaStatusPendingWait)
+				} else if !c.now().Before(pendingDeadline) {
+					return nil, fmt.Errorf("SLA status was still pending after %s: %w", slaStatusPendingWait, errSLAStatusPending)
+				}
+				delay := 5 * time.Second
+				if seconds, parseErr := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); parseErr == nil && seconds > 0 && seconds <= 60 {
+					delay = time.Duration(seconds) * time.Second
+				}
+				if err := c.waitForTestPoll(ctx, delay); err != nil {
+					return nil, fmt.Errorf("SLA status was still pending when the wait ended: %w", err)
+				}
+				transient = 0 // a healthy pending answer: earlier blips are over
+				continue
+			}
+		}
+		// Transport failures and other retryable statuses keep the usual
+		// bounded retries.
+		if (err != nil || retryableHTTPStatus(resp.StatusCode)) && transient < maxTransientRetries {
+			delay := retryDelay(transient, resp)
+			transient++
+			if err := waitForContext(ctx, delay); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, &controllerHTTPStatusError{operation: "SLA status request", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
+	}
+}
+
+// RunDatasetImportProvenance describes the origin recorded when importing a
+// portable run dataset archive.
+type RunDatasetImportProvenance struct {
+	ImportedAt            time.Time  `json:"imported_at"`
+	ImportedBy            string     `json:"imported_by,omitempty"`
+	SourceTestID          string     `json:"source_test_id,omitempty"`
+	SourceRefKey          string     `json:"source_ref_key,omitempty"`
+	SourceProjectID       string     `json:"source_project_id,omitempty"`
+	SourceProjectName     string     `json:"source_project_name,omitempty"`
+	SourceDomainID        string     `json:"source_domain_id,omitempty"`
+	SourceDomainName      string     `json:"source_domain_name,omitempty"`
+	SourceApplicationName string     `json:"source_application_name,omitempty"`
+	SourceReleaseName     string     `json:"source_release_name,omitempty"`
+	SourceInstanceVersion string     `json:"source_instance_version,omitempty"`
+	ExportedAt            *time.Time `json:"exported_at,omitempty"`
+	Format                string     `json:"format,omitempty"`
+}
+
+// RunDatasetImportTest holds the summary of a test materialized from an
+// imported run dataset archive.
+type RunDatasetImportTest struct {
+	ID           string                      `json:"id"`
+	RefKey       string                      `json:"ref_key,omitempty"`
+	Name         string                      `json:"name"`
+	Status       string                      `json:"status"`
+	ProjectID    string                      `json:"project_id,omitempty"`
+	ImportedFrom *RunDatasetImportProvenance `json:"imported_from,omitempty"`
+}
+
+// RunDatasetImportResult is returned by ImportArchiveDataset.
+type RunDatasetImportResult struct {
+	Test         *RunDatasetImportTest       `json:"test"`
+	ImportedFrom *RunDatasetImportProvenance `json:"imported_from,omitempty"`
+	Warnings     []string                    `json:"warnings,omitempty"`
+}
+
+func (c *ApiClient) doStreamContext(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
+	req, err := c.newRequest(method, path, body, contentType)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	client := c.Client
+	if client == nil {
+		client = &http.Client{}
+	}
+	clientCopy := *client
+	// Large archive transfers rely on ctx deadlines rather than the 30s control-plane HTTP timeout.
+	clientCopy.Timeout = 0
+	baseRedirectPolicy := client.CheckRedirect
+	clientCopy.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 && baseRedirectPolicy == nil {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		if len(via) > 0 {
+			origin := via[0].URL
+			if strings.EqualFold(origin.Scheme, "https") && strings.EqualFold(next.URL.Scheme, "http") {
+				return fmt.Errorf("refusing HTTPS-to-HTTP redirect to %s", next.URL.Redacted())
+			}
+			if !sameHTTPOrigin(origin, next.URL) {
+				return fmt.Errorf("refusing cross-origin redirect from %s to %s", origin.Redacted(), next.URL.Redacted())
+			}
+		}
+		if baseRedirectPolicy != nil {
+			return baseRedirectPolicy(next, via)
+		}
+		return nil
+	}
+	return clientCopy.Do(req)
+}
+
+// ExportArchiveDataset downloads a portable run dataset ZIP from
+// GET /api/v1/tests/{id}/dataset and writes it atomically to outputPath (or to
+// the server-supplied filename in the working directory when outputPath is empty).
+func (c *ApiClient) ExportArchiveDataset(ctx context.Context, testID, outputPath string, includeHAR bool) (string, int64, error) {
+	testID = strings.TrimSpace(testID)
+	if testID == "" {
+		return "", 0, fmt.Errorf("test id is required")
+	}
+	reqPath := "/api/v1/tests/" + url.PathEscape(testID) + "/dataset"
+	if includeHAR {
+		reqPath += "?include=har"
+	}
+	resp, err := c.doStreamContext(ctx, http.MethodGet, reqPath, nil, "")
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", 0, &controllerHTTPStatusError{
+			operation:  "export run dataset",
+			status:     resp.Status,
+			statusCode: resp.StatusCode,
+			detail:     string(detail),
+		}
+	}
+
+	destPath := strings.TrimSpace(outputPath)
+	if destPath == "" {
+		destPath = parseAttachmentFilename(resp.Header.Get("Content-Disposition"))
+		if destPath == "" {
+			destPath = fmt.Sprintf("apexload-dataset-%s.zip", sanitizeDatasetCLIFileSegment(testID))
+		}
+	}
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", 0, fmt.Errorf("create output directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".apexload-dataset-*.zip.tmp")
+	if err != nil {
+		return "", 0, fmt.Errorf("create staging output file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	written, copyErr := io.Copy(tmp, resp.Body)
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return "", 0, fmt.Errorf("download dataset archive: %w", copyErr)
+	}
+	if closeErr != nil {
+		return "", 0, fmt.Errorf("close dataset archive: %w", closeErr)
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		return "", 0, fmt.Errorf("finalize dataset archive %q: %w", destPath, err)
+	}
+	cleanupTmp = false
+	return destPath, written, nil
+}
+
+// ImportArchiveDataset uploads a portable run dataset (or legacy run archive)
+// ZIP via POST /api/v1/tests/import and returns the newly materialized test.
+func (c *ApiClient) ImportArchiveDataset(ctx context.Context, zipPath, projectID, applicationID, releaseID, name string) (*RunDatasetImportResult, error) {
+	zipPath = strings.TrimSpace(zipPath)
+	if zipPath == "" {
+		return nil, fmt.Errorf("dataset archive path is required")
+	}
+	file, err := os.Open(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("open dataset archive: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat dataset archive: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%q is a directory; expected a .zip archive file", zipPath)
+	}
+
+	reader, writer := io.Pipe()
+	mw := multipart.NewWriter(writer)
+	writeErr := make(chan error, 1)
+	go func() {
+		var wErr error
+		writeField := func(k, v string) {
+			if wErr == nil && strings.TrimSpace(v) != "" {
+				wErr = mw.WriteField(k, strings.TrimSpace(v))
+			}
+		}
+		writeField("application_id", applicationID)
+		writeField("release_id", releaseID)
+		writeField("name", name)
+		if wErr == nil {
+			var part io.Writer
+			part, wErr = mw.CreateFormFile("file", filepath.Base(zipPath))
+			if wErr == nil {
+				_, wErr = io.Copy(part, file)
+			}
+		}
+		if closeErr := mw.Close(); wErr == nil {
+			wErr = closeErr
+		}
+		if wErr != nil {
+			_ = writer.CloseWithError(wErr)
+		} else {
+			_ = writer.Close()
+		}
+		writeErr <- wErr
+		close(writeErr)
+	}()
+
+	reqPath := "/api/v1/tests/import"
+	if pid := strings.TrimSpace(projectID); pid != "" {
+		q := url.Values{}
+		q.Set("project_id", pid)
+		reqPath += "?" + q.Encode()
+	}
+
+	resp, err := c.doStreamContext(ctx, http.MethodPost, reqPath, reader, mw.FormDataContentType())
+	if err != nil {
+		_ = reader.CloseWithError(err)
+		<-writeErr
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	// Check the HTTP status before closing the upload pipe: an early 4xx/5xx
+	// response leaves the streaming writer goroutine blocked in io.Copy, and
+	// closing the pipe first would turn writeErr into io.ErrClosedPipe and mask
+	// the controller's error payload.
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = reader.CloseWithError(errors.New("controller rejected upload"))
+		<-writeErr
+		return nil, &controllerHTTPStatusError{
+			operation:  "import run dataset",
+			status:     resp.Status,
+			statusCode: resp.StatusCode,
+			detail:     string(detail),
+		}
+	}
+
+	_ = reader.Close()
+	if wErr := <-writeErr; wErr != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("stream dataset upload: %w", wErr)
+	}
+
+	var result RunDatasetImportResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("decode import response: %w", err)
+	}
+	return &result, nil
+}
+
+func parseAttachmentFilename(headerValue string) string {
+	if strings.TrimSpace(headerValue) == "" {
+		return ""
+	}
+	_, params, err := mime.ParseMediaType(headerValue)
+	if err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(params["filename"])
+	if name == "" {
+		return ""
+	}
+	base := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	if base == "" || base == "." || base == ".." {
+		return ""
+	}
+	return base
+}
+
+func sanitizeDatasetCLIFileSegment(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "run"
+	}
+	return out
+}
+
+// ReportDefinitionSummary is the part of a report definition the CLI reads
+// from GET /api/v1/reports/definitions.
+type ReportDefinitionSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	BaseProfile string `json:"base_profile"`
+	Blocks      []struct {
+		Block  string `json:"block"`
+		Hidden bool   `json:"hidden,omitempty"`
+	} `json:"blocks"`
+	// Kind is set by the CLI: built-in, or template for a project's saved
+	// template (with its Revision).
+	Kind     string `json:"kind"`
+	Revision int64  `json:"revision,omitempty"`
+}
+
+// Report definition kinds.
+const (
+	reportDefinitionKindBuiltin  = "built-in"
+	reportDefinitionKindTemplate = "template"
+)
+
+// reportDefinitionList is the definitions a project can export with: the
+// built-ins, then the project's templates, merged into one list.
+type reportDefinitionList struct {
+	Definitions    []ReportDefinitionSummary `json:"definitions"`
+	CatalogVersion string                    `json:"catalog_version"`
+}
+
+// reportDefinitionsResponse is the definitions route's response: the
+// built-ins under definitions, each project template under templates
+// wrapping its definition.
+type reportDefinitionsResponse struct {
+	Definitions []ReportDefinitionSummary `json:"definitions"`
+	Templates   []struct {
+		Definition ReportDefinitionSummary `json:"definition"`
+		Revision   int64                   `json:"revision"`
+	} `json:"templates"`
+	CatalogVersion string `json:"catalog_version"`
+}
+
+// ListReportDefinitions lists a project's report definitions: the built-ins
+// and the project's templates.
+func (c *ApiClient) ListReportDefinitions(ctx context.Context, projectID string) (*reportDefinitionList, error) {
+	path := "/api/v1/reports/definitions?" + url.Values{"project_id": {projectID}}.Encode()
+	resp, err := c.doContext(ctx, http.MethodGet, path, nil, "")
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, &controllerHTTPStatusError{operation: "SLA status request", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
+		return nil, &controllerHTTPStatusError{operation: "list report definitions", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
 	}
+	var response reportDefinitionsResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&response); err != nil {
+		return nil, fmt.Errorf("controller returned unreadable report definitions: %w", err)
+	}
+	list := reportDefinitionList{CatalogVersion: response.CatalogVersion, Definitions: make([]ReportDefinitionSummary, 0, len(response.Definitions)+len(response.Templates))}
+	for _, definition := range response.Definitions {
+		definition.Kind, definition.Revision = reportDefinitionKindBuiltin, 0
+		list.Definitions = append(list.Definitions, definition)
+	}
+	for _, template := range response.Templates {
+		definition := template.Definition
+		definition.Kind, definition.Revision = reportDefinitionKindTemplate, template.Revision
+		list.Definitions = append(list.Definitions, definition)
+	}
+	return &list, nil
+}
 
-	var report runcontract.SLABreachReport
-	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
-		return nil, err
+// reportExportMaxBytes bounds a downloaded report (the controller's own
+// response cap).
+const reportExportMaxBytes = 64 << 20
+
+// reportExportResult is a downloaded report.
+type reportExportResult struct {
+	Body []byte
+	// Filename is the controller's attachment name, if it sent one.
+	Filename string
+	// NotCaptured names the blocks the document lists as not captured;
+	// NotCapturedKnown is false when the controller sent no
+	// X-Report-Not-Captured header (a render without a definition, or an
+	// older controller).
+	NotCaptured      []string
+	NotCapturedKnown bool
+}
+
+// reportExportMaxAttempts bounds the requests one export makes while the
+// controller answers 429 (its compose slots are busy). The caller's
+// deadline bounds the time: a retry is sent only while the deadline leaves
+// the wait plus reportExportRenderMargin, so the controller is not asked to
+// render a report the client will abandon.
+const reportExportMaxAttempts = 100
+
+// reportExportRenderMargin is the time a retry must still have for the
+// render once its wait is over.
+const reportExportRenderMargin = 30 * time.Second
+
+// reportExportBusyDelay bounds one wait between them: the Retry-After the
+// controller sent (reportExportDefaultBusyDelay when it sent none), at most
+// this.
+const (
+	reportExportBusyDelay        = 30 * time.Second
+	reportExportDefaultBusyDelay = 2 * time.Second
+)
+
+// reportExportWait waits between export attempts; tests replace it.
+var reportExportWait = waitForContext
+
+// reportExportRetryDelay is the wait before retrying a 429: the controller's
+// Retry-After (seconds or an HTTP date), bounded by reportExportBusyDelay. A
+// missing, unreadable, zero, negative or past value waits
+// reportExportDefaultBusyDelay, so retries never run back to back.
+func reportExportRetryDelay(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return reportExportDefaultBusyDelay
 	}
-	return &report, nil
+	delay := parseCIRetryAfter(header, now)
+	if delay <= 0 {
+		return reportExportDefaultBusyDelay
+	}
+	return min(delay, reportExportBusyDelay)
+}
+
+// ExportReport downloads a rendered report from path (a GET report route
+// with its query). A 429 (the controller is composing other reports, or
+// this caller's other export) is retried after its Retry-After, up to
+// reportExportMaxAttempts and while ctx's deadline leaves room for the wait
+// and the render (reportExportRenderMargin).
+func (c *ApiClient) ExportReport(ctx context.Context, path string) (*reportExportResult, error) {
+	var resp *http.Response
+	for attempt := 1; ; attempt++ {
+		var err error
+		resp, err = c.doStreamContext(ctx, http.MethodGet, path, nil, "")
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || attempt >= reportExportMaxAttempts {
+			break
+		}
+		delay := reportExportRetryDelay(resp.Header.Get("Retry-After"), c.now())
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay+reportExportRenderMargin {
+			break
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if err := reportExportWait(ctx, delay); err != nil {
+			return nil, err
+		}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &controllerHTTPStatusError{operation: "export report", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, reportExportMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("download report: %w", err)
+	}
+	if len(body) > reportExportMaxBytes {
+		return nil, errors.New("the report exceeds 64 MiB")
+	}
+	result := &reportExportResult{Body: body, Filename: parseAttachmentFilename(resp.Header.Get("Content-Disposition"))}
+	if values, ok := resp.Header[http.CanonicalHeaderKey("X-Report-Not-Captured")]; ok {
+		result.NotCapturedKnown = true
+		result.NotCaptured = decodeReportNotCaptured(strings.Join(values, ","))
+	}
+	return result, nil
+}
+
+// decodeReportNotCaptured reads the X-Report-Not-Captured header: a
+// comma-separated list of percent-encoded labels.
+func decodeReportNotCaptured(value string) []string {
+	var labels []string
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		// Each label is percent-encoded as a URI component (a space is
+		// %20, a literal "+" stays "+"), so it is path-unescaped.
+		label, err := url.PathUnescape(part)
+		if err != nil {
+			label = part
+		}
+		labels = append(labels, label)
+	}
+	return labels
+}
+
+// now is the client's clock; tests replace it through nowFunc.
+func (c *ApiClient) now() time.Time {
+	if c.nowFunc != nil {
+		return c.nowFunc()
+	}
+	return time.Now()
 }

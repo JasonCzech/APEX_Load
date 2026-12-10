@@ -36,21 +36,30 @@ body .main-topbar .main-topbar-actions {
   }
 }
 
-/* Page-level tabs. */
+/* Page-level tabs: single-row scrollable bar with forced-colors-safe underline. */
 body .main-topbar .topbar-page-section-toggle,
 body :is(.repository-tab-row, .access-subtab-row) {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   align-items: stretch;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-tab);
   background: transparent;
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+body .main-topbar .topbar-page-section-toggle::-webkit-scrollbar,
+body :is(.repository-tab-row, .access-subtab-row)::-webkit-scrollbar,
+body .ux-underline-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 /* In-page tab rows filter the content below them, so they keep a baseline rule. */
@@ -61,6 +70,7 @@ body :is(.repository-tab-row, .access-subtab-row) {
 
 body .main-topbar .topbar-page-section-toggle :is(button, a),
 body :is(.repository-tab-row, .access-subtab-row) > button {
+  position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
@@ -69,9 +79,8 @@ body :is(.repository-tab-row, .access-subtab-row) > button {
   min-height: 40px;
   padding: 8px 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-tab);
   background: transparent;
-  box-shadow: inset 0 -3px 0 transparent;
   color: var(--tab-link, var(--text-secondary));
   font: inherit;
   font-size: 13px;
@@ -84,18 +93,36 @@ body :is(.repository-tab-row, .access-subtab-row) > button {
   cursor: pointer;
 }
 
+body .main-topbar .topbar-page-section-toggle :is(button, a)::after,
+body :is(.repository-tab-row, .access-subtab-row) > button::after {
+  content: '';
+  position: absolute;
+  inset-inline: 8px;
+  inset-block-end: 0;
+  border-block-end: 2px solid transparent;
+  pointer-events: none;
+}
+
 body .main-topbar .topbar-page-section-toggle :is(button, a):hover:not(:disabled),
 body :is(.repository-tab-row, .access-subtab-row) > button:hover:not(:disabled) {
   background: transparent;
-  box-shadow: inset 0 -3px 0 var(--border);
   color: var(--accent-text);
+}
+
+body .main-topbar .topbar-page-section-toggle :is(button, a):hover:not(:disabled)::after,
+body :is(.repository-tab-row, .access-subtab-row) > button:hover:not(:disabled)::after {
+  border-block-end-color: var(--border);
 }
 
 body .main-topbar .topbar-page-section-toggle :is(button.active, button[aria-pressed='true'], [aria-selected='true'], a[aria-current='page']),
 body :is(.repository-tab-row, .access-subtab-row) > :is(button.active, button[aria-selected='true']) {
   background: transparent;
-  box-shadow: inset 0 -3px 0 var(--brand-highlight, var(--accent));
   color: var(--text-primary);
+}
+
+body .main-topbar .topbar-page-section-toggle :is(button.active, button[aria-pressed='true'], [aria-selected='true'], a[aria-current='page'])::after,
+body :is(.repository-tab-row, .access-subtab-row) > :is(button.active, button[aria-selected='true'])::after {
+  border-block-end-color: var(--brand-highlight, var(--accent));
 }
 
 body .main-topbar .topbar-page-section-toggle :is(button, a):focus-visible,
@@ -115,12 +142,15 @@ body :is(.repository-tab-row, .access-subtab-row) > button:disabled {
  * Tabs are matched by role, so a tab wrapped for its tooltip still counts. */
 body .ux-underline-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   align-items: stretch;
   gap: 4px;
   min-width: 0;
 }
 body .ux-underline-tabs [role='tab'] {
+  position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
@@ -129,9 +159,8 @@ body .ux-underline-tabs [role='tab'] {
   min-height: 34px;
   padding: 6px 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-tab);
   background: transparent;
-  box-shadow: inset 0 -3px 0 transparent;
   color: var(--tab-link, var(--text-secondary));
   font: inherit;
   font-size: 13px;
@@ -140,14 +169,26 @@ body .ux-underline-tabs [role='tab'] {
   white-space: nowrap;
   cursor: pointer;
 }
+body .ux-underline-tabs [role='tab']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 8px;
+  inset-block-end: 0;
+  border-block-end: 2px solid transparent;
+  pointer-events: none;
+}
 body .ux-underline-tabs [role='tab']:hover:not(:disabled) {
-  box-shadow: inset 0 -3px 0 var(--border);
   color: var(--accent-text);
+}
+body .ux-underline-tabs [role='tab']:hover:not(:disabled)::after {
+  border-block-end-color: var(--border);
 }
 body .ux-underline-tabs [role='tab'][aria-selected='true'] {
   background: transparent;
-  box-shadow: inset 0 -3px 0 var(--brand-highlight, var(--accent));
   color: var(--text-primary);
+}
+body .ux-underline-tabs [role='tab'][aria-selected='true']::after {
+  border-block-end-color: var(--brand-highlight, var(--accent));
 }
 body .ux-underline-tabs [role='tab']:focus-visible {
   outline: 2px solid var(--focus-ring);

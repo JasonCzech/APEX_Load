@@ -8,17 +8,17 @@ import type {
   RunLogicBlock,
   RunLogicChild,
   ScriptActionDefinition,
+  ScriptConfig,
   ScriptDefinition,
   SOAPConfig,
 } from '../types/scripts'
 import { jmsConfigForProtocol, jmsProviderForProtocol } from './scriptEditorHelpers'
 import {
-  actionTransactionMarker,
-  actionTransactionName,
   containerChildSteps,
   debugContainerKind,
 } from './scriptEditorWorkbench'
 import { createKafkaDraft } from './scriptDraftFactories'
+import { summarizeScriptTransactionSlaCoverage } from './scriptTransactionSlaModel'
 import { effectiveThinkTimeLabel } from './thinkTimeConfig'
 import { formatLogLevel } from './runtimeSettingsModel'
 import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
@@ -76,6 +76,7 @@ export interface ScriptRuntimeSummary {
   logLevelLabel: string
   runLogicLabel: string
   thinkTimeLabel: string
+  transactionSlaSummary: string
 }
 
 // FALLBACK_BROWSER_EMULATION_CATALOG seeds the Browser Emulation dropdowns
@@ -127,7 +128,14 @@ export {
   parseSecondsInputAsMilliseconds,
 } from './runtimeTiming'
 
-export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config'>): ScriptRuntimeSummary {
+export function buildScriptRuntimeSummary(
+  script: Pick<ScriptDefinition, 'config'> & {
+    name?: string
+    init?: ScriptDefinition['init']
+    actions?: ScriptDefinition['actions']
+    teardown?: ScriptDefinition['teardown']
+  },
+): ScriptRuntimeSummary {
   const httpProxyMode = effectiveHttpProxyMode(script.config)
   const httpProxySummary = httpProxyMode === 'system'
     ? 'System proxy'
@@ -145,12 +153,22 @@ export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config
       : runLogic?.iterations !== undefined
         ? `${runLogic.iterations} iterations`
         : 'Run until duration'
+  const emittingNames = script.actions || script.init || script.teardown
+    ? collectScriptTransactionNames({
+        name: script.name,
+        config: script.config,
+        init: script.init || [],
+        actions: script.actions || [],
+        teardown: script.teardown || [],
+      })
+    : []
   return {
     httpProxyMode,
     httpProxySummary,
     logLevelLabel: formatLogLevel(script.config.log?.level || 'standard') ?? 'Standard',
     runLogicLabel,
     thinkTimeLabel,
+    transactionSlaSummary: summarizeScriptTransactionSlaCoverage(script, emittingNames),
   }
 }
 
@@ -312,6 +330,19 @@ export function formatRuntimeSettingStatusLabel(status: string): string {
     case 'non_applicable': return 'Non-applicable'
     default: return status.replace(/_/g, ' ')
   }
+}
+
+const PRESERVED_AREA_CASE: ReadonlyMap<string, string> = new Map(
+  ['HTTP', 'HTML', 'HTTPS', 'QUIC', 'TLS', 'SSL', 'SOAP', 'JMS', 'Java', 'VM', 'gRPC', 'WebSocket', 'WinINet'].map(term => [term.toLowerCase(), term]),
+)
+
+export function formatParityAreaButtonLabel(area: string): string {
+  const formatted = area
+    .replace(/_/g, ' ')
+    .split(/(\s+|\/)/)
+    .map(token => PRESERVED_AREA_CASE.get(token.toLowerCase()) ?? token.toLowerCase())
+    .join('')
+  return `Open ${formatted} settings`
 }
 
 /** Per-key classification the importer records for every selected cfg/usp key. */
@@ -770,42 +801,335 @@ export function isTransactionSLADurationMetric(metric: string): boolean {
   return SCRIPT_TRANSACTION_SLA_DURATION_METRICS.some(option => option.value === metric)
 }
 
-export function collectScriptTransactionNames(
-  script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'>,
-): string[] {
-  const seen = new Set<string>()
-  const add = (value: unknown) => {
-    if (typeof value !== 'string') return
-    const trimmed = value.trim()
-    if (trimmed) seen.add(trimmed)
+export const GROUPED_TRANSACTION_TAG_DISABLED_REASON =
+  'Grouped steps report under the script’s iteration transaction and emit no sample of their own; use Timed span instead.'
+
+export type ScriptTransactionEntryKind =
+  | 'marker'
+  | 'set'
+  | 'sequence'
+  | 'sequence_child_tag'
+  | 'auto_action'
+  | 'auto_iteration'
+  | 'grouped_tag'
+
+export interface ScriptTransactionEntry {
+  name: string
+  kind: ScriptTransactionEntryKind
+  emits: boolean
+  reason?: string
+}
+
+const LEGACY_ACTION_TYPE_PREFIX = 'loadrunner_'
+
+function canonicalActionType(actionType: string | undefined): string {
+  const normalized = (actionType || '').trim().toLowerCase()
+  if (normalized.startsWith(LEGACY_ACTION_TYPE_PREFIX)) {
+    return `source_${normalized.slice(LEGACY_ACTION_TYPE_PREFIX.length)}`
   }
-  const visit = (actions?: ScriptActionDefinition[]) => {
+  return normalized
+}
+
+const ENGINE_OR_MARKER_ACTION_TYPES = new Set([
+  'source_verification',
+  'control_parallel',
+  'control_switch',
+  'control_if',
+  'control_loop',
+  'control_break',
+  'control_continue',
+  'rendezvous',
+  'cookie_clear',
+  'cookie_set',
+  'http_async_start',
+  'http_async_stop',
+  'http_sync',
+  'cache_clear',
+  'http_connections_close',
+  'error_message',
+  'live_table',
+  'native_javascript',
+  'source_message',
+  'source_runtime',
+  'source_transaction',
+  'source_timer',
+  'source_metric',
+  'source_parameter',
+  'source_json',
+  'source_xml',
+  'source_database',
+  'source_secret',
+  'source_external',
+  'source_review',
+  'custom_call',
+  'review_required',
+  'transaction',
+  'think_time',
+  'set_variable',
+  'wait',
+  'sync',
+  'log',
+])
+
+function isEngineControlOrMarkerAction(canonical: string): boolean {
+  return ENGINE_OR_MARKER_ACTION_TYPES.has(canonical)
+}
+
+function actionSourceTransactionFunction(action: ScriptActionDefinition): string {
+  const params = action.params as Record<string, unknown> | undefined
+  const raw =
+    (typeof params?.function === 'string' && params.function.trim())
+    || (typeof action.metadata?.source_function === 'string' ? action.metadata.source_function : '')
+  const fn = raw.trim().toLowerCase()
+  if (fn === 'source_transaction') {
+    return (action.name || '').trim().toLowerCase().startsWith('end ')
+      ? 'lr_end_transaction'
+      : 'lr_start_transaction'
+  }
+  return fn
+}
+
+function actionSourceTransactionArgs(action: ScriptActionDefinition): string[] {
+  const params = action.params as Record<string, unknown> | undefined
+  if (!Array.isArray(params?.args)) return []
+  return params.args.map(item => (typeof item === 'string' ? item : ''))
+}
+
+function httpSequenceExecutionMode(action: ScriptActionDefinition): 'sequential' | 'concurrent' | 'invalid' {
+  const params = action.params as Record<string, unknown> | undefined
+  if (!params || !('execution_mode' in params) || params.execution_mode === undefined) {
+    return 'sequential'
+  }
+  if (params.execution_mode === 'sequential' || params.execution_mode === 'concurrent') {
+    return params.execution_mode
+  }
+  return 'invalid'
+}
+
+function httpSequenceRawRequests(action: ScriptActionDefinition): ScriptActionDefinition[] {
+  const params = action.params as Record<string, unknown> | undefined
+  if (!Array.isArray(params?.requests)) return []
+  return params.requests.filter(
+    (item): item is ScriptActionDefinition => Boolean(item && typeof item === 'object'),
+  )
+}
+
+function httpSequenceRequestTransactions(action: ScriptActionDefinition): string[] {
+  if (httpSequenceExecutionMode(action) !== 'concurrent') return []
+  const requests = httpSequenceRawRequests(action)
+  if (requests.length === 0) return []
+  const names: string[] = []
+  for (const child of requests) {
+    const raw = (child.metadata as Record<string, unknown> | undefined)?.source_request_transaction
+    if (typeof raw !== 'string' || !raw.trim()) {
+      return []
+    }
+    names.push(raw.trim())
+  }
+  return names
+}
+
+function httpSequenceRecordsTransaction(action: ScriptActionDefinition): boolean {
+  const transparent = Boolean((action.metadata as Record<string, unknown> | undefined)?.transparent_request_group)
+  if (!transparent) return true
+  const mode = httpSequenceExecutionMode(action)
+  return mode === 'invalid' || mode !== 'concurrent'
+}
+
+function actionPlainTransactionTag(action: ScriptActionDefinition): string {
+  const meta = action.metadata as Record<string, unknown> | undefined
+  if (!meta) return ''
+  for (const key of ['source_transaction', 'loadrunner_transaction', 'transaction'] as const) {
+    const raw = meta[key]
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim()
+    }
+  }
+  return ''
+}
+
+function collectNestedActionBranches(action: ScriptActionDefinition): ScriptActionDefinition[][] {
+  const control = action.control as {
+    steps?: ScriptActionDefinition[]
+    else?: ScriptActionDefinition[]
+    cases?: Array<{ steps?: ScriptActionDefinition[] }>
+    default?: ScriptActionDefinition[]
+    branches?: Array<{ steps?: ScriptActionDefinition[] }>
+  } | undefined
+  if (!control) return []
+  const branches: ScriptActionDefinition[][] = []
+  if (Array.isArray(control.steps)) branches.push(control.steps)
+  if (Array.isArray(control.else)) branches.push(control.else)
+  if (Array.isArray(control.cases)) {
+    for (const item of control.cases) {
+      if (Array.isArray(item?.steps)) branches.push(item.steps)
+    }
+  }
+  if (Array.isArray(control.default)) branches.push(control.default)
+  if (Array.isArray(control.branches)) {
+    for (const item of control.branches) {
+      if (Array.isArray(item?.steps)) branches.push(item.steps)
+    }
+  }
+  return branches
+}
+
+/**
+ * Walk `script` in discovery order and return every named transaction together
+ * with whether the runtime emits a BusinessTransaction metric sample for it.
+ * Mirrors `dsl.CollectScriptTransactionNames` in `pkg/dsl/transaction_names.go`.
+ */
+export function collectScriptTransactionEntries(
+  script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> & {
+    name?: string
+    config?: Pick<ScriptConfig, 'run_logic'>
+  },
+): ScriptTransactionEntry[] {
+  const out: ScriptTransactionEntry[] = []
+  const seenEmit = new Set<string>()
+  const seenNonEmit = new Set<string>()
+
+  const addEmit = (raw: unknown, kind: ScriptTransactionEntryKind) => {
+    if (typeof raw !== 'string') return
+    const name = raw.trim()
+    if (!name) return
+    const key = name.toLowerCase()
+    if (seenEmit.has(key)) return
+    seenEmit.add(key)
+    out.push({ name, kind, emits: true })
+  }
+
+  const addNonEmit = (raw: string) => {
+    const name = raw.trim()
+    if (!name) return
+    const key = name.toLowerCase()
+    if (seenEmit.has(key) || seenNonEmit.has(key)) return
+    seenNonEmit.add(key)
+    out.push({
+      name,
+      kind: 'grouped_tag',
+      emits: false,
+      reason: GROUPED_TRANSACTION_TAG_DISABLED_REASON,
+    })
+  }
+
+  const autoMode = (script.config?.run_logic?.auto_transactions || '').trim().toLowerCase()
+  const perAction = autoMode === 'per_action'
+  let hasExplicit = false
+
+  const visit = (actions: ScriptActionDefinition[] | undefined, inActionsPhase: boolean) => {
     for (const action of actions || []) {
-      add(actionTransactionName(action))
-      add(action.metadata?.transaction)
-      const marker = actionTransactionMarker(action)
-      if (marker?.role === 'start') {
-        add(marker.name)
-      } else if ((action.type || '').toLowerCase() === 'source_transaction') {
-        const fn = String(action.params?.function || action.metadata?.source_function || '').toLowerCase()
-        if (fn.includes('start')) {
-          const args = Array.isArray(action.params?.args) ? action.params.args : []
-          add(typeof args[0] === 'string' && args[0].trim() ? args[0] : action.name)
+      const canonical = canonicalActionType(action.type)
+      switch (canonical) {
+        case 'source_transaction': {
+          const fn = actionSourceTransactionFunction(action)
+          const args = actionSourceTransactionArgs(action)
+          if (
+            fn === 'lr_start_transaction'
+            || fn === 'lr_start_sub_transaction'
+            || fn === 'lr_end_transaction'
+            || fn === 'lr_end_sub_transaction'
+            || fn === 'lr_end_sub_trans'
+          ) {
+            const candidate = (args[0] || '').trim() || (action.name || '').trim()
+            if (candidate) {
+              hasExplicit = true
+              addEmit(candidate, 'marker')
+            }
+          } else if (fn === 'lr_set_transaction') {
+            const candidate = (args[0] || '').trim()
+            if (candidate) {
+              hasExplicit = true
+              addEmit(candidate, 'set')
+            }
+          }
+          break
+        }
+        case 'transaction': {
+          const name = (action.name || '').trim()
+          if (name) {
+            hasExplicit = true
+            addEmit(name, 'marker')
+          }
+          break
+        }
+        case 'java_vuser_run': {
+          if ((action.metadata as Record<string, unknown> | undefined)?.emits_business_transactions === true) {
+            hasExplicit = true
+          }
+          break
+        }
+        case 'http_sequence': {
+          const childNames = httpSequenceRequestTransactions(action)
+          if (childNames.length > 0) {
+            hasExplicit = true
+            for (const childName of childNames) {
+              addEmit(childName, 'sequence_child_tag')
+            }
+          } else if (httpSequenceRecordsTransaction(action)) {
+            hasExplicit = true
+            addEmit(action.name || '', 'sequence')
+          } else if (perAction && inActionsPhase) {
+            for (const child of httpSequenceRawRequests(action)) {
+              const childName = (child.name || '').trim() || (child.type || '').trim()
+              addEmit(childName, 'auto_action')
+            }
+          }
+          break
+        }
+        case 'control_if':
+        case 'control_loop':
+        case 'control_switch':
+        case 'control_parallel':
+        case 'control_break':
+        case 'control_continue': {
+          for (const branch of collectNestedActionBranches(action)) {
+            visit(branch, inActionsPhase)
+          }
+          continue
+        }
+        default: {
+          const tag = actionPlainTransactionTag(action)
+          if (tag) {
+            addNonEmit(tag)
+          }
+          if (perAction && inActionsPhase && !isEngineControlOrMarkerAction(canonical)) {
+            const name = (action.name || '').trim() || (action.type || '').trim()
+            addEmit(name, 'auto_action')
+          }
+          break
         }
       }
-      const kind = debugContainerKind(action)
-      if (kind) {
-        visit(containerChildSteps(action, kind).map(step => step.action))
-      } else {
-        visit(action.control?.steps)
-        visit(action.control?.else)
+      for (const branch of collectNestedActionBranches(action)) {
+        visit(branch, inActionsPhase)
       }
     }
   }
-  visit(script.init)
-  visit(script.actions)
-  visit(script.teardown)
-  return [...seen]
+
+  visit(script.init, false)
+  visit(script.actions, true)
+  visit(script.teardown, false)
+
+  if (
+    (script.actions?.length || 0) > 0
+    && (autoMode === 'per_iteration' || ((autoMode === '' || autoMode === 'none') && !hasExplicit))
+  ) {
+    const iterName = (script.name || '').trim() || 'script_iteration'
+    addEmit(iterName, 'auto_iteration')
+  }
+
+  return out
+}
+
+export function collectScriptTransactionNames(
+  script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> & {
+    name?: string
+    config?: Pick<ScriptConfig, 'run_logic'>
+  },
+): string[] {
+  return collectScriptTransactionEntries(script)
+    .filter(entry => entry.emits)
+    .map(entry => entry.name)
 }
 
 /** Split a comma-separated list into trimmed, non-empty tokens. */

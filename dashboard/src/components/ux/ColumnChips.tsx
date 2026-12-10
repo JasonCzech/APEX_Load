@@ -6,7 +6,7 @@ import './ColumnChips.css'
  * that adds one. `problem` says why a name cannot be added ('' when it can);
  * `known` columns are offered as suggestions.
  */
-export default function ColumnChips({ label, caption, hint, columns, known = [], count, problem: problemFor, onChange, className = '' }: {
+export default function ColumnChips({ label, caption, hint, columns, known = [], count, problem: problemFor, invalid = false, onChange, className = '' }: {
   label: string
   caption: ReactNode
   hint?: ReactNode
@@ -15,6 +15,7 @@ export default function ColumnChips({ label, caption, hint, columns, known = [],
   /** How many columns the field takes, when fixed. */
   count?: number
   problem: (name: string, columns: string[]) => string
+  invalid?: boolean
   onChange: (columns: string[]) => void
   className?: string
 }) {
@@ -47,7 +48,7 @@ export default function ColumnChips({ label, caption, hint, columns, known = [],
       </li>)}
     </ol>
     {!full && <div className="column-chips-add">
-      <input type="text" value={draft} list={suggestions.length ? `${id}-known` : undefined} aria-label={`Add a column to ${label}`} aria-invalid={Boolean(problem)} aria-describedby={problem ? `${id}-problem` : undefined} placeholder="column"
+      <input type="text" value={draft} list={suggestions.length ? `${id}-known` : undefined} aria-label={`Add a column to ${label}`} aria-invalid={Boolean(problem) || invalid} aria-describedby={problem ? `${id}-problem` : undefined} placeholder="column"
         onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
       <button type="button" className="btn btn-secondary btn-sm" disabled={!draft.trim() || Boolean(problem)} onClick={add}>Add</button>
       {suggestions.length > 0 && <datalist id={`${id}-known`}>{suggestions.map(column => <option key={column} value={column}>{column}</option>)}</datalist>}

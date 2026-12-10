@@ -1,8 +1,10 @@
 .database-browser { display: grid; gap: 12px; min-width: 0; }
 .database-browser-header h3 { margin: 0 0 4px; color: var(--text-primary); font-size: 16px; }
 .database-browser-header p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; max-width: 72ch; }
-.database-browser-layout { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
-.database-browser-tables { display: grid; gap: 8px; max-height: 70vh; overflow-y: auto; padding-right: 4px; border-right: 1px solid var(--border); }
+.database-browser-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
+.database-browser-picker { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); padding: 8px 10px; min-width: 0; }
+.database-browser-picker > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.database-browser-tables { display: grid; gap: 8px; margin-top: 8px; max-height: calc(50dvh / var(--dashboard-zoom, 1)); overflow-y: auto; padding-right: 4px; }
 .database-browser-tables label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 .database-browser-domain h4 { margin: 8px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
 .database-browser-domain ul { list-style: none; margin: 0; padding: 0; }
@@ -30,7 +32,9 @@
 .database-browser-detail-row pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 320px; overflow-y: auto; max-width: 100%; }
 .database-browser-detail-row dd small { color: var(--text-muted); font-size: 11px; }
 .database-browser-null { color: var(--text-muted); font-style: italic; font-size: 12px; }
-@media (max-width: 760px) {
-  .database-browser-layout { grid-template-columns: 1fr; }
-  .database-browser-tables { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.database-browser-schema-status { margin-top: 8px; font-size: 12px; }
+.database-browser-schema-status ul { margin: 4px 0 8px 16px; padding: 0; max-height: 24rem; overflow-y: auto; }
+.database-browser-schema-status small { display: block; overflow-wrap: break-word; color: var(--text-muted); }
+@media (width <= 760px) {
+  .database-browser-tables { max-height: calc(40dvh / var(--dashboard-zoom, 1)); }
 }

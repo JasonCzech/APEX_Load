@@ -279,43 +279,94 @@ describe('SourceMappingReview', () => {
     expect(generatedDslPane(container).textContent).toContain('termination_mode')
   })
 
-  it('tracks import mapping viewport space after content arrives and cleans up observers', async () => {
+  it('measures scroll-invariant room for import mapping panels in the center pane and cleans up observers', async () => {
+    const scrollerTop = 0
     let top = 250
     let width = 800
     let frame: FrameRequestCallback | undefined
     const disconnect = vi.fn()
+    const mutationDisconnect = vi.fn()
     vi.stubGlobal('ResizeObserver', class {
       observe = vi.fn()
       unobserve = vi.fn()
       disconnect = disconnect
+    })
+    vi.stubGlobal('MutationObserver', class {
+      observe = vi.fn()
+      disconnect = mutationDisconnect
+      takeRecords = () => []
     })
     onTestFinished(() => { vi.unstubAllGlobals() })
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { frame = callback; return 7 })
     const cancel = vi.spyOn(window, 'cancelAnimationFrame')
     const originalBounds = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('source-map-panels') ? new DOMRect(0, top, width, 360) : originalBounds.call(this)
+      if (this.classList.contains('main-content')) return new DOMRect(0, scrollerTop, 1000, 900)
+      return this.classList.contains('source-map-panels') ? new DOMRect(0, top, width, 420) : originalBounds.call(this)
     })
-    await act(async () => { root.render(<div className="script-import-review-preview-aside"><SourceMappingReview sourceReview={{ source_files: [], mappings: [] }} script={script} /></div>) })
-    await act(async () => { root.render(<div className="script-import-review-preview-aside"><SourceMappingReview sourceReview={sourceReview} script={script} /></div>) })
+    await act(async () => {
+      root.render(
+        <main className="main-content" style={{ paddingBottom: '28px' }}>
+          <div className="lr-import">
+            <div className="lr-result">
+              <div className="script-import-review-preview-aside">
+                <SourceMappingReview sourceReview={{ source_files: [], mappings: [] }} script={script} />
+              </div>
+            </div>
+          </div>
+        </main>,
+      )
+    })
+    await act(async () => {
+      root.render(
+        <main className="main-content" style={{ paddingBottom: '28px' }}>
+          <div className="lr-import">
+            <div className="lr-result">
+              <div className="script-import-review-preview-aside">
+                <SourceMappingReview sourceReview={sourceReview} script={script} />
+              </div>
+            </div>
+          </div>
+        </main>,
+      )
+    })
+    const scroller = container.querySelector<HTMLElement>('.main-content')!
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 900 })
     const panels = container.querySelector<HTMLElement>('.source-map-panels')!
-    expect(panels.style.getPropertyValue('--source-map-panels-top')).toBe('250px')
+    window.dispatchEvent(new Event('resize'))
+    frame!(0)
+    const initialRoom = panels.style.getPropertyValue('--source-map-panels-room')
+    expect(Number.parseInt(initialRoom, 10)).toBeGreaterThan(580)
+    expect(Number.parseInt(initialRoom, 10)).toBeLessThanOrEqual(625)
+
+    // Scrolling the center pane shifts bounds.top up by scrollTop without stretching the panels.
+    scroller.scrollTop = 290
     top = -40
     document.dispatchEvent(new Event('scroll'))
+    window.dispatchEvent(new Event('resize'))
     frame!(0)
-    expect(panels.style.getPropertyValue('--source-map-panels-top')).toBe('0px')
+    expect(panels.style.getPropertyValue('--source-map-panels-room')).toBe(initialRoom)
+
+    // Hidden tab (width === 0) preserves the measured room instead of collapsing to 0.
     top = 400
     width = 0
     window.dispatchEvent(new Event('resize'))
     frame!(0)
-    expect(panels.style.getPropertyValue('--source-map-panels-top')).toBe('0px')
+    expect(panels.style.getPropertyValue('--source-map-panels-room')).toBe(initialRoom)
+
+    // Expanding controls above the panels by 150px while scrolled reduces room by 150px.
     width = 800
+    top = 110
     window.dispatchEvent(new Event('resize'))
     frame!(0)
-    expect(panels.style.getPropertyValue('--source-map-panels-top')).toBe('400px')
+    expect(Number.parseInt(panels.style.getPropertyValue('--source-map-panels-room'), 10)).toBe(
+      Number.parseInt(initialRoom, 10) - 150,
+    )
+
     window.dispatchEvent(new Event('resize'))
     await act(async () => { root.render(null) })
     expect(disconnect).toHaveBeenCalled()
+    expect(mutationDisconnect).toHaveBeenCalled()
     expect(cancel).toHaveBeenCalledWith(7)
   })
 

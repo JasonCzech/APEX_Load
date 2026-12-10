@@ -1,0 +1,235 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "invariants": [
+  {
+   "detail": "the lab stalled for 9.4 s at 21:19:14; lab clocks differ from the host by up to 18.2 s (target counts and marks use different clocks); 98 of 252 ticks had no Docker reading",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 0.132,
+    "docker_api_p50": 0.046,
+    "docker_api_p95": 0.078,
+    "load_seconds_left_out": 7,
+    "only_masked_load_problems": false,
+    "stalls": 1,
+    "stalls_tolerated": 0,
+    "ticks": 252,
+    "worst_clock_offset": 18.24
+   },
+   "status": "INVALID",
+   "title": "Lab health"
+  },
+  {
+   "detail": "collect failed: TimeoutExpired: Command '['docker', 'logs', '--timestamps', 'apexload-halab-controller-1-1']' timed out after 120 seconds",
+   "id": "RUN",
+   "metrics": {},
+   "status": "FAIL",
+   "title": "Scenario execution"
+  },
+  {
+   "detail": "",
+   "id": "FLT",
+   "metrics": {
+    "faults": 3
+   },
+   "status": "PASS",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "neither a controller nor the database row gave the run's final status",
+   "id": "OUT",
+   "metrics": {},
+   "status": "INCONCLUSIVE",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "leadership changed although this fault must not cost the leader its lease: generations [1, 2, 3]",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1,
+     2,
+     3
+    ]
+   },
+   "status": "FAIL",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 2,
+     "generator-2": 2,
+     "generator-3": 2,
+     "generator-4": 2
+    },
+    "max_generator_generation": 2
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "follower_probes": 300,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Follower write rejection"
+  },
+  {
+   "detail": "28 zero-load seconds; lowest second was 0% of baseline; longest stretch below the floor 28 s; generators that stopped sending: 10.231.0.21, 10.231.0.22, 10.231.0.23, 10.231.0.24",
+   "id": "I4",
+   "metrics": {
+    "baseline_rps": 80,
+    "dip_seconds": 28,
+    "longest_dip_seconds": 28,
+    "loss_t": 1795814241.356,
+    "masked_low_seconds": 0,
+    "masked_low_seconds_near_fault": 0,
+    "masked_low_seconds_unexplained": 0,
+    "min_ratio": 0.0,
+    "sources": {
+     "10.231.0.21": 46,
+     "10.231.0.22": 46,
+     "10.231.0.23": 46,
+     "10.231.0.24": 46
+    },
+    "sources_lost": [
+     "10.231.0.21",
+     "10.231.0.22",
+     "10.231.0.23",
+     "10.231.0.24"
+    ],
+    "stall_seconds_excluded": 0,
+    "stop_delay": 22.6,
+    "tail_ratio": 0.0,
+    "unobserved_seconds": 17.0,
+    "window_seconds": 74,
+    "zero_seconds": 28
+   },
+   "status": "FAIL",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "no archive expected",
+   "id": "I6",
+   "metrics": {},
+   "status": "NA",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "no adopted failover expected",
+   "id": "I7",
+   "metrics": {},
+   "status": "NA",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "no database snapshot",
+   "id": "I9",
+   "metrics": {},
+   "status": "INCONCLUSIVE",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 0.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "controller-1 failed its liveness probe for 68 s without being a fault target (a kubelet would restart it: 3 failures at 20 s); controller-2 failed its liveness probe for 68 s without being a fault target (a kubelet would restart it: 3 failures at 20 s); controller-3 failed its liveness probe for 70 s without being a fault target (a kubelet would restart it: 3 failures at 20 s)",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {
+     "controller-1": 68.00099992752075,
+     "controller-2": 68.00099992752075,
+     "controller-3": 69.99499988555908
+    },
+    "readiness_during_outage": {
+     "postgres": {
+      "not_ready_fraction": 1.0,
+      "samples": 3,
+      "seconds": 15.3
+     }
+    }
+   },
+   "status": "FAIL",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "leadership changed 1 time(s) in the 126.0 s watched after convergence",
+   "id": "I12",
+   "metrics": {
+    "convergence_seconds": 0.6,
+    "leadership_changes_after": 1,
+    "lease_terms": 3,
+    "quiet_seconds_watched": 126.0
+   },
+   "status": "FAIL",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 27
+   },
+   "status": "PASS",
+   "title": "Leader metrics"
+  }
+ ],
+ "measurements": {
+  "baseline_rps": 80,
+  "min_ratio": 0.0,
+  "stop_delay": 22.6,
+  "unobserved_seconds": 17.0,
+  "zero_seconds": 28
+ },
+ "policy": "fail",
+ "rep": 1,
+ "result": "INVALID",
+ "samples": 252,
+ "scenario": "F1T"
+}

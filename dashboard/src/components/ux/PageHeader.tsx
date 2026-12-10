@@ -7,7 +7,7 @@ import './ux.css'
  * `titleEditor`; the heading stays for assistive technology.
  */
 export default function PageHeader({ title, titleEditor, contextual, children }: { title: string; titleEditor?: ReactNode; contextual?: boolean; children: ReactNode }) {
-  return <div className={`main-topbar${contextual ? ' contextual' : ''}`} aria-label="Dashboard controls">
+  return <div className={`main-topbar${contextual ? ' contextual' : ''}`} role="region" aria-label="Dashboard controls">
     <div className="main-topbar-page"><h1 id="app-page-title" className={`topbar-page-title${titleEditor ? ' sr-only' : ''}`}>{title}</h1>{titleEditor}</div>
     {children}
   </div>

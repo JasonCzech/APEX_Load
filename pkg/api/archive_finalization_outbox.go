@@ -83,7 +83,7 @@ func (tr *TestRunner) finalizeRunArchiveDurablyUnderFence(ctx context.Context, t
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	releaseSource, err := lockArchivePublicationSource(ctx, test.ID)
+	releaseSource, err := lockArchivePublicationSourceInRoot(ctx, tr.runnerArchiveRoot(), test.ID)
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,11 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderFence(ctx context.Contex
 	if job == nil {
 		return nil
 	}
-	release, err := lockArchivePublicationSource(ctx, job.TestID)
+	sourceRoot := tr.runnerArchiveRoot()
+	if strings.TrimSpace(job.ArchiveRecord.ArchivePath) != "" {
+		sourceRoot = archiveSlotRootForPath(job.ArchiveRecord.ArchivePath)
+	}
+	release, err := lockArchivePublicationSourceInRoot(ctx, sourceRoot, job.TestID)
 	if err != nil {
 		return err
 	}
@@ -269,6 +273,26 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		if normalizeProjectID(durableTest.ProjectID) != normalizeProjectID(job.ProjectID) {
 			return fmt.Errorf("archive finalization project %q does not match test project %q", job.ProjectID, durableTest.ProjectID)
 		}
+		ownSlot := tr.runnerExecutionSlot()
+		ps := recordEffectivePlacementState(durableTest)
+		fromProducer := test != nil
+		if ownSlot == 0 {
+			if durableTest.ExecutionSlot != 0 {
+				allowedCompleted := ps == "completed" && (strings.TrimSpace(job.RefreshToken) != "" || !tr.isRemoteWorkerInWindowLeaseActive(ctx, durableTest.ExecutionSlot))
+				allowedVacantWindow := ps == "in_window" && strings.TrimSpace(job.RefreshToken) == "" && isTerminalTestStatus(durableTest.Status) && !tr.isRemoteWorkerInWindowLeaseActive(ctx, durableTest.ExecutionSlot)
+				if !allowedCompleted && !allowedVacantWindow {
+					if fromProducer {
+						return errNotExecutionLeader
+					}
+					return nil
+				}
+			}
+		} else if durableTest.ExecutionSlot != ownSlot || strings.TrimSpace(job.RefreshToken) != "" || (ps != "in_window" && ps != "completed") {
+			if fromProducer {
+				return errNotExecutionLeader
+			}
+			return nil
+		}
 		if !isTerminalTestStatus(durableTest.Status) {
 			return fmt.Errorf("test %s is not durably terminal yet", job.TestID)
 		}
@@ -276,6 +300,8 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		// captured under tr.mu. Producer finalization passes the live ManagedTest
 		// pointer; reading its maps/slices while pause/stop/metrics mutate it races.
 		test = managedTestFromRecord(durableTest)
+	} else if tr.runnerExecutionSlot() != 0 {
+		return nil
 	}
 	test = tr.preferredArchiveFinalizationTestSnapshot(job.TestID, durableTest, test)
 	if test == nil {
@@ -350,7 +376,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 				}
 				materializationLease = lease
 				defer materializationLease.Release()
-				stagedRoot, stagedManifest, err := stageMaterializedArchiveForPublication(ctx, catalogRecord, job.IntentToken)
+				stagedRoot, stagedManifest, err := stageMaterializedArchiveForPublicationInRoot(ctx, tr.runnerArchiveRoot(), catalogRecord, job.IntentToken)
 				// The private copy owns its files; enrichment must not pin a reader slot.
 				materializationLease.Release()
 				if err != nil {
@@ -504,6 +530,16 @@ func (tr *TestRunner) processArchiveRefreshJob(ctx context.Context, snapshot *st
 		if normalizeProjectID(durableTest.ProjectID) != normalizeProjectID(current.ProjectID) {
 			return fmt.Errorf("archive refresh project %q does not match test project %q", current.ProjectID, durableTest.ProjectID)
 		}
+		ownSlot := tr.runnerExecutionSlot()
+		if ownSlot != 0 {
+			return nil
+		}
+		ps := recordEffectivePlacementState(durableTest)
+		if durableTest.ExecutionSlot != 0 && ps != "completed" {
+			return nil
+		}
+	} else if tr.runnerExecutionSlot() != 0 {
+		return nil
 	}
 
 	var record *storage.RunArchiveRecord
@@ -572,9 +608,29 @@ func (tr *TestRunner) cancelArchiveFinalizationJob(testID string) error {
 	if outbox == nil {
 		return nil
 	}
+	if tr != nil && tr.durableExecutionFence {
+		leaseOwner, leaseErr := tr.requireCurrentExecutionFenceToken()
+		if leaseErr != nil {
+			return leaseErr
+		}
+		if fencedOutbox, ok := outbox.(interface {
+			DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, bool, error)
+		}); ok {
+			held, _, err := fencedOutbox.DeleteArchiveFinalizationJobIfLeaseHeld(testID, "", tr.executionLeaseName(), leaseOwner)
+			if err != nil {
+				return fmt.Errorf("cancel archive finalization for deleted test: %w", err)
+			}
+			if !held {
+				return errNotExecutionLeader
+			}
+			tr.closeTerminalArchivePlacementWindowIfResolved(testID)
+			return nil
+		}
+	}
 	if err := outbox.DeleteArchiveFinalizationJob(testID); err != nil {
 		return fmt.Errorf("cancel archive finalization for deleted test: %w", err)
 	}
+	tr.closeTerminalArchivePlacementWindowIfResolved(testID)
 	return nil
 }
 
@@ -585,6 +641,23 @@ func (tr *TestRunner) markArchiveFinalizationFailed(testID string, intentToken s
 	outbox := tr.archiveFinalizationOutbox()
 	if outbox == nil {
 		return
+	}
+	if tr != nil && tr.durableExecutionFence {
+		if fencedOutbox, ok := outbox.(interface {
+			MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(string, string, error, time.Time, string, string) (bool, error)
+		}); ok {
+			leaseOwner, leaseErr := tr.requireCurrentExecutionFenceToken()
+			if leaseErr != nil {
+				return
+			}
+			held, err := fencedOutbox.MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(testID, intentToken, finalizationErr, time.Now().UTC(), tr.executionLeaseName(), leaseOwner)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				slog.Warn("failed to annotate archive finalization outbox", "test_id", testID, "finalization_error", finalizationErr, "error", err)
+			} else if err == nil && !held {
+				slog.Debug("skipped archive finalization failure annotation after lease loss", "test_id", testID)
+			}
+			return
+		}
 	}
 	if err := outbox.MarkArchiveFinalizationJobFailedIfToken(testID, intentToken, finalizationErr, time.Now().UTC()); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		slog.Warn("failed to annotate archive finalization outbox", "test_id", testID, "finalization_error", finalizationErr, "error", err)
@@ -624,6 +697,7 @@ func (tr *TestRunner) attachFinalizedRunArchive(testID string, record *storage.R
 	tr.mu.Unlock()
 
 	tr.cacheRunSnapshot(snapshot)
+	tr.closeTerminalArchivePlacementWindowIfResolved(testID)
 }
 
 // notifyArchiveAttached runs the archive-attached hook for a run whose
@@ -706,6 +780,10 @@ func archivePublicationArtifactNames(ctx context.Context, record *storage.RunArc
 // have concurrent readers; an adjunct refresh must never edit that shared cache
 // in place.
 func stageMaterializedArchiveForPublication(ctx context.Context, source *storage.RunArchiveRecord, intentToken string) (string, string, error) {
+	return stageMaterializedArchiveForPublicationInRoot(ctx, resolveArchiveRoot(), source, intentToken)
+}
+
+func stageMaterializedArchiveForPublicationInRoot(ctx context.Context, archiveRoot string, source *storage.RunArchiveRecord, intentToken string) (string, string, error) {
 	if source == nil {
 		return "", "", fmt.Errorf("source archive record is required")
 	}
@@ -718,7 +796,10 @@ func stageMaterializedArchiveForPublication(ctx context.Context, source *storage
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	outputBudget, err := newArchivePublicationBudget(resolveArchiveRoot())
+	if strings.TrimSpace(archiveRoot) == "" {
+		archiveRoot = resolveArchiveRoot()
+	}
+	outputBudget, err := newArchivePublicationBudget(archiveRoot)
 	if err != nil {
 		return "", "", err
 	}
@@ -728,7 +809,7 @@ func stageMaterializedArchiveForPublication(ctx context.Context, source *storage
 	if err != nil {
 		return "", "", err
 	}
-	publicationRoot := filepath.Join(resolveArchiveRoot(), "_publication", intentToken, source.TestID)
+	publicationRoot := filepath.Join(archiveRoot, "_publication", intentToken, source.TestID)
 	targetRoot, err := resolveArchiveDirectoryRoot(publicationRoot, true)
 	if err != nil {
 		return "", "", fmt.Errorf("prepare private publication directory: %w", err)
@@ -1022,7 +1103,35 @@ func (s *Server) startArchiveFinalizationRetry() {
 				}
 			}
 		}()
-		defer func() { cancel(); <-cleanupDone; <-collectionDone; <-orphanDone }()
+		// Run-end reports (EX6.4) render on their own worker so a slow render
+		// never holds the finalization sweep; one drain runs at a time, on the
+		// execution leader at slot 0, and stops with the server.
+		reportWake := make(chan struct{}, 1)
+		reportDone := make(chan struct{})
+		go func() {
+			defer close(reportDone)
+			ticker := time.NewTicker(archiveFinalizationRetryInterval)
+			defer ticker.Stop()
+			drain := func() {
+				if !s.isExecutionLeader() || s.runner.runnerExecutionSlot() != 0 {
+					return
+				}
+				if err := s.retryReportAutoOutputs(ctx); err != nil && ctx.Err() == nil {
+					slog.Warn("run-end report generation incomplete", "error", err)
+				}
+			}
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-reportWake:
+					drain()
+				case <-ticker.C:
+					drain()
+				}
+			}
+		}()
+		defer func() { cancel(); <-cleanupDone; <-collectionDone; <-orphanDone; <-reportDone }()
 		ticker := time.NewTicker(archiveFinalizationRetryInterval)
 		defer ticker.Stop()
 		runSweep := func() {
@@ -1039,7 +1148,16 @@ func (s *Server) startArchiveFinalizationRetry() {
 			}
 			sweepCtx, sweepCancel := context.WithTimeout(ctx, archiveFinalizationAttemptTimeout)
 			defer sweepCancel()
-			err := errors.Join(s.retryArchiveFinalizationJobs(sweepCtx), s.retryArchiveRefreshJobs(sweepCtx), s.retryConfluencePublications(sweepCtx))
+			retryErrs := []error{s.retryArchiveFinalizationJobs(sweepCtx), s.retryArchiveRefreshJobs(sweepCtx)}
+			if s.runner.runnerExecutionSlot() == 0 {
+				retryErrs = append(retryErrs, s.retryConfluencePublications(sweepCtx))
+				// A committed archive may have queued run-end reports.
+				select {
+				case reportWake <- struct{}{}:
+				default:
+				}
+			}
+			err := errors.Join(retryErrs...)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("archive finalization outbox retry incomplete", "error", err)
 			}

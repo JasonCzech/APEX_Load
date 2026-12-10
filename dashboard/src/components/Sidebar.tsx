@@ -44,7 +44,17 @@ interface Props {
 type NavItem = { id: NavPage; label: string; icon: ReactNode; requiresAccess?: boolean }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'activity', label: 'Activity', icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 3h6v4H9zM8 12h8M8 16h6" /></svg> },
+  {
+    id: 'activity',
+    label: 'Activity',
+    icon: (
+      <svg data-nav-icon="activity-history" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <path d="M3 3v5h5" />
+        <path d="M12 7v5l3 2" />
+      </svg>
+    ),
+  },
   {
     id: 'dashboard',
     label: 'Dashboard',
@@ -95,14 +105,12 @@ const NAV_ITEMS: NavItem[] = [
     id: 'scripts',
     label: 'Scripts',
     icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <polyline points="14 2 14 8 20 8" />
-        <line x1="16" y1="13" x2="8" y2="13" />
-        <line x1="16" y1="17" x2="8" y2="17" />
-        <polyline points="10 9 9 9 8 9" />
+      <svg data-nav-icon="scripts-code" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
+        <line x1="14.5" y1="4" x2="9.5" y2="20" />
       </svg>
-    )
+    ),
   },
   {
     id: 'tests',
@@ -147,12 +155,9 @@ const NAV_ITEMS: NavItem[] = [
     id: 'docs',
     label: 'Help & documentation',
     icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-        <path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5z" />
-        <path d="M8 7h8" />
-        <path d="M8 11h8" />
-        <path d="M8 15h5" />
+      <svg data-nav-icon="docs-open-book" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+        <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
       </svg>
     ),
   },
@@ -192,6 +197,26 @@ const NAV_GROUPS: { label: string; itemIds: NavPage[] }[] = [
 const RAIL_CONTROL_SELECTOR =
   'a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="dialog"], [tabindex]:not([tabindex="-1"])'
 
+const SIDEBAR_KEEP_VISIBLE_STORAGE_KEY = 'apexload.sidebarKeepVisible'
+
+function readSidebarKeepVisible(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(SIDEBAR_KEEP_VISIBLE_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeSidebarKeepVisible(value: boolean) {
+  try {
+    if (typeof window === 'undefined') return
+    if (value) window.localStorage.setItem(SIDEBAR_KEEP_VISIBLE_STORAGE_KEY, 'true')
+    else window.localStorage.removeItem(SIDEBAR_KEEP_VISIBLE_STORAGE_KEY)
+  } catch {
+    /* Storage may be unavailable in restricted contexts. */
+  }
+}
+
 export default function Sidebar({
   active,
   onNavigate,
@@ -218,9 +243,13 @@ export default function Sidebar({
   showAccess = false,
   onDevPreviewLogout,
 }: Props) {
-  // Collapsed to the icon rail by default; expanding opens the full sidebar as
-  // an overlay above the page instead of pushing the content right.
-  const [collapsed, setCollapsed] = useState(true)
+  // Collapsed to the icon rail by default unless pinned visible; expanding
+  // opens the full sidebar cleanly alongside the page.
+  const [keepVisible, setKeepVisible] = useState<boolean>(() => readSidebarKeepVisible())
+  const [collapsed, setCollapsed] = useState<boolean>(() => !readSidebarKeepVisible())
+  const [expandedForAccount, setExpandedForAccount] = useState(false)
+  const keepVisibleRef = useRef(keepVisible)
+  keepVisibleRef.current = keepVisible
   const asideRef = useRef<HTMLElement | null>(null)
   const focusAccountOnExpand = useRef(false)
   const focusAvatarOnCollapse = useRef(false)
@@ -232,6 +261,7 @@ export default function Sidebar({
   const [applicationOpen, setApplicationOpen] = useState(false)
   const [releaseOpen, setReleaseOpen] = useState(false)
   const workspaceRef = useRef<HTMLDivElement | null>(null)
+  const workspaceSummaryRef = useRef<HTMLButtonElement | null>(null)
   const domainSelectorRef = useRef<HTMLDivElement | null>(null)
   const projectSelectorRef = useRef<HTMLDivElement | null>(null)
   const applicationSelectorRef = useRef<HTMLDivElement | null>(null)
@@ -335,13 +365,13 @@ export default function Sidebar({
     const focusWasRemoved = document.activeElement === document.body || document.activeElement === document.documentElement
     if (!collapsed) {
       if (!showIdentity && focusedAccount.current && focusWasRemoved) {
-        asideRef.current?.querySelector<HTMLButtonElement>('.collapse-btn')?.focus()
+        asideRef.current?.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.focus()
       }
       if (!showIdentity) focusedAccount.current = false
       return
     }
     const avatar = asideRef.current?.querySelector<HTMLButtonElement>('.sidebar-rail-avatar')
-    const expand = asideRef.current?.querySelector<HTMLButtonElement>('.collapse-btn')
+    const expand = asideRef.current?.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')
     if (showIdentity && window.innerWidth <= 768 && focusedRailControl.current === 'expand' && document.activeElement === expand) {
       avatar?.focus()
     } else if (!showIdentity && focusedRailControl.current === 'avatar' && focusWasRemoved) {
@@ -394,7 +424,12 @@ export default function Sidebar({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        const active = document.activeElement
+        const restoreWorkspaceFocus = workspaceOpen && active instanceof Node && Boolean(workspaceRef.current?.contains(active))
         closeWorkspaceMenus()
+        if (restoreWorkspaceFocus) {
+          workspaceSummaryRef.current?.focus()
+        }
       }
     }
 
@@ -415,7 +450,13 @@ export default function Sidebar({
       if (!event.target.matches('.sidebar, .sidebar-nav, .sidebar-nav-group, .sidebar-footer, .sidebar-footer-meta, .sidebar-footer-row')) return
       closeWorkspaceMenus()
       setDevViewOpen(false)
-      setCollapsed(value => !value)
+      if (!keepVisibleRef.current) {
+        setCollapsed(value => {
+          const next = !value
+          if (next) setExpandedForAccount(false)
+          return next
+        })
+      }
     }
     aside.addEventListener('click', toggleFromEmptySpace)
     return () => aside.removeEventListener('click', toggleFromEmptySpace)
@@ -424,7 +465,29 @@ export default function Sidebar({
   const navigateTo = (page: NavPage) => {
     onNavigate(page)
     closeWorkspaceMenus()
-    setCollapsed(true)
+    if (!keepVisible) {
+      setExpandedForAccount(false)
+      setCollapsed(true)
+    }
+  }
+
+  const willCollapse = keepVisible || (!collapsed && expandedForAccount)
+
+  const toggleKeepVisible = () => {
+    if (willCollapse) {
+      writeSidebarKeepVisible(false)
+      setKeepVisible(false)
+      setExpandedForAccount(false)
+      closeWorkspaceMenus()
+      setDevViewOpen(false)
+      focusAvatarOnCollapse.current = true
+      setCollapsed(true)
+      return
+    }
+    writeSidebarKeepVisible(true)
+    setKeepVisible(true)
+    setExpandedForAccount(false)
+    setCollapsed(false)
   }
 
   const toggleWorkspace = () => {
@@ -534,9 +597,9 @@ export default function Sidebar({
 
       <div className={`sidebar-workspace ${workspaceOpen ? 'open' : ''}`} ref={workspaceRef}>
         <TooltipButton
+          ref={workspaceSummaryRef}
           type="button"
           className="workspace-summary"
-          disabled={collapsed}
           onClick={toggleWorkspace}
           aria-label={`Workspace context. ${workspaceLabel}`}
           title={collapsed ? workspaceLabel : undefined}
@@ -656,7 +719,7 @@ export default function Sidebar({
                   runGuarded(() => setShowProjectModal(true))
                 }}
               >
-                New Project
+                New project
               </button>
             )}
           </div>
@@ -716,7 +779,7 @@ export default function Sidebar({
                   runGuarded(() => setShowApplicationModal(true))
                 }}
               >
-                New Application
+                New application
               </button>
             )}
           </div>
@@ -770,7 +833,7 @@ export default function Sidebar({
                   runGuarded(() => setShowReleaseModal(true))
                 }}
               >
-                New Release
+                New release
               </button>
             )}
           </div>
@@ -841,6 +904,7 @@ export default function Sidebar({
               }}
               onClick={() => {
                 focusAccountOnExpand.current = true
+                setExpandedForAccount(true)
                 setCollapsed(false)
               }}
             >
@@ -892,7 +956,7 @@ export default function Sidebar({
                   setCollapsed(false)
                 }}
               >
-                <span aria-hidden="true">DEV</span>
+                <span className="dev-view-toggle-badge" aria-hidden="true" />
                 {!collapsed && <span>Preview permissions</span>}
               </TooltipButton>
               {devViewOpen && !collapsed && (
@@ -938,38 +1002,41 @@ export default function Sidebar({
             </div>
             <BuildBadge placement="up" />
           </div>
+          <TooltipButton
+            type="button"
+            className={`sidebar-keep-visible-btn ${keepVisible ? 'active' : ''}`}
+            onClick={toggleKeepVisible}
+            aria-pressed={keepVisible}
+            aria-label={willCollapse ? 'Hide' : 'Keep visible'}
+            title={collapsed ? 'Keep sidebar visible' : undefined}
+            tooltipPlacement="right"
+            onFocus={() => { if (collapsed) focusedRailControl.current = 'expand' }}
+            onBlur={event => {
+              if (event.relatedTarget || event.currentTarget.isConnected) focusedRailControl.current = null
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {willCollapse ? (
+                <>
+                  <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+                  <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+                  <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+                  <line x1="2" y1="2" x2="22" y2="22" />
+                </>
+              ) : (
+                <>
+                  <path d="M12 17v5" />
+                  <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                </>
+              )}
+            </svg>
+            {!collapsed && <span>{willCollapse ? 'Hide' : 'Keep visible'}</span>}
+          </TooltipButton>
         </div>
-        <TooltipButton
-          className="collapse-btn"
-          onClick={() => {
-            if (!collapsed) {
-              closeWorkspaceMenus()
-              setDevViewOpen(false)
-              focusAvatarOnCollapse.current = true
-            }
-            setCollapsed(!collapsed)
-          }}
-          title={collapsed ? 'Expand sidebar' : undefined}
-          tooltipPlacement="right"
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!collapsed}
-          onFocus={() => { if (collapsed) focusedRailControl.current = 'expand' }}
-          onBlur={event => {
-            if (event.relatedTarget || event.currentTarget.isConnected) focusedRailControl.current = null
-          }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            {collapsed ? (
-              <polyline points="9 18 15 12 9 6" />
-            ) : (
-              <polyline points="15 18 9 12 15 6" />
-            )}
-          </svg>
-        </TooltipButton>
       </div>
       {showProjectModal && (
         <ProjectModal
-          title="New Project"
+          title="New project"
           returnFocusSelector='[aria-controls="sidebar-project-options"]'
           onClose={() => setShowProjectModal(false)}
           onSubmit={handleNewProject}
@@ -977,7 +1044,7 @@ export default function Sidebar({
       )}
       {showApplicationModal && (
         <ProjectModal
-          title="New Application"
+          title="New application"
           returnFocusSelector='[aria-controls="sidebar-application-options"]'
           onClose={() => setShowApplicationModal(false)}
           onSubmit={handleNewApplication}
@@ -985,7 +1052,7 @@ export default function Sidebar({
       )}
       {showReleaseModal && (
         <ProjectModal
-          title="New Release"
+          title="New release"
           returnFocusSelector='[aria-controls="sidebar-release-options"]'
           namePlaceholder="Release name"
           onClose={() => setShowReleaseModal(false)}

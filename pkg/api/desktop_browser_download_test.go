@@ -321,6 +321,8 @@ func TestValidateDesktopBrowserDownloadPath(t *testing.T) {
 		want string
 	}{
 		{name: "run archive", raw: "/api/v1/tests/run-1/archive", want: "/api/v1/tests/run-1/archive"},
+		{name: "run dataset", raw: "/api/v1/tests/run-1/dataset", want: "/api/v1/tests/run-1/dataset"},
+		{name: "run dataset har", raw: "/api/v1/tests/run-1/dataset?include=har", want: "/api/v1/tests/run-1/dataset?include=har"},
 		{name: "diagnostics", raw: "/api/v1/tests/run-1/archive/browser-diagnostics", want: "/api/v1/tests/run-1/archive/browser-diagnostics"},
 		{name: "artifact", raw: "/api/v1/tests/run-1/archive/files/transactions.jsonl", want: "/api/v1/tests/run-1/archive/files/transactions.jsonl"},
 		{name: "archive report query", raw: "/api/v1/tests/run-1/archive/report?format=pdf&profile_id=full", want: "/api/v1/tests/run-1/archive/report?format=pdf&profile_id=full"},

@@ -20,15 +20,17 @@ var (
 // catalogue keys. validate() requires every unmatched *_id column to be here,
 // in logicalRefs, or in polymorphicRefs.
 var notReferences = map[columnRef]bool{
-	{"directory_role_mappings", "client_id"}:      true,
-	{"directory_role_mappings", "external_id"}:    true,
-	{"directory_role_mappings", "tenant_id"}:      true,
-	{"entra_graph_sync_requests", "request_id"}:   true,
-	{"entra_offboarded_identities", "object_id"}:  true,
-	{"entra_offboarded_identities", "tenant_id"}:  true,
-	{"user_directory_memberships", "external_id"}: true,
-	{"users", "entra_object_id"}:                  true,
-	{"users", "entra_tenant_id"}:                  true,
+	// A stopped browser recording session: no table of its own.
+	{"browser_recording_save_locators", "recording_id"}: true,
+	{"directory_role_mappings", "client_id"}:            true,
+	{"directory_role_mappings", "external_id"}:          true,
+	{"directory_role_mappings", "tenant_id"}:            true,
+	{"entra_graph_sync_requests", "request_id"}:         true,
+	{"entra_offboarded_identities", "object_id"}:        true,
+	{"entra_offboarded_identities", "tenant_id"}:        true,
+	{"user_directory_memberships", "external_id"}:       true,
+	{"users", "entra_object_id"}:                        true,
+	{"users", "entra_tenant_id"}:                        true,
 	// Cloud provider identities.
 	{"cloud_connections", "aws_access_key_id"}: true, {"cloud_connections", "aws_account_id"}: true,
 	{"cloud_connections", "azure_client_id"}: true, {"cloud_connections", "azure_subscription_id"}: true,
@@ -47,11 +49,15 @@ var notReferences = map[columnRef]bool{
 	{"run_rendezvous", "owner_id"}: true, {"appdynamics_quota_leases", "executor_id"}: true,
 	{"monitor_collection_leases", "instance_id"}: true, {"monitor_management_polls", "instance_id"}: true,
 	{"run_monitor_collector_readiness", "instance_id"}: true, {"run_archive_replica_holds", "fleet_id"}: true,
-	{"service_accounts", "owner_id"}: true,
-	// Claim, attempt, session and upload tokens.
+	{"service_accounts", "owner_id"}:                   true,
+	{"tests", "grant_owner_id"}:                        true,
+	{"controller_scale_state", "retiring_instance_id"}: true,
+	// Claim, attempt, grant, session and upload tokens.
 	{"github_script_sync_claims", "claim_id"}: true, {"github_script_sync_target_claims", "claim_id"}: true,
 	{"dynatrace_scan_reservations", "attempt_id"}: true, {"replay_session_leases", "session_id"}: true,
-	{"analysis_upload_writers", "file_id"}: true, {"import_assets", "import_id"}: true,
+	{"tests", "grant_id"}: true, {"test_quota_reservations", "grant_id"}: true,
+	{"script_debug_runs", "source_session_id"}: true,
+	{"analysis_upload_writers", "file_id"}:     true, {"import_assets", "import_id"}: true,
 	{"run_monitor_observation_heads", "evidence_trace_id"}: true,
 	// Reserved: the API only ever clears it.
 	{"capacity_reservations", "approval_id"}: true,
@@ -73,6 +79,7 @@ var polymorphicRefs = map[columnRef]bool{
 	{"object_archive_states", "resource_id"}:       true,
 	{"authoring_mutation_receipts", "resource_id"}: true,
 	{"user_role_bindings", "scope_id"}:             true,
+	{"service_account_role_bindings", "scope_id"}:  true,
 	{"analysis_cleanup_jobs", "resource_id"}:       true,
 	{"feature_evaluation_jobs", "subject_id"}:      true,
 	// resource_type says what test_id holds: a run ID (test), a scenario ID
@@ -117,4 +124,19 @@ var spine = []spineEdge{
 	{"generator_metadata", "fleet_pool_id", "fleet_pools", false},
 	{"execution_targets", "cluster_connection_id", "cluster_connections", false},
 	{"execution_targets", "cloud_connection_id", "cloud_connections", false},
+}
+
+// tableNotes say what a table holds when its name says something else
+// (data-model remediation WP3.4). The names stay as they are (a rename was
+// tried and reverted), so the document says what the rows are instead. Each
+// note is rendered under its domain's table; validate() requires the table
+// to exist.
+var tableNotes = map[string]string{
+	"tests":                       "Holds runs: one row per run of a scenario (or of scripts run on their own), with its status, timing and frozen settings. A test definition is a scenario.",
+	"bruno_source_artifacts":      "Despite the name, holds the retained source files of every import format, not only Bruno; `source_format` says which.",
+	"bruno_source_revisions":      "Despite the name, holds the import source history of scripts from every import format, not only Bruno, one row per import or re-import; `source_format` says which.",
+	"bruno_native_import_batches": "Bruno only: the receipt of one native Bruno collection import, which can create several scripts.",
+	"appdynamics_inspections":     "Despite the name, holds the inspections (connection tests, discovery and previews) of Prometheus connections. AppDynamics monitoring is retired: rows whose `provider` is `appdynamics` are historical records only.",
+	"appdynamics_quota_pools":     "Despite the name, holds the shared request-quota pools of the Prometheus, Elastic and Dynatrace integrations, one per monitored account; no AppDynamics data.",
+	"appdynamics_quota_leases":    "Despite the name, holds the executors admitted to each pool in `appdynamics_quota_pools` by the Prometheus, Elastic and Dynatrace integrations; no AppDynamics data.",
 }

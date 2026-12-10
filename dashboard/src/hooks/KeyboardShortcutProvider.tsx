@@ -9,6 +9,8 @@ export interface KeyboardShortcut {
   group?: KeyboardShortcutGroup
   description?: string
   disabled?: boolean
+  /** Live keydown-time disabled check used when `disabled` may lag same-tick edits before effects flush. */
+  isDisabled?: () => boolean
   hidden?: boolean
   allowInEditable?: boolean
   preventDefault?: boolean
@@ -132,43 +134,18 @@ export function parseShortcutSequence(shortcut: string): ParsedShortcutSequence 
 }
 
 function parseShortcutStep(step: string): ParsedShortcutStep {
-  const parsed: ParsedShortcutStep = {
-    key: '',
-    alt: false,
-    ctrl: false,
-    meta: false,
-    mod: false,
-    shift: false,
-    shiftExplicit: false,
-  }
-
+  const parsed: ParsedShortcutStep = { key: '', alt: false, ctrl: false, meta: false, mod: false, shift: false, shiftExplicit: false }
   for (const rawPart of step.split('+')) {
-    const part = rawPart.trim()
-    const lower = part.toLowerCase()
+    const lower = rawPart.trim().toLowerCase()
     if (!lower) continue
-    if (lower === 'cmd' || lower === 'meta') {
-      parsed.meta = true
-    } else if (lower === 'ctrl' || lower === 'control') {
-      parsed.ctrl = true
-    } else if (lower === 'cmd/ctrl' || lower === 'ctrl/cmd' || lower === 'mod') {
-      parsed.mod = true
-    } else if (lower === 'shift') {
-      parsed.shift = true
-      parsed.shiftExplicit = true
-    } else if (lower === 'alt' || lower === 'option') {
-      parsed.alt = true
-    } else if (lower === 'space') {
-      parsed.key = ' '
-    } else if (lower === 'plus') {
-      parsed.key = '+'
-    } else {
-      parsed.key = lower
-    }
+    if (lower === 'cmd' || lower === 'meta') parsed.meta = true
+    else if (lower === 'ctrl' || lower === 'control') parsed.ctrl = true
+    else if (lower === 'cmd/ctrl' || lower === 'ctrl/cmd' || lower === 'mod') parsed.mod = true
+    else if (lower === 'shift') parsed.shift = parsed.shiftExplicit = true
+    else if (lower === 'alt' || lower === 'option') parsed.alt = true
+    else parsed.key = lower === 'space' ? ' ' : lower === 'plus' ? '+' : lower
   }
-
-  if (!parsed.key) {
-    parsed.key = step.trim().toLowerCase()
-  }
+  if (!parsed.key) parsed.key = step.trim().toLowerCase()
   return parsed
 }
 
@@ -177,28 +154,10 @@ export function shortcutKeys(shortcut: KeyboardShortcut): string[] {
 }
 
 function eventMatchesStep(event: KeyboardEvent, step: ParsedShortcutStep): boolean {
-  const eventKey = normalizeEventKey(event.key)
-  if (eventKey !== step.key) return false
-  if (step.mod) {
-    if (!(event.ctrlKey || event.metaKey)) return false
-  } else {
-    if (event.ctrlKey !== step.ctrl) return false
-    if (event.metaKey !== step.meta) return false
-  }
+  if ((event.key === 'Esc' ? 'escape' : event.key.toLowerCase()) !== step.key) return false
+  if (step.mod ? !(event.ctrlKey || event.metaKey) : event.ctrlKey !== step.ctrl || event.metaKey !== step.meta) return false
   if (event.altKey !== step.alt) return false
-  if (step.shiftExplicit) {
-    return event.shiftKey === step.shift
-  }
-  if (step.key.length === 1 && /^[a-z0-9]$/.test(step.key)) {
-    return event.shiftKey === false
-  }
-  return true
-}
-
-function normalizeEventKey(key: string) {
-  if (key === 'Esc') return 'escape'
-  if (key === ' ') return ' '
-  return key.toLowerCase()
+  return step.shiftExplicit ? event.shiftKey === step.shift : !((step.key.length > 1 || /^[a-z0-9]$/.test(step.key)) && event.shiftKey)
 }
 
 function compareSteps(left: ParsedShortcutStep, right: ParsedShortcutStep) {
@@ -211,16 +170,18 @@ function compareSteps(left: ParsedShortcutStep, right: ParsedShortcutStep) {
     left.shiftExplicit === right.shiftExplicit
 }
 
+export function isShortcutDisabled(shortcut: Pick<KeyboardShortcut, 'disabled' | 'isDisabled'>): boolean {
+  return Boolean(shortcut.isDisabled ? shortcut.isDisabled() : shortcut.disabled)
+}
+
 function isShortcutEnabled(shortcut: RegisteredKeyboardShortcut, event: KeyboardEvent) {
-  if (shortcut.hidden || shortcut.disabled) return false
+  if (shortcut.hidden || isShortcutDisabled(shortcut)) return false
   if (!shortcut.allowInEditable && isEditableShortcutTarget(event.target)) return false
   return true
 }
 
 export function sortShortcuts(left: RegisteredKeyboardShortcut, right: RegisteredKeyboardShortcut) {
-  const priorityDelta = (right.priority || 0) - (left.priority || 0)
-  if (priorityDelta !== 0) return priorityDelta
-  return right.sequence - left.sequence
+  return ((right.priority || 0) - (left.priority || 0)) || (right.sequence - left.sequence)
 }
 
 export function matchingShortcutsForEvent(

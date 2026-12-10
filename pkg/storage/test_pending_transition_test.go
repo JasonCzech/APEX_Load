@@ -35,6 +35,7 @@ func TestTransitionTestToPendingPersistsExactQueueContract(t *testing.T) {
 	createdAt := time.Unix(1_800_000_000, 123_456_789).UTC()
 	record := pendingTransitionTestRecord("pending-contract", "run-pending-contract", createdAt)
 	timeslotID := "preserved-timeslot"
+	seedReferenceReservation(t, store, timeslotID, "pending-project")
 	record.TimeslotID = &timeslotID
 	if err := store.SaveTest(record); err != nil {
 		t.Fatal(err)

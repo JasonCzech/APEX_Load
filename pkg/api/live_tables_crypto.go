@@ -24,6 +24,11 @@ type liveTableEnvelope struct {
 	Ciphertext []byte `json:"ciphertext"`
 }
 
+// liveTableKeyAAD binds the wrapped key of live table (instance) id.
+func liveTableKeyAAD(id string) []byte {
+	return []byte("apexload/live-table-key/v1/" + id)
+}
+
 func newLiveTableCipher(ctx context.Context, wrapper keywrap.KeyWrapper, id string) (*liveTableCipher, error) {
 	key := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, key); err != nil {
@@ -35,7 +40,7 @@ func newLiveTableCipher(ctx context.Context, wrapper keywrap.KeyWrapper, id stri
 		return nil, err
 	}
 	if wrapper != nil {
-		wrapped, err := wrapper.WrapKey(ctx, key, []byte("apexload/live-table-key/v1/"+id))
+		wrapped, err := wrapper.WrapKey(ctx, key, liveTableKeyAAD(id))
 		if err != nil {
 			return nil, err
 		}
@@ -47,7 +52,7 @@ func restoreLiveTableCipher(ctx context.Context, wrapper keywrap.KeyWrapper, id 
 	if wrapper == nil || wrapped == nil {
 		return nil, errors.New("live table recovery key is unavailable")
 	}
-	key, err := wrapper.UnwrapKey(ctx, *wrapped, []byte("apexload/live-table-key/v1/"+id))
+	key, err := wrapper.UnwrapKey(ctx, *wrapped, liveTableKeyAAD(id))
 	if err != nil {
 		return nil, err
 	}

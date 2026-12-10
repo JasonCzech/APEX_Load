@@ -47,4 +47,29 @@ describe('TransactionResponseTimeSLATable', () => {
     expect(container.textContent).toContain('No named transaction observed')
     expect(container.textContent).toContain('SLA status: Not evaluated')
   })
+
+  it('renders target, must meet %, source provenance, and dash on not_observed rows', async () => {
+    const unobserved: TransactionResponseTimeSLAResult = {
+      group: 'buyers',
+      transaction: 'NeverRan',
+      threshold_ms: 750,
+      threshold_source: 'group_override',
+      total_count: 0,
+      eligible_success_count: 0,
+      excluded_error_count: 0,
+      missed_count: 0,
+      missed_pct: 0,
+      met_pct: 0,
+      required_met_pct: 99,
+      status: 'not_observed',
+    }
+    await act(async () => root.render(<TransactionResponseTimeSLATable rows={[row('Passing group', 'pass', 0), unobserved]} />))
+    expect(container.textContent).toContain('Per-transaction pass targets')
+    expect(container.textContent).toContain('Group override')
+    expect(container.textContent).toContain('99%')
+    expect(container.textContent).toContain('SLA status: Not observed')
+    const unobservedRow = Array.from(container.querySelectorAll('tbody tr')).find(tr => tr.textContent?.includes('NeverRan'))!
+    expect(unobservedRow.querySelectorAll('td')[7].textContent).toBe('—')
+    expect(unobservedRow.querySelectorAll('td')[8].textContent).toBe('—')
+  })
 })

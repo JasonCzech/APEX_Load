@@ -2,12 +2,24 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 func TestParseGeneratorRunSupervision(t *testing.T) {
@@ -171,11 +183,13 @@ func TestImportAssetDirFromEnv(t *testing.T) {
 		}
 	})
 	t.Run("production requires durable configuration", func(t *testing.T) {
-		t.Setenv("APEXLOAD_ENV", "production")
-		t.Setenv("APEXLOAD_IMPORT_ASSET_DIR", "")
-		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", "filesystem")
-		if _, err := importAssetDirFromEnv(); err == nil {
-			t.Fatal("expected production import storage error")
+		for _, envName := range []string{"production", "prod", " PROD "} {
+			t.Setenv("APEXLOAD_ENV", envName)
+			t.Setenv("APEXLOAD_IMPORT_ASSET_DIR", "")
+			t.Setenv("APEXLOAD_ARCHIVE_BACKEND", "filesystem")
+			if _, err := importAssetDirFromEnv(); err == nil {
+				t.Fatalf("expected production import storage error for APEXLOAD_ENV=%q", envName)
+			}
 		}
 	})
 	t.Run("production accepts object-backed asset storage", func(t *testing.T) {
@@ -304,5 +318,123 @@ func TestValidateGeneratorTransportStartupFailsClosedInProduction(t *testing.T) 
 				t.Fatalf("validateGeneratorTransportStartup() error = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+type scaleOutDisableBlockerStub struct {
+	blockers storage.ScaleOutDisableBlockers
+	err      error
+}
+
+func (s scaleOutDisableBlockerStub) CheckScaleOutDisableBlockersContext(context.Context) (storage.ScaleOutDisableBlockers, error) {
+	return s.blockers, s.err
+}
+
+func TestValidateScaleOutPaaSAndDisableGuards(t *testing.T) {
+	for _, env := range []map[string]string{
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_ENVIRONMENT": "azure_container_apps"},
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_ENVIRONMENT": "aws_ecs_fargate"},
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_ENVIRONMENT": "azure_app_service"},
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "WEBSITE_SITE_NAME": "my-appservice"},
+	} {
+		if err := validatePaaSControllerConfig(func(k string) string { return env[k] }); err == nil {
+			t.Fatalf("expected PaaS scale-out refusal for %+v", env)
+		}
+	}
+
+	pgCfg := storage.StoreConfig{Backend: storage.StoreBackendPostgres}
+	if err := validateScaleOutDisabledOnStore(context.Background(), false, pgCfg, scaleOutDisableBlockerStub{}); err != nil {
+		t.Fatalf("unexpected error when no blockers exist: %v", err)
+	}
+	if err := validateScaleOutDisabledOnStore(context.Background(), true, pgCfg, scaleOutDisableBlockerStub{blockers: storage.ScaleOutDisableBlockers{LiveWorkerLeases: true}}); err != nil {
+		t.Fatalf("scaleOutEnabled=true should not trigger disable guard: %v", err)
+	}
+	err := validateScaleOutDisabledOnStore(context.Background(), false, pgCfg, scaleOutDisableBlockerStub{
+		blockers: storage.ScaleOutDisableBlockers{LiveWorkerLeases: true, ActiveOrBoundTests: true},
+	})
+	if err == nil || !strings.Contains(err.Error(), "live worker slot leases") || !strings.Contains(err.Error(), "active or bound worker-slot tests") {
+		t.Fatalf("expected descriptive disable-blocker error, got %v", err)
+	}
+}
+
+func TestLoadControllerTLSConfig(t *testing.T) {
+	if cert, key, err := loadControllerTLSConfig(func(string) string { return "" }); err != nil || cert != "" || key != "" {
+		t.Fatalf("unset loadControllerTLSConfig = (%q, %q, %v), want empty nil", cert, key, err)
+	}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "cert without key", env: map[string]string{"APEXLOAD_CONTROLLER_TLS_CERT_FILE": "/tmp/a.crt"}, want: "must both be set"},
+		{name: "key without cert", env: map[string]string{"APEXLOAD_CONTROLLER_TLS_KEY_FILE": "/tmp/a.key"}, want: "must both be set"},
+		{name: "missing files", env: map[string]string{"APEXLOAD_CONTROLLER_TLS_CERT_FILE": "/nonexistent/tls.crt", "APEXLOAD_CONTROLLER_TLS_KEY_FILE": "/nonexistent/tls.key"}, want: "invalid controller TLS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := loadControllerTLSConfig(func(k string) string { return tc.env[k] })
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+
+	dir := t.TempDir()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "controller.test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatalf("MarshalECPrivateKey: %v", err)
+	}
+	certPath := filepath.Join(dir, "tls.crt")
+	keyPath := filepath.Join(dir, "tls.key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gotCert, gotKey, err := loadControllerTLSConfig(func(k string) string {
+		if k == "APEXLOAD_CONTROLLER_TLS_CERT_FILE" {
+			return certPath
+		}
+		if k == "APEXLOAD_CONTROLLER_TLS_KEY_FILE" {
+			return keyPath
+		}
+		return ""
+	})
+	if err != nil || gotCert != certPath || gotKey != keyPath {
+		t.Fatalf("valid loadControllerTLSConfig = (%q, %q, %v)", gotCert, gotKey, err)
+	}
+}
+
+func TestResolveControllerScaleOutPeerScheme(t *testing.T) {
+	cfg := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: ""}
+	if err := resolveControllerScaleOutPeerScheme(&cfg, "/tls/tls.crt", ""); err != nil {
+		t.Fatalf("default empty PeerScheme with TLS failed: %v", err)
+	}
+	if cfg.PeerScheme != "https" {
+		t.Fatalf("PeerScheme = %q, want https", cfg.PeerScheme)
+	}
+
+	explicitHTTP := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: "http"}
+	if err := resolveControllerScaleOutPeerScheme(&explicitHTTP, "/tls/tls.crt", ""); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("expected explicit http with shared TLS listener to fail, got: %v", err)
+	}
+
+	separateInternal := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: "http"}
+	if err := resolveControllerScaleOutPeerScheme(&separateInternal, "/tls/tls.crt", "127.0.0.1:8081"); err != nil {
+		t.Fatalf("explicit separate internal addr should allow http: %v", err)
 	}
 }

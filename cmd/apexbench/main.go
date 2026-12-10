@@ -23,8 +23,14 @@ func main() {
 }
 
 func run() error {
+	if os.Getenv(controllerHelperEnv) == "1" {
+		return runControllerHelper()
+	}
 	if len(os.Args) > 1 && os.Args[1] == "java" {
 		return runJava(os.Args[2:])
+	}
+	if len(os.Args) > 1 && os.Args[1] == "controller" {
+		return runControllerCalibration(os.Args[2:])
 	}
 	profile := flag.String("profile", "smoke", "benchmark profile: smoke or release")
 	output := flag.String("output", "", "explicit JSON output path (default: stdout)")

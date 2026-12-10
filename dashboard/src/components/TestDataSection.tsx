@@ -49,7 +49,7 @@ function usedByText(uses: SharedAssetScenarioUse[] | undefined, scriptUses?: Sha
   if (!uses) return ''
   const scenarios = new Set(uses.map(use => use.id)).size
   const scripts = new Set((scriptUses || []).map(use => use.id)).size
-  if (scenarios === 0 && scripts === 0) return 'Not bound by a scenario'
+  if (scenarios === 0 && scripts === 0) return 'Not used by a script'
   const parts = [
     scenarios ? `${scenarios} ${scenarios === 1 ? 'scenario' : 'scenarios'}` : '',
     scripts ? `${scripts} ${scripts === 1 ? 'script' : 'scripts'}` : '',
@@ -152,6 +152,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
   const poolUses = useCallback((id: string) => usage ? usage.data_pools?.[id] || [] : undefined, [usage])
   const poolScriptUses = useCallback((id: string) => usage ? usage.data_pool_scripts?.[id] || [] : undefined, [usage])
   const tableUses = useCallback((id: string) => usage ? usage.live_tables?.[id] || [] : undefined, [usage])
+  const tableScriptUses = useCallback((id: string) => usage ? usage.live_table_scripts?.[id] || [] : undefined, [usage])
   const c = useDataPoolsController({ activeProject: project, poolUses, poolScriptUses, refreshUsage })
   const live = useLiveTableList(project.id)
   const [liveSelected, setLiveSelected] = useState('')
@@ -316,7 +317,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
     const chip = stateChip(row)
     const second = row.kind === 'snapshot'
       ? [row.pool.description || `Updated ${new Date(row.pool.updated_at).toLocaleDateString()}`, rowsText(row.pool.row_count), usedByText(poolUses(row.id), poolScriptUses(row.id))]
-      : [profileLabel(row.table.profile), usedByText(tableUses(row.id))]
+      : [profileLabel(row.table.profile), usedByText(tableUses(row.id), tableScriptUses(row.id))]
     const block = row.kind === 'snapshot' ? promoteBlock(row.pool) : null
     return <li key={key} className={`settings-release-row test-data-row ${isSelected ? 'active' : ''}`}>
       <button

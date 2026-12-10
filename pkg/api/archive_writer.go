@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,13 +26,17 @@ import (
 )
 
 func newRunArchiveWriter(test *ManagedTest, provenance RunArchiveProvenance) (*runArchiveWriter, error) {
+	return newRunArchiveWriterInRoot(resolveArchiveRoot(), test, provenance)
+}
+
+func newRunArchiveWriterInRoot(archiveRoot string, test *ManagedTest, provenance RunArchiveProvenance) (*runArchiveWriter, error) {
 	if test == nil {
 		return nil, fmt.Errorf("test is required")
 	}
 	if err := validateArchiveRunID(test.ID); err != nil {
 		return nil, err
 	}
-	rootDir, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), true)
+	rootDir, err := resolveArchiveDirectoryRoot(archiveRoot, true)
 	if err != nil {
 		return nil, fmt.Errorf("prepare archive root: %w", err)
 	}
@@ -586,6 +591,8 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		ErrorPct:                 live.ErrorPct,
 		TotalTx:                  live.TotalTx,
 		TotalErrors:              live.TotalErrors,
+		SLAEligible:              cloneInt64Ptr(live.SLAEligible),
+		SLAMissed:                cloneInt64Ptr(live.SLAMissed),
 		P50Ms:                    live.P50Ms,
 		P90Ms:                    live.P90Ms,
 		P95Ms:                    live.P95Ms,
@@ -612,6 +619,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		TelemetryStatus:          cloneTelemetryRunHealth(live.TelemetryStatus),
 		ELK:                      cloneELKCaptureStatus(live.ELK),
 		Dynatrace:                cloneDynatraceCaptureStatus(live.Dynatrace),
+		Latency:                  cloneNetworkLatency(live.Latency),
 	}
 	record.LoadLevelDurationSketches = loadLevelDurationSketches(live.GroupMetrics)
 	if err := w.summaryEncoder.Encode(record); err != nil {
@@ -1108,6 +1116,9 @@ func updateRunArchiveArtifactIntegrity(root string, manifest *RunArchiveManifest
 			descriptors = append(descriptors, RunArchiveArtifact{Name: export.FileName, Kind: "csv_export", Format: "csv", RecordType: "action_results", Count: export.Rows})
 		}
 	}
+	for _, output := range manifest.ReportAutoOutputs {
+		descriptors = append(descriptors, reportAutoOutputArtifactDescriptor(output))
+	}
 	manifest.BrowserDocumentsSHA256 = ""
 	manifest.BrowserDocumentsParquetSHA256 = ""
 	artifacts := make([]RunArchiveArtifact, 0, len(descriptors))
@@ -1117,7 +1128,9 @@ func updateRunArchiveArtifactIntegrity(root string, manifest *RunArchiveManifest
 		}
 		file, info, err := openArchiveArtifactForRead(root, artifact.Name)
 		if err != nil {
-			if os.IsNotExist(err) && artifact.Name != manifest.BrowserReceiptsFile && artifact.Name != manifest.BrowserDocumentsFile && artifact.Name != manifest.BrowserDocumentsParquetFile {
+			// The open error is marked (markArchiveLocalReadError); errors.Is
+			// sees through the mark, os.IsNotExist does not.
+			if errors.Is(err, fs.ErrNotExist) && artifact.Name != manifest.BrowserReceiptsFile && artifact.Name != manifest.BrowserDocumentsFile && artifact.Name != manifest.BrowserDocumentsParquetFile {
 				continue
 			}
 			return err

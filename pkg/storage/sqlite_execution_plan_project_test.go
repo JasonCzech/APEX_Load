@@ -54,6 +54,7 @@ func TestSQLiteExecutionPlanRunUsesDurablePlanOwnership(t *testing.T) {
 		t.Fatalf("NewSQLiteStore: %v", err)
 	}
 	defer store.Close()
+	seedReferenceProjects(t, store, "run-project-a", "run-project-b")
 	now := time.Now().UTC()
 	for _, plan := range []*ExecutionPlan{
 		{ID: "run-plan-a", ProjectID: "run-project-a", Name: "A", RunMode: "parallel", CreatedAt: now, UpdatedAt: now},

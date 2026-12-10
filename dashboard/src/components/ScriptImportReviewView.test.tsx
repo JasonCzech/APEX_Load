@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
 import { DraftJSONReview, ImportReviewCommitPanel, SourceMappingReviewDocument } from './ScriptImportReviewView'
+import { formatParityAreaButtonLabel } from './scriptEditorRuntimeSettingsModel'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -314,5 +315,13 @@ describe('saved recording environment review', () => {
 
     expect(container.querySelector('#imported-source-mapping')).not.toBeNull()
     expect(container.textContent).not.toContain('Preserved source files')
+  })
+
+  it('preserves acronyms and proper nouns while lowercasing generic parity area labels', () => {
+    expect(formatParityAreaButtonLabel('Run Logic')).toBe('Open run logic settings')
+    expect(formatParityAreaButtonLabel('Logging')).toBe('Open logging settings')
+    expect(formatParityAreaButtonLabel('HTTP')).toBe('Open HTTP settings')
+    expect(formatParityAreaButtonLabel('TLS / SSL')).toBe('Open TLS / SSL settings')
+    expect(formatParityAreaButtonLabel('Java over HTTP')).toBe('Open Java over HTTP settings')
   })
 })

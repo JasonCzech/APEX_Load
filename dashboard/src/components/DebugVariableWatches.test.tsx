@@ -75,9 +75,9 @@ it('shows all authored variables and script parameters in the watch table while 
 
     expect(chipByLabel('All types').getAttribute('aria-pressed')).toBe('true')
 
-    // Select 'list' type
-    await act(async () => chipByLabel('list').click())
-    expect(chipByLabel('list').getAttribute('aria-pressed')).toBe('true')
+    // Select 'List' type
+    await act(async () => chipByLabel('List').click())
+    expect(chipByLabel('List').getAttribute('aria-pressed')).toBe('true')
     expect(chipByLabel('All types').getAttribute('aria-pressed')).toBe('false')
     let filteredNames = Array.from(host.querySelectorAll('table.debug-watch-table tbody tr th[scope="row"]')).map(th => th.textContent)
     expect(filteredNames.some(t => t?.includes('param.region'))).toBe(true)
@@ -85,10 +85,10 @@ it('shows all authored variables and script parameters in the watch table while 
     expect(filteredNames.some(t => t?.includes('param.seq'))).toBe(false)
     expect(filteredNames.some(t => t?.includes('cart_id'))).toBe(false)
 
-    // Multi-select 'counter' in addition to 'list'
-    await act(async () => chipByLabel('counter').click())
-    expect(chipByLabel('list').getAttribute('aria-pressed')).toBe('true')
-    expect(chipByLabel('counter').getAttribute('aria-pressed')).toBe('true')
+    // Multi-select 'Counter' in addition to 'List'
+    await act(async () => chipByLabel('Counter').click())
+    expect(chipByLabel('List').getAttribute('aria-pressed')).toBe('true')
+    expect(chipByLabel('Counter').getAttribute('aria-pressed')).toBe('true')
     filteredNames = Array.from(host.querySelectorAll('table.debug-watch-table tbody tr th[scope="row"]')).map(th => th.textContent)
     expect(filteredNames.some(t => t?.includes('param.region'))).toBe(true)
     expect(filteredNames.some(t => t?.includes('param.seq'))).toBe(true)

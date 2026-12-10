@@ -85,6 +85,32 @@ Minimum production values:
   deployment-specific GitHub Actions OIDC audience
 - `keda.azureMonitor.identityId` and `keda.azureMonitor.serverAddress` when
   `keda.azureMonitor.enabled=true`
+- Pre-created Kubernetes Secret `controller.scaleOut.peerSecretName` (default
+  `apexload-controller-peer`, key `peer.key` holding an HMAC-SHA256 peer keyring
+  JSON or 32-byte key) when `controller.scaleOut.enabled=true` — the chart
+  does not generate it so all controller replicas share one HMAC keyring. Create
+  or rotate this Secret out-of-band before `helm install` / `helm upgrade`
+  (omitting `peerSecretName` or `peerSecretKey` fails template rendering closed
+  to prevent `ContainerCreating` stalls):
+
+  ```bash
+  kubectl -n apexload create secret generic apexload-controller-peer \
+    --from-literal=peer.key="$(openssl rand -hex 32)"
+  ```
+
+  To rotate the peer HMAC key cleanly without dropping forwarded traffic, update
+  the Secret with a two-key keyring JSON containing both the previous key and
+  the new primary key, let kubelet sync the projected volume to all controller
+  pods (controllers reload keys automatically from the file), then remove the
+  retired key in a follow-up update.
+
+  For Kustomize deployments, `deployments/k8s/*-scaleout` (`local-kind-scaleout`,
+  `aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) are fixed-mode reference
+  overlays (`APEXLOAD_CONTROLLER_AUTOSCALING=false`): operators must likewise
+  create the referenced peer Secret out-of-band before applying, and
+  `onprem-scaleout` intentionally ships worker generator StatefulSets at
+  `replicas: 0` without KEDA `ScaledObject`s so on-prem teams size static
+  worker fleets explicitly.
 
 Set `controller.ciOIDCAudience` only when an explicit fixed audience is required
 by policy. Production and HA controllers fail CI discovery/exchange closed when
@@ -251,7 +277,7 @@ out of band.
 | Key | Purpose |
 |---|---|
 | `namespace.*`, `image.*` | Target namespace creation/override and registry, repository names, tag, and pull policy for controller and generator images. |
-| `controller.*`, `controller.ha.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, and Kubernetes restart/scale RBAC controls. |
+| `controller.*`, `controller.ha.*`, `controller.scaleOut.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, horizontal multi-slot scale-out (`enabled`, `maxSlots` defaulting to `2` in fixed mode or `8` when autoscaled, `standbys`, `autoscaling.*`, `peerSecretName`, `peerSecretKey`, `peerScheme`, `peerCASecretName`, `peerCASecretKey`, `peerTLSSecretName`, `peerTLSServerName`), and Kubernetes restart/scale RBAC controls. |
 | `generator.*`, `generator.runSupervision.*`, `generator.statePersistence.*` | Generator StatefulSet replicas, resources, node placement, run supervision leases, and fencing/evidence PVC settings. |
 | `dataPlatform.*`, `projectSecrets.*`, `workloadIdentity.*` | PostgreSQL/Redis/gRPC secret bindings, Azure Blob/Key Vault settings, project secret wrapping provider, and Azure Workload Identity bindings. |
 | `importAssets.*`, `archiveStaging.*`, `bruno.*` | Persistent storage for imported script assets, controller archive staging, and protected Bruno HTTP import source artifacts. |
@@ -269,6 +295,7 @@ out of band.
 | `http3.enabled`, `http3.preflight`, `http3.quic.*` | `false`, `report`, `0`/`false` | Enables HTTP/3 (`auto+h3` and exact `3`), controls pre-run QUIC handshake preflight (`off`, `report`, or `block`), and tunes `APEXLOAD_QUIC_*` window/packet limits (`0` keeps built-in defaults). |
 | `controller.startupProbe.enabled`, `.periodSeconds`, `.timeoutSeconds`, `.failureThreshold` | `true`, `10`, `3`, `180` | Startup probe on `/api/v1/system/health`; liveness and readiness wait for it. The default 30 minutes (period × threshold) covers a first start that builds the PostgreSQL baseline on a high-latency database, which a liveness kill would roll back. |
 | `tracing.enabled`, `tracing.endpoint`, `tracing.headersSecretName` | `false`, `""`, `""` | Enables opt-in OTLP trace export across controller and generators; collector auth headers are projected from `tracing.headersSecretName` (`tracing.headersSecretKey`, default `OTEL_EXPORTER_OTLP_HEADERS`) and never stored in values or the ConfigMap. |
+| `controller.scaleOut.peerCASecretName`, `.peerCASecretKey`, `.peerTLSSecretName`, `.peerTLSServerName` | `""`, `"ca.crt"`, `""`, `""` | Optional TLS secrets and SNI override for encrypted intra-cluster peer forwarding (`APEXLOAD_CONTROLLER_PEER_CA_FILE` from `peerCASecretName`/`peerCASecretKey`; HTTPS listener + `scheme: HTTPS` probes + default `APEXLOAD_CONTROLLER_PEER_SCHEME=https` from `peerTLSSecretName`; `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` defaulting to `apexload-controller.<namespace>.svc.cluster.local` so shared certificates verify when peers connect via Pod IPs). When `peerTLSSecretName` is set with an NGINX or AKS Web App Routing Ingress, the chart adds `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`; non-NGINX ingress controllers must supply their own HTTPS backend annotation. |
 
 ### Microsoft Entra sign-in
 

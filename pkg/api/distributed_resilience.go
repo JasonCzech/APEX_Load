@@ -259,6 +259,12 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 	if claimErr != nil || currentGeneration != executionGeneration {
 		return nil, fmt.Errorf("execution leadership changed before generator evacuation")
 	}
+	if !dryRun && restart == nil {
+		// An earlier clean rollback may have kept its journal because a
+		// rolled-back candidate's retraction did not commit; this evacuation
+		// cannot begin over it. Retry the retraction and restore it away.
+		tr.restoreKeptEvacuationJournal(test, executionGeneration, executionLeaseOwnerID)
+	}
 	standbys, standbyErr := tr.standbyEvacuationReservations(testID, executionGeneration)
 	if standbyErr != nil {
 		return nil, fmt.Errorf("read standby capacity before evacuation: %w", standbyErr)
@@ -493,9 +499,13 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 	if evacuationGuard != "" {
 		waitAfterEvacuationGuard(executionCtx)
 	}
-	// restoreGuard runs only after the staging was positively rolled back. The
-	// journal holds the standby pre-images, so it is restored away only once
-	// the evacuation's capacity is back as well.
+	// restoreGuard runs only after the staging was positively rolled back
+	// while the journal is prepared or staged. The journal holds the standby
+	// pre-images, so it is restored away only once the evacuation's capacity
+	// is back as well, and it holds the only durable proof that its staged
+	// replacements ran nothing, so it is kept while a rolled-back candidate's
+	// archive source retraction has not committed
+	// (restoreRolledBackEvacuationJournal).
 	restoreGuard := func() {
 		if evacuationGuard == "" {
 			return
@@ -510,14 +520,14 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 				evacuationGuard = tr.markRunEvacuationCheckpointAbandoned(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
 				finishRestore = func() {
 					if tr.runEvacuationCapacityReturned(testID, podClaims, standbys) {
-						tr.restoreRunEvacuationPriorCheckpoint(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
+						tr.restoreRolledBackEvacuationJournal(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
 					}
 				}
 				return
 			}
 			podCommitted = true // returned already; the deferred rollback must not repeat it
 		}
-		tr.restoreRunEvacuationPriorCheckpoint(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
+		tr.restoreRolledBackEvacuationJournal(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
 	}
 
 	metricsParent := remoteLifecycleCtx
@@ -744,12 +754,28 @@ sourceFenced:
 		}
 		evacuationGuard = fencedGuard
 	}
+	// From here the source never runs the run again: the evacuation commits
+	// its replacement or fails closed. Record it as a replaced archive source
+	// now, so a collection retry owned by another controller after a crash
+	// later in this evacuation does not require it (HA-17). Before the fence
+	// above was durable, a successor treats the source as a participant, so
+	// requiring it then matches the durable state. A failure only costs a
+	// retry that knowledge; the commit below records the set again.
+	// The staged replacements hold assignments the topology does not list
+	// until the commit; they are never recorded as replaced.
+	staged := make([]string, 0, len(newlyAssigned))
+	for replacementTarget := range newlyAssigned {
+		staged = append(staged, replacementTarget)
+	}
+	if err := tr.recordReplacedArchiveSources(test, []string{target}, staged); err != nil {
+		slog.Warn("could not record the fenced source as a replaced archive source", "test_id", testID, "target", target, "error", err)
+	}
 	if len(podClaims) > 0 {
 		if store, ok := tr.testStore.(podCapacityStore); ok {
 			if rows, err := store.ListPodCapacityReservations(); err == nil {
 				for _, r := range rows {
 					if r.TestID == testID && r.Target == target {
-						_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "releasing", executionLeaseName, executionLeaseOwnerID, executionGeneration)
+						_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "releasing", tr.executionLeaseName(), executionLeaseOwnerID, executionGeneration)
 					}
 				}
 			}
@@ -822,6 +848,12 @@ sourceFenced:
 	// the active-time budget immediately before commit so a replacement never
 	// receives a stale full remainder and extends load past the fleet deadline.
 	if err := tr.openLiveTableChannels(remoteLifecycleCtx, testID, executionGeneration, runSupervisionToken, nextByGroup, replacementClients); err != nil {
+		// The source already crossed its fence, so the journal stays at
+		// source_fenced (restoreGuard does not apply: the prior topology no
+		// longer runs, and a successor fails the run closed). No CommitWork
+		// was sent under it, so the rollback still retracts the candidates it
+		// stopped: their proof names this journal, whose next topology then
+		// does not count while it is unchanged (retractRolledBackArchiveSources).
 		rollbackErr := rollback()
 		closeDialedClients()
 		return impacts, errors.Join(err, rollbackErr)
@@ -886,7 +918,7 @@ sourceFenced:
 	// durably committed; a crash between these writes remains fail-closed.
 	if store, ok := tr.testStore.(podCapacityStore); ok {
 		for _, claim := range podClaims {
-			if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", executionLeaseName, executionLeaseOwnerID, executionGeneration); err != nil {
+			if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", tr.executionLeaseName(), executionLeaseOwnerID, executionGeneration); err != nil {
 				closeUntouchedDialedClients(touchedTargets)
 				return impacts, b.failClosedUncertainEvacuationWithTopologyRelease(tr, test, &distributedEvacuationUncertainError{
 					testID:             testID,
@@ -991,7 +1023,7 @@ sourceFenced:
 	// Coverage stops requiring the evacuated source and requires each
 	// replacement from now.
 	evacuatedAt := time.Now()
-	telemetrySourceLedgerLocked(test).retire(target, evacuatedAt)
+	telemetrySourceLedgerLocked(test).retireEvacuated(target, evacuatedAt)
 	if restart != nil {
 		// The checkpoint written below records that this failover restarted
 		// the share, so a later archive says so.
@@ -1032,6 +1064,13 @@ sourceFenced:
 	runCtx := remoteLifecycleCtx
 	shardsSnapshot := cloneGroupShardMap(test.remoteGroupShards)
 	tr.mu.Unlock()
+	// The source ledger now records the evacuation and each replacement's
+	// assignment (a reused generator's included): checkpoint it before the
+	// topology is committed, so a successor never restores a ledger older
+	// than the topology it adopts. A successor that restores an older
+	// ledger anyway (a crash before this write, or a write that failed)
+	// reconciles it with the topology it adopts (reconcileAdoptedTopology).
+	tr.persistTelemetryCheckpointImmediate(test)
 	if evacuationGuard != "" {
 		if err := tr.writeRunContinuity(executionCtx, test, executionGeneration, executionLeaseOwnerID, runSupervisionToken, shardsSnapshot, evacuationGuard); err != nil {
 			closeUntouchedDialedClients(touchedTargets)
@@ -1063,6 +1102,13 @@ sourceFenced:
 
 	if stream := streamsByTarget[target]; stream != nil {
 		_ = stream.CloseSend()
+	}
+	// Record the replaced source with the collection intent at once, so a
+	// collection retry after this controller is gone does not require it
+	// (HA-17). The archive stage records the set again; a failure here only
+	// costs a retry that knowledge until then.
+	if err := tr.recordReplacedArchiveSources(test, nil, nil); err != nil {
+		slog.Warn("could not record the evacuated source as a replaced archive source", "test_id", testID, "target", target, "error", err)
 	}
 	return impacts, nil
 }
@@ -1351,6 +1397,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 	openedStreams := make(map[string]*generatorrpc.MetricsStream)
 	newlyAssigned := make(map[string]map[string]struct{})
 	touchedTargets := make(map[string]struct{})
+	// archiveExtended names the candidates this staging added (or may have
+	// added) to the run's archive collection intent.
+	archiveExtended := make(map[string]struct{})
 	rollback := func() error {
 		// A concurrent StopTest cancels the run context before this rollback can
 		// observe that its topology commit lost. Cleanup must still remove an
@@ -1358,10 +1407,12 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 		// keep every exact-generation cleanup RPC bounded by b.timeout.
 		var rollbackErrs []error
 		stoppedTargets := make(map[string]struct{})
+		unproven := make(map[string]struct{})
 		for index := len(changes) - 1; index >= 0; index-- {
 			change := changes[index]
 			client := clients[change.target]
 			if client == nil {
+				unproven[change.target] = struct{}{}
 				continue
 			}
 			if change.newlyAssigned {
@@ -1380,7 +1431,31 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				rollbackErrs = append(rollbackErrs, fmt.Errorf("rollback %s on %s: %w", change.group, change.target, err))
 			}
 		}
-		return errors.Join(rollbackErrs...)
+		if err := errors.Join(rollbackErrs...); err != nil {
+			return err
+		}
+		// Every rollback runs before CommitWork, the only call that releases a
+		// staged assignment's VUsers, and every candidate it staged work on
+		// acknowledged its exact-generation stop: none ran any of the run's
+		// load, so none stays a required archive source. That holds for the
+		// live-table-channel rollback after the source fence too: the proof
+		// is recorded with the run's journal (then source_fenced), under
+		// which no CommitWork was sent. A failed write leaves the retraction
+		// pending in memory: a prepared or staged journal is then kept rather
+		// than restored (restoreRolledBackEvacuationJournal), and the next
+		// evacuation and the archive stage retry it; the rollback stands.
+		var rolledBack []string
+		for target := range archiveExtended {
+			if _, skipped := unproven[target]; !skipped {
+				rolledBack = append(rolledBack, target)
+			}
+		}
+		if len(rolledBack) > 0 {
+			if err := tr.retractRolledBackArchiveSources(managedTest, rolledBack, ""); err != nil {
+				slog.Warn("rolled-back evacuation candidates stay archive sources for now", "test_id", testID, "targets", rolledBack, "error", err)
+			}
+		}
+		return nil
 	}
 	fail := func(err error) (map[string]*generatorrpc.MetricsStream, map[string]map[string]struct{}, map[string]struct{}, func() error, error) {
 		if rollbackErr := rollback(); rollbackErr != nil {
@@ -1450,13 +1525,17 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				messagingCarrier := tr.testUsesMessagingTraceCarrier(testID)
 				jointProjection := runJointProjection(managedTest)
 				requireNativeHAR := dsl.BrowserHARCaptureRequested(group.script)
-				if len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR {
+				requireTransactionSLAV1 := group.script != nil && dsl.TransactionSLAConfigHasExtendedRules(group.script.Config.TransactionSLA)
+				if len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 {
 					// One probe answers every feature the replacement must support.
 					ctx, cancel := context.WithTimeout(parent, b.timeout)
 					snapshot := b.probeGeneratorLoad(ctx, shard.Target, client)
 					cancel()
 					if requireNativeHAR && !protocol.RuntimeFeaturesSatisfy(snapshot.CompatibleFeatures, generatorrpc.FeatureBrowserNativeHARV1) {
 						return fail(fmt.Errorf("generator %q lacks browser_native_har_v1 for evacuation", shard.Target))
+					}
+					if requireTransactionSLAV1 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, dsl.FeatureTransactionSLAV1) {
+						return fail(fmt.Errorf("generator %q lacks %s for evacuation", shard.Target, dsl.FeatureTransactionSLAV1))
 					}
 					if len(tr.liveBindings(testID)) > 0 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, generatorrpc.FeatureLiveTablesV1) {
 						return fail(fmt.Errorf("generator %q lacks live_tables_v1 for evacuation", shard.Target))
@@ -1509,6 +1588,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				if err != nil {
 					return fail(fmt.Errorf("distribute evacuation script %q to %s: %w", group.ScriptName, shard.Target, err))
 				}
+				// Recorded before the write: a failure part way through it may
+				// still have added the candidate to the collection intent.
+				archiveExtended[shard.Target] = struct{}{}
 				if err := tr.extendRunArchiveSources(managedTest, []string{shard.Target}, executionGeneration, runSupervisionToken); err != nil {
 					return fail(err)
 				}

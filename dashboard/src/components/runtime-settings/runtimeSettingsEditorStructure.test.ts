@@ -42,13 +42,13 @@ describe('runtime settings editor structure', () => {
   it('renders every Author section from a section component, none inline in the view', () => {
     // Each section lives in a file by canonical group (ScriptRuntimeSettings*Section(s).tsx).
     expect(authorViewSource).not.toMatch(/className=\{`settings-section/)
-    for (const section of ['ScriptConfig', 'ThinkTime', 'Pacing', 'RunLogic', 'ErrorHandling', 'HttpTransport', 'BrowserEmulation', 'JavaVuser', 'Logging']) {
+    for (const section of ['ScriptConfig', 'ThinkTime', 'Pacing', 'RunLogic', 'ErrorHandling', 'TransactionSla', 'HttpTransport', 'BrowserEmulation', 'JavaVuser', 'Logging']) {
       expect(authorViewSource).toContain(`<${section}RuntimeSection`)
     }
   })
 
   it('renders each canonical group panel of the scenario editor from its own tab component', () => {
-    for (const component of ['TargetIdentityOverrideTab', 'ThinkTimeOverrideTab', 'PacingOverrideTab', 'RunLogicOverrideTab', 'ErrorsLoggingOverrideTab', 'HttpTransportOverrideTab', 'BrowserEmulationOverrideTab', 'SoapOverrideTab']) {
+    for (const component of ['TargetIdentityOverrideTab', 'ThinkTimeOverrideTab', 'PacingOverrideTab', 'RunLogicOverrideTab', 'ErrorsLoggingOverrideTab', 'TransactionSlaOverrideTab', 'HttpTransportOverrideTab', 'BrowserEmulationOverrideTab', 'SoapOverrideTab']) {
       expect(groupEditorSource).toContain(`<${component}`)
     }
   })

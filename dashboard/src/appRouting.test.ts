@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { terminalRunReportView, scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, APP_HISTORY_INDEX_KEY, handleGuardedRouteChange, mergeAppViewWithWorkspace, navPageForAppView, normalizeReportViewForFeatureFlag, parseAppViewFromHash, parseDesktopDeepLink, projectAssetForAppView, readAppHistoryIndex, recoveryViewForUnscopedProjectAsset, resetProjectScopedAssetView, scopeAppViewToProject, scopeAppViewToWorkspace, scriptsRouteForAuthoringState, testIdForAppView, unscopedProjectAssetForAppView, viewToLocationHash, withAppHistoryIndex, workspaceScopeForAppView, type AppView } from './appRouting'
+import { parseReportViewState, reportLinkWithViewState, reportViewQuery, type ReportViewState } from './components/runReport/reportViewState'
+import { REPORT_VIEW_QUERY_KEYS, terminalRunReportView, scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, APP_HISTORY_INDEX_KEY, handleGuardedRouteChange, mergeAppViewWithWorkspace, navPageForAppView, normalizeReportViewForFeatureFlag, parseAppViewFromHash, parseDesktopDeepLink, projectAssetForAppView, readAppHistoryIndex, recoveryViewForUnscopedProjectAsset, resetProjectScopedAssetView, scopeAppViewToProject, scopeAppViewToWorkspace, scriptsRouteForAuthoringState, testIdForAppView, unscopedProjectAssetForAppView, viewToLocationHash, withAppHistoryIndex, workspaceScopeForAppView, type AppView, type ReportFocus } from './appRouting'
 
 describe('appRouting', () => {
   it('round-trips analysis baseline and population into a transaction report', () => {
@@ -10,7 +11,7 @@ describe('appRouting', () => {
   })
 
   it('round-trips a root-cause investigation and drops malformed state', () => {
-    const view: AppView = {page: 'report', testId: 'run-2', section: 'diagnostics', analysis: 'rca-0123abcd', rev: '3', hypothesis: 'hypothesis-89ab', window: '2026-10-05T12:00:00.000Z~2026-10-05T12:05:00.000Z'}
+    const view: AppView = {page: 'report', testId: 'run-2', section: 'time', analysis: 'rca-0123abcd', rev: '3', hypothesis: 'hypothesis-89ab', window: '2026-10-05T12:00:00.000Z~2026-10-05T12:05:00.000Z'}
     expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
     expect(parseAppViewFromHash('#/report/run-2?analysis=%3Cscript%3E&rev=x1&hypothesis=a%20b&window=yesterday')).toEqual({page: 'report', testId: 'run-2'})
   })
@@ -494,7 +495,20 @@ describe('appRouting', () => {
   it('provides a safe workspace recovery route for every legacy asset kind', () => {
     expect(recoveryViewForUnscopedProjectAsset({ kind: 'script', id: 'script-a' })).toEqual({ page: 'scripts' })
     expect(recoveryViewForUnscopedProjectAsset({ kind: 'scenario', id: 'scenario-a' })).toEqual({ page: 'tests' })
+    expect(recoveryViewForUnscopedProjectAsset({ kind: 'scenario-draft', id: 'draft-a' })).toEqual({ page: 'tests' })
     expect(recoveryViewForUnscopedProjectAsset({ kind: 'test', id: 'run-a' })).toEqual({ page: 'results' })
+  })
+
+  it('resolves, scopes, and recovers scenario-draft builder routes', () => {
+    const parsed = parseAppViewFromHash('#/tests?view=builder&draftId=draft-42')
+    expect(parsed).toEqual({ page: 'tests', scenarioView: 'builder', scenarioDraftId: 'draft-42' })
+    expect(projectAssetForAppView(parsed)).toEqual({ kind: 'scenario-draft', id: 'draft-42' })
+    expect(scopeAppViewToProject(parsed, 'project-9')).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioDraftId: 'draft-42',
+      projectId: 'project-9',
+    })
   })
 
   it('applies browser route changes immediately when no dirty guard is registered', () => {
@@ -569,9 +583,63 @@ describe('appRouting', () => {
 
 it('round trips report evidence sections and rejects unknown section names', () => {
   const view = parseAppViewFromHash('#/report/run-1?section=evidence&lens=audit')
-  expect(view).toMatchObject({ page: 'report', testId: 'run-1', section: 'evidence', lens: 'audit' })
+  expect(view).toMatchObject({ page: 'report', testId: 'run-1', section: 'setup', focus: 'telemetry', lens: 'audit' })
   expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
   expect(parseAppViewFromHash('#/report/run-1?section=unknown')).not.toHaveProperty('section')
+  // An inherited object key is not a section alias.
+  expect(parseAppViewFromHash('#/report/run-1?section=constructor')).not.toHaveProperty('section')
+  expect(parseAppViewFromHash('#/report/run-1?focus=toString')).toEqual({ page: 'report', testId: 'run-1' })
+})
+
+it('resolves every old section and every focus to its new home, and never writes an old section', () => {
+  const legacy: Array<[string, string, string?]> = [
+    ['summary', 'verdict'], ['performance', 'performance'], ['diagnostics', 'time'], ['comparison', 'comparison'], ['browser', 'browser'],
+    ['evidence', 'setup', 'telemetry'], ['execution', 'setup'], ['workload', 'performance'], ['setup-evidence', 'setup'], ['load-impact', 'performance', 'load-impact'],
+  ]
+  for (const [old, section, focus] of legacy) {
+    const view = parseAppViewFromHash(`#/report/run-1?section=${old}`)
+    expect(view, old).toEqual({ page: 'report', testId: 'run-1', section, ...(focus ? { focus } : {}) })
+    const written = new URLSearchParams(viewToLocationHash(view).split('?')[1]).get('section')
+    expect(written, old).toBe(section)
+  }
+  for (const section of ['verdict', 'performance', 'time', 'errors', 'infrastructure', 'setup', 'browser', 'comparison']) {
+    expect(parseAppViewFromHash(`#/report/run-1?section=${section}`)).toEqual({ page: 'report', testId: 'run-1', section })
+  }
+  // A focus lands on its card's section, whatever section an old link names.
+  const homes: Record<ReportFocus, string> = {
+    'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'time', 'monitor-evidence': 'infrastructure', telemetry: 'setup',
+    'time-anatomy': 'time', 'load-generators': 'infrastructure', 'root-cause': 'time', 'rca-changes': 'time', 'rca-coverage': 'time', 'rca-limitations': 'time',
+    scalability: 'performance', 'connection-reuse': 'time',
+  }
+  for (const [focus, section] of Object.entries(homes)) {
+    for (const old of ['diagnostics', 'evidence', 'summary', '']) {
+      expect(parseAppViewFromHash(`#/report/run-1?${old ? `section=${old}&` : ''}focus=${focus}`), `${old} ${focus}`).toEqual({ page: 'report', testId: 'run-1', section, focus })
+    }
+  }
+  expect(parseAppViewFromHash('#/report/run-1?section=diagnostics&focus=root-cause&analysis=rca-1')).toMatchObject({ section: 'time', focus: 'root-cause', analysis: 'rca-1' })
+  // The load generators card's earlier id still opens it.
+  expect(parseAppViewFromHash('#/report/run-1?focus=generator-diagnostics')).toEqual({ page: 'report', testId: 'run-1', section: 'infrastructure', focus: 'load-generators' })
+})
+
+it('opens a focus on the section that hosts its card, whatever section the link names', () => {
+  // A card that moved (load impact, the time anatomy, monitor evidence) keeps its old links working.
+  expect(parseAppViewFromHash('#/report/run-1?section=setup&focus=load-impact')).toEqual({ page: 'report', testId: 'run-1', section: 'performance', focus: 'load-impact' })
+  expect(parseAppViewFromHash('#/report/run-1?section=performance&focus=root-cause')).toMatchObject({ section: 'time', focus: 'root-cause' })
+  expect(parseAppViewFromHash('#/report/run-1?section=performance&focus=time-anatomy')).toMatchObject({ section: 'time', focus: 'time-anatomy' })
+  expect(parseAppViewFromHash('#/report/run-1?section=setup&focus=monitor-evidence')).toMatchObject({ section: 'infrastructure', focus: 'monitor-evidence' })
+  for (const section of ['verdict', 'performance', 'time', 'errors', 'infrastructure', 'setup', 'browser', 'comparison']) {
+    expect(parseAppViewFromHash(`#/report/run-1?section=${section}&focus=transaction-drilldown`), section).toMatchObject({ section: 'time' })
+  }
+  // A section with no focus is taken as given.
+  expect(parseAppViewFromHash('#/report/run-1?section=setup')).toEqual({ page: 'report', testId: 'run-1', section: 'setup' })
+})
+
+it('round trips legacy section=load-impact alias onto performance focus=load-impact', () => {
+  const legacy = parseAppViewFromHash('#/report/run-1?section=load-impact')
+  expect(legacy).toEqual({ page: 'report', testId: 'run-1', section: 'performance', focus: 'load-impact' })
+  expect(viewToLocationHash(legacy)).toBe('#/report/run-1?section=performance&focus=load-impact')
+  const explicitFocus = parseAppViewFromHash('#/report/run-1?section=load-impact&focus=action-summary')
+  expect(explicitFocus).toEqual({ page: 'report', testId: 'run-1', section: 'performance', focus: 'action-summary' })
 })
 
 it('round trips an archive-tab focus on the report and drops unknown focus targets', () => {
@@ -584,12 +652,16 @@ it('round trips an archive-tab focus on the report and drops unknown focus targe
 describe('terminal run route compatibility', () => {
   it.each(['COMPLETE', 'FAILED', 'ABORTED'])('keeps %s runs inside Results regardless of legacy entry point', status => {
     const scope = { projectId: 'p', applicationId: 'a', releaseId: 'r' }
-    expect(terminalRunReportView({ page: 'command-center', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'summary' })
-    expect(terminalRunReportView({ page: 'test', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'summary' })
-    for (const [tab, section] of [['overview', 'summary'], ['control', 'execution'], ['configuration', 'execution'], ['graphs', 'performance'], ['diagnostics', 'diagnostics'], ['archive', 'evidence'], ['action-summary', 'performance'], ['load-impact', 'load-impact'], ['transaction-drilldown', 'diagnostics']] as const) {
-      const focus = ['action-summary', 'load-impact', 'transaction-drilldown'].includes(tab) ? { focus: tab } : {}
+    expect(terminalRunReportView({ page: 'command-center', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'verdict' })
+    expect(terminalRunReportView({ page: 'command-center', testId: 'run', ccView: 'wall', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'performance' })
+    expect(terminalRunReportView({ page: 'test', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'verdict' })
+    for (const [tab, section] of [['overview', 'verdict'], ['control', 'setup'], ['configuration', 'setup'], ['graphs', 'performance'], ['diagnostics', 'time'], ['archive', 'setup'], ['action-summary', 'performance'], ['load-impact', 'performance'], ['transaction-drilldown', 'time']] as const) {
+      const focus = ['action-summary', 'load-impact', 'transaction-drilldown'].includes(tab) ? { focus: tab } : tab === 'archive' ? { focus: 'telemetry' } : {}
       expect(terminalRunReportView({ page: 'test', testId: 'run', tab, ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section, ...focus })
     }
+    expect(terminalRunReportView({ page: 'command-center', testId: 'run', ...scope }, 'STOPPED', true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'verdict' })
+    // A run's infrastructure tab hands over to the report's Infrastructure.
+    expect(terminalRunReportView({ page: 'test', testId: 'run', tab: 'infrastructure', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'infrastructure' })
   })
   it('preserves live controls, the command-center landing page, and the explicit feature flag', () => {
     const view: AppView = { page: 'command-center', testId: 'live' }
@@ -598,8 +670,8 @@ describe('terminal run route compatibility', () => {
     const landing: AppView = { page: 'command-center' }
     expect(terminalRunReportView(landing, 'COMPLETE', true)).toBe(landing)
   })
-  it('round trips the Execution section and keeps Results selected', () => {
-    const view: AppView = { page: 'report', testId: 'run', section: 'execution' }
+  it('round trips the Setup section and keeps Results selected', () => {
+    const view: AppView = { page: 'report', testId: 'run', section: 'setup' }
     expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
     expect(navPageForAppView(view)).toBe('results')
   })
@@ -631,6 +703,106 @@ it('round-trips an immutable baseline comparison without losing the run scope', 
   expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
 })
 
+describe('report view state', () => {
+  const state: ReportViewState = {
+    graphs: ['vusers', 'throughput', 'p99'],
+    tx: ['Checkout & pay', 'Search, by name', '100% cached'],
+    txOnly: true,
+    from: 60000,
+    to: 185250,
+    sort: { key: 'p95', dir: 'asc' },
+    result: 'fail',
+    stage: true,
+  }
+
+  it('round-trips every view-state key through the report route', () => {
+    const view: AppView = { page: 'report', testId: 'run/1', section: 'performance', lens: 'engineer', reportViewQuery: reportViewQuery(state), projectId: 'p1' }
+    const hash = viewToLocationHash(view)
+    const params = new URLSearchParams(hash.split('?')[1])
+    expect(Object.fromEntries(params)).toEqual({
+      section: 'performance', lens: 'engineer', projectId: 'p1',
+      graphs: 'vusers,throughput,p99', tx: 'Checkout & pay,Search%2C by name,100%25 cached', txonly: '1',
+      from: '60000', to: '185250', sort: 'p95:asc', result: 'fail', stage: '1',
+    })
+    const parsed = parseAppViewFromHash(hash)
+    expect(parsed).toEqual(view)
+    expect(parsed.page === 'report' && parseReportViewState(parsed.reportViewQuery)).toEqual(state)
+    // Each key travels alone as well as with the others.
+    for (const key of REPORT_VIEW_QUERY_KEYS) {
+      const one = new URLSearchParams([[key, params.get(key)!]]).toString()
+      const alone = parseAppViewFromHash(`#/report/run-1?${one}`)
+      expect(alone, key).toEqual({ page: 'report', testId: 'run-1', reportViewQuery: one })
+      expect(viewToLocationHash(alone), key).toBe(`#/report/run-1?${one}`)
+    }
+  })
+
+  it('leaves the default view out of the address', () => {
+    expect(reportViewQuery({})).toBe('')
+    expect(reportViewQuery({ txOnly: false, stage: false, tx: [], sort: { key: 'result', dir: 'desc' } })).toBe('')
+    expect(viewToLocationHash({ page: 'report', testId: 'run-1', reportViewQuery: reportViewQuery({}) })).toBe('#/report/run-1')
+    expect(parseAppViewFromHash('#/report/run-1?section=summary')).toEqual({ page: 'report', testId: 'run-1', section: 'verdict' })
+    // An emptied timeline is a choice, not the default graphs.
+    expect(reportViewQuery({ graphs: [] })).toBe('graphs=none')
+    expect(parseReportViewState('graphs=none')).toEqual({ graphs: [] })
+  })
+
+  it('drops unknown values silently', () => {
+    const parsed = parseAppViewFromHash('#/report/run-1?graphs=bogus,p99,vusers,nope&tx=A,,A&txonly=yes&from=abc&to=12.5&sort=name:sideways&result=maybe&stage=true&zoom=1')
+    // The routing layer keeps the keys it knows; their values are read by the report.
+    expect(parsed).toMatchObject({ page: 'report', testId: 'run-1' })
+    expect(parsed.page === 'report' && parseReportViewState(parsed.reportViewQuery)).toEqual({ graphs: ['vusers', 'p99'], tx: ['A'] })
+    expect(parsed.page === 'report' && parsed.reportViewQuery).not.toContain('zoom')
+    expect(parseReportViewState('graphs=bogus')).toEqual({})
+    expect(parseReportViewState('sort=bogus:asc&result=all')).toEqual({})
+    expect(parseReportViewState('sort=result:desc')).toEqual({})
+    expect(parseReportViewState('sort=result:asc&result=not_observed')).toEqual({ sort: { key: 'result', dir: 'asc' }, result: 'not_observed' })
+    // The SLA status kinds; a link written before `na` split reads as no SLA.
+    expect(parseReportViewState('result=no_sla')).toEqual({ result: 'no_sla' })
+    expect(parseReportViewState('result=na')).toEqual({ result: 'no_sla' })
+    expect(reportViewQuery({ result: 'no_sla' })).toBe('result=no_sla')
+    // A window that ends before it starts is no window; one bound alone is kept.
+    expect(parseReportViewState('from=5000&to=1000')).toEqual({})
+    expect(parseReportViewState('from=5000')).toEqual({ from: 5000 })
+    expect(parseReportViewState('from=-250&to=1000')).toEqual({ from: -250, to: 1000 })
+    expect(parseReportViewState(undefined)).toEqual({})
+  })
+
+  it('caps graphs at six and transactions at twelve names, then at 1,500 characters of address', () => {
+    const everyGraph = parseReportViewState('graphs=vusers,throughput,latency,errors,slaMisses,p50,p90,p95,p99,cpu')
+    expect(everyGraph.graphs).toEqual(['vusers', 'throughput', 'latency', 'errors', 'slaMisses', 'p50'])
+    const names = Array.from({ length: 20 }, (_, index) => `Transaction ${index + 1}`)
+    expect(parseReportViewState(reportViewQuery({ tx: names })).tx).toEqual(names.slice(0, 12))
+    const long = Array.from({ length: 12 }, (_, index) => `${index}-${'x'.repeat(298)}`)
+    const kept = parseReportViewState(reportViewQuery({ tx: long })).tx!
+    expect(kept).toEqual(long.slice(0, 4))
+    expect(new URLSearchParams({ tx: kept.join(',') }).toString().length).toBeLessThanOrEqual(1500 + 'tx='.length)
+    // The routing layer bounds what it carries, whatever a pasted link holds.
+    const pasted = parseAppViewFromHash(`#/report/run-1?tx=${'y'.repeat(5000)}`)
+    expect(pasted.page === 'report' && pasted.reportViewQuery).toBe(`tx=${'y'.repeat(1500)}`)
+  })
+
+  it('does not reuse a key the report route already has', () => {
+    const view = parseAppViewFromHash('#/report/run-1?section=diagnostics&lens=audit&compare=run-0&comparison_id=c1&transaction=Checkout&population=transaction&analysis=rca-1&rev=2&hypothesis=h-1&window=2026-10-05T12:00:00.000Z~2026-10-05T12:05:00.000Z&focus=root-cause&projectId=p1&from=1000&to=2000')
+    expect(view).toEqual({
+      page: 'report', testId: 'run-1', section: 'time', lens: 'audit', compare: 'run-0', comparisonId: 'c1', transaction: 'Checkout', population: 'transaction',
+      analysis: 'rca-1', rev: '2', hypothesis: 'h-1', window: '2026-10-05T12:00:00.000Z~2026-10-05T12:05:00.000Z', focus: 'root-cause', projectId: 'p1', reportViewQuery: 'from=1000&to=2000',
+    })
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    const taken = ['section', 'tab', 'lens', 'compare', 'comparison_id', 'transaction', 'population', 'analysis', 'rev', 'hypothesis', 'window', 'focus', 'projectId', 'project', 'applicationId', 'application', 'releaseId', 'release']
+    expect(REPORT_VIEW_QUERY_KEYS.filter(key => taken.includes(key))).toEqual([])
+  })
+
+  it('keeps the view state when the report is rescoped, and rewrites a copied link in place', () => {
+    const view: AppView = { page: 'report', testId: 'run-1', reportViewQuery: 'from=1000&to=2000', projectId: 'p1' }
+    expect(scopeAppViewToWorkspace(view, { projectId: 'p2' })).toEqual({ ...view, projectId: 'p2' })
+    const link = reportLinkWithViewState('https://apex.example/app/#/report/run-1?section=performance&from=1&to=2&graphs=cpu&projectId=p1', { from: 60000, to: 120000, vusersMin: 5, vusersMax: 15 })
+    expect(link).toBe('https://apex.example/app/#/report/run-1?section=performance&projectId=p1&from=60000&to=120000&vmin=5&vmax=15')
+    expect(parseReportViewState('vmin=15&vmax=5')).toEqual({ vusersMin: 5, vusersMax: 15 })
+    expect(reportLinkWithViewState('https://apex.example/app/#/report/run-1?stage=1', {})).toBe('https://apex.example/app/#/report/run-1')
+    expect(reportLinkWithViewState('https://apex.example/app/', { stage: true })).toBe('https://apex.example/app/')
+  })
+})
+
 describe('activity route query', () => {
   it('keeps activity filters and page through parse and serialize', () => {
     const view = parseAppViewFromHash('#/activity?action=stop&q=checkout&page=2&projectId=p1&junk=1')
@@ -642,6 +814,20 @@ describe('activity route query', () => {
   it('starts activity on the newest events of a newly selected project', () => {
     const view: AppView = { page: 'activity', activityQuery: 'action=stop&page=3', projectId: 'p1' }
     expect(scopeAppViewToWorkspace(resetProjectScopedAssetView(view, 'p2'), { projectId: 'p2' })).toEqual({ page: 'activity', projectId: 'p2' })
+  })
+})
+
+describe('results route query', () => {
+  it('keeps results filters, sort, source, inspect, and compare selection through parse and serialize', () => {
+    const view = parseAppViewFromHash('#/results?q=smoke&releaseFilter=rel-2&status=failed&source=host&inspect=local%3Ar1&sort=started&dir=asc&compare=r1,r2&projectId=p1&junk=1')
+    expect(view).toEqual({ page: 'results', resultsQuery: 'q=smoke&releaseFilter=rel-2&status=failed&source=host&sort=started&dir=asc&inspect=local%3Ar1&compare=r1%2Cr2', projectId: 'p1' })
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    expect(viewToLocationHash({ page: 'results' })).toBe('#/results')
+  })
+
+  it('clears results filters when switching to a different project', () => {
+    const view: AppView = { page: 'results', resultsQuery: 'q=smoke&status=failed', projectId: 'p1' }
+    expect(scopeAppViewToWorkspace(resetProjectScopedAssetView(view, 'p2'), { projectId: 'p2' })).toEqual({ page: 'results', projectId: 'p2' })
   })
 })
 
@@ -709,6 +895,21 @@ describe('scripts recording routes', () => {
       'p2',
     )
     expect(switched).toEqual({ page: 'scripts', mode: 'record', projectId: 'p2' })
+  })
+
+  it('keeps a Run settings tab only with the Run settings step', () => {
+    const view = { page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring', projectId: 'p1' } as const
+    expect(viewToLocationHash(view)).toBe('#/tests?view=builder&scenarioId=s1&step=run&runTab=monitoring&projectId=p1')
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&runTab=infrastructure&projectId=p1')).toMatchObject({ scenarioDraftId: 'd1', scenarioRunTab: 'infrastructure' })
+    expect(parseAppViewFromHash('#/tests?view=builder&step=run&runTab=runtime')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioStep: 'run', scenarioRunTab: 'runtime' })
+    expect(parseAppViewFromHash('#/tests?view=builder&step=run&runTab=parameters')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioStep: 'run', scenarioRunTab: 'parameters' })
+    // Another step, or an unknown tab, drops it.
+    expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=data&runTab=monitoring')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'data' })
+    expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=run&runTab=scenario')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run' })
+    expect(viewToLocationHash({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'review', scenarioRunTab: 'monitoring' })).toBe('#/tests?view=builder&scenarioId=s1&step=review')
+    expect(scenarioRouteForAuthoringState({ view: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring' }, {})).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+    expect(scenarioRouteForAuthoringState({ view: 'builder', scenarioId: 's1', scenarioStep: 'data', scenarioRunTab: 'monitoring' }, {})).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'data' })
   })
 
   it('round-trips builder steps for drafts, bare builder, scenarioDraftId alias, and scenarioRouteForAuthoringState', () => {
@@ -830,5 +1031,69 @@ describe('scripts recording routes', () => {
       page: 'tests',
       scenarioView: 'library',
     })
+  })
+
+  it('preserves valid returnTo origins and workspace scope on monitoring routes', () => {
+    const hash = viewToLocationHash({
+      page: 'monitoring',
+      category: 'telemetry',
+      returnTo: '#/tests?view=builder&scenarioId=s1&projectId=p1',
+      projectId: 'p1',
+    })
+    expect(hash).toBe('#/monitoring?category=telemetry&returnTo=%23%2Ftests%3Fview%3Dbuilder%26scenarioId%3Ds1%26projectId%3Dp1&projectId=p1')
+    expect(parseAppViewFromHash(hash)).toEqual({
+      page: 'monitoring',
+      category: 'telemetry',
+      returnTo: '#/tests?view=builder&scenarioId=s1&projectId=p1',
+      projectId: 'p1',
+    })
+  })
+
+  it('validates every static #/scripts and #/access query link in dashboard sources', () => {
+    const modules = import.meta.glob<string>(
+      ['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./test/**'],
+      { query: '?raw', import: 'default', eager: true },
+    )
+    const invalid: string[] = []
+    for (const [file, source] of Object.entries(modules)) {
+      for (const match of source.matchAll(/#\/(scripts|access)\?[^'"`\s)$]*/g)) {
+        const href = match[0]
+        const query = new URLSearchParams(href.split('?')[1] || '')
+        const parsed = parseAppViewFromHash(href)
+        if (match[1] === 'scripts') {
+          if (query.has('step')) invalid.push(`${file}: unexpected step param in ${href}`)
+          if (query.has('mode') && !('mode' in parsed && parsed.mode)) {
+            invalid.push(`${file}: invalid scripts mode in ${href}`)
+          }
+        } else if (match[1] === 'access') {
+          if (query.has('accessView') && !('accessView' in parsed && parsed.accessView)) {
+            invalid.push(`${file}: invalid accessView in ${href}`)
+          }
+        }
+      }
+    }
+    expect(invalid).toEqual([])
+  })
+})
+
+describe('script data focus params', () => {
+  const scope = { projectId: 'p1' }
+  it('round-trips dataSource and parameter on an edit route', () => {
+    const view: AppView = { page: 'scripts', mode: 'edit', scriptId: 's1', scriptTab: 'parameter-data', scriptDataSource: 'orders & more', scriptParameter: 'order id', ...scope }
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+  })
+  it('ignores focus params outside edit mode', () => {
+    const view = parseAppViewFromHash('#/scripts?mode=list&dataSource=orders&parameter=id&projectId=p1')
+    expect(view).not.toHaveProperty('scriptDataSource')
+    expect(view).not.toHaveProperty('scriptParameter')
+  })
+  it('forces the data tab when a focus param is present', () => {
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=s1&tab=source&dataSource=orders&projectId=p1')).toMatchObject({ scriptTab: 'parameter-data', scriptDataSource: 'orders' })
+    expect(parseAppViewFromHash(`#/scripts?mode=edit&scriptId=s1&dataSource=${'x'.repeat(257)}&projectId=p1`)).not.toHaveProperty('scriptDataSource')
+  })
+  it('scriptsRouteForAuthoringState drops focus params', () => {
+    const route = scriptsRouteForAuthoringState({ subView: 'edit', editingId: 's1', editingWorkspace: 'author', editingTab: 'parameter-data' }, scope)
+    expect(route).not.toHaveProperty('scriptDataSource')
+    expect(route).not.toHaveProperty('scriptParameter')
   })
 })

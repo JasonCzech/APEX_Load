@@ -1,6 +1,6 @@
 import { buildChartSVG } from "./exportableChartUtils"
 import TabList from './ux/TabList'
-import DialogLayer from './ux/DialogLayer'
+import SlideOverDrawer from './ux/SlideOverDrawer'
 import { handleTabKey } from './tabKeyboard'
 import { settingsHref } from './settingsNavigation'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react'
@@ -23,9 +23,9 @@ import {
 } from 'recharts'
 
 import { ImportedDashboardResult, LatencyTarget, LiveMetrics, MetricsHistoryPoint, NetworkLatency, PrometheusGraph } from '../types'
+import { formatFixed } from '../utils/numberFormat'
 import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { downloadTextFile } from '../utils/fileUtils'
-import { useModalDialog } from '../hooks/useModalDialog'
 import { buildGeneratorImpactView, type GeneratorImpactVerdict } from './generatorImpact'
 import LoadImpactHeatmap from './LoadImpactHeatmap'
 import { exemplarBucketRange, exemplarSelectionForSeries, liveExemplarsReceived, liveExemplarsRetained, type ExemplarTimeRange, type LiveWindowRetention } from './liveWindowRetention'
@@ -42,6 +42,7 @@ import {
   DEFAULT_LOAD_IMPACT_GRAPH_METRIC_IDS,
   ART_STD_DEV_BAND_KEY,
   LOAD_IMPACT_VISIBLE_CHARTS_STORAGE_KEY,
+  SLA_MISSES_CHART_ID,
   buildArtStdDevBandData,
   buildLoadImpactCharts,
   buildPrometheusCharts,
@@ -87,6 +88,7 @@ import {
   autoGranularitySeconds,
   granularityOptionLabel,
   GRANULARITY_OPTIONS,
+  hasSlaChartSeriesData,
   loadImpactPercentileChartData,
   MAX_CHART_LEGEND_ITEMS,
   MAX_CHART_TOOLTIP_ITEMS,
@@ -103,7 +105,11 @@ import {
   sameStringSet,
   sortMetricTableRows,
   rawGraphMetricKey,
+  resolveSharedCursorPoint,
   resolveSharedCursorTime,
+  resolveSharedSlaBreachBudgetPct,
+  resolveSingleTransactionLatencyTarget,
+  resolveTransactionSlaTooltipSummary,
   resolveVisibleChartMetricKeys,
   shouldRenderArtStdDevBands,
   smoothingRadiusForGraphDensity,
@@ -116,6 +122,7 @@ import {
   type ChartDomain,
   type ChartMetricRow,
   type ChartMetricSummary,
+  type TransactionSlaPolicyMap,
   type ChartTimeAxisMode,
   type MetricTableSort,
   type MetricTableSortKey,
@@ -126,12 +133,14 @@ import {
 } from './testExecutionChartModel'
 import { carryForwardPositiveResponseTimes } from './testExecutionMetricsModel'
 import {
+  isRouteLatencyTotalSeriesKey,
   latencySeriesKeyForTarget,
   routeLatencyDetailSeriesKey,
   routeLatencySeriesLabel,
   routeLatencyTargetLabelFromKey,
 } from './latencySeries'
-import { transactionChartSeriesName, transactionChartSeriesNames } from './transactionChartSeries'
+import { visibleMetricSlaChartLines, type MetricSlaChartLine } from './metricSlaChartLines'
+import { transactionChartSeriesKey, transactionChartSeriesName, transactionChartSeriesNames } from './transactionChartSeries'
 import {
   isExecutionChartClick,
   executionChartMaxMinuteRange,
@@ -198,6 +207,10 @@ interface Props {
   defaultDensity?: ChartDensityMode
   activeCursor?: GraphCursorState | null
   onActiveCursorChange?: (cursor: GraphCursorState | null) => void
+  suppressCursorOverlay?: boolean
+  externalDetailsTarget?: HTMLElement | null
+  isCursorHeld?: boolean
+  onClearHeldCursor?: () => void
   enableGraphGroupTabs?: boolean
   activeGraphGroupTab?: GraphGroupTabId
   onActiveGraphGroupTabChange?: (tab: GraphGroupTabId) => void
@@ -208,6 +221,15 @@ interface Props {
   runFinished?: boolean
   /** Per-window exemplars and the first stable minute, kept by the metrics stream. */
   liveRetention?: LiveWindowRetention
+  /** Resolved per-group SLA policies for active/scoped groups in this view. */
+  slaPoliciesByGroup?: TransactionSlaPolicyMap
+  /** Metric SLA limits for the Route Latency chart, precomputed by the caller. */
+  metricSlaLines?: readonly MetricSlaChartLine[]
+  /**
+   * Route latency series key → probed target name, from the run's history or archive, so a limit
+   * pinned to a target by name still finds its series once live metrics are gone.
+   */
+  routeLatencyTargetNames?: ReadonlyMap<string, string>
 }
 
 type ChartDropPosition = 'before' | 'after'
@@ -234,11 +256,17 @@ export interface GraphCursorState {
   // The hovered sample's timestamp. Charts resolve the crosshair by this (not by
   // a positional index) so it stays aligned across differently-downsampled charts.
   timestampMs?: number
+  // Active VUser load bucket for Under Load charts.
+  vusers?: number
+  // The chart currently under the pointer so Details can highlight it.
+  chartId?: string
 }
 
 function sameGraphCursor(left: GraphCursorState | null | undefined, right: GraphCursorState | null | undefined) {
   return (left?.label ?? undefined) === (right?.label ?? undefined)
     && (left?.timestampMs ?? undefined) === (right?.timestampMs ?? undefined)
+    && (left?.vusers ?? undefined) === (right?.vusers ?? undefined)
+    && (left?.chartId ?? undefined) === (right?.chartId ?? undefined)
 }
 
 const graphGroupTabs: Array<{ id: GraphGroupTabId; label: string }> = [
@@ -580,6 +608,10 @@ export default function TestExecutionCharts({
   defaultDensity,
   activeCursor,
   onActiveCursorChange,
+  suppressCursorOverlay = false,
+  externalDetailsTarget = null,
+  isCursorHeld = false,
+  onClearHeldCursor,
   enableGraphGroupTabs = false,
   activeGraphGroupTab: activeGraphGroupTabProp,
   onActiveGraphGroupTabChange,
@@ -588,6 +620,9 @@ export default function TestExecutionCharts({
   terminalStatus,
   runFinished = false,
   liveRetention,
+  slaPoliciesByGroup,
+  metricSlaLines,
+  routeLatencyTargetNames,
 }: Props) {
   // Some callers provide already-built archive or scoped histories instead of
   // going through buildExecutionChartData. Normalize at the rendering boundary
@@ -683,8 +718,6 @@ export default function TestExecutionCharts({
   const chartMenuRef = useRef<HTMLDivElement | null>(null)
   const chartMenuFirstItemRef = useRef<HTMLButtonElement | null>(null)
   const chartMenuTriggerRef = useRef<HTMLElement | null>(null)
-  const chartDrawerRef = useRef<HTMLElement | null>(null)
-  const chartDrawerCloseButtonRef = useRef<HTMLButtonElement | null>(null)
   const axisLabelPopoverRef = useRef<HTMLDivElement | null>(null)
   const sharedCursorRef = useRef<GraphCursorState | null>(activeCursor ?? null)
   const pendingMouseMoveRef = useRef<{ zoomAnchor?: ExecutionChartZoomAnchor; cursor: GraphCursorState | null } | null>(null)
@@ -697,11 +730,35 @@ export default function TestExecutionCharts({
   // right-click menu's "Show Trace Exemplars" opens there. Cleared when the
   // pointer leaves the chart and when the run changes.
   const lastHoverTimestampRef = useRef<Record<string, number>>({})
-  useEffect(() => {
-    lastHoverTimestampRef.current = {}
-  }, [runId])
   const [exemplarDrawer, setExemplarDrawer] = useState<{ atMs: number; range?: ExemplarTimeRange; transactionNames: string[]; groups: string[]; returnFocusSelector?: string } | null>(null)
   const mouseMoveFrameRef = useRef<number | null>(null)
+  const prevRunIdRef = useRef(runId)
+  const onActiveCursorChangeRef = useRef(onActiveCursorChange)
+  const onClearHeldCursorRef = useRef(onClearHeldCursor)
+  const isCursorHeldRef = useRef(isCursorHeld)
+  useEffect(() => {
+    onActiveCursorChangeRef.current = onActiveCursorChange
+    onClearHeldCursorRef.current = onClearHeldCursor
+    isCursorHeldRef.current = isCursorHeld
+  }, [isCursorHeld, onActiveCursorChange, onClearHeldCursor])
+  useEffect(() => {
+    if (prevRunIdRef.current === runId) return
+    prevRunIdRef.current = runId
+    lastHoverTimestampRef.current = {}
+    setHoveredChartId(null)
+    pendingMouseMoveRef.current = null
+    if (mouseMoveFrameRef.current !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(mouseMoveFrameRef.current)
+      mouseMoveFrameRef.current = null
+    }
+    const hadCursor = sharedCursorRef.current !== null || isCursorHeldRef.current
+    sharedCursorRef.current = null
+    setLocalActiveCursor(null)
+    if (hadCursor) {
+      onActiveCursorChangeRef.current?.(null)
+      onClearHeldCursorRef.current?.()
+    }
+  }, [runId])
   const onChartMouseMoveRef = useRef(onChartMouseMove)
   // Per-chart memo cache for the expensive derived series (downsample + std-dev band + smoothing).
   // These derivations are recomputed inside displayedCharts.map() on every render, but renders also
@@ -797,6 +854,20 @@ export default function TestExecutionCharts({
   const allChartIdSignature = allChartIds.join('|')
   const visibleLoadImpactChartIdSignature = visibleLoadImpactChartIds.join('|')
 
+  const hasSlaDataOrPolicy = useMemo(
+    () => hasSlaChartSeriesData(filteredData, slaPoliciesByGroup, latestMetrics?.transaction_response_time_sla),
+    [filteredData, latestMetrics?.transaction_response_time_sla, slaPoliciesByGroup],
+  )
+  const [userToggledSlaMisses, setUserToggledSlaMisses] = useState<'show' | 'hide' | null>(null)
+  const visibleOptionalChartIds = useMemo(
+    () => (hasSlaDataOrPolicy || userToggledSlaMisses === 'show' ? [SLA_MISSES_CHART_ID] : []),
+    [hasSlaDataOrPolicy, userToggledSlaMisses],
+  )
+
+  useEffect(() => {
+    setUserToggledSlaMisses(null)
+  }, [runId])
+
   useEffect(() => {
     setChartOrder(prev => normalizedChartOrder(prev, allChartIds))
   }, [allChartIdSignature, allChartIds])
@@ -815,10 +886,25 @@ export default function TestExecutionCharts({
     const knownChartIds = new Set(allChartIds)
     setHiddenChartIds(prev => {
       const retained = prev.filter(id => knownChartIds.has(id))
-      const next = Array.from(new Set([...retained, ...defaultHiddenChartIds(allChartConfigs, visibleLoadImpactChartIds)]))
+      const withoutAutoShown = hasSlaDataOrPolicy && userToggledSlaMisses !== 'hide'
+        ? retained.filter(id => id !== SLA_MISSES_CHART_ID)
+        : retained
+      const next = Array.from(new Set([
+        ...withoutAutoShown,
+        ...defaultHiddenChartIds(allChartConfigs, visibleLoadImpactChartIds, visibleOptionalChartIds),
+      ]))
       return sameStringSet(next, prev) ? prev : next
     })
-  }, [allChartConfigs, allChartIdSignature, allChartIds, visibleLoadImpactChartIdSignature, visibleLoadImpactChartIds])
+  }, [
+    allChartConfigs,
+    allChartIdSignature,
+    allChartIds,
+    hasSlaDataOrPolicy,
+    userToggledSlaMisses,
+    visibleLoadImpactChartIdSignature,
+    visibleLoadImpactChartIds,
+    visibleOptionalChartIds,
+  ])
 
   useEffect(() => {
     if (!initialPresetId || initialPresetApplied || hasStoredChartState || allChartIds.length === 0) return
@@ -828,10 +914,24 @@ export default function TestExecutionCharts({
     // hide them. Without the Prometheus/imported exemption the Graph Wall's Prometheus
     // and Dashboards tabs render an empty "0" count.
     const exemptIds = enableGraphGroupTabs ? [...loadImpactDefaultVisibleChartIds, ...presetExemptChartIds(allChartConfigs)] : []
+    const hidden = exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds
+    const nextHidden = !hasSlaDataOrPolicy && userToggledSlaMisses !== 'show' && !hidden.includes(SLA_MISSES_CHART_ID)
+      ? [...hidden, SLA_MISSES_CHART_ID]
+      : hidden
     setChartOrder(next.chartOrder)
-    setHiddenChartIds(exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds)
+    setHiddenChartIds(nextHidden)
     setInitialPresetApplied(true)
-  }, [allChartConfigs, allChartIds, enableGraphGroupTabs, hasStoredChartState, initialPresetApplied, initialPresetId, loadImpactDefaultVisibleChartIds])
+  }, [
+    allChartConfigs,
+    allChartIds,
+    enableGraphGroupTabs,
+    hasSlaDataOrPolicy,
+    hasStoredChartState,
+    initialPresetApplied,
+    initialPresetId,
+    loadImpactDefaultVisibleChartIds,
+    userToggledSlaMisses,
+  ])
 
   useEffect(() => {
     writeStoredJSON(chartOrderStorageKey, chartOrder)
@@ -971,13 +1071,6 @@ export default function TestExecutionCharts({
     }
   }, [axisLabelPopover])
 
-  useModalDialog({
-    dialogRef: chartDrawerRef,
-    enabled: chartDrawerOpen,
-    initialFocusRef: chartDrawerCloseButtonRef,
-    onClose: () => setChartDrawerOpen(false),
-  })
-
   const orderedCharts = useMemo(() => {
     const byId = new Map(allChartConfigs.map(chart => [chart.id, chart]))
     const ordered = chartOrder
@@ -1017,8 +1110,16 @@ export default function TestExecutionCharts({
       return names
     }, {} as Record<ResponsePercentileKey, string[]>)
   ), [filteredData, seriesVisibility.transactions])
+  const slaTransactionNames = useMemo(
+    () => transactionChartSeriesNames(filteredData, 'slaEligible'),
+    [filteredData],
+  )
   const transactionNamesForChart = (chart: ChartConfig) => (
-    isResponsePercentileChart(chart) ? percentileTransactionNames[chart.percentileKey] : transactionNames
+    chart.id === SLA_MISSES_CHART_ID
+      ? slaTransactionNames
+      : isResponsePercentileChart(chart)
+        ? percentileTransactionNames[chart.percentileKey]
+        : transactionNames
   )
   const activeRouteLatencyKey = latencyKeys.includes(selectedRouteLatencyKey)
     ? selectedRouteLatencyKey
@@ -1057,6 +1158,14 @@ export default function TestExecutionCharts({
   const activeRouteLatencyTarget = useMemo(
     () => routeLatencyTargetForKey(latestLatency, activeRouteLatencyKey),
     [activeRouteLatencyKey, latestLatency],
+  )
+  // A route latency series' target name: from live metrics, else the run's history or archive,
+  // else the key itself (which is the name when the target has no endpoint).
+  const routeLatencyTargetNameForKey = useCallback(
+    (key: string) => routeLatencyTargetForKey(latestLatency, key)?.name
+      || routeLatencyTargetNames?.get(key)
+      || routeLatencyTargetLabelFromKey(key),
+    [latestLatency, routeLatencyTargetNames],
   )
   const generatorImpactView = useMemo(
     () => buildGeneratorImpactView(latestMetrics, filteredData),
@@ -1218,7 +1327,49 @@ export default function TestExecutionCharts({
     }
   }, [])
 
-  if (filteredData.length <= 1 && loadImpactCharts.length === 0 && !loadImpactLoading && !loadImpactError && !showPrometheusTab && !showImportedTab) {
+  const hasActiveExternalSource = enableGraphGroupTabs
+    ? (activeGraphGroupTab === 'prometheus' && showPrometheusTab)
+      || (activeGraphGroupTab === 'imported' && showImportedTab)
+    : (showPrometheusTab || showImportedTab)
+  const awaitingMetrics = filteredData.length <= 1
+    && loadImpactCharts.length === 0
+    && !loadImpactLoading
+    && !loadImpactError
+    && !hasActiveExternalSource
+  const mountedChartIdSignature = awaitingMetrics ? '' : displayedChartIdSignature
+
+  const handleChartMouseLeaveRef = useRef<(chartId: string) => void>(() => undefined)
+
+  useEffect(() => {
+    if (!awaitingMetrics) return
+    lastHoverTimestampRef.current = {}
+    setHoveredChartId(null)
+    pendingMouseMoveRef.current = null
+    if (mouseMoveFrameRef.current !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(mouseMoveFrameRef.current)
+      mouseMoveFrameRef.current = null
+    }
+    const hadCursor = sharedCursorRef.current !== null
+    sharedCursorRef.current = null
+    setLocalActiveCursor(null)
+    if (hadCursor) {
+      onActiveCursorChangeRef.current?.(null)
+    }
+    if (hadCursor || isCursorHeldRef.current) {
+      onClearHeldCursorRef.current?.()
+    }
+  }, [awaitingMetrics])
+
+  useEffect(() => {
+    if (hoveredChartId === null) return
+    const visibleIds = mountedChartIdSignature ? mountedChartIdSignature.split('|') : []
+    if (!visibleIds.includes(hoveredChartId)) {
+      handleChartMouseLeaveRef.current(hoveredChartId)
+      onClearHeldCursorRef.current?.()
+    }
+  }, [mountedChartIdSignature, hoveredChartId])
+
+  if (awaitingMetrics && !externalControlsTarget && !externalDetailsTarget && !enableGraphGroupTabs) {
     return (
       <section className="charts-section">
         <div className="chart-empty-state" role="status" aria-live="polite">Awaiting metrics</div>
@@ -1341,11 +1492,15 @@ export default function TestExecutionCharts({
     onZoom()
   }
 
-  const cursorXForChart = (chartData: MetricsHistoryPoint[]) => resolveSharedCursorTime(chartData, sharedCursor)
+  const cursorXForChart = (chartData: MetricsHistoryPoint[], axis: 'time' | 'vusers' = 'time') => (
+    axis === 'vusers'
+      ? resolveSharedCursorPoint(chartData, sharedCursor, { axis: 'vusers' })?.vusers
+      : resolveSharedCursorTime(chartData, sharedCursor)
+  )
 
-  const renderSharedCursor = (chartData: MetricsHistoryPoint[], yAxisId?: string | number) => {
+  const renderSharedCursor = (chartData: MetricsHistoryPoint[], yAxisId?: string | number, axis: 'time' | 'vusers' = 'time') => {
     if (surface !== 'command-center') return null
-    const x = cursorXForChart(chartData)
+    const x = cursorXForChart(chartData, axis)
     if (x === undefined) return null
     return (
       <ReferenceLine
@@ -1388,15 +1543,34 @@ export default function TestExecutionCharts({
     />
   )
 
+  const effectiveShowCursorLabels = showCursorLabels && !suppressCursorOverlay
+
   const renderTooltip = (chart: ChartConfig) => {
-    if (!showCursorLabels) {
+    if (!effectiveShowCursorLabels) {
       return <Tooltip content={() => null} itemSorter={preserveChartItemOrder} isAnimationActive={false} />
     }
-    const showTimeLabel = showCursorLabels && hoveredChartId === chart.id
+    const showTimeLabel = effectiveShowCursorLabels && hoveredChartId === chart.id
     const rowUnits = new Map(metricRowsForChart(chart).map(row => [row.key, row.unit]))
     const formatTooltipEntry = (entry: ChartTooltipEntry) => {
       const value = rawTooltipMetricValue(entry.value, entry)
       const dataKey = rawGraphMetricKey(String(entry.dataKey ?? ''))
+      if (chart.id === SLA_MISSES_CHART_ID && (dataKey === 'slaMissPct' || dataKey.endsWith(':slaMissPct'))) {
+        const point = (entry as { payload?: MetricsHistoryPoint }).payload
+        const txName = dataKey === 'slaMissPct' ? undefined : transactionChartSeriesName(dataKey)
+        const eligibleRaw = txName ? point?.[transactionChartSeriesKey(txName, 'slaEligible')] : point?.slaEligible
+        const missedRaw = txName ? point?.[transactionChartSeriesKey(txName, 'slaMissed')] : point?.slaMissed
+        const pctLabel = typeof value === 'number' && Number.isFinite(value) ? `${formatFixed(value, 2)}%` : 'n/a'
+        const countsLabel = typeof eligibleRaw === 'number' && Number.isFinite(eligibleRaw) && typeof missedRaw === 'number' && Number.isFinite(missedRaw)
+          ? ` (${missedRaw.toLocaleString()} / ${eligibleRaw.toLocaleString()} missed)`
+          : ''
+        const targetInfo = txName
+          ? resolveTransactionSlaTooltipSummary(txName, slaPoliciesByGroup, latestMetrics?.transaction_response_time_sla)
+          : undefined
+        const targetLabel = targetInfo
+          ? ` · ≤ ${formatChartTimeMetricValue(targetInfo.thresholdMs, 'ms', chartTimeUnit)}${targetInfo.sourceLabel ? ` (${targetInfo.sourceLabel})` : ''}`
+          : ''
+        return `${pctLabel}${countsLabel}${targetLabel}`
+      }
       return formatChartTimeMetricValue(value, rowUnits.get(dataKey), chartTimeUnit)
     }
     return (
@@ -1422,10 +1596,10 @@ export default function TestExecutionCharts({
   }
 
   const renderLoadImpactTooltip = (chart: ChartConfig) => {
-    if (!showCursorLabels) {
+    if (!effectiveShowCursorLabels) {
       return <Tooltip content={() => null} itemSorter={preserveChartItemOrder} isAnimationActive={false} />
     }
-    const showLabel = showCursorLabels && hoveredChartId === chart.id
+    const showLabel = effectiveShowCursorLabels && hoveredChartId === chart.id
     const rows = metricRowsForChart(chart)
     const rowUnits = new Map(rows.map(row => [row.key, row.unit]))
     return (
@@ -1437,7 +1611,12 @@ export default function TestExecutionCharts({
           const dataKey = typeof (item as { dataKey?: unknown } | undefined)?.dataKey === 'string'
             ? String((item as { dataKey?: unknown }).dataKey)
             : ''
-          return [formatLoadImpactValue(typeof value === 'number' ? value : undefined, rowUnits.get(dataKey)), name]
+          const rowUnit = rowUnits.get(dataKey)
+          const rawValue = typeof value === 'number' ? value : undefined
+          const formatted = rowUnit === 'ms' && chartTimeUnit === 'seconds'
+            ? formatChartTimeMetricValue(rawValue, rowUnit, chartTimeUnit)
+            : formatLoadImpactValue(rawValue, rowUnit)
+          return [formatted, name]
         }}
         itemSorter={preserveChartItemOrder}
         isAnimationActive={false}
@@ -1448,7 +1627,7 @@ export default function TestExecutionCharts({
   const handleChartMouseMove = (
     chartId: string,
     event?: MouseHandlerDataParam,
-    data?: ReadonlyArray<{ timestampMs?: number }>,
+    data?: ReadonlyArray<{ timestampMs?: number; vusers?: number }>,
   ) => {
     setHoveredChartId(current => current === chartId ? current : chartId)
     const activeLabel = event?.activeLabel
@@ -1457,9 +1636,9 @@ export default function TestExecutionCharts({
       : typeof event?.activeTooltipIndex === 'string' && event.activeTooltipIndex.trim() !== ''
         ? Number(event.activeTooltipIndex)
         : Number.NaN
-    const timestampMs = Number.isInteger(activeIndex) && activeIndex >= 0
-      ? data?.[activeIndex]?.timestampMs
-      : undefined
+    const point = Number.isInteger(activeIndex) && activeIndex >= 0 ? data?.[activeIndex] : undefined
+    const timestampMs = point?.timestampMs
+    const vusers = typeof point?.vusers === 'number' && Number.isFinite(point.vusers) ? point.vusers : undefined
     const zoomAnchor = activeLabel !== undefined && typeof timestampMs === 'number'
       ? { label: activeLabel, timestampMs }
       : undefined
@@ -1469,8 +1648,8 @@ export default function TestExecutionCharts({
       // Recharts 3 exposes the hovered index but no activePayload on this chart
       // callback. Resolve the timestamp from the exact data array rendered by
       // this chart so differently-downsampled graphs still align by time.
-      nextCursor = activeLabel !== undefined || typeof timestampMs === 'number'
-        ? { label: activeLabel, timestampMs }
+      nextCursor = activeLabel !== undefined || typeof timestampMs === 'number' || vusers !== undefined
+        ? { label: activeLabel, timestampMs, ...(vusers !== undefined ? { vusers } : {}), chartId }
         : null
     }
     scheduleChartMouseMove(zoomAnchor, nextCursor)
@@ -1521,6 +1700,7 @@ export default function TestExecutionCharts({
       updateSharedCursor(null)
     }
   }
+  handleChartMouseLeaveRef.current = handleChartMouseLeave
 
   const toggleChartVisibility = (chartId: string) => {
     const chart = allChartConfigs.find(candidate => candidate.id === chartId)
@@ -1542,6 +1722,9 @@ export default function TestExecutionCharts({
         }
         return prev.filter(id => id !== chartId)
       })
+    }
+    if (chartId === SLA_MISSES_CHART_ID) {
+      setUserToggledSlaMisses(hiddenChartIds.includes(chartId) ? 'show' : 'hide')
     }
     setHiddenChartIds(prev =>
       prev.includes(chartId)
@@ -1979,16 +2162,18 @@ export default function TestExecutionCharts({
   }
 
   const resetCharts = () => {
+    setUserToggledSlaMisses(null)
     const loadImpactIds = enableGraphGroupTabs ? loadImpactDefaultVisibleChartIds : []
     setVisibleLoadImpactChartIds(loadImpactIds)
     const exemptIds = enableGraphGroupTabs ? [...loadImpactIds, ...presetExemptChartIds(allChartConfigs)] : []
     if (initialPresetId) {
       const next = chartStateForMonitorPreset(initialPresetId, allChartIds)
+      const hidden = exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds
       setChartOrder(next.chartOrder)
-      setHiddenChartIds(exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds)
+      setHiddenChartIds(!hasSlaDataOrPolicy && !hidden.includes(SLA_MISSES_CHART_ID) ? [...hidden, SLA_MISSES_CHART_ID] : hidden)
     } else {
       setChartOrder(allChartIds)
-      setHiddenChartIds(defaultHiddenChartIds(allChartConfigs, loadImpactIds))
+      setHiddenChartIds(defaultHiddenChartIds(allChartConfigs, loadImpactIds, hasSlaDataOrPolicy ? [SLA_MISSES_CHART_ID] : []))
     }
     setChartDensity(densityFallback)
     setGraphPage({ scope: graphPageScope, index: 0 })
@@ -2133,7 +2318,7 @@ export default function TestExecutionCharts({
       </div>
       <div className="charts-config-panel-section">
         <div>
-          <h4>Display Time</h4>
+          <h4>Display time</h4>
           {renderSectionSubtext('Graph x-axis labels')}
         </div>
         <div className="time-range-selector chart-time-axis-toggle" role="group" aria-label="Graph time axis">
@@ -2143,7 +2328,7 @@ export default function TestExecutionCharts({
             onClick={() => setTimeAxisMode('clock')}
             aria-pressed={timeAxisMode === 'clock'}
           >
-            Clock Time
+            Clock time
           </button>
           <button
             className={`btn-chip ${timeAxisMode === 'relative' ? 'active' : ''}`}
@@ -2151,14 +2336,14 @@ export default function TestExecutionCharts({
             onClick={() => setTimeAxisMode('relative')}
             aria-pressed={timeAxisMode === 'relative'}
           >
-            Relative Time
+            Relative time
           </button>
         </div>
       </div>
       {commandCenterSurface && (
         <div className="charts-config-panel-section">
           <div>
-            <h4>Time Units</h4>
+            <h4>Time units</h4>
           </div>
           <div className="time-range-selector chart-time-axis-toggle chart-time-unit-toggle" role="group" aria-label="Graph time units">
             <button
@@ -2220,15 +2405,20 @@ export default function TestExecutionCharts({
           <h4>Cursor Labels</h4>
           {renderSectionSubtext('Tooltip time/load labels')}
         </div>
-        <label className="chart-table-row-toggle">
-          <input
-            type="checkbox"
-            checked={showCursorLabels}
-            aria-label="Show cursor labels on graphs"
-            onChange={event => setShowCursorLabels(event.currentTarget.checked)}
-          />
-          <span>Show cursor labels</span>
-        </label>
+        <div className="chart-rendering-options">
+          <label className="chart-table-row-toggle">
+            <input
+              type="checkbox"
+              checked={showCursorLabels}
+              aria-label="Show cursor labels on graphs"
+              onChange={event => setShowCursorLabels(event.currentTarget.checked)}
+            />
+            <span>Show cursor labels</span>
+          </label>
+          {commandCenterSurface && (
+            <span className="chart-series-note">Shown on graphs when Details is not open.</span>
+          )}
+        </div>
       </div>
       <div className="charts-config-panel-section">
         <div>
@@ -2699,6 +2889,7 @@ export default function TestExecutionCharts({
     chartTitle: string,
     tableId: string,
     summaries: Record<string, ChartMetricSummary>,
+    slaLimits: ReadonlyArray<{ key: string; label: string }> = [],
   ) => {
     const visibleRows = rows.filter(row => visibleMetricKeys.includes(row.key))
     if (visibleRows.length === 0) return null
@@ -2727,6 +2918,12 @@ export default function TestExecutionCharts({
               </tr>
             )
           })}
+          {slaLimits.map(({ key, label }) => (
+            <tr key={`sla-${key}`}>
+              <th>Metric SLA limit</th>
+              <td colSpan={4}>{label}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     )
@@ -2870,6 +3067,222 @@ export default function TestExecutionCharts({
     commandCenterSurface ? 'command-center-graphs' : '',
   ].filter(Boolean).join(' ')
 
+  const formatCursorDetailsValue = (value: unknown, unit: string | undefined, isLoadImpact: boolean) => {
+    if (Array.isArray(value)) {
+      return value.map(itemValue => formatGraphOverlayMetricValue(itemValue)).join(' - ')
+    }
+    if (isLoadImpact) {
+      if (unit === 'ms' && chartTimeUnit === 'seconds') {
+        return formatChartTimeMetricValue(value, unit, chartTimeUnit)
+      }
+      return formatLoadImpactValue(typeof value === 'number' ? value : undefined, unit)
+    }
+    return formatChartTimeMetricValue(value, unit, chartTimeUnit)
+  }
+
+  const formatCursorHeaderLabel = () => {
+    if (activeGraphGroupTab === 'under_load') {
+      if (dedicatedHeatmapMode) return ''
+      if (sharedCursor) {
+        if (typeof sharedCursor.vusers === 'number' && Number.isFinite(sharedCursor.vusers)) {
+          return `Load: ${sharedCursor.vusers.toLocaleString()} VUsers`
+        }
+        return sharedCursor.label !== undefined ? String(sharedCursor.label) : ''
+      }
+      const latestLoadPoint = displayedCharts
+        .map(chart => chartDataFor(chart))
+        .find(series => series.length > 0)?.slice(-1)[0]
+      if (typeof latestLoadPoint?.vusers === 'number' && Number.isFinite(latestLoadPoint.vusers)) {
+        return `Load: ${latestLoadPoint.vusers.toLocaleString()} VUsers`
+      }
+      return ''
+    }
+    const baseTimestampMs = filteredData[0]?.timestampMs
+    const formatTimeHeaderValue = (value: string | number | undefined, timestampMs?: number) => {
+      if (timeAxisMode === 'relative') {
+        if (value !== undefined && relativeTimeByClockLabel.has(String(value))) {
+          return formatRelativeRunTime(relativeTimeByClockLabel.get(String(value)))
+        }
+        if (typeof timestampMs === 'number' && Number.isFinite(timestampMs) && typeof baseTimestampMs === 'number' && Number.isFinite(baseTimestampMs)) {
+          return formatRelativeRunTime(Math.max(0, timestampMs - baseTimestampMs))
+        }
+        return value !== undefined ? String(value) : ''
+      }
+      if (value !== undefined) return String(value)
+      if (typeof timestampMs === 'number' && Number.isFinite(timestampMs)) {
+        return new Date(timestampMs).toLocaleTimeString()
+      }
+      return ''
+    }
+    if (!sharedCursor) {
+      const latestPoint = displayedCharts
+        .map(chart => chartDataFor(chart))
+        .find(series => series.length > 0)?.slice(-1)[0]
+        ?? latest
+      return formatTimeHeaderValue(latestPoint?.time, latestPoint?.timestampMs)
+    }
+    return formatTimeHeaderValue(sharedCursor.label, sharedCursor.timestampMs)
+  }
+
+  const renderGraphCursorDetailsPanel = () => {
+    const headerLabel = awaitingMetrics ? '' : formatCursorHeaderLabel()
+    const statusLabel = awaitingMetrics
+      ? 'Live latest'
+      : sharedCursor
+        ? (isCursorHeld ? 'Held cursor' : 'Cursor')
+        : 'Live latest'
+
+    return (
+      <section className="command-cursor-details" aria-label="Graph cursor details">
+        <div className="command-cursor-details-header">
+          <div className="command-cursor-details-status">
+            <span className={`command-cursor-details-badge${!awaitingMetrics && sharedCursor ? (isCursorHeld ? ' held' : ' active') : ''}`}>
+              {statusLabel}
+            </span>
+            {headerLabel && (
+              <strong className="command-cursor-details-time">{headerLabel}</strong>
+            )}
+          </div>
+          {!awaitingMetrics && isCursorHeld && onClearHeldCursor && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost command-cursor-follow-btn"
+              onClick={onClearHeldCursor}
+            >
+              Follow live
+            </button>
+          )}
+        </div>
+        {!awaitingMetrics && !sharedCursor && (
+          <p className="command-cursor-details-hint">
+            Hover any graph to inspect values here without chart overlays.
+          </p>
+        )}
+        {awaitingMetrics ? (
+          <p className="command-cursor-details-empty">Awaiting metrics for the selected groups or time window.</p>
+        ) : displayedCharts.length === 0 ? (
+          <p className="command-cursor-details-empty">No visible graphs on this page.</p>
+        ) : (
+          <div className="command-cursor-details-cards">
+            {displayedCharts.map(chart => {
+              const title = displayTitleForChart(chart)
+              const formattedTitle = chartTimeAxisPresentation(title, chartTimeUnit).label
+              const isHovered = hoveredChartId !== null ? hoveredChartId === chart.id : sharedCursor?.chartId === chart.id
+
+              if (isStatTileChart(chart)) {
+                const statText = chart.statValue?.error
+                  ? chart.statValue.error
+                  : chart.statValue?.value !== undefined
+                    ? `${chart.statValue.value}${chart.statValue.unit ? ` ${chart.statValue.unit}` : ''}`
+                    : 'n/a'
+                return (
+                  <article key={chart.id} className={`command-cursor-details-card${isHovered ? ' is-hovered' : ''}`}>
+                    <header className="command-cursor-details-card-title">{formattedTitle}</header>
+                    <div className="command-cursor-details-note">{statText}</div>
+                  </article>
+                )
+              }
+
+              if (chart.importedError) {
+                return (
+                  <article key={chart.id} className={`command-cursor-details-card${isHovered ? ' is-hovered' : ''}`}>
+                    <header className="command-cursor-details-card-title">{formattedTitle}</header>
+                    <div className="command-cursor-details-note">{chart.importedError}</div>
+                  </article>
+                )
+              }
+
+              if (isLoadImpactHeatmapChart(chart)) {
+                return (
+                  <article key={chart.id} className={`command-cursor-details-card${isHovered ? ' is-hovered' : ''}`}>
+                    <header className="command-cursor-details-card-title">{formattedTitle}</header>
+                    <div className="command-cursor-details-note">
+                      Inspect cells directly on the heatmap, or switch Under Load display to Graphs.
+                    </div>
+                  </article>
+                )
+              }
+
+              if (isPanelChart(chart) || chart.importedPanel?.kind === 'table' || chart.importedPanel?.kind === 'heatmap') {
+                return (
+                  <article key={chart.id} className={`command-cursor-details-card${isHovered ? ' is-hovered' : ''}`}>
+                    <header className="command-cursor-details-card-title">{formattedTitle}</header>
+                    <div className="command-cursor-details-note">Interactive panel</div>
+                  </article>
+                )
+              }
+
+              const rawChartData = chartDataFor(chart)
+              const isLoadImpact = isLoadImpactChart(chart) || isLoadImpactPercentilesChart(chart)
+              const samplePoint = sharedCursor
+                ? resolveSharedCursorPoint(rawChartData, sharedCursor, { axis: isLoadImpact ? 'vusers' : 'time' })
+                : rawChartData[rawChartData.length - 1]
+              const metricRows = metricRowsForChart(chart)
+              const visibleMetricKeys = visibleMetricKeysForChart(chart, metricRows)
+              const showTargetTps = surface === 'command-center'
+                && chart.id === 'tps'
+                && rawChartData.some(point => typeof point.targetTps === 'number' && Number.isFinite(point.targetTps))
+              const seriesItems: Array<{ key: string; label: string; color: string; valueText: string }> = []
+
+              for (const row of metricRows) {
+                if (!visibleMetricKeys.includes(row.key)) continue
+                const rawValue = samplePoint?.[row.key]
+                  ?? (!sharedCursor && chart.id === 'network_latency' ? latencyLatestValues[row.key] : undefined)
+                if (rawValue === undefined || rawValue === null) continue
+                seriesItems.push({
+                  key: row.key,
+                  label: row.label,
+                  color: row.color,
+                  valueText: formatCursorDetailsValue(rawValue, row.unit, isLoadImpact),
+                })
+              }
+
+              if (showTargetTps && samplePoint?.targetTps !== undefined && Number.isFinite(samplePoint.targetTps)) {
+                seriesItems.push({
+                  key: 'targetTps',
+                  label: 'Target',
+                  color: 'var(--text-secondary)',
+                  valueText: formatCursorDetailsValue(samplePoint.targetTps, undefined, false),
+                })
+              }
+
+              const bounded = boundedChartItems(seriesItems, MAX_CHART_TOOLTIP_ITEMS)
+              return (
+                <article
+                  key={chart.id}
+                  data-details-chart-id={chart.id}
+                  className={`command-cursor-details-card${isHovered ? ' is-hovered' : ''}`}
+                >
+                  <header className="command-cursor-details-card-title">{formattedTitle}</header>
+                  {bounded.items.length === 0 ? (
+                    <div className="command-cursor-details-note">No sample at this point</div>
+                  ) : (
+                    <dl className="command-cursor-details-series">
+                      {bounded.items.map(item => (
+                        <div key={item.key} className="command-cursor-details-row">
+                          <dt>
+                            <span className="command-cursor-details-swatch" style={{ background: item.color }} aria-hidden="true" />
+                            <span>{item.label}</span>
+                          </dt>
+                          <dd>{item.valueText}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                  {bounded.omitted > 0 && (
+                    <div className="command-cursor-details-overflow">
+                      +{bounded.omitted} more visible series
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </section>
+    )
+  }
+
   return (
     <>
       {showLoadImpact && (
@@ -2880,6 +3293,11 @@ export default function TestExecutionCharts({
           subtitle="Performance and resource behavior grouped by active VUser load."
           emptyMessage="Load impact appears after live metrics include active VUsers and performance or resource samples."
         />
+      )}
+
+      {externalDetailsTarget && createPortal(
+        renderGraphCursorDetailsPanel(),
+        externalDetailsTarget,
       )}
 
       {externalControlsTarget && createPortal(
@@ -2978,7 +3396,7 @@ export default function TestExecutionCharts({
         <Suspense fallback={null}><LiveLLMChartSignals latestMetrics={latestMetrics} latest={latest} showTiles={!enableGraphGroupTabs || activeGraphGroupTab === 'llm'} /></Suspense>
       </LazyLoadBoundary>}
 
-      {paginateGraphs && displayModeCharts.length > 0 && (
+      {!awaitingMetrics && paginateGraphs && displayModeCharts.length > 0 && (
         <nav className="archive-pagination-bar graph-pagination-bar" aria-label="Graph pages">
           <span className="archive-pagination-copy" aria-live="polite">
             Graphs {graphPageStart + 1}–{Math.min(graphPageStart + graphPageSize, displayModeCharts.length)} of {displayModeCharts.length} · Page {graphPageIndex + 1} of {graphPageCount}
@@ -3002,7 +3420,9 @@ export default function TestExecutionCharts({
         </nav>
       )}
 
-      {displayModeCharts.length === 0 ? (
+      {awaitingMetrics ? (
+        <div className="chart-empty-state" role="status" aria-live="polite">Awaiting metrics</div>
+      ) : displayModeCharts.length === 0 ? (
         <div className="charts-empty">
           <span>{
             activeGraphGroupTab === 'prometheus' && prometheusLoading
@@ -3237,12 +3657,61 @@ export default function TestExecutionCharts({
               chartTitleWithOverlays(chart, visibleOverlayKeysForTitle),
               chartTimeUnit,
             ).label
+            const shownSlaTransactionNames = chart.id === SLA_MISSES_CHART_ID
+              ? visibleMetricKeys.flatMap(key => {
+                  const name = transactionChartSeriesName(key)
+                  return name ? [name] : []
+                })
+              : []
+            const slaBreachBudget = chart.id === SLA_MISSES_CHART_ID
+              ? resolveSharedSlaBreachBudgetPct(
+                  shownSlaTransactionNames,
+                  slaPoliciesByGroup,
+                  latestMetrics?.transaction_response_time_sla,
+                )
+              : undefined
+            const singleTxLatencyTarget = resolveSingleTransactionLatencyTarget(
+              chart,
+              visibleMetricKeys,
+              allTransactionNames,
+              slaPoliciesByGroup,
+              latestMetrics?.transaction_response_time_sla,
+              visibleOverlayKeysForTitle,
+            )
+            const singleTxLatencyTargetY = singleTxLatencyTarget
+              ? (chartTimeUnit === 'seconds' ? singleTxLatencyTarget.thresholdMs / 1000 : singleTxLatencyTarget.thresholdMs)
+              : undefined
+            const singleTxLatencyTargetLabel = singleTxLatencyTarget
+              ? (chartTimeUnit === 'seconds'
+                  ? `SLA ≤ ${Number((singleTxLatencyTarget.thresholdMs / 1000).toFixed(3)).toLocaleString()} s`
+                  : `SLA ≤ ${singleTxLatencyTarget.thresholdMs.toLocaleString()} ms`)
+              : undefined
             const baseChartMargin = chartMarginForOverlayKeys(visibleOverlayKeysForTitle, commandCenterSurface) ?? {}
             const chartMargin = chart.id === 'network_latency' && routeLatencyMode === 'stability' && visibleMetricKeys.includes(routeLatencySuccessRateKey)
               ? { ...baseChartMargin, right: Math.max(baseChartMargin.right ?? 0, commandCenterSurface ? 4 : 70) }
               : baseChartMargin
             const metricAxisIdForChart = metricYAxisId(chart, visibleMetricKeys)
             const showMetric = (key: string) => visibleMetricKeys.includes(key)
+            // A limit is drawn only beside the series it judges, and on the success axis only while that axis exists.
+            // Hidden series are dropped before the three-line cap, so they never take a visible line's place.
+            const routeLatencySlaLines = chart.type === 'line-network' && metricSlaLines?.length
+              ? visibleMetricSlaChartLines(
+                  metricSlaLines,
+                  routeLatencyMode,
+                  { key: activeRouteLatencyKey, name: activeRouteLatencyKey ? routeLatencyTargetNameForKey(activeRouteLatencyKey) : undefined },
+                  line => {
+                    if (routeLatencyMode === 'total') {
+                      // A pinned line belongs beside its own target's series, and only while that series is shown.
+                      if (line.targetKey) return visibleMetricKeys.includes(line.targetKey)
+                      if (line.targetName) return visibleMetricKeys.some(key => isRouteLatencyTotalSeriesKey(key) && routeLatencyTargetNameForKey(key) === line.targetName)
+                      return visibleMetricKeys.length > 0
+                    }
+                    if (line.series === 'success') return visibleMetricKeys.includes(routeLatencySuccessRateKey)
+                    if (!activeRouteLatencyKey) return false
+                    return visibleMetricKeys.includes(line.series === 'total' ? activeRouteLatencyKey : routeLatencyDetailSeriesKey(activeRouteLatencyKey, line.series))
+                  },
+                ).map(line => ({ ...line, label: chartTimeUnit === 'seconds' && line.labelSeconds ? line.labelSeconds : line.label }))
+              : []
             const showDetails = expandedChart === chart.id || (commandCenterSurface ? showGraphTableRows : chartDensity === 'standard')
             const accessibleTableId = chartDomIdFor(chart.id, 'data-table')
             const visibleRowsForA11y = metricRows.filter(row => visibleMetricKeys.includes(row.key))
@@ -3416,7 +3885,7 @@ export default function TestExecutionCharts({
                 {renderMetricAxis(chart, visibleMetricKeys, metricAxisDomain)}
                 {renderOverlayAxes(chart, visibleMetricKeys)}
                 {renderLoadImpactTooltip(chart)}
-                {renderSharedCursor(displayChartData, metricAxisIdForChart)}
+                {renderSharedCursor(displayChartData, metricAxisIdForChart, 'vusers')}
                 {renderChartGradientDefs(chart, metricRows, visibleMetricKeys)}
                 {showGradientUnderlays && renderGradientUnderlays(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {metricRows
@@ -3457,7 +3926,7 @@ export default function TestExecutionCharts({
                 {renderMetricAxis(chart, visibleMetricKeys, metricAxisDomain)}
                 {renderOverlayAxes(chart, visibleMetricKeys)}
                 {renderLoadImpactTooltip(chart)}
-                {renderSharedCursor(displayChartData, metricAxisIdForChart)}
+                {renderSharedCursor(displayChartData, metricAxisIdForChart, 'vusers')}
                 <Legend verticalAlign="bottom" itemSorter={preserveChartItemOrder} />
                 {metricRows
                   .filter(row => !overlayMetricKeysForChart(chart).includes(row.key as OverlayMetricKey))
@@ -3554,6 +4023,36 @@ export default function TestExecutionCharts({
                 {showTargetTpsLine && (
                   <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey="targetTps" name="Target" stroke="var(--text-secondary)" dot={false} strokeWidth={1.75} strokeDasharray="5 3" connectNulls isAnimationActive={false} />
                 )}
+                {slaBreachBudget && (
+                  <ReferenceLine
+                    yAxisId={metricAxisIdForChart}
+                    y={slaBreachBudget.maxMissPct}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: `Budget (${formatFixed(slaBreachBudget.maxMissPct, slaBreachBudget.maxMissPct % 1 === 0 ? 0 : 2)}%)`,
+                      position: 'insideTopRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
+                {singleTxLatencyTargetY !== undefined && singleTxLatencyTargetLabel && (
+                  <ReferenceLine
+                    yAxisId={metricAxisIdForChart}
+                    y={singleTxLatencyTargetY}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: singleTxLatencyTargetLabel,
+                      position: 'insideTopRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
@@ -3621,6 +4120,21 @@ export default function TestExecutionCharts({
                     )
                   })}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
+                {singleTxLatencyTargetY !== undefined && singleTxLatencyTargetLabel && (
+                  <ReferenceLine
+                    yAxisId={metricAxisIdForChart}
+                    y={singleTxLatencyTargetY}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: singleTxLatencyTargetLabel,
+                      position: 'insideTopRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
                   <ReferenceArea yAxisId={metricAxisIdForChart} x1={refAreaLeft} x2={refAreaEnd} strokeOpacity={0.25} fill="var(--accent)" fillOpacity={0.12} />
@@ -3726,6 +4240,22 @@ export default function TestExecutionCharts({
                       isAnimationActive={false}
                     />
                   ))}
+                {routeLatencySlaLines.map((line, index) => (
+                  <ReferenceLine
+                    key={`sla-${line.key}`}
+                    yAxisId={line.axis === 'right' ? 'successRate' : metricAxisIdForChart}
+                    y={line.y}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: line.label,
+                      position: index % 2 === 0 ? 'insideTopRight' : 'insideBottomRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                ))}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
@@ -3750,10 +4280,10 @@ export default function TestExecutionCharts({
                 <Legend itemSorter={preserveChartItemOrder} />
                 {renderChartGradientDefs(chart, metricRows, visibleMetricKeys)}
                 {showGradientUnderlays && renderGradientUnderlays(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
-                {showMetric('netSent') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netSent')} name="Net Egress" stroke="var(--chart-1)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
-                {showMetric('netRecv') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netRecv')} name="Net Ingress" stroke="var(--chart-2)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
-                {showMetric('diskRead') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskRead')} name="Disk Read" stroke="var(--chart-3)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
-                {showMetric('diskWrite') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskWrite')} name="Disk Write" stroke="var(--chart-6)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
+                {showMetric('netSent') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netSent')} name="Net egress" stroke="var(--chart-1)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
+                {showMetric('netRecv') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netRecv')} name="Net ingress" stroke="var(--chart-2)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
+                {showMetric('diskRead') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskRead')} name="Disk read" stroke="var(--chart-3)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
+                {showMetric('diskWrite') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskWrite')} name="Disk write" stroke="var(--chart-6)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
@@ -3764,7 +4294,7 @@ export default function TestExecutionCharts({
                   </ResponsiveContainer>
                   )}
                 </div>
-                {renderAccessibleMetricsTable(metricRows, visibleMetricKeys, chartTitle, accessibleTableId, metricSummaries)}
+                {renderAccessibleMetricsTable(metricRows, visibleMetricKeys, chartTitle, accessibleTableId, metricSummaries, routeLatencySlaLines)}
 
           {(chart.type === 'line-multi' || chart.type === 'line-impact') && renderLineMultiSeriesLegend(chart, metricRows, visibleMetricKeys)}
           {isLoadImpactChart(chart) && (chart.loadImpactGroupNames?.length ?? 0) > 0 && renderLineMultiSeriesLegend(chart, metricRows, visibleMetricKeys)}
@@ -3777,26 +4307,17 @@ export default function TestExecutionCharts({
           })}
         </div>
       )}
-      {chartDrawerOpen && (
-        <DialogLayer><div className="charts-config-drawer-layer">
-          <button
-            type="button"
-            className="charts-config-backdrop"
-            aria-label="Close graph configuration"
-            onClick={() => setChartDrawerOpen(false)}
-          />
-          <aside ref={chartDrawerRef} className="charts-config-drawer" role="dialog" aria-modal="true" aria-label="Graph configuration">
-            <div className="charts-config-drawer-header">
-              <div>
-                <h3>Graph Configuration</h3>
-                <p>{externalControlsTarget ? 'Choose graph cards for runtime graphs.' : 'Choose graph cards, presets, density, and time display for runtime graphs.'}</p>
-              </div>
-              <button ref={chartDrawerCloseButtonRef} type="button" className="btn btn-secondary btn-sm" onClick={() => setChartDrawerOpen(false)}>Close</button>
-            </div>
-            {renderChartConfigurationPanel()}
-          </aside>
-        </div></DialogLayer>
-      )}
+      <SlideOverDrawer
+        open={chartDrawerOpen}
+        headerTag="h3"
+        widthPx={460}
+        className="charts-config-drawer"
+        title="Graph configuration"
+        subtitle={externalControlsTarget ? 'Choose graph cards for runtime graphs.' : 'Choose graph cards, presets, density, and time display for runtime graphs.'}
+        onClose={() => setChartDrawerOpen(false)}
+      >
+        {renderChartConfigurationPanel()}
+      </SlideOverDrawer>
       {contextChart && chartMenu && (
         <div
           ref={chartMenuRef}

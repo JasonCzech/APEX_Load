@@ -7,8 +7,17 @@ import DashboardLandingSummary from './DashboardLandingSummary'
 import { buildDashboardAttention, dashboardAcceptance, emptyRunFilters, filterDashboardRuns, pendingRunDetail, runReference, type RunFilters } from './dashboardLandingModel'
 import { rcaSummaryLine, rcaValidityLabel } from './rca/rcaModel'
 import { formatDurationDisplay } from '../utils/timeUtils'
-import PanelToggle from "./ux/PanelToggle"
 import { handleTabKey } from './tabKeyboard'
+import DashboardRightRail, {
+  type DashboardSnapshotAudience,
+  type HealthData,
+  type ReleaseTrendStats,
+} from './DashboardRightRail'
+import {
+  getDashboardDefaultHelpTopic,
+  getDashboardHelpTopic,
+} from './dashboardHelpCatalog'
+import { useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
 import { MISSING_VALUE, reportAcceptance, formatReportPercent } from './runReport/reportPresentation'
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type CSSProperties } from 'react'
 import { type WebSocketConnectionState } from '../hooks/useWebSocket'
@@ -19,7 +28,8 @@ import { useProject } from '../hooks/useProject'
 import { TestSummary, MetricsHistoryPoint, Release, RunArchiveReport, GroupLiveMetrics } from '../types'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
-import { readStoredStringArrayRecord, removeStoredItem, writeStoredJSON } from '../utils/browserStorage'
+import { readStoredString, readStoredStringArrayRecord, removeStoredItem, writeStoredJSON, writeStoredString } from '../utils/browserStorage'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { isCompletedTestStatus, isLiveTestStatus, isPendingTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { runtimeBrowserSettings } from './runtimeSettingsModel'
@@ -55,25 +65,13 @@ interface Props {
   snapshotAudience?: DashboardSnapshotAudience
 }
 
-interface HealthData {
-  status: string
-  version: string
-  ws_clients: number
-  test_count: number
-  capacity_availability?: {
-    effective_available_generators?: number
-    configured_available_generators?: number
-    source?: string
-    warnings?: string[] | null
-  }
-}
+export type { DashboardSnapshotAudience }
 
 type CardMetricKey = 'tps' | 'avg_response_ms' | 'error_pct' | 'active_vusers'
 type DashboardTabKey = 'activity' | 'active' | 'performance' | 'releaseTrend'
 type SortDirection = 'asc' | 'desc'
 type PerformanceSortField = 'run' | 'completed' | 'peak_tps' | 'avg_ms' | 'errors' | 'sla' | 'complete'
 type ActivitySortField = 'run' | 'status' | 'vusers' | 'duration' | 'transactions' | 'date'
-export type DashboardSnapshotAudience = 'admin' | 'user'
 
 
 interface ActiveGroupMetricRow {
@@ -95,62 +93,6 @@ interface PerformanceTrendEntry {
   runtimeSummary: string | null
 }
 
-interface ReleaseTrendStats {
-  slaBreaches: number
-  avgCompleteness: number
-  peakVUsers: number
-  maxCPU: number
-  maxMemoryMB: number
-  telemetryBreached: number
-  invalidRuns: number
-  suspectRuns: number
-}
-
-interface SnapshotStatProps {
-  label: string
-  value: string | number
-  tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
-  onClick?: () => void
-}
-
-interface ReleaseSnapshotPanelProps {
-  open: boolean
-  audience: DashboardSnapshotAudience
-  activeRelease: Release | null | undefined
-  releaseOptions: Release[]
-  releaseStats: {
-    completed: number
-    failed: number
-    aborted: number
-    archived: number
-    totalTx: number
-  }
-  dashboardStats: {
-    completed: number
-    aborted: number
-    active: number
-    activeThroughput: string | undefined
-    avgError: number | undefined
-  }
-  latestReleaseRun: TestSummary | undefined
-  releaseTrendStats: ReleaseTrendStats
-  health: HealthData | null
-  statusLabel: string
-  healthUpdatedAt: number | null
-  statusColor: string
-  activeTests: TestSummary[]
-  pendingTests: TestSummary[]
-  testDataReady: boolean
-  onToggle: () => void
-  onReleaseChange: (release: Release) => void
-  onLatestResult: () => void
-  onPrimaryActiveRun: () => void
-  onPendingRun: (id?: string) => void
-  onResults: () => void
-  onMonitoring: () => void
-  onNewTest: () => void
-}
-
 interface DashboardTestListState {
   scopeReady: boolean
   ready: boolean
@@ -163,8 +105,26 @@ interface DashboardTestListState {
 const ARCHIVE_REPORT_BATCH_LIMIT = 50
 const EMPTY_DASHBOARD_TESTS: TestSummary[] = []
 const DASHBOARD_ATTENTION_DISMISSALS_KEY = 'apexload.dashboard.dismissedAttention'
+const DASHBOARD_RELEASE_PANEL_OPEN_KEY = 'apexload.dashboard.releasePanelOpen'
 const MAX_DASHBOARD_ATTENTION_SCOPES = 20
 const MAX_DASHBOARD_DISMISSALS_PER_SCOPE = 100
+
+function primaryLinkClick(callback: (() => void) | undefined, stopPropagation = false) {
+  return (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (stopPropagation) event.stopPropagation()
+    if (!callback || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+    event.preventDefault()
+    callback()
+  }
+}
+
+function scopedDashboardHref(target: string): string {
+  return preserveWorkspaceScopeHref(target, typeof window !== 'undefined' ? window.location.hash : '')
+}
+
+function readStoredReleasePanelOpen(): boolean {
+  return readStoredString(DASHBOARD_RELEASE_PANEL_OPEN_KEY) !== 'false'
+}
 
 const tableBottomGutterPx = 24
 const tableMinimumViewportHeightPx = 80
@@ -373,18 +333,14 @@ function formatActiveThroughput(rates: Array<{ population: LivePopulation; rate:
   return (['requests', 'transactions'] as const).flatMap(population => sums.has(population) ? [`${formatOptionalNumber(sums.get(population), 1)} ${population === 'requests' ? 'req/s' : 'TPS'}`] : []).join(' · ')
 }
 
-function getHistoryMetric(point: MetricsHistoryPoint, metric: CardMetricKey) {
-  switch (metric) {
-    case 'avg_response_ms':
-      return Number(point.avgMs || 0)
-    case 'error_pct':
-      return Number(point.errorPct || 0)
-    case 'active_vusers':
-      return Number(point.vusers || 0)
-    case 'tps':
-    default:
-      return Number(point.tps || 0)
-  }
+// A value the interval did not measure (null, or NaN on a spacer) is a gap
+// on the card's sparkline, not 0.
+function getHistoryMetric(point: MetricsHistoryPoint, metric: CardMetricKey): number | null {
+  const value = metric === 'avg_response_ms' ? point.avgMs
+    : metric === 'error_pct' ? point.errorPct
+      : metric === 'active_vusers' ? point.vusers
+        : point.tps
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 function useBottomBoundedTable(dependencySignature: string) {
@@ -411,7 +367,7 @@ function useBottomBoundedTable(dependencySignature: string) {
     // The dashboard scrolls inside .main-content, not necessarily the window.
     document.addEventListener('scroll', updateMaxHeight, { capture: true, passive: true })
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateMaxHeight)
-    const column = ref.current?.closest('.dash-main-column')
+    const column = ref.current?.closest('.workspace-companion-main')
     if (column) observer?.observe(column)
     // Summary and status content above the column can change its position.
     const page = ref.current?.closest('.dash')
@@ -426,27 +382,6 @@ function useBottomBoundedTable(dependencySignature: string) {
 
   const style = maxHeight === null ? undefined : ({ '--dashboard-table-max-height': `${maxHeight}px` } as CSSProperties)
   return { ref, style }
-}
-
-function SnapshotStat({ label, value, tone = 'neutral', onClick }: SnapshotStatProps) {
-  const className = `release-panel-stat tone-${tone}${onClick ? ' is-actionable' : ''}`
-  const content = (
-    <>
-      {/* Values are ellipsized in the narrow grid; the title keeps the full text reachable. */}
-      <span className="release-panel-stat-value" title={typeof value === 'string' || typeof value === 'number' ? String(value) : undefined}>{value}</span>
-      <span className="release-panel-stat-label">{label}</span>
-    </>
-  )
-
-  if (onClick) {
-    return (
-      <button type="button" className={className} onClick={onClick}>
-        {content}
-      </button>
-    )
-  }
-
-  return <div className={className}>{content}</div>
 }
 
 function DashboardTestListStatus({ scopeReady, ready, loading, refreshing, error, onRefresh }: DashboardTestListState) {
@@ -494,146 +429,6 @@ function DashboardTestListStatus({ scopeReady, ready, loading, refreshing, error
   }
 
   return null
-}
-
-function ReleaseSnapshotPanel({
-  open,
-  audience,
-  activeRelease,
-  releaseOptions,
-  releaseStats,
-  dashboardStats,
-  latestReleaseRun,
-  releaseTrendStats,
-  health,
-  statusLabel,
-  healthUpdatedAt,
-  statusColor,
-  activeTests,
-  pendingTests,
-  testDataReady,
-  onToggle,
-  onReleaseChange,
-  onLatestResult,
-  onPrimaryActiveRun,
-  onPendingRun,
-  onResults,
-  onMonitoring,
-  onNewTest,
-}: ReleaseSnapshotPanelProps) {
-  const panelId = 'dashboard-release-snapshot-panel'
-  const completedRunCount = releaseStats.completed + releaseStats.failed + releaseStats.aborted
-  const archivesReady = `${releaseStats.archived}/${completedRunCount}`
-  const generatorCapacity = health?.capacity_availability
-  const effectiveGenerators = generatorCapacity?.effective_available_generators
-  const configuredGenerators = generatorCapacity?.configured_available_generators ?? effectiveGenerators
-  const generatorAvailability = typeof effectiveGenerators === 'number'
-    ? `${effectiveGenerators}/${configuredGenerators ?? effectiveGenerators}`
-    : '—'
-  const releaseName = activeRelease?.name || 'All releases'
-  const panelModeLabel = audience === 'admin' ? 'Operations snapshot' : 'Release Quality'
-  const latestStatus = latestReleaseRun ? `${latestReleaseRun.name} · ${latestReleaseRun.status}` : 'No completed runs'
-  const qualityTone = releaseStats.failed > 0 || releaseTrendStats.slaBreaches > 0 ? 'warning' : 'success'
-
-  return (
-    <aside className={`dash-release-panel ${open ? 'is-open' : 'is-collapsed'}`} aria-label="Release snapshot panel">
-      <PanelToggle side="end" className="release-panel-rail" expanded={false} panelName="Release snapshot" controls={panelId} onToggle={onToggle} hidden={open} />
-
-      <section id={panelId} className="release-panel-card" hidden={!open}>
-        <div className="release-panel-header">
-          <div>
-            <span className="release-panel-eyebrow">{panelModeLabel}</span>
-            <h3>Release Snapshot</h3>
-            <p>{releaseName}</p>
-          </div>
-          <PanelToggle side="end" className="release-panel-toggle" expanded panelName="Release snapshot" controls={panelId} onToggle={onToggle} />
-        </div>
-
-        <div className="dash-release-selector release-panel-selector" role="group" aria-label="Dashboard release selector">
-          {releaseOptions.length === 0 ? (
-            <span className="dash-release-selector-empty">No releases</span>
-          ) : releaseOptions.map(release => (
-            <button
-              key={release.id}
-              type="button"
-              className={`dash-release-option ${activeRelease?.id === release.id ? 'active' : ''}`}
-              aria-current={activeRelease?.id === release.id ? 'true' : undefined}
-              title={release.name}
-              onClick={() => onReleaseChange(release)}
-            >
-              {release.name}
-            </button>
-          ))}
-        </div>
-
-        {testDataReady && (
-          <div className="release-panel-stat-grid shared">
-            <SnapshotStat label="Latest result" value={latestReleaseRun ? latestReleaseRun.name : 'No runs'} tone="accent" onClick={onLatestResult} />
-            <SnapshotStat label="Failed runs" value={releaseStats.failed} tone={releaseStats.failed > 0 ? 'danger' : 'success'} onClick={onResults} />
-            <SnapshotStat label="Archives ready" value={archivesReady} onClick={onResults} />
-            <SnapshotStat label="Archive records" value={releaseStats.totalTx.toLocaleString()} onClick={onResults} />
-            <SnapshotStat label="Current throughput" value={dashboardStats.active ? dashboardStats.activeThroughput ?? MISSING_VALUE : 'Idle'} onClick={onPrimaryActiveRun} />
-            {/* A rate, not a status: with nothing running there is no value to show. */}
-            <SnapshotStat label="Live error rate (active runs)" value={dashboardStats.active ? formatOptionalPercent(dashboardStats.avgError, 2) : MISSING_VALUE} tone={(dashboardStats.avgError ?? 0) > 0 ? 'danger' : 'neutral'} onClick={onPrimaryActiveRun} />
-          </div>
-        )}
-
-        {testDataReady && (
-          <div className="release-panel-status-strip" aria-label="Run status summary">
-            <SnapshotStat label="Completed" value={dashboardStats.completed} tone="success" onClick={onResults} />
-            <SnapshotStat label="Aborted" value={dashboardStats.aborted} tone="warning" onClick={onResults} />
-            <SnapshotStat label="Active Now" value={dashboardStats.active} tone="accent" onClick={onPrimaryActiveRun} />
-          </div>
-        )}
-
-        {testDataReady && (
-          audience === 'admin' ? (
-            <div className="release-panel-section" aria-label="Operations activity">
-              <div className="release-panel-section-header">
-                <h4>Operations Activity</h4>
-                <span>{activeTests.length} live · {pendingTests.length} queued</span>
-              </div>
-              <p className="dashboard-context-note">System-wide health · last successful check: {healthUpdatedAt ? new Date(healthUpdatedAt).toLocaleTimeString() : 'Not available'}</p>
-              <div className="release-panel-detail-grid">
-                <SnapshotStat label="API Health" value={statusLabel} tone={statusColor === 'healthy' ? 'success' : statusColor === 'offline' ? 'danger' : 'warning'} onClick={onMonitoring} />
-                <SnapshotStat label="Load generators ready" value={generatorAvailability} onClick={onMonitoring} />
-                <SnapshotStat label="WebSocket Clients" value={health?.ws_clients ?? '—'} />
-                <SnapshotStat label="Pending Runs" value={pendingTests.length} tone={pendingTests.length > 0 ? 'warning' : 'neutral'} onClick={() => onPendingRun(pendingTests[0]?.id)} />
-              </div>
-              <div className="release-panel-actions" aria-label="Release operations links">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onMonitoring}>Monitoring</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onNewTest}>New run</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onResults}>Results</button>
-              </div>
-            </div>
-          ) : (
-            <div className="release-panel-section" aria-label="Release quality">
-              <div className="release-panel-section-header">
-                <h4>Release Quality</h4>
-                <span>{latestReleaseRun ? latestReleaseRun.status : 'No result'}</span>
-              </div>
-              <div className="release-panel-detail-grid">
-                <SnapshotStat label="SLA Breaches" value={releaseTrendStats.slaBreaches} tone={releaseTrendStats.slaBreaches > 0 ? 'danger' : 'success'} onClick={onResults} />
-                <SnapshotStat label="Avg Completeness" value={`${formatNumber(releaseTrendStats.avgCompleteness, 0)}%`} tone={qualityTone} onClick={onResults} />
-                <SnapshotStat label="Peak VUsers" value={releaseTrendStats.peakVUsers.toLocaleString()} />
-                <SnapshotStat label="Telemetry Breaches" value={releaseTrendStats.telemetryBreached} tone={releaseTrendStats.telemetryBreached > 0 ? 'warning' : 'success'} onClick={onResults} />
-                <SnapshotStat label="Invalid / Suspect Runs" value={`${releaseTrendStats.invalidRuns} / ${releaseTrendStats.suspectRuns}`} tone={releaseTrendStats.invalidRuns > 0 ? 'danger' : releaseTrendStats.suspectRuns > 0 ? 'warning' : 'success'} onClick={onResults} />
-                <SnapshotStat label="Max CPU" value={`${formatNumber(releaseTrendStats.maxCPU, 1)}%`} />
-                <SnapshotStat label="Max Memory" value={`${formatNumber(releaseTrendStats.maxMemoryMB, 0)} MB`} />
-              </div>
-              <button type="button" className="release-panel-quality-callout dash-card-button" onClick={onLatestResult}>
-                <span>Latest Outcome</span>
-                <strong>{latestStatus}</strong>
-              </button>
-              <div className="release-panel-actions" aria-label="Release quality links">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onResults}>View Results</button>
-              </div>
-            </div>
-          )
-        )}
-      </section>
-    </aside>
-  )
 }
 
 export default function DashboardPage({ testStatuses, metricsHistory, connectionState, onSelectTest, onOpenTestArchive, onOpenAnalysisReport, onOpenRootCause, onOpenCommandCenter, onNavigate, snapshotAudience = 'admin' }: Props) {
@@ -787,8 +582,19 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
   const [healthUpdatedAt, setHealthUpdatedAt] = useState<number | null>(null)
   const [runFilters, setRunFilters] = useState<RunFilters>(emptyRunFilters)
   const [archiveReports, setArchiveReports] = useState<Record<string, RunArchiveReport | null>>({})
-  const [releasePanelOpen, setReleasePanelOpen] = useState(true)
+  const [userReleasePanelOpen, setUserReleasePanelOpen] = useState<boolean>(readStoredReleasePanelOpen)
+  const [analysisReleasePanelOpen, setAnalysisReleasePanelOpen] = useState(false)
   const [activeDashboardTab, setActiveDashboardTab] = useState<DashboardTabKey>('activity')
+  const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
+  const { callbackRef: helpSelectionCallbackRef } = useWorkspaceHelpSelection(setSelectedHelpTarget)
+  const [loadComparisonHelpContext, setLoadComparisonHelpContext] = useState<{ sourceNote: string }>({ sourceNote: '' })
+  const hasActiveRunFilters = Boolean(
+    runFilters.search.trim()
+    || runFilters.days !== 'all'
+    || runFilters.status !== 'all'
+    || runFilters.evidence !== 'all'
+    || runFilters.acceptance !== 'all',
+  )
   const [performanceSort, setPerformanceSort] = useState<{ field: PerformanceSortField; direction: SortDirection }>({ field: 'completed', direction: 'desc' })
   const [activitySort, setActivitySort] = useState<{ field: ActivitySortField; direction: SortDirection }>({ field: 'date', direction: 'desc' })
   const [trendDownloadError, setTrendDownloadError] = useState('')
@@ -973,8 +779,12 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
 
   const archivedApplicationRuns = useMemo(() => tests.filter(test => isCompletedTestStatus(test.status) && test.archive), [tests])
   const analysisActive = activeDashboardTab === 'performance' || activeDashboardTab === 'releaseTrend'
+  const releasePanelOpen = analysisActive ? analysisReleasePanelOpen : userReleasePanelOpen
   const reportRuns = analysisActive ? archivedApplicationRuns : archivedReleaseRuns
-  useEffect(() => { if (analysisActive) setReleasePanelOpen(false) }, [analysisActive])
+  useEffect(() => {
+    setAnalysisReleasePanelOpen(false)
+    setSelectedHelpTarget(null)
+  }, [activeDashboardTab])
 
   useEffect(() => {
     const missingReports = reportRuns.filter(test => !(test.id in archiveReports))
@@ -1384,12 +1194,14 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
       ))}
     </TabList>
   ), [activeDashboardTab, dashboardTabCounts, pendingTests.length])
+  const dashboardScopeLabel = `${activeApplication?.name || 'Application'} / ${activeRelease?.name || 'All releases'}`
   const dashboardTopbarContribution = useMemo(() => ({
     id: 'dashboard-page',
     title: 'Dashboard',
+    meta: [{ id: 'dashboard-scope', label: dashboardScopeLabel }],
     controls: dashboardTabControls,
     priority: 10,
-  }), [dashboardTabControls])
+  }), [dashboardScopeLabel, dashboardTabControls])
 
   useTopbarContribution(dashboardTopbarContribution)
   const renderPerformanceSortHeader = (field: PerformanceSortField, label: string, className = '') => (
@@ -1400,8 +1212,8 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
       </button>
     </th>
   )
-  const renderActivitySortHeader = (field: ActivitySortField, label: string, className = '') => (
-    <th className={`sortable ${className}`.trim()}>
+  const renderActivitySortHeader = (field: ActivitySortField, label: string, className = '', helpTopic?: string) => (
+    <th className={`sortable ${className}`.trim()} data-help-topic={helpTopic}>
       <button type="button" onClick={() => requestActivitySort(field)}>
         <span>{label}</span>
         <SortIcon active={activitySort.field === field} direction={activitySort.direction} />
@@ -1459,40 +1271,32 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
       <DashboardTestListStatus {...testListState} />
       {connectionState !== 'connected' && <p className="dashboard-context-note" role="status">Live stream: {connectionState}. Run metadata is polled separately; live workload samples may be stale.</p>}
 
-      {testListState.ready && <DashboardLandingSummary compact={analysisActive}
-        releaseName={activeRelease?.name || 'All releases'} completed={releaseCompleted} reports={archiveReports}
-        activeCount={activeTests.length} queuedCount={pendingTests.length} updatedAt={testListUpdatedAt}
-        stale={Boolean(testListState.error)} attention={visibleAttentionItems}
-        attentionLoading={releaseCompleted.some(test => test.archive && !(test.id in archiveReports))}
-        onQueue={() => { setActiveDashboardTab('active') }} onResults={navigateToResults}
-        onDismissAttention={item => dismissAttentionItem(item.id)}
-        onAttention={item => {
-          if (item.destination === 'evidence') { setRunFilters({ ...emptyRunFilters, evidence: 'unavailable' }); setActiveDashboardTab('activity') }
-          else if (item.destination === 'root-cause' && item.testId && onOpenRootCause) onOpenRootCause(item.testId, item.rootCause || {})
-          else if (item.testId) { if (pendingTests.some(test => test.id === item.testId)) navigateToPendingRun(item.testId); else onSelectTest(item.testId) }
-          else navigateToMonitoring()
-        }}
-      />}
+      <div
+        ref={helpSelectionCallbackRef}
+        className={`workspace-companion-layout${!releasePanelOpen ? ' right-rail-collapsed' : ''}`}
+      >
+        <div className="workspace-companion-main">
+          {testListState.ready && <DashboardLandingSummary compact={analysisActive}
+            releaseName={activeRelease?.name || 'All releases'} completed={releaseCompleted} reports={archiveReports}
+            activeCount={activeTests.length} queuedCount={pendingTests.length} updatedAt={testListUpdatedAt}
+            stale={Boolean(testListState.error)} attention={visibleAttentionItems}
+            attentionLoading={releaseCompleted.some(test => test.archive && !(test.id in archiveReports))}
+            onQueue={() => { setActiveDashboardTab('active') }} onResults={navigateToResults}
+            onDismissAttention={item => dismissAttentionItem(item.id)}
+            onAttention={item => {
+              if (item.destination === 'evidence') { setRunFilters({ ...emptyRunFilters, evidence: 'unavailable' }); setActiveDashboardTab('activity') }
+              else if (item.destination === 'root-cause' && item.testId && onOpenRootCause) onOpenRootCause(item.testId, item.rootCause || {})
+              else if (item.testId) { if (pendingTests.some(test => test.id === item.testId)) navigateToPendingRun(item.testId); else onSelectTest(item.testId) }
+              else navigateToMonitoring()
+            }}
+          />}
 
-      <div className={`dash-dashboard-layout ${releasePanelOpen ? 'snapshot-open' : 'snapshot-collapsed'}`}>
-        <div className="dash-main-column">
           <div className="dash-primary-content">
             {!hasTopbarContributionProvider && dashboardTabControls}
 
             <div className="dash-tab-panel" role="tabpanel" aria-label={`${activeDashboardTabLabel} dashboard section`}>
         {testListState.ready && activeDashboardTab === 'performance' && (
           <section className="dash-section dash-performance-trend">
-            <div className="dash-section-heading-row">
-              <h3 className="dash-section-title">Application performance evidence</h3>
-              <div className="dash-section-heading-actions">
-                {performanceTrend.length > 0 && (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={navigateToResults}>
-                    View Results
-                  </button>
-                )}
-                <span className="dash-context-chip">{archivedApplicationRuns.length || 0} archived runs across application releases</span>
-              </div>
-            </div>
             {archiveReportsError && (
               <div className="dash-empty small" role="alert">
                 <span>{archiveReportsError}</span>
@@ -1505,9 +1309,15 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
               </div>
             )}
             {performanceTrend.length === 0 ? (
-              <div className="dash-empty small">
-                <span>No archived performance reports yet</span>
-              </div>
+              <>
+                <div className="dash-section-heading-row">
+                  <h2 className="dash-section-heading-main">Load comparison</h2>
+                  <span className="dash-context-chip">{archivedApplicationRuns.length || 0} archived runs across application releases</span>
+                </div>
+                <div className="dash-empty small">
+                  <span>No archived performance reports yet</span>
+                </div>
+              </>
             ) : (
               <>
                 {activeApplicationId && (
@@ -1520,9 +1330,16 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                     testOptions={loadComparisonTestOptions}
                     selectedTestIds={selectedPerformanceTestIdList}
                     onSelectedTestIdsChange={ids => setSelectedPerformanceTestIds(new Set(ids))}
+                    contextChip={`${archivedApplicationRuns.length || 0} archived runs across application releases`}
+                    headerActions={
+                      <a className="btn btn-secondary btn-sm" href={scopedDashboardHref('#/results')} onClick={primaryLinkClick(navigateToResults)}>
+                        View results
+                      </a>
+                    }
+                    onHelpContextChange={ctx => setLoadComparisonHelpContext({ sourceNote: ctx.sourceNote })}
                   />
                 )}
-                <div className="trend-table-wrap" ref={performanceTableBounds.ref} style={performanceTableBounds.style}>
+                <div className="trend-table-wrap" ref={performanceTableBounds.ref} style={performanceTableBounds.style} data-help-topic="load-archive-table">
                   <table className="trend-table">
                     <thead>
                       <tr>
@@ -1569,17 +1386,14 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                             </label>
                           </td>
                           <td aria-label="Trend actions">
-                            <button
-                              type="button"
+                            <a
                               className="dash-source-link"
                               title={test.name}
-                              onClick={event => {
-                                event.stopPropagation();
-                                (onOpenTestArchive ?? onSelectTest)(test.id)
-                              }}
+                              href={scopedDashboardHref(`#/report/${encodeURIComponent(test.id)}`)}
+                              onClick={primaryLinkClick(() => (onOpenTestArchive ?? onSelectTest)(test.id), true)}
                             >
                               {test.name}
-                            </button>
+                            </a>
                             <span className="trend-run-meta">{runReference(test)} · {releaseNameById.get(test.release_id || '') || test.release_id} · {test.total_vusers} planned VUsers</span>
                             {runtimeSummary && <span className="trend-run-meta">{runtimeSummary}</span>}
                           </td>
@@ -1596,7 +1410,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                           {onOpenTestArchive && (
                             <td aria-label="Trend actions">
                               <div className="trend-row-actions">
-                                <button type="button" className="btn btn-sm btn-primary" aria-label={`View results for ${test.name} (${runReference(test)})`} onClick={event => { event.stopPropagation(); onOpenTestArchive(test.id) }}>View results</button>
+                                <a className="btn btn-sm btn-primary" aria-label={`View results for ${test.name} (${runReference(test)})`} href={scopedDashboardHref(`#/report/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => onOpenTestArchive(test.id), true)}>View results</a>
                               </div>
                             </td>
                           )}
@@ -1612,15 +1426,15 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
 
         {testListState.ready && activeDashboardTab === 'active' && (
           <section className="dash-section">
-            <h3 className="dash-section-title">
+            <h2 className="dash-section-title">
               Active tests
               {stats.active > 0 && <span className="dash-badge pulse">{stats.active}</span>}
-            </h3>
-            {pendingTests.length > 0 && <section className="dashboard-queue" aria-label="Queued runs">
+            </h2>
+            {pendingTests.length > 0 && <section className="dashboard-queue" aria-label="Queued runs" data-help-topic="active-queue">
               <div className="dashboard-summary-heading"><h3>Queued runs ({pendingTests.length})</h3><button type="button" className="btn btn-secondary btn-sm" onClick={() => navigateToPendingRun(pendingTests[0]?.id)}>View queued tests</button></div>
               {pendingTests.map(test => <div className="dashboard-queue-row" key={test.id}>
-                <div><strong>{test.name}</strong><span>{runReference(test)} · {test.queue_position ? `Queue #${test.queue_position}` : test.status}</span><span>{pendingRunDetail(test)}</span></div>
-                <button type="button" className="btn btn-secondary btn-sm" aria-label={`Open queued run ${test.name} (${runReference(test)})`} onClick={() => navigateToPendingRun(test.id)}>Open in Command Center</button>
+                <div><strong>{test.name}</strong><span>{runReference(test)} · {test.queue_position ? `Queue #${test.queue_position}` : test.status}{test.execution_slot !== undefined ? ` · Slot ${test.execution_slot}` : ''}{test.owner_controller_id ? ` (${test.owner_controller_id})` : ''}</span><span>{pendingRunDetail(test)}</span></div>
+                <a className="btn btn-secondary btn-sm" aria-label={`Open in Command Center: ${test.name} (${runReference(test)})`} href={scopedDashboardHref(`#/command-center/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => navigateToPendingRun(test.id))}>Open in Command Center</a>
               </div>)}
             </section>}
             {activeTests.length === 0 && pendingTests.length > 0 ? <p className="dashboard-context-note">No tests currently running. Generator readiness does not guarantee project capacity.</p> : activeTests.length === 0 ? (
@@ -1632,13 +1446,13 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                 </span>
                 <span>No tests currently running</span>
                 <span className="dash-empty-hint">Start a scenario from the New run page</span>
-                <button
-                  type="button"
+                <a
                   className="btn btn-sm btn-primary"
-                  onClick={navigateToNewTest}
+                  href={scopedDashboardHref('#/new-test')}
+                  onClick={primaryLinkClick(navigateToNewTest)}
                 >
                   Start a new run
-                </button>
+                </a>
               </div>
             ) : (
               <div className="dash-active-grid">
@@ -1667,10 +1481,16 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                     <div
                       key={test.id}
                       className="dash-active-card"
+                      data-help-topic="active-run-card"
                     >
                       <div className="dac-header">
                         <div className="dac-title-wrap">
-                          <button type="button" className="btn btn-ghost dac-name" aria-label={`Open live test ${test.name}`} title={test.name} onClick={() => onSelectTest(test.id)}>{test.name}</button>
+                          <a className="dac-name-link" aria-label={`Open live test ${test.name}`} title={test.name} href={scopedDashboardHref(`#/command-center/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => onSelectTest(test.id))}>{test.name}</a>
+                          {test.execution_slot !== undefined && (
+                            <span className="setting-desc" style={{ marginLeft: '0.5rem' }}>
+                              Slot {test.execution_slot}{test.owner_controller_id ? ` · ${test.owner_controller_id}` : ''}
+                            </span>
+                          )}
                         </div>
                         <StatusBadge status={test.status} />
                       </div>
@@ -1718,7 +1538,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                         </div>
                       )}
                       {groupRows.length > 0 && (
-                        <div className="dac-group-table-wrap">
+                        <div className="dac-group-table-wrap" data-help-topic="active-group-table">
                           <table className="dac-group-table" aria-label={`${test.name} group metrics`}>
                             <caption>
                               {throughputLabel(throughputPopulation)} {rateWindow === RECENT_AVERAGE_LABEL ? `averaged over the last ${RECENT_AVERAGE_WINDOW}` : 'from the last sample'}; {population === 'requests' ? 'request' : 'transaction'} error rates and counts {errorCounts?.basis === 'window' ? 'from the last sample' : 'run to date'}.
@@ -1762,7 +1582,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
               </div>
             )}
             {activeTests.length > 0 && aggregateHistory.length > 1 && (
-              <div className="dash-aggregate-chart">
+              <div className="dash-aggregate-chart" data-help-topic="active-aggregate-tps">
                 <button type="button" className="btn btn-ghost btn-sm aggregate-label" onClick={navigateToTests}>Aggregate TPS (active tests)</button>
                 <SeriesChartExport id="active-aggregate" title="Aggregate TPS" rows={aggregateHistory} axes={[{ key: "time", label: "Aligned captured time", value: point => point.timestampMs === undefined ? point.time : new Date(point.timestampMs).toISOString() }]} series={[{ key: "tps", label: "Retained aggregate TPS", unit: "/s" }]} context={{ run_ids: activeTestIds, alignment: "Timestamp buckets; legacy clock-only samples align newest intervals", coverage: "Only retained samples contribute; this is not guaranteed complete fleet coverage" }}><ResponsiveContainer width="100%" height={70}>
                   <AreaChart data={aggregateHistory}>
@@ -1783,14 +1603,14 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
 
         {testListState.ready && activeDashboardTab === 'activity' && (
           <section className="dash-section dash-activity">
-            <div className="dashboard-summary-heading"><h3 className="dash-section-title">Recent completed runs</h3><button type="button" className="btn btn-secondary btn-sm" onClick={navigateToResults}>All results</button></div>
+            <div className="dashboard-summary-heading"><h2 className="dash-section-title">Recent completed runs</h2><button type="button" className="btn btn-secondary btn-sm" onClick={navigateToResults}>All results</button></div>
             {recentTests.length > 0 && <div className="dashboard-run-filters" role="search" aria-label="Filter completed runs">
-              <label>Find a run<input type="search" autoComplete="off" value={runFilters.search} placeholder="Name or run reference" onChange={event => setRunFilters(current => ({ ...current, search: event.target.value }))} /></label>
-              <label>Period<select value={runFilters.days} onChange={event => setRunFilters(current => ({ ...current, days: event.target.value }))}><option value="all">All time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
-              <label>Execution<select value={runFilters.status} onChange={event => setRunFilters(current => ({ ...current, status: event.target.value }))}><option value="all">All states</option><option value="COMPLETE">Complete</option><option value="STOPPED">Stopped by operator</option><option value="FAILED">Failed</option><option value="ABORTED">Aborted</option></select></label>
-              <label>Evidence<select value={runFilters.evidence} onChange={event => setRunFilters(current => ({ ...current, evidence: event.target.value }))}><option value="all">All evidence</option><option value="available">Archive available</option><option value="unavailable">Archive unavailable</option></select></label>
-              <label>Acceptance<select value={runFilters.acceptance} onChange={event => setRunFilters(current => ({ ...current, acceptance: event.target.value }))}><option value="all">All outcomes</option>{['Pass', 'Fail', 'Inconclusive', 'Not assessed', 'Unavailable', 'Loading'].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRunFilters(emptyRunFilters)}>Clear filters</button>
+              <label data-help-topic="recent-search">Find a run<input type="search" autoComplete="off" value={runFilters.search} placeholder="Name or run reference" onChange={event => setRunFilters(current => ({ ...current, search: event.target.value }))} /></label>
+              <label data-help-topic="recent-period">Period<select value={runFilters.days} onChange={event => setRunFilters(current => ({ ...current, days: event.target.value }))}><option value="all">All time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+              <label data-help-topic="recent-status">Execution<select value={runFilters.status} onChange={event => setRunFilters(current => ({ ...current, status: event.target.value }))}><option value="all">All states</option><option value="COMPLETE">Complete</option><option value="STOPPED">Stopped by operator</option><option value="FAILED">Failed</option><option value="ABORTED">Aborted</option></select></label>
+              <label data-help-topic="recent-evidence">Evidence<select value={runFilters.evidence} onChange={event => setRunFilters(current => ({ ...current, evidence: event.target.value }))}><option value="all">All evidence</option><option value="available">Archive available</option><option value="unavailable">Archive unavailable</option></select></label>
+              <label data-help-topic="recent-acceptance">Acceptance<select value={runFilters.acceptance} onChange={event => setRunFilters(current => ({ ...current, acceptance: event.target.value }))}><option value="all">All outcomes</option>{['Pass', 'Fail', 'Inconclusive', 'Not assessed', 'Unavailable', 'Loading'].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+              <button type="button" className={`btn btn-sm ${hasActiveRunFilters ? 'btn-secondary' : 'btn-ghost'}`} onClick={() => setRunFilters(emptyRunFilters)}>Clear filters</button>
               <span>{sortedRecentTests.length} of {recentTests.length} runs</span>
             </div>}
             {recentTests.length > 0 && sortedRecentTests.length === 0 && <p role="status">No runs match these filters. Clear filters to see all completed runs.</p>}
@@ -1798,39 +1618,37 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
               <div className="dash-empty compact">
                 <span>No completed tests yet</span>
                 <span className="dash-empty-hint">Start a test to build activity, performance, and release history.</span>
-                <button type="button" className="btn btn-primary btn-sm" onClick={navigateToNewTest}>Start a new run</button>
+                <a className="btn btn-primary btn-sm" href={scopedDashboardHref('#/new-test')} onClick={primaryLinkClick(navigateToNewTest)}>Start a new run</a>
               </div>
             ) : (
               <div className="trend-table-wrap" ref={activityTableBounds.ref} style={activityTableBounds.style}>
                 <table className="trend-table dash-activity-table">
                   <thead>
                     <tr>
-                      {renderActivitySortHeader('run', 'Run')}
-                      {renderActivitySortHeader('status', 'Status')}
-                      {renderActivitySortHeader('vusers', 'VUsers', 'num')}
-                      {renderActivitySortHeader('duration', 'Configured duration', 'num')}
-                      {renderActivitySortHeader('transactions', 'Archive records', 'num')}
-                      {renderActivitySortHeader('date', 'Date / Time')}
+                      {renderActivitySortHeader('run', 'Run', '', 'col-run')}
+                      {renderActivitySortHeader('status', 'Status', '', 'col-status')}
+                      {renderActivitySortHeader('vusers', 'VUsers', 'num', 'col-vusers')}
+                      {renderActivitySortHeader('duration', 'Configured duration', 'num', 'col-duration')}
+                      {renderActivitySortHeader('transactions', 'Archive records', 'num', 'col-archive-records')}
+                      {renderActivitySortHeader('date', 'Date / time', '', 'col-date')}
                       {onOpenCommandCenter && <th>Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {sortedRecentTests.map(test => {
                       const runtimeSummary = formatBrowserRuntimeSummary(runtimeBrowserSettings(test.runtime_settings))
+                      const completedAction = ['COMPLETE', 'FAILED', 'ABORTED'].includes(test.status) && Boolean(onOpenTestArchive)
                       return (
                         <tr key={test.id} onClick={event => { if (!insideRowDisclosure(event)) onSelectTest(test.id) }}>
                           <td>
-                            <button
-                              type="button"
+                            <a
                               className="dash-source-link"
                               title={test.name}
-                              onClick={event => {
-                                event.stopPropagation()
-                                onSelectTest(test.id)
-                              }}
+                              href={scopedDashboardHref(`#/${completedAction ? 'report' : 'command-center'}/${encodeURIComponent(test.id)}`)}
+                              onClick={primaryLinkClick(() => onSelectTest(test.id), true)}
                             >
                               {test.name}
-                            </button>
+                            </a>
                             <span className="trend-run-meta dashboard-run-reference">{runReference(test)}</span>
                             <span className="dashboard-evidence" title={test.archive ? 'A saved archive is available. Acceptance is assessed separately.' : 'Saved archive unavailable; publication progress is unknown.'}>{test.archive ? 'Archive available' : 'Archive unavailable'} · Acceptance: {dashboardAcceptance(test, archiveReports)}{dashboardRootCauseText(archiveReports[test.id])}</span>
                             <details className="dashboard-run-details">
@@ -1848,17 +1666,14 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                           <td>{formatDateTime(test.ended_at || test.start_time || test.created_at)}</td>
                           {onOpenCommandCenter && (
                             <td>
-                              <button
-                                type="button"
+                              <a
                                 className="btn btn-sm btn-ghost"
-                                aria-label={`${onOpenTestArchive ? 'View results' : 'Command Center'} for ${test.name} (${runReference(test)})`}
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  (['COMPLETE', 'FAILED', 'ABORTED'].includes(test.status) && onOpenTestArchive ? onOpenTestArchive : onOpenCommandCenter)(test.id)
-                                }}
+                                aria-label={`${completedAction ? 'View results' : 'Command Center'} for ${test.name} (${runReference(test)})`}
+                                href={scopedDashboardHref(`#/${completedAction ? 'report' : 'command-center'}/${encodeURIComponent(test.id)}`)}
+                                onClick={primaryLinkClick(() => (completedAction && onOpenTestArchive ? onOpenTestArchive : onOpenCommandCenter)(test.id), true)}
                               >
-                                {['COMPLETE', 'FAILED', 'ABORTED'].includes(test.status) && onOpenTestArchive ? 'View results' : 'Command Center'}
-                              </button>
+                                {completedAction ? 'View results' : 'Command Center'}
+                              </a>
                             </td>
                           )}
                         </tr>
@@ -1900,8 +1715,28 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
           </div>
         </div>
         </div>
-        <ReleaseSnapshotPanel
+        <DashboardRightRail
           open={releasePanelOpen}
+          onToggleOpen={() => {
+            if (analysisActive) {
+              setAnalysisReleasePanelOpen(value => !value)
+              return
+            }
+            setUserReleasePanelOpen(value => {
+              const next = !value
+              writeStoredString(DASHBOARD_RELEASE_PANEL_OPEN_KEY, String(next))
+              return next
+            })
+          }}
+          helpFocusTrigger={0}
+          defaultHelpTopic={getDashboardDefaultHelpTopic(activeDashboardTab, snapshotAudience)}
+          activeHelpTopic={selectedHelpTarget ? getDashboardHelpTopic(selectedHelpTarget.key, {
+            tab: activeDashboardTab,
+            audience: snapshotAudience,
+            loadComparisonNote: loadComparisonHelpContext.sourceNote,
+          }) : null}
+          onClearHelpTopic={() => setSelectedHelpTarget(null)}
+          currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
           audience={snapshotAudience}
           activeRelease={activeRelease}
           releaseOptions={dashboardReleaseOptions}
@@ -1916,7 +1751,6 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
           activeTests={activeTests}
           pendingTests={pendingTests}
           testDataReady={testListState.ready}
-          onToggle={() => setReleasePanelOpen(value => !value)}
           onReleaseChange={setActiveRelease}
           onLatestResult={navigateToLatestResult}
           onPrimaryActiveRun={navigateToPrimaryActiveRun}

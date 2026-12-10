@@ -5,12 +5,11 @@ import type { ScriptDataSource } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
 import { secureRandomUuid } from '../utils/secureUuid'
 import { datasetPoolCSV } from './datasetPoolMoveModel'
-import { dialogBackdropProps } from './dialogBackdropProps'
 import { checkDeleteOffer, confirmAndDeletePool, createdBaseline, CREATED_ROWS_REVISION, expectationOf, IMPORTED_ROWS_REVISION, importOutcome, isChangedProblem, ROWS_ADDED_PROBLEM, untouched, type ReadPool } from './poolSessionDeleteCheck'
 import { forgetOrphanedPool, noteOrphanedPool, orphanedMoveMessage, poolSessionGeneration, type LedgerPool } from './scriptPoolSessionLedger'
 import { invalidateDataPools, useDataPools } from './useDataPools'
-import { useEditorDialogRef } from './useEditorDialogRef'
-import DialogLayer from './ux/DialogLayer'
+import ModalDialog from './ux/ModalDialog'
+import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
 import { groupThousands } from '../utils/numberFormat'
 
 export interface MoveDatasetToPoolDialogProps {
@@ -130,7 +129,7 @@ export default function MoveDatasetToPoolDialog({
   const safeClose = () => {
     if (!busy) onClose()
   }
-  const dialogRef = useEditorDialogRef(safeClose)
+  const testDataHref = sharedAssetsHrefWithReturn('test-data', typeof window === 'undefined' ? '' : window.location.hash)
 
   const { columns, csv, rows } = useMemo(() => datasetPoolCSV(source), [source])
   const existing = pools.activePools.find(pool => sameName(pool, name) && pool.id !== proven?.entry.poolId && pool.id !== attemptId) || null
@@ -577,28 +576,31 @@ export default function MoveDatasetToPoolDialog({
   })
 
   return (
-    <DialogLayer>
-      <div className="editor-dialog-backdrop" {...dialogBackdropProps(safeClose)}>
-        <div
-          ref={dialogRef}
-          className="editor-dialog move-dataset-pool-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          aria-busy={busy}
-        >
-          <form onSubmit={event => void handleSubmit(event)}>
-            <div className="editor-dialog-header">
-              <h3 id={titleId} className="panel-title">Move the rows of {source.name} to a data pool</h3>
-              <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={safeClose}>
-                Close
-              </button>
-            </div>
-            <div className="editor-dialog-body">
+    <ModalDialog
+      open
+      busy={busy}
+      title={<>Move the rows of {source.name} to a data pool</>}
+      headerTag="h3"
+      size="md"
+      className="move-dataset-pool-dialog"
+      onClose={safeClose}
+      onSubmit={event => void handleSubmit(event)}
+      footer={(
+        <>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={safeClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={!canCreate}>
+            {busy ? 'Creating…' : 'Create data pool and link'}
+          </button>
+        </>
+      )}
+    >
               <p>
                 Creates a data pool in this project with these {groupThousands(rows)} rows and {columns.length} columns, and links{' '}
                 <code>{source.name}</code> to it. Steps and parameters keep reading <code>{source.name}</code> as they do
-                now. After this, its rows are edited in Test data, and other scripts and scenarios in the project can use them.
+                now. After this, its rows are edited in{' '}
+                <a href={testDataHref}>Shared assets → Test data</a>, and other scripts and scenarios in the project can use them.
               </p>
               <p className="new-test-inline-note">
                 Everyone who can view this project can read and export a data pool&apos;s rows. The data pool is created now;
@@ -639,7 +641,7 @@ export default function MoveDatasetToPoolDialog({
                 <p role="status">
                   The data pool {proven.pool.name} was created by this attempt (read back by the id it gave it), but{' '}
                   {proven.state === 'others' ? 'someone added rows to it since' : 'someone changed it since'}: it is no longer yours
-                  to fill or delete here. Check it in Test data.
+                  to fill or delete here. Check it in <a href={testDataHref}>Shared assets → Test data</a>.
                 </p>
               )}
               {lost && !proven && (
@@ -666,18 +668,6 @@ export default function MoveDatasetToPoolDialog({
                 </p>
               )}
               {error && <p role="alert">{error}</p>}
-            </div>
-            <div className="editor-dialog-footer">
-              <button type="submit" className="btn btn-primary" disabled={!canCreate}>
-                {busy ? 'Creating…' : 'Create data pool and link'}
-              </button>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={safeClose}>
-                Cancel
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </DialogLayer>
+    </ModalDialog>
   )
 }

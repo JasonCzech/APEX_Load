@@ -133,6 +133,62 @@
             "enabled": { "type": "boolean" },
             "endpointAddressType": { "enum": ["IPv4", "IPv6"] }
           }
+        },
+        "scaleOut": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "maxSlots": { "type": ["integer", "null"], "minimum": 1, "maximum": 64 },
+            "standbys": { "type": "integer", "minimum": 0, "maximum": 64 },
+            "autoscaling": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "pollingInterval": { "type": "integer", "minimum": 1 },
+                "cooldownPeriod": { "type": "integer", "minimum": 0 },
+                "minReplicaCount": { "type": ["integer", "null"], "minimum": 1 },
+                "maxReplicaCount": { "type": ["integer", "null"], "minimum": 1 },
+                "prometheusServerAddress": { "type": "string" }
+              }
+            },
+            "peerSecretName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "pattern": "^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?)*$"
+            },
+            "peerSecretKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "peerScheme": { "enum": ["", "http", "https"] },
+            "peerCASecretName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$"
+            },
+            "peerCASecretKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "peerTLSSecretName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$"
+            },
+            "peerTLSServerName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[^\\s\\x00-\\x1F\\x7F:/\\\\@]+$"
+            },
+            "peerPort": { "type": "integer", "minimum": 1, "maximum": 65535 }
+          }
         }
       }
     },
@@ -222,6 +278,7 @@
     "generator": {
       "type": "object",
       "properties": {
+        "workerSlotReplicas": { "type": "integer", "minimum": 0 },
         "runSupervision": {
           "type": "object",
           "additionalProperties": false,
@@ -469,6 +526,7 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "minReplicaCount": { "type": "integer", "minimum": 0 },
+        "workerMinReplicaCount": { "type": "integer", "minimum": 0 },
         "maxReplicaCount": { "type": "integer", "minimum": 1 },
         "azureMonitor": {
           "type": "object",

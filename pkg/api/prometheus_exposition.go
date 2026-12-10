@@ -16,14 +16,31 @@ import (
 )
 
 func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request) {
+	s.writePrometheusMetrics(w, r, true)
+}
+
+func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, includeTenantSeries bool) {
 	observedOwner := s.runner.leadership.executionFenceToken()
 	observationComplete := true
 	settings := s.runner.GetSystemSettings()
 	availability := resolveCapacityAvailabilityWithLiveAt(settings, s.runner.liveAvailableGeneratorCount(r.Context()), time.Now())
-	tests := s.runner.listOperationalTestSnapshots()
+	tests, totalTestCount, statusCounts := s.runner.prometheusOperationalSnapshot()
 	regionStats := s.generatorRegionStats(r.Context())
 	demandAt := time.Now()
 	scalingStats := scalingSignalStatsAt(tests, demandAt)
+	fleetTests := tests
+	ownSlot := 0
+	if s.scaleOutEnabled && s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+		fleetTests = filterTestsForSlotScalingSignals(tests, ownSlot, demandAt)
+	}
+	fleetScalingStats := scalingSignalStatsAt(fleetTests, demandAt)
+	testSlotByID := make(map[string]int, len(tests))
+	for _, test := range tests {
+		if test != nil {
+			testSlotByID[test.ID] = test.executionSlot
+		}
+	}
 	podReplicaFloor := 0
 	reservedResources := protocol.CapacityVector{}
 	queuedResources := protocol.CapacityVector{}
@@ -39,16 +56,32 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	}
 	if store, ok := s.runner.testStore.(podCapacityStore); ok {
 		if claims, err := store.ListPodCapacityReservations(); err == nil {
+			filteredClaims := claims
+			if s.scaleOutEnabled {
+				filteredClaims = make([]storage.PodCapacityReservation, 0, len(claims))
+				for _, claim := range claims {
+					claimSlot, known := testSlotByID[claim.TestID]
+					if !known && s.runner != nil {
+						if t, ok := s.runner.GetTest(claim.TestID); ok && t != nil {
+							claimSlot = t.executionSlot
+							known = true
+						}
+					}
+					if known && claimSlot == ownSlot {
+						filteredClaims = append(filteredClaims, claim)
+					}
+				}
+			}
 			reserved := 0
-			for _, claim := range claims {
+			for _, claim := range filteredClaims {
 				reserved += int(claim.Demand.VUsers)
 				reservedResources = reservedResources.Add(claim.Demand)
 			}
-			scalingStats.ActiveVUsers = max(scalingStats.ActiveVUsers, reserved)
+			fleetScalingStats.ActiveVUsers = max(fleetScalingStats.ActiveVUsers, reserved)
 			if browser := int(math.Ceil(reservedResources.Protocols["browser"])); browser > 0 {
-				scalingStats.ActiveProtocolVUsers["browser"] = max(scalingStats.ActiveProtocolVUsers["browser"], browser)
+				fleetScalingStats.ActiveProtocolVUsers["browser"] = max(fleetScalingStats.ActiveProtocolVUsers["browser"], browser)
 			}
-			podReplicaFloor = reservedReplicaFloor(claims, settings.CapacityPlanning.Availability.ConfiguredAvailableGenerators)
+			podReplicaFloor = reservedReplicaFloor(filteredClaims, settings.CapacityPlanning.Availability.ConfiguredAvailableGenerators)
 		} else {
 			observationComplete = false
 			entries, _ := s.runner.cachedGeneratorInventorySnapshot()
@@ -59,7 +92,7 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 			podReplicaFloor = max(settings.CapacityPlanning.Availability.ConfiguredAvailableGenerators, reservedReplicaFloor(unknown, len(entries)))
 		}
 	}
-	if floor, complete := s.runner.recoveryAdmissionReplicaFloor(tests, settings, podReplicaFloor, demandAt); complete {
+	if floor, complete := s.runner.recoveryAdmissionReplicaFloor(fleetTests, settings, podReplicaFloor, demandAt); complete {
 		podReplicaFloor = floor
 	} else {
 		observationComplete = false
@@ -68,8 +101,15 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 		GetRunArchiveReplicaFloor(string, string, string) (int, error)
 		HasPendingRunArchiveReplicaHolds(string) (bool, error)
 	}); ok {
-		fleet := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
-		if autoscalingFleetIDPattern.MatchString(fleet) {
+		fleet, fleetOK := s.activeAutoscalingFleetID()
+		if !fleetOK && !s.scaleOutEnabled {
+			candidate := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
+			if autoscalingFleetIDPattern.MatchString(candidate) {
+				fleet = candidate
+				fleetOK = true
+			}
+		}
+		if fleetOK && autoscalingFleetIDPattern.MatchString(fleet) {
 			pending, err := store.HasPendingRunArchiveReplicaHolds(fleet)
 			if err != nil {
 				observationComplete = false
@@ -100,20 +140,15 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	statusCounts := make(map[string]int)
-	for _, test := range tests {
-		if test == nil || strings.TrimSpace(test.Status) == "" {
-			continue
-		}
-		statusCounts[test.Status]++
-	}
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	var body strings.Builder
-	s.writeFleetAutoscalingMetrics(&body, observedOwner, scalingStats, regionStats, podReplicaFloor, observationComplete)
+	s.writeFleetAutoscalingMetrics(&body, observedOwner, fleetScalingStats, regionStats, podReplicaFloor, observationComplete)
+	s.writeControllerScaleOutMetrics(&body)
 	body.WriteString("# HELP apexload_up Whether the APEX Load controller is healthy.\n")
 	body.WriteString("# TYPE apexload_up gauge\n")
 	body.WriteString("apexload_up 1\n")
+	s.writeExecutionLeaseMetrics(&body)
 	body.WriteString("# HELP apexload_pod_reserved_replica_floor Minimum StatefulSet replicas protecting retained peak reservations.\n# TYPE apexload_pod_reserved_replica_floor gauge\n")
 	fmt.Fprintf(&body, "apexload_pod_reserved_replica_floor %d\n", podReplicaFloor)
 	body.WriteString("# HELP apexload_pod_capacity_demand Estimated peak resources held or awaiting admission.\n# TYPE apexload_pod_capacity_demand gauge\n")
@@ -122,9 +157,10 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	body.WriteString("# HELP apexload_websocket_clients Number of connected websocket clients.\n")
 	body.WriteString("# TYPE apexload_websocket_clients gauge\n")
 	fmt.Fprintf(&body, "apexload_websocket_clients %d\n", s.hub.ClientCount())
+	writeControllerLoadMetrics(&body, s.sampleControllerLoadForMetrics())
 	body.WriteString("# HELP apexload_test_count Number of tracked tests in memory.\n")
 	body.WriteString("# TYPE apexload_test_count gauge\n")
-	fmt.Fprintf(&body, "apexload_test_count %d\n", len(tests))
+	fmt.Fprintf(&body, "apexload_test_count %d\n", totalTestCount)
 	body.WriteString("# HELP apexload_tests_by_status Number of tracked tests by status.\n")
 	body.WriteString("# TYPE apexload_tests_by_status gauge\n")
 	for status, count := range statusCounts {
@@ -221,10 +257,76 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	body.WriteString("# HELP apexload_notification_delivery_failures_total Notification webhook deliveries that failed after retry.\n")
 	body.WriteString("# TYPE apexload_notification_delivery_failures_total counter\n")
 	fmt.Fprintf(&body, "apexload_notification_delivery_failures_total %d\n", notificationDeliveryFailures())
-	liveSnapshot := s.runner.liveMetricsSnapshot()
-	writeTelemetryPipelineMetrics(&body, liveSnapshot)
-	writeMessagingMetrics(&body, liveSnapshot)
+	if includeTenantSeries {
+		liveSnapshot := s.runner.liveMetricsSnapshot()
+		writeTelemetryPipelineMetrics(&body, liveSnapshot)
+		writeMessagingMetrics(&body, liveSnapshot)
+	}
 	_, _ = w.Write([]byte(body.String()))
+}
+
+func writeControllerLoadMetrics(body *strings.Builder, snap controllerLoadSnapshot) {
+	body.WriteString("# HELP apexload_controller_gomaxprocs Effective GOMAXPROCS for this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_gomaxprocs gauge\n")
+	fmt.Fprintf(body, "apexload_controller_gomaxprocs %d\n", snap.GOMAXPROCS)
+	body.WriteString("# HELP apexload_controller_goroutines Number of active goroutines in this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_goroutines gauge\n")
+	fmt.Fprintf(body, "apexload_controller_goroutines %d\n", snap.Goroutines)
+	body.WriteString("# HELP apexload_controller_memory_limit_bytes Effective controller memory limit in bytes (0 when unbounded).\n")
+	body.WriteString("# TYPE apexload_controller_memory_limit_bytes gauge\n")
+	fmt.Fprintf(body, "apexload_controller_memory_limit_bytes %d\n", snap.MemoryLimitBytes)
+	body.WriteString("# HELP apexload_controller_heap_inuse_bytes Heap in-use bytes of this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_heap_inuse_bytes gauge\n")
+	fmt.Fprintf(body, "apexload_controller_heap_inuse_bytes %d\n", snap.HeapInuseBytes)
+	body.WriteString("# HELP apexload_controller_heap_alloc_bytes Allocated heap bytes of this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_heap_alloc_bytes gauge\n")
+	fmt.Fprintf(body, "apexload_controller_heap_alloc_bytes %d\n", snap.HeapAllocBytes)
+	body.WriteString("# HELP apexload_controller_cpu_seconds_total Cumulative CPU seconds consumed by this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_cpu_seconds_total counter\n")
+	fmt.Fprintf(body, "apexload_controller_cpu_seconds_total %.6f\n", snap.CPUSecondsTotal)
+	body.WriteString("# HELP apexload_controller_cpu_utilization_ratio Normalized CPU utilization ratio (0..1) relative to GOMAXPROCS.\n")
+	body.WriteString("# TYPE apexload_controller_cpu_utilization_ratio gauge\n")
+	fmt.Fprintf(body, "apexload_controller_cpu_utilization_ratio %.6f\n", snap.CPUUtilizationRatio)
+	body.WriteString("# HELP apexload_controller_db_open_connections Open database connections by pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_open_connections gauge\n")
+	body.WriteString("# HELP apexload_controller_db_in_use_connections In-use database connections by pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_in_use_connections gauge\n")
+	body.WriteString("# HELP apexload_controller_db_max_open_connections Configured maximum open database connections by pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_max_open_connections gauge\n")
+	body.WriteString("# HELP apexload_controller_db_wait_count_total Total connections waited for from database pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_wait_count_total counter\n")
+	body.WriteString("# HELP apexload_controller_db_wait_duration_seconds_total Total seconds waited for database pool connections.\n")
+	body.WriteString("# TYPE apexload_controller_db_wait_duration_seconds_total counter\n")
+	writePool := func(name string, open, inUse, maxOpen int, waitCount int64, waitDur time.Duration) {
+		fmt.Fprintf(body, "apexload_controller_db_open_connections{pool=%q} %d\n", name, open)
+		fmt.Fprintf(body, "apexload_controller_db_in_use_connections{pool=%q} %d\n", name, inUse)
+		fmt.Fprintf(body, "apexload_controller_db_max_open_connections{pool=%q} %d\n", name, maxOpen)
+		fmt.Fprintf(body, "apexload_controller_db_wait_count_total{pool=%q} %d\n", name, waitCount)
+		fmt.Fprintf(body, "apexload_controller_db_wait_duration_seconds_total{pool=%q} %.6f\n", name, waitDur.Seconds())
+	}
+	writePool("primary", snap.DBPool.PrimaryOpen, snap.DBPool.PrimaryInUse, snap.DBPool.PrimaryMaxOpen, snap.DBPool.PrimaryWaitCount, snap.DBPool.PrimaryWaitDuration)
+	if snap.DBPool.HasLeasePool {
+		writePool("lease", snap.DBPool.LeaseOpen, snap.DBPool.LeaseInUse, snap.DBPool.LeaseMaxOpen, snap.DBPool.LeaseWaitCount, snap.DBPool.LeaseWaitDuration)
+	}
+	body.WriteString("# HELP apexload_controller_active_metric_streams Number of active run-to-generator metrics streams.\n")
+	body.WriteString("# TYPE apexload_controller_active_metric_streams gauge\n")
+	fmt.Fprintf(body, "apexload_controller_active_metric_streams %d\n", snap.ActiveMetricStreams)
+	body.WriteString("# HELP apexload_controller_hosted_sessions Number of active interactive debug, replay, and recording sessions.\n")
+	body.WriteString("# TYPE apexload_controller_hosted_sessions gauge\n")
+	fmt.Fprintf(body, "apexload_controller_hosted_sessions %d\n", snap.HostedSessions)
+	body.WriteString("# HELP apexload_controller_load_score Overall normalized controller load score (0..1).\n")
+	body.WriteString("# TYPE apexload_controller_load_score gauge\n")
+	fmt.Fprintf(body, "apexload_controller_load_score %.6f\n", snap.Score)
+	body.WriteString("# HELP apexload_controller_load_component Normalized controller load component scores (0..1).\n")
+	body.WriteString("# TYPE apexload_controller_load_component gauge\n")
+	componentNames := make([]string, 0, len(snap.Components))
+	for name := range snap.Components {
+		componentNames = append(componentNames, name)
+	}
+	sort.Strings(componentNames)
+	for _, name := range componentNames {
+		fmt.Fprintf(body, "apexload_controller_load_component{component=%q} %.6f\n", name, snap.Components[name])
+	}
 }
 
 func writePodCapacityDemand(body *strings.Builder, state string, vector protocol.CapacityVector) {
@@ -249,20 +351,25 @@ func writePodCapacityDemand(body *strings.Builder, state string, vector protocol
 // pointed-to LiveMetrics is rebuilt fresh each cycle and never mutated in place,
 // so once captured it can be read without further locking.
 type testLiveMetrics struct {
-	testID  string
-	status  string
-	metrics *LiveMetrics
+	testID      string
+	status      string
+	distributed bool
+	metrics     *LiveMetrics
 }
 
 func (tr *TestRunner) liveMetricsSnapshot() []testLiveMetrics {
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
-	out := make([]testLiveMetrics, 0, len(tr.tests))
+	out := make([]testLiveMetrics, 0, 16)
 	for _, t := range tr.tests {
-		if t == nil {
+		if t == nil || t.LiveMetrics == nil || prometheusTerminalTestStatus(t.Status) {
 			continue
 		}
-		out = append(out, testLiveMetrics{testID: t.ID, status: t.Status, metrics: t.LiveMetrics})
+		if tr.leadership != nil && (!tr.isAdmittedOwnerOfSlot(t.executionSlot) || managedTestEffectivePlacementState(t) != "in_window") {
+			continue
+		}
+		distributed := t.remoteTarget != "" || t.remoteMetricsStream != nil || len(t.remoteClientsByTarget) > 0 || len(t.remoteMetricsStreamsByTarget) > 0 || len(t.remoteMetricsBatchesByTarget) > 0
+		out = append(out, testLiveMetrics{testID: t.ID, status: t.Status, distributed: distributed, metrics: t.LiveMetrics})
 	}
 	return out
 }
@@ -437,6 +544,45 @@ func hasQueuedScalingDemand(test *ManagedTest, now time.Time) bool {
 
 func scalingSignalStats(tests []*ManagedTest) scalingSignals {
 	return scalingSignalStatsAt(tests, time.Now())
+}
+
+func filterTestsForSlotScalingSignals(tests []*ManagedTest, ownSlot int, now time.Time) []*ManagedTest {
+	filtered := make([]*ManagedTest, 0, len(tests))
+	for _, test := range tests {
+		if test == nil {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if ps == "granted" {
+			targetSlot := test.grantSlot
+			if targetSlot <= 0 {
+				targetSlot = test.intendedSlot
+			}
+			if targetSlot <= 0 {
+				targetSlot = test.executionSlot
+			}
+			if targetSlot == ownSlot {
+				filtered = append(filtered, test)
+			}
+			continue
+		}
+		if test.executionSlot > 0 || ps == "bound_idle" || ps == "in_window" {
+			if test.executionSlot == ownSlot {
+				filtered = append(filtered, test)
+			}
+			continue
+		}
+		if hasQueuedScalingDemand(test, now) || test.Status == "QUEUED" || test.Status == "PENDING" {
+			if test.intendedSlot == ownSlot {
+				filtered = append(filtered, test)
+			}
+			continue
+		}
+		if test.executionSlot == ownSlot {
+			filtered = append(filtered, test)
+		}
+	}
+	return filtered
 }
 
 func scalingSignalStatsAt(tests []*ManagedTest, now time.Time) scalingSignals {

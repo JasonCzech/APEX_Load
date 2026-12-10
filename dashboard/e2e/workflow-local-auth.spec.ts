@@ -46,7 +46,7 @@ test('[U01] sign in, build workspace, import, edit, launch, stop and retrieve th
   await page.getByRole('searchbox', { name: 'Search results', exact: true }).fill(runName)
   const row = page.locator('tbody tr').filter({ hasText: runName })
   await expect(row).toBeVisible()
-  await row.getByRole('button', { name: 'View results' }).click()
+  await row.getByRole('link', { name: /^View results/ }).click()
   await expect(page).toHaveURL(new RegExp(`#/report/${id}`))
   await expect(page.getByText(runName, { exact: false }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Export report', exact: true }).click()
@@ -60,10 +60,12 @@ test('[U01] sign in, build workspace, import, edit, launch, stop and retrieve th
   expect(analysisPath).not.toBeNull()
   expect((await stat(analysisPath!)).size).toBeGreaterThan(0)
   // Follow the report's evidence link, preserving the same run identity.
-  await page.getByRole('tab', { name: 'Evidence', exact: true }).click()
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await page.getByRole('tab', { name: 'Setup & evidence', exact: true }).click()
+  await page.getByRole('button', { name: 'Telemetry & archive integrity', exact: true }).click()
   await page.getByText('Raw evidence downloads', { exact: true }).click()
   const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Download Transactions JSONL' }).first().click()
+  await page.getByRole('button', { name: 'Download transactions JSONL' }).first().click()
   const downloaded = await download
   const path = await downloaded.path(); expect(path).not.toBeNull()
   expect((await stat(path!)).size).toBeGreaterThan(0)
@@ -98,7 +100,7 @@ test('editor and viewer monitoring, schedules and new-test pages ask only for wh
   })
   for (const persona of ['dev', 'user']) {
     await login(page, persona)
-    for (const route of ['/#/monitoring', '/#/monitoring?category=telemetry', '/#/monitoring?category=alerts', '/#/fleet', '/#/schedules', '/#/new-test']) {
+    for (const route of ['/#/monitoring', '/#/monitoring?category=telemetry', '/#/monitoring?category=alerts', '/#/fleet', '/#/schedules', '/#/new-test', '/#/settings?setting=controllers']) {
       await page.goto(route)
       await expect(page.locator('main')).toBeVisible()
       await page.waitForLoadState('networkidle')
@@ -107,6 +109,18 @@ test('editor and viewer monitoring, schedules and new-test pages ask only for wh
     await expect(page.getByRole('heading', { name: 'Choose a test persona' })).toBeVisible()
   }
   expect(refused).toEqual([])
+})
+
+test('admin views controllers and autoscaling policy under local-auth', async ({ page }) => {
+  await login(page)
+  await page.goto('/#/settings?setting=controllers')
+  const region = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(region).toBeVisible()
+  await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
+  await expect(region.getByRole('heading', { name: 'Controller autoscaling & capacity thresholds', exact: true })).toBeVisible()
+  await expect(region.getByLabel('Max slots', { exact: true })).toBeVisible()
+  await signOut(page)
+  await expect(page.getByRole('heading', { name: 'Choose a test persona' })).toBeVisible()
 })
 
 test('[U03] viewer personal settings persist without exposing administrative settings', async ({ page }) => {

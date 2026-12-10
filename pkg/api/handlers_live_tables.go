@@ -447,6 +447,18 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 		writeError(w, 409, "live table output can be saved only after the run stops")
 		return
 	}
+	if !s.requireExecutionLeader(w) {
+		return
+	}
+	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && isTerminalTestStatus(test.Status)
+	if s.runner.leadership != nil && test.executionSlot != s.runner.runnerExecutionSlot() && !exemptSlotZeroTerminal {
+		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
+		return
+	}
+	if exemptSlotZeroTerminal && test.executionSlot > 0 && s.slotHasLiveHolderFresh(test.executionSlot) {
+		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
+		return
+	}
 	if !s.requireDomainFeatureForProject(w, test.ProjectID, "data.live_tables") {
 		return
 	}
@@ -503,11 +515,21 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 	}
 	term, err := s.runner.captureExecutionLeaseTerm()
 	if err != nil {
-		writeError(w, 503, "execution leader is unavailable")
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	if term.valid() {
-		if err := state.ClaimLiveTable(r.Context(), id, liveStorageTerm(term)); err != nil {
+		if err := state.ClaimLiveTable(r.Context(), id, s.runner.liveStorageTerm(term)); err != nil {
+			if errors.Is(err, storage.ErrLiveTableFenced) {
+				if !s.runner.isExecutionLeader() {
+					writeNotExecutionLeader(w, "", nil)
+					return
+				}
+				if exemptSlotZeroTerminal && test.executionSlot > 0 && s.slotHasLiveHolderFresh(test.executionSlot) {
+					writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
+					return
+				}
+			}
 			writeError(w, 409, "live table owner changed")
 			return
 		}
@@ -533,10 +555,22 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err != nil || result == nil || result.State != "complete" {
-		result, err = seedStore.FinalizeLiveTable(r.Context(), input, liveStorageTerm(term))
+		result, err = seedStore.FinalizeLiveTable(r.Context(), input, s.runner.liveStorageTerm(term))
 	}
 	if err != nil {
 		_ = s.completeRequiredAuditOperation(r, audit, "live_table.finalize", "failed", "conflict", "live_table", id, test.ProjectID, nil)
+		if errors.Is(err, storage.ErrLiveTableFenced) {
+			if !s.runner.isExecutionLeader() {
+				writeNotExecutionLeader(w, "", nil)
+				return
+			}
+			if exemptSlotZeroTerminal && test.executionSlot > 0 && s.slotHasLiveHolderFresh(test.executionSlot) {
+				writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
+				return
+			}
+			writeError(w, 409, "live table owner changed")
+			return
+		}
 		writeError(w, 409, "live table output was already finalized with different options")
 		return
 	}

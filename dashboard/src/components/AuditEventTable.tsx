@@ -1,10 +1,25 @@
 import './Access.css'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useCallback, type ReactNode } from 'react'
 import type { DashboardAuditEvent } from '../types'
 import { detailsSummary, eventResourceLabel, formatTimestamp } from './accessUtils'
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger'
 
 /** Shared evidence presentation. Callers retain their authorized query/filter API. */
-export function AuditEventTable({ events, header, footer, scopeLabel, onSelect, selectedId, emptyMessage = 'No activity found', emptyHint = 'Adjust filters or select a broader timeframe.', paginated = false }: {
+export function AuditEventTable({
+  events,
+  header,
+  footer,
+  scopeLabel,
+  onSelect,
+  selectedId,
+  emptyMessage = 'No activity found',
+  emptyHint = 'Adjust filters or select a broader timeframe.',
+  paginated = false,
+  onScrollNearBottom,
+  hasMore = false,
+  olderLoading = false,
+  totalCount,
+}: {
   paginated?: boolean
   /** Next step under the empty message; null where the surface has no filters to adjust. */
   emptyHint?: string | null
@@ -16,10 +31,23 @@ export function AuditEventTable({ events, header, footer, scopeLabel, onSelect, 
   onSelect?: (event: DashboardAuditEvent) => void
   selectedId?: string
   emptyMessage?: string
+  onScrollNearBottom?: () => void
+  hasMore?: boolean
+  olderLoading?: boolean
+  totalCount?: number
 }) {
+  const handleLoadMore = useCallback(() => {
+    onScrollNearBottom?.()
+  }, [onScrollNearBottom])
+  const { scrollRef, handleScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore: Boolean(onScrollNearBottom && hasMore),
+    loading: olderLoading,
+    onLoadMore: handleLoadMore,
+    contentCount: totalCount ?? events.length,
+  })
   // The table scrolls inside its box (wide columns, server-batched rows), so the
   // box must be reachable by keyboard.
-  return <div className="access-table-wrap" data-table-pagination={paginated ? 'off' : undefined} tabIndex={0} role="region" aria-label="Audit events">
+  return <div ref={scrollRef} onScroll={handleScroll} className="access-table-wrap" data-table-pagination={paginated ? 'off' : undefined} tabIndex={0} role="region" aria-label="Audit events">
     <table className="access-data-table">
       <caption className="sr-only">Audit events</caption>
       <thead><tr>{header || ['Time', 'Actor', 'Action', 'Resource', 'Scope', 'Status', 'Details'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
@@ -38,42 +66,24 @@ export function AuditEventTable({ events, header, footer, scopeLabel, onSelect, 
 
 /**
  * End of a server-batched event list. Older events are appended to the same
- * scrolling table, so scrolling is the only way through the history; a failed
- * load leaves the rows in place and the button retries the same batch.
+ * scrolling table, so scrolling is the only way through the history.
  */
-export function LoadOlderEvents({ loaded, hasMore, loading, error, onLoad }: {
+export function LoadOlderEvents({ loaded, hasMore, loading, error }: {
   loaded: number
   hasMore: boolean
   loading: boolean
   error?: string
-  onLoad: () => void
+  onLoad?: () => void
 }) {
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const endRef = useRef<HTMLSpanElement>(null)
-  const hadFocusRef = useRef(false)
-  // Keep keyboard focus through a load: the button stays focusable while busy
-  // (aria-disabled, not disabled), and when the last batch arrives focus moves
-  // to the "all loaded" line that replaces it.
-  useEffect(() => {
-    if (!hasMore && hadFocusRef.current) {
-      hadFocusRef.current = false
-      endRef.current?.focus()
-    }
-  }, [hasMore])
-  // A batch that leaves more to load ends this click's focus hand-off, so a
-  // later unrelated reload never moves focus.
-  useEffect(() => {
-    if (!loading && hasMore) hadFocusRef.current = false
-  }, [hasMore, loading])
   if (!loaded) return null
   return <div className="access-load-older">
     {error && <span role="alert">{error}</span>}
-    {hasMore
-      ? <button ref={buttonRef} type="button" className="btn btn-secondary btn-sm" aria-disabled={loading || undefined} onClick={() => {
-        if (loading) return
-        hadFocusRef.current = document.activeElement === buttonRef.current
-        onLoad()
-      }}>{loading ? 'Loading older events…' : 'Load older events'}</button>
-      : <span ref={endRef} tabIndex={-1} role="status">All {loaded} matching event{loaded === 1 ? '' : 's'} loaded</span>}
+    <span role="status">
+      {loading
+        ? 'Loading older events…'
+        : hasMore
+          ? `Showing ${loaded} matching event${loaded === 1 ? '' : 's'} · scroll for older`
+          : `All ${loaded} matching event${loaded === 1 ? '' : 's'} loaded`}
+    </span>
   </div>
 }

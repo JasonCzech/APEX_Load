@@ -39,6 +39,7 @@ import {
 import { chartTooltipContentStyle } from './chartTooltipTheme'
 import StatusBadge from './StatusBadge'
 import { formatDateTime } from '../utils/dateTime'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 interface Props {
   releaseId: string
@@ -394,7 +395,7 @@ export function ReleaseTrendPanel({
     >
       <div className="release-trend-header">
         <div>
-          <h3 className="release-trend-title">Release trend analysis</h3>
+          <h2 className="dash-section-heading-main release-trend-title">Release trend analysis</h2>
           <p>
             Track changes against a visible baseline under comparable test
             conditions.
@@ -425,7 +426,7 @@ export function ReleaseTrendPanel({
         role="group"
         aria-label="Release trend filters"
       >
-        <label className="release-trend-filter">
+        <label className="release-trend-filter" data-help-topic="trend-scope">
           <span>Trend scope</span>
           <select
             value={mode}
@@ -436,7 +437,7 @@ export function ReleaseTrendPanel({
           </select>
         </label>
         {onReleaseChange && releaseOptions.length > 0 && (
-          <label className="release-trend-filter">
+          <label className="release-trend-filter" data-help-topic="trend-release">
             <span>Release</span>
             <select
               value={releaseId}
@@ -459,7 +460,7 @@ export function ReleaseTrendPanel({
           </label>
         )}
         {mode === 'across' && (
-          <label className="release-trend-filter">
+          <label className="release-trend-filter" data-help-topic="trend-comparison-release">
             <span>Comparison release</span>
             <select
               value={otherId ?? ''}
@@ -476,7 +477,7 @@ export function ReleaseTrendPanel({
             </select>
           </label>
         )}
-        <label className="release-trend-filter">
+        <label className="release-trend-filter" data-help-topic="trend-population">
           <span>Population</span>
           <select
             value={population}
@@ -490,7 +491,7 @@ export function ReleaseTrendPanel({
             <option value="unknown">Legacy / unclassified</option>
           </select>
         </label>
-        <label className="release-trend-filter">
+        <label className="release-trend-filter" data-help-topic="trend-scenario">
           <span>Scenario</span>
           <select
             value={effectiveScenario}
@@ -506,7 +507,7 @@ export function ReleaseTrendPanel({
             ))}
           </select>
         </label>
-        <label className="release-trend-filter">
+        <label className="release-trend-filter" data-help-topic="trend-transaction">
           <span>Transaction</span>
           <select
             value={effectiveTransaction}
@@ -525,7 +526,7 @@ export function ReleaseTrendPanel({
             ))}
           </select>
         </label>
-        <label className="release-trend-filter">
+        <label className="release-trend-filter" data-help-topic="trend-metric">
           <span>Latency statistic</span>
           <select
             value={metric}
@@ -549,6 +550,7 @@ export function ReleaseTrendPanel({
         </button>
       </div>
       <AnalysisSavedViews
+        helpTopic="trend-saved-views"
         storageKey={`apexload.analysis.trend.v1.${applicationId || releaseId}`}
         values={{
           mode,
@@ -606,7 +608,7 @@ export function ReleaseTrendPanel({
         }}
       />
       <div className="analysis-controls">
-        <label>
+        <label data-help-topic="trend-baseline-policy">
           Baseline policy
           <select
             value={effectiveBaselineMode}
@@ -621,7 +623,7 @@ export function ReleaseTrendPanel({
           </select>
         </label>
         {effectiveBaselineMode === 'pinned' && (
-          <label>
+          <label data-help-topic="trend-fixed-baseline">
             Fixed baseline
             <select
               value={eligiblePinned?.point.run_id ?? ''}
@@ -641,7 +643,7 @@ export function ReleaseTrendPanel({
             </select>
           </label>
         )}
-        <label>
+        <label data-help-topic="trend-sort">
           Table order
           <select
             value={sort}
@@ -656,7 +658,7 @@ export function ReleaseTrendPanel({
       {effectiveBaselineMode === 'pinned' && pinnedId && !eligiblePinned && (
         <p role="status">The fixed baseline has no matching evidence for these filters. Change the filters or explicitly choose another baseline to compare.</p>
       )}
-      <details className="analysis-settings">
+      <details className="analysis-settings" data-help-topic="trend-regression-rules">
         <summary>Regression rules · {analysisRuleVersion}</summary>
         <div className="analysis-controls">
           <label>
@@ -700,7 +702,7 @@ export function ReleaseTrendPanel({
       ) : error ? (
         <p role="alert">
           {error}{' '}
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRetry((value) => value + 1)}>
             Retry
           </button>
         </p>
@@ -751,7 +753,7 @@ export function ReleaseTrendPanel({
               </span>
             )}
           </div>
-          <div className="analysis-trend-charts">
+          <div className="analysis-trend-charts" data-help-topic="trend-charts">
             {(
               [
                 {
@@ -764,8 +766,7 @@ export function ReleaseTrendPanel({
               ] as const
             ).map((chart, index) => (
               <div className="load-comparison-chart" key={chart.key}>
-                <h4>{chart.label}</h4>
-                <SeriesChartExport id={`release-${chart.key}`} title={chart.label} rows={chartRows} axes={[{ key: "utc", label: "Completed UTC", value: point => new Date(point.time).toISOString() }, { key: "run", label: "Run ID", value: point => point.run }, { key: "name", label: "Run name", value: point => point.name }]} series={[{ key: chart.key, label: chart.label, unit: chart.key === "latency" ? "ms" : chart.key === "throughput" ? "/s" : chart.key === "errors" ? "%" : "VUsers" }]} context={{ population, transaction: effectiveTransaction, scenario: effectiveScenario, metric }}><ResponsiveContainer width="100%" height={180}>
+                <SeriesChartExport id={`release-${chart.key}`} title={chart.label} heading={<h3>{chart.label}</h3>} rows={chartRows} axes={[{ key: "utc", label: "Completed UTC", value: point => new Date(point.time).toISOString() }, { key: "run", label: "Run ID", value: point => point.run }, { key: "name", label: "Run name", value: point => point.name }]} series={[{ key: chart.key, label: chart.label, unit: chart.key === "latency" ? "ms" : chart.key === "throughput" ? "/s" : chart.key === "errors" ? "%" : "VUsers" }]} context={{ population, transaction: effectiveTransaction, scenario: effectiveScenario, metric }}><ResponsiveContainer width="100%" height={180}>
                   <LineChart
                     data={chartRows}
                     syncId="release-analysis"
@@ -808,7 +809,9 @@ export function ReleaseTrendPanel({
                         strokeDasharray="4 4"
                         label={{
                           value: 'Latest baseline',
-                          position: 'insideTopLeft',
+                          position: 'insideTopRight',
+                          dx: -4,
+                          dy: 2,
                           fill: 'var(--text-secondary)',
                           fontSize: 10,
                         }}
@@ -944,6 +947,7 @@ export function ReleaseTrendPanel({
             id="release-trend-run-detail"
             className="release-trend-detail"
             data-testid="release-trend-detail"
+            data-help-topic="trend-run-detail"
           >
             {!selected ? (
               <p>
@@ -954,7 +958,7 @@ export function ReleaseTrendPanel({
               <>
                 <div className="release-trend-detail-header">
                   <div>
-                    <h4>{rowLabel(selectedRunId)}</h4>
+                    <h3>{rowLabel(selectedRunId)}</h3>
                     <p>
                       {run?.total_vusers ?? 'Unknown'} planned VUsers ·{' '}
                       {selected.row.point.peak_active_vusers} observed peak
@@ -971,31 +975,39 @@ export function ReleaseTrendPanel({
                   <div className="analysis-actions">
                     <StatusBadge status={selected.row.point.status} />
                     {onOpenRun && (
-                      <button
-                        type="button"
+                      <a
                         className="btn btn-secondary btn-sm"
-                        onClick={() => onOpenRun(selectedRunId)}
+                        href={preserveWorkspaceScopeHref(`#/command-center/${encodeURIComponent(selectedRunId)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                        onClick={event => {
+                          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                          event.preventDefault()
+                          onOpenRun(selectedRunId)
+                        }}
                       >
                         Open run
-                      </button>
+                      </a>
                     )}
                     {(onOpenAnalysisReport || onOpenRunArchive) && (
-                      <button
-                        type="button"
+                      <a
                         className="btn btn-secondary btn-sm"
-                        onClick={() =>
-                          onOpenAnalysisReport
-                            ? onOpenAnalysisReport(selectedRunId, {
-                                compare:
-                                  selected.comparison.baseline?.point.run_id,
-                                transaction: effectiveTransaction || undefined,
-                                population,
-                              })
-                            : onOpenRunArchive?.(selectedRunId)
-                        }
+                        href={preserveWorkspaceScopeHref(`#/report/${encodeURIComponent(selectedRunId)}?section=performance`, typeof window !== 'undefined' ? window.location.hash : '')}
+                        onClick={event => {
+                          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                          event.preventDefault()
+                          if (onOpenAnalysisReport) {
+                            onOpenAnalysisReport(selectedRunId, {
+                              compare:
+                                selected.comparison.baseline?.point.run_id,
+                              transaction: effectiveTransaction || undefined,
+                              population,
+                            })
+                          } else {
+                            onOpenRunArchive?.(selectedRunId)
+                          }
+                        }}
                       >
                         Full report
-                      </button>
+                      </a>
                     )}
                   </div>
                 </div>
@@ -1006,7 +1018,7 @@ export function ReleaseTrendPanel({
                   ms · Acceptance: {acceptance(selectedRunId)} · Completeness:{' '}
                   {displayNumber(selected.row.point.completeness_pct, 0)}%
                 </p>
-                <h5>Change vs selected baseline</h5>
+                <h4>Change vs selected baseline</h4>
                 {selected.comparison.reason ? (
                   <p>{selected.comparison.reason}</p>
                 ) : (

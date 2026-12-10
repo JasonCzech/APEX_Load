@@ -3,11 +3,12 @@ import type { ScriptsRecordMethod } from '../appRouting'
 import type { RecorderRequestRecord as RecordedRequest } from '../hooks/api/useRecorderApi'
 import type { RecordingProfile } from '../types/recordingProfiles'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
+import { preserveWorkspaceScopeHref } from './helpRouteKey'
 import type { SelectedRecordingStepSummary } from './BrowserRecorderControlPanel'
 import type { RecordingHelpFieldId } from './RecordingHelpPopover'
 import {
   getRecordingStageHelp,
-  RECORDING_FIELD_HELP,
+  resolveRecordingFieldHelp,
   type RecordingStage,
 } from './recordingHelpCatalog'
 import EmptyState from './ux/EmptyState'
@@ -134,15 +135,29 @@ function verificationStatusLabel(status: NonNullable<SelectedRecordingStepSummar
   }
 }
 
+export interface DeviceCaptureDetailsSummary {
+  name: string
+  status: 'setup' | 'capturing' | 'stopped'
+  address?: string
+  setupUrl?: string
+  host?: string
+  port?: number
+  requestCount: number
+  lastHost?: string
+  filteredRequests?: number
+  rejectedRequests?: number
+}
+
 export type RecordingDetailsItem =
   | { kind: 'step'; step: SelectedRecordingStepSummary }
   | { kind: 'request'; request: RecordedRequest }
+  | { kind: 'device'; device: DeviceCaptureDetailsSummary }
 
 export interface RecordingRightRailProps {
   recordingMode: ScriptsRecordMethod
   stage: RecordingStage
   detailsItem: RecordingDetailsItem | null
-  selectedHelpField: RecordingHelpFieldId | null
+  selectedHelpField: RecordingHelpFieldId | string | null
   onClearHelpField: () => void
   detailsFocusTrigger?: number
   helpFocusTrigger?: number
@@ -234,7 +249,7 @@ export default function RecordingRightRail({
     () => getRecordingStageHelp(stage, recordingMode),
     [recordingMode, stage],
   )
-  const selectedFieldHelp = selectedHelpField ? RECORDING_FIELD_HELP[selectedHelpField] : undefined
+  const selectedFieldHelp = resolveRecordingFieldHelp(selectedHelpField)
 
   const mergedIncludeHosts = useMemo(
     () => mergeHostFilters(profileIncludeHosts, formIncludeHosts),
@@ -314,7 +329,7 @@ export default function RecordingRightRail({
     >
       <div className="settings-right-rail-header">
         <TabList
-          className="settings-right-rail-tabs"
+          className="settings-right-rail-tabs ux-underline-tabs"
           aria-label="Recording companion views"
         >
           <button
@@ -323,7 +338,7 @@ export default function RecordingRightRail({
             role="tab"
             aria-selected={activeTab === 'details'}
             tabIndex={activeTab === 'details' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => selectTab('details')}
           >
             Details
@@ -334,7 +349,7 @@ export default function RecordingRightRail({
             role="tab"
             aria-selected={activeTab === 'help'}
             tabIndex={activeTab === 'help' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => selectTab('help')}
           >
             Help
@@ -345,7 +360,7 @@ export default function RecordingRightRail({
             role="tab"
             aria-selected={activeTab === 'configured'}
             tabIndex={activeTab === 'configured' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => selectTab('configured')}
           >
             <span>Configured</span>
@@ -537,6 +552,55 @@ export default function RecordingRightRail({
                   </div>
                 </dl>
               </div>
+            ) : detailsItem?.kind === 'device' ? (
+              <div className="settings-companion-card" data-testid="recording-details-device">
+                <div className="settings-companion-card-header">
+                  <div className="settings-companion-card-heading">
+                    <h3 className="settings-companion-eyebrow">Device capture</h3>
+                    <strong>{detailsItem.device.name || 'Phone or tablet capture'}</strong>
+                  </div>
+                  <div className="settings-companion-badges">
+                    <span className={`settings-companion-chip${detailsItem.device.status === 'capturing' ? '' : ' unsaved'}`}>
+                      {detailsItem.device.status === 'capturing' ? 'Capturing' : detailsItem.device.status === 'stopped' ? 'Stopped' : 'Ready'}
+                    </span>
+                  </div>
+                </div>
+
+                <dl className="settings-help-kv">
+                  <div>
+                    <dt>Listen address</dt>
+                    <dd>{detailsItem.device.address || 'Select network address'}</dd>
+                  </div>
+                  {detailsItem.device.setupUrl && (
+                    <div>
+                      <dt>CA setup URL</dt>
+                      <dd><code>{detailsItem.device.setupUrl}</code></dd>
+                    </div>
+                  )}
+                  {detailsItem.device.host && (
+                    <div>
+                      <dt>Proxy endpoint</dt>
+                      <dd><code>{detailsItem.device.host}{detailsItem.device.port ? `:${detailsItem.device.port}` : ''}</code></dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Recorded requests</dt>
+                    <dd>{detailsItem.device.requestCount}{detailsItem.device.lastHost ? ` · latest ${detailsItem.device.lastHost}` : ''}</dd>
+                  </div>
+                  {(detailsItem.device.filteredRequests ?? 0) > 0 && (
+                    <div>
+                      <dt>Filtered by host rules</dt>
+                      <dd>{detailsItem.device.filteredRequests}</dd>
+                    </div>
+                  )}
+                  {(detailsItem.device.rejectedRequests ?? 0) > 0 && (
+                    <div>
+                      <dt>Rejected private targets</dt>
+                      <dd>{detailsItem.device.rejectedRequests}</dd>
+                    </div>
+                  )}
+                </dl>
+              </div>
             ) : (
               <EmptyState
                 compact
@@ -599,7 +663,7 @@ export default function RecordingRightRail({
                   <h4>Documentation</h4>
                   <div className="settings-companion-links">
                     {selectedFieldHelp.docsLinks.map(link => (
-                      <a key={link.href} className="related-link" href={link.href}>
+                      <a key={link.href} className="related-link" href={preserveWorkspaceScopeHref(link.href, typeof window !== 'undefined' ? window.location.hash : '')}>
                         {link.label}
                       </a>
                     ))}
@@ -630,7 +694,7 @@ export default function RecordingRightRail({
                   <h4>Help center guides</h4>
                   <div className="settings-companion-links">
                     {stageHelp.docsLinks.map(link => (
-                      <a key={link.href} className="related-link" href={link.href}>
+                      <a key={link.href} className="related-link" href={preserveWorkspaceScopeHref(link.href, typeof window !== 'undefined' ? window.location.hash : '')}>
                         {link.label}
                       </a>
                     ))}
@@ -638,7 +702,7 @@ export default function RecordingRightRail({
                 </div>
 
                 <p className="settings-companion-hint">
-                  Click any ? button beside a recording option to view detailed guidance, defaults, and trade-offs here.
+                  Focus or select any recording option to view detailed guidance, defaults, and trade-offs here.
                 </p>
               </div>
             )}

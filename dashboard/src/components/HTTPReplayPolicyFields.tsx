@@ -8,6 +8,7 @@ import { ScriptValueInheritText } from './runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
 import { RuntimeUnitHint } from './MillisecondsInput'
 import { ParsedDraftTextarea } from './ParsedDraftText'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
 
 const TOGGLE_OPTIONS = [{ value: 'true', label: 'Enabled' }, { value: 'false', label: 'Disabled' }] as const
 const HTML_PARSE_MODE_OPTIONS = [{ value: 'html', label: 'HTML only' }, { value: 'text', label: 'Text except text/xml' }, { value: 'any', label: 'Any content type' }] as const
@@ -48,12 +49,13 @@ const EMPTY_NUMBER_PLACEHOLDERS: Partial<Record<string, string>> = {
 export function HTTPReplayPolicyFields(props: Props) {
   // On a mount with no single script, an inheriting field resolves to each
   // script's value, unless the row below states that field.
+  const companionRail = useRuntimeCompanionRail()
   const scriptValueUnknown = useInheritsUnknownScriptValue(['http'])
   const unknownAt = useInheritedScriptValueAt()
-  return <ScriptValueInheritText unknown={scriptValueUnknown} unknownAt={unknownAt}>{replayPolicyFields(props)}</ScriptValueInheritText>
+  return <ScriptValueInheritText unknown={scriptValueUnknown} unknownAt={unknownAt}>{replayPolicyFields(props, companionRail)}</ScriptValueInheritText>
 }
 
-function replayPolicyFields({ value = {}, inherited, onChange, section, renderField }: Props) {
+function replayPolicyFields({ value = {}, inherited, onChange, section, renderField }: Props, companionRail: boolean) {
   const wrap = (key: string, label: string, control: ReactNode, wide?: boolean) => (renderField ? renderField(`http.${key}`, label, control, wide) : control)
   const number = (key: 'receive_buffer_bytes' | 'max_meta_refresh' | 'content_check_error_limit' | 'page_timeout_ms' | 'cache_max_unused_iterations' | 'challenge_delay_ms', label: string, max: number) => wrap(key, label,
     <label key={key} data-inherit-path={`http.${key}`} data-catalog-path={`config.http.${key}`}><span>{label}</span><input className="settings-input" type="number" min={0} max={max} step={1}
@@ -81,7 +83,7 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
           // Typed text stays while it parses to the stored list (Enter, partial lines).
           onValue={entries => onChange({ [key]: !entries?.length && inherited !== undefined ? undefined : entries })} />
         </label>
-        {inherited !== undefined && <small className="form-hint">One exact MIME type per line.</small>}
+        {!companionRail && inherited !== undefined && <small className="form-hint">One exact MIME type per line.</small>}
         {inherited !== undefined && own === undefined && inheritedList.length > 0 && (
           <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override with no value (${label})`} onClick={() => onChange({ [key]: [] })}>
             Override with no value
@@ -95,19 +97,19 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
   </select></label>)
   if (section === 'browser') return <>
     {toggle('http_errors_as_warnings', 'HTTP errors as warnings')}
-    <div className="form-hint">A page or request answered with a 4xx or 5xx status is recorded as a warning instead of failing the step.</div>
+    {!companionRail && <div className="form-hint">A page or request answered with a 4xx or 5xx status is recorded as a warning instead of failing the step.</div>}
   </>
-  if (section === 'timeouts') return <>{number('page_timeout_ms', 'Whole-page timeout (ms)', 3600000)}{number('challenge_delay_ms', 'Digest authentication delay (ms)', 3600000)}<div className="form-hint">Covers the request, redirects, and embedded resources. Zero disables this additional deadline.</div></>
+  if (section === 'timeouts') return <>{number('page_timeout_ms', 'Whole-page timeout (ms)', 3600000)}{number('challenge_delay_ms', 'Digest authentication delay (ms)', 3600000)}{!companionRail && <div className="form-hint">Covers the request, redirects, and embedded resources. Zero disables this additional deadline.</div>}</>
   // Transport & connections: the connection-level policies (catalog group transport_connections).
   if (section === 'connection') return <>
     {wrap('ip_version', 'IP family', <label key="ip_version" data-inherit-path="http.ip_version" data-catalog-path="config.http.ip_version"><span>IP family</span><select className="settings-input" value={value.ip_version ?? ''}
       onChange={event => onChange({ ip_version: (event.target.value || undefined) as HTTPConfig['ip_version'] })}>
       <option value="">{inherited ? inheritLabel(inherited.ip_version || 'auto', IP_VERSION_OPTIONS) : 'Default (auto)'}</option>
       {IP_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select><small>Controls outgoing TCP connections, including connections to proxies.</small></label>)}
+    </select>{!companionRail && <small>Controls outgoing TCP connections, including connections to proxies.</small>}</label>)}
     {toggle('dns_cache', 'Per-VUser DNS cache')}
     {number('receive_buffer_bytes', 'Response read buffer (bytes)', 1048576)}
-    <div className="form-hint">DNS entries expire after 60 seconds; system resolver caches remain independent.</div>
+    {!companionRail && <div className="form-hint">DNS entries expire after 60 seconds; system resolver caches remain independent.</div>}
   </>
   return <>
     {number('max_meta_refresh', 'Meta-refresh limit per URL', 50)}
@@ -116,12 +118,12 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
     {toggle('fail_noncritical_resources', 'Fail on non-critical resource errors')}
     {toggle('resource_timeout_as_warning', 'Resource timeouts as warnings')}
     {toggle('legacy_html_checks', 'Legacy HTML checks')}
-    <div className="form-hint">Warnings preserve explicit assertion failures. Legacy checks affect imported HTML checks only.</div>
+    {!companionRail && <div className="form-hint">Warnings preserve explicit assertion failures. Legacy checks affect imported HTML checks only.</div>}
     {wrap('aura_recorded_failures', 'Aura actions that failed in the recording', <label key="aura_recorded_failures" data-inherit-path="http.aura_recorded_failures" data-catalog-path="config.http.aura_recorded_failures"><span>Aura actions that failed in the recording</span><select className="settings-input" value={value.aura_recorded_failures ?? ''}
       onChange={event => onChange({ aura_recorded_failures: (event.target.value || undefined) as HTTPConfig['aura_recorded_failures'] })}>
       <option value="">{inherited ? inheritLabel(inherited.aura_recorded_failures || 'require_success', AURA_FAILURE_OPTIONS) : 'Default (require success)'}</option>
       {AURA_FAILURE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select><small>Applies to imported Aura actions that already failed in the recording. Require success fails them and labels the failure as recorded; accepting passes an action that ends in the same state as the recording.</small></label>, true)}
+    </select>{!companionRail && <small>Applies to imported Aura actions that already failed in the recording. Require success fails them and labels the failure as recorded; accepting passes an action that ends in the same state as the recording.</small>}</label>, true)}
     {number('cache_max_unused_iterations', 'Unused iterations before cache eviction', 1000000)}
     {list('cache_excluded_mime_types', 'Do not cache MIME types')}
     {wrap('html_parse_mode', 'Discover HTML resources in', <label key="html_parse_mode" data-inherit-path="http.html_parse_mode" data-catalog-path="config.http.html_parse_mode"><span>Discover HTML resources in</span><select className="settings-input" value={value.html_parse_mode ?? ''}
@@ -130,6 +132,6 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
       {HTML_PARSE_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
     </select></label>)}
     {list('html_excluded_mime_types', 'Do not discover resources in MIME types')}
-    <div className="form-hint">Cache rules require browser cache simulation. Discovery rules require resource downloading; recorded resource URLs remain eligible.</div>
+    {!companionRail && <div className="form-hint">Cache rules require browser cache simulation. Discovery rules require resource downloading; recorded resource URLs remain eligible.</div>}
   </>
 }

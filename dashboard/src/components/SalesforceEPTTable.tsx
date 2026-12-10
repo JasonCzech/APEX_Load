@@ -22,28 +22,30 @@ export default function SalesforceEPTTable({ rows }: SalesforceEPTTableProps) {
         Salesforce's Experienced Page Time counter, read after each step whose counter changed, beside the same steps' own
         times.
       </p>
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>Step</th>
-            <th className="num">Readings</th>
-            <th className="num">EPT avg</th>
-            <th className="num">Step avg</th>
-            <th className="num">Difference avg</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <tr key={row.step}>
-              <td>{row.step}</td>
-              <td className="num">{row.samples}</td>
-              <td className="num">{formatMs(row.avg_ept_ms)}</td>
-              <td className="num">{formatMs(row.avg_step_ms)}</td>
-              <td className="num">{formatMs(row.avg_difference_ms, true)}</td>
+      <div className="table-viewport-wrap">
+        <table className="data-table" data-table-pagination="off">
+          <thead>
+            <tr>
+              <th>Step</th>
+              <th className="num">Readings</th>
+              <th className="num">EPT avg</th>
+              <th className="num">Step avg</th>
+              <th className="num">Difference avg</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={row.step}>
+                <td>{row.step}</td>
+                <td className="num">{row.samples}</td>
+                <td className="num">{formatMs(row.avg_ept_ms)}</td>
+                <td className="num">{formatMs(row.avg_step_ms)}</td>
+                <td className="num">{formatMs(row.avg_difference_ms, true)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

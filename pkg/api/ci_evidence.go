@@ -180,6 +180,7 @@ func mergeCIRunArchiveEvidence(response *ciRunResponse, evidence *ciValidatedArc
 	manifest := evidence.Manifest
 	response.MonitoringStatus = manifest.MonitoringStatus
 	response.MonitorRuleResults = manifest.MonitorRuleResults
+	response.MetricSLAResults = reportMetricSLAResults(manifest)
 	response.MonitoringIncomplete = monitoringAcceptanceIncomplete(manifest)
 	response.Transactions = manifest.TransactionCount
 	if evidence.FinalSummary != nil {
@@ -192,6 +193,9 @@ func mergeCIRunArchiveEvidence(response *ciRunResponse, evidence *ciValidatedArc
 	response.SLAEvaluated = response.SLAEvaluated || manifest.SLAEvaluated
 	response.SLABreached = response.SLABreached || manifest.SLABreached
 	response.SLADetails = compactNonEmptyStrings(append(response.SLADetails, manifest.SLADetails...)...)
+	if len(manifest.TransactionResponseTimeSLAResults) > 0 {
+		response.TransactionResponseTimeSLAResults = append([]TransactionResponseTimeSLAResult(nil), manifest.TransactionResponseTimeSLAResults...)
+	}
 	response.validityUnavailable = evidence.ValidityUnavailable
 	if evidence.Validity != nil {
 		validity := *evidence.Validity

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -387,6 +387,28 @@ describe('DataRowGrid', () => {
     }
   })
 
+  it('controlled sort reports clicks and does not reorder rows', async () => {
+    const onSortChange = vi.fn()
+    const viewRows: DataGridRow[] = [
+      { id: 'r1', values: { name: 'bob' } },
+      { id: 'r2', values: { name: 'alice' } },
+    ]
+    await act(async () => root.render(<DataRowGrid label="Server sorted" columns={['name']} rows={viewRows} sort={null} onSortChange={onSortChange} />))
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Sort name ascending"]')!.click())
+    expect(onSortChange).toHaveBeenLastCalledWith({ column: 'name', direction: 'asc' })
+    expect(Array.from(container.querySelectorAll('tbody tr')).map(tr => tr.querySelectorAll('td')[0].textContent)).toEqual(['bob', 'alice'])
+    expect(container.querySelector('th[aria-sort="none"]')).not.toBeNull()
+  })
+
+  it('controlled sort sets aria-sort from props and cycles to none', async () => {
+    const onSortChange = vi.fn()
+    const viewRows: DataGridRow[] = [{ id: 'r1', values: { name: 'bob' } }]
+    await act(async () => root.render(<DataRowGrid label="Server sorted" columns={['name']} rows={viewRows} sort={{ column: 'name', direction: 'desc' }} onSortChange={onSortChange} />))
+    expect(container.querySelector('th[aria-sort="descending"]')).not.toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Clear sort on name"]')!.click())
+    expect(onSortChange).toHaveBeenLastCalledWith(null)
+  })
+
   it('filters and sorts rows locally and supports clearing no-match filters', async () => {
     const viewRows: DataGridRow[] = [
       { id: 'r1', values: { name: 'bob', score: '10' } },
@@ -713,6 +735,347 @@ describe('DataRowGrid', () => {
     expect(add).toHaveBeenCalledTimes(1)
     expect(container.textContent).toContain('The previous row is still being added. Press Enter again once it is saved.')
     await act(async () => finish(true))
+  })
+
+  it('prunes externally applied cell drafts while preserving unapplied sibling drafts and honors shouldCommitOnUnmount', async () => {
+    const commit = vi.fn().mockResolvedValue(true)
+    const draftChange = vi.fn()
+    let allowUnmountCommit = false
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={commit}
+        onCellDraftChange={draftChange}
+        shouldCommitOnUnmount={() => allowUnmountCommit}
+      />,
+    ))
+    await type(cell('id, row 1'), 'C-1-applied')
+    await type(cell('email, row 1'), 'refused-draft@example.test')
+
+    // External flush applies 'id' to rows[0] while refusing 'email': 'id' draft is pruned, 'email' draft stays visible.
+    const partiallyUpdatedRows: DataGridRow[] = [
+      { id: 'r1', values: { id: 'C-1-applied', email: rows[0].values.email } },
+      rows[1],
+    ]
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={partiallyUpdatedRows}
+        onCellCommit={commit}
+        onCellDraftChange={draftChange}
+        shouldCommitOnUnmount={() => allowUnmountCommit}
+      />,
+    ))
+    expect(cell('id, row 1').value).toBe('C-1-applied')
+    expect(cell('email, row 1').value).toBe('refused-draft@example.test')
+
+    // Unmounting while shouldCommitOnUnmount() is false suppresses stale onCellCommit calls
+    // while still clearing owned drafts via onCellDraftChange(..., null).
+    commit.mockClear()
+    draftChange.mockClear()
+    await act(async () => root.render(<div />))
+    expect(commit).not.toHaveBeenCalled()
+    expect(draftChange).toHaveBeenCalledWith(partiallyUpdatedRows[0], 'email', null)
+
+    // Unmounting while shouldCommitOnUnmount() is true commits remaining unblurred cell drafts.
+    allowUnmountCommit = true
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={commit}
+        onCellDraftChange={draftChange}
+        shouldCommitOnUnmount={() => allowUnmountCommit}
+      />,
+    ))
+    await type(cell('id, row 1'), 'C-1-legit-unmount')
+    await act(async () => root.render(<div />))
+    expect(commit).toHaveBeenCalledWith(rows[0], 'id', 'C-1-legit-unmount')
+
+    // Previously failed cell ('id, row 1') whose value is later applied via updated rows prop
+    // alongside an unapplied sibling cell draft ('email, row 1') clears its failed state and banner.
+    const commitFailOnce = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={commitFailOnce}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    await type(cell('id, row 1'), 'C-1-failed-then-applied')
+    await act(async () => { cell('id, row 1').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(cell('id, row 1').getAttribute('aria-invalid')).toBe('true')
+    expect(container.textContent).toContain('was not saved')
+
+    await type(cell('email, row 1'), 'still-pending@example.test')
+    const externallyResolvedRows: DataGridRow[] = [
+      { id: 'r1', values: { id: 'C-1-failed-then-applied', email: rows[0].values.email } },
+      rows[1],
+    ]
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={externallyResolvedRows}
+        onCellCommit={commitFailOnce}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    expect(cell('id, row 1').value).toBe('C-1-failed-then-applied')
+    expect(cell('id, row 1').getAttribute('aria-invalid')).toBeNull()
+    expect(container.textContent).not.toContain('was not saved')
+    expect(cell('email, row 1').value).toBe('still-pending@example.test')
+    expect(draftChange).toHaveBeenCalledWith(externallyResolvedRows[0], 'id', null)
+
+    // Typing the original stored value back into a failed cell and blurring clears the failure banner;
+    // pressing Escape synchronously clears draftsRef so an immediate same-tick focusout does not commit.
+    const commitFailAgain = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={commitFailAgain}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    await type(cell('id, row 1'), 'C-1-fail-revert')
+    await act(async () => { cell('id, row 1').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(container.textContent).toContain('was not saved')
+    await type(cell('id, row 1'), 'C-1')
+    await act(async () => { cell('id, row 1').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(cell('id, row 1').getAttribute('aria-invalid')).toBeNull()
+    expect(container.textContent).not.toContain('was not saved')
+
+    commitFailAgain.mockClear()
+    await type(cell('id, row 1'), 'C-1-escape-same-tick')
+    await act(async () => {
+      cell('id, row 1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      cell('id, row 1').dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(commitFailAgain).not.toHaveBeenCalled()
+
+    // Unmounting with a failed cell clears onCellDraftChange(..., null) without retrying onCellCommit.
+    const commitAlwaysFail = vi.fn().mockResolvedValue(false)
+    draftChange.mockClear()
+    await act(async () => root.render(
+      <DataRowGrid
+        key="failed-unmount"
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={commitAlwaysFail}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    cell('id, row 1').focus()
+    await type(cell('id, row 1'), 'C-1-failed-unmount')
+    await act(async () => { cell('id, row 1').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(commitAlwaysFail).toHaveBeenCalledTimes(1)
+    draftChange.mockClear()
+    await act(async () => root.render(<div />))
+    expect(commitAlwaysFail).toHaveBeenCalledTimes(1)
+    expect(draftChange).toHaveBeenCalledWith(rows[0], 'id', null)
+
+    // Unmounting while an async onCellCommit is in flight does not double-commit and clears onCellDraftChange once settled.
+    let resolveInFlightCommit!: (res: boolean) => void
+    const asyncCommit = vi.fn().mockImplementation(() => new Promise<boolean>(resolve => {
+      resolveInFlightCommit = resolve
+    }))
+    draftChange.mockClear()
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={asyncCommit}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    await type(cell('id, row 1'), 'C-1-async-unmount')
+    await act(async () => { cell('id, row 1').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(asyncCommit).toHaveBeenCalledTimes(1)
+    draftChange.mockClear()
+    await act(async () => root.render(<div />))
+    expect(asyncCommit).toHaveBeenCalledTimes(1)
+    expect(draftChange).not.toHaveBeenCalled()
+    await act(async () => { resolveInFlightCommit(true) })
+    expect(draftChange).toHaveBeenCalledWith(rows[0], 'id', null)
+
+    // Deleting a row or removing a column prunes drafts and clears onCellDraftChange,
+    // while re-rendering a sparse/inactive cell preserves an in-progress draft.
+    const jaggedRows: DataGridRow[] = [
+      { id: 'r1', values: { id: 'C-1', email: 'a@example.test' } },
+      { id: 'r2', values: { id: 'C-2' } },
+    ]
+    draftChange.mockClear()
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={jaggedRows}
+        onCellCommit={commit}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    await type(cell('email, row 2'), 'extended@example.test')
+    await type(cell('id, row 1'), 'C-1-removed-row')
+    // Re-rendering with a fresh sparse row object keeps the typed draft on inactive email, row 2.
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id', 'email']}
+        rows={[{ ...jaggedRows[0] }, { id: 'r2', values: { id: 'C-2' } }]}
+        onCellCommit={commit}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    expect(cell('email, row 2').value).toBe('extended@example.test')
+
+    // Deleting row r1 and removing column 'email' prunes both drafts and notifies null.
+    draftChange.mockClear()
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Rows"
+        columns={['id']}
+        rows={[{ id: 'r2', values: { id: 'C-2' } }]}
+        onCellCommit={commit}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    expect(draftChange).toHaveBeenCalledWith({ id: 'r1', values: {} }, 'id', null)
+    expect(draftChange).toHaveBeenCalledWith({ id: 'r2', values: { id: 'C-2' } }, 'email', null)
+
+    // Seeding initialDrafts under React StrictMode keeps the visible draft without firing onCellCommit on mount,
+    // registers ownership via onCellDraftChange, and commits once on real unmount.
+    const strictCommit = vi.fn().mockResolvedValue(true)
+    draftChange.mockClear()
+    await act(async () => root.render(
+      <StrictMode>
+        <DataRowGrid
+          key="strict-seeded"
+          label="Rows"
+          columns={['id', 'email']}
+          rows={rows}
+          initialDrafts={{ 'r1\u0000id': 'C-1-seeded' }}
+          onCellCommit={strictCommit}
+          onCellDraftChange={draftChange}
+        />
+      </StrictMode>,
+    ))
+    expect(cell('id, row 1').value).toBe('C-1-seeded')
+    expect(strictCommit).not.toHaveBeenCalled()
+    expect(draftChange).toHaveBeenCalledWith(rows[0], 'id', 'C-1-seeded')
+    draftChange.mockClear()
+    await act(async () => root.render(<div />))
+    expect(strictCommit).toHaveBeenCalledTimes(1)
+    expect(strictCommit).toHaveBeenCalledWith(rows[0], 'id', 'C-1-seeded')
+    expect(draftChange).toHaveBeenCalledWith(rows[0], 'id', null)
+
+    // Typing a newer draft while an async onCellCommit is in flight and unmounting without blur/Enter
+    // commits the newer draft once the in-flight commit settles.
+    const settleQueue: Array<(res: boolean) => void> = []
+    const queuedAsyncCommit = vi.fn().mockImplementation(() => new Promise<boolean>(resolve => {
+      settleQueue.push(resolve)
+    }))
+    draftChange.mockClear()
+    await act(async () => root.render(
+      <DataRowGrid
+        key="async-newer-draft-unmount"
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={queuedAsyncCommit}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    await type(cell('id, row 1'), 'C-1-async-v1')
+    await act(async () => { cell('id, row 1').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(queuedAsyncCommit).toHaveBeenCalledTimes(1)
+    expect(queuedAsyncCommit).toHaveBeenNthCalledWith(1, rows[0], 'id', 'C-1-async-v1')
+    // Type v2 without pressing Enter or blurring while v1 is still in flight, then unmount.
+    await type(cell('id, row 1'), 'C-1-async-v2')
+    draftChange.mockClear()
+    await act(async () => root.render(<div />))
+    expect(queuedAsyncCommit).toHaveBeenCalledTimes(1)
+    expect(draftChange).not.toHaveBeenCalled()
+    await act(async () => { settleQueue[0]?.(true) })
+    expect(queuedAsyncCommit).toHaveBeenCalledTimes(2)
+    expect(queuedAsyncCommit).toHaveBeenNthCalledWith(2, rows[0], 'id', 'C-1-async-v2')
+    // Draft stays registered while the post-unmount v2 async commit is still pending.
+    expect(draftChange).not.toHaveBeenCalled()
+    await act(async () => { settleQueue[1]?.(true) })
+    expect(draftChange).toHaveBeenCalledWith(rows[0], 'id', null)
+
+    // Direct unmount with an unblurred draft and an async onCellCommit defers onCellDraftChange(..., null) until settled.
+    let settleDirectUnmountCommit!: (res: boolean) => void
+    const directAsyncUnmountCommit = vi.fn().mockImplementation(() => new Promise<boolean>(resolve => {
+      settleDirectUnmountCommit = resolve
+    }))
+    draftChange.mockClear()
+    await act(async () => root.render(
+      <DataRowGrid
+        key="direct-async-unmount"
+        label="Rows"
+        columns={['id', 'email']}
+        rows={rows}
+        onCellCommit={directAsyncUnmountCommit}
+        onCellDraftChange={draftChange}
+      />,
+    ))
+    await type(cell('id, row 1'), 'C-1-direct-unmount-async')
+    draftChange.mockClear()
+    await act(async () => root.render(<div />))
+    expect(directAsyncUnmountCommit).toHaveBeenCalledTimes(1)
+    expect(draftChange).not.toHaveBeenCalled()
+    await act(async () => { settleDirectUnmountCommit(true) })
+    expect(draftChange).toHaveBeenCalledWith(rows[0], 'id', null)
+  })
+
+  it('invokes onScrollNearBottom when scrolled near the bottom or when rows fit a non-zero viewport', async () => {
+    const onScrollNearBottom = vi.fn()
+    const rows: DataGridRow[] = Array.from({ length: 10 }, (_, index) => ({
+      id: `row-${index + 1}`,
+      values: { name: `Row ${index + 1}` },
+    }))
+
+    // Zero-height JSDOM element does not auto-trigger on mount.
+    await act(async () => root.render(
+      <DataRowGrid label="Paged rows" columns={['name']} rows={rows} onScrollNearBottom={onScrollNearBottom} />,
+    ))
+    expect(onScrollNearBottom).not.toHaveBeenCalled()
+
+    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+
+    // Scrolling near top does not trigger.
+    scrollEl.scrollTop = 100
+    await act(async () => {
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(onScrollNearBottom).not.toHaveBeenCalled()
+
+    // Scrolling within 120px of bottom triggers.
+    scrollEl.scrollTop = 720
+    await act(async () => {
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(onScrollNearBottom).toHaveBeenCalledTimes(1)
+
+    // Non-zero viewport where content already fits triggers on row count change.
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 150 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    await act(async () => root.render(
+      <DataRowGrid label="Paged rows" columns={['name']} rows={rows.slice(0, 3)} onScrollNearBottom={onScrollNearBottom} />,
+    ))
+    expect(onScrollNearBottom).toHaveBeenCalledTimes(2)
   })
 })
 

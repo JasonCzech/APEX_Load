@@ -3,6 +3,9 @@ apiVersion: v1
 kind: Service
 {{- $controllerAddr := trim (default ":8080" .Values.controller.addr) }}
 {{- $restartControls := include "apexload.restartControls" . | fromJson }}
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson }}
+{{- $controllerAutoscaling := include "apexload.controllerAutoscaling" . | fromJson }}
+{{- $scaleOutQ2Kube := and $scaleOut.enabled $controllerAutoscaling.enabled }}
 {{- $controllerHTTPPort := regexFind "[0-9]+$" $controllerAddr }}
 {{- if not $controllerHTTPPort }}
 {{- fail "controller.addr must include a numeric port, for example :8080 or 127.0.0.1:8080" }}
@@ -22,6 +25,28 @@ kind: Service
 {{- end }}
 {{- if and .Values.controller.ha.enabled (not (has .Values.controller.ha.endpointAddressType (list "IPv4" "IPv6"))) }}
 {{- fail "controller.ha.endpointAddressType must be IPv4 or IPv6" }}
+{{- end }}
+{{- if and $scaleOut.enabled (or (eq (int $scaleOut.peerPort) $controllerHTTPPortInt) (eq (int $scaleOut.peerPort) 9091)) }}
+{{- fail "controller.scaleOut.peerPort must differ from the controller.addr port and the metrics port 9091" }}
+{{- end }}
+{{- if and $scaleOut.enabled (not .Values.controller.ha.enabled) }}
+{{- fail "controller.scaleOut.enabled requires controller.ha.enabled=true" }}
+{{- end }}
+{{- if and $scaleOut.enabled (ne .Values.dataPlatform.store "postgres") }}
+{{- fail "controller.scaleOut.enabled requires dataPlatform.store=postgres" }}
+{{- end }}
+{{- if and $scaleOut.enabled (ne .Values.dataPlatform.cacheBackend "redis") }}
+{{- fail "controller.scaleOut.enabled requires dataPlatform.cacheBackend=redis" }}
+{{- end }}
+{{- if and $scaleOut.enabled (or (eq (trim (default "" $scaleOut.peerSecretName)) "") (eq (trim (default "" $scaleOut.peerSecretKey)) "")) }}
+{{- fail "controller.scaleOut.enabled requires non-empty controller.scaleOut.peerSecretName and controller.scaleOut.peerSecretKey" }}
+{{- end }}
+{{- if $scaleOut.enabled }}
+{{- $_ := include "apexload.requiredCleanValue" (list "controller.scaleOut.peerSecretName" $scaleOut.peerSecretName) }}
+{{- $_ := include "apexload.requiredCleanValue" (list "controller.scaleOut.peerSecretKey" $scaleOut.peerSecretKey) }}
+{{- end }}
+{{- if and $scaleOut.enabled (or (lt (int $scaleOut.maxSlots) 1) (gt (int $scaleOut.maxSlots) 64)) }}
+{{- fail "controller.scaleOut.maxSlots must be between 1 and 64" }}
 {{- end }}
 metadata:
   name: apexload-controller
@@ -94,9 +119,55 @@ rules:
       - endpointslices
     resourceNames:
       - apexload-controller-active
+{{- if $scaleOut.enabled }}
+{{- range $slot := untilStep 1 (int $scaleOut.maxSlots) 1 }}
+      - apexload-controller-slot-{{ $slot }}
+{{- end }}
+{{- end }}
     verbs:
       - get
       - patch
+{{- if $scaleOut.enabled }}
+{{- $root := . }}
+{{- range $slot := untilStep 1 (int $scaleOut.maxSlots) 1 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-{{ $slot }}
+  namespace: {{ include "apexload.namespace" $root }}
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: {{ $slot | quote }}
+{{ include "apexload.labels" $root | indent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ $controllerHTTPPortInt }}
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-{{ $slot }}
+  namespace: {{ include "apexload.namespace" $root }}
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-{{ $slot }}
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: {{ $slot | quote }}
+{{ include "apexload.labels" $root | indent 4 }}
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: {{ $root.Values.controller.ha.endpointAddressType | quote }}
+ports:
+  - name: http
+    protocol: TCP
+    port: {{ $controllerHTTPPortInt }}
+endpoints: []
+{{- end }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -125,7 +196,13 @@ metadata:
     app.kubernetes.io/component: controller
 {{ include "apexload.labels" . | indent 4 }}
 spec:
+{{- if not $controllerAutoscaling.enabled }}
+{{- if $scaleOut.enabled }}
+  replicas: {{ max (add (int $scaleOut.maxSlots) (int $scaleOut.standbys)) (int .Values.controller.replicas) }}
+{{- else }}
   replicas: {{ ternary 2 .Values.controller.replicas .Values.controller.ha.enabled }}
+{{- end }}
+{{- end }}
 {{- if not .Values.controller.ha.enabled }}
   # A non-HA controller must never overlap its replacement: overlapping pods
   # can both orchestrate runs, and the default RWO import-assets claim may not
@@ -148,8 +225,8 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ .Values.controller.serviceAccountName }}
-      terminationGracePeriodSeconds: 45
-      automountServiceAccountToken: {{ $restartControls.enabled }}
+      terminationGracePeriodSeconds: {{ ternary 90 45 $scaleOut.enabled }}
+      automountServiceAccountToken: {{ or $restartControls.enabled $scaleOutQ2Kube }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -181,19 +258,29 @@ spec:
               containerPort: {{ $controllerHTTPPortInt }}
             - name: metrics
               containerPort: 9091
+{{- if $scaleOut.enabled }}
+            - name: peer
+              containerPort: {{ int $scaleOut.peerPort }}
+{{- end }}
           env:
 {{ include "apexload.http3Env" . | indent 12 }}
             - name: APEXLOAD_HTTP3_PREFLIGHT
               value: {{ $upgradeValues.http3.preflight | quote }}
             - name: APEXLOAD_K8S_RESTART_ENABLED
               value: {{ $restartControls.enabled | quote }}
-{{- if $restartControls.enabled }}
+{{- if or $restartControls.enabled $scaleOutQ2Kube }}
             - name: APEXLOAD_K8S_NAMESPACE
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
             - name: APEXLOAD_K8S_CONTROLLER_DEPLOYMENT
               value: {{ $restartControls.controllerDeployment | quote }}
+{{- if ne $restartControls.controllerDeployment "apexload-controller" }}
+            - name: APEXLOAD_K8S_CONTROLLER_SELECTOR
+              value: "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller"
+{{- end }}
+{{- end }}
+{{- if $restartControls.enabled }}
             - name: APEXLOAD_K8S_GENERATOR_STATEFULSET
               value: {{ $restartControls.generatorStatefulSet | quote }}
             - name: APEXLOAD_K8S_GENERATOR_SELECTOR
@@ -301,6 +388,50 @@ spec:
                 fieldRef:
                   fieldPath: status.podIP
 {{- end }}
+{{- if $scaleOut.enabled }}
+            - name: APEXLOAD_CONTROLLER_SCALE_OUT
+              value: "true"
+            - name: APEXLOAD_CONTROLLER_AUTOSCALING
+              value: {{ $controllerAutoscaling.enabled | quote }}
+            - name: APEXLOAD_CONTROLLER_MAX_SLOTS
+              value: {{ int $scaleOut.maxSlots | toString | quote }}
+            - name: APEXLOAD_CONTROLLER_STANDBYS
+              value: {{ int $scaleOut.standbys | toString | quote }}
+            - name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
+              value: /var/run/secrets/apexload-peer/peer.key
+            - name: APEXLOAD_CONTROLLER_PEER_ADDR
+              value: {{ printf ":%d" (int $scaleOut.peerPort) | quote }}
+{{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
+{{- $peerScheme := lower (trim (default "" $scaleOut.peerScheme)) }}
+{{- if and (ne $peerTLS "") (eq $peerScheme "http") }}
+{{- fail "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerTLSSecretName is set" }}
+{{- end }}
+{{- if and (eq $peerScheme "") (ne $peerTLS "") }}
+{{- $peerScheme = "https" }}
+{{- end }}
+{{- if $peerScheme }}
+            - name: APEXLOAD_CONTROLLER_PEER_SCHEME
+              value: {{ $peerScheme | quote }}
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+            - name: APEXLOAD_CONTROLLER_PEER_CA_FILE
+              value: /var/run/secrets/apexload-peer-ca/ca.crt
+{{- end }}
+{{- $peerTLSServerName := trim (default "" $scaleOut.peerTLSServerName) }}
+{{- if and (eq $peerTLSServerName "") (ne $peerTLS "") }}
+{{- $peerTLSServerName = printf "apexload-controller.%s.svc.cluster.local" (include "apexload.namespace" .) }}
+{{- end }}
+{{- if $peerTLSServerName }}
+            - name: APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME
+              value: {{ $peerTLSServerName | quote }}
+{{- end }}
+{{- if $peerTLS }}
+            - name: APEXLOAD_CONTROLLER_TLS_CERT_FILE
+              value: /var/run/secrets/apexload-controller-tls/tls.crt
+            - name: APEXLOAD_CONTROLLER_TLS_KEY_FILE
+              value: /var/run/secrets/apexload-controller-tls/tls.key
+{{- end }}
+{{- end }}
           envFrom:
             - configMapRef:
                 name: {{ .Values.dataPlatform.configMapName }}
@@ -329,6 +460,22 @@ spec:
               mountPath: /var/run/secrets/apexload-active-endpoint
               readOnly: true
 {{- end }}
+{{- if $scaleOut.enabled }}
+            - name: controller-peer-key
+              mountPath: /var/run/secrets/apexload-peer
+              readOnly: true
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+            - name: controller-peer-ca
+              mountPath: /var/run/secrets/apexload-peer-ca
+              readOnly: true
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+            - name: controller-tls
+              mountPath: /var/run/secrets/apexload-controller-tls
+              readOnly: true
+{{- end }}
+{{- end }}
+{{- $probeScheme := ternary "HTTPS" "" (and $scaleOut.enabled (ne (trim (default "" $scaleOut.peerTLSSecretName)) "")) }}
           {{- with .Values.controller.startupProbe }}
           {{- if .enabled }}
           # Holds liveness and readiness off until the first answer: a first
@@ -338,6 +485,9 @@ spec:
             httpGet:
               path: /api/v1/system/health
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: {{ .periodSeconds }}
             timeoutSeconds: {{ .timeoutSeconds }}
             failureThreshold: {{ .failureThreshold }}
@@ -347,6 +497,9 @@ spec:
             httpGet:
               path: /api/v1/system/readiness
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
@@ -354,6 +507,9 @@ spec:
             httpGet:
               path: /api/v1/system/health
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: 20
             timeoutSeconds: 3
           resources:
@@ -399,4 +555,28 @@ spec:
                   items:
                     - key: ca.crt
                       path: ca.crt
+{{- end }}
+{{- if $scaleOut.enabled }}
+        - name: controller-peer-key
+          secret:
+            secretName: {{ default "apexload-controller-peer" $scaleOut.peerSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ default "peer.key" $scaleOut.peerSecretKey | quote }}
+                path: peer.key
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+        - name: controller-peer-ca
+          secret:
+            secretName: {{ $scaleOut.peerCASecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ default "ca.crt" $scaleOut.peerCASecretKey | quote }}
+                path: ca.crt
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+        - name: controller-tls
+          secret:
+            secretName: {{ $scaleOut.peerTLSSecretName | quote }}
+            defaultMode: 0440
+{{- end }}
 {{- end }}

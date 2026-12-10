@@ -124,7 +124,7 @@ func TestPostgresLibraryImportPublicationLockOrder(t *testing.T) {
 				defer ticker.Stop()
 				for {
 					var waiting int
-					if err := first.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid WHERE a.application_name=? AND l.locktype='advisory' AND NOT l.granted AND l.classid::bigint=? AND l.objid::bigint=?`, appName, libraryImportPublicationAdvisoryLock>>32, libraryImportPublicationAdvisoryLock&0xffffffff).Scan(&waiting); err != nil {
+					if err := first.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid WHERE `+postgresOwnSessionCondition("a.application_name", "?")+` AND l.locktype='advisory' AND NOT l.granted AND l.classid::bigint=? AND l.objid::bigint=?`, appName, libraryImportPublicationAdvisoryLock>>32, libraryImportPublicationAdvisoryLock&0xffffffff).Scan(&waiting); err != nil {
 						t.Fatal(err)
 					}
 					if waiting == 1 {

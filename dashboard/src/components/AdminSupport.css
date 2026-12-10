@@ -9,7 +9,11 @@
 }
 
 .app-layout:has(.scenario-builder-actions) .admin-support-launcher,
-.app-layout:has(.new-test-sidebar-column:not([hidden])) .admin-support-launcher {
+.app-layout:has(.new-test-workspace) .admin-support-launcher,
+.app-layout:has(.new-test-schedules-layout) .admin-support-launcher,
+.app-layout:has(.results-library-panel) .admin-support-launcher,
+.app-layout:has(.run-report-page) .admin-support-launcher,
+.app-layout:has(.dash) .admin-support-launcher {
   inset-block-end: 12px;
   inset-inline-end: 16px;
   min-block-size: 44px;
@@ -20,15 +24,20 @@
 }
 
 .app-layout:has(.scenario-builder-actions) .admin-support-launcher-label,
-.app-layout:has(.new-test-sidebar-column:not([hidden])) .admin-support-launcher-label {
+.app-layout:has(.new-test-workspace) .admin-support-launcher-label,
+.app-layout:has(.new-test-schedules-layout) .admin-support-launcher-label,
+.app-layout:has(.results-library-panel) .admin-support-launcher-label,
+.app-layout:has(.run-report-page) .admin-support-launcher-label,
+.app-layout:has(.dash) .admin-support-launcher-label {
   display: none;
 }
 
-.app-layout:has(.new-test-sidebar-column:not([hidden])) .new-test-launch-card {
-  padding-inline-end: 72px;
-}
-
-.app-layout:has(.new-test-sidebar-column:not([hidden])) .new-test-sidebar-column:not([hidden]) {
+.app-layout:has(.new-test-sidebar-column:not([hidden])) .new-test-sidebar-column:not([hidden]),
+.app-layout:has(.new-test-workspace) .new-test-workspace,
+.app-layout:has(.new-test-schedules-layout) .new-test-schedules-layout,
+.app-layout:has(.results-library-panel) .settings-right-rail,
+.app-layout:has(.run-report-page) .run-report-page,
+.app-layout:has(.dash) .settings-right-rail {
   padding-block-end: 68px;
 }
 
@@ -52,11 +61,22 @@
   }
 }
 
+.admin-support-launcher-region {
+  position: fixed;
+  inset: auto 0 0 auto;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: var(--z-support-launcher, 60);
+}
+
 .admin-support-launcher {
   position: fixed;
   inset-block-end: var(--support-launcher-offset-bottom, 20px);
   inset-inline-end: 20px;
   z-index: var(--z-support-launcher, 60);
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;

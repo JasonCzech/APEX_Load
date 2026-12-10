@@ -17,15 +17,35 @@ import (
 var ErrArchiveCleanupPending = errors.New("archive cleanup is pending")
 
 func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
+	return s.saveRunArchive(record, true)
+}
+
+// SaveRunArchiveWithoutAutoPublish persists the run archive catalog record
+// without enqueueing automatic Confluence publications. Imported historical
+// runs use this so bringing an archive into another domain never triggers
+// outbound publish side effects.
+func (s *SQLiteStore) SaveRunArchiveWithoutAutoPublish(record *RunArchiveRecord) error {
+	return s.saveRunArchive(record, false)
+}
+
+func (s *SQLiteStore) saveRunArchive(record *RunArchiveRecord, autoPublish bool) error {
 	if record == nil {
 		return errors.New("run archive record is nil")
 	}
 	record.SchemaVersion = normalizeTelemetrySchemaVersion(record.SchemaVersion, archiveRecordSchemaVersion)
+	// Archive times are stored in UTC so SQLite's text comparison orders them
+	// as instants (interval-row retention compares completed_at to a cutoff).
+	record.CreatedAt, record.CompletedAt = record.CreatedAt.UTC(), record.CompletedAt.UTC()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// The run's project before the run row: the Confluence publication queued
+	// below is project-keyed (DeleteProject's order).
+	if err := keyShareRunProjectFirst(tx, record.TestID); err != nil {
+		return err
+	}
 	existenceQuery := `SELECT 1 FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		existenceQuery += ` FOR UPDATE`
@@ -40,6 +60,12 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 	}
 	if cleanupExists != 0 {
 		return ErrArchiveCleanupPending
+	}
+	// Run-end reports are queued by the run's first archive commit only: a
+	// later re-save (a refresh, a trust update) is not a run end.
+	var catalogued int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM run_archives WHERE test_id = ?`, record.TestID).Scan(&catalogued); err != nil {
+		return err
 	}
 	_, err = tx.Exec(`INSERT INTO run_archives (test_id, ref_key, schema_version, archive_backend, archive_path, manifest_path, manifest_sha256, archive_uri, manifest_uri, transaction_count, resource_sample_count, interval_summary_count, trend_point_json, created_at, completed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -71,8 +97,8 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 		record.ResourceSampleCount,
 		record.IntervalSummaryCount,
 		record.TrendPointJSON,
-		record.CreatedAt,
-		record.CompletedAt,
+		record.CreatedAt.UTC(),
+		record.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return err
@@ -85,12 +111,19 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 	if _, err := tx.Exec(`DELETE FROM run_archive_failures WHERE test_id = ?`, record.TestID); err != nil {
 		return err
 	}
-	var projectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM tests WHERE id=?`, record.TestID).Scan(&projectID); err != nil {
-		return err
-	}
-	if err := enqueueConfluencePublicationTx(tx, record.TestID, projectID); err != nil {
-		return err
+	if autoPublish {
+		var projectID string
+		if err := tx.QueryRow(`SELECT project_id FROM tests WHERE id=?`, record.TestID).Scan(&projectID); err != nil {
+			return err
+		}
+		if err := enqueueConfluencePublicationTx(tx, record.TestID, projectID); err != nil {
+			return err
+		}
+		if catalogued == 0 {
+			if err := enqueueReportAutoOutputsTx(tx, record.TestID, projectID); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit()
 }
@@ -166,8 +199,8 @@ func (s *SQLiteStore) UpdateRunArchiveTrendPointIfUnchanged(expected *RunArchive
 		expected.ResourceSampleCount,
 		expected.IntervalSummaryCount,
 		expected.TrendPointJSON,
-		expected.CreatedAt,
-		expected.CompletedAt,
+		expected.CreatedAt.UTC(),
+		expected.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return false, err
@@ -290,8 +323,8 @@ func (s *SQLiteStore) DeleteRunArchiveIfUnchanged(expected *RunArchiveRecord) (b
 		expected.TransactionCount,
 		expected.ResourceSampleCount,
 		expected.IntervalSummaryCount,
-		expected.CreatedAt,
-		expected.CompletedAt,
+		expected.CreatedAt.UTC(),
+		expected.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return false, err
@@ -349,11 +382,16 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The waiver's project before the release row: DeleteProject locks the
+	// project, then deletes its releases.
+	if err := keyShareOwningProjectFirst(tx, waiver.ProjectID); err != nil {
+		return err
+	}
 
 	// Validate the complete ownership chain rather than relying on the nullable
 	// foreign keys alone. This also makes the check portable to legacy databases
 	// whose release row may predate project_id backfills.
-	releaseQuery := `SELECT COALESCE(r.project_id, ''), COALESCE(a.project_id, ''), r.archived_at
+	releaseQuery := `SELECT r.project_id, a.project_id, r.archived_at
 		FROM releases r JOIN applications a ON a.id = r.application_id WHERE r.id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		releaseQuery += ` FOR UPDATE`
@@ -378,7 +416,7 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 		return fmt.Errorf("cannot create or update an SLA waiver for an archived release")
 	}
 
-	ownerQuery := `SELECT release_id, COALESCE(project_id, '') FROM release_sla_waivers WHERE id = ?`
+	ownerQuery := `SELECT release_id, project_id FROM release_sla_waivers WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		ownerQuery += ` FOR UPDATE`
 	}
@@ -401,8 +439,7 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 			expires_at=excluded.expires_at,
 			updated_at=excluded.updated_at
 		WHERE release_sla_waivers.release_id = excluded.release_id
-		  AND CASE WHEN TRIM(COALESCE(release_sla_waivers.project_id, '')) = '' THEN ? ELSE release_sla_waivers.project_id END
-		      = CASE WHEN TRIM(COALESCE(excluded.project_id, '')) = '' THEN ? ELSE excluded.project_id END`,
+		  AND release_sla_waivers.project_id = excluded.project_id`,
 		waiver.ID,
 		waiver.ReleaseID,
 		waiver.ProjectID,
@@ -413,8 +450,6 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 		waiver.ExpiresAt,
 		waiver.CreatedAt,
 		waiver.UpdatedAt,
-		DefaultProjectID,
-		DefaultProjectID,
 	)
 	if err != nil {
 		return err
@@ -434,7 +469,7 @@ func (s *SQLiteStore) ListReleaseSLAWaivers(releaseID string) ([]*ReleaseSLAWaiv
 	if releaseID == "" {
 		return nil, fmt.Errorf("release id is required")
 	}
-	rows, err := s.db.Query(`SELECT id, release_id, COALESCE(project_id, ''), scope, reason, COALESCE(approved_by, ''), status, expires_at, created_at, updated_at
+	rows, err := s.db.Query(`SELECT id, release_id, project_id, scope, reason, COALESCE(approved_by, ''), status, expires_at, created_at, updated_at
 		FROM release_sla_waivers WHERE release_id = ? ORDER BY created_at DESC`, releaseID)
 	if err != nil {
 		return nil, err
@@ -518,8 +553,8 @@ func (s *SQLiteStore) SaveExternalResultImport(result *ExternalResultImport) err
 		result.Name,
 		result.ProjectID,
 		nullableString(result.ApplicationID),
-		result.ReleaseID,
-		result.ScenarioID,
+		nullableString(result.ReleaseID),
+		nullableString(result.ScenarioID),
 		result.Source,
 		summaryJSON,
 		rawJSON,
@@ -547,7 +582,7 @@ func (s *SQLiteStore) ListExternalResultImports(filter ExternalResultImportFilte
 		filter.Offset = 0
 	}
 	query := strings.Builder{}
-	query.WriteString(`SELECT id, provider, name, COALESCE(project_id, ''), COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at FROM external_result_imports WHERE 1 = 1`)
+	query.WriteString(`SELECT id, provider, name, project_id, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at FROM external_result_imports WHERE 1 = 1`)
 	args := make([]any, 0, 7)
 	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
 		query.WriteString(` AND project_id = ?`)

@@ -1,8 +1,22 @@
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
+import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import type { ScenarioSourceMode, ScenarioWizardStep } from './scenarioWizardUtils'
+export {
+  parseSelectedScenarioField,
+  resolveScenarioFieldFromEventTarget,
+  RUNTIME_CONFIG_EXTRA_NOTES,
+  RUNTIME_CONFIG_SELECTION_PREFIX,
+  RUNTIME_UNCATALOGED_FIELD_HELP,
+  SCENARIO_FIELD_HELP,
+  type ParsedSelectedScenarioField,
+  type ScenarioFieldHelpEntry,
+  type ScenarioFieldHelpOption,
+} from './scenarioFieldHelpCatalog'
 
 export type ScenarioRightRailTab = 'preview' | 'help' | 'configured'
-export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'infrastructure'
+export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'parameters' | 'monitoring' | 'infrastructure'
+export type RuntimeViewHelpId = 'summary' | CanonicalRuntimeGroupId
+export type ScenarioRuntimeHelpScope = 'defaults' | 'group'
 
 export const SCENARIO_BUILDER_RAIL_OPEN_KEY = 'apexload.scenarioBuilder.railOpen'
 export const SCENARIO_BUILDER_RAIL_TAB_KEY = 'apexload.scenarioBuilder.railTab'
@@ -15,10 +29,29 @@ export function writeStoredScenarioRightRailOpen(open: boolean): void {
   writeStoredString(SCENARIO_BUILDER_RAIL_OPEN_KEY, open ? 'true' : 'false')
 }
 
-export function readStoredScenarioRightRailTab(): ScenarioRightRailTab {
+export function readExplicitScenarioRightRailTab(): ScenarioRightRailTab | null {
   const stored = readStoredString(SCENARIO_BUILDER_RAIL_TAB_KEY)
   if (stored === 'preview' || stored === 'help' || stored === 'configured') return stored
-  return 'preview'
+  return null
+}
+
+export function readStoredScenarioRightRailTab(): ScenarioRightRailTab {
+  return readExplicitScenarioRightRailTab() ?? 'preview'
+}
+
+export function defaultScenarioRightRailTab(
+  step: ScenarioWizardStep,
+  runSection: ScenarioRunHelpSection | undefined,
+  showModelPreview: boolean,
+): ScenarioRightRailTab {
+  if (
+    step === 'scripts'
+    || step === 'data'
+    || (step === 'run' && (runSection === 'runtime' || runSection === 'parameters' || runSection === 'monitoring' || runSection === 'infrastructure'))
+  ) {
+    return 'help'
+  }
+  return showModelPreview ? 'preview' : 'help'
 }
 
 export function writeStoredScenarioRightRailTab(tab: ScenarioRightRailTab): void {
@@ -48,10 +81,132 @@ const SCENARIO_GUIDE_HASH = '#/docs?guide=user-guide&article=scenarios&section=b
 const LIVE_TABLES_GUIDE_HASH = '#/docs?guide=user-guide&article=project-live-tables'
 const EXECUTION_GUIDE_HASH = '#/docs?guide=user-guide&article=execution&section=launching-a-test'
 
+function getRuntimeSubtabHelp(
+  runtimeView: RuntimeViewHelpId = 'summary',
+  runtimeScope: ScenarioRuntimeHelpScope = 'defaults',
+): ScenarioHelpTopic {
+  const scopeNote = runtimeScope === 'defaults'
+    ? 'Scope: Scenario defaults apply to every script group unless that group explicitly overrides the field.'
+    : 'Scope: Group override merges engine/script defaults and Scenario defaults below this group’s explicit overrides.'
+
+  switch (runtimeView) {
+    case 'target_identity':
+      return {
+        eyebrow: 'Runtime settings · 1. Target & identity',
+        title: 'Target endpoints, identity & environment',
+        summary: 'Override base URLs, SOAP endpoints, database drivers/DSNs, messaging targets, and key-level environment variables without duplicating full scripts.',
+        points: [
+          'Environment variables merge key-by-key over script definitions; removing an overridden key restores inheritance without wiping sibling keys.',
+          scopeNote,
+          'Passwords and tokens must use {{secret.NAME}} references rather than inline literals.',
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+    case 'run_logic_pacing':
+      return {
+        eyebrow: 'Runtime settings · 2. Run logic & pacing',
+        title: 'Iterations, workload model, TPS pacing & LLM gates',
+        summary: 'Tune closed vs open workload execution, inter-iteration pacing, arrival rate parameters, and concurrency gates for LLM requests.',
+        points: [
+          'TPS pacing controls the group iteration rate (not raw HTTP requests/sec); arrival process, burstiness, seed, and rate stages apply only when Workload model is open.',
+          'Max concurrent VUsers applies in every pacing mode, strictly gating llm_request actions and LLM-tagged HTTP requests.',
+          'Block scheduling, action sequence, and run logic blocks appear read-only below the editable grid; non-sequential scheduling or a non-empty sequence turns off Java shared-JVM pooling.',
+          scopeNote,
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+    case 'think_time':
+      return {
+        eyebrow: 'Runtime settings · 3. Think time',
+        title: 'Pause distribution, bounds & multipliers',
+        summary: 'Scale, cap, or bypass scripted pauses between steps without rewriting the underlying script.',
+        points: [
+          'Exponential think time caps raw random draws at 4 × Maximum wait before applying the multiplier and hard Limit cap.',
+          'Ignore think time bypasses scripted think-time sleeps across all actions while pacing delays still run.',
+          scopeNote,
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+    case 'security_proxy_auth':
+      return {
+        eyebrow: 'Runtime settings · 5. Security, proxy & auth',
+        title: 'TLS verification, proxies, credentials & WS-Security',
+        summary: 'Configure TLS bounds, proxy routing, host-scoped authentication, Playwright script review policies, and SOAP WS-Security headers.',
+        points: [
+          'Skipping TLS certificate verification accepts any server certificate (including untrusted hosts); use only against isolated test environments.',
+          'SOAP WS-Security Timestamp sends wsu:Timestamp with a 300 s default TTL when enabled; choose Not sent to suppress it even if the script sets one.',
+          scopeNote,
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+    case 'protocol_behavior_session':
+      return {
+        eyebrow: 'Runtime settings · 6. Protocol behavior & session',
+        title: 'Session cache, cookies, HTTP behavior & SOAP envelopes',
+        summary: 'Manage per-iteration cookie/cache clearing, excluded MIME rules, HTTP error/Aura policies, SOAP namespaces, and browser capabilities.',
+        points: [
+          'Simulate a new user each iteration clears both learned cookies and simulated cache before each iteration; cache and HTML discovery MIME exclusions list one exact MIME type per line.',
+          'SOAP namespace overrides merge prefixes per key over scripts unless replaced whole; script-level HTTP header cleanup rules remain authored in the Script Editor.',
+          scopeNote,
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+    case 'transport_connections':
+      return {
+        eyebrow: 'Runtime settings · 4. Transport & connections',
+        title: 'HTTP/QUIC negotiation, DNS, timeouts & JVM runtime',
+        summary: 'Configure HTTP protocol negotiation, HTTP/3 QUIC timers, IP family, per-VUser DNS cache, network timeouts, and Java VUser JVM/classpath settings.',
+        points: [
+          'Inherit follows lower layers; auto auto-negotiates HTTP/1.1 or HTTP/2; required HTTP/2 never falls back to HTTP/1.1. Connection-specific headers require HTTP/1.1.',
+          'Timeouts require ≥ 1 ms (clear or enter 0 to inherit). Per-VUser DNS cache entries expire after 60 s independently of OS caches.',
+          'Java VUsers: shared JVMs pack thousands of VUsers per pod (requires Java 17/21, jar-only classpaths, sequential blocks, no native code); LoadRunner threads require operator enablement and script re-approval.',
+          scopeNote,
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+    case 'errors_logging_diagnostics':
+      return {
+        eyebrow: 'Runtime settings · 7. Errors, logging & diagnostics',
+        title: 'Error recovery, retries, log detail, redaction & analytics',
+        summary: 'Control failure tolerance, retry filtering, log verbosity, capture budgets, RE2 redaction patterns, and property analytics promotion.',
+        points: [
+          'Retryable failure conditions: ticking nothing means no filter (every failed step including 4xx and assertions is retried up to Max retries; set Max retries to 0 to stop retries).',
+          'Log level Standard vs Extended increases retained diagnostics (parameter values, response bodies, trace headers); RE2 redaction rules scrub retained evidence.',
+          'Response property analytics promotes up to 4 non-sensitive categories (16 values each; unapproved aggregate to “other”, missing to “missing”).',
+          scopeNote,
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+    case 'summary':
+    default:
+      return {
+        eyebrow: 'Step 3 · Runtime settings',
+        title: 'Runtime settings overview & inheritance',
+        summary: 'Inspect effective runtime configuration and pick any canonical category pill (1–7) above or click Search settings to jump directly to a field.',
+        points: [
+          scopeNote,
+          'Only fields you explicitly change are saved as overrides; clicking Reset to inherited clears an override cleanly.',
+          'Click or focus any setting field inside tabs 1–7 to inspect its engine default, bounds, and current value right here.',
+        ],
+        docsHash: SCENARIO_GUIDE_HASH,
+        docsLabel: 'Read Building a Scenario',
+      }
+  }
+}
+
 export function getScenarioStepHelp(
   step: ScenarioWizardStep,
   options?: {
     runSection?: ScenarioRunHelpSection
+    runtimeView?: RuntimeViewHelpId
+    runtimeScope?: ScenarioRuntimeHelpScope
     sourceMode?: ScenarioSourceMode
     isGoalDriven?: boolean
   },
@@ -67,7 +222,7 @@ export function getScenarioStepHelp(
         title: 'Choose scripts and group roles',
         summary: 'Each group binds one runnable script, its VUser role, and how virtual users initialize.',
         points: [
-          'Load groups drive the planned traffic curve; observer groups run 1-5 canary/diagnostic VUsers.',
+          'Load groups drive the planned traffic curve; observer groups run 1–10 canary/diagnostic VUsers.',
           'At runtime waits until each VUser starts before running init; At once starts init together when the group begins.',
           'Assigning an application and release files the scenario without locking where it can run later.',
         ],
@@ -94,7 +249,7 @@ export function getScenarioStepHelp(
         return {
           eyebrow: 'Step 2 · Copy existing',
           title: 'Copy scripts and load model',
-          summary: 'Copies the source scenario’s script groups, load stages, runtime overrides, and data bindings without changing the original.',
+          summary: 'Copies the source scenario’s script groups, load stages, runtime overrides, and parameter overrides without changing the original.',
           points: [
             'Give the copied draft a distinct Scenario name so results and lists stay easy to tell apart.',
           ],
@@ -120,26 +275,43 @@ export function getScenarioStepHelp(
         return {
           eyebrow: 'Step 3 · Advanced settings',
           title: 'Run protection, guardrails, and SLAs',
-          summary: 'Configure early stop error protection, joint evidence dimensions, and transaction response-time thresholds.',
+          summary: 'Configure early stop error protection, joint evidence dimensions, transaction response-time thresholds, and metric SLAs.',
           points: [
             'Protect the run halts any load model if error rates remain above your threshold for the sustained window.',
             'Transaction response-time SLAs inherit scenario defaults unless overridden per group.',
+            'Metric SLAs set pass/fail limits on route latency and monitored metrics. They are judged when the run ends and never alert or stop a run; each system default can be kept, overridden or turned off.',
           ],
           docsHash: EXECUTION_GUIDE_HASH,
           docsLabel: 'Read Launching a Test',
         }
       }
       if (runSection === 'runtime') {
+        return getRuntimeSubtabHelp(options?.runtimeView, options?.runtimeScope)
+      }
+      if (runSection === 'parameters') {
         return {
-          eyebrow: 'Step 3 · Runtime settings',
-          title: 'Scenario and group runtime overrides',
-          summary: 'Layer scenario-wide or group-specific timeouts, think times, HTTP transport, or logging over each script.',
+          eyebrow: 'Step 3 · Parameters',
+          title: 'Per-group parameter overrides',
+          summary: "Adjust a script group's parameter values and selection policy for this scenario's runs.",
           points: [
-            'Only fields you explicitly change are saved as overrides; untouched fields inherit script defaults.',
-            'Passwords and tokens must use {{secret.NAME}} references rather than inline literals.',
+            'The builder changes how a parameter reads its data, not which dataset or column it reads; change that in the script editor. An older override that repoints one shows locked; Reset clears it.',
+            'Execution plan entries and individual runs can still override these values.',
           ],
           docsHash: SCENARIO_GUIDE_HASH,
           docsLabel: 'Read Building a Scenario',
+        }
+      }
+      if (runSection === 'monitoring') {
+        return {
+          eyebrow: 'Step 3 · Monitoring',
+          title: 'Monitor sources for this scenario',
+          summary: 'Bind monitor sources to a saved scenario so its runs collect infrastructure metrics alongside load.',
+          points: [
+            'Monitor bindings save separately from the scenario: save them here before leaving the builder.',
+            'Pass/fail limits on what these monitors report are metric SLAs, under Advanced settings. Required monitoring that stays incomplete makes the result inconclusive.',
+          ],
+          docsHash: EXECUTION_GUIDE_HASH,
+          docsLabel: 'Read Launching a Test',
         }
       }
       if (runSection === 'infrastructure') {
@@ -171,11 +343,12 @@ export function getScenarioStepHelp(
     case 'data':
       return {
         eyebrow: 'Step 4 · Data',
-        title: 'Bind pools, live tables, and monitor rules',
-        summary: 'Attach parameterized datasets and project live tables required by your script aliases.',
+        title: 'Review the data your scripts read',
+        summary: 'Each dataset shows where it comes from, who reads it and its rows.',
         points: [
-          'Snapshot copies a read-only slice per run; Run creates an ephemeral producer/consumer queue; Project connects a persistent shared live table.',
-          'Saved scenarios can also bind monitoring readiness rules so degraded telemetry gates launch or flags results.',
+          'Data is set up in each script: Edit in script editor changes a dataset or link, and Edit in Test data changes a data pool or project live table.',
+          'An execution plan entry or a run can still replace a data name for its own runs.',
+          'Parameter overrides are under Run settings › Parameters, and monitoring under Run settings › Monitoring.',
         ],
         docsHash: LIVE_TABLES_GUIDE_HASH,
         docsLabel: 'Read Project Live Tables',
@@ -184,9 +357,9 @@ export function getScenarioStepHelp(
       return {
         eyebrow: 'Step 5 · Review',
         title: 'Verify configuration, validate, and save',
-        summary: 'Review the scenario name, release, group totals, and data bindings before saving or launching a run.',
+        summary: 'Review the scenario name, release, group totals, and test data before saving or launching a run.',
         points: [
-          'Save scenario saves incomplete work as a project draft unless all required fields are ready.',
+          'Brand-new incomplete drafts save as project drafts via Save draft / Save scenario; while editing a saved scenario, Save scenario updates it once complete and Save as new draft stores unfinished work separately.',
           'Validate load model checks current generator feasibility and capacity; it is optional before saving unless you want pre-run capacity verification.',
         ],
         docsHash: EXECUTION_GUIDE_HASH,

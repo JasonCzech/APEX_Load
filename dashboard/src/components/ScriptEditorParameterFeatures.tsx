@@ -6,7 +6,9 @@ import {
   sanitizeVarName,
   type JsonStringOccurrence,
 } from './scriptEditorUtils'
-import { PARAMETER_CHOICE_DEFINITIONS } from './parameterChoiceCopy'
+import { formatParameterTypeLabel, PARAMETER_CHOICE_DEFINITIONS, parameterOptionLabel } from './parameterChoiceCopy'
+import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 import {
   pruneParameterForType,
   useDslParameterCatalog,
@@ -57,7 +59,7 @@ export function ParameterSidebar({
     const typeLabels = new Map(PARAMETER_CHOICE_DEFINITIONS.type.options.map(option => [option.value, option.label]))
     const grouped = new Map<string, Array<{ index: number; parameter: ParameterConfig }>>()
     parameters.forEach((parameter, index) => {
-      const type = parameter.type || 'list'
+      const type = canonicalParameterType(parameter.type, FALLBACK_DSL_PARAMETER_CATALOG) || 'list'
       const bucket = grouped.get(type) || []
       bucket.push({ index, parameter })
       grouped.set(type, bucket)
@@ -84,10 +86,10 @@ export function ParameterSidebar({
           onClick={onMergeParameterSources}
           title={mergeSummary.canMerge
             ? `Merge ${mergeSummary.sourceCount} source files for ${mergeSummary.parameterCount} parameters`
-            : 'Requires at least two compatible .dat or .csv sources with equal row counts and no unbound or directly referenced columns'}
+            : 'Requires at least two compatible inline .dat or .csv sources with matching strategies and no unbound or directly referenced columns'}
           type="button"
         >
-          Merge source files
+          Merge compatible sources
         </button>
       </div>
       {parameters.length === 0 ? (
@@ -103,9 +105,13 @@ export function ParameterSidebar({
               {group.parameters.map(({ index, parameter }) => {
                 const selected = selectedParameterIdx === index
                 const parameterName = parameter.name || `Parameter ${index + 1}`
-                const sourceSummary = parameter.type === 'file' || parameter.type === 'list'
-                  ? [parameter.data_source, parameter.column].filter(Boolean).join(' / ') || 'No source mapped'
-                  : summarizeParameterSettings(parameter)
+                const normalizedType = canonicalParameterType(parameter.type, FALLBACK_DSL_PARAMETER_CATALOG) || 'list'
+                const inlineCount = normalizedType === 'host' ? 1 : (parameter.values?.length || 0)
+                const sourceSummary = parameterUsesInlineValues(parameter, FALLBACK_DSL_PARAMETER_CATALOG)
+                  ? `${inlineCount} inline value${inlineCount === 1 ? '' : 's'}`
+                  : parameterReadsDataset(parameter, FALLBACK_DSL_PARAMETER_CATALOG)
+                    ? [parameter.data_source, parameter.column].filter(Boolean).join(' / ') || 'No source mapped'
+                    : summarizeParameterSettings(parameter)
                 return (
                   <button
                     type="button"
@@ -156,13 +162,20 @@ interface SelectedParameterDetailsProps {
 }
 
 export function SelectedParameterDetails({ parameter, referenceLines, usages, dataInfo, onJumpToLine, onEditInDataTab }: SelectedParameterDetailsProps) {
+  const normalizedType = canonicalParameterType(parameter.type, FALLBACK_DSL_PARAMETER_CATALOG) || 'list'
+  const inlineCount = normalizedType === 'host' ? 1 : (parameter.values?.length || 0)
+  const valueSourceText = parameterUsesInlineValues(parameter, FALLBACK_DSL_PARAMETER_CATALOG)
+    ? `${inlineCount} inline ${inlineCount === 1 ? 'value' : 'values'}`
+    : parameterReadsDataset(parameter, FALLBACK_DSL_PARAMETER_CATALOG) && parameter.data_source
+      ? `${parameter.data_source}.${parameter.column || ''}`
+      : `${formatParameterTypeLabel(parameter.type)} generator`
   return <section className="selected-parameter-details" aria-label={`Parameter ${parameter.name}`}>
-    <h2 tabIndex={-1} data-inspector-focus>{parameter.name} <small>{parameter.type}</small></h2>
+    <h2 tabIndex={-1} data-inspector-focus>{parameter.name} <small>{formatParameterTypeLabel(parameter.type)}</small></h2>
     <p>Current draft definition</p>
     <dl className="sidebar-definition">
-      <dt>Value source</dt><dd>{parameter.data_source ? `${parameter.data_source}.${parameter.column || ''}` : parameter.values?.length ? `${parameter.values.length} inline values` : `${parameter.type} generator`}</dd>
+      <dt>Value source</dt><dd>{valueSourceText}</dd>
       <dt>Refresh cadence</dt><dd>{parameter.update === 'once' ? 'Once per virtual user' : parameter.update === 'each_occurrence' ? 'Every template reference' : 'Each iteration'}</dd>
-      <dt>Allocation</dt><dd>{parameter.same_line_as ? `Same row as ${parameter.same_line_as}` : parameter.selection || 'Sequential'}</dd>
+      <dt>Allocation</dt><dd>{parameter.same_line_as ? `Same row as ${parameter.same_line_as}` : parameterOptionLabel('selection', !parameter.selection || parameter.selection === 'default' ? 'sequential' : parameter.selection)}</dd>
       {dataInfo && <><dt>Dataset</dt><dd>{dataInfo.fileName}{dataInfo.rows !== null ? ` · ${dataInfo.rows} rows` : ''}</dd></>}
     </dl>
     <button type="button" className="btn btn-sm btn-primary" onClick={onEditInDataTab}>Edit in Parameters →</button>
@@ -298,9 +311,10 @@ export function AutoParameterizationSidebar({
 
 function summarizeParameterSettings(parameter: ParameterConfig): string {
   const details: string[] = []
-  if (parameter.data_source) details.push(`Source: ${parameter.data_source}`)
-  if (parameter.column) details.push(`Column: ${parameter.column}`)
-  if (parameter.values?.length) details.push(`${parameter.values.length} values`)
+  const readsDataset = parameterReadsDataset(parameter, FALLBACK_DSL_PARAMETER_CATALOG)
+  if (readsDataset && parameter.data_source) details.push(`Source: ${parameter.data_source}`)
+  if (readsDataset && parameter.column) details.push(`Column: ${parameter.column}`)
+  if (parameterUsesInlineValues(parameter, FALLBACK_DSL_PARAMETER_CATALOG)) details.push(`${parameter.values!.length} values`)
   if (parameter.type === 'random_number') details.push(`${parameter.min ?? 0}-${parameter.max ?? 100}`)
   if (parameter.type === 'random_string') details.push(`Length ${parameter.length ?? 12}`)
   if (parameter.type === 'counter' || parameter.type === 'current_iteration') details.push(`Step ${parameter.step ?? 1}`)
@@ -381,7 +395,7 @@ export function ExistingParameterDialog({
                   >
                     <span className="parameter-choice-option-heading">
                       <strong>{name}</strong>
-                      <span className="cell-mono">{parameter.type || 'list'}</span>
+                      <span className="cell-mono">{formatParameterTypeLabel(parameter.type)}</span>
                     </span>
                     <span>{summary}</span>
                     <span className="cell-mono">{`{{param.${name}}}`}</span>

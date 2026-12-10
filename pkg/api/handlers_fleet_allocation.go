@@ -94,12 +94,16 @@ func validateAllocationQuantities(allocation *storage.PoolAllocation) error {
 	return nil
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.Request) {
-	// Allocation mutates a live cluster, so it belongs to the execution leader
-	// exactly like scaling does. Cluster CRUD is not gated, being a CAS-guarded
-	// database write that is safe on any replica.
-	if s.runner == nil || !s.runner.isExecutionLeader() {
-		writeError(w, http.StatusServiceUnavailable, "this controller is not the execution leader")
+	// Allocation mutates a live cluster, so it belongs to the primary execution
+	// leader exactly like scaling/pool CRUD does. Cluster CRUD is not gated,
+	// being a CAS-guarded database write that is safe on any replica.
+	if s.runner == nil {
+		writeNotExecutionLeader(w, "", nil)
+		return
+	}
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	pool, ok := s.loadFleetPoolForAllocation(w, r)
@@ -174,6 +178,20 @@ func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.
 		return
 	}
 
+	var (
+		hasTerm bool
+		term    executionLeaseTerm
+	)
+	if s.runner != nil && s.runner.durableExecutionFence {
+		var termErr error
+		term, termErr = s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		hasTerm = true
+	}
+
 	client, err := s.clusterClients.ClientFor(ctx, conn)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, scrubClusterError(err))
@@ -189,7 +207,17 @@ func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.
 	// always reflects something that was actually applied.
 	pool.ClusterID = clusterID
 	pool.Allocation = allocation
-	updated, err := s.updateFleetPoolAllocation(pool, req.UpdatedAt)
+	updated, err := s.updateFleetPoolAllocation(r.Context(), hasTerm, term, pool, req.UpdatedAt)
+	if errors.Is(err, errNotExecutionLeader) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+		slog.Error("fleet pool allocation applied to the cluster but controller lost primary execution leadership before persisting",
+			"pool_id", pool.ID, "cluster_id", clusterID, "workload", set.Name, "error", err)
+		response.Applied = true
+		writeJSONError(w, http.StatusServiceUnavailable,
+			"the allocation was applied to the cluster, but this controller lost execution leadership before saving it. "+
+				"The live workload now differs from the stored allocation — reload the pool on the active leader and reconcile them.",
+			response)
+		return
+	}
 	if err != nil || !updated {
 		// The cluster already accepted the patch, so the administrator MUST be
 		// told that stored state and live state now disagree. writeError
@@ -358,8 +386,22 @@ func (s *Server) loadClusterForAllocation(clusterID string) (*storage.ClusterCon
 	return conn, nil
 }
 
-// updateFleetPoolAllocation persists the pool under its CAS token.
-func (s *Server) updateFleetPoolAllocation(pool *storage.FleetPool, expectedUpdatedAt time.Time) (bool, error) {
+// updateFleetPoolAllocation persists the pool under its CAS token and Primary lease term.
+func (s *Server) updateFleetPoolAllocation(ctx context.Context, hasTerm bool, term executionLeaseTerm, pool *storage.FleetPool, expectedUpdatedAt time.Time) (bool, error) {
+	if hasTerm {
+		if fencedUpdater, ok := s.store.(interface {
+			UpdateFleetPoolIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time) (bool, bool, error)
+		}); ok {
+			held, updated, err := fencedUpdater.UpdateFleetPoolIfUnchangedIfLeaseHeld(ctx, term.ownerID, term.generation, pool, nil, false, expectedUpdatedAt)
+			if err == nil && !held {
+				return false, errNotExecutionLeader
+			}
+			if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+				return false, err
+			}
+			return updated, err
+		}
+	}
 	updater, ok := s.store.(interface {
 		UpdateFleetPoolIfUnchanged(*storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time) (bool, error)
 	})

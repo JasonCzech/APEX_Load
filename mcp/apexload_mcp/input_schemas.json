@@ -746,6 +746,19 @@
           "session_id"
         ],
         "type": "object"
+      },
+      "query": {
+        "properties": {
+          "events_after": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "logs_after": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
       }
     },
     "replay_session_pause": {
@@ -822,6 +835,10 @@
       },
       "query": {
         "properties": {
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
           "group": {
             "type": "string"
           },
@@ -830,7 +847,10 @@
             "type": "integer"
           },
           "name": {
-            "type": "string"
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "offset": {
             "format": "int64",
@@ -838,6 +858,30 @@
           },
           "population": {
             "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sort": {
+            "type": "string"
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "vuser_group": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "vusers_max": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "vusers_min": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"

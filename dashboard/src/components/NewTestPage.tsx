@@ -5,9 +5,11 @@ import { cloneRunPolicySelections, runPolicySelectionProblem, type RunAnalysisPo
 import { countLabel as formatCount } from '../utils/numberFormat'
 import { validateGoalConfig } from './goalConfigValidation'
 import RunMonitorBindingSelector from './RunMonitorBindingSelector'
-import type { MonitorBinding, MonitorRule } from '../types/runMonitoring'
-import MonitorRuleEditor from './MonitorRuleEditor'
+import type { MonitorBinding } from '../types/runMonitoring'
+import MetricSlaScenarioEditor, { type MetricSlaDraft } from './MetricSlaScenarioEditor'
+import { normalizeMetricSlaConfig } from './metricSlaModel'
 import ObjectHistoryDialog from './ObjectHistoryDialog'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import RowActions from './ux/RowActions'
 import ObjectArchiveControls from './ObjectArchiveControls'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
@@ -19,7 +21,7 @@ import FormErrorSummary from './ux/FormErrorSummary'
 import FormField from './ux/FormField'
 import DialogLayer from './ux/DialogLayer'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { flushSync } from 'react-dom'
 import LoadPlanChart from './LoadPlanChart'
 import { LOAD_PLAN_COLORS } from './loadPlanSteps'
 import { Application, ApplicationRepository, CapacityTimeslot, DashboardAuthEffectiveAccessResource, DashboardScheduleDefaultsSettings, DraftCapacityEstimate, DynatraceConnection, ELKConnection, GeneratorAssignmentSettings, LaunchPreflightResponse, Release, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioSchedule, ScenarioScheduleOccurrence, ScenarioScheduleWindow, StoredScenario, SystemInventoryGenerator, TestSummary } from '../types'
@@ -122,6 +124,7 @@ import {
 import { scenarioDraftFromStoredScenario, scenarioLoadPreview } from './scenarioAssembly'
 import './CreateTestModal.css'
 import './NewTestWorkspace.css'
+import { ScenarioScriptDetailsProvider } from './useScenarioScriptDetails'
 import NewTestReadiness from './NewTestReadiness'
 import NewTestScheduleCatalog from './NewTestScheduleCatalog'
 import { scenarioIdentity } from './newTestPresentation'
@@ -142,6 +145,8 @@ import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDra
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import type { ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptActionDefinition, ScriptConfig } from '../types/scripts'
+import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import {
   canonicalThinkTimeType,
   thinkTimeConfigForType,
@@ -176,16 +181,20 @@ interface Props {
   releases: Release[]
   initialScenarioId?: string
   initialPrefillStartLocal?: string
+  effectiveAccessResources?: DashboardAuthEffectiveAccessResource[]
+  effectiveAccessLoaded?: boolean
+  effectiveAccessError?: boolean
   onSelectTest: (id: string) => void
   onOpenCommandCenter?: (id: string) => void
   onCreateRelease: (name: string) => Promise<Release | null>
-  onOpenScenarioBuilder?: () => void
+  onOpenScenarioBuilder?: (scenarioId?: string, returnTo?: string) => void
 }
 
 // The fields the launch blockers link to.
-type LaunchField = 'application' | 'release' | 'scenario' | 'monitoring'
+type LaunchField = 'application' | 'release' | 'scenario' | 'monitoring' | 'run-inputs'
 
 const EMPTY_DATA_BINDINGS: ScenarioDataPoolBinding[] = []
+const EMPTY_ACCESS_RESOURCES: DashboardAuthEffectiveAccessResource[] = []
 
 function cleanRunDataBindings(bindings: ScenarioDataPoolBinding[]): ScenarioDataPoolBinding[] {
   return bindings
@@ -197,27 +206,11 @@ function cleanRunDataBindings(bindings: ScenarioDataPoolBinding[]): ScenarioData
     ))
 }
 
-// The create endpoint replaces scenario bindings when data_pools is sent, so
-// send the merged scenario + run bindings only when the run changes or adds one.
-function mergeRunDataBindings(
-  scenarioBindings: ScenarioDataPoolBinding[] | undefined,
-  runBindings: ScenarioDataPoolBinding[],
-): ScenarioDataPoolBinding[] | undefined {
+// A run sends data_pools only when it binds a name itself: each binding
+// replaces the data a script supplies under that name.
+function runDataBindingsPayload(runBindings: ScenarioDataPoolBinding[]): ScenarioDataPoolBinding[] | undefined {
   const changed = cleanRunDataBindings(runBindings)
-  if (changed.length === 0) return undefined
-  return [
-    ...(scenarioBindings || [])
-      .filter(binding => !changed.some(next => next.alias.trim().toLowerCase() === binding.alias.trim().toLowerCase()))
-      .map(binding => {
-        const clean: ScenarioDataPoolBinding = { ...binding }
-        delete clean.id
-        delete clean.scenario_id
-        delete clean.created_at
-        delete clean.updated_at
-        return clean
-      }),
-    ...changed,
-  ]
+  return changed.length === 0 ? undefined : changed
 }
 
 function createRequestedTestID(): string {
@@ -306,7 +299,7 @@ function groupTextInheritLabel(field: GroupInheritableTextField, inherited: stri
  * layer and the group's script config. Every edit is a partial path written through the runtime
  * settings model; Apply hands back the group's complete row, or nothing when it is unchanged.
  */
-function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptConfigState = 'loaded', onRetryScriptConfig, scriptActions, engineDefaults, draftScope, onApply, onPendingChange, onClose }: {
+function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptConfigState = 'loaded', onRetryScriptConfig, scriptActions, emittingTransactionNames, legacyScenarioBlanketMs, legacyGroupBlanketMs, engineDefaults, draftScope, onApply, onPendingChange, onClose }: {
   label: string
   protocol?: string
   groupRow?: RuntimeSettingsOverride
@@ -317,6 +310,9 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
   onRetryScriptConfig?: () => void
   /** Undefined while unknown: the editor then offers the LLM quota fields. */
   scriptActions?: ScriptActionDefinition[]
+  emittingTransactionNames?: string[]
+  legacyScenarioBlanketMs?: number
+  legacyGroupBlanketMs?: number
   engineDefaults?: ScriptConfig
   draftScope: string
   onApply: (row: RuntimeSettingsOverride) => void
@@ -327,6 +323,7 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
   const dialogRef = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(() => (groupRow ? buildRuntimeSettingsDraft(groupRow) : undefined))
   const [touched, setTouched] = useState(false)
+  const [runtimeValidationError, setRuntimeValidationError] = useState<string | null>(null)
   /** The row Apply hands back, or undefined when nothing changed. */
   const pendingRow = (): RuntimeSettingsOverride | undefined => {
     if (!touched) return undefined
@@ -379,19 +376,23 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
             scriptLayerUnknown={scriptConfigState !== 'loaded'}
             hideApplyPanel
             hideGroupSelector
-            groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig, scriptActions }]}
+            groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig, scriptActions, emittingTransactionNames }]}
             focusedIndex={0}
             onFocusChange={() => {}}
             scenarioDefault={runLevelRow}
+            legacyScenarioBlanketMs={legacyScenarioBlanketMs}
+            legacyGroupBlanketMs={legacyGroupBlanketMs}
             engineDefaults={engineDefaults}
             overrides={[draft]}
             onChange={(_, next) => { setTouched(true); setDraft(next) }}
             onApplyToGroups={() => {}}
+            onValidationChange={setRuntimeValidationError}
           />
+          {runtimeValidationError && <p className="form-error" role="alert">{runtimeValidationError}</p>}
           <p className="new-test-inline-note" data-testid="runtime-dialog-staging-note">Apply keeps these overrides for this run. Nothing is saved until you queue or start the run.</p>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
-            <button type="button" className="btn btn-primary" onClick={apply}>Apply for this run</button>
+            <button type="button" className="btn btn-primary" disabled={Boolean(runtimeValidationError)} onClick={apply}>Apply for this run</button>
           </div>
         </div>
       </div>
@@ -494,7 +495,6 @@ function scenarioSearchText(scenario: StoredScenario) {
     scenario.scenario_mode,
     ...scenarioProtocolList(scenario),
     ...(scenario.scripts || []).map(script => `${script.name || ''} ${script.script_name || ''} ${script.script_id || ''}`),
-    ...(scenario.data_pools || []).map(pool => `${pool.alias} ${pool.pool_name || pool.pool_id}`),
     ...(scenario.associated_releases || []).map(release => release.name),
   ].filter(Boolean).join(' ').toLowerCase()
 }
@@ -800,7 +800,7 @@ function buildGroupEditChanges(draft: GroupEditDraft, baseline: GroupEditDraft):
   }
 }
 
-export default function NewTestPage({ activeApplication: workspaceApplication, applicationRepository, activeRelease: workspaceRelease, releases: workspaceReleases, initialScenarioId, initialPrefillStartLocal, onSelectTest, onOpenCommandCenter, onCreateRelease, onOpenScenarioBuilder }: Props) {
+export default function NewTestPage({ activeApplication: workspaceApplication, applicationRepository, activeRelease: workspaceRelease, releases: workspaceReleases, initialScenarioId, initialPrefillStartLocal, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, onSelectTest, onOpenCommandCenter, onCreateRelease, onOpenScenarioBuilder }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectID = activeProject?.id || ''
@@ -827,12 +827,12 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [analysisPolicySelections, setAnalysisPolicySelections] = useState<RunAnalysisPolicySelections | undefined>()
   const analysisPolicyProblem = runPolicySelectionProblem(analysisPolicySelections)
   const traceContextNeedsReview = traceContextErrors(traceContext).length > 0
-  const [monitorRules, setMonitorRules] = useState<MonitorRule[] | undefined>()
-  const [monitorEditorError, setMonitorEditorError] = useState('')
+  // The run's metric SLA layer (overrides, own SLAs, provider-pinned rules); undefined inherits the scenario's.
+  const [metricSlaDraft, setMetricSlaDraft] = useState<MetricSlaDraft | undefined>()
   const [monitorEditorRevision, setMonitorEditorRevision] = useState(0)
   const [elasticMonitorConflict, setElasticMonitorConflict] = useState(false)
   const [inheritedMonitorBindingCount, setInheritedMonitorBindingCount] = useState(0)
-  useEffect(() => { setELKConnectionId(''); setDynatraceConnectionId(''); setMonitorBindings(undefined); setMonitorRules(undefined); setELKConnections([]); setDynatraceConnections([]) }, [activeProjectID])
+  useEffect(() => { setELKConnectionId(''); setDynatraceConnectionId(''); setMonitorBindings(undefined); setMetricSlaDraft(undefined); setELKConnections([]); setDynatraceConnections([]) }, [activeProjectID])
   const captureNeedsReview = captureSelectionNeedsReview(elkConnectionId, elkConnections, elkLoading, elkError) || captureSelectionNeedsReview(dynatraceConnectionId, dynatraceConnections, dynatraceLoading, dynatraceError)
   const [activeApplication, setLaunchApplication] = useState(workspaceApplication)
   const [applications, setApplications] = useState<Application[]>([])
@@ -869,9 +869,30 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setLaunchApplication(current => !projectChanged && launchPlacementPinnedRef.current && current && (!current.project_id || current.project_id === activeProjectID)
       ? current : workspaceMatches ? workspaceApplication : null)
   }, [workspaceApplication, activeProjectID])
-  const [effectiveAuthAccessResources, setEffectiveAuthAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
-  const [effectiveAccessLoaded, setEffectiveAccessLoaded] = useState(false)
-  const [effectiveAccessError, setEffectiveAccessError] = useState('')
+  const [fetchedAuthAccessResources, setFetchedAuthAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
+  const [fetchedEffectiveAccessLoaded, setFetchedEffectiveAccessLoaded] = useState(false)
+  const [fetchedEffectiveAccessError, setFetchedEffectiveAccessError] = useState('')
+  const [standaloneAccessRetryActive, setStandaloneAccessRetryActive] = useState(false)
+  const hasParentEffectiveAccess =
+    effectiveAccessResourcesProp !== undefined
+    || effectiveAccessLoadedProp !== undefined
+    || Boolean(effectiveAccessErrorProp)
+  const useParentEffectiveAccess = hasParentEffectiveAccess && !standaloneAccessRetryActive
+  const effectiveAuthAccessResources = useMemo(
+    () => (useParentEffectiveAccess
+      ? (effectiveAccessResourcesProp ?? EMPTY_ACCESS_RESOURCES)
+      : fetchedAuthAccessResources),
+    [effectiveAccessResourcesProp, fetchedAuthAccessResources, useParentEffectiveAccess],
+  )
+  const effectiveAccessLoaded = useParentEffectiveAccess
+    ? (effectiveAccessLoadedProp ?? Boolean(effectiveAccessErrorProp))
+    : fetchedEffectiveAccessLoaded
+  const effectiveAccessError = useParentEffectiveAccess
+    ? (effectiveAccessErrorProp ? 'Unable to verify project permissions' : '')
+    : fetchedEffectiveAccessError
+  useEffect(() => {
+    if (!effectiveAccessErrorProp) setStandaloneAccessRetryActive(false)
+  }, [effectiveAccessErrorProp])
   // A role that cannot create runs or schedules is not asked for estimates,
   // readiness, schedule previews or capture connections the controller
   // refuses; the page says why.
@@ -973,6 +994,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const releaseSelectRef = useRef<HTMLSelectElement | null>(null)
   const newReleaseInputRef = useRef<HTMLInputElement | null>(null)
   const monitoringRef = useRef<HTMLDetailsElement | null>(null)
+  const inputsDetailsRef = useRef<HTMLDetailsElement | null>(null)
   const [monitoringOpen, setMonitoringOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const creatingRef = useRef(false)
@@ -998,6 +1020,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [fullRuntimePendingRow, setFullRuntimePendingRow] = useState<RuntimeSettingsOverride | undefined>()
   // The same scripts' init, actions and teardown (absent: unknown), which gate the LLM quota editor.
   const [groupScriptActions, setGroupScriptActions] = useState<Record<string, ScriptActionDefinition[]>>({})
+  const [groupScriptEmittingNames, setGroupScriptEmittingNames] = useState<Record<string, string[]>>({})
   const [runtimeEngineDefaults, setRuntimeEngineDefaults] = useState<ScriptConfig | undefined>()
   const [showNewRelease, setShowNewRelease] = useState(false)
   const [draftEstimate, setDraftEstimate] = useState<DraftCapacityEstimate | null>(null)
@@ -1005,6 +1028,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [preflightCheckedAt, setPreflightCheckedAt] = useState('')
   const [estimateLoading, setEstimateLoading] = useState(false)
   const [estimateFailed, setEstimateFailed] = useState(false)
+  const [estimateValidationRejected, setEstimateValidationRejected] = useState(false)
   // Duration fields report text they cannot turn into a duration; saving waits for a fix.
   const [invalidDurationFields, setInvalidDurationFields] = useState<Record<string, boolean>>({})
   const reportDurationValidity = useCallback((field: string) => (invalid: boolean) => {
@@ -1082,9 +1106,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setTimeslotState({ projectID: activeProjectID, timeslots: [] })
     setScenarioId('')
     setSelectedTimeslotId('')
-    setEffectiveAuthAccessResources([])
-    setEffectiveAccessLoaded(false)
-    setEffectiveAccessError('')
+    setFetchedAuthAccessResources([])
+    setFetchedEffectiveAccessLoaded(false)
+    setFetchedEffectiveAccessError('')
+    setStandaloneAccessRetryActive(false)
     setError('')
     scheduleRequestGenerationRef.current += 1
     scheduleOccurrenceRequestGenerationRef.current += 1
@@ -1238,10 +1263,13 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setShowAllRuntimeDefaults(false)
   }, [scenarioId])
   useEffect(() => {
+    if (hasParentEffectiveAccess && !standaloneAccessRetryActive) {
+      return
+    }
     let cancelled = false
-    setEffectiveAuthAccessResources([])
-    setEffectiveAccessLoaded(false)
-    setEffectiveAccessError('')
+    setFetchedAuthAccessResources([])
+    setFetchedEffectiveAccessLoaded(false)
+    setFetchedEffectiveAccessError('')
     const loadEffectiveAccess = async () => {
       if (!activeProject?.id) {
         return
@@ -1252,16 +1280,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           application_repository_id: applicationRepository?.id,
         })
         if (!cancelled) {
-          setEffectiveAuthAccessResources(response.resources || [])
+          setFetchedAuthAccessResources(response.resources || [])
         }
       } catch (cause: unknown) {
         if (!cancelled) {
-          setEffectiveAuthAccessResources([])
-          setEffectiveAccessError(getErrorMessage(cause, 'Unable to verify project permissions'))
+          setFetchedAuthAccessResources([])
+          setFetchedEffectiveAccessError(getErrorMessage(cause, 'Unable to verify project permissions'))
         }
       } finally {
         if (!cancelled) {
-          setEffectiveAccessLoaded(true)
+          setFetchedEffectiveAccessLoaded(true)
         }
       }
     }
@@ -1269,7 +1297,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     return () => {
       cancelled = true
     }
-  }, [activeProject?.id, activeProject?.domain_id, api, applicationRepository?.id, effectiveAccessRetryNonce])
+  }, [activeProject?.id, activeProject?.domain_id, api, applicationRepository?.id, effectiveAccessRetryNonce, hasParentEffectiveAccess, standaloneAccessRetryActive])
   useEffect(() => {
     let cancelled = false
     const loadScheduleDefaults = async () => {
@@ -1507,6 +1535,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         if (definition) {
           const actions = [...(definition.init || []), ...(definition.actions || []), ...(definition.teardown || [])]
           setGroupScriptActions(current => ({ ...current, [scriptId]: actions }))
+          setGroupScriptEmittingNames(current => ({
+            ...current,
+            [scriptId]: collectScriptTransactionNames(definition).slice(0, MAX_TRANSACTION_SLA_ENTRIES),
+          }))
         }
         setGroupScriptConfigs(current => ({ ...current, [scriptId]: definition?.config ?? null }))
       })
@@ -1675,14 +1707,15 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     ].filter(Boolean).join(' · ')
   }, [activeRunBindings.length, runInputsDirty, runParameterOverrides])
   const effectiveRunBindings = useMemo(
-    () => mergeRunDataBindings(scenario?.data_pools, runDataPools),
-    [runDataPools, scenario?.data_pools],
+    () => runDataBindingsPayload(runDataPools),
+    [runDataPools],
   )
   // The readiness review judges the scenario as this run will launch it: the
   // run's defaults and each group's run overrides laid over the stored ones.
   const readinessScenario = useMemo(() => scenario && {
     ...scenario,
-    data_pools: effectiveRunBindings || scenario.data_pools,
+    // A scenario supplies no data bindings: only the run's own count.
+    data_pools: effectiveRunBindings || [],
     runtime_settings: buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings,
     scripts: scenario.scripts.map(group => {
       const override = groupRunOverrides[groupOverrideKey(group)]
@@ -1827,7 +1860,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const groupOverridesCount = useMemo(() => groupOverrideCount(groupRunOverrides), [groupRunOverrides])
   const runOverridesCount = useMemo(() => runDefaultCards.filter(card => card.isOverridden).length + groupOverridesCount, [groupOverridesCount, runDefaultCards])
   // Pool names for the launch review's description of each data binding.
-  const displayedRunBindings = effectiveRunBindings || scenario?.data_pools || EMPTY_DATA_BINDINGS
+  const displayedRunBindings = effectiveRunBindings || EMPTY_DATA_BINDINGS
   const scenarioPoolIds = useMemo(() => [...new Set(displayedRunBindings.map(binding => binding.pool_id).filter(Boolean))].join(','), [displayedRunBindings])
   const dataPoolsState = useDataPools(scenarioPoolIds ? activeProjectID : undefined)
   const launchSummaryItems = useMemo(() => {
@@ -1856,7 +1889,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         : capacityAdvisory
           ? `${formatCount(capacityAdvisory.recommended_generators, 'generator')} estimated; ${capacityAdvisory.available_generators} targets in the capacity estimate. Check live host inventory below. Updated ${immediatePreflight?.capacity_advisory ? preflightCheckedAt : estimateCheckedAt}.`
           : estimateUnavailable
-            ? immediatePreflightValidationRejected
+            ? (immediatePreflightValidationRejected || estimateValidationRejected)
               ? 'Estimate unavailable. Review scenario configuration, Inputs, and Data bindings.'
               : 'Estimate unavailable. Use Refresh host inventory to retry.'
             : 'Pending estimate'
@@ -1887,7 +1920,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Conflicts', value: formatLaunchConflicts(immediatePreflight), tone: launchConflict ? 'warning' : 'normal' },
       { label: 'Next Blocking Event', value: formatNextBlockingEvent(immediatePreflight), tone: launchBlocked ? 'warning' : 'normal' },
     ]
-  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
+  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, estimateValidationRejected, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
   const readiness = useMemo(() => {
     const checks: Array<{ label: string; ready: boolean; field: LaunchField }> = [
       { label: activeApplication ? `Application: ${activeApplication.name}` : 'Select an application', ready: !!activeApplication, field: 'application' },
@@ -1904,7 +1937,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     () => timeslotValidationError || validateRunSetup(scenario, effectiveScenarioGroups),
     [effectiveScenarioGroups, scenario, timeslotValidationError],
   )
-  const monitorRuleValidationError = monitorEditorError || validateGoalConfig({ monitor_rules: monitorRules ?? scenario?.goal_config?.monitor_rules })
+  const scenarioMetricSlaDraft = useMemo<MetricSlaDraft>(() => ({ metric_slas: scenario?.goal_config?.metric_slas, monitor_rules: scenario?.goal_config?.monitor_rules }), [scenario?.goal_config?.metric_slas, scenario?.goal_config?.monitor_rules])
+  const effectiveMetricSlaDraft = metricSlaDraft ?? scenarioMetricSlaDraft
+  // Storing undefined again when an edit (or "Reset to scenario settings") lands back on the scenario's own layer keeps the run clean.
+  const changeMetricSlaDraft = useCallback((next: MetricSlaDraft) => {
+    const normalized = (draft: MetricSlaDraft) => JSON.stringify([normalizeMetricSlaConfig(draft.metric_slas) ?? null, draft.monitor_rules?.length ? draft.monitor_rules : null])
+    setMetricSlaDraft(normalized(next) === normalized(scenarioMetricSlaDraft) ? undefined : next)
+  }, [scenarioMetricSlaDraft])
+  const monitorRuleValidationError = validateGoalConfig({ metric_slas: effectiveMetricSlaDraft.metric_slas, monitor_rules: effectiveMetricSlaDraft.monitor_rules })
   const hasRunInputsErrorIssue = Boolean(!runInputsCheck.error && runInputsCheck.data?.issues?.some(issue => issue.severity === 'error'))
     || Boolean(runInputsDirty && runInputsCheck.error)
   const hasRunDataBindingError = dataBindingErrors(activeRunBindings).length > 0
@@ -1918,19 +1958,19 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     ...(archivedDependencies.length ? [{ label: 'A script in this scenario is archived' }] : []),
     ...(!canManageTests ? [{ label: 'Your role cannot start runs in this project' }] : []),
     ...(runSetupValidationError ? [{ label: runSetupValidationError }] : []),
-    ...(monitorRuleValidationError ? [{ label: 'Fix the monitor rules', field: 'monitoring' as const }] : []),
+    ...(monitorRuleValidationError ? [{ label: 'Fix the metric SLAs', field: 'monitoring' as const }] : []),
     ...(elasticMonitorConflict ? [{ label: 'Resolve the Elastic capture conflict', field: 'monitoring' as const }] : []),
     ...(captureNeedsReview ? [{ label: 'Review the telemetry capture selection', field: 'monitoring' as const }] : []),
     ...(traceContextNeedsReview ? [{ label: 'Fix the trace context settings', field: 'monitoring' as const }] : []),
-    ...(hasRunInputProblem ? [{ label: 'Fix the run inputs' }] : []),
+    ...(hasRunInputProblem ? [{ label: 'Fix the run inputs', field: 'run-inputs' as const }] : []),
   ]
   const monitoringNeedsReview = elasticMonitorConflict || Boolean(monitorRuleValidationError) || captureNeedsReview || traceContextNeedsReview
-  const monitorRuleCount = (monitorRules ?? scenario?.goal_config?.monitor_rules ?? []).length
+  const metricSlaCount = (effectiveMetricSlaDraft.metric_slas?.additional?.length ?? 0) + Object.keys(effectiveMetricSlaDraft.metric_slas?.overrides ?? {}).length + (effectiveMetricSlaDraft.monitor_rules?.length ?? 0)
   // Bindings left to the scenario still apply, so they count as the run's.
   const monitorBindingCount = monitorBindings === undefined ? inheritedMonitorBindingCount : monitorBindings.length
   const monitoringSummary = monitoringNeedsReview ? 'Needs review' : [
     monitorBindingCount ? `${monitorBindingCount} monitor binding${monitorBindingCount === 1 ? '' : 's'}${monitorBindings === undefined ? ' from the scenario' : ''}` : '',
-    monitorRuleCount ? `${monitorRuleCount} monitor rule${monitorRuleCount === 1 ? '' : 's'}` : '',
+    metricSlaCount ? `${metricSlaCount} metric SLA${metricSlaCount === 1 ? '' : 's'}` : '',
     elkConnectionId ? `Elastic: ${elkConnections.find(connection => connection.id === elkConnectionId)?.name || 'selected'}` : '',
     dynatraceConnectionId ? `Dynatrace: ${dynatraceConnections.find(connection => connection.id === dynatraceConnectionId)?.name || 'selected'}` : '',
     traceContextPayload(traceContext) ? 'Trace context' : '',
@@ -1949,6 +1989,33 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       monitoringRef.current?.querySelector('summary')?.focus()
       return
     }
+    if (field === 'run-inputs') {
+      const details = inputsDetailsRef.current
+      if (details) {
+        details.open = true
+        details.scrollIntoView?.({ block: 'nearest' })
+        const invalidTarget =
+          details.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)') ||
+          details.querySelector<HTMLElement>('[data-has-issue="true"]:not(:disabled)') ||
+          details.querySelector<HTMLElement>(
+            '.inputs-panel input:not(:disabled), .inputs-panel select:not(:disabled), .inputs-panel textarea:not(:disabled), .inputs-panel button:not(:disabled)',
+          )
+        for (
+          let ancestor = invalidTarget?.closest('details') ?? null;
+          ancestor && ancestor !== details && details.contains(ancestor);
+          ancestor = ancestor.parentElement?.closest('details') ?? null
+        ) {
+          if (!ancestor.open) {
+            ancestor.open = true
+            ancestor.dispatchEvent(new Event('toggle'))
+          }
+        }
+        const focusTarget = invalidTarget || details.querySelector<HTMLElement>('summary')
+        focusTarget?.scrollIntoView?.({ block: 'nearest' })
+        focusTarget?.focus()
+      }
+      return
+    }
     const target = field === 'application' ? applicationSelectRef.current : showNewRelease ? newReleaseInputRef.current : releaseSelectRef.current
     target?.focus()
   }
@@ -1961,7 +2028,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (!scenario || !activeApplication) return null
     const runtimeSettings = buildRuntimeSettingsForRun(scenario, currentRunDefaults)
     const groupPayloads = buildGroupsForRunPayload(scenario, currentGroupOverrides)
-    const runBindingsPayload = mergeRunDataBindings(scenario.data_pools, currentRunDataPools)
+    const runBindingsPayload = runDataBindingsPayload(currentRunDataPools)
     const duration = getEffectiveRunDuration(scenario, currentRunDefaults)
     return {
       name: runName.trim() || scenario.name,
@@ -1981,9 +2048,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       ...(monitorBindings !== undefined ? { monitor_bindings: monitorBindings } : {}),
       ...(traceContextPayload(traceContext) ? { trace_context: traceContextPayload(traceContext) } : {}),
       ...(analysisPolicySelections !== undefined ? { analysis_policy_selections: cloneRunPolicySelections(analysisPolicySelections) } : {}),
-      ...(monitorRules !== undefined ? { goal_config: { ...scenario.goal_config, monitor_rules: monitorRules } } : {}),
+      // A whole-layer replacement: a field left undefined is absent from the request, which clears it for this run.
+      ...(metricSlaDraft !== undefined ? { goal_config: { ...scenario.goal_config, metric_slas: normalizeMetricSlaConfig(metricSlaDraft.metric_slas), monitor_rules: metricSlaDraft.monitor_rules?.length ? metricSlaDraft.monitor_rules : undefined } } : {}),
     }
-  }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, monitorRules, releaseId, runName, scenario, traceContext, analysisPolicySelections])
+  }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, releaseId, runName, scenario, traceContext, analysisPolicySelections])
   const runCreatePayload = useMemo(
     () => buildCurrentRunCreatePayload(runDefaultOverrides, groupRunOverrides, runDataPools),
     [buildCurrentRunCreatePayload, groupRunOverrides, runDataPools, runDefaultOverrides],
@@ -2034,12 +2102,17 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     let cancelled = false
     setEstimateLoading(true)
     setEstimateFailed(false)
+    setEstimateValidationRejected(false)
     const timer = window.setTimeout(async () => {
       try {
         const estimate = await api.estimateTest(runCreatePayload)
         if (!cancelled) { setDraftEstimate(estimate); setEstimateCheckedAt(new Date().toLocaleTimeString()) }
-      } catch {
-        if (!cancelled) { setDraftEstimate(null); setEstimateFailed(true) }
+      } catch (cause: unknown) {
+        if (!cancelled) {
+          setDraftEstimate(null)
+          setEstimateFailed(true)
+          setEstimateValidationRejected(cause instanceof ApiError && cause.status >= 400 && cause.status < 500)
+        }
       } finally {
         if (!cancelled) setEstimateLoading(false)
       }
@@ -2401,7 +2474,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
 	setDynatraceConnectionId('')
     setMonitorBindings(undefined)
     setAnalysisPolicySelections(undefined)
-    setMonitorRules(undefined)
+    setMetricSlaDraft(undefined)
     void refreshBindableTimeslots()
   }, [refreshBindableTimeslots])
 
@@ -2466,8 +2539,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
 	setDynatraceConnectionId('')
     setMonitorBindings(undefined)
     setAnalysisPolicySelections(undefined)
-    setMonitorRules(undefined)
-    setMonitorEditorError('')
+    setMetricSlaDraft(undefined)
     setMonitorEditorRevision(value => value + 1)
     scheduledStartBaselineRef.current = ''
     setScheduledStartLocal('')
@@ -2500,8 +2572,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     || monitorBindings !== undefined
     || traceContext !== undefined
     || analysisPolicySelections !== undefined
-    || monitorRules !== undefined
-    || Boolean(monitorEditorError)
+    || metricSlaDraft !== undefined
     || scheduledStartLocal !== scheduledStartBaselineRef.current
     || newReleaseName.trim()
     || pendingDefaultDirty
@@ -2514,13 +2585,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       runName, releaseId, runDefaultOverrides: runDefaultOverridesRef.current,
       groupRunOverrides: groupRunOverridesRef.current,
       ...(runDataPoolsRef.current.length > 0 ? { runDataPools: runDataPoolsRef.current } : {}),
-      scheduledStartLocal, selectedTimeslotId, elkConnectionId, dynatraceConnectionId, monitorBindings, traceContext, analysisPolicySelections, monitorRules, newReleaseName, showNewRelease,
+      scheduledStartLocal, selectedTimeslotId, elkConnectionId, dynatraceConnectionId, monitorBindings, traceContext, analysisPolicySelections, metricSlaDraft, newReleaseName, showNewRelease,
       scheduleDraft, editingScheduleId,
     })
   const savedDraftMatches = savedDraft && JSON.stringify({ ...savedDraft, pageMode: null }) === JSON.stringify({ ...buildCurrentDraft(), pageMode: null })
-  const hasUnsavedChanges = Boolean(monitorEditorError) || (newTestDirty || scheduleDraftDirty) && (!savedDraftMatches || pendingDefaultDirty || pendingGroupDirty)
+  const hasUnsavedChanges = (newTestDirty || scheduleDraftDirty) && (!savedDraftMatches || pendingDefaultDirty || pendingGroupDirty)
   saveDraftRef.current = () => {
-    if (monitorEditorError) { setError(monitorEditorError); return false }
+    // An unfinished metric SLA (a blank limit) cannot be stored faithfully; fix it before saving the draft.
+    if (metricSlaDraft !== undefined && monitorRuleValidationError) { setError(monitorRuleValidationError); return false }
     if (!savePendingRunEditorsRef.current() || !activeProjectID || !activeApplication || !scenario) return false
     const draft = buildCurrentDraft()
     try {
@@ -3385,7 +3457,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setMonitorBindings(restoreDraft.monitorBindings)
     setTraceContext(restoreDraft.traceContext)
     setAnalysisPolicySelections(cloneRunPolicySelections(restoreDraft.analysisPolicySelections))
-    setMonitorRules(restoreDraft.monitorRules)
+    // A draft saved before metric SLAs carried only the run's monitor rules: the scenario's own layer stays as it is.
+    setMetricSlaDraft(restoreDraft.metricSlaDraft ?? (restoreDraft.monitorRules !== undefined ? { metric_slas: scenario.goal_config?.metric_slas, monitor_rules: restoreDraft.monitorRules } : undefined))
     setScheduleDraft(restoreDraft.editingScheduleId ? restoreDraft.scheduleDraft : { ...restoreDraft.scheduleDraft, approval_policy: scheduleDefaults.approval_policy || 'auto', missed_run_policy: scheduleDefaults.missed_run_policy || 'skip' })
     setEditingScheduleId(restoreDraft.editingScheduleId)
     setPageMode(restoreDraft.pageMode)
@@ -3432,6 +3505,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   useTopbarContribution(newTestTopbarContribution)
 
   return (
+    <ScenarioScriptDetailsProvider>
     <div className="page">
       <div className="page-header">
         <div>
@@ -3463,7 +3537,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       {effectiveAccessLoaded && effectiveAccessError && (
         <div className="settings-error-inline page-error-banner" role="alert">
           {effectiveAccessError}. Permissions could not be verified, so run and schedule changes remain disabled.
-          <button className="btn btn-sm btn-secondary" type="button" onClick={() => setEffectiveAccessRetryNonce(value => value + 1)}>Retry permissions</button>
+          <button className="btn btn-sm btn-secondary" type="button" onClick={() => { setStandaloneAccessRetryActive(true); setEffectiveAccessRetryNonce(value => value + 1) }}>Retry permissions</button>
         </div>
       )}
       {effectiveAccessLoaded && !effectiveAccessError && !canManageTests && <div className="settings-error-inline page-error-banner" role="alert">Current session can view scenarios but cannot create runs or schedules for this project.</div>}
@@ -3833,7 +3907,20 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                                                 <td>{formatScheduleInstant(occurrence.materialized_at, item.timezone)}</td>
                                                 <td><span className={`script-health-token ${scheduleStatusTone(occurrence.status)}`}>{formatScheduleToken(occurrence.status)}</span></td>
                                                 <td>{formatScheduleToken(occurrence.reason_code) || 'None'}</td>
-                                                <td className="cell-mono">{occurrence.test_id || 'None'}</td>
+                                                <td className="cell-mono">
+                                                  {occurrence.test_id ? (
+                                                    <a
+                                                      href={preserveWorkspaceScopeHref(`#/test/${encodeURIComponent(occurrence.test_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                                                      onClick={event => {
+                                                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                                                        event.preventDefault()
+                                                        onSelectTest(occurrence.test_id!)
+                                                      }}
+                                                    >
+                                                      {occurrence.test_id}
+                                                    </a>
+                                                  ) : 'None'}
+                                                </td>
                                                 <td className="cell-mono">{occurrence.approval_id || 'None'}</td>
                                                 <td>{occurrence.conflict_summary || 'None'}</td>
 											<td>
@@ -3895,7 +3982,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 <button
                   type="button"
                   className="new-test-builder-button new-test-step-header-link"
-                  onClick={onOpenScenarioBuilder}
+                  onClick={() => onOpenScenarioBuilder(scenarioId || undefined, typeof window !== 'undefined' ? window.location.hash : undefined)}
                 >
                   Open scenario builder
                 </button>
@@ -4126,7 +4213,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                       <button className="btn btn-ghost btn-sm" onClick={() => { setShowNewRelease(false); setNewReleaseName('') }}>Cancel</button>
                     </div>
                   ) : (
-                    <button className="btn btn-ghost btn-sm btn-primary new-test-add-release-link" onClick={() => setShowNewRelease(true)}>+ New Release</button>
+                    <button className="btn btn-ghost btn-sm new-test-add-release-link" onClick={() => setShowNewRelease(true)}>+ New Release</button>
                   )}
                 </div>
                 <div className="setting-row">
@@ -4158,7 +4245,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   <summary><span>Monitoring for this run</span><small className={monitoringNeedsReview ? 'warning' : undefined}>{monitoringSummary}</small></summary>
                   <div className="new-test-monitoring-body">
                   <RunMonitorBindingSelector projectId={activeProjectID} scenarioId={scenario?.id} legacyELKConnectionId={elkConnectionId} onConflictChange={setElasticMonitorConflict} onInheritedCountChange={setInheritedMonitorBindingCount} value={monitorBindings} onChange={setMonitorBindings} />
-                  <MonitorRuleEditor key={`${activeProjectID}:${scenarioId}:${monitorEditorRevision}`} projectId={activeProjectID} value={monitorRules ?? scenario?.goal_config?.monitor_rules ?? []} onChange={setMonitorRules} onValidationChange={setMonitorEditorError} />
+                  <MetricSlaScenarioEditor
+                    key={`${activeProjectID}:${scenarioId}:${monitorEditorRevision}`}
+                    surface="run"
+                    projectId={activeProjectID}
+                    scenarioId={scenario?.id}
+                    value={effectiveMetricSlaDraft}
+                    inheritedValue={scenarioMetricSlaDraft}
+                    attachedSourceIds={monitorBindings?.map(binding => binding.source_id)}
+                    onChange={changeMetricSlaDraft}
+                  />
                   <div className="setting-row">
                     <div className="setting-info">
                       <span className="setting-label" id="new-test-elk-label">Elastic log capture</span>
@@ -4251,7 +4347,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </div>
 
           {scenario && pageMode !== 'schedules' && (
-            <details className="new-test-step new-test-inputs" aria-label="Run inputs">
+            <details ref={inputsDetailsRef} className="new-test-step new-test-inputs" aria-label="Run inputs">
               <summary>
                 <span>Inputs</span>
                 <small>{runInputsSummary}</small>
@@ -4287,7 +4383,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             </details>
           )}
 
-          {readinessScenario && <NewTestReadiness scenario={readinessScenario} projectId={activeProjectID} summary headingLevel="h3" />}
+          {readinessScenario && <NewTestReadiness scenario={readinessScenario} projectId={activeProjectID} scripts={scenarioScriptList} summary headingLevel="h3" />}
         </div>
 
         <aside className="new-test-sidebar-column" hidden={!scenario}>
@@ -4337,7 +4433,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </section>
 
           <section className="new-test-launch-card" aria-label="Run timing">
-            <FormErrorSummary issues={[{ message: immediatePreflightError || '' }, { message: runSetupValidationError || '' }]} />
+            <FormErrorSummary issues={[
+              { message: immediatePreflightError || '', onResolve: immediatePreflightValidationRejected ? () => focusLaunchField('run-inputs') : undefined },
+              { message: runSetupValidationError || '' },
+            ]} />
             <h2>Run timing</h2>
             <p>Start now, hold for a manual start, or schedule once. For repetition, use Schedules.</p>
             {scenario && <p><strong>{scenarioIdentity(scenario)}</strong> · {totalVUsers} VUsers · {effectiveRunDuration} · {release?.name || 'No release selected'}</p>}
@@ -4451,7 +4550,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         </div></DialogLayer>
       )}
 
-      {editingGroupKey && editingGroup && scenario && createPortal(
+      {editingGroupKey && editingGroup && scenario && (
         <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(() => setEditingGroupKey(null))}>
           <div
             ref={runGroupDialogRef}
@@ -4836,8 +4935,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               </div>
             </div>
           </div>
-        </div></DialogLayer>,
-        document.body,
+        </div></DialogLayer>
       )}
       {editingGroupKey && editingGroup && scenario && groupRuntimeEditorOpen && (
         <RunGroupRuntimeEditorDialog
@@ -4855,6 +4953,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             return next
           })}
           scriptActions={groupScriptActions[editingGroup.script_id]}
+          emittingTransactionNames={groupScriptEmittingNames[editingGroup.script_id]}
+          legacyScenarioBlanketMs={scenario.goal_config?.transaction_response_time_sla_ms}
+          legacyGroupBlanketMs={editingGroup.transaction_response_time_sla_ms}
           engineDefaults={runtimeEngineDefaults}
           draftScope={`${activeProjectID}:${scenarioId}:${editingGroupKey}:full-runtime`}
           onApply={applyFullGroupRuntime}
@@ -4864,5 +4965,6 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       )}
 
     </div>
+    </ScenarioScriptDetailsProvider>
   )
 }

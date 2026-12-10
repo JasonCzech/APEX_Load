@@ -26,9 +26,9 @@ describe('repository context and pool navigation', () => {
   it('opens the pool in Shared assets in its own project, without another project’s children', () => {
     const origin = '#/repository?projectId=a&applicationId=app&releaseId=rel'
     const route = parseAppViewFromHash(repositoryDataPoolHref('pool', 'b', origin))
-    expect(route).toEqual({ page: 'shared-assets', section: 'test-data', resourceId: 'pool', projectId: 'b' })
+    expect(route).toEqual({ page: 'shared-assets', section: 'test-data', resourceId: 'pool', projectId: 'b', returnTo: '#/repository?projectId=b' })
     expect(parseAppViewFromHash(viewToLocationHash(route))).toEqual(route)
-    expect(parseAppViewFromHash(repositoryDataPoolHref('pool', 'a', origin))).toEqual({ page: 'shared-assets', section: 'test-data', resourceId: 'pool', projectId: 'a', applicationId: 'app', releaseId: 'rel' })
+    expect(parseAppViewFromHash(repositoryDataPoolHref('pool', 'a', origin))).toEqual({ page: 'shared-assets', section: 'test-data', resourceId: 'pool', projectId: 'a', applicationId: 'app', releaseId: 'rel', returnTo: origin })
   })
 
 })

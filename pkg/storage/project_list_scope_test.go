@@ -144,8 +144,8 @@ func assertStorageWritesRejectAllProjectsProjectID(t *testing.T, store *SQLiteSt
 				return store.SaveExecutionPlanSchedule(&ExecutionPlanSchedule{ID: "plan-schedule", PlanID: "plan", ProjectID: sentinel, Name: "s", CronExpr: "0 * * * *"})
 			}},
 			// Owned-project-lock writers refuse it before touching projects.
-			{"SaveMonitoringCollector", func() error {
-				return store.SaveMonitoringCollector(&MonitoringCollector{ID: "collector", ProjectID: sentinel, Name: "c"})
+			{"CreateMonitoringCollector", func() error {
+				return store.CreateMonitoringCollector(&MonitoringCollector{ID: "collector", ProjectID: sentinel, Name: "c"})
 			}},
 			{"SaveObjectRepository", func() error {
 				return store.SaveObjectRepository(&ObjectRepository{ID: "repo", ProjectID: sentinel, Name: "r"})

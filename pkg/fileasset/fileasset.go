@@ -15,10 +15,75 @@ import (
 
 type StorageRefOpener func(ref string, maxBytes int64) (io.ReadCloser, error)
 
+type missingFileResolverEntry struct {
+	key string
+	fn  func(rawPath string) (string, error)
+}
+
+const maxMissingFileResolvers = 64
+
 var (
-	storageRefOpenerMu sync.RWMutex
-	storageRefOpeners  = map[string]StorageRefOpener{}
+	storageRefOpenerMu    sync.RWMutex
+	storageRefOpeners     = map[string]StorageRefOpener{}
+	missingFileResolverMu sync.RWMutex
+	missingFileResolvers  []missingFileResolverEntry
 )
+
+// RegisterMissingFileResolver registers a callback invoked when a file://
+// asset reference points to a path missing on this controller (e.g. saved by
+// another replica with pod-local importAssetDir). Resolvers are checked newest-first.
+func RegisterMissingFileResolver(fn func(rawPath string) (string, error)) {
+	RegisterMissingFileResolverForKey("", fn)
+}
+
+// RegisterMissingFileResolverForKey registers a bounded, deduplicated missing-file
+// resolver keyed by root path or identity so repeated server initializations replace
+// their prior entry rather than growing unboundedly.
+func RegisterMissingFileResolverForKey(key string, fn func(rawPath string) (string, error)) {
+	if fn == nil {
+		return
+	}
+	trimmedKey := strings.TrimSpace(key)
+	missingFileResolverMu.Lock()
+	defer missingFileResolverMu.Unlock()
+	if trimmedKey != "" {
+		filtered := missingFileResolvers[:0]
+		for _, entry := range missingFileResolvers {
+			if entry.key == trimmedKey {
+				continue
+			}
+			filtered = append(filtered, entry)
+		}
+		missingFileResolvers = filtered
+	}
+	missingFileResolvers = append(missingFileResolvers, missingFileResolverEntry{key: trimmedKey, fn: fn})
+	if len(missingFileResolvers) > maxMissingFileResolvers {
+		excess := len(missingFileResolvers) - maxMissingFileResolvers
+		missingFileResolvers = append([]missingFileResolverEntry(nil), missingFileResolvers[excess:]...)
+	}
+}
+
+func resolveMissingFile(rawPath string) (string, error) {
+	missingFileResolverMu.RLock()
+	resolvers := append([]missingFileResolverEntry(nil), missingFileResolvers...)
+	missingFileResolverMu.RUnlock()
+	var lastErr error
+	for i := len(resolvers) - 1; i >= 0; i-- {
+		resolved, err := resolvers[i].fn(rawPath)
+		if err != nil {
+			if lastErr == nil {
+				lastErr = err
+			}
+			continue
+		}
+		if strings.TrimSpace(resolved) != "" {
+			if _, statErr := os.Stat(resolved); statErr == nil {
+				return resolved, nil
+			}
+		}
+	}
+	return "", lastErr
+}
 
 func RegisterStorageRefOpener(scheme string, opener StorageRefOpener) error {
 	scheme = strings.ToLower(strings.TrimSpace(scheme))
@@ -166,6 +231,16 @@ func storageRefPath(ref string) (string, error) {
 	if strings.TrimSpace(parsed.Path) == "" {
 		return "", fmt.Errorf("file storage_ref path is required")
 	}
+	cleaned := filepath.Clean(parsed.Path)
+	if !pathWithinAllowedRoots(cleaned, allowedRootPaths()) {
+		if resolved, resErr := resolveMissingFile(parsed.Path); resErr == nil && resolved != "" {
+			return resolved, nil
+		}
+	} else if _, statErr := os.Stat(cleaned); statErr != nil {
+		if resolved, resErr := resolveMissingFile(parsed.Path); resErr == nil && resolved != "" {
+			return resolved, nil
+		}
+	}
 	return parsed.Path, nil
 }
 
@@ -178,6 +253,15 @@ func ValidatePath(path string) (string, error) {
 		return "", fmt.Errorf("file asset path must be absolute")
 	}
 	abs := filepath.Clean(path)
+	if !pathWithinAllowedRoots(abs, allowedRootPaths()) {
+		if resolved, resErr := resolveMissingFile(path); resErr == nil && strings.TrimSpace(resolved) != "" {
+			abs = filepath.Clean(resolved)
+		}
+	} else if _, statErr := os.Stat(abs); statErr != nil && os.IsNotExist(statErr) {
+		if resolved, resErr := resolveMissingFile(path); resErr == nil && strings.TrimSpace(resolved) != "" {
+			abs = filepath.Clean(resolved)
+		}
+	}
 	if !pathWithinAllowedRoots(abs, allowedRootPaths()) {
 		return "", fmt.Errorf("file asset path %q is outside allowed roots", abs)
 	}
@@ -244,49 +328,58 @@ func OpenPathLimited(path string, maxBytes int64) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("file asset path must be absolute")
 	}
 	abs := filepath.Clean(path)
-	matched := false
-	var lastErr error
-	for _, rootPath := range allowedRootPaths() {
-		if !pathWithinRoot(abs, rootPath) {
-			continue
-		}
-		matched = true
-		root, err := os.OpenRoot(rootPath)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		rel, err := filepath.Rel(rootPath, abs)
-		if err != nil {
+	for attempt := 0; attempt < 2; attempt++ {
+		matched := false
+		var lastErr error
+		for _, rootPath := range allowedRootPaths() {
+			if !pathWithinRoot(abs, rootPath) {
+				continue
+			}
+			matched = true
+			root, err := os.OpenRoot(rootPath)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			rel, err := filepath.Rel(rootPath, abs)
+			if err != nil {
+				_ = root.Close()
+				lastErr = err
+				continue
+			}
+			f, err := root.Open(rel)
 			_ = root.Close()
-			lastErr = err
-			continue
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			info, err := f.Stat()
+			if err != nil {
+				_ = f.Close()
+				return nil, fmt.Errorf("stat file asset %s: %w", abs, err)
+			}
+			if !info.Mode().IsRegular() {
+				_ = f.Close()
+				return nil, fmt.Errorf("file asset %s is not a regular file", abs)
+			}
+			if info.Size() > maxBytes {
+				_ = f.Close()
+				return nil, fmt.Errorf("file asset %s exceeds %d byte limit", abs, maxBytes)
+			}
+			return f, nil
 		}
-		f, err := root.Open(rel)
-		_ = root.Close()
-		if err != nil {
-			lastErr = err
-			continue
+		if attempt == 0 && (!matched || os.IsNotExist(lastErr)) {
+			if resolved, resErr := resolveMissingFile(abs); resErr == nil && strings.TrimSpace(resolved) != "" {
+				abs = filepath.Clean(resolved)
+				continue
+			}
 		}
-		info, err := f.Stat()
-		if err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("stat file asset %s: %w", abs, err)
+		if !matched {
+			return nil, fmt.Errorf("file asset path %q is outside allowed roots", abs)
 		}
-		if !info.Mode().IsRegular() {
-			_ = f.Close()
-			return nil, fmt.Errorf("file asset %s is not a regular file", abs)
-		}
-		if info.Size() > maxBytes {
-			_ = f.Close()
-			return nil, fmt.Errorf("file asset %s exceeds %d byte limit", abs, maxBytes)
-		}
-		return f, nil
+		return nil, fmt.Errorf("open file asset %s: %w", abs, lastErr)
 	}
-	if !matched {
-		return nil, fmt.Errorf("file asset path %q is outside allowed roots", abs)
-	}
-	return nil, fmt.Errorf("open file asset %s: %w", abs, lastErr)
+	return nil, fmt.Errorf("file asset path %q could not be opened", abs)
 }
 
 func OpenStorageRef(ref string) (io.ReadCloser, error) {

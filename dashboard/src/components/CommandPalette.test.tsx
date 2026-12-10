@@ -61,4 +61,90 @@ describe('CommandPalette accessibility', () => {
     expect(input.hasAttribute('aria-activedescendant')).toBe(false)
     expect(container.querySelector('[role="status"]')?.textContent).toContain('No matching commands')
   })
+
+  it('honors dynamic isDisabled when listing and executing commands (including deferred setTimeout tick)', async () => {
+    let dynamicRunDisabled = false
+    const onDynamicRun = vi.fn()
+    const onHiddenByDynamic = vi.fn()
+    const onEnabledOverride = vi.fn()
+    const onClose = vi.fn()
+    const dynamicShortcuts: RegisteredKeyboardShortcut[] = [
+      {
+        id: 'script.debug.run',
+        sequence: 1,
+        label: 'A Run debugger',
+        keys: 'F5',
+        disabled: false,
+        isDisabled: () => dynamicRunDisabled,
+        onTrigger: onDynamicRun,
+      },
+      {
+        id: 'script.debug.step',
+        sequence: 2,
+        label: 'B Step debugger',
+        keys: 'F10',
+        disabled: false,
+        isDisabled: () => true,
+        onTrigger: onHiddenByDynamic,
+      },
+      {
+        id: 'script.save',
+        sequence: 3,
+        label: 'C Save script',
+        keys: 'Cmd/Ctrl+S',
+        disabled: true,
+        isDisabled: () => false,
+        onTrigger: onEnabledOverride,
+      },
+    ]
+
+    act(() => root.render(<CommandPalette shortcuts={dynamicShortcuts} onClose={onClose} />))
+
+    const options = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
+    expect(options.map(option => option.querySelector('.command-palette-item-label')?.textContent)).toEqual([
+      'A Run debugger',
+      'C Save script',
+    ])
+
+    const input = container.querySelector<HTMLInputElement>('[role="combobox"]')!
+    // Flip dynamicRunDisabled before Enter: neither onClose nor onDynamicRun should fire
+    dynamicRunDisabled = true
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(onDynamicRun).not.toHaveBeenCalled()
+
+    // Re-enable at Enter time, then flip dynamicRunDisabled during the setTimeout(0) unmount tick:
+    dynamicRunDisabled = false
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    dynamicRunDisabled = true
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(onDynamicRun).not.toHaveBeenCalled()
+    expect(onHiddenByDynamic).not.toHaveBeenCalled()
+
+    // Confirm disabled:true + isDisabled:()=>false executes normally when selected, and duplicate Enter/mousedown before unmount cannot queue a second trigger:
+    const secondInstanceClose = vi.fn()
+    act(() => root.render(<CommandPalette key="second-palette" shortcuts={dynamicShortcuts} onClose={secondInstanceClose} />))
+    const secondInput = container.querySelector<HTMLInputElement>('[role="combobox"]')!
+    const saveOption = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find(option => option.textContent?.includes('C Save script'))!
+    act(() => {
+      saveOption.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      secondInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(secondInstanceClose).toHaveBeenCalledTimes(1)
+    expect(onEnabledOverride).toHaveBeenCalledTimes(1)
+  })
 })

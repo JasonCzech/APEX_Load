@@ -22,7 +22,7 @@ const envArchiveBacklogMaxBytes = "APEXLOAD_ARCHIVE_BACKLOG_MAX_BYTES"
 // These are independently admitted collection copies, object-backend namespaces
 // below the filesystem root, and imported library assets. They are not workload
 // producer/publication output. Readers and transfer scratch use separate roots.
-var controllerArchiveBacklogExclusions = []string{"_collection", "_object_staging", "library-imports", archiveReplayDirectory}
+var controllerArchiveBacklogExclusions = []string{"_collection", "_object_staging", "_slots", "library-imports", archiveReplayDirectory}
 
 type archiveBacklogBudget struct {
 	mu      sync.Mutex
@@ -270,7 +270,21 @@ func archiveBacklogRootForRecord(record *storage.RunArchiveRecord) (string, erro
 		if err != nil || relative == "." || !filepath.IsLocal(relative) {
 			continue
 		}
-		first := strings.Split(relative, string(filepath.Separator))[0]
+		parts := strings.Split(relative, string(filepath.Separator))
+		first := parts[0]
+		if first == "_slots" && len(parts) >= 3 {
+			if _, ok := parseArchiveSlotDir(parts[1]); ok {
+				second := parts[2]
+				excluded := archivequota.IsReservedName(second)
+				for _, name := range controllerArchiveBacklogExclusions {
+					excluded = excluded || strings.EqualFold(second, name)
+				}
+				if !excluded {
+					return filepath.Join(root, "_slots", parts[1]), nil
+				}
+				continue
+			}
+		}
 		excluded := archivequota.IsReservedName(first)
 		for _, name := range controllerArchiveBacklogExclusions {
 			excluded = excluded || strings.EqualFold(first, name)

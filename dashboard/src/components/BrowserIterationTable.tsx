@@ -22,7 +22,8 @@ export default function BrowserIterationTable({ rows }: BrowserIterationTablePro
         A browser session that keeps its context runs its first iteration cold and the rest warm. Times are of passed
         transactions; SLAs judge the warm iterations unless a rule says otherwise.
       </p>
-      <table className="data-table">
+      <div className="table-viewport-wrap">
+        <table className="data-table" data-table-pagination="off">
         <thead>
           <tr>
             <th>Transaction</th>
@@ -46,6 +47,7 @@ export default function BrowserIterationTable({ rows }: BrowserIterationTablePro
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   )
 }

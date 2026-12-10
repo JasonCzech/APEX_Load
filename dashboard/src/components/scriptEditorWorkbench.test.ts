@@ -117,7 +117,9 @@ describe('center tabs state', () => {
   it('isCenterWorkbenchTabId validates known ids', () => {
     expect(isCenterWorkbenchTabId('action-list')).toBe(true)
     expect(isCenterWorkbenchTabId('source')).toBe(true)
+    expect(isCenterWorkbenchTabId('saved-runs')).toBe(true)
     expect(isCenterWorkbenchTabId('script-json')).toBe(false)
+    expect(isCenterWorkbenchTabId('request-body')).toBe(false)
     expect(isCenterWorkbenchTabId('metadata-json')).toBe(true)
     expect(isCenterWorkbenchTabId('conversion-mapping')).toBe(false)
     expect(isCenterWorkbenchTabId('nope')).toBe(false)
@@ -153,6 +155,14 @@ describe('center tabs state', () => {
     window.localStorage.setItem('k', JSON.stringify({ tabs: ['conversion-mapping', 'imported-metadata'], activeTabId: 'conversion-mapping' }))
     expect(readCenterTabsState('k')).toEqual({
       tabs: [ACTION_LIST_TAB_ID, SCRIPT_JSON_TAB_ID, 'imported-metadata'],
+      activeTabId: ACTION_LIST_TAB_ID,
+    })
+  })
+
+  it('migrates legacy request-body storage to action-list without duplicating fixed tabs', () => {
+    window.localStorage.setItem('k', JSON.stringify({ tabs: ['source', 'request-body', 'parameter-data'], activeTabId: 'request-body' }))
+    expect(readCenterTabsState('k')).toEqual({
+      tabs: [ACTION_LIST_TAB_ID, SCRIPT_JSON_TAB_ID, 'parameter-data'],
       activeTabId: ACTION_LIST_TAB_ID,
     })
   })

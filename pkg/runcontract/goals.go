@@ -57,6 +57,10 @@ type GoalConfig struct {
 	// TransactionRules are terminal-only SLA rules evaluated from the complete
 	// archive. They do not participate in live stop-on-breach decisions.
 	TransactionRules []TransactionSLARule `json:"transaction_rules,omitempty"`
+	// MetricSLAs is the scenario's metric SLA layer: overrides of system
+	// defaults and SLAs of its own on non-response-time metrics. Judged when
+	// the run ends from the SLA set frozen at Start; never live, never a stop.
+	MetricSLAs *analysis.MetricSLAConfig `json:"metric_slas,omitempty"`
 }
 
 type EarlyStopConfig struct {

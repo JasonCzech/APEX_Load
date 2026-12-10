@@ -168,6 +168,7 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 		return
 	}
 	script = preparedExec.Script
+	req.LiveTableSeeds = preparedExec.LiveTableSeeds
 	req.Preflight = preparedExec.Preflight
 	req.SecretResolver = preparedExec.SecretResolver
 	req.executionContext, req.releaseExecutionContext = s.runner.executionOperationContext(context.Background())
@@ -190,6 +191,10 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 }
 
 func writeBrowserReplayStartError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNotExecutionLeader) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
 	if errors.Is(err, errBrowserReplaySessionCapacity) || errors.Is(err, errBrowserReplayManagerClosed) || errors.Is(err, errReplaySessionCapacity) || errors.Is(err, errReplaySessionProjectCapacity) || errors.Is(err, errReplaySessionLeaseUnavailable) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return

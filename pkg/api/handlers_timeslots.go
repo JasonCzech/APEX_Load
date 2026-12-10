@@ -127,7 +127,8 @@ func (s *Server) handleCreateCapacityReservation(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
 	}
-	// capacity_reservations.project_id has no foreign key to projects.
+	// capacity_reservations.project_id is a foreign key (WP4.5); checked here
+	// so a missing project is a 400 naming it, not a reference conflict.
 	if !s.requireStorableProjectID(w, req.ProjectID) {
 		return
 	}
@@ -166,7 +167,7 @@ func (s *Server) handleCreateCapacityReservation(w http.ResponseWriter, r *http.
 	_, req.ConflictSummary = s.summarizeReservationConflicts(req.ProjectID, req.ID, req.StartAt, req.EndAt)
 
 	if err := s.store.SaveCapacityReservation(&req); err != nil {
-		if writeScenarioDeletedConflict(w, err) {
+		if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -327,6 +328,14 @@ func (s *Server) handleUpdateCapacityReservation(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, existing)
 }
 
+// capacityReservationReferencedResponse is the 409 body of a reservation
+// delete refused because schedules or execution plans use it as their
+// timeslot: the message and each of them by kind, id and name.
+type capacityReservationReferencedResponse struct {
+	Error      string                                 `json:"error"`
+	References []storage.CapacityReservationReference `json:"references"`
+}
+
 func (s *Server) handleDeleteCapacityReservation(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
@@ -338,6 +347,20 @@ func (s *Server) handleDeleteCapacityReservation(w http.ResponseWriter, r *http.
 		projectID = reservation.ProjectID
 	}
 	if err := s.store.DeleteCapacityReservation(id); err != nil {
+		// A schedule or execution plan still books this timeslot; the
+		// reference is NO ACTION, so the caller unlinks it first. The body
+		// names them.
+		var referenced *storage.CapacityReservationReferencedError
+		if errors.As(err, &referenced) {
+			writeJSON(w, http.StatusConflict, capacityReservationReferencedResponse{Error: referenced.Error(), References: referenced.References})
+			return
+		}
+		if errors.Is(err, storage.ErrCapacityReservationReferenced) || errors.Is(err, storage.ErrReferenceConflict) {
+			// The key refused the delete: a schedule or plan took the
+			// timeslot between the check and the delete.
+			writeJSON(w, http.StatusConflict, map[string]string{"error": storage.ErrCapacityReservationReferenced.Error() + "; reload and retry"})
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -659,7 +682,7 @@ func (s *Server) handleBindCapacityTimeslot(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
 		return
 	}
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req struct {
@@ -676,7 +699,11 @@ func (s *Server) handleBindCapacityTimeslot(w http.ResponseWriter, r *http.Reque
 	reservation, result, err := s.runner.BindCapacityTimeslot(r.PathValue("id"), req.TestID)
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, "this controller is not the execution leader")
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errWrongExecutionSlot) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
@@ -41,6 +42,171 @@ func withoutInterruptedDistributedStopReason(message string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(message), ";"))
 }
 
+// The pending-proof prefixes lead the error of a run whose successor decided
+// its outcome and awaits generator stop proof (adoptedRunStopUncertaintyMessage).
+const (
+	adoptedRunPendingFailedProofPrefix  = "controller failover: pending FAILED cleanup proof: "
+	adoptedRunPendingAbortedProofPrefix = "controller failover: pending ABORTED cleanup proof: "
+)
+
+// reconciledInterruptedRunHoldReason is the pending-proof reason acquisition
+// reconcile records for a run it holds as interrupted, with the outcome the one
+// classifier decides (interruptedRunDecidedOutcome), so the settle loop, the
+// attestation and a later term's adoption end the run alike.
+func reconciledInterruptedRunHoldReason(status, reason string) string {
+	outcome, message := interruptedRunDecidedOutcome(status, reason)
+	prefix := adoptedRunPendingFailedProofPrefix
+	if outcome == "ABORTED" {
+		prefix = adoptedRunPendingAbortedProofPrefix
+	}
+	if message == "" {
+		return strings.TrimSpace(prefix)
+	}
+	return prefix + boundedtext.TruncateUTF8(scrub.Value(message, scrub.Policy{}), 1024)
+}
+
+// holdInterruptedDistributedRun puts an active run that this term cannot adopt
+// into the state acquisition reconcile gives a fail-policy run it cannot adopt:
+// STOPPING with interruptedDistributedStopReason and no local runtime, so
+// runInterruptedRunResolution finalizes it once its generators prove the load
+// stopped and the administrator attestation applies to it. detail, when set,
+// leads the recorded error. Any runtime and generator handles a failed
+// adoption bound to the run are released; a later proof of this term redials.
+func (tr *TestRunner) holdInterruptedDistributedRun(test *ManagedTest, detail string) error {
+	return tr.holdInterruptedDistributedRunUnder(test, func() (string, bool) { return detail, true }, nil, nil)
+}
+
+// errInterruptedHoldDeferred means the hold's detail asked not to write now.
+var errInterruptedHoldDeferred = errors.New("the interrupted hold is written another way now")
+
+// interruptedDistributedHoldMessage is the stored reason of a run held as
+// interrupted with detail.
+func interruptedDistributedHoldMessage(detail string) string {
+	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
+		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + "; " + interruptedDistributedStopReason
+	}
+	return interruptedDistributedStopReason
+}
+
+// holdInterruptedDistributedRunUnder is holdInterruptedDistributedRun under
+// term's fence when term is set (it fails once the term is not this
+// process's), and only while wanted (called with tr.mu held) reports the
+// hold is still wanted, when set. detail is read with tr.mu held, so it
+// reflects what a stop recorded under tr.mu; when it reports false nothing is
+// written (errInterruptedHoldDeferred).
+func (tr *TestRunner) holdInterruptedDistributedRunUnder(test *ManagedTest, detail func() (string, bool), term *executionLeaseTerm, wanted func(*ManagedTest) bool) error {
+	tr.mu.Lock()
+	if tr.tests[test.ID] != test || !runAdoptionStatus(test.Status) || (wanted != nil && !wanted(test)) {
+		// Replaced, removed, already terminal, or no longer wanted: nothing
+		// is left to hold.
+		tr.mu.Unlock()
+		return nil
+	}
+	text, write := detail()
+	if !write {
+		tr.mu.Unlock()
+		return errInterruptedHoldDeferred
+	}
+	message := interruptedDistributedHoldMessage(text)
+	claim := tr.claimTestExecutionFence
+	if term != nil {
+		claim = func(test *ManagedTest) error { return tr.claimTestExecutionFenceWithTerm(test, *term) }
+	}
+	if err := claim(test); err != nil {
+		tr.mu.Unlock()
+		return err
+	}
+	if test.Status != "STOPPING" || test.Error != message {
+		if err := tr.persistStoredTestStatus(test.ID, test.executionFence, "STOPPING", nil, message); err != nil {
+			tr.mu.Unlock()
+			return fmt.Errorf("persist interrupted run hold: %w", err)
+		}
+		test.Status, test.Error = "STOPPING", message
+	}
+	cancel := test.cancel
+	test.cancel, test.executionCtx = nil, nil
+	clients, archives := test.remoteClientsByTarget, test.remoteArchiveClientsByTarget
+	test.remoteClientsByTarget, test.remoteArchiveClientsByTarget = nil, nil
+	tr.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, client := range clients {
+		_ = client.Close()
+	}
+	for _, client := range archives {
+		_ = client.Close()
+	}
+	tr.notifyInterruptedRunHeld()
+	return nil
+}
+
+// notifyInterruptedRunHeld tells the server's settle loop a run was held.
+func (tr *TestRunner) notifyInterruptedRunHeld() {
+	if hook := tr.interruptedRunHeldHook.Load(); hook != nil && *hook != nil {
+		(*hook)()
+	}
+}
+
+// retryHeldAdoptedRunResolution is one stop-proof retry for a run Phase B held
+// as interrupted: it resolves the run as the settle loop does. It returns nil
+// once there is nothing left for it to do: the run is resolved, attested,
+// replaced, or no longer this term's.
+func (tr *TestRunner) retryHeldAdoptedRunResolution(b *distributedExecutionBackend, test *ManagedTest, generation uint64, proven map[string]bool) error {
+	tr.mu.RLock()
+	held := tr.tests[test.ID] == test && interruptedDistributedRunLocked(test)
+	tr.mu.RUnlock()
+	if !held {
+		return nil
+	}
+	ctx, cancel := tr.executionOperationContext(context.Background())
+	defer cancel()
+	resolved, err := tr.resolveInterruptedDistributedRun(ctx, b, test, generation, proven)
+	switch {
+	case errors.Is(err, errNotExecutionLeader), errors.Is(err, errInterruptedRunNotEligible), errors.Is(err, errUnprovableRunAdoptionStop):
+		// Another term owns it, it ended meanwhile, or nothing here can
+		// prove it: the attestation (or the next term) ends it.
+		return nil
+	case resolved || err != nil:
+		return err
+	default:
+		return errors.New("interrupted run is still unresolved")
+	}
+}
+
+// interruptedRunAdoptionProofLocked reports whether this term offered test's
+// adoption to its generators (its checkpoint holds this term's adoption
+// intent, or was armed by this term). An epoch claim of this term cannot then
+// prove a generator stopped the run, since the generator may hold it adopted
+// at this very generation; the proof replays the adoption instead and stops
+// what it finds (confirmAdoptedRunStopped). A run this term never offered,
+// such as one whose checkpoint it could not use, is proven by epoch claims.
+//
+// A checkpoint armed by this term (the run was adopted and re-armed under this
+// generation) is reported offered although no replay can prove it:
+// planRunAdoptionIntent cannot rotate from the current generation. No path
+// holds such a run today (a resumed run that fails keeps its runtime and its
+// own stop-proof retry). The branch is the invariant's guard: were one held,
+// its generators would run it at this very generation, where an accepted
+// epoch claim proves nothing, so it must wait for the attestation rather
+// than be finalized on a false proof
+// (TestInterruptedRunArmedByThisTermIsNeverProvenByAnEpochClaim).
+// The caller holds tr.mu.
+func interruptedRunAdoptionProofLocked(test *ManagedTest, generation uint64, owner string) (*adoptedRunResume, bool) {
+	checkpoint, present, err := decodeRunContinuityCheckpoint(test.continuityCheckpoint)
+	if err != nil || !present {
+		return nil, false
+	}
+	offered := checkpoint.ExecutionGeneration == generation && checkpoint.ExecutionLeaseOwnerID == owner
+	for _, intent := range checkpoint.PendingAdoptions {
+		offered = offered || (intent.Generation == generation && intent.OwnerID == owner)
+	}
+	if !offered {
+		return nil, false
+	}
+	return &adoptedRunResume{generation: generation, ownerID: owner, finishTargets: checkpointTargets(checkpoint), interruptedRunProof: true}, true
+}
+
 // errInterruptedRunNotEligible means the run is not (or no longer) an
 // interrupted distributed run awaiting generator stop proof.
 var errInterruptedRunNotEligible = errors.New("test is not an interrupted distributed run awaiting generator stop proof")
@@ -57,14 +223,103 @@ const (
 	maxInterruptedRunResolutionNote     = 512
 )
 
-// runInterruptedRunResolution resolves the runs acquisition reconcile left
-// STOPPING with interruptedDistributedStopReason. It runs after admission for
-// as long as this term leads, retrying with backoff while proof is missing.
-func (s *Server) runInterruptedRunResolution(generation uint64) {
-	if s == nil || s.leadership == nil || s.runner == nil {
+// interruptedRunResolutionLoop tracks the term's settle loop, so that a run
+// held after the loop finished (a hold that only a retry recorded) starts it
+// again, and a run held while it runs is seen before it stops.
+type interruptedRunResolutionLoop struct {
+	mu         sync.Mutex
+	running    bool
+	slot       int
+	generation uint64
+	rescan     bool
+	// id names the running loop, so a loop that returns after a newer one
+	// started never marks that one stopped.
+	id uint64
+}
+
+// startInterruptedRunResolution runs the settle loop for generation in the
+// background, unless one already runs for it: that loop is then asked to scan
+// once more before it stops. A server that is shutting down starts nothing,
+// so this never adds work Shutdown would wait for.
+func (s *Server) startInterruptedRunResolution(generation uint64) {
+	if s == nil || generation == 0 {
 		return
 	}
-	delay := interruptedRunResolutionSettle
+	slot := 0
+	if s.runner != nil {
+		slot = s.runner.runnerExecutionSlot()
+	}
+	loop := &s.interruptedRunResolution
+	loop.mu.Lock()
+	if loop.running && loop.slot == slot && loop.generation == generation {
+		loop.rescan = true
+		loop.mu.Unlock()
+		return
+	}
+	loop.id++
+	loop.running, loop.slot, loop.generation, loop.rescan = true, slot, generation, false
+	id := loop.id
+	loop.mu.Unlock()
+	if !s.launchBackground(func() { s.runInterruptedRunResolution(slot, generation, id) }) {
+		loop.stopped(id)
+	}
+}
+
+// wakeInterruptedRunResolution is the runner's hook after a hold: it starts
+// or rescans the settle loop of the current term, when this replica leads.
+func (s *Server) wakeInterruptedRunResolution() {
+	if s == nil || s.leadership == nil || !s.isExecutionLeader() {
+		return
+	}
+	if owner, generation := s.leadership.executionLeaseTerm(); owner != "" {
+		s.startInterruptedRunResolution(generation)
+	}
+}
+
+// stopped records that loop id has returned.
+func (l *interruptedRunResolutionLoop) stopped(id uint64) {
+	l.mu.Lock()
+	if l.id == id {
+		l.running, l.rescan = false, false
+	}
+	l.mu.Unlock()
+}
+
+// idle reports whether loop id may stop with nothing pending: it may not
+// when a hold asked for one more scan meanwhile. When it may, the loop is
+// marked stopped at once, so a hold from then on starts a new one.
+func (l *interruptedRunResolutionLoop) idle(id uint64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.id != id {
+		return true
+	}
+	if l.rescan {
+		l.rescan = false
+		return false
+	}
+	l.running = false
+	return true
+}
+
+// runInterruptedRunResolution resolves the runs held STOPPING with
+// interruptedDistributedStopReason: by acquisition reconcile, or by this term
+// after it failed to adopt them. It runs after admission for as long as this
+// term leads and a run is pending, retrying with backoff while proof is
+// missing; start it with startInterruptedRunResolution.
+func (s *Server) runInterruptedRunResolution(slot int, generation, id uint64) {
+	if s == nil {
+		return
+	}
+	defer s.interruptedRunResolution.stopped(id)
+	if s.leadership == nil || s.runner == nil {
+		return
+	}
+	settle := interruptedRunResolutionSettle
+	if s.interruptedRunResolutionSettle > 0 {
+		settle = s.interruptedRunResolutionSettle
+	}
+	delay := settle
 	// A target that accepted this term's claim stays proven for the term: it
 	// can only receive work of this or a later generation afterwards.
 	proven := make(interruptedRunProofs)
@@ -79,14 +334,19 @@ func (s *Server) runInterruptedRunResolution(generation uint64) {
 		case <-timer.C:
 		}
 		owner, current := s.leadership.executionLeaseTerm()
-		if owner == "" || current != generation || !s.isExecutionLeader() {
+		if owner == "" || current != generation || s.runner.runnerExecutionSlot() != slot || !s.isExecutionLeader() {
 			cancel()
 			return
 		}
 		pending := s.runner.resolveInterruptedDistributedRuns(ctx, generation, proven)
 		cancel()
 		if pending == 0 {
-			return
+			if s.interruptedRunResolution.idle(id) {
+				return
+			}
+			// A run was held while this pass ran: give it the settle delay.
+			delay = settle
+			continue
 		}
 		delay = min(2*delay, interruptedRunResolutionMaxDelay)
 	}
@@ -95,9 +355,10 @@ func (s *Server) runInterruptedRunResolution(generation uint64) {
 // interruptedDistributedRunsLocked lists the runs held STOPPING by acquisition
 // reconcile that this replica has no runtime for.
 func (tr *TestRunner) interruptedDistributedRunsLocked() []*ManagedTest {
+	slot := tr.runnerExecutionSlot()
 	runs := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if interruptedDistributedRunLocked(test) {
+		if interruptedDistributedRunLocked(test) && test.executionSlot == slot && managedTestEffectivePlacementState(test) == "in_window" {
 			runs = append(runs, test)
 		}
 	}
@@ -179,6 +440,73 @@ func (tr *TestRunner) resolveInterruptedDistributedRuns(ctx context.Context, gen
 // fence. A target that cannot be reached, or a run with no journal, stays
 // STOPPING; the operator override covers generators that are gone for good.
 func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, backend *distributedExecutionBackend, test *ManagedTest, generation uint64, proven map[string]bool) (bool, error) {
+	if test == nil || test.executionSlot != tr.runnerExecutionSlot() {
+		return false, nil
+	}
+	tr.mu.Lock()
+	if tr.tests[test.ID] != test || isTerminalTestStatus(test.Status) {
+		tr.mu.Unlock()
+		return true, nil
+	}
+	if !interruptedDistributedRunLocked(test) {
+		tr.mu.Unlock()
+		return false, nil
+	}
+	if test.interruptedProofGate == nil {
+		test.interruptedProofGate = make(chan struct{}, 1)
+	}
+	gate := test.interruptedProofGate
+	tr.mu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	tr.mu.RLock()
+	if tr.tests[test.ID] != test || isTerminalTestStatus(test.Status) {
+		tr.mu.RUnlock()
+		return true, nil
+	}
+	if !interruptedDistributedRunLocked(test) {
+		tr.mu.RUnlock()
+		return false, nil
+	}
+	tr.mu.RUnlock()
+
+	current, owner, _, err := tr.generatorExecutionClaim()
+	if err != nil || current != generation {
+		return false, errNotExecutionLeader
+	}
+	tr.mu.RLock()
+	resume, offered := interruptedRunAdoptionProofLocked(test, generation, owner)
+	tr.mu.RUnlock()
+	finalizeResolved := func(message string) (bool, error) {
+		finErr := tr.finalizeInterruptedDistributedRun(ctx, test, message)
+		if errors.Is(finErr, errInterruptedRunNotEligible) {
+			tr.mu.RLock()
+			alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
+			tr.mu.RUnlock()
+			if alreadyTerminal {
+				return true, nil
+			}
+		}
+		return finErr == nil, finErr
+	}
+	if offered {
+		// A run this term failed to adopt (HA-07): its stop proof is the
+		// adoption replay, which records each generator's proof durably.
+		if err := tr.confirmAdoptedRunStopped(backend, test, resume); err != nil {
+			tr.mu.RLock()
+			alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
+			tr.mu.RUnlock()
+			if alreadyTerminal {
+				return true, nil
+			}
+			return false, err
+		}
+		return finalizeResolved("controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped")
+	}
 	intent, err := tr.runArchiveCollectionIntent(test)
 	if err != nil {
 		return false, err
@@ -216,10 +544,16 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 		proven[target] = true
 	}
 	if len(unproven) > 0 {
+		tr.mu.RLock()
+		alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
+		tr.mu.RUnlock()
+		if alreadyTerminal {
+			return true, nil
+		}
 		return false, fmt.Errorf("%d of %d generators have not confirmed the run stopped: %s", len(unproven), len(targets), strings.Join(unproven, ", "))
 	}
 	message := "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped"
-	return true, tr.finalizeInterruptedDistributedRun(ctx, test, message)
+	return finalizeResolved(message)
 }
 
 // finalizeInterruptedDistributedRun reports an interrupted run FAILED through
@@ -238,7 +572,12 @@ func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, tes
 		return errInterruptedRunNotEligible
 	}
 	fenceErr := tr.claimTestExecutionFence(test)
-	prior := withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(test.Error))
+	status, prior := interruptedRunOutcome(withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(test.Error)))
+	if status == "ABORTED" && fenceErr == nil {
+		// The run was held after its controller was lost (see
+		// noteFailoverAbortOriginLocked).
+		noteFailoverAbortOriginLocked(test)
+	}
 	tr.mu.Unlock()
 	if fenceErr != nil {
 		return fenceErr
@@ -246,16 +585,71 @@ func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, tes
 	if prior != "" {
 		message = boundedtext.TruncateUTF8(prior, 1024) + "; " + message
 	}
-	if err := tr.completeTestRun(test, "FAILED", time.Now().UTC(), message, nil); err != nil {
+	if err := tr.completeTestRun(test, status, time.Now().UTC(), message, nil); err != nil {
 		return err
 	}
 	tr.mu.RLock()
-	finalized := tr.tests[test.ID] != test || test.Status == "FAILED"
+	finalized := tr.tests[test.ID] != test || test.Status == status
 	tr.mu.RUnlock()
 	if !finalized {
 		return errors.New("interrupted run terminal state is not durable yet")
 	}
 	return nil
+}
+
+// interruptedRunOutcome is the terminal status an interrupted run ends with,
+// and the earlier reason its terminal error keeps. A run held after a failed
+// adoption, or after an operator or CI stop that was in flight, records the
+// outcome its successor decided in pending-proof form
+// (adoptedRunStopUncertaintyMessage); every other interrupted run ends FAILED.
+// The prefix nests once per takeover that held the run again, and the
+// outermost, the latest decision, wins. The reason itself is what remains.
+func interruptedRunOutcome(reason string) (status, prior string) {
+	status, prior = "FAILED", strings.TrimSpace(reason)
+	decided := false
+	// A prefix with no reason after it is recorded without its trailing space.
+	failed, aborted := strings.TrimSpace(adoptedRunPendingFailedProofPrefix), strings.TrimSpace(adoptedRunPendingAbortedProofPrefix)
+	// A note the code prepended to a held reason (a stop teardown's
+	// external-fence notice) is kept, but the outermost pending-proof marker
+	// behind it still decides.
+	note := ""
+	if !strings.HasPrefix(prior, failed) && !strings.HasPrefix(prior, aborted) {
+		at := -1
+		for _, marker := range []string{failed, aborted} {
+			if i := strings.Index(prior, marker); i >= 0 && (at < 0 || i < at) {
+				at = i
+			}
+		}
+		if at > 0 {
+			note = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(prior[:at]), ";"))
+			prior = prior[at:]
+		}
+	}
+	defer func() {
+		if note != "" {
+			if prior == "" {
+				prior = note
+			} else {
+				prior = note + "; " + prior
+			}
+		}
+	}()
+	for {
+		switch {
+		case strings.HasPrefix(prior, failed):
+			prior = strings.TrimSpace(strings.TrimPrefix(prior, failed))
+			if !decided {
+				status, decided = "FAILED", true
+			}
+		case strings.HasPrefix(prior, aborted):
+			prior = strings.TrimSpace(strings.TrimPrefix(prior, aborted))
+			if !decided {
+				status, decided = "ABORTED", true
+			}
+		default:
+			return status, prior
+		}
+	}
 }
 
 // finalizeAttestedInterruptedEvacuation records an administrator's attestation
@@ -287,13 +681,21 @@ func (tr *TestRunner) finalizeAttestedInterruptedEvacuation(ctx context.Context,
 		return err
 	}
 	tr.mu.RLock()
-	proven := tr.tests[test.ID] == test && interruptedEvacuationHasDurableFenceProof(test)
+	current := tr.tests[test.ID]
+	target := test
+	proven := false
+	if current == test && interruptedEvacuationHasDurableFenceProof(test) {
+		proven = true
+	} else if current != nil && interruptedEvacuationHasDurableFenceProof(test) && interruptedEvacuationHasDurableFenceProof(current) {
+		proven = true
+		target = current
+	}
 	tr.mu.RUnlock()
 	if !proven {
 		return errors.New("interrupted run terminal state is not durable yet")
 	}
-	tr.enqueueTerminalRetry("evacuation-guard:"+test.ID, "interrupted evacuation process fences", func() error {
-		return tr.recoverInterruptedRunEvacuation(test)
+	tr.enqueueTerminalRetry("evacuation-guard:"+target.ID, "interrupted evacuation process fences", func() error {
+		return tr.recoverInterruptedRunEvacuation(target)
 	})
 	return nil
 }
@@ -322,20 +724,36 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("attestation must be %q: confirm every generator process that could run this test is stopped or fenced", interruptedRunResolutionAttestation))
 		return
 	}
-	id := r.PathValue("id")
+	id := s.runner.refreshForeignSlotProjectionIfNeeded(r.PathValue("id"))
+	slot := s.runner.runnerExecutionSlot()
 	s.runner.mu.RLock()
 	id = s.runner.resolveRefKeyLocked(id)
 	test := s.runner.tests[id]
+	wrongSlot := test != nil && test.executionSlot != slot
 	evacuation := interruptedEvacuationAwaitingProofLocked(test)
 	sameLeaderEvacuation := evacuation && (test.cancel != nil || test.executionCtx != nil)
 	eligible := evacuation || interruptedDistributedRunLocked(test)
 	projectID := ""
+	testStatus := ""
+	effPS := ""
+	testExecSlot := 0
 	if test != nil {
 		projectID = test.ProjectID
+		testStatus = test.Status
+		effPS = managedTestEffectivePlacementState(test)
+		testExecSlot = test.executionSlot
 	}
 	s.runner.mu.RUnlock()
 	if test == nil {
 		writeError(w, http.StatusNotFound, "test not found")
+		return
+	}
+	if wrongSlot && !(slot == 0 && isTerminalTestStatus(testStatus) && (effPS != "in_window" || !s.slotHasLiveHolderFresh(testExecSlot))) {
+		if slotMismatchShouldStampHeader(s.runner, testStatus) {
+			writeOwnerSlotMismatchConflict(w, "test belongs to another controller execution slot")
+		} else {
+			writeError(w, http.StatusConflict, "test belongs to another controller execution slot")
+		}
 		return
 	}
 	if !eligible {
@@ -364,7 +782,11 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
-		// Lost leadership, or a terminal write that failed transiently and is
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, id, err)
+			return
+		}
+		// A terminal write that failed transiently and is
 		// queued for retry: the caller may retry the resolution.
 		writeError(w, http.StatusServiceUnavailable, "could not record the resolution yet; retry: "+err.Error())
 		return

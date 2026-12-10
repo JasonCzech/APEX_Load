@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,6 +20,10 @@ const (
 func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
 	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
+		return
+	}
+	if len(req.DataPools) > 0 {
+		writeScenarioDataBindingsRetired(w, http.StatusBadRequest, scenarioDataBindingsRetiredMessage)
 		return
 	}
 	req.clientAuthoredRuntime = true
@@ -146,6 +151,9 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	s.recordAuditEvent(r, "scenario.create", "success", "scenario", scenario.ID, scenario.ProjectID, map[string]any{"name": scenario.Name, "duration": scenario.Duration})
 	markAuthoringReceiptVersion(w, receipt)
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	// The created baseline and its strong tag let an editor save next without
@@ -159,7 +167,8 @@ func (s *Server) scenarioInputWarnings(scenario *StoredScenario) []EffectiveInpu
 	if s == nil || s.runner == nil || scenario == nil {
 		return nil
 	}
-	aliases := dataBindingAliases(scenario.DataPools)
+	// Scenario data bindings are retired, so no binding supplies an alias here.
+	var aliases []string
 	var warnings []EffectiveInputsIssue
 	total := len(scenario.Scripts)
 	for i, ref := range scenario.Scripts {
@@ -178,7 +187,7 @@ func (s *Server) scenarioInputWarnings(scenario *StoredScenario) []EffectiveInpu
 				Code:     effectiveInputsIssueInvalid,
 				Group:    groupName,
 				Layer:    parameterPatchLayerScenario,
-				Message:  err.Error(),
+				Message:  scenarioOverrideDataSourceHint(err).Error(),
 			})
 			continue
 		}
@@ -213,11 +222,11 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 		s.writeScenarioAuthoringView(w, r, views)
 		return
 	}
+	if s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	scenario, ok := s.runner.GetScenario(r.PathValue("id"))
 	if !ok {
-		// A copy this replica holds that another controller has since saved
-		// fails read revalidation; refresh once rather than report it
-		// missing. Unknown ids never trigger a refresh.
 		if cached, known := s.runner.getScenarioForMutation(r.PathValue("id")); known && cached != nil {
 			s.runner.refreshScenariosAfterDurableMismatch()
 			if refreshed, found := s.runner.GetScenario(cached.ID); found && normalizeProjectID(refreshed.ProjectID) == normalizeProjectID(cached.ProjectID) {
@@ -243,12 +252,21 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 					scenario = refreshed
 				}
 			}
+		} else if errors.Is(readErr, sql.ErrNoRows) || errors.Is(readErr, storage.ErrScenarioAuthoringNotFound) {
+			s.runner.refreshScenariosAfterDurableMismatch()
+			if _, still := s.runner.GetScenario(scenario.ID); !still {
+				writeError(w, http.StatusNotFound, "scenario not found")
+				return
+			}
 		}
 	}
 	if !s.scenarioLibraryAssignments(w, []*StoredScenario{scenario}) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	if snapshot != nil {
 		attachScenarioAuthoringValidator(w, response, scenario, snapshot)
@@ -259,6 +277,10 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
 	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
+		return
+	}
+	if len(req.DataPools) > 0 {
+		writeScenarioDataBindingsRetired(w, http.StatusBadRequest, scenarioDataBindingsRetiredMessage)
 		return
 	}
 	req.clientAuthoredRuntime = true
@@ -389,6 +411,9 @@ func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	if committed != nil {
@@ -411,6 +436,9 @@ func (s *Server) scenarioRequestProjectID(req CreateScenarioRequest) (string, er
 	hasExplicitProject := projectID != ""
 	if projectID != "" {
 		projectID = normalizeProjectID(projectID)
+	}
+	if s.runner != nil && len(req.Groups) > 0 {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	for _, group := range req.Groups {
 		script, ok := s.runner.GetScript(strings.TrimSpace(group.ScriptID))
@@ -436,6 +464,9 @@ func (s *Server) resolveScenarioValidationContextProjectID(r *http.Request, req 
 	if strings.TrimSpace(req.ProjectID) != "" {
 		return normalizeProjectID(req.ProjectID)
 	}
+	if s.runner != nil && len(req.Groups) > 0 {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	for _, group := range req.Groups {
 		if script, ok := s.runner.GetScript(strings.TrimSpace(group.ScriptID)); ok && script != nil {
 			return normalizeProjectID(script.ProjectID)
@@ -447,6 +478,10 @@ func (s *Server) resolveScenarioValidationContextProjectID(r *http.Request, req 
 func (s *Server) handleValidateScenarioLoadModel(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
 	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if len(req.DataPools) > 0 {
+		writeScenarioDataBindingsRetired(w, http.StatusBadRequest, scenarioDataBindingsRetiredMessage)
 		return
 	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("context_only")), "true") || strings.TrimSpace(r.URL.Query().Get("context_only")) == "1" {
@@ -503,6 +538,7 @@ func (s *Server) handleSizeScenarioFromGoal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if baselineID != "" {
+		clearArchiveWriteDeadline(w)
 		if _, ok := s.runner.GetTest(baselineID); !ok {
 			writeError(w, http.StatusNotFound, "baseline test not found")
 			return
@@ -551,6 +587,9 @@ func goalSizingNeedsBaseline(req GoalSizingRequest) bool {
 
 func (s *Server) handleDeleteScenario(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	scenario, ok := s.runner.GetScenario(id)
 	if !ok {
 		// Ownership is resolved before any condition is parsed, as on PUT.
@@ -620,6 +659,7 @@ func (s *Server) handleScenarioResults(w http.ResponseWriter, r *http.Request) {
 		limit:         limit,
 		offset:        offset,
 	})
+	s.decorateManagedTestsScaleOut(r.Context(), tests...)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tests":  maskManagedTests(tests),
 		"count":  len(tests),
@@ -662,6 +702,11 @@ func (s *Server) handleScenarioSchedulePreview(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, preview)
 }
 
+// A store foreign-key refusal of a record the request names (a timeslot,
+// release or application removed meanwhile) answers 409 (writeError,
+// storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409
 func (s *Server) handleCreateScenarioSchedule(w http.ResponseWriter, r *http.Request) {
 	schedules := s.schedulingDomainService()
 	var req CreateScenarioScheduleRequest
@@ -674,7 +719,7 @@ func (s *Server) handleCreateScenarioSchedule(w http.ResponseWriter, r *http.Req
 	req.RBACReviewSource = "api"
 	var schedule *storage.ScenarioSchedule
 	schedule, err := schedules.CreateScenarioSchedule(r.PathValue("id"), req)
-	if writeScenarioDeletedConflict(w, err) {
+	if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 		return
 	}
 	if err != nil {
@@ -705,6 +750,11 @@ func (s *Server) handleListScenarioSchedules(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"schedules": schedules, "count": len(schedules), "clock_changes": scenarioScheduleClockChanges(schedules, time.Now().UTC())})
 }
 
+// A store foreign-key refusal of a record the request names (a timeslot,
+// release or application removed meanwhile) answers 409 (writeError,
+// storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409
 func (s *Server) handleUpdateScenarioSchedule(w http.ResponseWriter, r *http.Request) {
 	schedules := s.schedulingDomainService()
 	var req CreateScenarioScheduleRequest
@@ -727,7 +777,7 @@ func (s *Server) handleUpdateScenarioSchedule(w http.ResponseWriter, r *http.Req
 	req.RBACReviewSource = "api"
 	var schedule *storage.ScenarioSchedule
 	schedule, ok, err := schedules.UpdateScenarioSchedule(r.PathValue("id"), r.PathValue("schedule_id"), req)
-	if writeScenarioDeletedConflict(w, err) {
+	if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 		return
 	}
 	if err != nil {
@@ -760,10 +810,6 @@ func (s *Server) handleDeleteScenarioSchedule(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		if errors.Is(err, errScheduleHasActiveOccurrence) {
 			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to delete scenario schedule")

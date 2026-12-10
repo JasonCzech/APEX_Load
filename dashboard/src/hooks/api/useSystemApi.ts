@@ -44,6 +44,8 @@ import type {
 } from '../../types/fleet'
 import type {
   BrowserBenchmarkEvidenceResponse,
+  ControllerInstancesResponse,
+  ControllerScaleStateView,
   HealthResponse,
   ParityStatusResponse,
   SystemInventoryResponse,
@@ -212,6 +214,15 @@ export function useSystemApi() {
   // User-Agent resolution by serving it from the controller.
   const getBrowserEmulationCatalog = useCallback(() => request<BrowserEmulationCatalog>('/dsl/browser-emulation-catalog'), [])
   const getSystemInventory = useCallback(() => request<SystemInventoryResponse>('/system/inventory'), [])
+  const getControllerInstances = useCallback(() => request<ControllerInstancesResponse>('/system/controllers'), [])
+  const drainControllerSlot = useCallback(
+    (slot: number) => request<ControllerScaleStateView>(`/system/controllers/slots/${slot}/drain`, { method: 'POST' }),
+    [],
+  )
+  const resumeControllerSlot = useCallback(
+    (slot: number) => request<ControllerScaleStateView>(`/system/controllers/slots/${slot}/resume`, { method: 'POST' }),
+    [],
+  )
   const getRestartCapabilities = useCallback(() => request<SystemRestartCapabilities>('/system/restarts/capabilities'), [])
   const executeRestart = useCallback(
     (payload: SystemRestartRequest) => request<SystemRestartResult>('/system/restarts', { method: 'POST', body: JSON.stringify(payload) }),
@@ -376,6 +387,9 @@ export function useSystemApi() {
       getConfigDefaults,
       getBrowserEmulationCatalog,
       getSystemInventory,
+      getControllerInstances,
+      drainControllerSlot,
+      resumeControllerSlot,
       getRestartCapabilities,
       executeRestart,
       getSystemReadiness,
@@ -415,6 +429,6 @@ export function useSystemApi() {
       testPowerBIConnection,
       recreatePowerBIDataset,
     }),
-    [getAuthEffectiveAccess, getAuthEffectiveAccessForPrincipal, getAuthAccessMatrix, getAuthPolicy, getAuthDiagnostics, getAuthRoleCatalog, listAuthServiceAccounts, createAuthServiceAccount, updateAuthServiceAccount, rotateAuthServiceAccount, deleteAuthServiceAccount, getAuthUser, listAuthUsers, createAuthUser, onboardAuthUser, updateAuthUser, enableAuthUser, disableAuthUser, revokeAuthUserSessions, deleteAuthUser, createAuthUserBinding, applyEntraUserBindings, linkLegacyEntraUser, deleteAuthUserBinding, getAuthUserActivity, downloadAuthUserActivity, getAccessReview, listAuthAuditEvents, downloadAuthAuditEvents, getHealth, getVersion, getConfigDefaults, getBrowserEmulationCatalog, getSystemInventory, getRestartCapabilities, executeRestart, getSystemReadiness, getSystemServices, getParityStatus, getBrowserBenchmarks, getAPMIntegrationProfiles, getInfrastructureMonitorPacks, getPrometheusGraphs, getImportedDashboardGraphs, listImportedDashboards, importGrafanaDashboard, importGrafanaDashboardByUID, commitGrafanaDashboardImport, previewGrafanaDashboardImport, resolveGrafanaImportLabelValues, getImportedDashboardPanels, patchImportedDashboard, deleteImportedDashboard, getReportProfiles, getReleaseSLAGovernance, createReleaseSLAWaiver, listExternalResultImports, importExternalResults, getFleetAlerts, ackFleetAlert, getFleetCapacity, getFleetProvisioner, getUsageAccounting, listUsageAccountingSnapshots, captureUsageAccountingSnapshot, downloadUsageAccounting, planArchiveRetention, applyArchiveRetention, getSystemSettings, updateSystemSettings, testPowerBIConnection, recreatePowerBIDataset],
+    [getAuthEffectiveAccess, getAuthEffectiveAccessForPrincipal, getAuthAccessMatrix, getAuthPolicy, getAuthDiagnostics, getAuthRoleCatalog, listAuthServiceAccounts, createAuthServiceAccount, updateAuthServiceAccount, rotateAuthServiceAccount, deleteAuthServiceAccount, getAuthUser, listAuthUsers, createAuthUser, onboardAuthUser, updateAuthUser, enableAuthUser, disableAuthUser, revokeAuthUserSessions, deleteAuthUser, createAuthUserBinding, applyEntraUserBindings, linkLegacyEntraUser, deleteAuthUserBinding, getAuthUserActivity, downloadAuthUserActivity, getAccessReview, listAuthAuditEvents, downloadAuthAuditEvents, getHealth, getVersion, getConfigDefaults, getBrowserEmulationCatalog, getSystemInventory, getControllerInstances, drainControllerSlot, resumeControllerSlot, getRestartCapabilities, executeRestart, getSystemReadiness, getSystemServices, getParityStatus, getBrowserBenchmarks, getAPMIntegrationProfiles, getInfrastructureMonitorPacks, getPrometheusGraphs, getImportedDashboardGraphs, listImportedDashboards, importGrafanaDashboard, importGrafanaDashboardByUID, commitGrafanaDashboardImport, previewGrafanaDashboardImport, resolveGrafanaImportLabelValues, getImportedDashboardPanels, patchImportedDashboard, deleteImportedDashboard, getReportProfiles, getReleaseSLAGovernance, createReleaseSLAWaiver, listExternalResultImports, importExternalResults, getFleetAlerts, ackFleetAlert, getFleetCapacity, getFleetProvisioner, getUsageAccounting, listUsageAccountingSnapshots, captureUsageAccountingSnapshot, downloadUsageAccounting, planArchiveRetention, applyArchiveRetention, getSystemSettings, updateSystemSettings, testPowerBIConnection, recreatePowerBIDataset],
   )
 }

@@ -41,6 +41,7 @@ describe('chunkNameForModule', () => {
     'hooks/useWebSocket.ts',
     'components/ux/LoadingState.tsx',
     'utils/dateTime.ts',
+    'workspaceScopeHref.ts',
   ])('separates the shared workspace module %s from the shell entry', suffix => {
     expect(chunkNameForModule(`/repo/dashboard/src/${suffix}`)).toBe('workspace-shared')
   })
@@ -111,6 +112,11 @@ describe('chunkNameForModule', () => {
     ['importLogicalPath.ts', 'script-authoring'],
     ['components/ux/InfoPopover.tsx', 'info-popover'],
     ['components/ux/BadgeIcon.tsx', 'info-popover'],
+    ['components/runReport/timelineSampling.ts', 'run-report-chart-models'],
+    ['components/runReport/browserInteractionsModel.ts', 'run-report-chart-models'],
+    ['components/runReport/charts/latencyDistributionModel.ts', 'run-report-chart-models'],
+    ['components/runReport/charts/exemplarScatterModel.ts', 'run-report-chart-models'],
+    ['components/runReport/charts/scalabilityCurveModel.ts', 'run-report-chart-models'],
   ])('keeps the route-shared module %s out of the shell entry', (suffix, chunk) => {
     expect(chunkNameForModule(`/repo/dashboard/src/${suffix}`)).toBe(chunk)
   })
@@ -168,6 +174,26 @@ describe('chunkNameForModule', () => {
     expect(chunkNameForModule('\u0000vite/preload-helper.js')).toBe('vite-preload-helper')
     expect(chunkNameForModule('\u0000vite/another-helper.js')).toBeUndefined()
     expect(chunkNameForModule('/repo/dashboard/src/vite/preload-helper.js')).toBeUndefined()
+  })
+
+  // EX3.7: the report builder is reached only through RunReportPage's lazy
+  // import, so automatic chunking gives it its own chunk (named after
+  // ReportBuilder.tsx) that the initial shell and the Test execution route
+  // never load. A manual group here would pull it into a shared chunk;
+  // routeStaticImports.test.ts guards the import graph, and
+  // check-bundle-budget.mjs forbids a /ReportBuilder/ asset on the Test
+  // execution route.
+  it.each([
+    'components/ReportBuilder.tsx',
+    'components/runReport/builder/ReportBuilderTray.tsx',
+    'components/runReport/builder/builderModel.ts',
+    'components/runReport/blocks/registry.ts',
+    'components/runReport/blocks/captureFigure.ts',
+    'components/runReport/blocks/BlockStage.tsx',
+  ])('leaves the report builder module %s to its own lazy chunk', suffix => {
+    const id = `/repo/dashboard/src/${suffix}`
+    expect(chunkNameForModule(id)).toBeUndefined()
+    expect(chunkGroups().some(group => group.test(id))).toBe(false)
   })
 
   it('leaves other first-party modules to automatic chunking', () => {

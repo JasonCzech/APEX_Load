@@ -23,7 +23,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-card);
-  box-shadow: var(--shadow-xl, 0 24px 72px rgba(0, 0, 0, 0.32));
+  box-shadow: var(--shadow-md);
 }
 
 .import-coverage-modal-header {

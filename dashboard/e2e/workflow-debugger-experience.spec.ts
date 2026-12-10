@@ -58,6 +58,11 @@ test('debugger captures successful evidence, diagnoses runtime failure, repairs 
   await mode.getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: 'Debug options (0)', exact: true }).click()
   const options = page.getByRole('region', { name: 'Debug options' })
+  await expect(page.locator('[data-testid="debug-runtime-overrides-entry"]')).toHaveCount(0)
+  const collapsedBounds = (await options.boundingBox())!
+  await options.locator('[data-testid="debug-section-har-capture"] > summary').click()
+  const expandedBounds = (await options.boundingBox())!
+  expect(expandedBounds.height).toBeGreaterThan(collapsedBounds.height)
   const checkOptionAlignment = async () => {
     const alignments = await options.locator('label.replay-checkbox').evaluateAll(labels => labels.map(label => {
       const checkbox = label.querySelector('input[type="checkbox"]')!
@@ -70,8 +75,10 @@ test('debugger captures successful evidence, diagnoses runtime failure, repairs 
   await page.setViewportSize({ width: 900, height: 850 })
   await checkOptionAlignment()
   await page.setViewportSize({ width: 1800, height: 1100 })
+  await options.locator('[data-testid="debug-section-har-capture"] > summary').click()
   await options.getByRole('checkbox', { name: 'Step through (start paused)' }).check()
   await options.getByRole('checkbox', { name: 'Break on failure', exact: true }).check()
+  await options.locator('[data-testid="debug-section-identity-profiles"] > summary').click()
   await options.getByLabel('Profile name', { exact: true }).fill('Step and inspect')
   await options.getByRole('button', { name: 'Save profile', exact: true }).click()
   await expect(options).toContainText('Saved execution controls only')
@@ -155,10 +162,10 @@ test('debugger captures successful evidence, diagnoses runtime failure, repairs 
   const typeFilterGroup = watchesRegion.getByRole('group', { name: 'Filter by parameter or variable type', exact: true })
   const watchesTable = watchesRegion.locator('table.debug-watch-table')
   await expect(typeFilterGroup).toBeVisible()
-  await typeFilterGroup.getByRole('button', { name: 'list', exact: true }).click()
+  await typeFilterGroup.getByRole('button', { name: 'List', exact: true }).click()
   await expect(watchesTable).toContainText('param.region')
   await expect(watchesTable).not.toContainText('debug-customer')
-  await typeFilterGroup.getByRole('button', { name: 'var', exact: true }).click()
+  await typeFilterGroup.getByRole('button', { name: 'Variable', exact: true }).click()
   await expect(watchesTable).toContainText('param.region')
   await expect(watchesTable).toContainText('debug-customer')
   await typeFilterGroup.getByRole('button', { name: 'All types', exact: true }).click()
@@ -432,7 +439,7 @@ test('run-to starts at the beginning and consumes its temporary breakpoint witho
 
 test('failures-only debugger capture preserves fetched resource evidence', async ({ page }, testInfo) => {
   let suppressedTerminalMessages = 0
-  await page.routeWebSocket('**/api/v1/ws**', socket => {
+  await page.routeWebSocket(/\/api\/v1\/(?:ws|(?:script-debug|replay)\/sessions\/[^/]+\/events)/, socket => {
     const server = socket.connectToServer()
     server.onMessage(message => {
       const type = (JSON.parse(message.toString()) as { type?: string }).type
@@ -677,19 +684,20 @@ for (const protocol of ['http', 'browser'] as const) test(`${protocol} HAR captu
   const openOptions = () => page.getByRole('button', { name: /^Debug options \(/ }).click()
   await openOptions()
   if (protocol === 'http') {
+    await options.locator('[data-testid="debug-section-session-variables"] > summary').click()
     await options.getByRole('button', { name: 'Edit session variables as JSON' }).click()
     await options.getByRole('textbox', { name: 'Session variables (JSON)', exact: true }).fill(JSON.stringify({ debug_password: 'private-password' }))
   }
+  await options.locator('[data-testid="debug-section-har-capture"] > summary').click()
   const bodies = options.getByRole('combobox', { name: 'Retain bodies', exact: true })
   await bodies.focus(); await expect(bodies).toBeFocused()
-  await bodies.press('Tab')
+  await bodies.selectOption('both')
+  await expect(bodies).toHaveValue('both')
   const redirects = options.getByRole('checkbox', { name: 'Retain intermediate redirects', exact: true })
+  await redirects.focus()
   await expect(redirects).toBeFocused()
   await redirects.press('Space'); await expect(redirects).not.toBeChecked()
   await redirects.press('Space'); await expect(redirects).toBeChecked()
-  // Native select key changes are unavailable in this headless macOS runtime.
-  await bodies.selectOption('both')
-  await expect(bodies).toHaveValue('both')
   await expect(options.getByRole('combobox', { name: 'Per-body limit', exact: true })).toBeEnabled()
   await options.getByRole('combobox', { name: 'Per-body limit', exact: true }).selectOption('262144')
   await options.getByRole('checkbox', { name: 'Retain intermediate redirects', exact: true }).check()

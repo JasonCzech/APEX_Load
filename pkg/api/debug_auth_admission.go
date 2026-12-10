@@ -66,3 +66,14 @@ func (s *Server) debugWSMayDeliver(parent context.Context, projectID string, aut
 	defer release()
 	return authorize(ctx, projectID, true, true)
 }
+
+func (s *Server) debugWSMayDeliverDetailed(parent context.Context, projectID string, authorize func(context.Context, string, bool, bool) (bool, bool)) (allowed bool, transient bool) {
+	ctx, cancel := context.WithTimeout(parent, defaultCacheWriteTimeout)
+	defer cancel()
+	release, err := s.acquireDebugWSAuth(ctx)
+	if err != nil {
+		return false, true
+	}
+	defer release()
+	return authorize(ctx, projectID, true, true)
+}

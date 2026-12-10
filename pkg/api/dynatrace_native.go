@@ -431,7 +431,7 @@ func (s *Server) handleGetDynatraceOperation(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) resumeDynatraceOperations(parent context.Context) {
-	if s.runner == nil || !s.runner.isExecutionLeader() {
+	if s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
 		return
 	}
 	store, ok := s.store.(storage.DynatraceOperationStore)
@@ -524,7 +524,7 @@ func (s *Server) executeDirectDynatraceOperation(parent context.Context, store s
 	}
 	leaseName, leaseOwner, generation := "", "", uint64(0)
 	if s.runner.durableExecutionFence {
-		leaseName, leaseOwner, generation = executionLeaseName, term.ownerID, term.generation
+		leaseName, leaseOwner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 	}
 	committed := false
 	if fenced, ok := store.(interface {

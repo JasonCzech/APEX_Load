@@ -128,8 +128,9 @@ type ConfigFieldMeta struct {
 }
 
 var (
-	allScopes         = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug, ConfigScopeScenario}
-	nonScenarioScopes = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug}
+	allScopes           = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug, ConfigScopeScenario}
+	runtimeConfigScopes = []string{ConfigScopeAuthor, ConfigScopeDebug, ConfigScopeScenario}
+	nonScenarioScopes   = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug}
 	// sourceOwnedScopes marks source-provenance settings (JMeter compatibility
 	// identity and sampler schedules) that an import draft keeps exactly as the
 	// importer produced them; only the guarded import repairs may change them.
@@ -340,6 +341,7 @@ var scenarioOverridableConfigSections = map[string]bool{
 	"pacing":            true,
 	"think_time":        true,
 	"error_handling":    true,
+	"transaction_sla":   true,
 	"log":               true,
 	"run_logic":         true,
 	"http":              true,
@@ -5094,5 +5096,43 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		TriState:    true,
 		Protocols:   protoUniversal,
 		Scopes:      allScopes,
+	},
+
+	// Transaction SLAs
+	{
+		Path:        "config.transaction_sla.default_threshold_ms",
+		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Subgroup:    "Transaction SLAs",
+		Label:       "Default transaction response-time SLA",
+		ShortLabel:  "Default response-time SLA",
+		Description: "Default response-time target in milliseconds applied to every emitting transaction without an explicit entry.",
+		Type:        ConfigFieldTypeFloat,
+		Unit:        "ms",
+		Protocols:   protoUniversal,
+		Scopes:      runtimeConfigScopes,
+	},
+	{
+		Path:        "config.transaction_sla.default_required_met_pct",
+		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Subgroup:    "Transaction SLAs",
+		Label:       "Default transaction SLA pass share",
+		ShortLabel:  "Default must meet (%)",
+		Description: "Percentage of judged successful samples that must meet the response-time SLA target (built-in default 95%).",
+		Type:        ConfigFieldTypeFloat,
+		Unit:        "pct",
+		Default:     DefaultTransactionSLARequiredMetPct,
+		Protocols:   protoUniversal,
+		Scopes:      runtimeConfigScopes,
+	},
+	{
+		Path:        "config.transaction_sla.transactions",
+		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Subgroup:    "Transaction SLAs",
+		Label:       "Per-transaction SLA overrides",
+		ShortLabel:  "Transaction SLA map",
+		Description: "Map of transaction names to per-transaction response-time target, pass share, or default opt-out settings.",
+		Type:        ConfigFieldTypeObject,
+		Protocols:   protoUniversal,
+		Scopes:      runtimeConfigScopes,
 	},
 }))

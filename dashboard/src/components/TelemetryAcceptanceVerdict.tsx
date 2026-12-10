@@ -1,8 +1,9 @@
 import type { TelemetryAcceptanceCriterion, TelemetryAcceptanceVerdict as Verdict } from '../types'
 import { formatAcceptancePercent } from './telemetryAcceptanceFormat'
+import './RunReportDisclosures.css'
 
 function formatValue(value: number | undefined, unit: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 'unknown'
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   if (unit === 'ratio') return formatAcceptancePercent(value)
   if (unit === 'ms') return `${Math.round(value).toLocaleString()} ms`
   return `${Math.round(value).toLocaleString()} ${unit}`
@@ -31,14 +32,14 @@ function modeLabel(mode: string): string {
 export default function TelemetryAcceptanceVerdict({ verdict }: { verdict?: Verdict }) {
   if (!verdict) return null
   const outcome = verdict.outcome || 'inconclusive'
-  return <section className="goal-status-card telemetry-acceptance-card" aria-label="Telemetry acceptance">
+  return <section className="run-report-panel telemetry-acceptance-card" aria-label="Telemetry acceptance">
     <h3>Telemetry acceptance{verdict.provisional ? ' (provisional)' : ''}</h3>
     <p>
       <span className={`telemetry-acceptance-outcome telemetry-acceptance-${outcome}`}>{outcome.toUpperCase()}</span>{' '}
       {verdict.policy ? <>under <strong>{verdict.policy.name}</strong> revision {verdict.policy.revision}</> : 'under the run’s pinned policy'} · {modeLabel(verdict.mode)}
     </p>
     <p>This verdict is separate from the application verdict. Unknown required evidence is inconclusive, never a pass.{verdict.provisional ? ' Live evidence: the finalized verdict is in the run report.' : ''}</p>
-    {verdict.criteria.length > 0 && <div className="table-scroll"><table className="manifest-table" aria-label="Telemetry acceptance criteria">
+    {verdict.criteria.length > 0 && <div className="run-report-table-wrap"><table className="run-report-table" aria-label="Telemetry acceptance criteria" data-table-pagination="off">
       <thead><tr><th>Criterion</th><th>Result</th><th>Observed</th><th>Threshold</th><th>Basis</th></tr></thead>
       <tbody>{verdict.criteria.map(criterion => <tr key={criterion.criterion}>
         <td>{criterion.criterion}</td>
@@ -49,6 +50,6 @@ export default function TelemetryAcceptanceVerdict({ verdict }: { verdict?: Verd
       </tr>)}</tbody>
     </table></div>}
     {(verdict.reasons?.length ?? 0) > 0 && <ul aria-label="Telemetry acceptance reasons">{verdict.reasons?.map(reason => <li key={reason}>{reason}</li>)}</ul>}
-    {(verdict.exclusions?.length ?? 0) > 0 && <details><summary>Not counted</summary><ul>{verdict.exclusions?.map(exclusion => <li key={exclusion}>{exclusion}</li>)}</ul></details>}
+    {(verdict.exclusions?.length ?? 0) > 0 && <details className="run-report-subdisclosure"><summary>Not counted ({verdict.exclusions!.length})</summary><ul>{verdict.exclusions?.map(exclusion => <li key={exclusion}>{exclusion}</li>)}</ul></details>}
   </section>
 }

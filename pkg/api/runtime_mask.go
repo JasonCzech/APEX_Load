@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/javarunner"
@@ -911,6 +912,7 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 	}
 	masked.RuntimeSettings = maskRuntimeSettings(test.RuntimeSettings)
 	masked.Archive = maskRunArchiveRecord(test.Archive)
+	masked.ImportedFrom = cloneRunArchiveImportProvenance(test.ImportedFrom)
 	if len(test.Groups) > 0 {
 		groups := make([]TestGroup, len(test.Groups))
 		copy(groups, test.Groups)
@@ -955,6 +957,7 @@ func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvena
 	provenance.TelemetryPolicy = cloneTelemetryBudgetPolicy(provenance.TelemetryPolicy)
 	provenance.PolicyPins = cloneRunPolicyPins(provenance.PolicyPins)
 	provenance.TelemetryAcceptancePolicy = cloneTelemetryAcceptancePolicySnapshot(provenance.TelemetryAcceptancePolicy)
+	provenance.MetricSLAs = analysis.CloneRunMetricSLAFreeze(provenance.MetricSLAs)
 	provenance.ExecutionSettings.Thresholds = cloneThresholdSettings(provenance.ExecutionSettings.Thresholds)
 	provenance.TrafficProfile = cloneTrafficProfile(provenance.TrafficProfile)
 	provenance.RuntimeSettings = maskRuntimeSettings(provenance.RuntimeSettings)
@@ -962,6 +965,7 @@ func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvena
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(provenance.DynatraceCapture)
 	provenance.Groups = maskTestGroupsRuntimeSettings(provenance.Groups)
 	provenance.Inputs = maskRunInputsSnapshot(provenance.Inputs)
+	provenance.ImportedFrom = cloneRunArchiveImportProvenance(provenance.ImportedFrom)
 	return provenance
 }
 

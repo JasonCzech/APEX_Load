@@ -1,4 +1,6 @@
 {{- $restartControls := include "apexload.restartControls" . | fromJson -}}
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson -}}
+{{- $controllerAutoscaling := include "apexload.controllerAutoscaling" . | fromJson -}}
 {{- if $restartControls.enabled }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -12,7 +14,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "delete"]
+    verbs: ["get", "list", "delete"{{- if and $scaleOut.enabled $controllerAutoscaling.enabled }}, "patch"{{- end }}]
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "patch"]
@@ -46,4 +48,36 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: apexload-restart-controls
+{{- else if and $scaleOut.enabled $controllerAutoscaling.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: apexload-scaleout-q2-pods
+  namespace: {{ include "apexload.namespace" . }}
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: scale-out
+{{ include "apexload.labels" . | indent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: apexload-scaleout-q2-pods
+  namespace: {{ include "apexload.namespace" . }}
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: scale-out
+{{ include "apexload.labels" . | indent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.controller.serviceAccountName }}
+    namespace: {{ include "apexload.namespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: apexload-scaleout-q2-pods
 {{- end }}

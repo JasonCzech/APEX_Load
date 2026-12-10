@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
@@ -460,16 +461,28 @@ func readGovernedExternalCSVFirstRecord(projectID string, source dsl.DataSource)
 	if (path == "") == (storageRef == "") {
 		return nil, fmt.Errorf("exactly one governed path or storage_ref is required")
 	}
-	var err error
+	var (
+		err          error
+		readerSource io.ReadCloser
+	)
 	if path != "" {
 		path, err = fileasset.ValidatePathForProject(path, projectID)
+		if err != nil {
+			return nil, err
+		}
+		readerSource, err = fileasset.OpenPath(path)
 	} else {
-		path, err = fileasset.ValidateStorageRefForProject(storageRef, projectID)
+		var validatedRef string
+		validatedRef, err = fileasset.ValidateStorageRefForProject(storageRef, projectID)
+		if err != nil {
+			return nil, err
+		}
+		if filepath.IsAbs(validatedRef) {
+			readerSource, err = fileasset.OpenPath(validatedRef)
+		} else {
+			readerSource, err = fileasset.OpenStorageRef(validatedRef)
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	readerSource, err := fileasset.OpenPath(path)
 	if err != nil {
 		return nil, err
 	}
@@ -586,8 +599,13 @@ func unavailableExternalDataColumnsReferencedByParameters(parameters []dsl.Param
 		changed := false
 		for _, parameter := range parameters {
 			current := cloneUnavailableExternalDataColumns(dependencies[parameter.Name])
-			if columns, ok := blocked[parameter.DataSource]; ok && slicesContain(columns, parameter.Column) {
-				current[parameter.DataSource] = append(current[parameter.DataSource], parameter.Column)
+			if len(parameter.Values) == 0 {
+				switch dsl.CanonicalParameterType(parameter.Type) {
+				case "", "file", "list":
+					if columns, ok := blocked[parameter.DataSource]; ok && slicesContain(columns, parameter.Column) {
+						current[parameter.DataSource] = append(current[parameter.DataSource], parameter.Column)
+					}
+				}
 			}
 			for _, value := range parameter.Values {
 				for source, columns := range blocked {

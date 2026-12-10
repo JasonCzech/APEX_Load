@@ -213,7 +213,7 @@ func (s *Server) handleCancelElasticInspection(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(204)
 }
 func (s *Server) resumeElasticInspections(parent context.Context) {
-	if s.runner == nil || !s.runner.isExecutionLeader() {
+	if s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
 		return
 	}
 	store, ok := s.store.(storage.ElasticInspectionStore)

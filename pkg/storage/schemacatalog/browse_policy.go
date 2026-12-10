@@ -52,10 +52,9 @@ var appSettingsVisibleKeys = []string{
 	"analysis_volume_identity_v1", "internal:monitor-management:retention-cursor:v1",
 }
 
-// appSettingsVisiblePrefixes are key families of counters, annotations and
-// per-run state.
+// appSettingsVisiblePrefixes are key families of counters and recorder state.
 var appSettingsVisiblePrefixes = []string{
-	"refseq:", "report:annotations:", "report:verdict:", "run:notifications:", "import.browser_recorder.locator.v1.",
+	"refseq:",
 }
 
 // redactedColumns are redacted although their names look harmless: the value
@@ -70,6 +69,9 @@ var redactedColumns = map[ColumnRef]bool{
 	// A run's continuity checkpoint carries the run's pinned secret
 	// ciphertext and its wrapped supervision token.
 	{"tests", "continuity_checkpoint_json"}: true,
+	// A finished run's summary holds its last metrics point unscrubbed
+	// (telemetry text, ELK and Dynatrace counters), as interval rows do.
+	{"tests", "terminal_summary_json"}: true,
 	// Live table checkpoints, journals and seeds are sealed; the seed
 	// metadata also carries the table's wrapped data key.
 	{"live_tables", "checkpoint_payload"}:                  true,
@@ -81,6 +83,12 @@ var redactedColumns = map[ColumnRef]bool{
 	{"project_live_table_operator_receipts", "outcome"}:    true,
 	// The encrypted sidecar of a recording that captured secrets.
 	{"script_recordings", "correlation_observations_json"}: true,
+	// Saved single-user debug evidence holds runtime values; editors access it through the API.
+	{"script_debug_runs", "evidence_json"}:       true,
+	{"script_debug_runs", "client_context_json"}: true,
+	// A report template's titles and analyst notes are project content; the
+	// report definition routes, which check the project role, read them.
+	{"report_definitions", "definition_json"}: true,
 	// The scheduler fence a preparation is guarded by; the API never shows it.
 	{"preparations", "owner_fence"}: true,
 	// Keyed HMAC of the raw support-request payload used only for internal idempotency matching.

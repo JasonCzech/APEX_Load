@@ -191,9 +191,6 @@ func TestScenarioRevisionRetainsDurableHierarchyAndDataPoolSnapshot(t *testing.T
 	scenarioRequest := CreateScenarioRequest{
 		Name: "Revision scenario", Duration: "1m",
 		Groups: []CreateGroupEntry{{ScriptID: storedScript.ID, VUsers: 1}},
-		DataPools: []storage.ScenarioDataPoolBinding{{
-			PoolID: "pool-original", PoolName: "Original", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential",
-		}},
 	}
 	scenario, err := creator.StoreScenario(scenarioRequest)
 	if err != nil {
@@ -206,6 +203,10 @@ func TestScenarioRevisionRetainsDurableHierarchyAndDataPoolSnapshot(t *testing.T
 		ApplicationID: applicationID,
 		ReleaseID:     releaseID,
 		FolderID:      folderPointer(),
+		// Scenario data bindings are retired: the run binds its own data.
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			PoolID: "pool-original", PoolName: "Original", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential",
+		}},
 	})
 	if err != nil {
 		t.Fatalf("CreateTest(original): %v", err)
@@ -215,9 +216,7 @@ func TestScenarioRevisionRetainsDurableHierarchyAndDataPoolSnapshot(t *testing.T
 	}
 	originalBinding := original.DataPools[0]
 
-	scenarioRequest.DataPools = []storage.ScenarioDataPoolBinding{{
-		PoolID: "pool-current", PoolName: "Current", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "unique",
-	}}
+	scenarioRequest.Name = "Revision scenario, edited"
 	if _, found, err := creator.UpdateScenario(scenario.ID, scenarioRequest); err != nil || !found {
 		t.Fatalf("UpdateScenario = found %t, err %v", found, err)
 	}

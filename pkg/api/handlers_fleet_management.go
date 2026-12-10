@@ -29,16 +29,64 @@ const defaultFleetListLimit = 100
 
 // ---- fleet pools ---------------------------------------------------------
 
+func (s *Server) fleetPoolMemberTargetAddresses(poolID string, members []*storage.FleetPoolMember) []string {
+	addrs := make([]string, 0, len(members))
+	for _, m := range members {
+		if m == nil {
+			continue
+		}
+		if t := strings.TrimSpace(m.Target); t != "" {
+			addrs = append(addrs, t)
+		}
+		if gid := strings.TrimSpace(m.GeneratorID); gid != "" && !strings.HasPrefix(gid, "reverse://") {
+			if s != nil && s.store != nil {
+				if meta, err := s.store.GetGeneratorMetadata(gid); err == nil && meta != nil && strings.TrimSpace(meta.Target) != "" {
+					addrs = append(addrs, strings.TrimSpace(meta.Target))
+				}
+			}
+		}
+	}
+	if s != nil && s.store != nil && poolID != "" {
+		if metadata, err := s.store.ListGeneratorMetadata(0, 0); err == nil {
+			for _, m := range metadata {
+				if m != nil && m.FleetPoolID != nil && strings.TrimSpace(*m.FleetPoolID) == poolID && strings.TrimSpace(m.Target) != "" {
+					addrs = append(addrs, strings.TrimSpace(m.Target))
+				}
+			}
+		}
+	}
+	return addrs
+}
+
+type fleetPoolCreateRequest struct {
+	storage.FleetPool
+	ExecutionSlot *int `json:"execution_slot,omitempty"`
+}
+
 func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
 		return
 	}
-	var req storage.FleetPool
-	if !decodeJSONBody(w, r, &req) {
+	var payload fleetPoolCreateRequest
+	if !decodeJSONBody(w, r, &payload) {
+		return
+	}
+	req := payload.FleetPool
+	if payload.ExecutionSlot != nil {
+		req.ExecutionSlot = *payload.ExecutionSlot
+	} else if strings.TrimSpace(req.ExecutionTargetID) != "" {
+		if targetStore, ok := s.store.(storage.ExecutionTargetStore); ok && targetStore != nil {
+			if target, err := targetStore.GetExecutionTarget(strings.TrimSpace(req.ExecutionTargetID)); err == nil && target != nil {
+				req.ExecutionSlot = target.ExecutionSlot
+			}
+		}
+	}
+	if err := s.validateExecutionTargetSlotRequest(&req.ExecutionSlot); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -79,16 +127,55 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, conflict.Error())
 		return
 	}
-	creator, supported := s.store.(interface {
+	s.slotTopologyMu.Lock()
+	if err := s.validateCandidateSlotTargetDisjointness(req.ExecutionSlot, s.fleetPoolMemberTargetAddresses(req.ID, req.Members), req.ID, ""); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err := s.validateCandidatePoolMembersForSlot(req.ExecutionSlot, req.Members, req.ID, ""); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if fencedCreator, supported := s.store.(interface {
+		CreateFleetPoolWithMembersIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember) (bool, error)
+	}); supported && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			s.slotTopologyMu.Unlock()
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		held, err := fencedCreator.CreateFleetPoolWithMembersIfLeaseHeld(r.Context(), term.ownerID, term.generation, &req, req.Members)
+		s.slotTopologyMu.Unlock()
+		if err != nil {
+			writeFleetMembershipError(w, err, http.StatusBadRequest)
+			return
+		}
+		if !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else if creator, supported := s.store.(interface {
 		CreateFleetPoolWithMembers(pool *storage.FleetPool, members []*storage.FleetPoolMember) error
-	})
-	if !supported {
+	}); supported {
+		createErr := creator.CreateFleetPoolWithMembers(&req, req.Members)
+		s.slotTopologyMu.Unlock()
+		if createErr != nil {
+			writeFleetMembershipError(w, createErr, http.StatusBadRequest)
+			return
+		}
+	} else {
+		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusNotImplemented, "atomic fleet pool creation is not supported by this storage backend")
 		return
 	}
-	if err := creator.CreateFleetPoolWithMembers(&req, req.Members); err != nil {
-		writeFleetMembershipError(w, err, http.StatusBadRequest)
-		return
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after fleet pool creation", "pool_id", req.ID, "error", err)
+	}
+	if req.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), req.ExecutionSlot)
 	}
 	s.recordAuditEvent(r, "fleet.pool.create", "success", "fleet_pool", req.ID, "", map[string]any{
 		"name": req.Name, "cloud_provider": req.CloudProvider,
@@ -140,6 +227,7 @@ func (s *Server) handleGetFleetPool(w http.ResponseWriter, r *http.Request) {
 // are distinguishable — which is what makes unscoping possible at all.
 type fleetPoolUpdateRequest struct {
 	storage.FleetPool
+	ExecutionSlot           *int    `json:"execution_slot,omitempty"`
 	DomainID                *string `json:"domain_id,omitempty"`
 	ClusterID               *string `json:"cluster_id,omitempty"`
 	ExecutionTargetID       *string `json:"execution_target_id,omitempty"`
@@ -152,7 +240,7 @@ type fleetPoolUpdateRequest struct {
 }
 
 func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -163,9 +251,18 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	oldSlot := existing.ExecutionSlot
+	oldTargetID := existing.ExecutionTargetID
 	var req fleetPoolUpdateRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
+	}
+	if req.ExecutionSlot != nil {
+		if err := s.validateExecutionTargetSlotRequest(req.ExecutionSlot); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		existing.ExecutionSlot = *req.ExecutionSlot
 	}
 	if name := strings.TrimSpace(req.Name); name != "" {
 		existing.Name = name
@@ -224,9 +321,40 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
-	if status, err := s.validatePoolExecutionTarget(existing); err != nil {
+	if status, err := s.validatePoolExecutionTargetWithOptions(existing, oldSlot != existing.ExecutionSlot); err != nil {
 		writeError(w, status, err.Error())
 		return
+	}
+	targetMovesWithPool := false
+	if oldSlot != existing.ExecutionSlot && existing.ExecutionTargetID != "" {
+		targetStore, tOk := s.store.(storage.ExecutionTargetStore)
+		if !tOk {
+			writeError(w, http.StatusServiceUnavailable, "this controller's storage backend does not support execution targets")
+			return
+		}
+		et, tErr := targetStore.GetExecutionTarget(existing.ExecutionTargetID)
+		if tErr != nil || et == nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("execution target %q could not be loaded", existing.ExecutionTargetID))
+			return
+		}
+		if et.ExecutionSlot != existing.ExecutionSlot {
+			if existing.ExecutionTargetID != oldTargetID || et.ExecutionSlot != oldSlot {
+				writeError(w, http.StatusConflict, fmt.Sprintf("fleet pool execution_slot %d does not match execution target %q execution_slot %d", existing.ExecutionSlot, et.Name, et.ExecutionSlot))
+				return
+			}
+			sharedPools, lErr := targetStore.ListFleetPoolsForExecutionTarget(existing.ExecutionTargetID)
+			if lErr != nil {
+				writeError(w, http.StatusInternalServerError, fmt.Sprintf("list pools for execution target %q: %v", existing.ExecutionTargetID, lErr))
+				return
+			}
+			for _, p := range sharedPools {
+				if p != nil && p.ID != existing.ID {
+					writeError(w, http.StatusConflict, fmt.Sprintf("execution target %q is shared with fleet pool %q and cannot move across execution slots", existing.ExecutionTargetID, p.Name))
+					return
+				}
+			}
+			targetMovesWithPool = true
+		}
 	}
 	if status, err := s.validatePoolColocation(existing); err != nil {
 		writeError(w, status, err.Error())
@@ -237,21 +365,111 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, conflict.Error())
 		return
 	}
-	updater, supported := s.store.(interface {
-		UpdateFleetPoolIfUnchanged(pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, error)
-	})
-	if !supported {
-		writeError(w, http.StatusNotImplemented, "optimistic fleet pool updates are not supported by this storage backend")
+	memberTargets := s.fleetPoolMemberTargetAddresses(existing.ID, req.Members)
+	if req.Members == nil {
+		memberTargets = s.fleetPoolMemberTargetAddresses(existing.ID, existing.Members)
+	}
+	excludeTargetID := ""
+	if oldSlot != existing.ExecutionSlot && existing.ExecutionTargetID != "" {
+		excludeTargetID = existing.ExecutionTargetID
+		if targetStore, tOk := s.store.(storage.ExecutionTargetStore); tOk {
+			if et, tErr := targetStore.GetExecutionTarget(existing.ExecutionTargetID); tErr == nil && et != nil && !strings.EqualFold(strings.TrimSpace(et.Status), "disabled") {
+				memberTargets = append(memberTargets, parseStaticExecutionTargetAddresses(et)...)
+			}
+		}
+	}
+	if oldSlot != existing.ExecutionSlot && existing.ExecutionSlot >= 1 {
+		if sweepStatus, sweepErr := s.checkSlotCapacitySweepClearForRebind(r.Context(), existing.ExecutionSlot); sweepErr != nil {
+			writeError(w, sweepStatus, sweepErr.Error())
+			return
+		}
+	}
+	s.slotTopologyMu.Lock()
+	if err := s.validateCandidateSlotTargetDisjointness(existing.ExecutionSlot, memberTargets, existing.ID, excludeTargetID); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	updated, err := updater.UpdateFleetPoolIfUnchanged(existing, req.Members, req.Members != nil, existing.UpdatedAt)
-	if err != nil {
-		writeFleetMembershipError(w, err, http.StatusBadRequest)
+	membersForSlotCheck := req.Members
+	if membersForSlotCheck == nil {
+		membersForSlotCheck = existing.Members
+	}
+	memberCheckExcludeTargetID := ""
+	if targetMovesWithPool {
+		memberCheckExcludeTargetID = oldTargetID
+	}
+	if err := s.validateCandidatePoolMembersForSlot(existing.ExecutionSlot, membersForSlotCheck, existing.ID, memberCheckExcludeTargetID); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if !updated {
-		writeError(w, http.StatusConflict, "fleet pool changed while the update was in flight; reload and retry")
-		return
+	expectedUpdatedAt := existing.UpdatedAt
+	if !req.UpdatedAt.IsZero() {
+		expectedUpdatedAt = req.UpdatedAt
+	}
+	if oldSlot != existing.ExecutionSlot {
+		movedTargetID := ""
+		if targetMovesWithPool {
+			movedTargetID = oldTargetID
+		}
+		rebindStatus, rebindErr := s.updateAndRebindIdleFleetPoolSlot(r, existing, expectedUpdatedAt, oldSlot, movedTargetID, req.Members != nil, req.Members)
+		s.slotTopologyMu.Unlock()
+		if rebindErr != nil {
+			if errors.Is(rebindErr, errNotExecutionLeader) || errors.Is(rebindErr, storage.ErrSchedulerLeaseLocalDeadline) {
+				writeNotExecutionLeader(w, "", rebindErr)
+				return
+			}
+			writeError(w, rebindStatus, rebindErr.Error())
+			return
+		}
+		s.dropTargetsFromOldSlotAfterRebind(r.Context(), existing.ID, oldSlot, movedTargetID, existing.ExecutionSlot)
+	} else {
+		var (
+			updated bool
+			err     error
+		)
+		if fencedUpdater, ok := s.store.(interface {
+			UpdateFleetPoolIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time) (bool, bool, error)
+		}); ok && s.runner != nil && s.runner.durableExecutionFence {
+			term, termErr := s.runner.captureExecutionLeaseTerm()
+			if termErr != nil {
+				s.slotTopologyMu.Unlock()
+				writeNotExecutionLeader(w, "", termErr)
+				return
+			}
+			var held bool
+			held, updated, err = fencedUpdater.UpdateFleetPoolIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, existing, req.Members, req.Members != nil, expectedUpdatedAt)
+			s.slotTopologyMu.Unlock()
+			if err == nil && !held {
+				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+				return
+			}
+		} else {
+			updater, supported := s.store.(interface {
+				UpdateFleetPoolIfUnchanged(pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, error)
+			})
+			if !supported {
+				s.slotTopologyMu.Unlock()
+				writeError(w, http.StatusNotImplemented, "optimistic fleet pool updates are not supported by this storage backend")
+				return
+			}
+			updated, err = updater.UpdateFleetPoolIfUnchanged(existing, req.Members, req.Members != nil, expectedUpdatedAt)
+			s.slotTopologyMu.Unlock()
+		}
+		if err != nil {
+			writeFleetMembershipError(w, err, http.StatusBadRequest)
+			return
+		}
+		if !updated {
+			writeError(w, http.StatusConflict, "fleet pool changed while the update was in flight; reload and retry")
+			return
+		}
+	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after fleet pool update", "pool_id", existing.ID, "error", err)
+	}
+	if oldSlot == existing.ExecutionSlot && existing.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), existing.ExecutionSlot)
 	}
 	s.recordAuditEvent(r, "fleet.pool.update", "success", "fleet_pool", existing.ID, "", map[string]any{"name": existing.Name})
 	s.broadcastFleetEvent("pool_updated", map[string]any{"pool_id": existing.ID, "name": existing.Name, "status": existing.Status})
@@ -264,7 +482,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -272,7 +490,42 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := s.store.DeleteFleetPool(id); err != nil {
+	var (
+		oldPool   *storage.FleetPool
+		err       error
+		notLeader bool
+		leaderErr error
+	)
+	s.slotTopologyMu.Lock()
+	oldPool, _ = s.store.GetFleetPool(id)
+	if fencedDeleter, ok := s.store.(interface {
+		DeleteFleetPoolIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			notLeader = true
+			leaderErr = termErr
+		} else {
+			var held bool
+			held, err = fencedDeleter.DeleteFleetPoolIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+			if err == nil && !held {
+				notLeader = true
+				leaderErr = errNotExecutionLeader
+			}
+		}
+	} else {
+		err = s.store.DeleteFleetPool(id)
+	}
+	s.slotTopologyMu.Unlock()
+	if notLeader {
+		writeNotExecutionLeader(w, "", leaderErr)
+		return
+	}
+	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "fleet pool not found")
 			return
@@ -287,6 +540,16 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after fleet pool deletion", "pool_id", id, "error", err)
+	}
+	if oldPool != nil && oldPool.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), oldPool.ExecutionSlot)
+		s.dropPoolTargetsOnSlot(r.Context(), oldPool.ExecutionSlot, dropPoolTargetsRequest{
+			PoolID:            id,
+			ExecutionTargetID: oldPool.ExecutionTargetID,
+		}, oldPool.ExecutionTargetID, false)
 	}
 	s.recordAuditEvent(r, "fleet.pool.delete", "success", "fleet_pool", id, "", nil)
 	s.broadcastFleetEvent("pool_deleted", map[string]any{"pool_id": id})
@@ -448,11 +711,53 @@ func (s *Server) handleListGeneratorMetadata(w http.ResponseWriter, r *http.Requ
 	})
 }
 
+func (s *Server) patchGeneratorMetadataFenced(generatorID string, patch storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error) {
+	if s == nil || s.store == nil {
+		return nil, errors.New("storage is not configured")
+	}
+	if s.runner != nil && s.runner.durableExecutionFence {
+		if fenced, ok := s.store.(interface {
+			PatchGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string, patch storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error)
+		}); ok {
+			term, err := s.runner.captureExecutionLeaseTerm()
+			if err != nil {
+				return nil, err
+			}
+			leaseName := s.runner.executionLeaseName()
+			var (
+				held bool
+				meta *storage.GeneratorMetadata
+			)
+			err = s.runner.trackDurableWrite(func() error {
+				var writeErr error
+				held, meta, writeErr = fenced.PatchGeneratorMetadataIfLeaseTermHeld(context.Background(), leaseName, term.ownerID, term.generation, generatorID, patch)
+				return writeErr
+			})
+			if err != nil {
+				return nil, err
+			}
+			if !held {
+				return nil, errNotExecutionLeader
+			}
+			return meta, nil
+		}
+	}
+	patcher, supported := s.store.(interface {
+		PatchGeneratorMetadata(generatorID string, patch storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)
+	})
+	if !supported {
+		return nil, errGeneratorMetadataPatchUnsupported
+	}
+	return patcher.PatchGeneratorMetadata(generatorID, patch)
+}
+
+var errGeneratorMetadataPatchUnsupported = errors.New("atomic generator metadata patches are not supported by this storage backend")
+
 // handlePatchGeneratorMetadata applies a partial update to a generator's
 // metadata, creating the record if it does not yet exist. Patch semantics: an
 // omitted field is unchanged; for fleet_pool_id an empty string clears membership.
 func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requireGeneratorExecutionSlot(w, r, r.PathValue("id")) {
 		return
 	}
 	if s.store == nil {
@@ -460,6 +765,11 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		return
 	}
 	generatorID := strings.TrimSpace(r.PathValue("id"))
+	ownSlot := 0
+	if s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+	}
+	_, existingFound := s.lookupGeneratorSlot(r.Context(), generatorID)
 	var patch struct {
 		Target         *string           `json:"target"`
 		FleetPoolID    *string           `json:"fleet_pool_id"`
@@ -483,13 +793,32 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 			metadataPatch.FleetPoolID = nil
 		} else {
 			poolID := strings.TrimSpace(*patch.FleetPoolID)
-			if _, err := s.store.GetFleetPool(poolID); err != nil {
+			pool, err := s.store.GetFleetPool(poolID)
+			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					writeError(w, http.StatusNotFound, "fleet pool not found")
 					return
 				}
 				writeError(w, http.StatusInternalServerError, "failed to load fleet pool")
 				return
+			}
+			if s.scaleOutEnabled && s.runner != nil && pool != nil && pool.ExecutionSlot != ownSlot {
+				idleWorkerAllowed := false
+				if !existingFound && ownSlot == 0 && pool.ExecutionSlot >= 1 {
+					if _, ownerOK := s.resolveSlotOwner(r.Context(), pool.ExecutionSlot, true); !ownerOK {
+						idleWorkerAllowed = true
+					}
+				}
+				if !idleWorkerAllowed {
+					msg := fmt.Sprintf("fleet pool %q belongs to execution slot %d (this controller holds slot %d)", poolID, pool.ExecutionSlot, ownSlot)
+					if existingFound {
+						// Generator is bound to ownSlot, so assigning a different slot's pool is a domain conflict (plain 409, not owner drift).
+						writeError(w, http.StatusConflict, msg)
+					} else {
+						writeOwnerSlotMismatchConflict(w, msg)
+					}
+					return
+				}
 			}
 			// One generator, one pool: reassigning requires removing it from the
 			// pool that holds it, so a generator can never span two domains.
@@ -504,12 +833,71 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	patcher, supported := s.store.(interface {
-		PatchGeneratorMetadata(generatorID string, patch storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)
-	})
-	if !supported {
-		writeError(w, http.StatusNotImplemented, "atomic generator metadata patches are not supported by this storage backend")
-		return
+	s.slotTopologyMu.Lock()
+	var effectiveTarget, effectivePoolID string
+	if curMeta, metaErr := s.store.GetGeneratorMetadata(generatorID); metaErr == nil && curMeta != nil {
+		effectiveTarget = strings.TrimSpace(curMeta.Target)
+		if curMeta.FleetPoolID != nil {
+			effectivePoolID = strings.TrimSpace(*curMeta.FleetPoolID)
+		}
+	}
+	if metadataPatch.Target != nil {
+		effectiveTarget = strings.TrimSpace(*metadataPatch.Target)
+	}
+	if metadataPatch.FleetPoolIDSet {
+		effectivePoolID = ""
+		if metadataPatch.FleetPoolID != nil {
+			effectivePoolID = strings.TrimSpace(*metadataPatch.FleetPoolID)
+		}
+	} else if effectivePoolID == "" {
+		if pools, listErr := s.store.ListFleetPools(0, 0); listErr == nil {
+			for _, pool := range pools {
+				if pool == nil {
+					continue
+				}
+				members := pool.Members
+				if members == nil {
+					loaded, memErr := s.store.ListFleetPoolMembers(pool.ID)
+					if memErr != nil {
+						continue
+					}
+					members = loaded
+				}
+				for _, m := range members {
+					if m != nil && strings.TrimSpace(m.GeneratorID) == generatorID {
+						effectivePoolID = strings.TrimSpace(pool.ID)
+						if effectiveTarget == "" {
+							effectiveTarget = strings.TrimSpace(m.Target)
+						}
+						break
+					}
+				}
+				if effectivePoolID != "" {
+					break
+				}
+			}
+		}
+	}
+	if effectivePoolID != "" {
+		effectiveSlot := 0
+		if s.runner != nil {
+			effectiveSlot = max(0, s.runner.runnerExecutionSlot())
+		}
+		if pool, poolErr := s.store.GetFleetPool(effectivePoolID); poolErr == nil && pool != nil {
+			effectiveSlot = pool.ExecutionSlot
+		}
+		if effectiveTarget != "" {
+			if err := s.validateCandidateSlotTargetDisjointness(effectiveSlot, []string{effectiveTarget}, effectivePoolID, ""); err != nil {
+				s.slotTopologyMu.Unlock()
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+		}
+		if err := s.validateCandidatePoolMembersForSlot(effectiveSlot, []*storage.FleetPoolMember{{GeneratorID: generatorID, Target: effectiveTarget}}, effectivePoolID, ""); err != nil {
+			s.slotTopologyMu.Unlock()
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 	}
 	previousState := "active"
 	liveApplied := false
@@ -518,6 +906,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		var err error
 		liveApplied, err = s.reconcileMetadataCordonState(generatorID, *patch.Cordoned)
 		if err != nil {
+			s.slotTopologyMu.Unlock()
 			if liveApplied {
 				_ = s.restoreGeneratorLifecycleState(generatorID, generatorID, previousState)
 			}
@@ -525,8 +914,9 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	metadata, err := patcher.PatchGeneratorMetadata(generatorID, metadataPatch)
-	if err != nil {
+	metadata, err := s.patchGeneratorMetadataFenced(generatorID, metadataPatch)
+	s.slotTopologyMu.Unlock()
+	if err != nil && !errors.Is(err, errNotExecutionLeader) && !errors.Is(err, errGeneratorMetadataPatchUnsupported) {
 		// Reconcile a lost acknowledgement before compensating the live lifecycle
 		// state. The storage PATCH is atomic, so a matching authoritative row means
 		// the intended mutation committed despite the returned error.
@@ -542,12 +932,25 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 				return
 			}
 		}
+		if errors.Is(err, errGeneratorMetadataPatchUnsupported) {
+			writeError(w, http.StatusNotImplemented, err.Error())
+			return
+		}
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		if metadataPatch.FleetPoolIDSet && metadataPatch.FleetPoolID != nil && errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "fleet pool not found")
 			return
 		}
 		writeFleetMembershipError(w, err, http.StatusBadRequest)
 		return
+	}
+	if s.scaleOutEnabled && s.runner != nil && (metadataPatch.FleetPoolIDSet || metadataPatch.Target != nil) {
+		if err := s.bindAndValidateSlotGeneratorTargets(ownSlot); err != nil {
+			slog.Warn("failed to rebind generator targets after generator metadata patch", "generator_id", generatorID, "slot", ownSlot, "error", err)
+		}
 	}
 	s.recordAuditEvent(r, "generator.metadata.patch", "success", "generator", generatorID, "", map[string]any{
 		"cordoned": metadata.Cordoned,
@@ -561,7 +964,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 // pooled generator's metadata carries its cordon and pool state, so it must
 // leave the fleet (and its pool) before its record can go.
 func (s *Server) handleDeleteGeneratorMetadata(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requireGeneratorExecutionSlot(w, r, r.PathValue("id")) {
 		return
 	}
 	if s.store == nil {
@@ -586,6 +989,35 @@ func (s *Server) handleDeleteGeneratorMetadata(w http.ResponseWriter, r *http.Re
 	for _, entry := range live {
 		if entry.GeneratorID == generatorID || (strings.TrimSpace(metadata.Target) != "" && entry.Target == strings.TrimSpace(metadata.Target)) {
 			writeError(w, http.StatusConflict, "this generator is in the live inventory; its metadata holds its cordon state and cannot be deleted while it is connected")
+			return
+		}
+	}
+	if s.runner != nil && s.runner.durableExecutionFence {
+		if fencedDeleter, ok := s.store.(interface {
+			DeleteGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string) (bool, error)
+		}); ok {
+			term, termErr := s.runner.captureExecutionLeaseTerm()
+			if termErr != nil {
+				writeNotExecutionLeader(w, "", termErr)
+				return
+			}
+			leaseName := s.runner.executionLeaseName()
+			var held bool
+			delErr := s.runner.trackDurableWrite(func() error {
+				var writeErr error
+				held, writeErr = fencedDeleter.DeleteGeneratorMetadataIfLeaseTermHeld(r.Context(), leaseName, term.ownerID, term.generation, generatorID)
+				return writeErr
+			})
+			if delErr != nil {
+				writeError(w, http.StatusInternalServerError, "failed to delete generator metadata")
+				return
+			}
+			if !held {
+				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+				return
+			}
+			s.recordAuditEvent(r, "fleet.generator_metadata.delete", "success", "generator", generatorID, "", map[string]any{"target": metadata.Target})
+			writeJSON(w, http.StatusOK, map[string]string{"deleted": generatorID})
 			return
 		}
 	}
@@ -846,6 +1278,8 @@ func (s *Server) fleetProvisioningAttemptActive(requestID string) bool {
 
 func writeProvisioningCreateError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, errNotExecutionLeader):
+		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, sql.ErrNoRows):
 		writeError(w, http.StatusNotFound, "fleet pool not found")
 	case errors.Is(err, storage.ErrFleetPoolNotActive):
@@ -864,6 +1298,36 @@ func writeProvisioningCreateError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) createProvisioningRequest(req *storage.ProvisioningRequest) error {
+	if s.runner != nil && s.runner.durableExecutionFence {
+		if fencedCAS, ok := s.store.(interface {
+			CreateProvisioningRequestIfAbsentIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, req *storage.ProvisioningRequest) (bool, bool, error)
+		}); ok {
+			term, termErr := s.runner.captureExecutionLeaseTerm()
+			if termErr != nil {
+				return termErr
+			}
+			leaseName := s.runner.executionLeaseName()
+			var (
+				held    bool
+				created bool
+			)
+			err := s.runner.trackDurableWrite(func() error {
+				var writeErr error
+				held, created, writeErr = fencedCAS.CreateProvisioningRequestIfAbsentIfLeaseTermHeld(context.Background(), leaseName, term.ownerID, term.generation, req)
+				return writeErr
+			})
+			if err != nil {
+				return err
+			}
+			if !held {
+				return errNotExecutionLeader
+			}
+			if !created {
+				return fmt.Errorf("provisioning request %s already exists", req.ID)
+			}
+			return nil
+		}
+	}
 	if cas, ok := s.store.(provisioningRequestCASStore); ok {
 		created, err := cas.CreateProvisioningRequestIfAbsent(req)
 		if err != nil {
@@ -918,6 +1382,11 @@ func (s *Server) handleCreateProvisioningRequest(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "failed to load fleet pool")
 		return
 	}
+	if s.scaleOutEnabled && s.runner != nil && pool.ExecutionSlot != s.runner.runnerExecutionSlot() {
+		writeOwnerSlotMismatchConflict(w, fmt.Sprintf("fleet pool %q belongs to execution slot %d (this controller holds slot %d)", pool.ID, pool.ExecutionSlot, s.runner.runnerExecutionSlot()))
+		return
+	}
+	req.ExecutionSlot = pool.ExecutionSlot
 	if status := strings.ToLower(strings.TrimSpace(pool.Status)); status != "" && status != "active" {
 		writeError(w, http.StatusConflict, fmt.Sprintf("fleet pool %q is %s", firstNonEmpty(pool.Name, pool.ID), status))
 		return
@@ -927,7 +1396,8 @@ func (s *Server) handleCreateProvisioningRequest(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// provisioning_requests.project_id has no foreign key to projects.
+	// provisioning_requests.project_id is a foreign key (WP4.5); checked here
+	// so a missing project is a 400 naming it, not a reference conflict.
 	if !s.requireStorableProjectID(w, req.ProjectID) {
 		return
 	}
@@ -1182,6 +1652,18 @@ func (s *Server) handleCancelProvisioningRequest(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "failed to load provisioning request")
 		return
 	}
+	if s.scaleOutEnabled && s.runner != nil {
+		ownerSlot := req.ExecutionSlot
+		if req.FleetPoolID != "" {
+			if p, pErr := s.store.GetFleetPool(req.FleetPoolID); pErr == nil && p != nil {
+				ownerSlot = p.ExecutionSlot
+			}
+		}
+		if ownerSlot != s.runner.runnerExecutionSlot() {
+			writeOwnerSlotMismatchConflict(w, fmt.Sprintf("provisioning request %q belongs to execution slot %d (this controller holds slot %d)", req.ID, ownerSlot, s.runner.runnerExecutionSlot()))
+			return
+		}
+	}
 	if strings.EqualFold(req.Status, "cancelled") {
 		s.writeProvisioningRequestStatus(w, req.ID, http.StatusOK)
 		return
@@ -1296,6 +1778,10 @@ func (s *Server) handleRetryProvisioningRequest(w http.ResponseWriter, r *http.R
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to load fleet pool")
+		return
+	}
+	if s.scaleOutEnabled && s.runner != nil && pool.ExecutionSlot != s.runner.runnerExecutionSlot() {
+		writeOwnerSlotMismatchConflict(w, fmt.Sprintf("fleet pool %q belongs to execution slot %d (this controller holds slot %d)", pool.ID, pool.ExecutionSlot, s.runner.runnerExecutionSlot()))
 		return
 	}
 	if status := strings.ToLower(strings.TrimSpace(pool.Status)); status != "" && status != "active" {
@@ -1414,6 +1900,7 @@ func (s *Server) reconcileProvisioningRequests(ctx context.Context) error {
 	if s.store == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
 		return nil
 	}
+	ownSlot := s.runner.runnerExecutionSlot()
 	ctx, cancel := s.runner.executionOperationContext(ctx)
 	defer cancel()
 	const pageSize = 250
@@ -1430,7 +1917,7 @@ func (s *Server) reconcileProvisioningRequests(ctx context.Context) error {
 			if req != nil {
 				status = strings.ToLower(strings.TrimSpace(req.Status))
 			}
-			if req == nil || (status != "provisioning" && status != "waiting_ready" && status != "cancelling") || !s.runner.holdsExecutionLeadership() {
+			if req == nil || req.ExecutionSlot != ownSlot || (status != "provisioning" && status != "waiting_ready" && status != "cancelling") || !s.runner.holdsExecutionLeadership() {
 				continue
 			}
 			if s.fleetProvisioningAttemptActive(req.ID) {

@@ -82,8 +82,8 @@ vi.mock('../hooks/useProject', () => ({
 }))
 
 vi.mock('./ScriptEditor', () => ({
-  default: ({ initialScript, initialAuthoring, initialRetainedDraft, initialRetainedJsonText, initialRetainedNeedsReview, initialRetainedCreatedSecretNames, secretStatusRevision, initiallyDirty, scriptId, onSave, onClose, returnTarget }: { initialScript?: { name?: string; actions?: unknown[] }, initialAuthoring?: { etag?: string } | null, initialRetainedDraft?: unknown, initialRetainedJsonText?: string, initialRetainedNeedsReview?: boolean, initialRetainedCreatedSecretNames?: string[], secretStatusRevision?: number, initiallyDirty?: boolean, scriptId?: string | null, onSave?: (script: { id: string; name: string; script?: unknown }, options?: { laterEdits?: boolean; configureSecrets?: boolean; keepAuthoringOpen?: boolean; retainedDraft?: unknown; retainedJsonText?: string; retainedCreatedSecretNames?: string[] }) => void, onClose?: () => void, returnTarget?: { label: string; retainedGuardIds?: readonly string[]; onReturn: () => void } | null }) => (
-    <div data-testid="script-editor" data-retained-guards={returnTarget?.retainedGuardIds?.join(',') ?? ''} data-authoring-etag={initialAuthoring?.etag || ''} data-secret-rev={String(secretStatusRevision ?? 0)} data-actions={JSON.stringify(initialScript?.actions || [])} data-retained-draft={initialRetainedDraft ? JSON.stringify(initialRetainedDraft) : ''} data-retained-json={initialRetainedJsonText ?? ''} data-retained-needs-review={String(Boolean(initialRetainedNeedsReview))} data-retained-created-secrets={(initialRetainedCreatedSecretNames || []).join(',')}>
+  default: ({ initialScript, initialAuthoring, initialRetainedDraft, initialRetainedJsonText, initialRetainedNeedsReview, initialRetainedCreatedSecretNames, secretStatusRevision, initiallyDirty, scriptId, onSave, onClose, returnTarget, initialFocusedDataSourceName, initialFocusedParameterName, initialFocusRequest }: { initialFocusedDataSourceName?: string | null, initialFocusedParameterName?: string | null, initialFocusRequest?: number, initialScript?: { name?: string; actions?: unknown[] }, initialAuthoring?: { etag?: string } | null, initialRetainedDraft?: unknown, initialRetainedJsonText?: string, initialRetainedNeedsReview?: boolean, initialRetainedCreatedSecretNames?: string[], secretStatusRevision?: number, initiallyDirty?: boolean, scriptId?: string | null, onSave?: (script: { id: string; name: string; script?: unknown }, options?: { laterEdits?: boolean; configureSecrets?: boolean; keepAuthoringOpen?: boolean; retainedDraft?: unknown; retainedJsonText?: string; retainedCreatedSecretNames?: string[] }) => void, onClose?: () => void, returnTarget?: { label: string; retainedGuardIds?: readonly string[]; onReturn: () => void } | null }) => (
+    <div data-testid="script-editor" data-focus-dataset={initialFocusedDataSourceName || ''} data-focus-parameter={initialFocusedParameterName || ''} data-focus-request={String(initialFocusRequest ?? '')} data-retained-guards={returnTarget?.retainedGuardIds?.join(',') ?? ''} data-authoring-etag={initialAuthoring?.etag || ''} data-secret-rev={String(secretStatusRevision ?? 0)} data-actions={JSON.stringify(initialScript?.actions || [])} data-retained-draft={initialRetainedDraft ? JSON.stringify(initialRetainedDraft) : ''} data-retained-json={initialRetainedJsonText ?? ''} data-retained-needs-review={String(Boolean(initialRetainedNeedsReview))} data-retained-created-secrets={(initialRetainedCreatedSecretNames || []).join(',')}>
       {returnTarget && <button onClick={returnTarget.onReturn}>{returnTarget.label}</button>}
       {/* Save changes in the prompt on the way back: the editor saves, then the return goes ahead. */}
       {returnTarget && <button onClick={() => { onSave?.({ id: 'saved-script-1', name: initialScript?.name || 'Saved Script' }); returnTarget.onReturn() }}>mock-return-after-saving</button>}
@@ -570,16 +570,22 @@ describe('ScriptsPage', () => {
     await flushPromises()
     await flushPromises()
 
-    const configureButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+    await act(async () => {
+      container.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const configureButton = Array.from(rail.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === 'Configure secrets')
-    expect(configureButton).not.toBeNull()
+    expect(configureButton).toBeDefined()
     await act(async () => {
       configureButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushPromises()
 
     const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
-    expect(dialog?.textContent).toContain('Secret Bindings · Existing Script')
+    expect(dialog?.textContent).toContain('Secret bindings · Existing Script')
     expect(dialog?.textContent).toContain('LOGIN_TOKEN')
     expect(onNavigate).not.toHaveBeenCalled()
     expect(window.localStorage.getItem('apexload.settings.focusSection')).toBeNull()
@@ -616,11 +622,6 @@ describe('ScriptsPage', () => {
       'project-1',
       Array.from({ length: 20 }, (_, index) => `TOKEN_${index + 1}`).sort(),
     )
-    await act(async () => {
-      const rows = container.querySelector<HTMLSelectElement>('select[aria-label="Script library rows per page"]')!
-      rows.value = 'all'
-      rows.dispatchEvent(new Event('change', { bubbles: true }))
-    })
     const readyRow = Array.from(container.querySelectorAll('tr')).find(row => row.textContent?.includes('Script 1'))
     const stillPendingRow = Array.from(container.querySelectorAll('tr')).find(row => row.textContent?.includes('Script 2'))
     expect(healthLabels(readyRow)).not.toContain('Checking secrets')
@@ -674,7 +675,12 @@ describe('ScriptsPage', () => {
     await act(async () => root.render(<ScriptsPage />))
     await flushPromises()
     await flushPromises()
-    const deleteButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.scripts-library-table tbody button'))
+    await act(async () => {
+      container.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const deleteButton = Array.from(rail.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent === 'Delete')
     expect(deleteButton).toBeDefined()
     await act(async () => {
@@ -715,7 +721,10 @@ describe('ScriptsPage', () => {
     await flushPromises()
 
     const alphaRow = Array.from(container.querySelectorAll('tr')).find(row => row.textContent?.includes('Alpha Script'))
-    const retry = Array.from(alphaRow?.querySelectorAll('button') || []).find(button => button.textContent?.trim() === 'Retry secret check')
+    await act(async () => alphaRow?.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const retry = Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Retry secret check')
     expect(retry).toBeDefined()
     await act(async () => retry?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     await flushPromises()
@@ -837,7 +846,7 @@ describe('ScriptsPage', () => {
 
     await flushPromises()
 
-    expect(container.textContent).toContain('Authoring Health Inputs')
+    expect(container.textContent).toContain('Authoring health inputs')
     expect(container.textContent).toContain('warnings · warning · 1')
     expect(container.textContent).toContain('Validation warnings need review before promotion.')
 
@@ -849,7 +858,7 @@ describe('ScriptsPage', () => {
     // A sample is an import source, not an editor.
     await clickButton('Import')
 
-    const sampleButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))
+    const sampleButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Request / Response Sample'))
     expect(sampleButton).toBeTruthy()
     if (!sampleButton) {
       return
@@ -1038,7 +1047,7 @@ describe('ScriptsPage', () => {
     expect(container.textContent).not.toContain('Salesforce HAR')
 
     const countImportOption = (label: string) =>
-      Array.from(container.querySelectorAll('.script-create-option :is(h3, h4)')).filter(heading => heading.textContent === label).length
+      Array.from(container.querySelectorAll('.script-create-import-table tbody tr .script-import-row-title')).filter(title => title.textContent === label).length
 
     expect(countImportOption('OpenAPI / Swagger')).toBe(1)
     expect(countImportOption('Postman Collection')).toBe(1)
@@ -1056,7 +1065,7 @@ describe('ScriptsPage', () => {
     expect(countImportOption('Event Hubs Capture')).toBe(1)
     expect(countImportOption('Broker Config')).toBe(1)
     expect(countImportOption('Oracle E-Business / Siebel Review')).toBe(1)
-    expect(container.querySelectorAll('.script-create-import-groups .script-create-option')).toHaveLength(16)
+    expect(container.querySelectorAll('.script-create-import-table tbody tr')).toHaveLength(16)
     expect(countImportOption('Import SOAP Assets')).toBe(0)
   })
 
@@ -1077,7 +1086,7 @@ describe('ScriptsPage', () => {
     expect(container.textContent).toContain('Contracts & collections')
     expect(container.textContent).toContain('Traffic & samples')
     expect(container.textContent).toContain('Messaging & cloud artifacts')
-    expect(container.querySelectorAll('.script-create-import-groups .script-create-option')).toHaveLength(17)
+    expect(container.querySelectorAll('.script-create-import-table tbody tr')).toHaveLength(17)
     expect(container.textContent).toContain('HAR Traffic')
     expect(container.textContent).toContain('Oracle E-Business / Siebel Review')
     expect(container.textContent).not.toContain('No import sources are available from this controller.')
@@ -1369,9 +1378,11 @@ describe('ScriptsPage', () => {
     })
     await flushPromises()
     await clickButton('Import')
-    const reviews = Array.from(container.querySelectorAll('.script-create-import-group')).find(group => group.querySelector('h3, h4')?.textContent === 'Reviews')
-    expect(reviews?.textContent).toContain('Oracle E-Business / Siebel Review')
-    expect(reviews?.querySelector('.script-create-group-note')?.textContent).toContain('they do not create a script')
+    const reviewsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.script-create-category-tabs [role="tab"]')).find(tab => tab.textContent?.includes('Reviews'))
+    expect(reviewsTab).toBeTruthy()
+    await act(async () => { reviewsTab?.click() })
+    expect(container.querySelector('.script-create-import-table')?.textContent).toContain('Oracle E-Business / Siebel Review')
+    expect(container.querySelector('.script-create-group-note')?.textContent).toContain('they do not create a script')
   })
 
   it('consolidates template and manual choices under Create a script', async () => {
@@ -1798,7 +1809,12 @@ describe('ScriptsPage', () => {
     })
 
     await flushPromises()
-    const deleteButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.scripts-library-table tbody button'))
+    await act(async () => {
+      container.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const deleteButton = Array.from(rail.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent === 'Delete')
     expect(deleteButton).toBeDefined()
     await act(async () => {
@@ -1965,9 +1981,10 @@ describe('ScriptsPage', () => {
     await flushPromises()
 
     const headers = Array.from(container.querySelectorAll('th')).map(th => th.textContent || '')
-    expect(headers.some(header => header.includes('Run releases'))).toBe(true)
-    expect(headers.some(header => header.includes('Created'))).toBe(true)
+    expect(headers.some(header => header.includes('Script'))).toBe(true)
+    expect(headers.some(header => header.includes('Protocol'))).toBe(true)
     expect(headers.some(header => header.includes('Folder'))).toBe(true)
+    expect(headers.some(header => header.includes('Assignment'))).toBe(true)
     expect(container.textContent).toContain('Checkout Script')
     expect(container.textContent).toContain('Payments Script')
 
@@ -2215,7 +2232,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))
+    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))
     expect(jmeterButton).toBeTruthy()
     if (!jmeterButton) {
       return
@@ -2251,7 +2268,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))
+    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))
     expect(jmeterButton).toBeTruthy()
     if (!jmeterButton) {
       return
@@ -2290,7 +2307,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import Loadrunner Script Archive'))
+    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import Loadrunner Script Archive'))
     expect(enterpriseArchiveButton).toBeTruthy()
     if (!enterpriseArchiveButton) {
       return
@@ -2453,7 +2470,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import Loadrunner Script Archive'))
+    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import Loadrunner Script Archive'))
     expect(enterpriseArchiveButton).toBeTruthy()
     if (!enterpriseArchiveButton) {
       return
@@ -2491,7 +2508,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import Loadrunner Script Archive'))
+    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import Loadrunner Script Archive'))
     expect(enterpriseArchiveButton).toBeTruthy()
     if (!enterpriseArchiveButton) {
       return
@@ -2649,7 +2666,7 @@ describe('ScriptsPage', () => {
       expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
       await clickButton('mock-enterprise-archive-close')
       await clickButton('Script library')
-      await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings'), { timeout: 5000 })
+      await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret bindings'), { timeout: 5000 })
     })
 
     it('opens the secrets of each draft saved that way in turn', async () => {
@@ -2667,11 +2684,11 @@ describe('ScriptsPage', () => {
       await clickButton('mock-enterprise-archive-close')
       await clickButton('Script library')
       const dialogTitle = () => document.body.querySelector('[role="dialog"][aria-modal="true"] h3')?.textContent ?? ''
-      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret Bindings · Converted Enterprise Script Archive Draft'), { timeout: 5000 })
+      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret bindings · Converted Enterprise Script Archive Draft'), { timeout: 5000 })
       const close = () => Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-modal="true"] button')).find(button => button.textContent === 'Close')
       expect(close()).toBeTruthy()
       await act(async () => { close()!.click() })
-      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret Bindings · Second Converted Draft'), { timeout: 5000 })
+      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret bindings · Second Converted Draft'), { timeout: 5000 })
       await act(async () => { close()!.click() })
       await flushPromises()
       expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
@@ -2687,7 +2704,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))
+    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))
     expect(jmeterButton).toBeTruthy()
     if (!jmeterButton) {
       return
@@ -3232,7 +3249,7 @@ describe('ScriptsPage', () => {
     await clickButton('Import')
     await flushPromises()
 
-    const sampleImportButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))
+    const sampleImportButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Request / Response Sample'))
     expect(sampleImportButton).toBeTruthy()
     if (!sampleImportButton) {
       return
@@ -3328,6 +3345,112 @@ describe('ScriptsPage', () => {
     expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
     expect(container.textContent).toContain('editor:Loaded Script')
     expect(container.textContent).toContain('script-id:script-42')
+  })
+
+  it('keeps the focus target after the route drops it', async () => {
+    let resolveScript: (value: unknown) => void = () => {}
+    apiMock.getScript.mockReturnValueOnce(new Promise(resolve => { resolveScript = resolve }))
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialEditTab="parameter-data" initialFocusedDataSourceName="orders" initialFocusedParameterName="order_id" />)
+    })
+    // The route echo drops the focus params before the script has loaded.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialEditTab="parameter-data" />)
+    })
+    await act(async () => resolveScript({ script: { id: 'script-42', name: 'Loaded Script', version: '2.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } }))
+    await flushPromises()
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+    const editor = container.querySelector('[data-testid="script-editor"]')
+    expect(editor?.getAttribute('data-focus-dataset')).toBe('orders')
+    expect(editor?.getAttribute('data-focus-parameter')).toBe('order_id')
+  })
+
+  it('drops a focus target whose script was left before it loaded', async () => {
+    const pending: Record<string, (value: unknown) => void> = {}
+    apiMock.getScript.mockImplementation((id: string) => new Promise(resolve => { pending[id] = resolve }))
+    const loaded = (id: string) => ({ script: { id, name: `Script ${id}`, version: '1.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } })
+    const settle = async () => {
+      await flushPromises()
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushPromises()
+    }
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    // Another script opens before script-42 loads, then script-42 is opened again by a plain link.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-43" />)
+    })
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" />)
+    })
+    await act(async () => {
+      pending['script-42']?.(loaded('script-42'))
+      pending['script-43']?.(loaded('script-43'))
+    })
+    await settle()
+    expect(container.textContent).toContain('script-id:script-42')
+    expect(container.querySelector('[data-testid="script-editor"]')?.getAttribute('data-focus-dataset')).toBe('')
+  })
+
+  it('numbers each focus request, so the same link followed again applies again', async () => {
+    apiMock.getScript.mockImplementation(async (id: string) => ({ script: { id, name: `Script ${id}`, version: '1.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } }))
+    const settle = async () => {
+      await flushPromises()
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushPromises()
+    }
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    await settle()
+    const editor = () => container.querySelector('[data-testid="script-editor"]')
+    expect(editor()?.getAttribute('data-focus-request')).toBe('1')
+    // The route echo drops the params; the target stays on the loaded script.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" />)
+    })
+    expect(editor()?.getAttribute('data-focus-request')).toBe('1')
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    expect(editor()?.getAttribute('data-focus-dataset')).toBe('orders')
+    expect(editor()?.getAttribute('data-focus-request')).toBe('2')
+    // Leaving for another script and coming back with a link still gives a new number.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-43" />)
+    })
+    await settle()
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    await settle()
+    expect(container.textContent).toContain('script-id:script-42')
+    expect(editor()?.getAttribute('data-focus-request')).toBe('3')
+  })
+
+  it('reports each new focus target once it holds it, so the route can drop the one-shot params', async () => {
+    let resolveScript: (value: unknown) => void = () => {}
+    apiMock.getScript.mockReturnValueOnce(new Promise(resolve => { resolveScript = resolve }))
+    const onFocusTargetTaken = vi.fn()
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" onFocusTargetTaken={onFocusTargetTaken} />)
+    })
+    // Reported as soon as the target is held, before the script has loaded, naming it.
+    expect(onFocusTargetTaken).toHaveBeenCalledTimes(1)
+    expect(onFocusTargetTaken).toHaveBeenCalledWith({ scriptId: 'script-42', dataSource: 'orders', parameter: undefined })
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" onFocusTargetTaken={onFocusTargetTaken} />)
+    })
+    await act(async () => resolveScript({ script: { id: 'script-42', name: 'Loaded Script', version: '2.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } }))
+    await flushPromises()
+    expect(onFocusTargetTaken).toHaveBeenCalledTimes(1)
+    // The same link followed again is a new request, reported again.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" onFocusTargetTaken={onFocusTargetTaken} />)
+    })
+    expect(onFocusTargetTaken).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a hosting page\'s editor open when the editor goes on with the saved script, as after a guided repair or Save and debug', async () => {
@@ -3590,7 +3713,7 @@ describe('ScriptsPage', () => {
     await flushPromises()
     await clickButton('Import')
 
-    const jmeterBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))!
+    const jmeterBtn = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))!
     await act(async () => { jmeterBtn.click() })
     await flushPromises()
     expect(container.querySelector('[data-testid="jmeter-import"]')).not.toBeNull()
@@ -3611,7 +3734,7 @@ describe('ScriptsPage', () => {
     await flushPromises()
     await clickButton('Import')
 
-    const sampleBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))!
+    const sampleBtn = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Request / Response Sample'))!
     await act(async () => { sampleBtn.click() })
     await flushPromises()
     expect(container.querySelector('[data-testid="sample-import"]')).not.toBeNull()
@@ -3769,7 +3892,7 @@ describe('ScriptsPage', () => {
     )
     expect(onReturn).not.toHaveBeenCalled()
     await vi.waitFor(() => {
-      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings')
+      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret bindings')
     }, { timeout: 5000 })
   })
 
@@ -3969,7 +4092,7 @@ describe('ScriptsPage', () => {
     expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
     expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull()
     await vi.waitFor(() => {
-      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings')
+      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret bindings')
     }, { timeout: 5000 })
   })
 
@@ -4054,6 +4177,65 @@ describe('ScriptsPage', () => {
       expect(editorEl?.getAttribute('data-retained-created-secrets')).toBe('JSON_SECRET')
     }, { timeout: 5000 })
   })
+
+  it('displays hierarchical folder paths, searches by ref key and folder path, inspects rows in Details, and opens Edit on double-click', async () => {
+    apiMock.listFolders.mockResolvedValueOnce({
+      folders: [
+        { id: 'folder-parent', name: 'Checkout', category: 'scripts', project_id: 'project-1' },
+        { id: 'folder-child', name: 'API', parent_id: 'folder-parent', category: 'scripts', project_id: 'project-1' },
+      ],
+      count: 2,
+    } as never)
+    apiMock.listScripts.mockResolvedValueOnce({
+      scripts: [
+        {
+          ...scriptRecord('script-nested', 'Order Placement', 'project-1'),
+          ref_key: 'CHK-SCR-0099-v2',
+          folder_id: 'folder-child',
+          associated_releases: [{ id: 'rel-1', name: 'PI31' }],
+        },
+        {
+          ...scriptRecord('script-other', 'Healthcheck Ping', 'project-1'),
+          ref_key: 'HLT-SCR-0001-v1',
+        },
+      ],
+      count: 2,
+    })
+
+    await act(async () => {
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+
+    const folderSelect = container.querySelector<HTMLSelectElement>('select.library-folder-filter')!
+    expect(Array.from(folderSelect.options).map(option => option.textContent)).toContain('Checkout / API')
+    expect(container.textContent).toContain('Checkout / API')
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => { setInputValue(searchInput, 'CHK-SCR-0099-v2') })
+    expect(container.textContent).toContain('Order Placement')
+    expect(container.textContent).not.toContain('Healthcheck Ping')
+
+    await act(async () => { setInputValue(searchInput, 'Checkout / API') })
+    expect(container.textContent).toContain('Order Placement')
+
+    const row = Array.from(container.querySelectorAll('tbody > tr')).find(candidate => candidate.textContent?.includes('Order Placement'))!
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    expect(rail.textContent).toContain('CHK-SCR-0099-v2')
+    expect(rail.textContent).toContain('Checkout / API')
+    expect(rail.textContent).toContain('PI31')
+
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(apiMock.getScript).toHaveBeenCalledWith('script-nested')
+  })
 })
 
 async function flushPromises() {
@@ -4101,7 +4283,7 @@ function setSelectValue(select: HTMLSelectElement, value: string) {
 }
 
 async function clickButton(label: string) {
-  const button = Array.from(document.querySelectorAll('button')).find(element => (['Create','Import','Record','Copy'].includes(label) ? element.querySelector('strong')?.textContent === label : element.textContent?.includes(label)))
+  const button = Array.from(document.querySelectorAll('button')).find(element => (['Create', 'Import', 'Record', 'Copy'].includes(label) ? element.querySelector('strong')?.textContent === label : element.getAttribute('aria-label') === label || element.textContent?.includes(label) || element.getAttribute('aria-label')?.includes(label)))
   expect(button).toBeTruthy()
   if (!button) {
     return

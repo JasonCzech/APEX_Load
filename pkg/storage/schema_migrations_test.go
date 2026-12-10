@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -17,13 +18,16 @@ func TestSQLiteSchemaStatusRecordsTheBaselineOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema status: %v", err)
 	}
-	if status.CurrentVersion != baselineSchemaVersion || status.AppliedVersion != baselineSchemaVersion || len(status.Applied) != 1 || len(status.Pending) != 0 {
+	releases := schemaReleasesFor(storeDialectSQLite)
+	head := releases[len(releases)-1]
+	if status.CurrentVersion != head.Version || status.AppliedVersion != head.Version || len(status.Applied) != len(releases) || len(status.Pending) != 0 {
 		t.Fatalf("schema status after init = %#v", status)
 	}
-	if row := status.Applied[0]; row.Name != baselineSchemaName || row.Fingerprint != baselineFingerprint(storeDialectSQLite) {
-		t.Fatalf("baseline ledger row = %#v", row)
+	for i, release := range releases {
+		if row := status.Applied[i]; row.Version != release.Version || row.Name != release.Name || row.Fingerprint != release.Fingerprint {
+			t.Fatalf("ledger row %d = %#v, want %#v", i, row, release)
+		}
 	}
-	firstAppliedAt := status.Applied[0].AppliedAt
 	if err := store.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}
@@ -37,8 +41,13 @@ func TestSQLiteSchemaStatusRecordsTheBaselineOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema status after reopen: %v", err)
 	}
-	if len(reopenedStatus.Applied) != 1 || !reopenedStatus.Applied[0].AppliedAt.Equal(firstAppliedAt) {
-		t.Fatalf("reopen changed the ledger: first=%#v reopened=%#v", status, reopenedStatus)
+	if len(reopenedStatus.Applied) != len(status.Applied) {
+		t.Fatalf("reopen changed ledger row count: first=%#v reopened=%#v", status, reopenedStatus)
+	}
+	for i := range status.Applied {
+		if !reopenedStatus.Applied[i].AppliedAt.Equal(status.Applied[i].AppliedAt) {
+			t.Fatalf("reopen changed ledger row %d AppliedAt: first=%#v reopened=%#v", i, status, reopenedStatus)
+		}
 	}
 }
 
@@ -63,12 +72,14 @@ func TestConfiguredStoreExposesSchemaStatus(t *testing.T) {
 		t.Fatalf("configured store %T does not expose schema status", store)
 	}
 	status, err := provider.SchemaStatus()
-	if err != nil || status.AppliedVersion != baselineSchemaVersion {
+	head := currentSchemaRelease(storeDialectSQLite)
+	if err != nil || status.AppliedVersion != head.Version {
 		t.Fatalf("configured schema status = %#v, %v", status, err)
 	}
 	info := store.(BackendInfoProvider).BackendInfo()
-	if info.MigrationVersion != currentSchemaVersionLabel() || info.MigrationVersion != "apexload.schema.v100" {
-		t.Fatalf("backend migration version = %q, want %q", info.MigrationVersion, currentSchemaVersionLabel())
+	wantLabel := fmt.Sprintf("apexload.schema.v%d", head.Version)
+	if info.MigrationVersion != currentSchemaVersionLabel() || info.MigrationVersion != wantLabel {
+		t.Fatalf("backend migration version = %q, want %q / %q", info.MigrationVersion, currentSchemaVersionLabel(), wantLabel)
 	}
 }
 
@@ -76,6 +87,7 @@ func TestConfiguredStoreExposesSchemaStatus(t *testing.T) {
 // baseline tests do not: a version above this build's and a baseline row
 // whose name changed.
 func TestSchemaLedgerRejectsNewerAndChangedReleases(t *testing.T) {
+	head := currentSchemaRelease(storeDialectSQLite).Version
 	tests := []struct {
 		name        string
 		version     int
@@ -83,7 +95,7 @@ func TestSchemaLedgerRejectsNewerAndChangedReleases(t *testing.T) {
 		fingerprint string
 		wantError   string
 	}{
-		{name: "newer", version: baselineSchemaVersion + 1, releaseName: "future", fingerprint: "future", wantError: "newer than supported version 100"},
+		{name: "newer", version: head + 1, releaseName: "future", fingerprint: "future", wantError: fmt.Sprintf("newer than supported version %d", head)},
 		{name: "changed", version: baselineSchemaVersion, releaseName: "changed", fingerprint: baselineFingerprint(storeDialectSQLite), wantError: "identity mismatch"},
 	}
 	for _, test := range tests {

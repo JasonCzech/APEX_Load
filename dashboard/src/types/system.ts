@@ -332,6 +332,7 @@ export interface SystemReadinessCheck {
 
 export interface SystemReadinessResponse {
   status: 'ready' | 'degraded' | 'not_ready' | string
+  reason?: string
   generated_at: string
   checks: SystemReadinessCheck[]
 }
@@ -371,4 +372,42 @@ export interface UsageAccountingSnapshotsResponse {
   count: number
   limit: number
   offset: number
+}
+
+export interface ControllerInstanceView {
+  id: string
+  internal_addr: string
+  build_version: string
+  build_commit: string
+  execution_slot: number | null
+  state: string
+  wrapping_key_status: string
+  load_score: number
+  load_components?: Record<string, number>
+  started_at: string
+  heartbeat_at: string
+  expires_at: string
+}
+
+export interface ControllerScaleStateView {
+  desired_slots: number
+  desired_replicas: number
+  held_desired_replicas: number
+  standbys: number
+  max_slots: number
+  draining_slots: number[]
+  manual_drain_slots: number[]
+  retired_slots: number[]
+  retiring_instance_id?: string
+  last_scale_out_at?: string
+  last_scale_in_at?: string
+  updated_at?: string
+}
+
+export interface ControllerInstancesResponse {
+  generated_at: string
+  scale_out_enabled?: boolean
+  autoscaling_enabled?: boolean
+  controllers: ControllerInstanceView[]
+  scale_state?: ControllerScaleStateView
 }

@@ -5,9 +5,12 @@ import ImportWorkflowGuide from './ImportWorkflowGuide';
 import ImportSaveConfirmation from './ImportSaveConfirmation';
 import ImportReviewTabs, { type ImportReviewTab } from './ImportReviewTabs';
 import DialogLayer from './ux/DialogLayer';
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger';
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider';
+import './ux/WorkspaceDataTable.css';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider';
-import { createPortal } from 'react-dom';
+import { dialogBackdropProps } from './dialogBackdropProps';
 import { type Folder, type StoredScript } from '../types';
 import { type ScriptDefinition } from '../types/scripts';
 import { type BrunoCollectionItem, type BrunoInspectResponse, type BrunoNativeDiagnostic, type BrunoNativeScriptCandidate, type BrunoSecretRequirement, type BrunoSupportMatrixResponse, type CommitBrunoImportResponse, type CommitBrunoNativeBatchResponse, type SecretBindingRequirement, type SecretBindingSelection, } from '../types/scriptImports';
@@ -42,7 +45,13 @@ import { readDroppedImportSources } from './droppedImportSources';
 import DropIngestOverlay from './DropIngestOverlay';
 import { describeAccepted, describeWorking, useDropIngestFeedback } from './dropIngestFeedback';
 import { ImportSettingsProvider, type SettingChange } from './ImportSettingsContext';
-import { usePublishReviewedImportScript } from './importRightRailState';
+import {
+  type ImportCoverageData,
+  useImportReviewRailHost,
+  usePublishImportCoverage,
+  usePublishImportReviewRail,
+  usePublishReviewedImportScript,
+} from './importRightRailState';
 import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable';
 import './BrunoImport.css';
 import { importWarningsText } from './importSaveWarnings';
@@ -271,10 +280,7 @@ function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDest
     const dialogRef = useRef<HTMLElement | null>(null);
     const closeButtonRef = useRef<HTMLButtonElement | null>(null);
     useModalDialog({ dialogRef, initialFocusRef: closeButtonRef, onClose });
-    return createPortal(<DialogLayer><div className="modal-overlay bruno-native-review-overlay" role="presentation" onClick={event => {
-            if (event.target === event.currentTarget)
-                onClose();
-        }}>
+    return <DialogLayer><div className="modal-overlay bruno-native-review-overlay" {...dialogBackdropProps(onClose)}>
       <section ref={dialogRef} className="modal-content bruno-native-review-dialog" role="dialog" aria-modal="true" aria-labelledby="bruno-native-review-dialog-title" aria-describedby="bruno-native-review-dialog-source">
         <h2 className="sr-only">{candidateSelected ? 'Review imported script' : 'Preview detected script'}</h2>
         <header className="bruno-native-review-dialog-header">
@@ -355,15 +361,15 @@ function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDest
           </section>
         </div>
         <footer className="bruno-native-review-dialog-footer">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
           {onEdit && (
             <button type="button" className="btn btn-primary" onClick={() => { onClose(); onEdit(); }}>
               Open in Visual Editor
             </button>
           )}
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </footer>
       </section>
-    </div></DialogLayer>, document.body);
+    </div></DialogLayer>;
 }
 function BrunoNativeSourceDialog({ candidate, importSessionId, projectId, loadSource, onClose, }: {
     candidate: BrunoNativeScriptCandidate;
@@ -391,10 +397,7 @@ function BrunoNativeSourceDialog({ candidate, importSessionId, projectId, loadSo
         });
         return () => { cancelled = true; };
     }, [candidate.candidate_id, candidate.source_path, importSessionId, loadSource, projectId]);
-    return createPortal(<DialogLayer><div className="modal-overlay bruno-native-review-overlay" role="presentation" onClick={event => {
-            if (event.target === event.currentTarget)
-                onClose();
-        }}>
+    return <DialogLayer><div className="modal-overlay bruno-native-review-overlay" {...dialogBackdropProps(onClose)}>
       <section ref={dialogRef} className="modal-content bruno-native-review-dialog bruno-native-source-dialog" role="dialog" aria-modal="true" aria-labelledby="bruno-native-source-dialog-title" aria-describedby="bruno-native-source-dialog-source">
         <h2 className="sr-only">Inspect source API</h2>
         <header className="bruno-native-review-dialog-header">
@@ -418,7 +421,7 @@ function BrunoNativeSourceDialog({ candidate, importSessionId, projectId, loadSo
           <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </footer>
       </section>
-    </div></DialogLayer>, document.body);
+    </div></DialogLayer>;
 }
 function SkippedFilesList({ files, total }: {
     files: ReadonlyArray<{ path: string; reason: string }>;
@@ -564,6 +567,7 @@ function sameInitialFileList(left: readonly File[], right: readonly File[]): boo
 }
 export default function BrunoImport({ initialFiles, initialOutputMode, projectId, folderId, onFolderChange, destinationFolderManagedExternally = false, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
     const api = useApi();
+    const hasTopbar = useHasTopbarContributionProvider();
     // The surface's destination, shown here when the surface manages it.
     const externalDestination = useImportDestination();
     const externalDestinationLabel = useImportDestinationLabel();
@@ -602,7 +606,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const [creatingFolder, setCreatingFolder] = useState(false);
     const [folderCreationAccess, setFolderCreationAccess] = useState<FolderCreationAccess>(projectId ? 'checking' : 'denied');
     const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
-    const [nativeCandidatePage, setNativeCandidatePage] = useState(0);
+    const [nativeCandidateLimit, setNativeCandidateLimit] = useState(NATIVE_CANDIDATE_PAGE_SIZE);
     const [nativeCandidateSort, setNativeCandidateSort] = useState<{
         key: NativeCandidateSortKey;
         direction: 'asc' | 'desc';
@@ -624,6 +628,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null);
     // Shared assets › Secrets open over the review, which keeps its place.
     const [secretsOpen, setSecretsOpen] = useState(false);
+  const [sharedAssetsSection, setSharedAssetsSection] = useState<'secrets' | 'test-data'>('secrets');
     const [committed, setCommitted] = useState<CommitBrunoImportResponse | null>(null);
     // Project secrets the saved scripts still need a value for: as the server
     // reported at save, or as re-checked for that save when Secrets closed.
@@ -691,7 +696,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         setSourceDropError('');
         setNativeReviewCandidateId(null);
         setCredentialDestinationState({});
-        setNativeCandidatePage(0);
+        setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE);
         setNativeFindingPage(0);
         return next;
     }, []);
@@ -861,6 +866,47 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const reviewedRuntime = runtimeEdits.sessionId && runtimeEdits.sessionId === inspection?.import_session_id ? runtimeEdits.candidates : {};
     // The evidence tabs show the request as its applied runtime edits leave it.
     const evidenceScript = evidenceCandidate ? reviewedRuntime[evidenceCandidate.candidate_id]?.script ?? evidenceCandidate.script : null;
+    const railHost = useImportReviewRailHost();
+    const offloadToRail = railHost.hosted;
+    const brunoCoverageData = useMemo<ImportCoverageData | null>(() => {
+        if (!support) return null;
+        return {
+            subtitle: 'Native HTTP API batch conversion from Bruno & OpenCollection bundles',
+            supportedProtocols: support.request_types?.length ? support.request_types : ['HTTP / REST'],
+            sections: [
+                {
+                    key: 'formats',
+                    tone: 'success',
+                    title: 'Supported source formats',
+                    unitSingular: 'format',
+                    unitPlural: 'formats',
+                    preview: (support.source_formats || ['OpenCollection YAML', '.bru requests']).join(', '),
+                    items: (support.source_formats || []).map((format, index) => ({
+                        id: `fmt-${index}`,
+                        label: format,
+                        detail: 'Converted into deterministic native HTTP script candidates',
+                    })),
+                },
+                ...(support.intentional_extensions?.length ? [{
+                    key: 'extensions',
+                    tone: 'info' as const,
+                    title: 'Translated extensions & hooks',
+                    unitSingular: 'extension',
+                    unitPlural: 'extensions',
+                    preview: support.intentional_extensions.slice(0, 3).join(', '),
+                    items: support.intentional_extensions.map((ext, index) => ({
+                        id: `ext-${index}`,
+                        label: ext,
+                    })),
+                }] : []),
+            ],
+            notes: typeof support.retention?.advisory === 'string' && support.retention.advisory
+                ? [support.retention.advisory]
+                : undefined,
+        };
+    }, [support]);
+    usePublishImportCoverage(brunoCoverageData);
+
     usePublishReviewedImportScript(
         evidenceScript ?? evidenceCandidate?.script ?? nativeCandidates[0]?.script ?? null,
         activeInspectionTab === 'data' ? 'parameter-data' : 'imported-metadata',
@@ -901,10 +947,17 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         });
     }, [nativeCandidateSort, nativeCandidates, apiSearch, apiFilter, inspection?.shared_values, sharedValueSelections, inputBindings, selectedCandidateIds, credentialDestinationState]);
     const selectedCandidateIdSet = useMemo(() => new Set(selectedCandidateIds), [selectedCandidateIds]);
-    const nativeCandidatePageCount = Math.max(1, Math.ceil(sortedNativeCandidates.length / NATIVE_CANDIDATE_PAGE_SIZE));
-    const safeNativeCandidatePage = Math.min(nativeCandidatePage, nativeCandidatePageCount - 1);
-    const nativeCandidatePageStart = safeNativeCandidatePage * NATIVE_CANDIDATE_PAGE_SIZE;
-    const visibleNativeCandidates = useMemo(() => sortedNativeCandidates.slice(nativeCandidatePageStart, nativeCandidatePageStart + NATIVE_CANDIDATE_PAGE_SIZE), [nativeCandidatePageStart, sortedNativeCandidates]);
+    const visibleNativeCandidates = useMemo(() => sortedNativeCandidates.slice(0, nativeCandidateLimit), [nativeCandidateLimit, sortedNativeCandidates]);
+    const hasMoreNativeCandidates = visibleNativeCandidates.length < sortedNativeCandidates.length;
+    const loadMoreNativeCandidates = useCallback(() => {
+        setNativeCandidateLimit(current => Math.min(sortedNativeCandidates.length, current + NATIVE_CANDIDATE_PAGE_SIZE));
+    }, [sortedNativeCandidates.length]);
+    const { scrollRef: nativeTableWrapRef, handleScroll: handleNativeTableScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+        hasMore: hasMoreNativeCandidates,
+        loading: false,
+        onLoadMore: loadMoreNativeCandidates,
+        contentCount: visibleNativeCandidates.length,
+    });
     const nativeReviewCandidate = useMemo(() => nativeCandidates.find(candidate => candidate.candidate_id === nativeReviewCandidateId) || null, [nativeCandidates, nativeReviewCandidateId]);
     const nativeSourceCandidate = useMemo(() => nativeCandidates.find(candidate => candidate.candidate_id === nativeSourceCandidateId) || null, [nativeCandidates, nativeSourceCandidateId]);
     const destinationFolderOptions = useMemo(() => brunoDestinationFolderOptions(folders), [folders]);
@@ -1453,6 +1506,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             setSetupOpen(false);
             setApiSearch('');
             setApiFilter('all');
+            setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE);
             // The protected Bruno session already contains the operator-authored
             // runtime values. A suggested logical name is review information, not an
             // implicit instruction to replace that value with an unconfigured secret
@@ -1650,7 +1704,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         onClose?.();
     };
     const sortNativeCandidates = (key: NativeCandidateSortKey) => {
-        setNativeCandidatePage(0);
+        setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE);
         setNativeCandidateSort(previous => previous.key === key
             ? { key, direction: previous.direction === 'asc' ? 'desc' : 'asc' }
             : { key, direction: 'asc' });
@@ -1662,21 +1716,112 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         {label}{indicator}
       </button>);
     };
+    usePublishImportReviewRail(
+        'host',
+        offloadToRail && inspection
+            ? {
+                active: true,
+                activeReviewTab: activeInspectionTab,
+                readiness: {
+                    tone: committed
+                        ? 'ready'
+                        : replayBlocked || !canCommit
+                            ? 'warning'
+                            : 'ready',
+                    headline: committed
+                        ? 'Batch saved to script library'
+                        : canCommit
+                            ? 'Ready for atomic draft save'
+                            : `${countLabel(saveBlockers.length, 'requirement')} before save`,
+                    summaryText: `${selectedNativeCandidates.length} of ${countLabel(nativeCandidates.length, 'API')} selected · Replay: ${protectedSessionExpired ? 'Session expired' : replayBlocked ? 'Blocked' : 'Ready for validation'}`,
+                    blockers: readiness.findingsToResolve,
+                    credentialsToConfigure: readiness.secretsNotConfigured,
+                    requiredDataCount: readiness.inputsUnresolved,
+                    onSelectReview: () => goToReviewTab('review'),
+                    onSelectCredentials: () => goToReviewTab('credentials'),
+                    onSelectData: () => goToReviewTab('data'),
+                },
+                sessionExpiry: protectedSessionLabel && !committed
+                    ? {
+                        label: protectedSessionLabel,
+                        expired: protectedSessionExpired,
+                    }
+                    : undefined,
+                destination: (
+                    <p className="import-review-rail-dest-summary">{readiness.destination}</p>
+                ),
+                saveDisabledReason: !committed && !canCommit && saveBlockers.length > 0
+                    ? saveBlockers[0]
+                    : null,
+                referenceSection: {
+                    extraContent: (
+                        <div className="import-review-rail-bruno-meta">
+                            <p><strong>{inspection.result.collection.name}</strong> · {formatBytes(inspection.result.manifest.total_bytes)}</p>
+                            <p>Fidelity: {inspection.result.fidelity.status} · Compatibility: {inspection.result.fidelity.compatibility}</p>
+                            {conversionLimits.length > 0 && (
+                                <p>Limits: {conversionLimits.join(', ')}</p>
+                            )}
+                        </div>
+                    ),
+                },
+            }
+            : null,
+        [
+            offloadToRail,
+            Boolean(inspection),
+            activeInspectionTab,
+            Boolean(committed),
+            replayBlocked,
+            canCommit,
+            saveBlockers.length,
+            saveBlockers[0],
+            selectedNativeCandidates.length,
+            nativeCandidates.length,
+            protectedSessionExpired,
+            protectedSessionLabel,
+            readiness.findingsToResolve,
+            readiness.secretsNotConfigured,
+            readiness.inputsUnresolved,
+            readiness.destination,
+            inspection?.result.collection.name,
+            inspection?.result.manifest.total_bytes,
+            inspection?.result.fidelity.status,
+            inspection?.result.fidelity.compatibility,
+            conversionLimits.join(','),
+        ],
+    );
+
+    const saveConfirmationNode = (
+      <ImportSaveConfirmation
+        result={committed ? { scripts: committed.scripts.map(storedScriptFromDefinition), ...(committed.warnings?.length ? { warnings: committed.warnings } : {}), ...(committed.script_warnings ? { scriptWarnings: committed.script_warnings } : {}) } : null}
+        recentName={inspection?.result.collection.name || undefined}
+        onImportMore={() => { selectFiles([]); fileInputRef.current?.click(); }}
+        onOpen={saved => onImported?.(saved)}
+        disabled={operationBusy}
+        onCreateScenario={scenario.available && committed ? () => void scenario.create(inspection?.result.collection.name || 'Imported Bruno collection', committed.scripts.map(storedScriptFromDefinition)) : undefined}
+        scenarioBusy={scenario.busy}
+        scenarioError={committed ? scenario.errorFor(committed.scripts.map(storedScriptFromDefinition)) : ''}
+      />
+    );
+
     return (<div className="bruno-import">
+      {offloadToRail && saveConfirmationNode}
       <header className="bruno-import-header">
         <div>
-          <span className="bruno-kicker">{'Native API conversion'}</span>
-          <h2>{importSourceName('bruno')}</h2>
-          <p>{'Convert every HTTP API in an OpenCollection YAML folder into its own native APEX script.'}</p>
+          {(!offloadToRail || !inspection) && <span className="bruno-kicker">{'Native API conversion'}</span>}
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>{importSourceName('bruno')}</h2>
+          {(!offloadToRail || !inspection) && (
+            <p>{'Convert every HTTP API in an OpenCollection YAML folder into its own native APEX script.'}</p>
+          )}
         </div>
         {onClose && <button className="btn btn-secondary" onClick={close}>Back</button>}
       </header>
 
+      {(!offloadToRail || !inspection) && (
+        <ImportWorkflowGuide stage={committed ? 'saved' : inspection ? 'review' : 'source'}/>
+      )}
 
-
-      <ImportWorkflowGuide stage={committed ? 'saved' : inspection ? 'review' : 'source'}/>
-
-      {protectedSessionLabel && !committed && (<div className={`bruno-preflight ${protectedSessionExpired ? 'warning' : ''}`} role={protectedSessionExpired ? 'alert' : 'status'}>
+      {protectedSessionLabel && !committed && (!offloadToRail || !railHost.reviewPanelVisible || protectedSessionExpired) && (<div className={`bruno-preflight ${protectedSessionExpired ? 'warning' : ''}`} role={protectedSessionExpired ? 'alert' : 'status'}>
           {protectedSessionLabel}
         </div>)}
 
@@ -1716,7 +1861,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
           {files.length > 0 && <span className="bruno-stat">{files.length} file{files.length === 1 ? '' : 's'} · {formatBytes(selectedBytes)}</span>}
         </div>
         {sourceDropError && <div className="settings-error" role="alert">{sourceDropError}</div>}
-        <div className="bruno-source-actions">
+        <div className="bruno-source-actions" data-help-topic="import.bruno_source">
           <button className="btn btn-secondary" disabled={loading} onClick={() => fileInputRef.current?.click()}>Choose files or archive</button>
           <button className="btn btn-secondary" disabled={loading} onClick={() => directoryInputRef.current?.click()}>Choose collection directory</button>
           {files.length > 0 && <button className="btn btn-ghost" disabled={loading} onClick={() => selectFiles([])}>Clear</button>}
@@ -1843,11 +1988,11 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                         Select all
                       </label>
                     </div>
-                    <div className="bruno-review-toolbar"><label>Find API<input type="search" autoComplete="off" value={apiSearch} onChange={event => { setApiSearch(event.target.value); setNativeCandidatePage(0); }}/></label><label>Readiness<select value={apiFilter} onChange={event => { setApiFilter(event.target.value); setNativeCandidatePage(0); }}><option value="all">All APIs</option><option value="review">Conversion review</option><option value="blocked">Needs configuration</option><option value="ready">No detected requirements</option></select></label><button type="button" className="btn btn-secondary" onClick={() => setNativeCandidateSort({ key: 'sequence', direction: 'asc' })}>Sort by Bruno sequence</button><span>{sortedNativeCandidates.length} matching · {selectedNativeCandidates.length} selected across all pages</span></div>
+                    <div className="bruno-review-toolbar"><label>Find API<input type="search" autoComplete="off" value={apiSearch} onChange={event => { setApiSearch(event.target.value); setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); }}/></label><label>Readiness<select value={apiFilter} onChange={event => { setApiFilter(event.target.value); setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); }}><option value="all">All APIs</option><option value="review">Conversion review</option><option value="blocked">Needs configuration</option><option value="ready">No detected requirements</option></select></label><button type="button" className="btn btn-secondary" onClick={() => { setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); setNativeCandidateSort({ key: 'sequence', direction: 'asc' }); }}>Sort by Bruno sequence</button><span>{sortedNativeCandidates.length} matching · {selectedNativeCandidates.length} selected across all pages</span></div>
                     <p>Selection covers the entire collection, including filtered-out APIs. Display sorting does not change saved Bruno sequence.</p>
                     {sortedNativeCandidates.length === 0 && <p role="status">No APIs match these filters.</p>}
-                    <div className="bruno-native-table-wrap" role="region" aria-label="API selection table; scroll horizontally for details" tabIndex={0}>
-                      <table className="bruno-native-table">
+                    <div ref={nativeTableWrapRef} onScroll={handleNativeTableScroll} className="bruno-native-table-wrap workspace-table-scroll" role="region" aria-label="API selection table; scroll horizontally for details" tabIndex={0}>
+                      <table className="bruno-native-table workspace-data-table" data-table-pagination="off">
                         <thead>
                           <tr>
                             <th><span className="sr-only">Selected</span></th>
@@ -1855,7 +2000,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                             <th aria-sort={nativeCandidateSort.key === 'script' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Script name', 'script')}</th>
                             <th aria-sort={nativeCandidateSort.key === 'request' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Request', 'request')}</th>
                             <th aria-sort={nativeCandidateSort.key === 'status' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Status', 'status')}</th>
-                            <th aria-sort={nativeCandidateSort.key === 'details' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Details', 'details')}</th>
+                            <th className="workspace-col-actions" aria-sort={nativeCandidateSort.key === 'details' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Details', 'details')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1920,7 +2065,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
 
                                 </td>
                                 <td><span className={`bruno-native-status ${status}`}>{statusLabel}</span><small>{countLabel(reviewFindings.length, 'conversion review')} · {countLabel(missingVariableCount, 'missing input')} · {countLabel(secretCount, 'secret binding')}</small></td>
-                                <td>
+                                <td className="workspace-col-actions">
                                   <button type="button" className="btn btn-ghost bruno-native-review-button" aria-haspopup="dialog" aria-label={selected
                             ? `Review ${candidate.source_path}`
                             : `Preview ${candidate.source_path}; not selected for import`} onClick={() => setNativeReviewCandidateId(candidate.candidate_id)}>
@@ -1932,23 +2077,41 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                         </tbody>
                       </table>
                     </div>
-                    {nativeCandidatePageCount > 1 && (<nav className="bruno-native-table-pagination" aria-label="Native scripts table pages">
-                        <span aria-live="polite">
-                          Showing {nativeCandidatePageStart + 1}–{Math.min(sortedNativeCandidates.length, nativeCandidatePageStart + visibleNativeCandidates.length)} of {sortedNativeCandidates.length} matching scripts. Page {safeNativeCandidatePage + 1} of {nativeCandidatePageCount}.
-                        </span>
-                        <div role="group" aria-label="Native scripts page controls">
-                          <button type="button" className="btn btn-secondary btn-sm" disabled={safeNativeCandidatePage === 0} onClick={() => setNativeCandidatePage(Math.max(0, safeNativeCandidatePage - 1))}>
-                            Previous {NATIVE_CANDIDATE_PAGE_SIZE}
-                          </button>
-                          <button type="button" className="btn btn-secondary btn-sm" disabled={safeNativeCandidatePage >= nativeCandidatePageCount - 1} onClick={() => setNativeCandidatePage(Math.min(nativeCandidatePageCount - 1, safeNativeCandidatePage + 1))}>
-                            Next {NATIVE_CANDIDATE_PAGE_SIZE}
-                          </button>
-                        </div>
-                      </nav>)}
+                    {sortedNativeCandidates.length > NATIVE_CANDIDATE_PAGE_SIZE && (<p className="bruno-native-table-pagination" role="status" aria-live="polite">
+                        Showing {visibleNativeCandidates.length} of {sortedNativeCandidates.length} matching scripts
+                      </p>)}
                   </article>
               </section>
 
-              <ImportReviewTabs idPrefix="bruno-inspection" active={activeInspectionTab} onChange={setActiveInspectionTab} counts={{ review: readiness.findingsToResolve, credentials: readiness.secretsNotConfigured, data: readiness.inputsUnresolved }}>
+              <ImportReviewTabs
+                idPrefix="bruno-inspection"
+                active={activeInspectionTab}
+                onChange={setActiveInspectionTab}
+                counts={{ review: readiness.findingsToResolve, credentials: readiness.secretsNotConfigured, data: readiness.inputsUnresolved }}
+                actions={offloadToRail && !committed ? (
+                  <div className="script-import-review-actions" role="group" aria-label="Bruno import actions">
+                    {onEdit && evidenceCandidate && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={loading || runtimeSettingsEditing}
+                        onClick={() => onEdit(evidenceScript ?? evidenceCandidate.script)}
+                      >
+                        Open in Visual Editor
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={!canCommit}
+                      aria-describedby={!canCommit && saveBlockers.length > 0 ? 'bruno-save-blockers' : undefined}
+                      onClick={() => void commit()}
+                    >
+                      {commitButtonLabel}
+                    </button>
+                  </div>
+                ) : undefined}
+              >
 
               <section className="bruno-tab-panel" id="bruno-inspection-panel-review" hidden={activeInspectionTab !== 'review'}>
                   <h3 className="sr-only">Conversion acknowledgements</h3>
@@ -2074,6 +2237,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                       </dl>
                     </article>
                   </section>
+                  {!offloadToRail && (
                   <section className="bruno-card bruno-validation-guidance" aria-labelledby="bruno-validation-guidance-title">
                     <div className="bruno-card-heading">
                       <div>
@@ -2120,6 +2284,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                       </li>
                     </ol>
                   </section>
+                  )}
 
                   <details className="bruno-card"><summary>Automatically handled source protection</summary>
                     <p>These events describe source sanitization. Credential values still needed before replay are listed in Credentials.</p>
@@ -2146,9 +2311,11 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                             Save failed: {error}
                           </div>)}
                       </div>
-                      <button className="btn btn-primary" disabled={!canCommit} aria-describedby={!canCommit && saveBlockers.length > 0 ? 'bruno-save-blockers' : undefined} onClick={() => void commit()}>
-                        {commitButtonLabel}
-                      </button>
+                      {!offloadToRail && (
+                        <button className="btn btn-primary" disabled={!canCommit} aria-describedby={!canCommit && saveBlockers.length > 0 ? 'bruno-save-blockers' : undefined} onClick={() => void commit()}>
+                          {commitButtonLabel}
+                        </button>
+                      )}
                     </section>)}
               </section>
               <section className="bruno-tab-panel" id="bruno-inspection-panel-credentials" hidden={activeInspectionTab !== 'credentials'}>
@@ -2156,7 +2323,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                       <h3>Credentials</h3>
                       <p>Configure missing values now, or configure later — replay stays blocked until the selected bindings have usable values.</p>
                       {projectId && <button className="btn btn-secondary" type="button" onClick={() => setSecretsOpen(true)}>Open Secrets</button>}
-                      <SecretBindingReview ref={credentialReviewRef} requirements={credentialRequirements} reviewGeneration={credentialReviewIdentity} disabled={loading || creatingFolder || protectedSessionExpired} projectId={projectId} sourceSecretSessionExpiresAt={inspection?.expires_at} sourceMigrationAllowed={sourceMigrationAvailable} externalSourceMigrationSelected={migrateSecrets} onExternalSourceMigrationChange={setMigrateSecrets} onApply={applyCredentialBindings} onPreparedChange={setPreparedSecrets} onRequirementDestinationStateChange={setCredentialDestinationState} onProjectSecretsConfigured={handleProjectSecretsConfigured}/>
+                      <SecretBindingReview inlineEditing={offloadToRail} ref={credentialReviewRef} requirements={credentialRequirements} reviewGeneration={credentialReviewIdentity} disabled={loading || creatingFolder || protectedSessionExpired} projectId={projectId} sourceSecretSessionExpiresAt={inspection?.expires_at} sourceMigrationAllowed={sourceMigrationAvailable} externalSourceMigrationSelected={migrateSecrets} onExternalSourceMigrationChange={setMigrateSecrets} onApply={applyCredentialBindings} onPreparedChange={setPreparedSecrets} onRequirementDestinationStateChange={setCredentialDestinationState} onProjectSecretsConfigured={handleProjectSecretsConfigured}/>
                       {projectSecretsConfiguredForReview && (<div className="bruno-preflight" role="status">
                           Project-secret values configured during this review remain in Project Secrets independently of script saving.
                           {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
@@ -2167,9 +2334,12 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                       {secretsStillUnset
                         ? <><p>Replay stays blocked until each of these has a value.</p><ul>{secretsStillUnset.map(name => <li key={name}><code>{name}</code></li>)}</ul></>
                         : <p>The saved scripts’ project secrets could not be checked. Open Secrets to confirm each one has a value before a run.</p>}
-                      {projectId && <button className="btn btn-secondary" type="button" onClick={() => setSecretsOpen(true)}>Open Secrets</button>}
+                      {projectId && <button className="btn btn-secondary" type="button" onClick={() => { setSharedAssetsSection('secrets'); setSecretsOpen(true); }}>Open Secrets</button>}
                     </section>)}
-                  {secretsOpen && projectId && <SharedAssetsDialog projectId={projectId} section="secrets" onClose={() => {
+                  {committed && !readiness.secretsUnknown && readiness.secretsNotConfigured === 0 && (
+                    <p className="import-review-empty">All credential bindings for the saved batch are configured. Use Open Secrets to manage secret values.</p>
+                  )}
+                  {secretsOpen && projectId && <SharedAssetsDialog projectId={projectId} section={sharedAssetsSection} onClose={() => {
                     setSecretsOpen(false)
                     // Back in the review: the secrets as they are now.
                     if (committed)
@@ -2187,8 +2357,11 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
               </section>
 
               <section className="bruno-tab-panel" id="bruno-inspection-panel-data" hidden={activeInspectionTab !== 'data'}>
-                  {!committed && <BrunoDataReview key={inspection.import_session_id} candidates={selectedNativeCandidates} shared={inspection.shared_values} values={sharedValueSelections} onChange={setSharedValueSelections} bindings={inputBindings} onBindingsChange={handleInputBindingsChange} previous={inspection.previous_inputs} loadDataPools={loadDataPools} projectSecrets={projectSecrets} environments={inspection.result.environments} onInspect={setNativeSourceCandidateId} onCredentials={() => goToReviewTab('credentials')} disabled={loading || protectedSessionExpired}/>}
+                  {!committed && <BrunoDataReview key={inspection.import_session_id} candidates={selectedNativeCandidates} shared={inspection.shared_values} values={sharedValueSelections} onChange={setSharedValueSelections} bindings={inputBindings} onBindingsChange={handleInputBindingsChange} previous={inspection.previous_inputs} loadDataPools={loadDataPools} projectSecrets={projectSecrets} environments={inspection.result.environments} onInspect={setNativeSourceCandidateId} onCredentials={() => goToReviewTab('credentials')} onOpenSharedAssets={projectId ? section => { setSharedAssetsSection(section); setSecretsOpen(true); } : undefined} disabled={loading || protectedSessionExpired}/>}
                   {!committed && <BrunoGeneratedValues groups={generatedValueGroups} choices={generatedValueChoices} onChange={setGeneratedValueChoices} disabled={loading || protectedSessionExpired}/>}
+                  {committed && (
+                    <p className="import-review-empty">Variables and data bindings were applied when the batch was saved. Open a saved script in Author to adjust parameters or data pools.</p>
+                  )}
               </section>
               {(['runtime', 'dsl', 'source'] as const).map(section => <section key={section} className="bruno-tab-panel" id={`bruno-inspection-panel-${section}`} hidden={activeInspectionTab !== section}>
                 {/* The runtime panel stays mounted, hidden, while it holds an unapplied edit, so leaving the tab keeps the edit. */}
@@ -2197,7 +2370,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                       {/* The runtime editor is keyed by the API, so changing it while an edit is held would drop the edit. */}
                       <div className="bruno-review-toolbar">
                         <label className="bruno-evidence-picker">API<select value={evidenceCandidate.candidate_id} disabled={runtimeSettingsEditing} aria-describedby={runtimeSettingsEditing ? `bruno-evidence-picker-held-${section}` : undefined} onChange={event => setEvidenceCandidateId(event.target.value)}>{nativeCandidates.map(candidate => <option key={candidate.candidate_id} value={candidate.candidate_id}>{candidate.source_path}</option>)}</select></label>
-                        {onEdit && !committed && (section === 'runtime' || section === 'dsl') && (
+                        {!offloadToRail && onEdit && !committed && (section === 'runtime' || section === 'dsl') && (
                           <button type="button" className="btn btn-secondary btn-sm" disabled={loading || runtimeSettingsEditing} onClick={() => onEdit(evidenceScript ?? evidenceCandidate.script)}>
                             Open in Visual Editor
                           </button>
@@ -2206,7 +2379,14 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                       {runtimeSettingsEditing && <p className="form-hint" id={`bruno-evidence-picker-held-${section}`}>Apply or cancel the runtime settings edit before choosing another API.</p>}
                       {section === 'runtime'
                         ? <>
-                          <BrunoRuntimeSettings candidate={{ ...evidenceCandidate, script: evidenceScript ?? evidenceCandidate.script }} scriptName={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name} limits={conversionLimits} onReview={() => goToReviewTab('review')}/>
+                          {offloadToRail && !committed ? (
+                            <details className="bruno-card bruno-runtime-summary-details">
+                              <summary>Inherited Bruno request summary ({evidenceCandidate.source_path})</summary>
+                              <BrunoRuntimeSettings candidate={{ ...evidenceCandidate, script: evidenceScript ?? evidenceCandidate.script }} scriptName={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name} limits={conversionLimits} onReview={() => goToReviewTab('review')}/>
+                            </details>
+                          ) : (
+                            <BrunoRuntimeSettings candidate={{ ...evidenceCandidate, script: evidenceScript ?? evidenceCandidate.script }} scriptName={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name} limits={conversionLimits} onReview={() => goToReviewTab('review')}/>
+                          )}
                           {!committed && <ImportSettingsProvider key={`${inspection.import_session_id}:${evidenceCandidate.candidate_id}`} script={evidenceScript ?? evidenceCandidate.script} identity={evidenceCandidate.candidate_id} disabled={loading || protectedSessionExpired} onBusyChange={setRuntimeSettingsEditing} onChangesApplied={changes => recordRuntimeEdit(inspection.import_session_id || '', evidenceCandidate.candidate_id, changes)} onApplied={result => recordRuntimeEdit(inspection.import_session_id || '', evidenceCandidate.candidate_id, [], result.script)}>
                             <ImportRuntimeSettingsTable script={evidenceScript ?? evidenceCandidate.script} scriptLabel={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name}/>
                           </ImportSettingsProvider>}
@@ -2224,11 +2404,11 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
           {nativeSourceCandidate && (<BrunoNativeSourceDialog candidate={nativeSourceCandidate} importSessionId={inspection.import_session_id || ''} projectId={projectId || ''} loadSource={api.getBrunoImportSessionSource} onClose={() => setNativeSourceCandidateId(null)}/>)}
         </>)}
 
-      <ImportSaveConfirmation result={committed ? { scripts: committed.scripts.map(storedScriptFromDefinition), ...(committed.warnings?.length ? { warnings: committed.warnings } : {}), ...(committed.script_warnings ? { scriptWarnings: committed.script_warnings } : {}) } : null} recentName={inspection?.result.collection.name || undefined} onImportMore={() => { selectFiles([]); fileInputRef.current?.click(); }} onOpen={saved => onImported?.(saved)} disabled={operationBusy} onCreateScenario={scenario.available && committed ? () => void scenario.create(inspection?.result.collection.name || 'Imported Bruno collection', committed.scripts.map(storedScriptFromDefinition)) : undefined} scenarioBusy={scenario.busy} scenarioError={committed ? scenario.errorFor(committed.scripts.map(storedScriptFromDefinition)) : ''}/>
+      {!offloadToRail && saveConfirmationNode}
 
 
 
-      {committed && true && isNativeCommitResponse(committed) && (<section className="bruno-card bruno-committed">
+      {committed && !offloadToRail && isNativeCommitResponse(committed) && (<section className="bruno-card bruno-committed">
           <div className="bruno-card-heading">
             <div>
               <span className="bruno-kicker">Native batch saved</span>

@@ -1273,7 +1273,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps monotone h2 -> h3 -> h4 headings without skipping h4 on single-panel Errors & logging', async () => {
+  it('keeps monotone h2 -> h3 -> h4 -> h5 headings without skipping h4 on Errors, logging & diagnostics panels', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = requestUrl(input)
       if (url.includes('/runtime-settings')) {
@@ -1306,7 +1306,7 @@ describe('GroupRuntimeSettingsDialog', () => {
 
     const headings = Array.from(dialog.querySelectorAll<HTMLHeadingElement>('h2, h3, h4, h5, h6'))
       .map(el => Number(el.tagName.slice(1)))
-    expect(headings).toEqual([2, 3, 4])
+    expect(headings).toEqual([2, 3, 4, 5, 4])
   })
 
   it('keeps monotone h2 -> h3 -> h4 headings without skipping h4 on single-panel Java VUser groups', async () => {
@@ -1439,5 +1439,71 @@ describe('GroupRuntimeSettingsDialog', () => {
     const diagnosticsBrowserPanel = dialog.querySelector('[data-override-panel="browser"]')!
     expect(diagnosticsBrowserPanel.querySelector('h4')?.textContent).toContain('Browser (Playwright)')
     expect(Array.from(diagnosticsBrowserPanel.querySelectorAll('.runtime-protocol-override-subheading')).every(h => h.tagName === 'H5')).toBe(true)
+  })
+
+  it('shows script transaction_sla and emitting_transaction_names in Transaction SLAs and saves partial override', async () => {
+    let patchBody: { runtime_settings: RuntimeSettingsOverride & RuntimeOverrideFieldsExtension; fields: string[]; expected_revision: string } | undefined
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings') && init?.method === 'PATCH') {
+        patchBody = JSON.parse(String(init.body))
+        return jsonResponse({})
+      }
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({
+          test_id: 'run-tx-sla',
+          group: 'Buyers',
+          group_index: 0,
+          script_id: 'script-tx-sla',
+          script_name: 'Checkout',
+          protocol: 'http',
+          status: 'QUEUED',
+          editable: true,
+          revision: 'sha256:tx-sla',
+          editable_fields: ['transaction_sla'],
+          emitting_transaction_names: ['Login', 'Browse'],
+          script_settings: {
+            transaction_sla: {
+              default_threshold_ms: 2000,
+              transactions: { Login: { threshold_ms: 500, required_met_pct: 99 } },
+            },
+          },
+          runtime_settings: {},
+          effective_settings: {},
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    }))
+
+    await act(async () => {
+      root.render(<GroupRuntimeSettingsDialog testId="run-tx-sla" groupName="Buyers" onClose={() => {}} onSaved={() => {}} />)
+    })
+    await flush()
+
+    const dialog = document.body.querySelector<HTMLElement>('.group-run-settings-dialog')!
+    openRuntimeView(dialog, 'errors_logging_diagnostics')
+    await flush()
+
+    const loginRow = dialog.querySelector<HTMLTableRowElement>('tr[data-sla-override-row="Login"]')!
+    expect(loginRow.textContent).toContain('≤ 500 ms · 99%')
+
+    const input = loginRow.querySelector<HTMLInputElement>('input[aria-label="Override target (s) for Login"]')!
+    await act(async () => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '0.35')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.blur()
+    })
+
+    const saveBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Save to run')!
+    await act(async () => saveBtn.click())
+    await flush()
+
+    expect(patchBody?.fields).toEqual(['transaction_sla'])
+    expect(patchBody?.runtime_settings.override_fields).toEqual(['transaction_sla.transactions.Login'])
+    expect(patchBody?.runtime_settings.transaction_sla).toEqual({
+      transactions: { Login: { threshold_ms: 350 } },
+    })
   })
 })

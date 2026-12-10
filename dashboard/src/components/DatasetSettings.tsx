@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { ScriptDataSource } from '../types/scripts'
 import { useDslParameterCatalog } from './dslParameterCatalog'
 import { hasHeaderRow, isDelimitedDataSource, resolveInlineDataDelimiter } from './inlineDataCodec'
+import { formatDatasetFileTypeLabel } from './parameterChoiceCopy'
+import FieldHelpTip from './ux/FieldHelpTip'
 import {
   customDelimiterError,
   DATA_ROW_STRATEGY_HELP,
@@ -37,6 +39,7 @@ export interface DatasetSettingsProps {
 }
 
 export default function DatasetSettings({ index, source, readOnly = false, onUpdateDataSource }: DatasetSettingsProps) {
+  const strategyId = useId()
   const { catalog } = useDslParameterCatalog()
   const sourceLabel = source.name || `Dataset ${index + 1}`
   const sourceType = (source.type || 'csv').trim().toLowerCase() || 'csv'
@@ -74,7 +77,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
 
   return (
     <fieldset className="dataset-settings" aria-label="Dataset settings" disabled={readOnly}>
-      <legend>Dataset settings</legend>
+      <legend className="sr-only">Dataset settings</legend>
       <div className="parameter-data-file-controls">
         {applies('type') && (
           <label data-datasource-field="type">
@@ -85,20 +88,28 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
                 value={sourceType === 'dat' ? 'dat' : 'csv'}
                 onChange={event => onUpdateDataSource(index, 'type', event.target.value)}
               >
-                <option value="csv">csv</option>
-                <option value="dat">dat</option>
+                <option value="csv">{formatDatasetFileTypeLabel('csv')}</option>
+                <option value="dat">{formatDatasetFileTypeLabel('dat')}</option>
               </select>
             ) : (
               <span className="parameter-info-readonly cell-mono" aria-label={`File type for ${sourceLabel}`}>
-                {source.type}
+                {formatDatasetFileTypeLabel(source.type)}
               </span>
             )}
           </label>
         )}
         {sourceType !== 'file' && applies('strategy') && (
-          <label data-datasource-field="strategy">
-            <span>{strategyLabel}</span>
+          <div className="dataset-settings-field" data-datasource-field="strategy">
+            <div className="field-label-with-help">
+              <label htmlFor={strategyId}>{strategyLabel}</label>
+              {DATA_ROW_STRATEGY_HELP[strategy] && (
+                <FieldHelpTip label={`About ${strategyLabel.toLowerCase()}`} title={strategyLabel}>
+                  {DATA_ROW_STRATEGY_HELP[strategy]}
+                </FieldHelpTip>
+              )}
+            </div>
             <select
+              id={strategyId}
               aria-label={`Row strategy for ${sourceLabel}`}
               value={strategy}
               onChange={event => onUpdateDataSource(index, 'strategy', event.target.value)}
@@ -107,7 +118,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
                 <option key={option} value={option}>{STRATEGY_OPTION_LABELS[option] || option}</option>
               ))}
             </select>
-          </label>
+          </div>
         )}
         {delimited && applies('delimiter') && (
           <div
@@ -194,12 +205,9 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
         )}
       </div>
       {customError && <p className="dataset-settings-error" role="alert">{customError}</p>}
-      {sourceType !== 'file' && applies('strategy') && DATA_ROW_STRATEGY_HELP[strategy] && (
-        <p className="parameter-info-help">{DATA_ROW_STRATEGY_HELP[strategy]}</p>
-      )}
       {sourceType === 'jsonl' && (
         <div className="parameter-info-fields" aria-label={`Fields of ${sourceLabel}`}>
-          <h6>Fields</h6>
+          <h4>Fields</h4>
           {Object.keys(source.fields || {}).length > 0 ? (
             <ul>
               {Object.entries(source.fields || {})
@@ -225,7 +233,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
           <dt>Content type</dt>
           <dd>{source.content_type || 'Not set'}</dd>
           <dt>Encoding</dt>
-          <dd>{source.encoding || 'text'}</dd>
+          <dd>{!source.encoding || source.encoding === 'text' ? 'Plain text' : source.encoding === 'hex' ? 'Hex' : source.encoding === 'base64' ? 'Base64' : source.encoding}</dd>
           <dt>Size</dt>
           <dd>{fileSizeText}</dd>
         </dl>

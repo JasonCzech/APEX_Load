@@ -43,7 +43,9 @@ func ClassifyError(statusCode int, errorMessage string, success bool) string {
 		return ErrorClassHTTP4xx
 	}
 	switch {
-	case strings.HasPrefix(msg, "browser resource limit"):
+	case strings.HasPrefix(msg, "browser resource limit") ||
+		strings.Contains(msg, "response capture memory budget") ||
+		strings.Contains(msg, "decode memory budget"):
 		return ErrorClassResourceLimit
 	case containsAny(msg, "timeout", "timed out", "deadline exceeded"):
 		return ErrorClassTimeout

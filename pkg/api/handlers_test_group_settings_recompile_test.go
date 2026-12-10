@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/convert/enterprisearchive"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -306,7 +307,7 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 	carried := map[string]bool{
 		"Name": true, "ScriptID": true, "Role": true, "VUsers": true, "RampUp": true, "RampDown": true,
 		"StartOffset": true, "Stages": true, "Iterations": true, "RuntimeSettings": true, "Assignment": true,
-		"InitStrategy": true, "TransactionResponseTimeSLAMs": true, "dataBindings": true,
+		"InitStrategy": true, "TransactionResponseTimeSLAMs": true, "scenarioTransactionResponseTimeSLAMs": true, "dataBindings": true,
 		"runtimeSecretScope": true, "iterationCompletion": true, "literalRuntimeIdentities": true,
 	}
 	exempt := map[string]string{
@@ -321,6 +322,7 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 		"dataPoolLinks":               "the recompile passes the prior group as its revision source, so links reuse the rows the test copied instead of reading the data pool again",
 		"deferDataPoolLinks":          "set only while validating a load model, never for run compilation",
 		"linkedRowsSource":            "the recompile passes the prior group as its revision source, which the link resolver prefers, so the rows that group copied are reused without it",
+		"declaredLiveTables":          "the recompile passes the prior group as its revision source, whose DeclaredLiveTables the compile copies, so the live tables the run admitted are kept",
 	}
 	entryType := reflect.TypeOf(CreateGroupEntry{})
 	for i := 0; i < entryType.NumField(); i++ {
@@ -482,5 +484,38 @@ func TestLegacyRunRestoreRecompilesWithProjectQuotaAndIterationTermination(t *te
 	}
 	if err := validateIterationEngineGroups(dsl.TerminationIterations, test.groupSpecs); err != nil {
 		t.Fatalf("restored iteration run is not startable: %v", err)
+	}
+}
+
+func TestImportedEnterpriseArchiveReplaySnapshotsSaveWithoutSuccessfulMessageDetailFlag(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+
+	enabledCfg := enterprisearchive.ParseRuntimeCfg("[WEB]\nEnableSnapshotsInReplay=1\nSaveSnapshotResources=1\n").ToScriptConfig()
+	detail := enabledCfg.Results.MessageDetail
+	if detail == nil || detail.Mode != "errors" || detail.SampleRate != 0 || detail.IncludeResources == nil || !*detail.IncludeResources {
+		t.Fatalf("EnableSnapshotsInReplay=1 mapped to %+v, want errors mode with sample_rate=0 and include_resources=true", detail)
+	}
+
+	script := httpScript("imported-lr-snapshots", "Imported LR Snapshots")
+	script.Config.Results = enabledCfg.Results
+	server.runner.StoreScript(script)
+
+	if _, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:         "Imported LR scenario",
+		Duration:     "1m",
+		ScenarioMode: "vuser_driven",
+		Groups:       []CreateGroupEntry{{Name: "A", ScriptID: script.ID, VUsers: 1}},
+	}); err != nil {
+		t.Fatalf("StoreScenario with imported EnableSnapshotsInReplay=1 and feature disabled: %v", err)
+	}
+
+	disabledCfg := enterprisearchive.ParseRuntimeCfg("[WEB]\nEnableSnapshotsInReplay=0\nSaveSnapshotResources=0\n").ToScriptConfig()
+	disabledDetail := disabledCfg.Results.MessageDetail
+	if disabledDetail == nil || disabledDetail.Mode != "off" || disabledDetail.SampleRate != 0 || disabledDetail.IncludeResources == nil || *disabledDetail.IncludeResources {
+		t.Fatalf("EnableSnapshotsInReplay=0 mapped to %+v, want off mode with sample_rate=0 and include_resources=false", disabledDetail)
+	}
+	disabledScript := &dsl.Script{Protocol: "http", Config: *disabledCfg}
+	if err := validateSuccessfulMessageDetailFeature(disabledScript, nil); err != nil {
+		t.Fatalf("validateSuccessfulMessageDetailFeature with EnableSnapshotsInReplay=0: %v", err)
 	}
 }

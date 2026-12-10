@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -308,6 +310,103 @@ func TestDistributedGoalCapsSplitBySharesAndResyncAfterEvacuation(t *testing.T) 
 	}
 }
 
+// A generator fences the cap by the run's generation, its supervision token and
+// the generator's current epoch session (HA-06). The controller sends the
+// run's current term with every cap; a refusal (a lapsed epoch, or the term
+// moved on) neither fails the run nor counts as sent, and a retry sends the
+// share again under the term that then holds the run.
+func TestDistributedGoalCapRefusedByTheEpochFenceIsSentAgainUnderTheNewTerm(t *testing.T) {
+	previousDelay := goalThroughputCapRetryDelay
+	goalThroughputCapRetryDelay = 20 * time.Millisecond
+	t.Cleanup(func() { goalThroughputCapRetryDelay = previousDelay })
+	runner := NewTestRunner(1, NewHub(), nil)
+	a := &capRecordingClient{}
+	test := goalCapTestRun()
+	test.ID = "fenced-goal-caps"
+	test.Status = "RUNNING"
+	test.executionGeneration = 7
+	oldToken := [generatorrpc.RunSupervisionTokenSize]byte{1}
+	test.remoteRunSupervisionToken = oldToken
+	test.remoteGroupShards = map[string][]GeneratorShardSummary{
+		"Store_Browse": {{Group: "Store_Browse", Target: "a", VUsers: 1}},
+	}
+	test.remoteClientsByTarget = map[string]generatorClient{"a": a}
+	backend := &distributedExecutionBackend{timeout: time.Second}
+	test.executionBackend = backend
+	runner.tests[test.ID] = test
+	caps := goalThroughputCapsLocked(test, time.Now())
+
+	a.err = status.Error(codes.FailedPrecondition, generatorrpc.ExecutionGenerationSessionExpiredMessage)
+	backend.SetGroupThroughputCaps(runner, test, caps)
+	got := a.sent()
+	if len(got) == 0 || got[0].ExecutionGeneration != 7 || !slices.Equal(got[0].RunSupervisionToken, oldToken[:]) || got[0].TestID != test.ID {
+		t.Fatalf("cap sent = %+v, want the run's generation 7 and its supervision token", got)
+	}
+	runner.mu.RLock()
+	recorded, statusAfter := len(test.remoteThroughputCaps), test.Status
+	runner.mu.RUnlock()
+	if recorded != 0 || statusAfter != "RUNNING" {
+		t.Fatalf("after a fenced cap: recorded=%d status=%s, want nothing recorded and the run still RUNNING", recorded, statusAfter)
+	}
+
+	// The run is handed to a new term (a successor, or this process after a
+	// term rotation) with a rotated token; the generator accepts it, and the
+	// retry delivers the share without another target change or scale.
+	newToken := [generatorrpc.RunSupervisionTokenSize]byte{2}
+	runner.mu.Lock()
+	test.executionGeneration = 8
+	test.remoteRunSupervisionToken = newToken
+	runner.mu.Unlock()
+	a.mu.Lock()
+	a.err = nil
+	a.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got = a.sent()
+		if last := got[len(got)-1]; last.ExecutionGeneration == 8 {
+			if !slices.Equal(last.RunSupervisionToken, newToken[:]) || last.TPS != got[0].TPS {
+				t.Fatalf("cap re-sent = %+v, want the same share under the rotated token", last)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the fenced cap was never retried under the new term: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	runner.mu.RLock()
+	recorded = len(test.remoteThroughputCaps)
+	runner.mu.RUnlock()
+	if recorded != 1 {
+		t.Fatalf("the accepted retry recorded %d shares, want 1", recorded)
+	}
+	// Once accepted, nothing is retried or sent again.
+	sent := len(a.sent())
+	time.Sleep(10 * goalThroughputCapRetryDelay)
+	backend.SetGroupThroughputCaps(runner, test, caps)
+	if len(a.sent()) != sent {
+		t.Fatalf("an accepted share was sent again: %+v", a.sent())
+	}
+
+	// A peer that keeps refusing is retried a bounded number of times.
+	a.mu.Lock()
+	a.err = status.Error(codes.Unavailable, "previous execution generation is still being fenced")
+	a.mu.Unlock()
+	runner.mu.Lock()
+	test.remoteThroughputCaps = nil
+	runner.mu.Unlock()
+	backend.SetGroupThroughputCaps(runner, test, caps)
+	time.Sleep(time.Duration(goalThroughputCapMaxRetries+10) * goalThroughputCapRetryDelay * 2)
+	refused := len(a.sent()) - sent
+	if refused < 2 || refused > goalThroughputCapMaxRetries+1 {
+		t.Fatalf("a refusing peer was asked %d times, want between 2 and %d", refused, goalThroughputCapMaxRetries+1)
+	}
+	time.Sleep(5 * goalThroughputCapRetryDelay)
+	if len(a.sent())-sent != refused {
+		t.Fatal("retries continued past the bound")
+	}
+}
+
 // Applying one traffic-profile group's point must not store zero placeholders
 // for the groups whose points are still to come: those read as applied and
 // suspended the other groups at the start of the run.
@@ -365,5 +464,183 @@ func TestUntargetedGoalGroupsCoverObserversAndUnmappedProfileGroups(t *testing.T
 	provenance.TrafficProfile = nil
 	if got := untargetedGoalGroups(provenance); len(got) != 1 || !got["Canary"] {
 		t.Fatalf("goal-driven untargeted = %v, want only the canary", got)
+	}
+}
+
+// Only the generator's own epoch-fence refusals count as fenced. Unavailable
+// is also what gRPC reports for a generator it cannot reach, and a cap sent
+// to a dead or partitioned generator is not one a retry under the next term
+// would deliver.
+func TestGoalThroughputCapEpochFencedMatchesOnlyTheGeneratorsFenceRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		fenced bool
+	}{
+		{"generation being persisted", status.Error(codes.Unavailable, generatorrpc.ExecutionGenerationTransitionPersistingMessage), true},
+		{"previous generation being fenced", status.Error(codes.Unavailable, generatorrpc.ExecutionGenerationFencingMessage), true},
+		{"lapsed epoch session", status.Error(codes.FailedPrecondition, generatorrpc.ExecutionGenerationSessionExpiredMessage), true},
+		{"the term moved on", status.Error(codes.FailedPrecondition, "execution generation 7 is not active; current generation is 8"), true},
+		{"wrapped fence", errors.Join(errors.New("cap"), status.Error(codes.Unavailable, generatorrpc.ExecutionGenerationFencingMessage)), true},
+		{"unreachable generator", status.Error(codes.Unavailable, "connection error: desc = \"transport: Error while dialing: dial tcp 10.0.0.9:9090: connect: connection refused\""), false},
+		{"closing transport", status.Error(codes.Unavailable, "error reading from server: EOF"), false},
+		{"timed out", status.Error(codes.DeadlineExceeded, "context deadline exceeded"), false},
+		{"canceled", status.Error(codes.Canceled, "context canceled"), false},
+		{"token mismatch", status.Error(codes.FailedPrecondition, "run supervision token does not match the assignment"), false},
+		{"engine refusal", status.Error(codes.FailedPrecondition, "set throughput cap: unknown group"), false},
+		{"plain error", errors.New("execution generation 7 is not active; current generation is 8"), false},
+	} {
+		if got := goalThroughputCapEpochFenced(tc.err); got != tc.fenced {
+			t.Errorf("%s: fenced = %v, want %v", tc.name, got, tc.fenced)
+		}
+	}
+}
+
+// Retry budgets are per generator and term: a generator that keeps refusing
+// spends only its own, a cap it takes ends its episode, and a new execution
+// generation starts a fresh one. A failure that is not a fence leaves the
+// budgets alone.
+func TestGoalThroughputCapRetryBudgetIsPerGeneratorAndTerm(t *testing.T) {
+	control := &goalControllerState{}
+	disarm := func() {
+		control.capRetryMu.Lock()
+		control.capRetryArmed = false
+		control.capRetryMu.Unlock()
+	}
+	for attempt := 1; attempt <= goalThroughputCapMaxRetries; attempt++ {
+		if !control.claimThroughputCapRetry(7, nil, []string{"stuck"}) {
+			t.Fatalf("retry %d for a fenced generator was not granted", attempt)
+		}
+		if control.claimThroughputCapRetry(7, nil, []string{"stuck"}) {
+			t.Fatalf("retry %d was granted twice while one was armed", attempt)
+		}
+		disarm()
+	}
+	if control.claimThroughputCapRetry(7, nil, []string{"stuck"}) {
+		t.Fatal("a generator past its budget was retried again")
+	}
+	// A sync where every send failed with something other than a fence (a
+	// timeout) records nothing and does not refill the stuck budget.
+	if control.claimThroughputCapRetry(7, nil, nil) || control.claimThroughputCapRetry(7, nil, []string{"stuck"}) {
+		t.Fatal("a sync without a fence refilled an exhausted budget")
+	}
+	// A later fence on a healthy generator still gets its retries.
+	if !control.claimThroughputCapRetry(7, nil, []string{"stuck", "healthy"}) {
+		t.Fatal("a fence on another generator got no retry because one generator spent its budget")
+	}
+	disarm()
+	// A new term starts a fresh episode for the stuck generator too.
+	if !control.claimThroughputCapRetry(8, nil, []string{"stuck"}) {
+		t.Fatal("a fence under a new term got no retry")
+	}
+	disarm()
+	// A generator that took a cap ends its episode.
+	control.claimThroughputCapRetry(8, []string{"stuck", "healthy"}, nil)
+	control.capRetryMu.Lock()
+	episodes := len(control.capFenceEpisodes)
+	control.capRetryMu.Unlock()
+	if episodes != 0 {
+		t.Fatalf("%d fence episodes left after every generator took its cap, want none", episodes)
+	}
+}
+
+func fencedGoalCapRun(t *testing.T, id string, client *capRecordingClient) (*TestRunner, *ManagedTest, *distributedExecutionBackend) {
+	t.Helper()
+	previousDelay := goalThroughputCapRetryDelay
+	goalThroughputCapRetryDelay = 20 * time.Millisecond
+	t.Cleanup(func() { goalThroughputCapRetryDelay = previousDelay })
+	runner := NewTestRunner(1, NewHub(), nil)
+	test := goalCapTestRun()
+	test.ID = id
+	test.Status = "RUNNING"
+	test.executionGeneration = 7
+	test.remoteGroupShards = map[string][]GeneratorShardSummary{
+		"Store_Browse": {{Group: "Store_Browse", Target: "a", VUsers: 1}},
+	}
+	test.remoteClientsByTarget = map[string]generatorClient{"a": client}
+	backend := &distributedExecutionBackend{timeout: time.Second}
+	test.executionBackend = backend
+	runner.tests[test.ID] = test
+	return runner, test, backend
+}
+
+// A cap that did not reach the generator (unreachable, or timed out) is not
+// retried by the fence loop: it is not recorded, so the next sync sends it.
+func TestGoalCapSentToAnUnreachableGeneratorIsNotRetriedAsFenced(t *testing.T) {
+	for _, err := range []error{
+		status.Error(codes.Unavailable, "connection error: desc = \"transport: Error while dialing: connect: connection refused\""),
+		status.Error(codes.DeadlineExceeded, "context deadline exceeded"),
+	} {
+		a := &capRecordingClient{err: err}
+		runner, test, backend := fencedGoalCapRun(t, "unreachable-goal-caps", a)
+		backend.SetGroupThroughputCaps(runner, test, goalThroughputCapsLocked(test, time.Now()))
+		time.Sleep(10 * goalThroughputCapRetryDelay)
+		if got := len(a.sent()); got != 1 {
+			t.Fatalf("%v: the generator was asked %d times, want once (no fence retry)", err, got)
+		}
+		test.goalControl.capRetryMu.Lock()
+		armed, episodes := test.goalControl.capRetryArmed, len(test.goalControl.capFenceEpisodes)
+		test.goalControl.capRetryMu.Unlock()
+		if armed || episodes != 0 {
+			t.Fatalf("%v: armed=%v episodes=%d, want no retry state", err, armed, episodes)
+		}
+		// The unrecorded cap goes out with the next sync.
+		backend.SetGroupThroughputCaps(runner, test, goalThroughputCapsLocked(test, time.Now()))
+		if got := len(a.sent()); got != 2 {
+			t.Fatalf("%v: the next sync sent %d caps in all, want the unrecorded one again", err, got)
+		}
+	}
+}
+
+// A scheduled fence retry belongs to the run's execution context: once the run
+// ends, the runner shuts down or this replica loses its lease, it is dropped
+// and nothing more is sent.
+func TestGoalCapFenceRetryStopsWithTheExecutionContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+	}{
+		{"run context canceled", func() (context.Context, context.CancelFunc) {
+			return context.WithCancel(context.Background())
+		}},
+		{"leadership epoch ended", func() (context.Context, context.CancelFunc) {
+			// The epoch ends before the run context hears of it.
+			epoch, endEpoch := context.WithCancel(context.Background())
+			return context.WithValue(context.Background(), executionEpochContextKey{}, epoch), endEpoch
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &capRecordingClient{err: status.Error(codes.Unavailable, generatorrpc.ExecutionGenerationFencingMessage)}
+			runner, test, backend := fencedGoalCapRun(t, "retry-context-goal-caps", a)
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			test.executionCtx = ctx
+			goalThroughputCapRetryDelay = 200 * time.Millisecond
+			backend.SetGroupThroughputCaps(runner, test, goalThroughputCapsLocked(test, time.Now()))
+			test.goalControl.capRetryMu.Lock()
+			armed := test.goalControl.capRetryArmed
+			test.goalControl.capRetryMu.Unlock()
+			if !armed {
+				t.Fatal("setup: a fenced cap did not arm a retry")
+			}
+			cancel()
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				test.goalControl.capRetryMu.Lock()
+				armed = test.goalControl.capRetryArmed
+				test.goalControl.capRetryMu.Unlock()
+				if !armed {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the retry never ended after its context did")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(3 * goalThroughputCapRetryDelay)
+			if got := len(a.sent()); got != 1 {
+				t.Fatalf("the generator was asked %d times, want only the first send after the context ended", got)
+			}
+		})
 	}
 }

@@ -33,7 +33,7 @@ const cases: [AppView, string, string, string?][] = [
   [{ page: 'settings', setting: 'ai-agent' }, 'user-guide', 'ai-workflows'],
   [{ page: 'settings', setting: 'admin-support' }, 'admin-guide', 'administration', 'admin-support-channel'],
   [{ page: 'settings', setting: 'powerbi' }, 'user-guide', 'powerbi'],
-  [{ page: 'report', testId: 'run', section: 'diagnostics' }, 'user-guide', 'root-cause'], [{ page: 'settings', setting: 'analysis' }, 'user-guide', 'root-cause'],
+  [{ page: 'report', testId: 'run', section: 'time' }, 'user-guide', 'root-cause'], [{ page: 'settings', setting: 'analysis' }, 'user-guide', 'root-cause'],
   [{ page: 'access' }, 'admin-guide', 'administration', 'the-access-console'],
 ]
 
@@ -63,5 +63,6 @@ it('offers no page help link on the help pages themselves and ignores Object.pro
 
 it('routes Scenario builder to Building A Scenario and Execution plans to chaining-runs help', () => {
   expect(contextualHelpHash({ page: 'tests', scenarioView: 'builder' })).toBe('#/docs?guide=user-guide&article=scenarios&section=building-a-scenario')
+  expect(contextualHelpHash({ page: 'tests', scenarioView: 'inspect', scenarioId: 'sc-1' })).toBe('#/docs?guide=user-guide&article=scenarios&section=building-a-scenario')
   expect(contextualHelpHash({ page: 'tests', scenarioView: 'plans' })).toBe('#/docs?guide=user-guide&article=execution&section=chaining-runs-with-execution-plans')
 })

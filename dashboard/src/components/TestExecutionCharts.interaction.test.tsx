@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 
-import { act, isValidElement } from 'react'
+import { act, isValidElement, useCallback, useReducer, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ImportedDashboardResult, MetricsHistoryPoint } from '../types'
 import { downloadTextFile } from '../utils/fileUtils'
-import TestExecutionCharts, { BoundedChartTooltipContent, chartTimeAxisPresentation, formatChartTimeMetricValue, formatMetricTableValue } from './TestExecutionCharts'
+import { metricSlaRouteLatencyLines, type MetricSlaChartLine } from './metricSlaChartLines'
+import TestExecutionCharts, { BoundedChartTooltipContent, chartTimeAxisPresentation, formatChartTimeMetricValue, formatMetricTableValue, type GraphCursorState } from './TestExecutionCharts'
+import { isDistinctChartZoomSpan, type ChartZoomSpanState } from './commandCenterRightRailState'
 import ContinuousStackedArea from './ContinuousStackedArea'
 import { transactionChartSeriesKey } from './transactionChartSeries'
 import { executionChartZoomReducer, initialExecutionChartZoomState, type ExecutionChartZoomAnchor, type ExecutionChartZoomState } from './testExecutionChartZoomModel'
@@ -57,12 +59,14 @@ vi.mock('recharts', () => {
     labelStyle,
   }: {
     content?: () => ReactNode
-    formatter?: (value: unknown, name: unknown) => ReactNode | [ReactNode, ReactNode]
+    formatter?: (value: unknown, name: unknown, item?: { dataKey?: string }) => ReactNode | [ReactNode, ReactNode]
     labelFormatter?: (value: string | number) => ReactNode
     labelStyle?: { display?: string }
   }) => {
     const formatted = formatter?.(123.4567, 'TPS')
     const formattedValue = Array.isArray(formatted) ? formatted[0] : formatted
+    const formattedMsEntry = formatter?.(1500, 'Average', { dataKey: 'average' })
+    const formattedMsValue = Array.isArray(formattedMsEntry) ? formattedMsEntry[0] : formattedMsEntry
     if (content) {
       return (
         <g
@@ -71,6 +75,7 @@ vi.mock('recharts', () => {
           data-label-display={labelStyle?.display ?? ''}
           data-label-text={labelFormatter ? String(labelFormatter('10:00:01') ?? '') : ''}
           data-formatted-value={formattedValue === undefined ? '' : String(formattedValue)}
+          data-formatted-ms-value={formattedMsValue === undefined ? '' : String(formattedMsValue)}
         />
       )
     }
@@ -80,6 +85,7 @@ vi.mock('recharts', () => {
         data-label-display={labelStyle?.display ?? ''}
         data-label-text={labelFormatter ? String(labelFormatter('10:00:01') ?? '') : ''}
         data-formatted-value={formattedValue === undefined ? '' : String(formattedValue)}
+        data-formatted-ms-value={formattedMsValue === undefined ? '' : String(formattedMsValue)}
       />
     )
   }
@@ -128,8 +134,8 @@ vi.mock('recharts', () => {
       />
     ),
     LineChart: MockChart,
-    ReferenceLine: ({ x, yAxisId }: { x?: string | number; yAxisId?: string | number }) => (
-      <path data-testid="mock-reference-line" data-x={String(x ?? '')} data-y-axis-id={String(yAxisId ?? '')} />
+    ReferenceLine: ({ x, y, yAxisId }: { x?: string | number; y?: string | number; yAxisId?: string | number }) => (
+      <path data-testid="mock-reference-line" data-x={String(x ?? '')} data-y={String(y ?? '')} data-y-axis-id={String(yAxisId ?? '')} />
     ),
     ReferenceArea: ({ x1, x2, yAxisId }: { x1?: string | number; x2?: string | number; yAxisId?: string | number }) => (
       <rect data-testid="mock-reference-area" data-x1={String(x1 ?? '')} data-x2={String(x2 ?? '')} data-y-axis-id={String(yAxisId ?? '')} />
@@ -966,7 +972,7 @@ describe('TestExecutionCharts context menu', () => {
       buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const ioChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent?.startsWith('Network & Disk I/O'))
-    const diskWriteRow = () => ioChart()?.querySelector<HTMLInputElement>('input[aria-label="Show Disk Write"]') ?? null
+    const diskWriteRow = () => ioChart()?.querySelector<HTMLInputElement>('input[aria-label="Show Disk write"]') ?? null
     expect(diskWriteRow()?.checked).toBe(true)
 
     await act(async () => { diskWriteRow()?.click() })
@@ -2095,7 +2101,7 @@ describe('TestExecutionCharts context menu', () => {
     })
 
     const drawer = container.querySelector('.charts-config-drawer')
-    expect(drawer?.textContent).toContain('Graph Configuration')
+    expect(drawer?.textContent).toContain('Graph configuration')
     expect(drawer?.textContent).toContain('Graph Cards')
     expect(drawer?.textContent).toContain('Display Window')
     expect(drawer?.textContent).not.toContain('Max')
@@ -2114,13 +2120,13 @@ describe('TestExecutionCharts context menu', () => {
     expect(drawer?.textContent).toContain('6 Graphs')
     expect(drawer?.textContent).not.toContain('Role View')
     expect(drawer?.textContent).not.toContain('Graph preset')
-    expect(drawer?.textContent).toContain('Display Time')
+    expect(drawer?.textContent).toContain('Display time')
     expect(drawer?.textContent).toContain('Cursor Labels')
     expect(drawer?.textContent).not.toContain('Network latency')
     expect(drawer?.textContent).not.toContain('Removed')
     expect(container.querySelector('.btn-expand')?.hasAttribute('disabled')).toBe(false)
-    expect(buttonByText('Clock Time')?.getAttribute('aria-pressed')).toBe('true')
-    expect(buttonByText('Relative Time')?.getAttribute('aria-pressed')).toBe('false')
+    expect(buttonByText('Clock time')?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttonByText('Relative time')?.getAttribute('aria-pressed')).toBe('false')
     expect(buttonByText('Standard')?.getAttribute('aria-pressed')).toBe('true')
     expect(buttonByText('6 Graphs')?.getAttribute('aria-pressed')).toBe('false')
     const cursorLabelToggle = container.querySelector<HTMLInputElement>('input[aria-label="Show cursor labels on graphs"]')
@@ -2157,11 +2163,11 @@ describe('TestExecutionCharts context menu', () => {
     expect(hiddenTooltips.every(tooltip => tooltip.getAttribute('data-content-hidden') === 'true')).toBe(true)
 
     await act(async () => {
-      buttonByText('Relative Time')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      buttonByText('Relative time')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(buttonByText('Clock Time')?.getAttribute('aria-pressed')).toBe('false')
-    expect(buttonByText('Relative Time')?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttonByText('Clock time')?.getAttribute('aria-pressed')).toBe('false')
+    expect(buttonByText('Relative time')?.getAttribute('aria-pressed')).toBe('true')
     expect(window.localStorage.getItem('apexload.execution.chartTimeAxisMode')).toBe('relative')
 
     await act(async () => {
@@ -2219,7 +2225,7 @@ describe('TestExecutionCharts context menu', () => {
     })
 
     const drawer = container.querySelector<HTMLElement>('.charts-config-drawer')
-    const closeButton = drawer?.querySelector<HTMLButtonElement>('.charts-config-drawer-header button')
+    const closeButton = drawer?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
     expect(drawer?.getAttribute('aria-modal')).toBe('true')
     expect(document.activeElement).toBe(closeButton)
 
@@ -2443,6 +2449,152 @@ describe('TestExecutionCharts context menu', () => {
     expect(routeChart()?.querySelector('path[data-testid="mock-line"][data-key="latency_success_rate_edge"][data-name="Success Rate"][data-y-axis-id="successRate"]')).not.toBeNull()
   })
 
+  it('draws metric SLA limits on the route latency view each one judges', async () => {
+    const lines = metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100 },
+      { family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 40 },
+      { family: 'network_latency', metric: 'jitter_ms', unit: 'ms', statistic: 'max', comparator: 'lt', threshold: 5 },
+      { family: 'network_latency', metric: 'probe_success_pct', unit: 'percent', statistic: 'avg', comparator: 'gte', threshold: 99 },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'max', comparator: 'lte', threshold: 250, dimensions: { endpoint: 'other' } },
+      { family: 'network_latency', metric: 'dns_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 30 },
+    ])
+    await renderCharts(null, true, false, undefined, lines)
+
+    const routeChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.textContent?.includes('Route Latency (ms)'))
+    const routeButton = (label: string) => Array.from(routeChart()?.querySelectorAll('button') ?? []).find(button => button.textContent === label)
+    const limits = () => Array.from(routeChart()?.querySelectorAll('[data-testid="mock-reference-line"]') ?? [])
+      .filter(line => line.getAttribute('data-y') !== '')
+      .map(line => `${line.getAttribute('data-y')}@${line.getAttribute('data-y-axis-id')}`)
+    const tableLimits = () => Array.from(routeChart()?.querySelectorAll('.chart-a11y-table tr') ?? [])
+      .filter(row => row.querySelector('th')?.textContent === 'Metric SLA limit')
+      .map(row => row.querySelector('td')?.textContent)
+
+    // All targets plot the whole probe, so only probe total limits belong there (a route latency
+    // limit judges the TCP connect time). The one pinned to an endpoint the chart does not plot is not drawn.
+    expect(limits().map(limit => limit.split('@')[0])).toEqual(['100'])
+    expect(tableLimits()).toEqual(['SLA ≤ 100 ms'])
+
+    await act(async () => {
+      routeButton('Phases')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // One target: a limit pinned to a different endpoint is not drawn, the route latency limit sits
+    // beside the TCP row, and the DNS metric gets no line.
+    expect(limits().map(limit => limit.split('@')[0])).toEqual(['100', '40'])
+    expect(tableLimits()).toEqual(['SLA ≤ 100 ms', 'TCP Connect SLA ≤ 40 ms'])
+
+    await act(async () => {
+      routeButton('Stability')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(limits().find(limit => limit.startsWith('5@'))).toBeDefined()
+    expect(limits()).toContain('99@successRate')
+    expect(tableLimits()).toEqual(['SLA < 5 ms', 'SLA ≥ 99%'])
+  })
+
+  async function renderRouteLatencyCharts(lines: MetricSlaChartLine[], options: { routeLatencyTargetNames?: ReadonlyMap<string, string>; live?: boolean } = {}) {
+    const point = (time: string, offset: number) => ({
+      time, vusers: 2, tps: 1, avgMs: 100, errorPct: 0, p50: 80, p90: 100, p99: 130,
+      'latency_edge.example.test': 20 + offset,
+      'latency_connect_edge.example.test': 8 + offset,
+      'latency_api.example.test': 30 + offset,
+      'latency_connect_api.example.test': 9 + offset,
+    })
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          filteredData={[point('10:00:00', 0), point('10:00:01', 1)]}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="3m"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          showLoadImpact={false}
+          metricSlaLines={lines}
+          routeLatencyTargetNames={options.routeLatencyTargetNames}
+          latestLatency={options.live ? {
+            targets: [
+              { name: 'edge', endpoint: 'edge.example.test', latency_ms: 21, sample_count: 2 },
+              { name: 'api', endpoint: 'api.example.test', latency_ms: 31, sample_count: 2 },
+            ],
+          } as never : undefined}
+        />,
+      )
+    })
+  }
+  const routeLatencyChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent?.startsWith('Route Latency ('))
+  const routeLatencyLimits = () => Array.from(routeLatencyChart()?.querySelectorAll('[data-testid="mock-reference-line"]') ?? [])
+    .map(line => line.getAttribute('data-y'))
+    .filter(value => value !== '')
+  const routeLatencyTableLimits = () => Array.from(routeLatencyChart()?.querySelectorAll('.chart-a11y-table tr') ?? [])
+    .filter(row => row.querySelector('th')?.textContent === 'Metric SLA limit')
+    .map(row => row.querySelector('td')?.textContent)
+
+  it('labels metric SLA limits in seconds without moving them when the graphs show seconds', async () => {
+    window.localStorage.setItem('apexload.execution.chartTimeUnit', 'seconds')
+    await renderRouteLatencyCharts(metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 250 },
+      { family: 'network_latency', metric: 'probe_success_pct', unit: 'percent', statistic: 'avg', comparator: 'gte', threshold: 99 },
+    ]))
+    expect(routeLatencyChart()?.querySelector('.chart-title')?.textContent).toBe('Route Latency (s)')
+    // The plotted values stay in milliseconds (only the axis ticks are shown in seconds), so the line does too.
+    expect(routeLatencyLimits()).toEqual(['250'])
+    expect(routeLatencyTableLimits()).toEqual(['SLA ≤ 0.25 s'])
+  })
+
+  it('draws a pinned limit on the all-targets view only while its own target is shown', async () => {
+    const lines = metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100 },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 200, dimensions: { endpoint: 'edge.example.test' } },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 300, dimensions: { target: 'api' } },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 400, dimensions: { endpoint: 'elsewhere.example.test' } },
+    ])
+    // The api target is keyed by its endpoint: its name comes from the run's archive.
+    await renderRouteLatencyCharts(lines, { routeLatencyTargetNames: new Map([['latency_api.example.test', 'api']]) })
+    expect(routeLatencyLimits()).toEqual(['100', '200', '300'])
+    expect(routeLatencyTableLimits()).toEqual(['SLA ≤ 100 ms', 'SLA ≤ 200 ms · edge.example.test', 'SLA ≤ 300 ms · api'])
+
+    const showSeries = (label: string) => routeLatencyChart()?.querySelector<HTMLInputElement>(`input[aria-label="Show ${label}"]`)
+    await act(async () => { showSeries('edge.example.test')?.click() })
+    expect(routeLatencyLimits()).toEqual(['100', '300'])
+    await act(async () => { showSeries('edge.example.test')?.click() })
+    await act(async () => { showSeries('api.example.test')?.click() })
+    expect(routeLatencyLimits()).toEqual(['100', '200'])
+  })
+
+  it('finds a target pinned by name on the phase view once live metrics are gone', async () => {
+    const lines = metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'connect_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 40, dimensions: { target: 'api' } },
+    ])
+    window.localStorage.setItem('apexload.execution.routeLatencyMode', 'phases')
+    await renderRouteLatencyCharts(lines)
+    const select = () => routeLatencyChart()?.querySelector<HTMLSelectElement>('select[aria-label="Route latency target"]')
+    await act(async () => {
+      const element = select()!
+      element.value = 'latency_api.example.test'
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    // Without a name for the endpoint-keyed series, the name-pinned limit has nothing to match.
+    expect(routeLatencyLimits()).toEqual([])
+    await renderRouteLatencyCharts(lines, { routeLatencyTargetNames: new Map([['latency_api.example.test', 'api']]) })
+    expect(routeLatencyLimits()).toEqual(['40'])
+    expect(routeLatencyTableLimits()).toEqual(['TCP Connect SLA ≤ 40 ms · api'])
+  })
+
+  it('draws no metric SLA limit without one', async () => {
+    await renderCharts()
+    const routeChart = Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.textContent?.includes('Route Latency (ms)'))
+    expect(Array.from(routeChart?.querySelectorAll('[data-testid="mock-reference-line"]') ?? []).filter(line => line.getAttribute('data-y') !== '')).toEqual([])
+    expect(routeChart?.textContent).not.toContain('Metric SLA limit')
+  })
+
   it('renders generator impact metrics and per-generator verdict rows', async () => {
     await renderCharts()
 
@@ -2631,7 +2783,7 @@ describe('TestExecutionCharts context menu', () => {
 
     // The shared cursor resolves the hovered index against this chart's exact
     // rendered data, keeping differently-downsampled charts aligned by time.
-    expect(onActiveCursorChange).toHaveBeenCalledWith({ label: '10:00:01', timestampMs: 1_000 })
+    expect(onActiveCursorChange).toHaveBeenCalledWith(expect.objectContaining({ label: '10:00:01', timestampMs: 1_000 }))
   })
 
   it('cancels a pending mouse-move frame when the pointer leaves the chart', async () => {
@@ -3126,7 +3278,7 @@ describe('TestExecutionCharts context menu', () => {
     })
   }
 
-  async function renderCharts(expandedChart: string | null = null, showLoadImpact = true, commandCenter = false, runId?: string) {
+  async function renderCharts(expandedChart: string | null = null, showLoadImpact = true, commandCenter = false, runId?: string, metricSlaLines?: MetricSlaChartLine[]) {
     await act(async () => {
       root.render(
         <TestExecutionCharts
@@ -3199,6 +3351,7 @@ describe('TestExecutionCharts context menu', () => {
           groupColors={['#00a3ff']}
           showLoadImpact={showLoadImpact}
           surface={commandCenter ? 'command-center' : 'execution'}
+          metricSlaLines={metricSlaLines}
           latestLatency={{
             targets: [{
               name: 'edge',
@@ -3453,7 +3606,7 @@ describe('TestExecutionCharts live exemplars and waterfall', () => {
     expect(zoom.zoomRange).toBeNull()
     expect(zoom.refAreaLeft).toBeNull()
     // A real drag still zooms.
-    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer .modal-header button')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!.click())
     await act(async () => {
       latencyChart().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100, clientY: 50 }))
       latencyChart().dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 160, clientY: 50 }))
@@ -3513,7 +3666,7 @@ describe('TestExecutionCharts live exemplars and waterfall', () => {
     expect(item).toBeDefined()
     await act(async () => item!.click())
     expect(document.querySelector('.live-exemplar-drawer')?.textContent).toContain('Checkout')
-    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer .modal-header button')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!.click())
     expect(document.querySelector('.live-exemplar-drawer')).toBeNull()
     expect(document.activeElement).toBe(container.querySelector('[data-chart-id="latency"] .chart-actions-button'))
   })
@@ -3533,7 +3686,7 @@ describe('TestExecutionCharts live exemplars and waterfall', () => {
       const item = Array.from(container.querySelectorAll<HTMLButtonElement>('.chart-context-menu [role="menuitem"]')).find(b => b.textContent === 'Show Trace Exemplars')!
       await act(async () => item.click())
       const text = document.querySelector('.live-exemplar-drawer')?.textContent ?? ''
-      await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer .modal-header button')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!.click())
       return text
     }
     const rightClick = async () => act(async () => { latencyChart().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 50 })) })
@@ -3593,5 +3746,818 @@ describe('TestExecutionCharts live exemplars and waterfall', () => {
     expect(items).toContain('Hide Graph')
     // Focus still lands on the first item.
     expect(document.activeElement?.textContent).toBe(items[0])
+  })
+})
+
+describe('TestExecutionCharts right-rail details readout', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let detailsHost: HTMLDivElement
+  let controlsHost: HTMLDivElement
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    container = document.createElement('div')
+    detailsHost = document.createElement('div')
+    controlsHost = document.createElement('div')
+    document.body.appendChild(container)
+    document.body.appendChild(detailsHost)
+    document.body.appendChild(controlsHost)
+    root = createRoot(container)
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+    })
+    container.remove()
+    detailsHost.remove()
+    controlsHost.remove()
+    vi.clearAllMocks()
+  })
+
+  it('portals cursor details into externalDetailsTarget, respects Seconds and Relative Time, and supports held cursors', async () => {
+    const onClearHeldCursor = vi.fn()
+    const baseProps = {
+      filteredData: [
+        { time: '10:00:00', relativeMs: 0, timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 250, errorPct: 1.5, p50: 150, p90: 400, p99: 1200 },
+        { time: '10:00:05', relativeMs: 5_000, timestampMs: 6_000, vusers: 25, tps: 45, avgMs: 2500, errorPct: 2.0, p50: 1800, p90: 3200, p99: 4500 },
+      ],
+      expandedChart: null,
+      onExpandedChartChange: vi.fn(),
+      onChartMouseDown: vi.fn(),
+      onChartMouseMove: vi.fn(),
+      onZoom: vi.fn(),
+      onResetZoom: vi.fn(),
+      showRefArea: false,
+      refAreaLeft: '',
+      refAreaEnd: '',
+      timeRange: 'all' as const,
+      onTimeRangeChange: vi.fn(),
+      isMultiGroup: false,
+      groupNames: [],
+      groupColors: ['#00a3ff'],
+      suppressCursorOverlay: true,
+      surface: 'command-center' as const,
+      externalDetailsTarget: detailsHost,
+      externalControlsTarget: controlsHost,
+      activeCursor: { label: '10:00:05', timestampMs: 6_000, vusers: 25, chartId: 'latency' },
+      isCursorHeld: true,
+      onClearHeldCursor,
+    }
+
+    await act(async () => {
+      root.render(<TestExecutionCharts {...baseProps} />)
+    })
+
+    const panel = detailsHost.querySelector('[aria-label="Graph cursor details"]')
+    expect(panel).not.toBeNull()
+    expect(panel?.textContent).toContain('Held cursor')
+    expect(panel?.textContent).toContain('10:00:05')
+    expect(panel?.textContent).toContain('Response Time (ms)')
+    expect(panel?.textContent).toContain('2,500 ms')
+
+    const followLive = Array.from(detailsHost.querySelectorAll('button')).find(b => b.textContent?.includes('Follow live'))
+    expect(followLive).toBeDefined()
+    await act(async () => {
+      followLive!.click()
+    })
+    expect(onClearHeldCursor).toHaveBeenCalledTimes(1)
+
+    // Portaled controls display Seconds, Relative time, and cursor label helper note.
+    const secondsBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Seconds')!
+    const relativeBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Relative time')!
+    expect(secondsBtn).toBeDefined()
+    expect(relativeBtn).toBeDefined()
+    await act(async () => {
+      secondsBtn.click()
+      relativeBtn.click()
+    })
+
+    expect(detailsHost.textContent).toContain('5s')
+    expect(detailsHost.textContent).toContain('2.5 s')
+    expect(controlsHost.textContent).toContain('Shown on graphs when Details is not open.')
+  })
+
+  it('shows vusers and Under Load metrics in externalDetailsTarget when viewing Under Load graphs', async () => {
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          filteredData={[
+            { time: '10:00:00', timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 100, errorPct: 0, p50: 80, p90: 110, p99: 140 },
+            { time: '10:00:05', timestampMs: 6_000, vusers: 30, tps: 60, avgMs: 190, errorPct: 1, p50: 140, p90: 210, p99: 290 },
+          ]}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          enableGraphGroupTabs
+          activeGraphGroupTab="under_load"
+          suppressCursorOverlay
+          externalDetailsTarget={detailsHost}
+          activeCursor={{ label: '30 VUsers', vusers: 30 }}
+        />,
+      )
+    })
+
+    expect(detailsHost.textContent).toContain('Cursor')
+    expect(detailsHost.textContent).toContain('30 VUsers')
+    expect(detailsHost.textContent).toContain('ART Under Load')
+    expect(detailsHost.textContent).toContain('190 ms')
+  })
+
+  it('formats Under Load Live latest with VUsers in Relative Time and preserves portals on empty/1-sample states', async () => {
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          filteredData={[
+            { time: '10:00:00', relativeMs: 0, timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 100, errorPct: 0, p50: 80, p90: 110, p99: 140 },
+            { time: '10:00:05', relativeMs: 5_000, timestampMs: 6_000, vusers: 30, tps: 60, avgMs: 190, errorPct: 1, p50: 140, p90: 210, p99: 290 },
+          ]}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          surface="command-center"
+          enableGraphGroupTabs
+          activeGraphGroupTab="under_load"
+          suppressCursorOverlay
+          externalDetailsTarget={detailsHost}
+          externalControlsTarget={controlsHost}
+        />,
+      )
+    })
+
+    const relativeBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Relative time')!
+    await act(async () => {
+      relativeBtn.click()
+    })
+
+    const loadHeader = detailsHost.querySelector('.command-cursor-details-time')?.textContent
+    expect(loadHeader).toBe('Load: 30 VUsers')
+
+    // Re-render with empty filteredData (including when Prometheus is enabled):
+    // non-Prometheus tabs keep awaitingMetrics empty state + portals mounted.
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          filteredData={[]}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          prometheusAvailable
+          prometheusGraphs={[
+            {
+              id: 'prom_cpu',
+              title: 'Host CPU',
+              unit: '%',
+              series: [{ key: 'prom_cpu_total', label: 'cpu', values: [{ timestamp: '2026-11-28T10:00:00Z', timestamp_ms: 1795860000000, value: 42 }] }],
+            },
+          ]}
+          surface="command-center"
+          enableGraphGroupTabs
+          activeGraphGroupTab="test_results"
+          suppressCursorOverlay
+          externalDetailsTarget={detailsHost}
+          externalControlsTarget={controlsHost}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Awaiting metrics')
+    expect(container.querySelector('[role="tablist"][aria-label="Graph groups"]')).not.toBeNull()
+    expect(controlsHost.textContent).toContain('Display Window')
+    expect(detailsHost.textContent).toContain('Awaiting metrics for the selected groups or time window.')
+  })
+
+  it('keeps only one .is-hovered card when hovering another card header while a cursor is held', async () => {
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          filteredData={[
+            { time: '10:00:00', timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 100, errorPct: 0, p50: 80, p90: 110, p99: 140 },
+            { time: '10:00:05', timestampMs: 6_000, vusers: 30, tps: 60, avgMs: 190, errorPct: 1, p50: 140, p90: 210, p99: 290 },
+          ]}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          surface="command-center"
+          suppressCursorOverlay
+          externalDetailsTarget={detailsHost}
+          activeCursor={{ label: '10:00:05', timestampMs: 6_000, chartId: 'latency' }}
+          isCursorHeld
+        />,
+      )
+    })
+
+    expect(detailsHost.querySelectorAll('.command-cursor-details-card.is-hovered')).toHaveLength(1)
+    const tpsCard = container.querySelector<HTMLElement>('[data-chart-id="tps"]')!
+    await act(async () => {
+      tpsCard.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    expect(detailsHost.querySelectorAll('.command-cursor-details-card.is-hovered')).toHaveLength(1)
+    expect(detailsHost.querySelector('.command-cursor-details-card.is-hovered')?.textContent).toContain('Transactions Per Second')
+  })
+
+  it('transitions Live latest -> Cursor on mousemove -> Held cursor on mouseout -> Live latest on Follow live', async () => {
+    function StatefulDetailsHarness() {
+      const [active, setActive] = useState<{ label?: string | number; timestampMs?: number; vusers?: number; chartId?: string } | null>(null)
+      const [held, setHeld] = useState<{ label?: string | number; timestampMs?: number; vusers?: number; chartId?: string } | null>(null)
+      return (
+        <TestExecutionCharts
+          filteredData={[
+            { time: '10:00:00', timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 100, errorPct: 0, p50: 80, p90: 110, p99: 140 },
+            { time: '10:00:05', timestampMs: 6_000, vusers: 30, tps: 60, avgMs: 190, errorPct: 1, p50: 140, p90: 210, p99: 290 },
+          ]}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          surface="command-center"
+          suppressCursorOverlay
+          externalDetailsTarget={detailsHost}
+          activeCursor={active ?? held}
+          onActiveCursorChange={next => {
+            setActive(next)
+            if (next !== null) setHeld(next)
+          }}
+          isCursorHeld={active === null && held !== null}
+          onClearHeldCursor={() => {
+            setActive(null)
+            setHeld(null)
+          }}
+        />
+      )
+    }
+
+    await act(async () => {
+      root.render(<StatefulDetailsHarness />)
+    })
+    expect(detailsHost.textContent).toContain('Live latest')
+
+    const latencyCard = container.querySelector<HTMLElement>('[data-chart-id="latency"]')!
+    const mockChart = latencyCard.querySelector<SVGElement>('[data-testid="mock-chart"]')!
+    expect(mockChart).not.toBeNull()
+
+    await act(async () => {
+      mockChart.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(detailsHost.textContent).toContain('Cursor')
+    expect(detailsHost.textContent).toContain('190 ms')
+
+    await act(async () => {
+      latencyCard.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }))
+    })
+    expect(detailsHost.textContent).toContain('Held cursor')
+
+    const followLive = Array.from(detailsHost.querySelectorAll('button')).find(b => b.textContent?.includes('Follow live'))!
+    await act(async () => {
+      followLive.click()
+    })
+    expect(detailsHost.textContent).toContain('Live latest')
+
+    // Re-hover latency and unmount it directly via Hide Graph without mouseout:
+    // cursor transitions cleanly off the active hovered state without leaving stale hover focus.
+    await act(async () => {
+      mockChart.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(detailsHost.textContent).toContain('Cursor')
+    const actionsBtn = latencyCard.querySelector<HTMLButtonElement>('button[aria-label="Response Time (ms) actions"]')!
+    await act(async () => {
+      actionsBtn.click()
+    })
+    const hideItem = Array.from(container.querySelectorAll<HTMLButtonElement>('.chart-context-menu [role="menuitem"]'))
+      .find(btn => btn.textContent === 'Hide Graph')!
+    await act(async () => {
+      hideItem.click()
+    })
+    expect(container.querySelector('[data-chart-id="latency"]')).toBeNull()
+    expect(detailsHost.textContent).toContain('Live latest')
+  })
+
+  it('clears stale hover state on awaitingMetrics unmounts and runId switches, and formats Under Load values in Seconds', async () => {
+    const sampleData: MetricsHistoryPoint[] = [
+      { time: '10:00:00', timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 250, errorPct: 0, p50: 150, p90: 300, p99: 400 },
+      { time: '10:00:05', timestampMs: 6_000, vusers: 30, tps: 60, avgMs: 1500, errorPct: 1, p50: 900, p90: 1800, p99: 2400 },
+    ]
+    const onActiveCursorChange = vi.fn()
+    const onClearHeldCursor = vi.fn()
+
+    const ControlledHarness = ({ runId, filteredData, suppressCursorOverlay }: { runId: string; filteredData: MetricsHistoryPoint[]; suppressCursorOverlay: boolean }) => {
+      const [active, setActive] = useState<GraphCursorState | null>(null)
+      const [held, setHeld] = useState<GraphCursorState | null>(null)
+      return (
+        <TestExecutionCharts
+          runId={runId}
+          filteredData={filteredData}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          surface="command-center"
+          enableGraphGroupTabs
+          activeGraphGroupTab="under_load"
+          suppressCursorOverlay={suppressCursorOverlay}
+          activeCursor={active ?? held}
+          isCursorHeld={active === null && held !== null}
+          onActiveCursorChange={(cursor) => {
+            onActiveCursorChange(cursor)
+            setActive(cursor)
+            if (cursor !== null) setHeld(cursor)
+          }}
+          onClearHeldCursor={() => {
+            onClearHeldCursor()
+            setActive(null)
+            setHeld(null)
+          }}
+          externalDetailsTarget={detailsHost}
+          externalControlsTarget={controlsHost}
+        />
+      )
+    }
+
+    await act(async () => {
+      root.render(<ControlledHarness runId="run-a" filteredData={sampleData} suppressCursorOverlay={false} />)
+    })
+
+    // Under Load ms metrics in both Details and hover tooltips obey Options -> Time Units -> Seconds.
+    const secondsBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Seconds')!
+    await act(async () => {
+      secondsBtn.click()
+    })
+    expect(detailsHost.textContent).toContain('ART Under Load')
+    expect(detailsHost.textContent).toContain('1.5 s')
+    const underLoadTooltip = container.querySelector<SVGElement>('[data-chart-id="load_impact_avgMs"] [data-testid="mock-tooltip"]')!
+    expect(underLoadTooltip.getAttribute('data-formatted-ms-value')).toBe('1.5 s')
+
+    // Re-render with suppressCursorOverlay=true for Details rail interaction, hover -> Cursor active.
+    await act(async () => {
+      root.render(<ControlledHarness runId="run-a" filteredData={sampleData} suppressCursorOverlay />)
+    })
+    const underLoadPlot = container.querySelector<SVGElement>('[data-chart-id="load_impact_avgMs"] [data-testid="mock-chart"]')!
+    await act(async () => {
+      underLoadPlot.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(onActiveCursorChange).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'load_impact_avgMs' }))
+    expect(detailsHost.textContent).toContain('Cursor')
+    expect(detailsHost.querySelector('.command-cursor-details-card.is-hovered')).not.toBeNull()
+
+    // Transition to awaitingMetrics -> active & held cursors reset to Live latest rather than resurrecting Held cursor on recovery.
+    await act(async () => {
+      root.render(<ControlledHarness runId="run-a" filteredData={[]} suppressCursorOverlay />)
+    })
+    expect(container.textContent).toContain('Awaiting metrics')
+    expect(onActiveCursorChange).toHaveBeenLastCalledWith(null)
+    expect(onClearHeldCursor).toHaveBeenCalled()
+    expect(detailsHost.textContent).toContain('Live latest')
+
+    await act(async () => {
+      root.render(<ControlledHarness runId="run-a" filteredData={sampleData} suppressCursorOverlay />)
+    })
+    expect(detailsHost.textContent).toContain('Live latest')
+    expect(detailsHost.textContent).not.toContain('Held cursor')
+    expect(detailsHost.querySelector('.command-cursor-details-card.is-hovered')).toBeNull()
+
+    // Re-hover and switch runId -> active & held cursors reset cleanly.
+    const nextPlot = container.querySelector<SVGElement>('[data-chart-id="load_impact_avgMs"] [data-testid="mock-chart"]')!
+    await act(async () => {
+      nextPlot.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(detailsHost.textContent).toContain('Cursor')
+    expect(detailsHost.querySelector('.command-cursor-details-card.is-hovered')).not.toBeNull()
+
+    const clearCountBeforeSwitch = onClearHeldCursor.mock.calls.length
+    await act(async () => {
+      root.render(<ControlledHarness runId="run-b" filteredData={sampleData} suppressCursorOverlay />)
+    })
+    expect(onActiveCursorChange).toHaveBeenLastCalledWith(null)
+    expect(onClearHeldCursor.mock.calls.length).toBeGreaterThan(clearCountBeforeSwitch)
+    expect(detailsHost.textContent).toContain('Live latest')
+    expect(detailsHost.querySelector('.command-cursor-details-card.is-hovered')).toBeNull()
+  })
+
+  it('resets uncontrolled shared cursor state cleanly when runId changes', async () => {
+    const sampleData: MetricsHistoryPoint[] = [
+      { time: '10:00:00', timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 250, errorPct: 0, p50: 150, p90: 300, p99: 400 },
+      { time: '10:00:05', timestampMs: 6_000, vusers: 30, tps: 60, avgMs: 1500, errorPct: 1, p50: 900, p90: 1800, p99: 2400 },
+    ]
+    const renderUncontrolled = (runId: string) => (
+      <TestExecutionCharts
+        runId={runId}
+        filteredData={sampleData}
+        expandedChart={null}
+        onExpandedChartChange={vi.fn()}
+        onChartMouseDown={vi.fn()}
+        onChartMouseMove={vi.fn()}
+        onZoom={vi.fn()}
+        onResetZoom={vi.fn()}
+        showRefArea={false}
+        refAreaLeft=""
+        refAreaEnd=""
+        timeRange="all"
+        onTimeRangeChange={vi.fn()}
+        isMultiGroup={false}
+        groupNames={[]}
+        groupColors={['#00a3ff']}
+        surface="command-center"
+        enableGraphGroupTabs
+        activeGraphGroupTab="under_load"
+        suppressCursorOverlay
+        externalDetailsTarget={detailsHost}
+        externalControlsTarget={controlsHost}
+      />
+    )
+
+    await act(async () => {
+      root.render(renderUncontrolled('run-a'))
+    })
+    const plotA = container.querySelector<SVGElement>('[data-chart-id="load_impact_avgMs"] [data-testid="mock-chart"]')!
+    await act(async () => {
+      plotA.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(detailsHost.textContent).toContain('Cursor')
+    expect(detailsHost.querySelector('.command-cursor-details-card.is-hovered')).not.toBeNull()
+
+    await act(async () => {
+      root.render(renderUncontrolled('run-b'))
+    })
+    expect(detailsHost.textContent).toContain('Live latest')
+    expect(detailsHost.textContent).not.toContain('Held cursor')
+    expect(detailsHost.querySelector('.command-cursor-details-card.is-hovered')).toBeNull()
+
+    // Re-hovering the same point on run-b still triggers Cursor (proving sharedCursorRef was cleared).
+    const plotB = container.querySelector<SVGElement>('[data-chart-id="load_impact_avgMs"] [data-testid="mock-chart"]')!
+    await act(async () => {
+      plotB.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(detailsHost.textContent).toContain('Cursor')
+  })
+
+  it('keeps active/held cursor on plain non-drag exemplar and regular chart clicks and clears it on genuine drag zooms', async () => {
+    await import('./LiveExemplarDrawer')
+    const sampleData: MetricsHistoryPoint[] = [
+      { time: '10:00:00', timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 250, errorPct: 0, p50: 150, p90: 300, p99: 400 },
+      { time: '10:00:01', timestampMs: 2_000, vusers: 20, tps: 40, avgMs: 500, errorPct: 0, p50: 300, p90: 600, p99: 800 },
+      { time: '10:00:05', timestampMs: 6_000, vusers: 30, tps: 60, avgMs: 1500, errorPct: 1, p50: 900, p90: 1800, p99: 2400 },
+    ]
+    const liveRetention = {
+      firstWindowMs: 1_000,
+      stable: { phase: 'waiting' as const, steadyWindows: 0, windows: 0, sums: {} },
+      exemplars: [{
+        tsMs: 1_000,
+        timestamp: '1970-01-01T00:00:01Z',
+        transactions: [{
+          name: 'Checkout',
+          exemplars: [{ trace_id: '0af7651916cd43dd8448eb211c80319c', duration_ms: 250, success: true, reason: 'slowest_success', timestamp: '1970-01-01T00:00:01Z' }],
+        }],
+      }],
+    }
+    const onClearHeldCursor = vi.fn()
+
+    const ZoomCursorHarness = () => {
+      const [zoomState, dispatchZoom] = useReducer(executionChartZoomReducer, initialExecutionChartZoomState)
+      const [active, setActive] = useState<GraphCursorState | null>(null)
+      const [held, setHeld] = useState<GraphCursorState | null>(null)
+      const pendingZoomSpanRef = useRef<ChartZoomSpanState>({})
+      const filteredData = zoomState.zoomRange
+        ? sampleData.filter(point => point.timestampMs! >= zoomState.zoomRange!.startTimestampMs && point.timestampMs! <= zoomState.zoomRange!.endTimestampMs)
+        : sampleData
+
+      const handleMouseDown = useCallback((anchor?: ExecutionChartZoomAnchor) => {
+        if (anchor) {
+          pendingZoomSpanRef.current = { startMs: anchor.timestampMs, endMs: anchor.timestampMs }
+        }
+        dispatchZoom({ type: 'beginSelection', anchor })
+      }, [])
+
+      const handleMouseMove = useCallback((anchor?: ExecutionChartZoomAnchor) => {
+        if (anchor && typeof pendingZoomSpanRef.current.startMs === 'number') {
+          pendingZoomSpanRef.current = { ...pendingZoomSpanRef.current, endMs: anchor.timestampMs }
+        }
+        dispatchZoom({ type: 'updateSelection', anchor })
+      }, [])
+
+      const handleZoom = useCallback(() => {
+        const span = pendingZoomSpanRef.current
+        pendingZoomSpanRef.current = {}
+        if (isDistinctChartZoomSpan(span)) {
+          onClearHeldCursor()
+          setActive(null)
+          setHeld(null)
+        }
+        dispatchZoom({ type: 'applySelection' })
+      }, [])
+
+      return (
+        <TestExecutionCharts
+          runId="run-zoom-cursor"
+          filteredData={filteredData}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={handleMouseDown}
+          onChartMouseMove={handleMouseMove}
+          onZoom={handleZoom}
+          onResetZoom={() => {
+            pendingZoomSpanRef.current = {}
+            onClearHeldCursor()
+            setActive(null)
+            setHeld(null)
+            dispatchZoom({ type: 'setZoomRange', zoomRange: null })
+          }}
+          showRefArea={zoomState.refAreaLeft !== null}
+          refAreaLeft={zoomState.refAreaLeft?.label ?? ''}
+          refAreaEnd={(zoomState.refAreaRight ?? zoomState.refAreaLeft)?.label ?? ''}
+          timeRange={zoomState.timeRange}
+          onTimeRangeChange={() => {
+            pendingZoomSpanRef.current = {}
+            onClearHeldCursor()
+            setActive(null)
+            setHeld(null)
+          }}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          surface="command-center"
+          enableGraphGroupTabs
+          activeGraphGroupTab="test_results"
+          liveRetention={liveRetention}
+          latestMetrics={{
+            timestamp: '1970-01-01T00:00:02Z',
+            active_vusers: 20,
+            tps: 40,
+            avg_response_ms: 500,
+            error_pct: 0,
+            total_transactions: 1,
+            total_errors: 0,
+            p50_ms: 300,
+            p90_ms: 600,
+            p95_ms: 700,
+            p99_ms: 800,
+            transactions: {
+              Checkout: {
+                name: 'Checkout',
+                count: 1,
+                errors: 0,
+                avg_ms: 500,
+                p50_ms: 300,
+                p90_ms: 600,
+                p99_ms: 800,
+                avg_server_ms: 400,
+                avg_no_response_ms: 0,
+              },
+            },
+          }}
+          suppressCursorOverlay
+          activeCursor={active ?? held}
+          isCursorHeld={active === null && held !== null}
+          onActiveCursorChange={(cursor) => {
+            setActive(cursor)
+            if (cursor !== null) setHeld(cursor)
+          }}
+          onClearHeldCursor={() => {
+            onClearHeldCursor()
+            setActive(null)
+            setHeld(null)
+          }}
+          externalDetailsTarget={detailsHost}
+          externalControlsTarget={controlsHost}
+        />
+      )
+    }
+
+    await act(async () => {
+      root.render(<ZoomCursorHarness />)
+    })
+
+    const latencyPlot = container.querySelector<SVGElement>('[data-chart-id="latency"] [data-testid="mock-chart"]')!
+    // Hover to lock cursor at 10:00:01 (MockChart mousemove sets 10:00:01).
+    await act(async () => {
+      latencyPlot.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(detailsHost.textContent).toContain('Cursor')
+    expect(detailsHost.textContent).toContain('10:00:01')
+
+    // Plain click on latency with 2px pointer wobble onto adjacent index inside 4px slop:
+    // opens live exemplars, applySelection discards selection, and cursor remains intact.
+    ;(globalThis as { __mockChartDownState?: unknown }).__mockChartDownState = { activeLabel: '10:00:00', activeTooltipIndex: 0 }
+    await act(async () => {
+      latencyPlot.dispatchEvent(new MouseEvent('mousedown', { clientX: 100, clientY: 100, bubbles: true }))
+    })
+    await act(async () => {
+      latencyPlot.dispatchEvent(new MouseEvent('mousemove', { clientX: 102, clientY: 101, bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    await act(async () => {
+      latencyPlot.dispatchEvent(new MouseEvent('mouseup', { clientX: 102, clientY: 101, bubbles: true }))
+    })
+    delete (globalThis as { __mockChartDownState?: unknown }).__mockChartDownState
+    expect(document.querySelector('.live-exemplar-drawer')).not.toBeNull()
+    expect(onClearHeldCursor).not.toHaveBeenCalled()
+    expect(detailsHost.textContent).toContain('Cursor')
+
+    // Close exemplar drawer and test a plain click (without wobble) on regular TPS chart -> cursor stays intact.
+    const closeDrawer = document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!
+    await act(async () => {
+      closeDrawer.click()
+    })
+    const tpsPlot = container.querySelector<SVGElement>('[data-chart-id="tps"] [data-testid="mock-chart"]')!
+    await act(async () => {
+      tpsPlot.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)))
+    })
+    ;(globalThis as { __mockChartDownState?: unknown }).__mockChartDownState = { activeLabel: '10:00:01', activeTooltipIndex: 1 }
+    await act(async () => {
+      tpsPlot.dispatchEvent(new MouseEvent('mousedown', { clientX: 120, clientY: 100, bubbles: true }))
+    })
+    await act(async () => {
+      tpsPlot.dispatchEvent(new MouseEvent('mouseup', { clientX: 120, clientY: 100, bubbles: true }))
+    })
+    delete (globalThis as { __mockChartDownState?: unknown }).__mockChartDownState
+    expect(onClearHeldCursor).not.toHaveBeenCalled()
+    expect(detailsHost.textContent).toContain('Cursor')
+
+    // Genuine drag (> 4px slop across distinct timestamps 10:00:00 -> 10:00:01) zooms and clears cursor.
+    ;(globalThis as { __mockChartDownState?: unknown }).__mockChartDownState = { activeLabel: '10:00:00', activeTooltipIndex: 0 }
+    await act(async () => {
+      latencyPlot.dispatchEvent(new MouseEvent('mousedown', { clientX: 100, clientY: 100, bubbles: true }))
+    })
+    await act(async () => {
+      latencyPlot.dispatchEvent(new MouseEvent('mousemove', { clientX: 220, clientY: 100, bubbles: true }))
+      latencyPlot.dispatchEvent(new MouseEvent('mouseup', { clientX: 220, clientY: 100, bubbles: true }))
+    })
+    delete (globalThis as { __mockChartDownState?: unknown }).__mockChartDownState
+    expect(onClearHeldCursor).toHaveBeenCalledTimes(1)
+    expect(detailsHost.textContent).toContain('Live latest')
+    expect(detailsHost.textContent).not.toContain('Held cursor')
+  })
+
+  it('auto-shows sla_misses with per-transaction lines even when global Transactions toggle is off and hides when no SLAs exist', async () => {
+    const noSlaData: MetricsHistoryPoint[] = [
+      { time: '10:00:00', timestampMs: 1000, vusers: 5, tps: 10, avgMs: 80, errorPct: 0, p50: 70, p90: 90, p99: 110 },
+      { time: '10:00:01', timestampMs: 2000, vusers: 5, tps: 10, avgMs: 85, errorPct: 0, p50: 75, p90: 95, p99: 115 },
+    ]
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          runId="run-no-sla"
+          filteredData={noSlaData}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['var(--chart-1)']}
+          surface="command-center"
+          initialPresetId="run_operator"
+          storageScope="apexload.test.slaHidden"
+        />,
+      )
+    })
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).toBeNull()
+
+    window.localStorage.setItem('apexload.test.slaShown.transactionSeries', 'false')
+    const slaData: MetricsHistoryPoint[] = [
+      {
+        time: '10:00:00',
+        timestampMs: 1000,
+        vusers: 5,
+        tps: 10,
+        avgMs: 80,
+        errorPct: 0,
+        p50: 70,
+        p90: 90,
+        p99: 110,
+        slaEligible: 10,
+        slaMissed: 2,
+        [transactionChartSeriesKey('Checkout', 'slaEligible')]: 10,
+        [transactionChartSeriesKey('Checkout', 'slaMissed')]: 2,
+      },
+      {
+        time: '10:00:01',
+        timestampMs: 2000,
+        vusers: 5,
+        tps: 10,
+        avgMs: 120,
+        errorPct: 0,
+        p50: 100,
+        p90: 140,
+        p99: 180,
+        slaEligible: 10,
+        slaMissed: 4,
+        [transactionChartSeriesKey('Checkout', 'slaEligible')]: 10,
+        [transactionChartSeriesKey('Checkout', 'slaMissed')]: 4,
+      },
+    ]
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          runId="run-with-sla"
+          filteredData={slaData}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['var(--chart-1)']}
+          storageScope="apexload.test.slaShown"
+          slaPoliciesByGroup={{
+            buyers: {
+              default_required_met_pct: 95,
+              transactions: { Checkout: { name: 'Checkout', threshold_ms: 100, required_met_pct: 95, threshold_source: 'script' } },
+            },
+          }}
+        />,
+      )
+    })
+    const slaCard = container.querySelector('[data-chart-id="sla_misses"]')
+    expect(slaCard).not.toBeNull()
+    expect(slaCard?.textContent).toContain('All SLA transactions')
+    expect(slaCard?.textContent).toContain('Checkout')
+    expect(slaCard?.querySelector('[data-testid="mock-reference-line"][data-y="5"]')).not.toBeNull()
   })
 })

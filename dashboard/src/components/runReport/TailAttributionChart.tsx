@@ -35,7 +35,7 @@ export default function TailAttributionChart({ tail, lens, onSelectRequest }: Pr
           <button type="button" className="btn btn-ghost btn-sm" aria-pressed={asTable} onClick={() => setAsTable(value => !value)}>{asTable ? 'View as chart' : 'View as table'}</button>
         </div>
         {asTable
-          ? <table className="tx-table rr-anatomy-tail-table">
+          ? <div className="table-viewport-wrap"><table className="tx-table rr-anatomy-tail-table" data-table-pagination="off">
             <caption className="sr-only">Mean time per component in the tail band minus the median band</caption>
             <thead><tr><th scope="col">Component</th><th scope="col">Tail − median</th><th scope="col">Share of difference</th></tr></thead>
             <tbody>{bars.map(bar => <tr key={bar.component}>
@@ -43,7 +43,7 @@ export default function TailAttributionChart({ tail, lens, onSelectRequest }: Pr
               <td>{formatSignedMs(bar.deltaMs)}</td>
               <td>{bar.sharePct === null ? '—' : `${Math.round(bar.sharePct)}%`}</td>
             </tr>)}</tbody>
-          </table>
+          </table></div>
           : <ul className="rr-anatomy-diverging" aria-label="Tail vs median, per component">
             {bars.map(bar => {
               const width = (Math.abs(bar.deltaMs) / maxAbs) * 50

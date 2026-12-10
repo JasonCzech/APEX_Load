@@ -208,8 +208,11 @@ type ReplayReport struct {
 	// harArtifacts are the native HARs a replay's browser published (RecordHAR
 	// or the script's own capture policy), for a caller that handles them
 	// (DiscardHAR); never serialized, since they name local files.
-	harArtifacts            []protocol.BrowserHARArtifact
-	totalEventCount         int
+	harArtifacts    []protocol.BrowserHARArtifact
+	totalEventCount int
+	// totalFailedEventCount counts every failed action event, including ones
+	// retention later evicts from Events.
+	totalFailedEventCount   int
 	retainedEventJSONBytes  int
 	eventJSONBytes          []int
 	consumedEvidenceBytes   int
@@ -245,6 +248,8 @@ type ReplayActionEvent struct {
 	AuthoredStep                     *protocol.BrowserAuthoredStep `json:"authored_step,omitempty"`
 	ResponseBodyState                string                        `json:"response_body_state,omitempty"`
 	EventID                          string                        `json:"event_id,omitempty"`
+	VUserID                          *int                          `json:"vuser_id,omitempty"`
+	RunIteration                     int                           `json:"run_iteration,omitempty"`
 	ActionIndex                      int                           `json:"action_index"`
 	EventIndex                       int                           `json:"event_index"`
 	Phase                            string                        `json:"phase"`
@@ -808,6 +813,14 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 		publishReplayProgress(onProgress, ReplayProgressEvent{Type: kind, EventID: event.EventID, SessionID: report.ReplaySessionID, Timestamp: event.CompletedAt, EventIndex: event.EventIndex, Event: cloneReplayActionEvent(event)})
 		publishReplayProgress(onProgress, ReplayProgressEvent{Type: ReplayProgressEventRun, EventID: event.EventID, SessionID: report.ReplaySessionID, Timestamp: event.CompletedAt, EventIndex: event.EventIndex, Event: cloneReplayActionEvent(event)})
 	}
+	replayAcquiresLiveRows := false
+	for _, seed := range opts.LiveTableSeeds {
+		switch strings.TrimSpace(seed.Strategy) {
+		case "", "none", "manual":
+		default:
+			replayAcquiresLiveRows = true
+		}
+	}
 	shouldContinue := runReplayPhase(ctx, vu, script.Init, "init", false, opts.IgnoreThinkTime, globalThinkCfg, report, onProgress, opts.DebugController)
 	for iter := 0; iter < iterations && shouldContinue; iter++ {
 		vu.currentIteration.Store(int64(iter + 1))
@@ -852,7 +865,37 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 				break
 			}
 		}
+		if replayAcquiresLiveRows {
+			// A seed with a strategy acquires the iteration's row before the
+			// actions, as a run binding does, so {{data.<alias>.*}} reads it.
+			if err := vu.beginLiveTableIteration(ctx); err != nil {
+				if errors.Is(err, errLiveTableSkipIteration) {
+					if settleErr := vu.settleLiveTableLeases(ctx, false, false); settleErr != nil {
+						vu.recordDataRowError(settleErr)
+					}
+					continue
+				}
+				report.Success = false
+				report.Error = "prepare replay iteration: " + vu.replayPublicationError(err)
+				shouldContinue = false
+				break
+			}
+			// Values pinned in Debug win over the acquired row.
+			for key, value := range dataOverrides {
+				vu.Variables[key] = value
+			}
+		}
+		failedBefore := failedReplayEvents(report)
 		shouldContinue = runReplayPhaseInOrder(ctx, vu, script.Actions, vu.iterationOrder(), "action", continueOnError, opts.IgnoreThinkTime, globalThinkCfg, report, onProgress, opts.DebugController)
+		if replayAcquiresLiveRows {
+			// As in a load run, a lease is acknowledged only when the
+			// iteration succeeded; a failed step releases it, even when
+			// continue-on-error carries the replay on.
+			iterationSucceeded := failedReplayEvents(report) == failedBefore && ctx.Err() == nil
+			if settleErr := vu.settleLiveTableLeases(ctx, iterationSucceeded, false); settleErr != nil {
+				vu.recordDataRowError(settleErr)
+			}
+		}
 		// LoadRunner ends an async conversation the script did not stop at
 		// the end of the iteration; the next iteration may start it again.
 		vu.stopAllAsyncConversations(ctx, "iteration end")
@@ -3294,6 +3337,17 @@ func scrubReplayActionEvent(event *ReplayActionEvent, config *RedactionConfig) {
 	event.CorrelationEvidence = nil
 }
 
+// ScrubReplayActionEvent returns a scrubbed clone of event using config (or
+// default credential/JWT redaction when config is nil).
+func ScrubReplayActionEvent(event ReplayActionEvent, config *RedactionConfig) ReplayActionEvent {
+	cloned := cloneReplayActionEvent(event)
+	if cloned == nil {
+		return ReplayActionEvent{}
+	}
+	scrubReplayActionEvent(cloned, config)
+	return *cloned
+}
+
 func scrubReplayDebugAction(action *ReplayDebugAction, config *RedactionConfig) {
 	if action == nil {
 		return
@@ -3532,4 +3586,10 @@ func (vu *VUser) guardedReplayProgress(report *ReplayReport, callback func(Repla
 			callback(event)
 		}
 	}
+}
+
+// failedReplayEvents counts the replay's failed action events so far,
+// including ones retention evicted from the report.
+func failedReplayEvents(report *ReplayReport) int {
+	return report.totalFailedEventCount
 }

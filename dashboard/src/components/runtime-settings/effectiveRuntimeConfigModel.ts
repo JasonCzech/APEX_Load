@@ -133,10 +133,12 @@ export function buildEffectiveRuntimeConfigModel({
   script,
   debugOptions,
   engineDefaults,
+  multiVUser = false,
 }: {
   script: ScriptDefinition
   debugOptions: Pick<ReplayOptionsState, 'ignoreThinkTime' | 'afterFailure' | 'logLevel' | 'runtimeOverrides'>
   engineDefaults?: ScriptConfig
+  multiVUser?: boolean
 }): EffectiveRuntimeConfigModel {
   const overrides: DebugSessionOverrideDraft | undefined = debugOptions.runtimeOverrides
   const layers = { session: overrides, script: script.config, engine: engineDefaults }
@@ -159,7 +161,7 @@ export function buildEffectiveRuntimeConfigModel({
     })
     const baselineOrDefault = baselineResolved.value ?? field.default
     const debugOptionOverride = resolveDebugOptionOverride(overridePath, debugOptions, script, baselineOrDefault)
-    const effectiveResolved = effectiveDebugValue(overridePath, layers)
+    const effectiveResolved = effectiveDebugValue(overridePath, layers, multiVUser)
 
     let source: EffectiveConfigSource
     let rawEffectiveValue = effectiveResolved.value
@@ -167,7 +169,7 @@ export function buildEffectiveRuntimeConfigModel({
     if (debugOptionOverride.matched) {
       source = 'debug-option'
       rawEffectiveValue = debugOptionOverride.value
-    } else if (isSessionOverridden(overrides, overridePath) && effectiveResolved.provenance === 'session_override') {
+    } else if (isSessionOverridden(overrides, overridePath, multiVUser) && effectiveResolved.provenance === 'session_override') {
       source = 'session-override'
     } else if (baselineResolved.provenance === 'script') {
       source = 'script-explicit'

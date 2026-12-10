@@ -63,6 +63,7 @@ type runArchiveHTMLReportData struct {
 	SLARows                           []SLAComplianceRow
 	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult
 	TransactionRuleResults            []TransactionSLARuleResult
+	MetricSLAs                        reportMetricSLAView
 	GeneratorCount                    int
 	InventoryRows                     []GeneratorInventoryEntry
 	InventoryOverflow                 int
@@ -75,6 +76,11 @@ type runArchiveHTMLReportData struct {
 	BrowserEngineRows                 []*BrowserEngineLiveMetrics
 	BrowserPlatformRows               []*BrowserPlatformLiveMetrics
 	BrowserDeviceRows                 []*BrowserDeviceLiveMetrics
+	// blockView and blockWindow are the placing card's view and its window
+	// resolved against the run, set while a section that honours views
+	// renders (report_view_window.go); nil otherwise.
+	blockView   *ReportBlockView
+	blockWindow *reportResolvedWindow
 }
 
 // reportTokenLabel turns a stored status token ("needs_review") into reader
@@ -111,6 +117,7 @@ var profileHTMLFuncMap = template.FuncMap{
 		return template.HTML(`<span class="approx" title="` + template.HTMLEscapeString(description) + `">≈</span> `)
 	},
 	"headline":        reportHeadline,
+	"kpis":            reportExportKPISet,
 	"fms":             formatReportMs,
 	"executionLabel":  reportExecutionLabel,
 	"elapsedDuration": reportElapsedDuration,
@@ -211,6 +218,10 @@ var profileHTMLFuncMap = template.FuncMap{
 	},
 }
 
+// reportGeneratedAt is the moment a report states it was generated; a seam
+// so tests can compare two renders byte for byte.
+var reportGeneratedAt = func() time.Time { return time.Now().UTC() }
+
 func renderRunArchiveHTMLReport(report *RunArchiveReport) ([]byte, error) {
 	return renderRunArchiveHTMLReportWithProfile(report, "engineer")
 }
@@ -240,7 +251,16 @@ func renderRunArchiveHTMLReportWithAnnotations(report *RunArchiveReport, profile
 	if !ok {
 		return nil, fmt.Errorf("unknown report profile %q", profileID)
 	}
+	return renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
+}
 
+// renderRunArchiveHTMLReportForProfile is renderRunArchiveHTMLReportWithAnnotations
+// for a resolved profile, including one resolved from a report definition
+// (reportProfileForDefinition).
+func renderRunArchiveHTMLReportForProfile(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) ([]byte, error) {
+	if report == nil || report.Manifest == nil {
+		return nil, fmt.Errorf("archive report is incomplete")
+	}
 	data := buildRunArchiveReportRenderData(report, profile, annotations, manifest)
 	data.Charts = buildReportCharts(report)
 
@@ -313,7 +333,7 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 	}
 
 	return runArchiveHTMLReportData{
-		GeneratedAt:                       time.Now().UTC(),
+		GeneratedAt:                       reportGeneratedAt(),
 		Report:                            report,
 		Profile:                           profile,
 		Annotations:                       annotations,
@@ -328,6 +348,7 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 		SLARows:                           buildSLAComplianceRows(report),
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), report.TransactionResponseTimeSLAResults...),
 		TransactionRuleResults:            reportTransactionSLARuleResults(report),
+		MetricSLAs:                        buildReportMetricSLAView(reportArchiveMetricSLAResults(report)),
 		GeneratorCount:                    manifestGeneratorCount(manifest),
 		InventoryRows:                     inventoryRows,
 		InventoryOverflow:                 inventoryOverflow,
@@ -383,6 +404,7 @@ func reportTransactionSLARuleResults(report *RunArchiveReport) []TransactionSLAR
 // status (and optional explanation), recomputing the conditional/failed styling
 // flags from the override label.
 func applyVerdictOverride(status, explanation string, base ReportVerdict) ReportVerdict {
+	// The computed verdict's reasons and note are intentionally not carried over: they explain the computed result, not the analyst's.
 	override := ReportVerdict{Status: strings.TrimSpace(status)}
 	switch strings.ToLower(override.Status) {
 	case "fail", "failed":

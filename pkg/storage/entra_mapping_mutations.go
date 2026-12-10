@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -307,26 +306,17 @@ func (actor directoryActorRoles) visibleMapping(tx *storeTx, mapping DirectoryRo
 
 func directoryActorGrants(ctx context.Context, tx *storeTx, d EntraDirectory, actor EntraDirectoryActor, now time.Time) (directoryActorRoles, error) {
 	if actor.ServiceAccountID != "" {
-		var active any
-		var expires sql.NullTime
-		var globalJSON, domainJSON, repoJSON, projectJSON, scopeJSON string
-		err := tx.QueryRowContext(ctx, `SELECT active, expires_at, global_roles_json, COALESCE(domain_roles_json, ''),
-			COALESCE(repository_roles_json, ''), project_roles_json, COALESCE(scopes_json, '') FROM service_accounts WHERE id = ? AND key_hash = ?`,
-			actor.ServiceAccountID, actor.KeyHash).Scan(&active, &expires, &globalJSON, &domainJSON, &repoJSON, &projectJSON, &scopeJSON)
+		account, err := getOneServiceAccount(ctx, tx, `sa.id = ? AND sa.key_hash = ?`, actor.ServiceAccountID, actor.KeyHash)
 		if errors.Is(err, sql.ErrNoRows) {
 			return directoryActorRoles{}, ErrDirectoryForbidden
 		}
 		if err != nil {
 			return directoryActorRoles{}, err
 		}
-		if !sqlBool(active) || (expires.Valid && !now.Before(expires.Time)) {
+		if !account.Active || (account.ExpiresAt != nil && !now.Before(*account.ExpiresAt)) {
 			return directoryActorRoles{}, ErrDirectoryForbidden
 		}
-		var scopes, global []string
-		if err := json.Unmarshal([]byte(scopeJSON), &scopes); err != nil && scopeJSON != "" {
-			return directoryActorRoles{}, err
-		}
-		if !slices.ContainsFunc(scopes, func(scope string) bool {
+		if !slices.ContainsFunc(account.Scopes, func(scope string) bool {
 			switch strings.ToLower(strings.TrimSpace(scope)) {
 			case "service_accounts:manage", "*", "automation:*":
 				return true
@@ -336,15 +326,8 @@ func directoryActorGrants(ctx context.Context, tx *storeTx, d EntraDirectory, ac
 		}) {
 			return directoryActorRoles{}, ErrDirectoryForbidden
 		}
-		if err := json.Unmarshal([]byte(globalJSON), &global); err != nil {
-			return directoryActorRoles{}, err
-		}
-		out := directoryActorRoles{systemAdmin: slices.Contains(global, "system_admin"), globalProjectAdmin: slices.Contains(global, "project_admin")}
-		for scope, raw := range map[string]string{"domain": domainJSON, "application_repository": repoJSON, "project": projectJSON} {
-			var roles map[string][]string
-			if err := json.Unmarshal([]byte(raw), &roles); err != nil && raw != "" {
-				return directoryActorRoles{}, err
-			}
+		out := directoryActorRoles{systemAdmin: slices.Contains(account.GlobalRoles, "system_admin"), globalProjectAdmin: slices.Contains(account.GlobalRoles, "project_admin")}
+		for scope, roles := range map[string]map[string][]string{"domain": account.DomainRoles, "application_repository": account.RepositoryRoles, "project": account.ProjectRoles} {
 			for id, values := range roles {
 				if slices.Contains(values, "project_admin") {
 					out.bindings = append(out.bindings, &UserRoleBinding{ScopeType: scope, ScopeID: id, Role: "project_admin"})

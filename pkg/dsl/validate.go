@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -859,6 +860,7 @@ func validateExecutionResourceIssues(script *Script) []string {
 	issues = append(issues, validateMessageDetailResourceIssues(script.Config.Results.MessageDetail)...)
 	issues = append(issues, validateMessageDetailProtocolIssues(script.Protocol, script.Config.Results.MessageDetail)...)
 	issues = append(issues, validateProtocolMixExpectation(script.Config.Results.ProtocolMix)...)
+	issues = append(issues, ValidateTransactionSLAConfigIssues(script.Config.TransactionSLA)...)
 	for i, action := range script.Init {
 		issues = append(issues, validateControlResourceIssues(fmt.Sprintf("init[%d]", i), action)...)
 	}
@@ -1224,6 +1226,7 @@ func validateDataSourceIssues(script *Script) []string {
 	}
 	issues := make([]string, 0)
 	seen := make(map[string]struct{}, len(script.DataSources))
+	liveTables := 0
 	for i, source := range script.DataSources {
 		label := fmt.Sprintf("data_sources[%d]", i)
 		name := strings.TrimSpace(source.Name)
@@ -1262,7 +1265,7 @@ func validateDataSourceIssues(script *Script) []string {
 				}
 			}
 		}
-		if sourceType != "file" {
+		if sourceType != "file" && sourceType != DataSourceTypeLiveTable {
 			strategy := source.Strategy
 			if sourceType == "jsonl" {
 				// The JSONL loader trims the strategy; the CSV/DAT loader does not.
@@ -1272,14 +1275,51 @@ func validateDataSourceIssues(script *Script) []string {
 				issues = append(issues, fmt.Sprintf("%s %q: strategy must be sequential, random, unique, or pop", label, name))
 			}
 		}
-		if sourceType != DataSourceTypeDataPool && (strings.TrimSpace(source.PoolID) != "" || strings.TrimSpace(source.PoolName) != "") {
-			issues = append(issues, fmt.Sprintf("%s %q: pool_id and pool_name are only used by data_pool sources", label, name))
+		if sourceType != DataSourceTypeDataPool && sourceType != DataSourceTypeLiveTable && (strings.TrimSpace(source.PoolID) != "" || strings.TrimSpace(source.PoolName) != "") {
+			issues = append(issues, fmt.Sprintf("%s %q: pool_id and pool_name are only used by data_pool and live_table sources", label, name))
+		}
+		if sourceType != DataSourceTypeLiveTable && source.LiveTable != nil {
+			issues = append(issues, fmt.Sprintf("%s %q: live_table is only used by live_table sources", label, name))
+		}
+		if sourceType == DataSourceTypeLiveTable {
+			liveTables++
+		}
+		if len(source.ColumnRowCounts) > 0 {
+			switch sourceType {
+			case "", "csv", "dat":
+				keys := make([]string, 0, len(source.ColumnRowCounts))
+				for column := range source.ColumnRowCounts {
+					keys = append(keys, column)
+				}
+				sort.Strings(keys)
+				badKeyReported := false
+				for _, column := range keys {
+					trimmed := strings.TrimSpace(column)
+					if trimmed == "" || trimmed != column {
+						if !badKeyReported {
+							issues = append(issues, fmt.Sprintf("%s %q: column_row_counts keys must be non-empty column names without surrounding spaces", label, name))
+							badKeyReported = true
+						}
+						continue
+					}
+					count := source.ColumnRowCounts[column]
+					if count < 0 || count > MaxParameterRowIndex {
+						issues = append(issues, fmt.Sprintf("%s %q: column_row_counts[%q] must be between 0 and %d", label, name, column, MaxParameterRowIndex))
+					}
+				}
+			case DataSourceTypeDataPool, DataSourceTypeLiveTable:
+				// Reported by validateDataPoolLinkIssues / validateLiveTableLinkIssues alongside any other disallowed content/parsing fields.
+			default:
+				issues = append(issues, fmt.Sprintf("%s %q: column_row_counts is only used by csv and dat sources", label, name))
+			}
 		}
 		switch sourceType {
 		case "", "csv", "dat", "jsonl":
 			continue
 		case DataSourceTypeDataPool:
 			issues = append(issues, validateDataPoolLinkIssues(label, name, source)...)
+		case DataSourceTypeLiveTable:
+			issues = append(issues, validateLiveTableLinkIssues(label, name, source)...)
 		case "file":
 			if !fileDataSourceHasContent(source) {
 				issues = append(issues, fmt.Sprintf("%s %q: file data source requires inline_data, path, or storage_ref", label, name))
@@ -1292,6 +1332,9 @@ func validateDataSourceIssues(script *Script) []string {
 		default:
 			issues = append(issues, fmt.Sprintf("%s %q: unsupported type %q", label, name, source.Type))
 		}
+	}
+	if liveTables > MaxLiveTableBindings {
+		issues = append(issues, fmt.Sprintf("data_sources: at most %d live_table sources", MaxLiveTableBindings))
 	}
 	return issues
 }
@@ -1334,6 +1377,7 @@ func validateDataPoolLinkIssues(label, name string, source DataSource) []string 
 		{"content_type", strings.TrimSpace(source.ContentType) != ""},
 		{"delimiter", strings.TrimSpace(source.Delimiter) != ""},
 		{"first_row_header", source.FirstRowHeader},
+		{"column_row_counts", len(source.ColumnRowCounts) > 0},
 		{"fields", len(source.Fields) > 0},
 	} {
 		if field.set {
@@ -2072,6 +2116,112 @@ func validateGoalConfigIssues(goal *GoalConfig) []string {
 	return issues
 }
 
+// ValidateTransactionSLAConfigIssues validates config.transaction_sla bounds,
+// key hygiene, case-insensitive uniqueness, and non-disabled completeness.
+func ValidateTransactionSLAConfigIssues(cfg *TransactionSLAConfig) []string {
+	return validateTransactionSLAConfigIssues(cfg, false)
+}
+
+// ValidateTransactionSLAOverrideIssues validates an override layer's
+// config.transaction_sla bounds, key hygiene, and case-insensitive uniqueness,
+// while permitting empty non-disabled entries that re-enable a transaction
+// disabled lower down before policy inheritance folds in the threshold.
+func ValidateTransactionSLAOverrideIssues(cfg *TransactionSLAConfig) []string {
+	return validateTransactionSLAConfigIssues(cfg, true)
+}
+
+func validateTransactionSLAConfigIssues(cfg *TransactionSLAConfig, allowEmptyNonDisabled bool) []string {
+	if cfg == nil {
+		return nil
+	}
+	var issues []string
+	if cfg.DefaultThresholdMs != nil {
+		v := *cfg.DefaultThresholdMs
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > MaxTransactionSLAThresholdMs {
+			issues = append(issues, fmt.Sprintf("config.transaction_sla.default_threshold_ms must be finite, greater than 0, and at most %.0f", MaxTransactionSLAThresholdMs))
+		}
+	}
+	if cfg.DefaultRequiredMetPct != nil {
+		v := *cfg.DefaultRequiredMetPct
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 100 {
+			issues = append(issues, "config.transaction_sla.default_required_met_pct must be finite, greater than 0, and at most 100")
+		}
+	}
+	if len(cfg.Transactions) > MaxTransactionSLAEntries {
+		issues = append(issues, fmt.Sprintf("config.transaction_sla.transactions cannot contain more than %d entries", MaxTransactionSLAEntries))
+	}
+	seenLower := make(map[string]string, len(cfg.Transactions))
+	for _, key := range sortedMapKeys(cfg.Transactions) {
+		target := cfg.Transactions[key]
+		fieldPath := fmt.Sprintf("config.transaction_sla.transactions[%q]", key)
+		trimmed := strings.TrimSpace(key)
+		switch {
+		case key == "" || trimmed == "":
+			issues = append(issues, "config.transaction_sla.transactions keys must not be empty")
+		case key != trimmed:
+			issues = append(issues, fmt.Sprintf("%s key must not have leading or trailing whitespace", fieldPath))
+		case len(key) > MaxTransactionSLANameBytes:
+			issues = append(issues, fmt.Sprintf("%s key exceeds %d bytes", fieldPath, MaxTransactionSLANameBytes))
+		case containsControlRune(key):
+			issues = append(issues, fmt.Sprintf("%s key must not contain control characters", fieldPath))
+		default:
+			lower := strings.ToLower(key)
+			if prev, conflict := seenLower[lower]; conflict {
+				issues = append(issues, fmt.Sprintf("%s collides case-insensitively with %q", fieldPath, prev))
+			} else {
+				seenLower[lower] = key
+			}
+		}
+		if target.ThresholdMs != nil {
+			v := *target.ThresholdMs
+			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > MaxTransactionSLAThresholdMs {
+				issues = append(issues, fmt.Sprintf("%s.threshold_ms must be finite, greater than 0, and at most %.0f", fieldPath, MaxTransactionSLAThresholdMs))
+			}
+		}
+		if target.RequiredMetPct != nil {
+			v := *target.RequiredMetPct
+			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 100 {
+				issues = append(issues, fmt.Sprintf("%s.required_met_pct must be finite, greater than 0, and at most 100", fieldPath))
+			}
+		}
+		if !allowEmptyNonDisabled && !target.Disabled && target.ThresholdMs == nil && target.RequiredMetPct == nil {
+			issues = append(issues, fmt.Sprintf("%s must set threshold_ms or required_met_pct unless disabled is true", fieldPath))
+		}
+	}
+	return issues
+}
+
+// TransactionSLAUnmatchedNameWarnings returns non-blocking warnings when any
+// config.transaction_sla.transactions key matches no emitting transaction name
+// currently discovered in script. Unknown names are valid (dynamic or
+// parameterised names) and never block saving or running a script.
+func TransactionSLAUnmatchedNameWarnings(script *Script) []string {
+	if script == nil || script.Config.TransactionSLA == nil || len(script.Config.TransactionSLA.Transactions) == 0 {
+		return nil
+	}
+	emitting := EmittingTransactionNameSet(script)
+	var warnings []string
+	for _, key := range sortedMapKeys(script.Config.TransactionSLA.Transactions) {
+		lower := strings.ToLower(strings.TrimSpace(key))
+		if lower == "" {
+			continue
+		}
+		if _, ok := emitting[lower]; !ok {
+			warnings = append(warnings, fmt.Sprintf("config.transaction_sla.transactions[%q] matches no emitting transaction in this script", key))
+		}
+	}
+	return warnings
+}
+
+func containsControlRune(value string) bool {
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
 func actionParamIntValue(params map[string]any, key string) (int, bool) {
 	if params == nil {
 		return 0, false
@@ -2292,22 +2442,25 @@ func validateParameterIssues(script *Script) []string {
 
 		switch paramType {
 		case "file":
-			if strings.TrimSpace(param.DataSource) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: data_source is required for file parameters", label, name))
-			}
-			if strings.TrimSpace(param.Column) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: column is required for file parameters", label, name))
-			}
-			issues = append(issues, validateParameterDataSourceBinding(label, name, param, dataSourcesByName)...)
-		case "list":
-			if len(param.Values) == 0 && strings.TrimSpace(param.DataSource) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: values or data_source is required for list parameters", label, name))
-			}
-			if strings.TrimSpace(param.DataSource) != "" && strings.TrimSpace(param.Column) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: column is required when data_source is set", label, name))
-			}
-			if strings.TrimSpace(param.DataSource) != "" {
+			if len(param.Values) == 0 {
+				if strings.TrimSpace(param.DataSource) == "" {
+					issues = append(issues, fmt.Sprintf("%s %q: data_source is required for file parameters", label, name))
+				}
+				if strings.TrimSpace(param.Column) == "" {
+					issues = append(issues, fmt.Sprintf("%s %q: column is required for file parameters", label, name))
+				}
 				issues = append(issues, validateParameterDataSourceBinding(label, name, param, dataSourcesByName)...)
+			}
+		case "list":
+			if len(param.Values) == 0 {
+				if strings.TrimSpace(param.DataSource) == "" {
+					issues = append(issues, fmt.Sprintf("%s %q: values or data_source is required for list parameters", label, name))
+				} else {
+					if strings.TrimSpace(param.Column) == "" {
+						issues = append(issues, fmt.Sprintf("%s %q: column is required when data_source is set", label, name))
+					}
+					issues = append(issues, validateParameterDataSourceBinding(label, name, param, dataSourcesByName)...)
+				}
 			}
 		case "random_number":
 			if param.Min > param.Max {

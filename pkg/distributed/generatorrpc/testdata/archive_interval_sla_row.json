@@ -1,0 +1,43 @@
+{
+  "active_vusers": 2,
+  "avg_response_ms": 500,
+  "error_pct": 33.33333333333333,
+  "p50_ms": 400.1304954672235,
+  "p90_ms": 800.260990934447,
+  "p95_ms": 850.1304954672235,
+  "p99_ms": 890.0260990934447,
+  "sla_eligible": 2,
+  "sla_missed": 1,
+  "test_id": "sla-run",
+  "test_name": "SLA Counts",
+  "total_errors": 1,
+  "total_transactions": 2,
+  "tps": 2,
+  "transactions": {
+    "Browse": {
+      "avg_ms": 200,
+      "count": 1,
+      "errors": 0,
+      "name": "Browse",
+      "tps": 1
+    },
+    "Login": {
+      "avg_ms": 650,
+      "count": 2,
+      "errors": 1,
+      "name": "Login",
+      "sla_eligible": 1,
+      "sla_missed": 0,
+      "tps": 1
+    },
+    "Slow": {
+      "avg_ms": 900,
+      "count": 1,
+      "errors": 0,
+      "name": "Slow",
+      "sla_eligible": 1,
+      "sla_missed": 1,
+      "tps": 1
+    }
+  }
+}

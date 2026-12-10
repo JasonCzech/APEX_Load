@@ -15,6 +15,7 @@ import { isRecordedStateHeader } from './credentialPreviewPolicy'
 import { ClearableTextOverrideInput } from './runtime-settings/ScenarioOverrideFields'
 import { inheritedPlaceholder } from './runtimeFieldParsers'
 import type { RuntimeOverrideFieldRenderer } from './runtimeTabs/runtimeOverrideTabContext'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
 import { TriStateField } from './RuntimeConfigFieldControls'
 
 export type HTTPRuntimeActionType = 'cookie_clear' | 'cache_clear' | 'http_connections_close'
@@ -411,6 +412,7 @@ export default function HttpRequestDefaultsEditor({
   headerOriginLabel,
   overrideLayer,
 }: HttpRequestDefaultsEditorProps) {
+  const companionRail = useRuntimeCompanionRail()
   // On an override layer the header rows are one field: the badge and reset cover both paths.
   const headerUnitField = (label: string, control: ReactNode): ReactNode => (overrideLayer
     ? overrideLayer.renderField(HEADER_UNIT_PATHS[0], label, control, true, () => overrideLayer.resetPaths(...HEADER_UNIT_PATHS), [HEADER_UNIT_PATHS[1]])
@@ -577,11 +579,11 @@ export default function HttpRequestDefaultsEditor({
   if (section === 'session') {
     return (
       <div className="http-settings-stack">
-        {headerUnitField('Pinned cookies', <section className="http-settings-card" aria-labelledby="pinned-cookie-heading">
+        {headerUnitField('Pinned cookies', <section className="http-settings-card" aria-labelledby="pinned-cookie-heading" data-catalog-path="config.http.default_cookies">
           <div className="http-settings-card-heading">
             <div>
               <h5 id="pinned-cookie-heading">Pinned cookies</h5>
-              <p>Use fixed routing or dark-launch cookies that must be sent on every authored request. Cookie-jar cleanup does not remove these values.</p>
+              {!companionRail && <p>Use fixed routing or dark-launch cookies that must be sent on every authored request. Cookie-jar cleanup does not remove these values.</p>}
             </div>
             <div className="http-settings-heading-actions">
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
@@ -640,34 +642,33 @@ export default function HttpRequestDefaultsEditor({
           )}
         </section>)}
 
+        {!hideBooleanPolicyControls && (
         <section className="http-settings-card" aria-labelledby="session-policy-heading">
           <div className="http-settings-card-heading">
-            <div><h5 id="session-policy-heading">Cookie jar & cache lifecycle</h5><p>Control state learned from responses independently from pinned cookies.</p></div>
+            <div><h5 id="session-policy-heading">Cookie jar & cache lifecycle</h5>{!companionRail && <p>Control state learned from responses independently from pinned cookies.</p>}</div>
           </div>
           {/* Tri-state: Default leaves the key unset, so the engine default applies. */}
-          {!hideBooleanPolicyControls && (
-            <div className="form-grid" data-testid="http-cookie-cache-policy">
-              <TriStateField path="config.http.cookies_enabled" value={value.cookies_enabled} onChange={next => onChange({ cookies_enabled: next })}
-                hint={<small className="form-hint">Store and send cookies learned from server responses.</small>} />
-              <TriStateField path="config.http.clear_cookies_per_iteration" value={value.clear_cookies_per_iteration} disabled={newUserEachIteration} onChange={next => onChange({ clear_cookies_per_iteration: next })}
-                hint={<small className="form-hint">Start each iteration without response-created cookie state.</small>} />
-              <TriStateField path="config.http.cache_enabled" value={value.cache_enabled} onChange={next => onChange({ cache_enabled: next })}
-                hint={<small className="form-hint">Maintain a bounded per-VUser response cache.</small>} />
-            </div>
-          )}
+          <div className="form-grid" data-testid="http-cookie-cache-policy">
+            <TriStateField path="config.http.cookies_enabled" value={value.cookies_enabled} onChange={next => onChange({ cookies_enabled: next })}
+              hint={<small className="form-hint">Store and send cookies learned from server responses.</small>} />
+            <TriStateField path="config.http.clear_cookies_per_iteration" value={value.clear_cookies_per_iteration} disabled={newUserEachIteration} onChange={next => onChange({ clear_cookies_per_iteration: next })}
+              hint={<small className="form-hint">Start each iteration without response-created cookie state.</small>} />
+            <TriStateField path="config.http.cache_enabled" value={value.cache_enabled} onChange={next => onChange({ cache_enabled: next })}
+              hint={<small className="form-hint">Maintain a bounded per-VUser response cache.</small>} />
+          </div>
           <div className="scenario-option-grid">
-            {!hideBooleanPolicyControls && (<>
             <label className={`scenario-option-card ${newUserEachIteration ? 'selected' : ''}`} data-catalog-path="config.browser_emulation.cache.new_user_each_iteration">
               <input type="checkbox" checked={newUserEachIteration} onChange={event => onNewUserEachIterationChange?.(event.target.checked)} />
               <div><strong>Simulate a new user each iteration</strong><span>Clear both learned cookies and simulated cache before the next iteration.</span></div>
             </label>
-            </>)}
           </div>
         </section>
+        )}
 
+        {(onAddRuntimeAction || !overrideLayer) && (
         <section className="http-settings-card" aria-labelledby="runtime-cleanup-heading">
           <div className="http-settings-card-heading">
-            <div><h5 id="runtime-cleanup-heading">Precise runtime cleanup</h5><p>Add a native action at the end of the current action list, then move it to the exact lifecycle point you need.</p></div>
+            <div><h5 id="runtime-cleanup-heading">Precise runtime cleanup</h5>{!companionRail && <p>Add a native action at the end of the current action list, then move it to the exact lifecycle point you need.</p>}</div>
           </div>
           {onAddRuntimeAction ? (
             <div className="http-runtime-actions">
@@ -683,16 +684,19 @@ export default function HttpRequestDefaultsEditor({
             <div className="http-settings-empty">Cleanup actions are authored in the script sequence. Open the script’s Session &amp; cache settings to insert one at an exact step.</div>
           )}
         </section>
+        )}
       </div>
     )
   }
 
   return (
     <div className="http-settings-stack" ref={rootRef}>
-      <div className="http-settings-summary" role="status">
-        <span>{formatHTTPSettingsSummary(value, newUserEachIteration)}</span>
-        {originLabel && <span className="http-setting-origin">{originLabel}</span>}
-      </div>
+      {!companionRail && (
+        <div className="http-settings-summary" role="status">
+          <span>{formatHTTPSettingsSummary(value, newUserEachIteration)}</span>
+          {originLabel && <span className="http-setting-origin">{originLabel}</span>}
+        </div>
+      )}
       {absoluteHosts.size > 1 && sensitiveDefaults.length > 0 && (
         <div className="http-setting-warning" role="note">
           Sensitive defaults may be sent to {absoluteHosts.size} authored hosts. Use action-level values when credentials are host-specific.
@@ -701,7 +705,7 @@ export default function HttpRequestDefaultsEditor({
 
       {headerUnitField('Default request headers', <section className="http-settings-card" aria-labelledby="default-header-heading" data-catalog-path="config.http.default_header_list">
         <div className="http-settings-card-heading">
-          <div><h5 id="default-header-heading">Default request headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
+          <div><h5 id="default-header-heading">Default request headers</h5>{!companionRail && <p>Applied to every authored HTTP request. Action-level headers override matching names.</p>}</div>
           <div className="http-settings-heading-actions">
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
               setBulkEditor('headers')
@@ -774,7 +778,7 @@ export default function HttpRequestDefaultsEditor({
       </section>)}
 
       <section className="http-settings-card" aria-labelledby="typed-default-heading">
-        <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed request behavior</h5><p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p></div></div>
+        <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed request behavior</h5>{!companionRail && <p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p>}</div></div>
         <div className="form-grid">
           {TYPED_REQUEST_FIELDS.map(({ key, label, placeholder, wide }) => overrideLayer
             ? overrideLayer.renderField(`http.${key}`, label, (
@@ -797,7 +801,7 @@ export default function HttpRequestDefaultsEditor({
 
       <section className="http-settings-card" aria-labelledby="effective-preview-heading">
         <div className="http-settings-card-heading">
-          <div><h5 id="effective-preview-heading">Effective request preview</h5><p>Review the winning header layer for the selected request.</p></div>
+          <div><h5 id="effective-preview-heading">Effective request preview</h5>{!companionRail && <p>Review the winning header layer for the selected request.</p>}</div>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPreviewOpen(open => !open)} aria-expanded={previewOpen}>{previewOpen ? 'Hide preview' : 'Show preview'}</button>
         </div>
         {previewOpen && (

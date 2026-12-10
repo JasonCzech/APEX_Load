@@ -267,3 +267,56 @@ func TestExecutionEpochCanceledRenewalDoesNotExtendLease(t *testing.T) {
 		t.Fatalf("canceled renewal expiry = %s, want unchanged %s", gotExpiry, originalExpiry)
 	}
 }
+
+// A claim the generator applied but cannot acknowledge is answered "fencing
+// did not complete" only while a retry of it can still succeed: older work is
+// still being fenced, or a higher generation claimed the generator. A claim
+// whose own lease lapsed first is answered expired, the answer its retry
+// would get (planClaimLocked), so a controller does not retry it uselessly.
+func TestExecutionEpochFinalizeTellsALapsedClaimFromOneStillFencing(t *testing.T) {
+	clock := newTestClock(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
+	service := newClockedEpochTestService(t, clock)
+	const generation = uint64(2)
+	if ack := claimEpoch(t, service, generation, time.Minute); !ack.GetAccepted() {
+		t.Fatalf("claim rejected: %s", ack.GetErrorMessage())
+	}
+	manager := service.executionEpochManager
+	setFencing := func(fencing bool) {
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		manager.executionEpochFencing = fencing
+		manager.executionFencePending = 0
+		if fencing {
+			manager.executionFencePending = 1
+		}
+	}
+	t.Cleanup(func() { setFencing(false) })
+	now := clock.Now()
+	lapsed := now.Add(2 * time.Minute)
+	for _, tc := range []struct {
+		name       string
+		fencing    bool
+		generation uint64
+		at         time.Time
+		want       string
+	}{
+		{name: "accepted", generation: generation, at: now, want: ""},
+		{name: "still fencing", fencing: true, generation: generation, at: now, want: ExecutionGenerationFencingIncompleteMessage},
+		{name: "lease lapsed", generation: generation, at: lapsed, want: ExecutionGenerationExpiredMessage},
+		{name: "lease lapsed while fencing", fencing: true, generation: generation, at: lapsed, want: ExecutionGenerationExpiredMessage},
+		{name: "a higher generation claimed the generator", generation: generation - 1, at: lapsed, want: ExecutionGenerationFencingIncompleteMessage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setFencing(tc.fencing)
+			service.mu.Lock()
+			decision := manager.finalizeClaimLocked(service, tc.generation, tc.at)
+			service.mu.Unlock()
+			if decision.errorMessage != tc.want {
+				t.Fatalf("finalize answer = %q, want %q", decision.errorMessage, tc.want)
+			}
+			if decision.currentGeneration != generation {
+				t.Fatalf("finalize current generation = %d, want %d", decision.currentGeneration, generation)
+			}
+		})
+	}
+}

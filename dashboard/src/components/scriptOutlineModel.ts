@@ -3,8 +3,13 @@
 // folds into that step's row (VuGen draws it as three rows: a start marker, the
 // request under a generated name, and an end marker). Pure, so the outline and
 // the debug rail draw the same tree and tests can check it without a DOM.
-import type { ScriptActionDefinition } from '../types/scripts'
+import type { ScriptActionDefinition, TransactionSLAConfig } from '../types/scripts'
 import { humanActionType } from './authorExperience'
+import {
+  formatTransactionSlaBadge,
+  resolveEffectiveScriptTransactionSla,
+  type EffectiveScriptTransactionSlaStatus,
+} from './scriptTransactionSlaModel'
 import {
   actionTransactionMarker,
   actionTransactionName,
@@ -29,6 +34,8 @@ export interface OutlineMeasure {
   name: string
   start: ScriptPhaseActionRow
   end: ScriptPhaseActionRow
+  slaBadge?: string
+  slaStatus?: EffectiveScriptTransactionSlaStatus
 }
 
 export interface OutlineStep {
@@ -42,6 +49,8 @@ export interface OutlineStep {
   badge: string
   measuredAs?: OutlineMeasure
   occurrence?: number
+  slaBadge?: string
+  slaStatus?: EffectiveScriptTransactionSlaStatus
 }
 
 export interface OutlineGroup {
@@ -56,6 +65,8 @@ export interface OutlineGroup {
   /** Steps inside at any depth, not counting markers. */
   stepCount: number
   occurrence?: number
+  slaBadge?: string
+  slaStatus?: EffectiveScriptTransactionSlaStatus
 }
 
 /** A marker drawn as its own row: "Show markers" is on, or it has no partner. */
@@ -356,7 +367,38 @@ function finishNodes(nodes: OutlineNode[], transactionName: string, measures: Ma
   return out
 }
 
-function indexNodes(nodes: OutlineNode[], ancestors: string[], model: OutlineModel) {
+function stepEmittingSlaName(action: ScriptActionDefinition): string {
+  const kind = debugContainerKind(action)
+  if (kind !== 'http_sequence') return ''
+  const meta = action.metadata as Record<string, unknown> | undefined
+  const params = action.params as Record<string, unknown> | undefined
+  const transparent = meta?.transparent_request_group === true && params?.execution_mode === 'concurrent'
+  if (transparent) return ''
+  if (params?.execution_mode === 'concurrent') {
+    const requests = containerChildSteps(action, 'http_sequence')
+    if (requests.length > 0 && requests.every(req => {
+      const tag = (req.action.metadata as Record<string, unknown> | undefined)?.source_request_transaction
+      return typeof tag === 'string' && Boolean(tag.trim())
+    })) {
+      return ''
+    }
+  }
+  return (action.name || '').trim()
+}
+
+function attachSlaDisplay(
+  target: { slaBadge?: string; slaStatus?: EffectiveScriptTransactionSlaStatus },
+  slaConfig: TransactionSLAConfig | undefined,
+  name: string,
+) {
+  if (!slaConfig || !name.trim()) return
+  const resolved = resolveEffectiveScriptTransactionSla({ config: { transaction_sla: slaConfig } }, name)
+  const badge = formatTransactionSlaBadge(resolved)
+  if (badge) target.slaBadge = badge
+  if (resolved.status !== 'none') target.slaStatus = resolved.status
+}
+
+function indexNodes(nodes: OutlineNode[], ancestors: string[], model: OutlineModel, slaConfig?: TransactionSLAConfig) {
   for (const node of nodes) {
     model.ancestorsByKey.set(node.key, ancestors)
     if (node.kind === 'step') {
@@ -364,22 +406,33 @@ function indexNodes(nodes: OutlineNode[], ancestors: string[], model: OutlineMod
       model.rowKeyByAction.set(node.key, node.key)
       model.stepsByKey.set(node.key, node)
       if (node.measuredAs) {
+        attachSlaDisplay(node.measuredAs, slaConfig, node.measuredAs.name)
         model.rowKeyByAction.set(debugSequenceKey(node.measuredAs.start.phase, node.measuredAs.start.actionIndex), node.key)
         model.rowKeyByAction.set(debugSequenceKey(node.measuredAs.end.phase, node.measuredAs.end.actionIndex), node.key)
+      } else {
+        const sequenceName = stepEmittingSlaName(node.row.action)
+        if (sequenceName) attachSlaDisplay(node, slaConfig, sequenceName)
       }
     } else if (node.kind === 'marker') {
       model.rowKeyByAction.set(node.key, node.key)
     } else {
       model.groupsByKey.set(node.key, node)
+      // Only marker groups emit a BusinessTransaction sample at runtime; grouped_tag runs do not.
+      if (node.start) {
+        attachSlaDisplay(node, slaConfig, node.name)
+      }
       if (node.start) model.rowKeyByAction.set(debugSequenceKey(node.start.phase, node.start.actionIndex), node.key)
       if (node.end) model.rowKeyByAction.set(debugSequenceKey(node.end.phase, node.end.actionIndex), node.key)
-      indexNodes(node.children, [...ancestors, node.key], model)
+      indexNodes(node.children, [...ancestors, node.key], model, slaConfig)
     }
   }
 }
 
 /** The outline of a script's rows (from buildScriptPhaseActionRows). */
-export function buildOutlineModel(rows: ScriptPhaseActionRow[], options: { showMarkers?: boolean } = {}): OutlineModel {
+export function buildOutlineModel(
+  rows: ScriptPhaseActionRow[],
+  options: { showMarkers?: boolean; transactionSla?: TransactionSLAConfig } = {},
+): OutlineModel {
   const model: OutlineModel = { phases: [], stepCount: 0, rowKeyByAction: new Map(), ancestorsByKey: new Map(), measureByAction: new Map(), stepsByKey: new Map(), groupsByKey: new Map() }
   const occurrences = new Map<string, number>()
   for (const phase of PHASES) {
@@ -394,7 +447,7 @@ export function buildOutlineModel(rows: ScriptPhaseActionRow[], options: { showM
   if (shared) for (const node of topTransactions) node.label = dropNamePrefix(node.label, shared)
   for (const phase of model.phases) {
     const before = model.stepCount
-    indexNodes(phase.children, [phase.key], model)
+    indexNodes(phase.children, [phase.key], model, options.transactionSla)
     phase.stepCount = model.stepCount - before
   }
   return model
@@ -414,6 +467,8 @@ export interface OutlineRow {
   title: string
   /** The method or type ("POST"), or a group's step count. */
   badge: string
+  slaBadge?: string
+  slaStatus?: EffectiveScriptTransactionSlaStatus
   expandable: boolean
   expanded: boolean
   parentKey: string | null
@@ -573,6 +628,7 @@ export function visibleOutlineRows(model: OutlineModel, view: OutlineViewState):
         const expanded = Boolean(container) && (searchOpens || view.expandedContainers.has(node.key))
         out.push({
           key: node.key, level, kind: 'step', label: node.label, short: node.short, occurrence: node.occurrence, title: node.title, badge: node.badge,
+          slaBadge: node.slaBadge ?? node.measuredAs?.slaBadge, slaStatus: node.slaStatus ?? node.measuredAs?.slaStatus,
           expandable: Boolean(container), expanded, parentKey, select: rowItem(node.row), rows: outlineNodeRows(node), measuredAs: node.measuredAs, posInSet: 0, setSize: 0,
         })
         if (expanded) {
@@ -619,6 +675,7 @@ export function visibleOutlineRows(model: OutlineModel, view: OutlineViewState):
       out.push({
         key: node.key, level, kind: node.kind, label: node.label, occurrence: node.occurrence, title: node.name,
         badge: `${node.stepCount} step${node.stepCount === 1 ? '' : 's'}`,
+        slaBadge: node.slaBadge, slaStatus: node.slaStatus,
         expandable: node.children.length > 0, expanded: expanded && node.children.length > 0, parentKey,
         select: node.start ? rowItem(node.start) : undefined, rows: outlineNodeRows(node), posInSet: 0, setSize: 0,
       })

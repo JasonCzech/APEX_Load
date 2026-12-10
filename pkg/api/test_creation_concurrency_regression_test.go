@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -310,5 +311,84 @@ func TestCreateTestRejectsMissingDurableProjectEvidence(t *testing.T) {
 	})
 	if err == nil || created != nil || err.Error() != "project quota evidence changed or is unavailable; retry test creation" {
 		t.Fatalf("CreateTest = (%#v, %v), want missing-project evidence rejection", created, err)
+	}
+}
+
+type postCommitReloadTestStore struct {
+	*storage.SQLiteStore
+	afterCreate func()
+}
+
+func (s *postCommitReloadTestStore) CreateTestIfAbsent(test *storage.TestRecord) (bool, error) {
+	created, err := s.SQLiteStore.CreateTestIfAbsent(test)
+	if err == nil && created && s.afterCreate != nil {
+		s.afterCreate()
+	}
+	return created, err
+}
+
+func (s *postCommitReloadTestStore) CreateTestIfAbsentIfLeaseHeld(test *storage.TestRecord, leaseName, leaseOwnerID string) (bool, error) {
+	created, err := s.SQLiteStore.CreateTestIfAbsentIfLeaseHeld(test, leaseName, leaseOwnerID)
+	if err == nil && created && s.afterCreate != nil {
+		s.afterCreate()
+	}
+	return created, err
+}
+
+func (s *postCommitReloadTestStore) CreateTestIfAbsentIfLeaseTermHeld(test *storage.TestRecord, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
+	created, err := s.SQLiteStore.CreateTestIfAbsentIfLeaseTermHeld(test, leaseName, leaseOwnerID, leaseGeneration)
+	if err == nil && created && s.afterCreate != nil {
+		s.afterCreate()
+	}
+	return created, err
+}
+
+func TestCreateTestAdoptsConcurrentReloadOfJustCommittedNonDeterministicRun(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "create-reload.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	runner := NewTestRunner(2, NewHub(), store)
+	storePreflightScript(runner, "create-reload-script", storage.DefaultProjectID)
+
+	var reloads atomic.Int32
+	runner.testStore = &postCommitReloadTestStore{
+		SQLiteStore: store,
+		afterCreate: func() {
+			reloads.Add(1)
+			if rErr := runner.reloadStoredTests(); rErr != nil {
+				t.Errorf("concurrent reloadStoredTests: %v", rErr)
+			}
+		},
+	}
+
+	created, err := runner.CreateTest(CreateTestRequest{
+		Name:     "concurrent reload after commit",
+		ScriptID: "create-reload-script",
+		VUsers:   1,
+		Duration: "1m",
+	})
+	if err != nil {
+		t.Fatalf("CreateTest failed when concurrent reload observed newly committed row: %v", err)
+	}
+	if created == nil || created.ID == "" || created.RefKey == "" {
+		t.Fatalf("CreateTest returned invalid test: %#v", created)
+	}
+	if created.creationAdopted {
+		t.Fatalf("expected creationAdopted=false for freshly committed non-deterministic CreateTest, got %#v", created)
+	}
+	if reloads.Load() != 1 {
+		t.Fatalf("expected 1 concurrent post-commit reload, got %d", reloads.Load())
+	}
+
+	mismatch := &ManagedTest{
+		ID:        created.ID,
+		ProjectID: created.ProjectID,
+		RefKey:    "LOC-RUN-OTHER-9999",
+	}
+	if sameCommittedManagedTestWithoutMaterialization(created, mismatch) {
+		t.Fatal("expected mismatched RefKey to remain rejected")
 	}
 }

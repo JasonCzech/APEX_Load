@@ -43,7 +43,8 @@ func (s *Server) handleCreateMonitoringCollector(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
 	}
-	// monitoring_collectors.project_id has no foreign key to projects.
+	// monitoring_collectors.project_id is a foreign key (WP4.5); checked here
+	// so a missing project is a 400 naming it, not a reference conflict.
 	if !s.requireStorableProjectID(w, req.ProjectID) {
 		return
 	}
@@ -57,7 +58,12 @@ func (s *Server) handleCreateMonitoringCollector(w http.ResponseWriter, r *http.
 	req.TokenHash = hashAPIKey(token)
 	req.Health = "unreachable"
 	req.LastSeenAt = nil
-	if err := s.store.SaveMonitoringCollector(&req); err != nil {
+	if err := s.store.CreateMonitoringCollector(&req); err != nil {
+		// The id is minted above, so a taken id is a collision, not a client error.
+		if errors.Is(err, storage.ErrMonitoringCollectorExists) {
+			writeError(w, http.StatusConflict, storage.ErrMonitoringCollectorExists.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -178,7 +184,7 @@ func (s *Server) handleDeleteMonitoringCollector(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusConflict, "monitoring collector changed concurrently")
 		return
 	}
-	s.collectorMetrics.delete(collector.ID)
+	s.collectorMetrics.deleteWithCache(r.Context(), s.cache, collector.ID)
 	s.recordAuditEvent(r, "monitoring.collector.delete", "success", "monitoring_collector", collector.ID, collector.ProjectID, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": collector.ID})
 }

@@ -1,6 +1,6 @@
 import AccessNavigation, { type AccessNavigationCounts } from './AccessNavigation'
-import { sanitizeReturnToOrigin, sharedAssetsHref } from './sharedAssetsNavigation'
-import { returnToOriginLabel } from './returnToOriginLabel'
+import { sanitizeReturnToOrigin, sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
+import ReturnBanner from './ux/ReturnBanner'
 import ELKConnectionsCard from './ELKConnectionsCard'
 import DynatraceConnectionsCard from './DynatraceConnectionsCard'
 import PrometheusConnectionsCard from './PrometheusConnectionsCard'
@@ -12,8 +12,8 @@ import { InfrastructureSetupGuide } from './InfrastructureSetupGuide'
 import { CapacityCommitments } from './CapacityCommitments'
 import { changedSettingsFields } from './settingsChangeSummary'
 import AuditTrailWorkspace, { type AuditTrailFilterForm } from './AuditTrailWorkspace'
+import AuditEventDetailsCard from './AuditEventDetailsCard'
 import RolesAndPermissionsPanel from './RolesAndPermissionsPanel'
-import { detailsSummary, eventResourceLabel, eventScopeLabel, formatTimestamp } from './accessUtils'
 import ConnectionDiagnostics from './ConnectionDiagnostics'
 import RedactionPreview from './RedactionPreview'
 import NotificationDiagnostics from './NotificationDiagnostics'
@@ -25,7 +25,7 @@ import ClustersCard from './ClustersCard'
 import FleetPoolsCard from './FleetPoolsCard'
 import PoolAllocationCard from './PoolAllocationCard'
 import FleetGeneratorsCard from './FleetGeneratorsCard'
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type DashboardThemePreference } from '../hooks/useDashboardTheme'
 import { useApplicationApi } from '../hooks/api/useApplicationApi'
 import { useRepositoryApi } from '../hooks/api/useRepositoryApi'
@@ -120,6 +120,9 @@ import {
 } from './settingsPageModel'
 import './CreateTestModal.css'
 import PhaseLatencyThresholdEditor from './PhaseLatencyThresholdEditor'
+import MetricSlaDefaultsEditor from './MetricSlaDefaultsEditor'
+import { useMetricSlaCatalog } from './useMetricSlaCatalog'
+import type { MetricSLA } from '../types/metricSla'
 import { downloadBlob } from '../utils/fileUtils'
 import LibraryFederationPanel from './LibraryFederationPanel'
 import GitHubIntegrationPanel from './GitHubIntegrationPanel'
@@ -149,6 +152,7 @@ import { useSectionListKeys } from './ux/useSectionListKeys'
 
 // Loaded only when a system administrator opens it, to keep it out of the Settings chunk.
 const DatabaseBrowserPage = lazy(() => import('./DatabaseBrowserPage'))
+const ControllersPage = lazy(() => import('./ControllersPage'))
 const AdminSupportSettingsPanel = lazy(() => import('./AdminSupportSettingsPanel'))
 
 const NOTIFICATION_FORMAT_OPTIONS = [
@@ -168,6 +172,7 @@ const NOTIFICATION_EVENTS = [
   'test_resumed',
   'test_failed',
   'test_complete',
+  'test_aborted',
   'telemetry_degraded',
   'telemetry_breached',
   'telemetry_recovered',
@@ -224,7 +229,7 @@ const TELEMETRY_BUDGET_ROWS: Array<{ key: TelemetryBudgetKey; label: string; des
   { key: 'max_telemetry_browser_render_lag_ms', label: 'Max Browser Render Lag (ms)', desc: 'Advisory budget for dashboard client receive-to-render delay. It is captured in each run\'s telemetry budget policy (render samples appear in the run\'s stage distributions) but never affects run health or diagnostics; 0 disables it.' },
 ]
 
-const ALWAYS_VISIBLE_ISSUE_FIELDS = new Set(['capacity_planning.reservations', 'thresholds.phase_latency', 'powerbi.credentials'])
+const ALWAYS_VISIBLE_ISSUE_FIELDS = new Set(['capacity_planning.reservations', 'thresholds.phase_latency', 'metric_slas.defaults', 'powerbi.credentials'])
 const isIssueAlwaysVisible = (field?: string) => (
   Boolean(field && (ALWAYS_VISIBLE_ISSUE_FIELDS.has(field) || /^capacity_planning\.reservations\.\d+\.pool_id$/.test(field)))
 )
@@ -485,6 +490,16 @@ export default function SettingsPage({
   const [selectedAuditEvent, setSelectedAuditEvent] = useState<DashboardAuditEvent | null>(null)
   const [auditDetailsFocusTrigger, setAuditDetailsFocusTrigger] = useState(0)
   const [auditFiltersForRail, setAuditFiltersForRail] = useState<AuditTrailFilterForm | undefined>(undefined)
+  const [databaseDetailSlot, setDatabaseDetailSlot] = useState<ReactNode | null>(null)
+  const [databaseDetailsFocusTrigger, setDatabaseDetailsFocusTrigger] = useState(0)
+  const handleDatabaseDetailSlotChange = useCallback((slot: ReactNode | null) => {
+    setDatabaseDetailSlot(slot)
+  }, [])
+  const handleDatabaseDetailOpen = useCallback(() => {
+    setRightRailCollapsed(false)
+    writeStoredString('apexload.settings.rightRailCollapsed', 'false')
+    setDatabaseDetailsFocusTrigger(count => count + 1)
+  }, [])
   const [loading, setLoading] = useState(true)
   const [settingsMutationBusy, setSettingsMutationBusy] = useState(false)
   const [policySaving, setPolicySaving] = useState(false)
@@ -1232,6 +1247,10 @@ export default function SettingsPage({
       return next
     })
   }
+  // The monitored-metric catalogue is read through a project route (system settings has none of
+  // its own); any project the admin can see lists the same packs.
+  const metricSlaCatalog = useMetricSlaCatalog(activeSection === 'metric-slas' ? (selectedProjectId || projects[0]?.id) : undefined)
+  const savedMetricSlaIds = useMemo(() => new Set((savedSettings.metric_slas?.defaults ?? []).map(sla => sla.id).filter(Boolean)), [savedSettings.metric_slas])
   const fieldAccessibility = (field: string, descId?: string, ...companionFields: string[]) => {
     const showIssues = Boolean(isIssueAlwaysVisible(field) || touchedFields[field] || saveAttempted)
     const invalid = showIssues && settingsIssuesForField(validationIssues, field).length > 0
@@ -1731,6 +1750,19 @@ export default function SettingsPage({
         thresholds: { ...prev.thresholds, phase_latency: next.length ? next : undefined },
       }
     })
+    setSaveMessage('')
+    setRequestError('')
+  }
+
+  const updateMetricSlaDefaults = (defaults: MetricSLA[]) => {
+    setSettings(prev => ({ ...prev, metric_slas: { defaults } }))
+    setSaveMessage('')
+    setRequestError('')
+  }
+
+  const removeMetricSlaDefault = (index: number) => {
+    setTouchedFields(prev => shiftIndexedRecordOnRemove(prev, 'metric_slas.defaults.', index))
+    setSettings(prev => ({ ...prev, metric_slas: { defaults: (prev.metric_slas?.defaults ?? []).filter((_, i) => i !== index) } }))
     setSaveMessage('')
     setRequestError('')
   }
@@ -3172,6 +3204,7 @@ export default function SettingsPage({
     setActiveSubsection: (id: SubsectionId) => void,
     summaries: Record<SubsectionId, string>,
     badges?: Partial<Record<SubsectionId, number>>,
+    destinationScope?: SettingsSectionId | 'governance',
   ) => (
     <TabList className="settings-subnav" role="tablist" onKeyDown={handleTabKey} aria-label={ariaLabel}>
       {subsections.map(subsection => (
@@ -3186,6 +3219,17 @@ export default function SettingsPage({
           className={`settings-subnav-item ${activeSubsection === subsection.id ? 'active' : ''}`}
           onClick={() => {
             if (activeSubsection === subsection.id) return
+            if (onDestinationChange && destinationScope) {
+              const match = SETTINGS_DESTINATIONS.find(item => (
+                destinationScope === 'governance'
+                  ? item.governance === subsection.id
+                  : item.section === destinationScope && item.subsection === subsection.id && !item.resource && !item.sharedAssets && item.scope !== 'browser'
+              ))
+              if (match) {
+                selectDestination(match.id)
+                return
+              }
+            }
             runGuarded(() => setActiveSubsection(subsection.id), ['system-settings'])
           }}
         >
@@ -3205,6 +3249,7 @@ export default function SettingsPage({
     const msgs: Record<SettingsSectionId, { notices: string[]; errors: string[] }> = {
       general: { notices: [], errors: [] },
       thresholds: { notices: [], errors: [] },
+      'metric-slas': { notices: [], errors: [] },
       capacity: { notices: [], errors: [] },
       domains: { notices: [], errors: [] },
       'feature-access': { notices: [], errors: [] },
@@ -3513,6 +3558,8 @@ export default function SettingsPage({
     ? 'Preferences apply immediately in this browser.'
     : currentDestination.id === 'database'
       ? 'Nothing here changes data: the browser only reads, and every table view is audited.'
+    : currentDestination.id === 'controllers'
+      ? 'Manage registered controller execution slots, manual drains, and autoscaling thresholds in the panel below.'
     : currentDestination.id === 'entitlements'
       ? 'Entitlements reflect the active license and usage headroom for this deployment.'
     : persistenceMode === 'readonly'
@@ -3676,7 +3723,7 @@ export default function SettingsPage({
             <>
               {(() => {
                 const canSearchDestination = (item: (typeof SETTINGS_DESTINATIONS)[number]) => {
-                  if (item.id === 'features' || item.id === 'database') return canManageSystem
+                  if (item.id === 'features' || item.id === 'database' || item.id === 'controllers') return canManageSystem
                   if (item.id === 'audit') return canViewAudit || canViewUserActivity
                   if (settingsOwner(item.id) === 'access') return effectiveAuthAccessLoading || canViewSecurityPolicies
                   return true
@@ -3699,7 +3746,7 @@ export default function SettingsPage({
           ) : (
             <>
               {SETTINGS_RAIL_GROUPS.filter(group => effectiveAuthAccessLoading || canManageSystem || !DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
-                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && (item.id !== 'database' || canManageSystem))
+                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && ((item.id !== 'database' && item.id !== 'controllers') || canManageSystem))
                 return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
                   const count = settingsIssuesForDestination(validationIssues, item).length
                   return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
@@ -3713,7 +3760,7 @@ export default function SettingsPage({
                 >
                   <summary>Deployment defaults (view only)</summary>
                   {SETTINGS_RAIL_GROUPS.filter(group => DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
-                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && (item.id !== 'database' || canManageSystem))
+                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && ((item.id !== 'database' && item.id !== 'controllers') || canManageSystem))
                     return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
                       const count = settingsIssuesForDestination(validationIssues, item).length
                       return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
@@ -3785,24 +3832,33 @@ export default function SettingsPage({
           {projectHasUnsavedChanges && <section aria-label="Pending project edits" className="settings-subsection"><h3>Project: {selectedProject?.name}</h3><p>Changed fields: {projectChangedFields.join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageProjects || !!projectDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveProjectCompliance()}>Save project changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardProjectChanges}>Cancel project changes</button></section>}
           {currentDestination.group === 'Infrastructure' && canManageSystem && <InfrastructureSetupGuide />}
           {currentDestination.id === 'allocations' && <CapacityCommitments reservations={savedSettings.capacity_planning.reservations || []} projectId={activeProject?.id} projects={installationProjects} pools={fleetPools || []} />}
-          {returnTo && (
-            <a className="btn btn-secondary" href={returnTo}>
-              {returnToOriginLabel(returnTo)}
-            </a>
-          )}
+          <ReturnBanner returnTo={returnTo} owner={accessSettings ? 'access' : 'settings'} />
           {currentDestination.id === 'preferences' && <section aria-label="Personal preferences"><PersonalSettings theme={theme} onThemeChange={onThemeChange} authStatus={authStatus} /></section>}
           {destination?.resource && <section className="settings-resource-editor">
-{destination.resource !== 'database' && !(returnTo && returnTo.startsWith('#/fleet')) && <button type="button" className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>}
+            {destination.resource !== 'database' && destination.resource !== 'controllers' && !returnTo && <button type="button" className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>}
             {destination.resource === 'cloud' && <ComputeInfrastructureCard canManage={canManageSystem} />}
             {destination.resource === 'clusters' && <ClustersCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'pools' && <FleetPoolsCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'allocation' && <PoolAllocationCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'generators' && <FleetGeneratorsCard canManage={canManageSystem} />}
+            {destination.resource === 'controllers' && (
+              <LazyLoadBoundary title="The controllers view could not be loaded.">
+                <Suspense fallback={<p className="settings-notice" role="status">Loading controller instances…</p>}>
+                  <ControllersPage canManage={!effectiveAuthAccessLoading && canManageSystem} />
+                </Suspense>
+              </LazyLoadBoundary>
+            )}
             {/* The open table is written to the address without a navigation: it is a view of a read-only page, not a new history step, and must not trip the unsaved-settings guard. */}
             {destination.resource === 'database' && (
               <LazyLoadBoundary title="The database browser view could not be loaded.">
                 <Suspense fallback={<p className="settings-notice" role="status">Loading the database browser…</p>}>
-                  <DatabaseBrowserPage canManage={!effectiveAuthAccessLoading && canManageSystem} initialTable={resourceId} onTableChange={table => window.history.replaceState(window.history.state, '', settingsHref('database', window.location.hash, table))} />
+                  <DatabaseBrowserPage
+                    canManage={!effectiveAuthAccessLoading && canManageSystem}
+                    initialTable={resourceId}
+                    onTableChange={table => window.history.replaceState(window.history.state, '', settingsHref('database', window.location.hash, table))}
+                    onDetailSlotChange={handleDatabaseDetailSlotChange}
+                    onDetailOpen={handleDatabaseDetailOpen}
+                  />
                 </Suspense>
               </LazyLoadBoundary>
             )}
@@ -3885,7 +3941,18 @@ export default function SettingsPage({
                   aria-selected={activeGeneralSubsection === subsection.id}
                   aria-controls={`settings-general-panel-${subsection.id}`}
                   className={`settings-subnav-item ${activeGeneralSubsection === subsection.id ? 'active' : ''}`}
-                  onClick={() => setActiveGeneralSubsection(subsection.id)}
+                  onClick={() => {
+                    if (onDestinationChange) {
+                      const match = subsection.id === 'governance'
+                        ? SETTINGS_DESTINATIONS.find(item => item.governance === activeGovernanceSubsection)
+                        : SETTINGS_DESTINATIONS.find(item => item.section === 'general' && item.subsection === subsection.id && !item.resource && item.scope !== 'browser')
+                      if (match) {
+                        selectDestination(match.id)
+                        return
+                      }
+                    }
+                    setActiveGeneralSubsection(subsection.id)
+                  }}
                 >
                   <span className="settings-subnav-label">{subsection.title}</span>
                   <span className="settings-subnav-meta">{generalSubsectionSummaries[subsection.id]}</span>
@@ -4014,7 +4081,7 @@ export default function SettingsPage({
                 <strong>{usageAccounting ? usageAccounting.totals.run_count : '-'}</strong>
               </div>
               <div className="new-test-summary-grid">
-                <div><span>VUser Seconds</span><strong>{usageAccounting ? usageAccounting.totals.vuser_seconds.toLocaleString() : '-'}</strong></div>
+                <div><span>VUser seconds</span><strong>{usageAccounting ? usageAccounting.totals.vuser_seconds.toLocaleString() : '—'}</strong></div>
                 <div><span>Duration</span><strong>{usageAccounting ? formatDurationSeconds(usageAccounting.totals.duration_seconds) : '-'}</strong></div>
                 <div><span>Archive Bytes</span><strong>{usageAccounting ? formatBytes(usageAccounting.totals.archive_bytes) : '-'}</strong></div>
                 <div><span>Status Counts</span><strong>{usageAccounting ? formatStatusCounts(usageAccounting.totals.status_counts) : '-'}</strong></div>
@@ -4758,6 +4825,8 @@ export default function SettingsPage({
                   activeGovernanceSubsection,
                   setActiveGovernanceSubsection,
                   governanceSubsectionSummaries,
+                  undefined,
+                  'governance',
                 )}
                 <section
                   id="settings-governance-panel-schedule-defaults"
@@ -5048,7 +5117,7 @@ export default function SettingsPage({
             <fieldset className="settings-fieldset" disabled={formDisabled}>
             <div className="settings-subgroup-header">
               <span className="settings-subgroup-title">{destinationTitle('thresholds')}</span>
-              <span className="settings-subgroup-desc">Alert and auto-stop thresholds for transaction-level quality gates</span>
+              <span className="settings-subgroup-desc">Live alerts and automatic stops while a run is in progress. These never decide a run&apos;s pass or fail verdict. <button type="button" className="link-button" onClick={() => selectDestination('metric-slas', { preserveDraft: true })}>Set pass/fail limits in Metric SLAs</button></span>
             </div>
             <div className="setting-row">
               <div className="setting-info">
@@ -5217,6 +5286,35 @@ export default function SettingsPage({
         </div>
 
         <div
+          id="settings-section-metric-slas"
+          className={sectionClass}
+          hidden={activeSection !== 'metric-slas'}
+          style={{ order: getSectionOrder('metric-slas') }}
+        >
+          <div className="settings-group">
+            <fieldset className="settings-fieldset" disabled={formDisabled}>
+              <div className="settings-subgroup-header">
+                <span className="settings-subgroup-title">{destinationTitle('metric-slas')}</span>
+                <span className="settings-subgroup-desc">Pass/fail limits judged when a run ends and shown in the run report. They never alert or stop a run. For live alerts and automatic stops, use <button type="button" className="link-button" onClick={() => selectDestination('thresholds', { preserveDraft: true })}>Alert &amp; stop policies</button>.</span>
+              </div>
+              <div data-setting-field="metric_slas.defaults">
+                <MetricSlaDefaultsEditor
+                  defaults={settings.metric_slas?.defaults ?? []}
+                  onChange={updateMetricSlaDefaults}
+                  onRemove={removeMetricSlaDefault}
+                  catalog={metricSlaCatalog.data?.catalog}
+                  catalogError={metricSlaCatalog.error}
+                  onRetryCatalog={metricSlaCatalog.retry}
+                  savedIds={savedMetricSlaIds}
+                  fieldAccessibility={fieldAccessibility}
+                  renderFieldIssues={renderFieldIssues}
+                />
+              </div>
+            </fieldset>
+          </div>
+        </div>
+
+        <div
           id="settings-section-capacity"
           className={sectionClass}
           hidden={activeSection !== 'capacity'}
@@ -5231,6 +5329,7 @@ export default function SettingsPage({
               setActiveCapacitySubsection,
               capacitySubsectionSummaries,
               capacityIssueBadges,
+              'capacity',
             )}
             <section
               id="settings-capacity-panel-availability"
@@ -5257,7 +5356,7 @@ export default function SettingsPage({
                   <strong>{availabilitySnapshot?.effective_available_generators ?? settings.capacity_planning.availability.configured_available_generators}</strong>
                 </div>
                 <div className="settings-status-item">
-                  <span className="settings-status-label">Configured Ceiling</span>
+                  <span className="settings-status-label">Configured ceiling</span>
                   <strong>{availabilitySnapshot?.configured_available_generators ?? settings.capacity_planning.availability.configured_available_generators}</strong>
                 </div>
                 <div className="settings-status-item">
@@ -5908,7 +6007,7 @@ export default function SettingsPage({
             {activeApplication && (
               <div className="settings-subsection">
                 <span className="setting-label">Application secrets</span>
-                <p className="setting-desc">{`Secrets for ${activeApplication.name} are in Shared assets, beside the project's: `}<a href={sharedAssetsHref('secrets', activeApplication.id, currentHash)}>Open Secrets</a></p>
+                <p className="setting-desc">{`Secrets for ${activeApplication.name} are in Shared assets, beside the project's: `}<a href={sharedAssetsHrefWithReturn('secrets', currentHash, activeApplication.id)}>Open Secrets</a></p>
               </div>
             )}
 
@@ -6058,6 +6157,8 @@ export default function SettingsPage({
               activeProjectSubsection,
               setActiveProjectSubsection,
               projectSubsectionSummaries,
+              undefined,
+              'projects',
             )}
             <section
               id="settings-projects-panel-catalog"
@@ -6582,6 +6683,8 @@ export default function SettingsPage({
               activeIntegrationSubsection,
               setActiveIntegrationSubsection,
               integrationSubsectionSummaries,
+              undefined,
+              'integrations',
             )}
             {activeSection === 'integrations' && activeIntegrationSubsection === 'elk-capture' && <section aria-label="Elastic test capture settings"><ELKConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} canApprovePrivateNetworks={canManageSystem} /></section>}
             {activeSection === 'integrations' && activeIntegrationSubsection === 'dynatrace-capture' && <section aria-label="Dynatrace test capture settings"><DynatraceConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} /></section>}
@@ -7118,25 +7221,12 @@ export default function SettingsPage({
           <AccessRightRail
             hasDetailsTab={currentDestination.id === 'audit'}
             detailsSlot={currentDestination.id === 'audit' && selectedAuditEvent ? (
-              <section className="settings-companion-card" aria-label="Selected audit event details">
-                <div className="settings-companion-card-header">
-                  <div className="settings-companion-card-heading">
-                    <strong>{selectedAuditEvent.action}</strong>
-                    <span className="settings-help-path">
-                      {eventScopeLabel(selectedAuditEvent, installationProjects, domains)}
-                    </span>
-                  </div>
-                  <span className="settings-companion-chip">{selectedAuditEvent.status}</span>
-                </div>
-                <dl className="settings-help-kv">
-                  <div><dt>Time</dt><dd>{formatTimestamp(selectedAuditEvent.created_at)}</dd></div>
-                  <div><dt>Actor</dt><dd>{selectedAuditEvent.actor_display_name || selectedAuditEvent.actor_subject || selectedAuditEvent.actor_type}</dd></div>
-                  <div><dt>Actor type</dt><dd>{selectedAuditEvent.actor_type}</dd></div>
-                  <div><dt>Resource</dt><dd>{eventResourceLabel(selectedAuditEvent)}</dd></div>
-                  <div><dt>Scope</dt><dd>{eventScopeLabel(selectedAuditEvent, installationProjects, domains)}</dd></div>
-                  <div><dt>Details</dt><dd>{detailsSummary(selectedAuditEvent.details)}</dd></div>
-                </dl>
-              </section>
+              <AuditEventDetailsCard
+                event={selectedAuditEvent}
+                projects={installationProjects}
+                domains={domains}
+                ariaLabel="Selected audit event details"
+              />
             ) : null}
             detailsEmptyTitle="No audit event selected"
             detailsEmptyHint="Select an audit event to inspect timestamp, actor, target resource, and metadata."
@@ -7183,6 +7273,11 @@ export default function SettingsPage({
           />
         ) : (
           <SettingsRightRail
+            hasDetailsTab={destination?.resource === 'database'}
+            detailsSlot={databaseDetailSlot}
+            detailsEmptyTitle="No row selected"
+            detailsEmptyHint="Select Show on any table row to inspect its columns and references."
+            detailsFocusTrigger={databaseDetailsFocusTrigger}
             mode="workspace"
             destinationId={currentDestination.id}
             scopeLabel={destinationScopeLabel}

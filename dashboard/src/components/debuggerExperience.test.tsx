@@ -9,7 +9,7 @@ import { DebugWaterfallPanel } from './DebugWaterfallPanel'
 import { DebugParameterInspector } from './DebugParameterInspector'
 import { RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE } from './runtimeVariableEvidence'
 import { DEFAULT_REPLAY_OPTIONS } from './scriptEditorState'
-import type { BrowserReplayEvent, BrowserReplayReport, ScriptDebugSession } from '../types/replay'
+import type { BrowserReplayEvent, BrowserReplayReport, ScriptDebugConcurrencySummary, ScriptDebugSession } from '../types/replay'
 import type { ScriptDefinition } from '../types/scripts'
 const event = (extra: Partial<BrowserReplayEvent> = {}): BrowserReplayEvent => ({ phase: 'action', action_index: 0, action_name: 'Get customer', action_type: 'GET', target: '/customer', success: true, duration_ms: 10, started_at: '2026-09-13T00:00:00Z', completed_at: '2026-09-13T00:00:01Z', ...extra })
 const report = (events: BrowserReplayEvent[]): BrowserReplayReport => ({ group: 'audit', protocol: 'http', success: events.every(e => e.success), started_at: '2026-09-13T00:00:00Z', completed_at: '2026-09-13T00:00:01Z', events })
@@ -349,4 +349,98 @@ it('keeps bounded HAR controls in profiles and defaults legacy profiles safely',
   const rich = safeProfile('HAR', { ...DEFAULT_REPLAY_OPTIONS, harBodies: 'both', harRedirects: false, harTimings: false, harMaxBodyBytes: 262144, harMaxTotalBodyBytes: 16777216 })
   expect(readProfiles(JSON.stringify([rich]))[0].options).toMatchObject({ harBodies: 'both', harRedirects: false, harTimings: false, harMaxBodyBytes: 262144, harMaxTotalBodyBytes: 16777216 })
   expect(safeProfile('Legacy', { ...DEFAULT_REPLAY_OPTIONS, harBodies: undefined, harMaxBodyBytes: -1 }).options).toMatchObject({ harBodies: 'none', harMaxBodyBytes: 65536 })
+})
+
+it('shows VUser badges, fails-only-under-concurrency callout, and metric deltas in DebugRunHistory', () => {
+  ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  const singleReport: BrowserReplayReport = {
+    ...report([event({ action_name: 'Checkout', phase: 'action', success: true })]),
+    started_at: '2026-11-24T10:00:00Z',
+    completed_at: '2026-11-24T10:00:01Z',
+  }
+  const summaryBase: ScriptDebugConcurrencySummary = {
+    schema: 'apexload.script_debug_concurrency_summary.v1',
+    outcome: 'failed',
+    config: { vusers: 4, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 2 } },
+    content_hash: 'hash-same',
+    started_at: '2026-11-24T11:00:00Z',
+    completed_at: '2026-11-24T11:00:02Z',
+    elapsed_ms: 2000,
+    ramp_up_ms: 0,
+    steady_state_ms: 2000,
+    vusers: { planned: 4, started: 4, peak_active: 4, init_failures: 0 },
+    iterations: { expected: 8, started: 8, completed: 8, passed: 7, failed: 1, interrupted: 0 },
+    totals: { requests: 8, request_failures: 1, request_interrupted: 0, transactions: 8, transaction_failures: 1, transaction_interrupted: 0, error_rate: 0.125, bytes_sent: 0, bytes_received: 0, throughput_rps: 4, steady_state_rps: 4 },
+    requests: [{ name: 'Checkout', phase: 'action', count: 8, failures: 1, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 40, p95_ms: 50, p99_ms: 60, max_ms: 70, bytes: 0 }],
+    error_groups: [{ class: 'http_5xx', action: 'Checkout', phase: 'action', status_code: 500, message: 'HTTP 500 contention', count: 1, vusers_affected: [1], first_seen_offset_ms: 100, last_seen_offset_ms: 100 }],
+    evidence: { sampled_vuser_ids: [0, 1], events_retained: 1, events_dropped: 0, failure_events_retained: 1, failure_events_dropped: 0, logs_retained: 0, logs_dropped: 0 },
+    reconciliation: { status: 'consistent', sink_transactions: 8, engine_transactions: 8, sink_transaction_failures: 1, engine_transaction_errors: 1, sink_iterations_completed: 8, engine_iterations_completed: 8, engine_dropped_results: 0 },
+  }
+  const summary8: ScriptDebugConcurrencySummary = {
+    ...summaryBase,
+    started_at: '2026-11-24T12:00:00Z',
+    completed_at: '2026-11-24T12:00:03Z',
+    config: { ...summaryBase.config, vusers: 8 },
+    vusers: { planned: 8, started: 8, peak_active: 8, init_failures: 0 },
+    requests: [{ name: 'Checkout', phase: 'action', count: 16, failures: 4, interrupted: 0, min_ms: 15, avg_ms: 45, p50_ms: 35, p90_ms: 80, p95_ms: 120, p99_ms: 140, max_ms: 150, bytes: 0 }],
+    error_groups: [{ class: 'http_5xx', action: 'Checkout', phase: 'action', status_code: 500, message: 'HTTP 500 contention', count: 4, vusers_affected: [1, 3], first_seen_offset_ms: 120, last_seen_offset_ms: 900 }],
+  }
+  const singleRecord = { id: 'single-1', report: singleReport, options: DEFAULT_REPLAY_OPTIONS, breakpoints: [], target: 'current-target.test', draft: true, failurePolicy: 'Continue', contentFingerprint: 'fp-shared', contentHash: 'hash-same' }
+  const multi4Record = { id: 'multi-4', report: { ...report([event({ action_name: 'Checkout', phase: 'action', success: false, status_code: 500, error_message: 'HTTP 500 contention', vuser_id: 1 })]), success: false, started_at: '2026-11-24T11:00:00Z', completed_at: '2026-11-24T11:00:02Z' }, options: DEFAULT_REPLAY_OPTIONS, breakpoints: [], target: 'baseline-target.test', draft: true, failurePolicy: 'Continue', concurrency: summaryBase.config, concurrencySummary: summaryBase, contentFingerprint: 'fp-shared', contentHash: 'hash-same' }
+  const multi8Record = { id: 'multi-8', report: { ...report([event({ action_name: 'Checkout', phase: 'action', success: false, status_code: 500, error_message: 'HTTP 500 contention', vuser_id: 1 })]), success: false, started_at: '2026-11-24T12:00:00Z', completed_at: '2026-11-24T12:00:03Z' }, options: DEFAULT_REPLAY_OPTIONS, breakpoints: [], target: 'selected-target.test', draft: true, failurePolicy: 'Continue', concurrency: summary8.config, concurrencySummary: summary8, contentFingerprint: 'fp-shared', contentHash: 'hash-same' }
+
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  try {
+    act(() => root.render(<DebugRunHistory runs={[multi8Record, multi4Record, singleRecord]} current={multi8Record.report} currentRecord={multi8Record} />))
+    expect(container.querySelector('[data-testid="debug-history-vuser-badge"]')?.textContent).toBe('8 VUsers')
+    const concurrencyCallout = container.querySelector('[data-testid="history-concurrency-only-failures"]')
+    expect(concurrencyCallout?.textContent).toContain('Fails only under concurrency')
+    expect(concurrencyCallout?.textContent).toContain('Checkout')
+    expect(concurrencyCallout?.textContent).toContain('HTTP 500 contention')
+    expect(concurrencyCallout?.textContent).toContain('VUser 1')
+    expect(concurrencyCallout?.textContent).toContain('VUser 3')
+
+    const select = container.querySelector<HTMLSelectElement>('select')!
+    expect(Array.from(select.options).map(o => o.textContent)).toEqual([
+      expect.stringContaining('8 VUsers'),
+      expect.stringContaining('4 VUsers'),
+      expect.stringContaining('1 VUser'),
+    ])
+    act(() => {
+      select.value = 'multi-4'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Multi-VUser summary deltas')
+    expect(container.textContent).toContain('count 8 → 16 (+8)')
+    expect(container.textContent).toContain('failures 1 → 4 (+3)')
+    expect(container.textContent).toContain('P95 50.0 → 120.0 ms (+70.0 ms)')
+
+    // When selected run is 1-VUser while currentRecord is 8-VUser concurrency, identity pairing still uses currentRecord's own events/fingerprint cleanly,
+    // and pinning a 4-VUser baseline while inspecting an 8-VUser run (with a 1-VUser current run) still computes multi-VUser deltas cleanly.
+    act(() => {
+      root.render(<DebugRunHistory runs={[multi8Record, multi4Record, singleRecord]} current={singleRecord.report} currentRecord={singleRecord} />)
+    })
+    const histSelect = container.querySelector<HTMLSelectElement>('select')!
+    act(() => {
+      histSelect.value = 'multi-4'
+      histSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const pinBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Pin comparison baseline'))!
+    act(() => { pinBtn.click() })
+    act(() => {
+      histSelect.value = 'multi-8'
+      histSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Compare baseline with selected run')
+    expect(container.textContent).toContain('Selected configuration')
+    expect(container.textContent).toContain('Baseline: 2026-11-24T11:00:00Z · Selected: 2026-11-24T12:00:00Z')
+    expect(container.textContent).toContain('count 8 → 16 (+8)')
+    expect(container.textContent).toContain('"target": "selected-target.test"')
+    expect(container.textContent).not.toContain('"target": "current-target.test"')
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
 })

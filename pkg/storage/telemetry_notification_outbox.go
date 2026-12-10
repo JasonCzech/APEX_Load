@@ -106,7 +106,7 @@ func (s *SQLiteStore) lockTelemetryNotificationRun(tx *storeTx, in TelemetryNoti
 			return false, err
 		}
 	}
-	query := `SELECT COALESCE(project_id,''),status,end_time,COALESCE(initial_provenance_json,'') FROM tests WHERE id=?`
+	query := `SELECT project_id,status,end_time,COALESCE(initial_provenance_json,'') FROM tests WHERE id=?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
@@ -152,6 +152,11 @@ var errTelemetryNotificationCapacity = errors.New("telemetry notification run li
 // The archive completion path shares this transaction; it must not acknowledge
 // the catalog before the immutable notification decision is durable.
 func (s *SQLiteStore) enqueueTelemetryNotificationTx(tx *storeTx, in TelemetryNotification, id, raw string, now time.Time) (string, string, error) {
+	// The event's project before the run row (DeleteProject's order); inside
+	// archive completion the project is already key-shared.
+	if err := keyShareOwningProjectFirst(tx, in.ProjectID); err != nil {
+		return id, "", err
+	}
 	held, err := s.lockTelemetryNotificationRun(tx, in)
 	if err != nil || !held {
 		return id, "fenced", err
@@ -171,12 +176,12 @@ func (s *SQLiteStore) enqueueTelemetryNotificationTx(tx *storeTx, in TelemetryNo
 	if !errors.Is(err, sql.ErrNoRows) {
 		return id, "", err
 	}
-	key := RunNotificationClaimPrefix(in.TestID) + "telemetry_acceptance:" + in.Outcome
-	if _, err := tx.Exec(`INSERT INTO app_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO NOTHING`, key, telemetryNotificationLegacyMarker, now.UTC()); err != nil {
+	kind := "telemetry_acceptance:" + in.Outcome
+	if _, err := tx.Exec(`INSERT INTO run_notification_claims(test_id,kind,claimed_at,marker) VALUES(?,?,?,?) ON CONFLICT(test_id,kind) DO NOTHING`, in.TestID, kind, now.UTC(), telemetryNotificationLegacyMarker); err != nil {
 		return id, "", err
 	}
 	var marker string
-	if err := tx.QueryRow(`SELECT value FROM app_settings WHERE key=?`, key).Scan(&marker); err != nil {
+	if err := tx.QueryRow(`SELECT marker FROM run_notification_claims WHERE test_id=? AND kind=?`, in.TestID, kind).Scan(&marker); err != nil {
 		return id, "", err
 	}
 	if marker != telemetryNotificationLegacyMarker {

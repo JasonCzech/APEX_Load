@@ -212,7 +212,7 @@ func TestTerminalStatusChangeTrimsPersistedHistory(t *testing.T) {
 	}
 	defer store.Close()
 	end := historyTrimTestStart.Add(time.Hour)
-	const leaseName, leaseOwner, materializationKey = "history-trim-execution", "controller-a/1", "plan:history-trim"
+	const leaseName, leaseOwner, materializationKey = ExecutionLeaseName, "controller-a/1", "plan:history-trim"
 	acquired, lease, err := store.TryAcquireSchedulerLeaseTerm(leaseName, leaseOwner, time.Now(), time.Hour)
 	if err != nil || !acquired || lease == nil {
 		t.Fatalf("acquire scheduler lease = (%v, %#v, %v)", acquired, lease, err)

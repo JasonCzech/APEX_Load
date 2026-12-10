@@ -69,8 +69,16 @@ func (s *SQLiteStore) RecordDynatraceRunTraceIDsFencedContext(ctx context.Contex
 	if err != nil || len(ids) == 0 {
 		return false, err
 	}
-	var tx *storeTx
+	var (
+		slot int
+		tx   *storeTx
+	)
 	if leaseName != "" {
+		var slotErr error
+		slot, slotErr = resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, errors.New("monitor execution owner fence rejected")
+		}
 		tx, err = s.beginExecutionLeaseTermTransactionContext(ctx, leaseName, leaseOwner, generation)
 		if err == nil && tx == nil {
 			return false, errors.New("monitor execution owner fence rejected")
@@ -85,16 +93,20 @@ func (s *SQLiteStore) RecordDynatraceRunTraceIDsFencedContext(ctx context.Contex
 	if _, err = lockProjectForOwnedMutationContext(ctx, tx, project); err != nil {
 		return false, err
 	}
-	identityQuery := `SELECT started_at FROM tests WHERE id=? AND project_id=?`
+	identityQuery := `SELECT started_at, execution_slot FROM tests WHERE id=? AND project_id=?`
 	if s.db.dialect == storeDialectPostgres {
 		identityQuery += ` FOR UPDATE`
 	}
 	var currentStartedAt sql.NullTime
-	if err := tx.QueryRowContext(ctx, identityQuery, run, project).Scan(&currentStartedAt); err != nil {
+	var currentSlot int
+	if err := tx.QueryRowContext(ctx, identityQuery, run, project).Scan(&currentStartedAt, &currentSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
+	}
+	if leaseName != "" && currentSlot != slot {
+		return false, errors.New("monitor execution owner fence rejected")
 	}
 	if !shakeoutTransitionTimeEqual(currentStartedAt, &startedAt, s.db.dialect) {
 		return false, errors.New("run trace attribution incarnation fence rejected")
@@ -147,7 +159,11 @@ func (s *SQLiteStore) RecordDynatraceRunTraceIDsFencedContext(ctx context.Contex
 		if err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=? AND test_id=? AND state IN `+monitorJobLiveIn, joinArgs([]any{string(body), job.ID, project, run}, monitorJobLiveArgs)...); err != nil {
+		values, err := runMonitorJobPayloadValues(string(body))
+		if err != nil {
+			return false, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE run_monitor_jobs SET `+runMonitorJobPayloadSet+` WHERE id=? AND project_id=? AND test_id=? AND state IN `+monitorJobLiveIn, joinArgs(values, []any{job.ID, project, run}, monitorJobLiveArgs)...); err != nil {
 			return false, err
 		}
 	}

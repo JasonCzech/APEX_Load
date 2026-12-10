@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 )
 
 const MaxRunArchiveCollectionCacheBytes int64 = 32 << 30
@@ -36,7 +37,13 @@ func (s *SQLiteStore) lockCollectionCacheIntent(tx *storeTx, testID, token, leas
 	if testID == "" || token == "" || (lease == "") != (owner == "") {
 		return nil, errors.New("invalid archive collection cache identity")
 	}
+	var expectedSlot *int
 	if lease != "" {
+		slot, slotErr := resolveFencedExecutionSlot(lease)
+		if slotErr != nil {
+			return nil, sql.ErrNoRows
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, lease, owner)
 		if err != nil {
 			return nil, err
@@ -49,10 +56,15 @@ func (s *SQLiteStore) lockCollectionCacheIntent(tx *storeTx, testID, token, leas
  AND NOT EXISTS(SELECT 1 FROM run_archives a WHERE a.test_id = c.test_id)
  AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = c.test_id)
  AND NOT EXISTS(SELECT 1 FROM archive_cleanup_jobs d WHERE d.test_id = c.test_id)`
+	args := []any{testID, token}
+	if expectedSlot != nil {
+		query += ` AND t.execution_slot = ?`
+		args = append(args, *expectedSlot)
+	}
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE OF c`
 	}
-	return scanRunArchiveCollection(tx.QueryRow(query, testID, token))
+	return scanRunArchiveCollection(tx.QueryRow(query, args...))
 }
 
 // ConfigureRunArchiveCollectionCache freezes a per-run byte ceiling before any
@@ -86,8 +98,49 @@ func (s *SQLiteStore) ConfigureRunArchiveCollectionCache(testID, token string, l
 	return job, true, nil
 }
 
+// DeleteRunArchiveCollectionSource removes the cache anchor of a replaced
+// source (one of the intent's ReplacedSources, HA-17) while it is still
+// source, so the cache can evict that entry when a required source needs the
+// room. The anchor of any other source is never removed. A false result means
+// the intent is fenced or closed, the target is not a replaced source, or its
+// anchor is no longer source.
+func (s *SQLiteStore) DeleteRunArchiveCollectionSource(testID, token, target string, source RunArchiveCollectionSource, lease, owner string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	job, err := s.lockCollectionCacheIntent(tx, testID, token, lease, owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !slices.Contains(job.ReplacedSources, target) {
+		return false, nil
+	}
+	if prior, ok := job.CachedSources[target]; !ok || prior != source {
+		return false, nil
+	}
+	delete(job.CachedSources, target)
+	data, err := json.Marshal(job.CachedSources)
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(`UPDATE run_archive_collection_intents SET cached_sources_json = ? WHERE test_id = ? AND intent_token = ?`, string(data), testID, token); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // SaveRunArchiveCollectionSource commits the trust anchor after synced cache
-// files exist. An acknowledged source is immutable, including across retries.
+// files exist. An acknowledged source is immutable, including across retries;
+// only a replaced source's anchor can be removed again
+// (DeleteRunArchiveCollectionSource), after which it may be saved anew.
 func (s *SQLiteStore) SaveRunArchiveCollectionSource(testID, token, target string, source RunArchiveCollectionSource, lease, owner string) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {

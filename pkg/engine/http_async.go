@@ -510,7 +510,13 @@ func (vu *VUser) applyAsyncResults(ctx context.Context, conversation *asyncConve
 			debugResult = captureUnredactedReplayResult(result)
 			debugResult.ActionName = cloneBoundedResultString(result.ActionName, maxReplayIdentityBytes)
 		}
+		prevAuthored := vu.currentAuthoredAction
+		prevActionIndex := vu.debugActionIndex
+		vu.currentAuthoredAction = nil
+		vu.debugActionIndex = 0
 		extractionErr := vu.recordResult(result, cfg.ErrorHandling, cfg.Log)
+		vu.currentAuthoredAction = prevAuthored
+		vu.debugActionIndex = prevActionIndex
 		if debugResult != nil {
 			applyReplayExtractionFailure(debugResult, extractionErr)
 			if vu.runtimeCredentialRedactionError() != nil {
@@ -555,7 +561,7 @@ func (vu *VUser) runAsyncCallbacks(ctx context.Context, conversation *asyncConve
 	cfg := &vu.Script.Config
 	vu.ensureVariables()
 	vu.Variables["async_conversation_id"] = conversation.id
-	return vu.runLifecycleActions(ctx, steps, "async "+branch, false, vu.makeLogger(cfg.Log), cfg.Log, cfg.ErrorHandling)
+	return vu.runNestedLifecycleActions(ctx, steps, "async "+branch, false, vu.makeLogger(cfg.Log), cfg.Log, cfg.ErrorHandling)
 }
 
 // stopAsyncConversation handles http_async_stop: the worker stops, its last

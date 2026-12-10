@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
@@ -11,7 +12,16 @@ import (
 // and durable adapters. Managers and install state outlive this request view.
 func (s *Server) recordingHTTPService() *recordbridge.Service {
 	service := &recordbridge.Service{
-		Recording:           s.browserRecording,
+		Recording:                       s.browserRecording,
+		ListPeerBrowserRecordings:       s.listPeerBrowserRecordings,
+		StartPeerBrowserRecorderInstall: s.startPeerBrowserRecorderInstall,
+		AggregateBrowserRecorderInstall: s.aggregateBrowserRecorderInstall,
+		BrowserHARArtifactDir: func() string {
+			if s == nil || s.runner == nil {
+				return ""
+			}
+			return strings.TrimSpace(s.runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
+		},
 		Recorder:            s.recorder,
 		Retention:           defaultBrowserRecordingRetention,
 		Availability:        s.browserRecordingAvailability,
@@ -40,6 +50,13 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 			}
 			s.recordReplaySupportRedaction(sessionID, primary, secondary, nil, secretMap, nil)
 		},
+	}
+	// Saved browser login states are shared between controllers only with
+	// scale-out on. Without it a state stays where it was saved, as before.
+	if s.browserStorageStateSharingEnabled() {
+		service.ReplicateBrowserStorageState = s.replicateBrowserStorageState
+		service.ListSharedBrowserStorageStates = s.listSharedBrowserStorageStates
+		service.MaterializeBrowserStorageState = s.materializeBrowserStorageState
 	}
 	if s.replayArtifacts != nil {
 		service.RetainedReplay = s.replayArtifacts

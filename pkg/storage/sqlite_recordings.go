@@ -212,7 +212,7 @@ func ScriptIncarnation(scriptID, projectID, refKey string, createdAt time.Time) 
 }
 
 func scriptRecordingParentTx(tx *storeTx, dialect storeDialect, scriptID string) (projectID, incarnation string, updatedAt time.Time, err error) {
-	query := `SELECT COALESCE(project_id, ''), COALESCE(ref_key, ''), created_at, updated_at FROM scripts WHERE id = ?`
+	query := `SELECT project_id, COALESCE(ref_key, ''), created_at, updated_at FROM scripts WHERE id = ?`
 	if dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
@@ -367,6 +367,10 @@ func (s *SQLiteStore) SaveScriptRecording(record *ScriptRecordingRecord) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The project before the script row (DeleteProject's order).
+	if err := keyShareOwningProjectFirst(tx, record.ProjectID); err != nil {
+		return err
+	}
 	parentProjectID, parentIncarnation, parentUpdatedAt, err := scriptRecordingParentTx(tx, s.db.dialect, record.ScriptID)
 	if err != nil {
 		return err
@@ -440,11 +444,11 @@ func (s *SQLiteStore) GetScriptRecording(scriptID string) (*ScriptRecordingRecor
 	// force the driver to transfer/materialize the full blob in Go. Apply the
 	// same rule to the encrypted sidecar before base64 decoding. The len check
 	// below remains defense in depth for unexpected driver coercions.
-	query := fmt.Sprintf(`SELECT r.script_id, COALESCE(r.project_id, ''), COALESCE(r.script_incarnation, ''), COALESCE(r.schema_version, ''), COALESCE(r.action_graph_digest, ''), COALESCE(r.source, ''), COALESCE(r.sensitivity, ''), COALESCE(r.request_count, 0),
+	query := fmt.Sprintf(`SELECT r.script_id, r.project_id, COALESCE(r.script_incarnation, ''), COALESCE(r.schema_version, ''), COALESCE(r.action_graph_digest, ''), COALESCE(r.source, ''), COALESCE(r.sensitivity, ''), COALESCE(r.request_count, 0),
 		CASE WHEN %s > ? THEN '[]' ELSE COALESCE(r.observations_json, '') END,
 		CASE WHEN %s > ? THEN '[]' ELSE COALESCE(r.correlation_observations_json, '') END,
 		r.created_at, r.updated_at,
-		COALESCE(s.project_id, ''), COALESCE(s.ref_key, ''), s.created_at, s.updated_at
+		s.project_id, COALESCE(s.ref_key, ''), s.created_at, s.updated_at
 		FROM script_recordings r JOIN scripts s ON s.id = r.script_id WHERE r.script_id = ?`, observationByteLengthSQL, sidecarByteLengthSQL)
 	err := s.db.QueryRow(query, maxLegacyRecordingObservationsJSONSize, maxEncryptedRecordingSidecarSize, scriptID).Scan(
 		&record.ScriptID,
@@ -497,7 +501,7 @@ func (s *SQLiteStore) GetScriptRecording(scriptID string) (*ScriptRecordingRecor
 
 const scriptRecordingStatusSelectQuery = `SELECT
 	r.script_id,
-	COALESCE(r.project_id, ''),
+	r.project_id,
 	COALESCE(r.script_incarnation, ''),
 	COALESCE(r.schema_version, ''),
 	COALESCE(r.action_graph_digest, ''),
@@ -512,7 +516,7 @@ const scriptRecordingStatusSelectQuery = `SELECT
 	r.observations_projected_at,
 	r.created_at,
 	r.updated_at,
-	COALESCE(s.project_id, ''),
+	s.project_id,
 	COALESCE(s.ref_key, ''),
 	s.created_at
 	FROM script_recordings r
@@ -928,8 +932,8 @@ func (s *SQLiteStore) RepairLegacyScriptRecordings() error {
 }
 
 func (s *SQLiteStore) hasInvalidScriptRecordingBindings() (bool, error) {
-	rows, err := s.db.Query(`SELECT r.script_id, COALESCE(r.project_id, ''), COALESCE(r.script_incarnation, ''),
-		COALESCE(s.project_id, ''), COALESCE(s.ref_key, ''), s.created_at
+	rows, err := s.db.Query(`SELECT r.script_id, r.project_id, COALESCE(r.script_incarnation, ''),
+		s.project_id, COALESCE(s.ref_key, ''), s.created_at
 		FROM script_recordings r LEFT JOIN scripts s ON s.id = r.script_id
 		ORDER BY r.script_id`)
 	if err != nil {
@@ -937,7 +941,8 @@ func (s *SQLiteStore) hasInvalidScriptRecordingBindings() (bool, error) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var scriptID, recordingProjectID, recordingIncarnation, parentProjectID, parentRefKey string
+		var scriptID, recordingProjectID, recordingIncarnation, parentRefKey string
+		var parentProjectID sql.NullString
 		var parentCreatedAt sql.NullTime
 		if err := rows.Scan(&scriptID, &recordingProjectID, &recordingIncarnation, &parentProjectID, &parentRefKey, &parentCreatedAt); err != nil {
 			return false, fmt.Errorf("scan script recording binding check: %w", err)
@@ -945,9 +950,8 @@ func (s *SQLiteStore) hasInvalidScriptRecordingBindings() (bool, error) {
 		if !parentCreatedAt.Valid {
 			return true, nil
 		}
-		parentProjectID = normalizeProjectID(parentProjectID)
-		if strings.TrimSpace(recordingProjectID) != parentProjectID ||
-			strings.TrimSpace(recordingIncarnation) != ScriptIncarnation(scriptID, parentProjectID, parentRefKey, parentCreatedAt.Time) {
+		if strings.TrimSpace(recordingProjectID) != parentProjectID.String ||
+			strings.TrimSpace(recordingIncarnation) != ScriptIncarnation(scriptID, parentProjectID.String, parentRefKey, parentCreatedAt.Time) {
 			return true, nil
 		}
 	}
@@ -963,11 +967,18 @@ func (s *SQLiteStore) hasInvalidScriptRecordingBindings() (bool, error) {
 // must never become evidence for a newly-created script that happens to reuse
 // the same ID.
 //
-// Legacy rows were written before the project_id and script_incarnation columns
-// existed, so both are empty. When such a row still has a live parent script,
-// the parent is the only identity the row could ever have referred to: bind the
-// row to it instead of deleting captured evidence. The fail-closed threat (a
-// ciphertext feeding a different script incarnation) is unaffected because a
+// Legacy rows were written before the script_incarnation column existed, so it
+// is empty. project_id is NOT NULL and never blank (WP4.1), so such a row names
+// a project; when it is its live parent script's, the parent is the only
+// identity the row could ever have referred to: bind the row to it instead of
+// deleting captured evidence. A row naming another project is purged.
+//
+// Behaviour change (WP4.1): before project_id was NOT NULL the backfill
+// fired only when both binding columns were blank, and a row with a matching
+// project but a blank incarnation was purged. It is now backfilled instead,
+// because a blank project can no longer be stored.
+//
+// The fail-closed threat (a ciphertext feeding a different script incarnation) is unaffected because a
 // legacy sidecar is enc:v1/enc:v2, which the API layer never decrypts, and a
 // v3 sidecar's AEAD binding is verified again at decrypt time.
 func (s *SQLiteStore) purgeInvalidScriptRecordings() error {
@@ -997,7 +1008,9 @@ func (s *SQLiteStore) purgeInvalidScriptRecordings() error {
 
 			recordingProjectID := strings.TrimSpace(candidate.snapshot.projectID)
 			recordingIncarnation := strings.TrimSpace(candidate.snapshot.incarnation)
-			if recordingProjectID == "" && recordingIncarnation == "" {
+			// A matching project with a blank incarnation is backfilled, not
+			// purged (WP4.1; see the function comment).
+			if recordingIncarnation == "" && recordingProjectID == candidate.projectID {
 				updated, err := s.backfillScriptRecordingBindingIfUnchanged(candidate)
 				if err != nil {
 					return fmt.Errorf("backfill script recording binding %s: %w", candidate.snapshot.scriptID, err)
@@ -1067,11 +1080,11 @@ func (s *SQLiteStore) loadScriptRecordingBindingRepairBatch(
 ) ([]scriptRecordingBindingRepair, string, bool, error) {
 	query := `SELECT
 			r.script_id,
-			COALESCE(r.project_id, ''),
+			r.project_id,
 			COALESCE(r.script_incarnation, ''),
 			CAST(r.updated_at AS TEXT),
 			s.id,
-			COALESCE(s.project_id, ''),
+			s.project_id,
 			COALESCE(s.ref_key, ''),
 			s.created_at,
 			CAST(s.created_at AS TEXT)
@@ -1100,7 +1113,7 @@ func (s *SQLiteStore) loadScriptRecordingBindingRepairBatch(
 		var (
 			candidate          scriptRecordingBindingRepair
 			parentID           sql.NullString
-			parentProjectID    string
+			parentProjectID    sql.NullString
 			parentRefKey       string
 			parentCreatedAt    sql.NullTime
 			parentCreatedAtRaw sql.NullString
@@ -1123,10 +1136,10 @@ func (s *SQLiteStore) loadScriptRecordingBindingRepairBatch(
 		candidate.snapshot.parentSnapshotKnown = true
 		candidate.snapshot.parentExists = candidate.parentExists
 		if candidate.parentExists {
-			candidate.parentProjectIDRaw = parentProjectID
+			candidate.parentProjectIDRaw = parentProjectID.String
 			candidate.parentRefKey = parentRefKey
 			candidate.parentCreatedAtRaw = parentCreatedAtRaw.String
-			candidate.projectID = normalizeProjectID(parentProjectID)
+			candidate.projectID = parentProjectID.String
 			candidate.expectedIncarnation = ScriptIncarnation(
 				candidate.snapshot.scriptID,
 				candidate.projectID,
@@ -1155,14 +1168,14 @@ func (s *SQLiteStore) backfillScriptRecordingBindingIfUnchanged(candidate script
 	result, err := s.db.Exec(`UPDATE script_recordings
 		SET project_id = ?, script_incarnation = ?
 		WHERE script_id = ?
-			AND COALESCE(project_id, '') = ?
+			AND project_id = ?
 			AND COALESCE(script_incarnation, '') = ?
 			AND CAST(updated_at AS TEXT) = ?
 			AND EXISTS (
 				SELECT 1
 				FROM scripts s
 				WHERE s.id = script_recordings.script_id
-					AND COALESCE(s.project_id, '') = ?
+					AND s.project_id = ?
 					AND COALESCE(s.ref_key, '') = ?
 					AND CAST(s.created_at AS TEXT) = ?
 			)`,
@@ -1201,7 +1214,7 @@ type invalidScriptRecordingSnapshot struct {
 func (s *SQLiteStore) deleteInvalidScriptRecordingIfUnchanged(snapshot invalidScriptRecordingSnapshot) (bool, error) {
 	query := `DELETE FROM script_recordings
 		WHERE script_id = ?
-			AND COALESCE(project_id, '') = ?
+			AND project_id = ?
 			AND COALESCE(script_incarnation, '') = ?
 			AND CAST(updated_at AS TEXT) = ?`
 	args := []any{snapshot.scriptID, snapshot.projectID, snapshot.incarnation, snapshot.updatedAtRaw}
@@ -1210,7 +1223,7 @@ func (s *SQLiteStore) deleteInvalidScriptRecordingIfUnchanged(snapshot invalidSc
 			SELECT 1
 			FROM scripts s
 			WHERE s.id = script_recordings.script_id
-				AND COALESCE(s.project_id, '') = ?
+				AND s.project_id = ?
 				AND COALESCE(s.ref_key, '') = ?
 				AND CAST(s.created_at AS TEXT) = ?
 		)`

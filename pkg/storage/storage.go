@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -166,7 +167,9 @@ type Store interface {
 	DeleteCorrelationRuleset(id string) error
 
 	// Monitoring collectors (restricted-network agent control plane).
-	SaveMonitoringCollector(collector *MonitoringCollector) error
+	// CreateMonitoringCollector is create-only: a taken id is refused with
+	// ErrMonitoringCollectorExists (edits use the PATCH/rotation methods).
+	CreateMonitoringCollector(collector *MonitoringCollector) error
 	GetMonitoringCollector(id string) (*MonitoringCollector, error)
 	ListMonitoringCollectors(projectID string, limit int, offset int) ([]*MonitoringCollector, error)
 	DeleteMonitoringCollector(id string) error
@@ -190,7 +193,9 @@ type Store interface {
 	GetGrafanaDashboardSnapshot(testID, projectID string) (*GrafanaDashboardSnapshot, error)
 
 	// Reusable blocks: user-saved authoring components, scoped per project.
-	SaveReusableBlock(block *ReusableBlock) error
+	// CreateReusableBlock is create-only: a taken id is refused with
+	// ErrReusableBlockExists. Blocks have no update path.
+	CreateReusableBlock(block *ReusableBlock) error
 	GetReusableBlock(id string) (*ReusableBlock, error)
 	ListReusableBlocks(projectID string) ([]*ReusableBlock, error)
 	DeleteReusableBlock(id string) error
@@ -294,9 +299,12 @@ type Store interface {
 	ListUserRoleBindings(userID string) ([]*UserRoleBinding, error)
 	SaveAuditEvent(event *AuditEvent) error
 	ListAuditEvents(filter AuditEventFilter) ([]*AuditEvent, error)
-	// DeleteAuditEventsBefore prunes audit rows created strictly before cutoff and
-	// returns how many were removed (retention enforcement).
-	DeleteAuditEventsBefore(cutoff time.Time) (int64, error)
+	// DeleteAuditEventsBefore prunes audit and object activity rows created
+	// strictly before cutoff, oldest first in bounded batches that prune both
+	// tables to the same instant, and returns how many audit rows were removed
+	// (retention enforcement). It stops between batches when ctx is done. On an
+	// error the count still covers the batches committed before it.
+	DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	SaveUsageAccountingSnapshot(snapshot *UsageAccountingSnapshot) error
 	ListUsageAccountingSnapshots(projectID string, limit int, offset int) ([]*UsageAccountingSnapshot, error)
 	// DeleteUsageAccountingSnapshotsBefore prunes snapshot rows created strictly
@@ -700,9 +708,17 @@ type GitHubEnterpriseStore interface {
 }
 
 type AuditEventFilter struct {
-	FleetOnly    bool
-	Limit        int
-	Offset       int
+	FleetOnly bool
+	Limit     int
+	Offset    int
+	// AfterID is a keyset cursor: the ID of the last event of the previous
+	// page. The list resumes with the event listed right after it (Offset, if
+	// any, counts from there), so rows written while a reader pages do not
+	// shift its pages. An ID that names no event the filter matches lists
+	// nothing, so a cursor outside the reader's scope reveals nothing; and
+	// retention, the only thing that deletes audit rows, has removed every
+	// older row with the cursor's.
+	AfterID      string
 	Action       string
 	ActorType    string
 	ActorSubject string
@@ -882,6 +898,12 @@ type Scenario struct {
 	// JointEvidence is the scenario's joint evidence v4 projection (JSON
 	// blob), carried to every run created from the scenario.
 	JointEvidence any `json:"joint_evidence,omitempty"`
+	// ProjectID is the project that owns the scenario (scenarios.project_id,
+	// WP4.2). Every script of the scenario belongs to it, and a scenario
+	// with no scripts keeps it. A write that leaves it empty keeps the
+	// stored project, or for a new scenario takes its scripts' project (the
+	// default project when it has none). It never changes once stored.
+	ProjectID string `json:"project_id,omitempty"`
 	// TelemetryAcceptancePolicyID names the project telemetry acceptance
 	// policy every run created from the scenario inherits; empty uses the
 	// project's default.
@@ -1103,6 +1125,23 @@ type SchedulerLease struct {
 	AcquiredAt time.Time `json:"acquired_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// SlotAware records whether the holder's build declared slot awareness via
+	// apexload.slot_aware before writing the lease row (migration 105).
+	SlotAware bool `json:"-"`
+	// PreviousOwnerID is the owner token the row named just before the
+	// acquisition or renewal that returned this term, read in the same
+	// transaction (TryAcquireSchedulerLeaseTermContext), or "" when that
+	// acquisition created the row. PreviousOwnerKnown reports whether the
+	// store answered it. Neither is stored or serialized.
+	PreviousOwnerID    string `json:"-"`
+	PreviousOwnerKnown bool   `json:"-"`
+	// LockWait is how long the statement that returned this term waited
+	// between its receipt by the database and the row update, by the
+	// database's clock: mostly a wait for the lease row's lock (PostgreSQL;
+	// zero where the store does not measure it). The execution leader keeps
+	// it out of the link latency it bounds renewal attempts by. Neither
+	// stored nor serialized.
+	LockWait time.Duration `json:"-"`
 }
 
 type SharedDataPool struct {
@@ -1468,6 +1507,9 @@ type TestRecord struct {
 	// run continuity (docs/HA_RUN_CONTINUITY_PLAN.md). It is opaque JSON written
 	// only through UpdateTestContinuityCheckpointIfLeaseHeld, never by SaveTest,
 	// and never serialized: it carries a wrapped run-supervision credential.
+	// The run's terminal status transaction retires it to the record a
+	// finished run still needs (RetireRunContinuityCheckpointJSON), without
+	// the credential.
 	ContinuityCheckpoint  string                    `json:"-"`
 	CapacityWindowStartAt *time.Time                `json:"capacity_window_start_at,omitempty"`
 	CapacityWindowEndAt   *time.Time                `json:"capacity_window_end_at,omitempty"`
@@ -1516,6 +1558,28 @@ type TestRecord struct {
 	// never started under a durable execution fence. Archive recovery compares
 	// it with the archive provenance to identify a failed-over run's archive.
 	ExecutionGeneration uint64 `json:"-"`
+	// ExecutionSlot records which controller execution slot owns or bound the
+	// run (0 = primary/default). SaveTest never writes it; only slot-binding
+	// transitions set it (migration 104).
+	ExecutionSlot int `json:"-"`
+	// Phase 3 (migration 108) placement-state, advisory intended_slot,
+	// grant-term fencing, and durable quota ceiling fields. Controller-owned
+	// and excluded from testRowColumnNames so full-row saves never overwrite them.
+	PlacementState  string `json:"-"`
+	IntendedSlot    int    `json:"-"`
+	GrantSlot       int    `json:"-"`
+	GrantOwnerID    string `json:"-"`
+	GrantGeneration uint64 `json:"-"`
+	GrantID         string `json:"-"`
+	ReservedVUsers  int    `json:"-"`
+	// TerminalSummaryJSON is the finished run's summary (its compacted last
+	// metrics point and sparkline), an opaque JSON blob with a schema_version
+	// that the API package owns (data-model remediation WP5.3). It is written
+	// once, in the same statement that records the terminal status: a status
+	// write and a full-row save of a terminal run store it only while the row
+	// has none, and a write that leaves the run non-terminal clears it. Boot
+	// and HA reload read it instead of the interval history.
+	TerminalSummaryJSON string `json:"-"`
 
 	// Expected parent revisions are optional create-only compare-and-swap
 	// evidence. They are checked while the parent rows are locked in the same
@@ -1524,6 +1588,12 @@ type TestRecord struct {
 	ExpectedApplicationUpdatedAt   time.Time `json:"-"`
 	ExpectedReleaseUpdatedAt       time.Time `json:"-"`
 	ExpectedStartAdmissionRevision int64     `json:"-"`
+	// Transient admission quota context populated by slot-0 start paths so the
+	// start transaction re-validates global/project/pool ceilings atomically
+	// before inserting test_quota_reservations.
+	EnforceQuotaOnStart      bool `json:"-"`
+	GlobalMaxConcurrentTests int  `json:"-"`
+	PrecomputedQuotaCeiling  int  `json:"-"`
 }
 
 // TestCapacityBindingState is the lightweight durable projection used by HA
@@ -1599,6 +1669,7 @@ type TestPendingTransition struct {
 	ExecutionLeaseName             string
 	ExecutionLeaseOwnerID          string
 	ExecutionLeaseGeneration       uint64
+	SetIntendedSlot                *int
 }
 
 // TestShakeoutTransition is the narrow durable compare-and-swap used to
@@ -1618,4 +1689,7 @@ type TestShakeoutTransition struct {
 	ExecutionLeaseName       string
 	ExecutionLeaseOwnerID    string
 	ExecutionLeaseGeneration uint64
+	// ReleaseSlotPlacement clears worker slot affinity back to unbound slot 0
+	// when reverting from SHAKEOUT before any generator execution began.
+	ReleaseSlotPlacement bool
 }

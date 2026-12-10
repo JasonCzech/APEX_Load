@@ -37,6 +37,7 @@ const workspaceSharedModuleSuffixes = [
   '/src/hooks/useWebSocket.ts',
   '/src/components/ux/LoadingState.tsx',
   '/src/utils/dateTime.ts',
+  '/src/workspaceScopeHref.ts',
 ]
 
 // The shell's active-run summaries and the execution route share these pure
@@ -89,6 +90,19 @@ const sharedRouteModuleChunks = new Map([
   // entry inside the shell preload table.
   ['/src/components/ux/InfoPopover.tsx', 'info-popover'],
   ['/src/components/ux/BadgeIcon.tsx', 'info-popover'],
+  // The run report page, the lazy report builder and the builder's lazy block
+  // stages share these small leaf chart models. Left automatic, each becomes
+  // its own chunk and its own entry in the shell's lazy-import preload table.
+  // Not all of them are leaves: latencyDistributionModel imports
+  // transactionCollapseModel and chartGeometry, and browserInteractionsModel
+  // imports hooks/apiClient. A captured module's dependencies that no earlier
+  // group claims join this chunk too, so check the route budgets before adding
+  // a module that imports more than types.
+  ['/src/components/runReport/timelineSampling.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/browserInteractionsModel.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/charts/latencyDistributionModel.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/charts/exemplarScatterModel.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/charts/scalabilityCurveModel.ts', 'run-report-chart-models'],
 ])
 
 export function chunkNameForModule(id) {

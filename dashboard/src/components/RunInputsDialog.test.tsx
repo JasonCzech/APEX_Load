@@ -6,6 +6,8 @@ import { ApiError } from '../hooks/apiClient'
 import type { EffectiveInputsResponse } from '../types/inputs'
 import RunInputsDialog from './RunInputsDialog'
 
+vi.unmock('./ux/DialogLayer')
+
 const apiMock = vi.hoisted(() => ({
   getTestInputs: vi.fn(),
   updateTestGroupParameters: vi.fn(),
@@ -24,7 +26,8 @@ vi.mock('./ux/confirmAction', () => ({
   confirmAction: (...args: unknown[]) => confirmActionMock(...args),
 }))
 
-vi.mock('./dslParameterCatalog', () => ({
+vi.mock('./dslParameterCatalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('./dslParameterCatalog')>()),
   useDslParameterCatalog: () => ({
     catalog: {
       types: [{ type: 'list', label: 'Custom list', description: 'List values' }],

@@ -47,6 +47,9 @@ describe('positive status pill styling across the application UX', () => {
     expect(host.querySelector('.status-badge')?.classList.contains('status-stopped')).toBe(true)
     expect(host.textContent).toBe('Stopped by operator')
 
+    act(() => root.render(<StatusBadge status="SHAKEOUT_REVIEW" />))
+    expect(host.textContent).toBe('Shakeout review')
+
     act(() => root.unmount())
   })
 

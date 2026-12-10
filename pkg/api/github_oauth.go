@@ -29,7 +29,7 @@ func githubCookieSecret() string {
 }
 
 func (s *Server) currentGitHubSettings() GitHubSettings {
-	return normalizeGitHubSettings(s.runner.GetSystemSettings().GitHub)
+	return normalizeGitHubSettings(s.runner.GetSystemSettingsDurable().GitHub)
 }
 
 func (s *Server) githubConnectionStore() (storage.GitHubConnectionStore, bool) {
@@ -63,7 +63,7 @@ func (s *Server) githubCallbackURL(r *http.Request) string {
 	scheme := "https"
 	if forwarded := githubForwardedProto(r.Header.Get("X-Forwarded-Proto")); forwarded == "https" || (forwarded == "http" && !productionMode()) {
 		scheme = forwarded
-	} else if r.TLS == nil && !productionMode() {
+	} else if !requestDirectOrPeerTLS(r) && !productionMode() {
 		scheme = "http"
 	}
 	return scheme + "://" + r.Host + "/api/v1/integrations/github/callback"

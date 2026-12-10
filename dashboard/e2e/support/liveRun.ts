@@ -27,6 +27,12 @@ export interface StartLiveRunOptions {
    * because it is also the worst-case lifetime of a run whose teardown is lost.
    */
   duration?: string
+  /** Optional `config.transaction_sla` block for SLA verification specs. */
+  transactionSla?: Record<string, unknown>
+  /** Optional `config.run_logic.auto_transactions` mode (defaults to `per_action` when `transactionSla` is set). */
+  autoTransactions?: 'none' | 'per_action' | 'per_iteration'
+  /** Optional `goal_config` for the seeded run (for example scenario metric SLAs). */
+  goalConfig?: Record<string, unknown>
 }
 
 const HEALTH_PATH = '/api/v1/system/health'
@@ -90,6 +96,10 @@ export async function startLiveRun(
           config: {
             base_url: baseURL,
             pacing: { type: 'fixed_interval', interval_ms: 500 },
+            ...(options.autoTransactions || options.transactionSla
+              ? { run_logic: { auto_transactions: options.autoTransactions ?? 'per_action' } }
+              : {}),
+            ...(options.transactionSla ? { transaction_sla: options.transactionSla } : {}),
           },
           actions: [{ name: 'Health', type: 'http', method: 'GET', target: HEALTH_PATH }],
         },
@@ -105,6 +115,7 @@ export async function startLiveRun(
         name: `${label}-run`,
         duration: options.duration ?? RUN_DURATION,
         groups: [{ name: 'smoke', script_id: scriptId, vusers, ramp_up: '1s' }],
+        ...(options.goalConfig ? { goal_config: options.goalConfig } : {}),
       },
     }),
     'create e2e run',

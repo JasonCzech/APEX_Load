@@ -199,5 +199,10 @@ describe('inputsModel', () => {
     })).toBe('Each occurrence · Format: iso8601')
 
     expect(describeParameterPolicy({ name: 'plain', type: 'list', values: ['a'] })).toBe('')
+    expect(describeParameterPolicy({ name: 'blank_type', type: '   ', selection: 'unique', start_row: 3 })).toBe('Unique selection · Start row: 3')
+    expect(describeParameterValue({ name: 'lg', type: 'hostname', values: ['  ', 'lg-01.example.test'] })).toBe('lg-01.example.test')
+    expect(describeParameterValue({ name: 'lg_blank', type: 'hostname', values: ['   '] })).toBe('Host')
+    expect(describeParameterValue({ name: 'gen', type: 'random_string', values: ['stale'], data_source: 'stale_src' })).toBe('Random string')
+    expect(describeParameterValue({ name: 'ov', type: 'file', values: ['v1', 'v2'], data_source: 'stale_src', column: 'id' })).toBe('v1, v2')
   })
 })

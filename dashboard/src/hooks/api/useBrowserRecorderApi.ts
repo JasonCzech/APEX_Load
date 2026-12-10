@@ -300,8 +300,10 @@ export function useBrowserRecorderApi() {
   // Keeps a stopped recording's login state for later recordings to reuse;
   // the answer is the kept state's path (a recorder that predates
   // persist_only answers with the scrubbed state instead, without a path).
+  // With several controllers `shared` says whether the other controllers can
+  // use it; it is absent on a single controller.
   const saveBrowserRecordingStorageState = useCallback(
-    (id: string) => recorderRequest<{ path?: string }>(`/browser-recorder/sessions/${id}/storage-state?persist_only=true`),
+    (id: string) => recorderRequest<{ path?: string; shared?: boolean }>(`/browser-recorder/sessions/${id}/storage-state?persist_only=true`),
     [recorderRequest],
   )
 

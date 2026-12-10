@@ -1,7 +1,7 @@
 import TelemetryPolicy from './TelemetryPolicy'
 import RuntimeResourceReservations from './RuntimeResourceReservations'
 import RunInputsSummary from './RunInputsSummary'
-import { useMemo, useState } from 'react'
+import { isValidElement, useMemo, useState, type ReactNode } from 'react'
 
 import {
   GeneratorShardSummary,
@@ -20,7 +20,9 @@ import { effectiveRuntimeSourcesFromManifest } from './runtime-settings/effectiv
 import { formatGroupInitialization } from './testExecutionScenarioModel'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../appRouting'
 import './parityPanels.css'
+import './RunReportDisclosures.css'
 
 interface Props {
   /** Keeps high-value diffs visible; raw source remains available on demand. */
@@ -29,9 +31,13 @@ interface Props {
   error: string
   loading: boolean
   onReload: () => Promise<void>
+  currentHash?: string
+  onEditScript?: (scriptId: string, projectId?: string, returnTo?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string, returnTo?: string) => void
 }
 
-type DefinitionEntry = [string, string | number | boolean | null | undefined]
+type DefinitionValue = string | number | boolean | null | undefined
+type DefinitionEntry = [string, DefinitionValue | ReactNode]
 
 const COPY_TIMEOUT_MS = 1500
 
@@ -82,34 +88,47 @@ function renderDefinitions(entries: DefinitionEntry[]) {
       {entries.map(([label, value]) => (
         <div className="manifest-definition" key={label}>
           <dt>{label}</dt>
-          <dd>{formatValue(value)}</dd>
+          <dd>{isValidElement(value) ? value : formatValue(value as string | number | boolean | null | undefined)}</dd>
         </div>
       ))}
     </dl>
   )
 }
 
+function jsonCountLabel(value: unknown): string {
+  if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? 'item' : 'items'}`
+  if (value && typeof value === 'object') {
+    const count = Object.keys(value as Record<string, unknown>).length
+    return `${count} ${count === 1 ? 'key' : 'keys'}`
+  }
+  return ''
+}
+
 function renderJSONDetails(label: string, value: unknown) {
   if (!hasObjectValue(value)) return null
+  const countLabel = jsonCountLabel(value)
   return (
     <details className="manifest-json-details">
-      <summary>{label}</summary>
+      <summary>
+        <span className="rr-disclosure-title">{label}</span>
+        {countLabel && <span className="rr-disclosure-meta"><span className="rr-disclosure-pill muted">{countLabel}</span></span>}
+      </summary>
       <pre>{stringifyJSON(value)}</pre>
     </details>
   )
 }
 
-function configurationEntries(config: TestRunManifestConfiguration): DefinitionEntry[] {
+function configurationEntries(config: TestRunManifestConfiguration): Array<[string, DefinitionValue]> {
   return [
     ['Status', config.status],
     ['Duration', config.duration],
     ['Total VUsers', config.total_vusers],
     ['Active VUsers', config.active_vusers],
     ['Start delay', config.start_delay],
-    ['Scenario Mode', config.scenario_mode],
+    ['Scenario mode', config.scenario_mode],
     ['Script shakeout', formatBoolean(config.script_shakeout)],
     ['Resource baseline', formatBoolean(config.resource_baseline)],
-    ['Baseline Pinned', formatBoolean(config.baseline_pinned)],
+    ['Baseline pinned', formatBoolean(config.baseline_pinned)],
   ]
 }
 
@@ -200,9 +219,57 @@ function renderJavaHostPlacement(shard: GeneratorShardSummary) {
   ])
 }
 
-export default function TestExecutionManifestCard({ manifest, error, loading, onReload, compact = false }: Props) {
+export default function TestExecutionManifestCard({ manifest, error, loading, onReload, compact = false, currentHash, onEditScript, onOpenScenario }: Props) {
   const [copyStatus, setCopyStatus] = useState('')
   const [downloadError, setDownloadError] = useState('')
+  const routeHash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '') || '#/results'
+  const workspaceScope = workspaceScopeForAppView(parseAppViewFromHash(routeHash))
+  const scopeForProject = (projectId?: string | null) => {
+    const resolvedProjectId = projectId || workspaceScope.projectId
+    const crossProject = Boolean(projectId && workspaceScope.projectId && projectId !== workspaceScope.projectId)
+    return {
+      projectId: resolvedProjectId,
+      applicationId: crossProject ? undefined : workspaceScope.applicationId,
+      releaseId: crossProject ? undefined : workspaceScope.releaseId,
+    }
+  }
+  const renderScenarioLink = (scenarioId?: string | null, projectId?: string | null) => {
+    if (!scenarioId) return scenarioId
+    const resolvedScope = scopeForProject(projectId)
+    const href = viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId, projectId: resolvedScope.projectId, returnTo: routeHash }, resolvedScope))
+    return (
+      <a
+        href={href}
+        onClick={event => {
+          if (!onOpenScenario || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+          event.preventDefault()
+          if (currentHash) onOpenScenario(scenarioId, projectId || undefined, routeHash)
+          else onOpenScenario(scenarioId, projectId || undefined)
+        }}
+      >
+        {scenarioId}
+      </a>
+    )
+  }
+  const renderScriptLink = (script: TestRunManifestScript, projectId?: string | null, strong = false) => {
+    const label = script.script_name || script.script_id || 'Unnamed script'
+    if (!script.script_id) return strong ? <strong>{label}</strong> : label
+    const resolvedScope = scopeForProject(projectId)
+    const href = viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: script.script_id, projectId: resolvedScope.projectId, returnTo: routeHash }, resolvedScope))
+    return (
+      <a
+        href={href}
+        onClick={event => {
+          if (!onEditScript || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+          event.preventDefault()
+          if (currentHash) onEditScript(script.script_id!, projectId || undefined, routeHash)
+          else onEditScript(script.script_id!, projectId || undefined)
+        }}
+      >
+        {strong ? <strong>{label}</strong> : label}
+      </a>
+    )
+  }
 
   const jsonText = useMemo(() => (manifest ? stringifyJSON(manifest) : ''), [manifest])
   const fileBaseName = manifest ? safeFilename(manifest.ref_key || manifest.test_id || manifest.test_name) : 'test-run'
@@ -242,7 +309,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       <section className="manifest-card" aria-label="Test manifest">
         <div className="manifest-header">
           <div>
-            <h3>Test Manifest</h3>
+            <h3>Test manifest</h3>
             <p>{error}</p>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void onReload()}>Retry</button>
@@ -268,7 +335,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
     <section className="manifest-card" aria-label="Test manifest">
       <div className="manifest-header">
         <div>
-          <h3>Test Manifest</h3>
+          <h3>Test manifest</h3>
           <p>{manifest.test_name} · {manifest.status} · {manifest.source}</p>
         </div>
         <div className="manifest-actions">
@@ -292,11 +359,11 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           <strong>{manifest.ref_key || manifest.test_id}</strong>
         </div>
         <div>
-          <span>Initial Load</span>
+          <span>Initial load</span>
           <strong>{manifest.initial_configuration.total_vusers || 0} VUsers / {manifest.initial_configuration.duration || 'Not set'}</strong>
         </div>
         <div>
-          <span>Current Load</span>
+          <span>Current load</span>
           <strong>{manifest.current_configuration.total_vusers || 0} VUsers / {manifest.current_configuration.duration || 'Not set'}</strong>
         </div>
         <div>
@@ -309,7 +376,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
       </div>
 
-      <TelemetryPolicy evidence={manifest.telemetry_policy} />
+      <TelemetryPolicy evidence={manifest.telemetry_policy} compact={compact} embedded />
 
       {compact ? <>
         <RuntimeResourceReservations shards={manifest.load_generators.generator_shards} />
@@ -331,7 +398,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           <h4>Initial versus current configuration</h4>
           {configurationChanges.length > 0 ? renderDefinitions(configurationChanges.map(([label, initial, current]) => [label, `${formatValue(initial)} → ${formatValue(current)}`])) : <EmptyState compact title="No runtime configuration changes have been recorded." />}
         </div>
-        <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" />
+        <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" currentHash={currentHash} />
         <div className="manifest-section">
           <h4>Runtime changes</h4>
           <div className="manifest-timeline">
@@ -346,39 +413,52 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
         <details className="manifest-json-details">
           <summary>View technical record</summary>
-          <div className="manifest-two-column">
-            <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([['Application', manifest.identity.application_id], ['Release', manifest.identity.release_id], ['Scenario', manifest.identity.scenario_id], ['Created', formatDate(manifest.identity.created_at)]])}</div>
-            <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [script.group_name, `${script.script_name || script.script_id || 'Unnamed script'}${script.script_version ? ` · version ${script.script_version}` : ''} · ${script.protocol || 'Not recorded'} · ${script.vusers ?? 0} VUsers`]))}</div>
+          <div className="manifest-details-body">
+            <div className="manifest-two-column">
+              <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([
+                ['Application', manifest.identity.application_id],
+                ['Release', manifest.identity.release_id],
+                ['Scenario', renderScenarioLink(manifest.identity.scenario_id, manifest.identity.project_id)],
+                ['Created', formatDate(manifest.identity.created_at)],
+              ])}</div>
+              <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [
+                script.group_name,
+                <span>
+                  {renderScriptLink(script, manifest.identity.project_id)}
+                  {script.script_version ? ` · version ${script.script_version}` : ''} · {script.protocol || 'Not recorded'} · {script.vusers ?? 0} VUsers
+                </span>,
+              ]))}</div>
+            </div>
+            {renderEffectiveRuntime(manifest)}
           </div>
-          {renderEffectiveRuntime(manifest)}
           <pre className="manifest-raw">{jsonText}</pre>
         </details>
       </> : <>
       <div className="manifest-section">
-        <h4>Run Identity</h4>
+        <h4>Run identity</h4>
         {renderDefinitions([
           ['Application', manifest.identity.application_id],
           ['Release', manifest.identity.release_id],
-          ['Scenario', manifest.identity.scenario_id],
+          ['Scenario', renderScenarioLink(manifest.identity.scenario_id, manifest.identity.project_id)],
           ['Project', manifest.identity.project_id],
           ['Folder', manifest.identity.folder_id],
           ['Created', formatDate(manifest.identity.created_at)],
           ['Started', formatDate(manifest.identity.started_at)],
           ['Ended', formatDate(manifest.identity.ended_at)],
-          ['Created By', manifest.identity.created_by_display_name || manifest.identity.created_by_subject],
-          ['Started By', manifest.identity.started_by_display_name || manifest.identity.started_by_subject],
+          ['Created by', manifest.identity.created_by_display_name || manifest.identity.created_by_subject],
+          ['Started by', manifest.identity.started_by_display_name || manifest.identity.started_by_subject],
         ])}
       </div>
 
       <div className="manifest-two-column">
         <div className="manifest-section">
-          <h4>Initial Configuration</h4>
+          <h4>Initial configuration</h4>
           {renderDefinitions(configurationEntries(manifest.initial_configuration))}
           {renderJSONDetails('Initial runtime settings', manifest.initial_configuration.runtime_settings)}
           {renderJSONDetails('Initial goal config', manifest.initial_configuration.goal_config)}
         </div>
         <div className="manifest-section">
-          <h4>Current Configuration</h4>
+          <h4>Current configuration</h4>
           {renderDefinitions(configurationEntries(manifest.current_configuration))}
           {renderJSONDetails('Active VUser ramps', manifest.current_configuration.vuser_ramps)}
           {renderJSONDetails('Current runtime settings', manifest.current_configuration.runtime_settings)}
@@ -388,16 +468,16 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       <div className="manifest-section">
         <h4>Scripts & groups</h4>
         <div className="manifest-table-wrap">
-          <table className="manifest-table">
+          <table className="manifest-table" data-table-pagination="off">
             <thead>
               <tr>
-                <th>Group</th>
-                <th>Script</th>
-                <th>Protocol</th>
-                <th>VUsers</th>
-                <th>Ramp</th>
-                <th>Iterations</th>
-                <th>Initialization</th>
+                <th scope="col">Group</th>
+                <th scope="col">Script</th>
+                <th scope="col">Protocol</th>
+                <th scope="col">VUsers</th>
+                <th scope="col">Ramp</th>
+                <th scope="col">Iterations</th>
+                <th scope="col">Initialization</th>
               </tr>
             </thead>
             <tbody>
@@ -405,7 +485,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
                 <tr key={`${script.group_name}-${script.script_id}`}>
                   <td>{script.group_name}</td>
                   <td>
-                    <strong>{script.script_name || script.script_id || 'Unnamed script'}</strong>
+                    {renderScriptLink(script, manifest.identity.project_id, true)}
                     {script.script_id && <span>{script.script_id}</span>}
                     {script.script_version && <span>{`Version ${script.script_version}${script.script_saved_at ? `, saved ${formatDate(script.script_saved_at)}` : ''}`}</span>}
                   </td>
@@ -426,26 +506,26 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
       </div>
 
-      <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" />
+      <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" currentHash={currentHash} />
 
       {renderEffectiveRuntime(manifest)}
 
       <div className="manifest-section">
         <h4>Load generators</h4>
         {renderDefinitions([
-          ['Assignment Mode', manifest.load_generators.assignment?.mode],
-          ['Selected Targets', manifest.load_generators.assignment?.selected_targets?.join(', ')],
-          ['Shard Strategy', manifest.load_generators.assignment?.shard_strategy],
-          ['Generator Inventory', manifest.load_generators.generator_inventory?.length],
+          ['Assignment mode', manifest.load_generators.assignment?.mode],
+          ['Selected targets', manifest.load_generators.assignment?.selected_targets?.join(', ')],
+          ['Shard strategy', manifest.load_generators.assignment?.shard_strategy],
+          ['Generator inventory', manifest.load_generators.generator_inventory?.length],
         ])}
         <div className="manifest-table-wrap">
-          <table className="manifest-table">
+          <table className="manifest-table" data-table-pagination="off">
             <thead>
               <tr>
-                <th>Group</th>
-                <th>Target</th>
-                <th>VUsers</th>
-                <th>Strategy</th>
+                <th scope="col">Group</th>
+                <th scope="col">Target</th>
+                <th scope="col">VUsers</th>
+                <th scope="col">Strategy</th>
               </tr>
             </thead>
             <tbody>
@@ -471,7 +551,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       </div>
 
       <div className="manifest-section">
-        <h4>Runtime Changes</h4>
+        <h4>Runtime changes</h4>
         <div className="manifest-timeline">
           {(manifest.runtime_changes || []).map(change => (
             <div className="manifest-timeline-entry" key={change.id || `${change.action}-${change.created_at}`}>
@@ -497,13 +577,13 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           </p>
           {manifest.continue_on_error.conflicts && manifest.continue_on_error.conflicts.length > 0 ? (
             <div className="manifest-table-wrap">
-              <table className="manifest-table">
+              <table className="manifest-table" data-table-pagination="off">
                 <thead>
                   <tr>
-                    <th>Group</th>
-                    <th>Script</th>
-                    <th>Runs with</th>
-                    <th>Set by</th>
+                    <th scope="col">Group</th>
+                    <th scope="col">Script</th>
+                    <th scope="col">Runs with</th>
+                    <th scope="col">Set by</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -526,7 +606,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
 
       {manifest.warnings && manifest.warnings.length > 0 && (
         <div className="manifest-section">
-          <h4>Data Quality</h4>
+          <h4>Data quality</h4>
           <ul className="manifest-warning-list">
             {manifest.warnings.map(warning => <li key={warning}>{warning}</li>)}
           </ul>
@@ -534,7 +614,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       )}
 
       <div className="manifest-section">
-        <h4>Raw Manifest</h4>
+        <h4>Raw manifest</h4>
         <pre className="manifest-raw">{jsonText}</pre>
       </div>
       </>}

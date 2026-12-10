@@ -73,6 +73,12 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 	if len(batches) == 0 {
 		phaseSketchVersion = 0
 	}
+	transactionSLACountsVersion := uint32(generatorrpc.CurrentTransactionSLACountsVersion)
+	if len(batches) == 0 {
+		transactionSLACountsVersion = 0
+	}
+	var fleetSLAEligibleSum, fleetSLAMissedSum int64
+	hasFleetSLA := false
 	fleetTPS := 0.0
 	groupTPS := make(map[string]float64)
 	statsList := make([]generatorrpc.GeneratorStats, 0, len(batches))
@@ -163,7 +169,17 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 		// excess names into [other], so name-by-name fallback would double count
 		// those exemplars and defeat the generator's series bound.
 		if !hasTransactionAggregates {
+			if len(rawFallback.Transactions) > 0 {
+				transactionSLACountsVersion = 0
+			}
 			transactionMetrics = append(transactionMetrics, rawFallback.Transactions...)
+		}
+		if batch.TransactionSLACountsVersion != generatorrpc.CurrentTransactionSLACountsVersion {
+			transactionSLACountsVersion = 0
+		} else if batch.SLAEligible != nil && batch.SLAMissed != nil {
+			hasFleetSLA = true
+			fleetSLAEligibleSum += *batch.SLAEligible
+			fleetSLAMissedSum += *batch.SLAMissed
 		}
 		if !hasDependencyAggregates {
 			dependencyMetrics = append(dependencyMetrics, rawFallback.Dependencies...)
@@ -383,8 +399,51 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 	combined.GroupTransactionsVersion = groupTransactionsVersion
 	combined.LLMSummaryVersion = llmSummaryVersion
 	combined.PhaseSketchVersion = phaseSketchVersion
+	combined.TransactionSLACountsVersion = transactionSLACountsVersion
+	if transactionSLACountsVersion == generatorrpc.CurrentTransactionSLACountsVersion {
+		if hasFleetSLA {
+			eligible := fleetSLAEligibleSum
+			missed := fleetSLAMissedSum
+			combined.SLAEligible = &eligible
+			combined.SLAMissed = &missed
+			if combined.FleetMetrics != nil && (combined.FleetMetrics.SLAEligible == nil || combined.FleetMetrics.SLAMissed == nil) {
+				fleetEligible := eligible
+				fleetMissed := missed
+				combined.FleetMetrics.SLAEligible = &fleetEligible
+				combined.FleetMetrics.SLAMissed = &fleetMissed
+			}
+		}
+	} else {
+		clearDistributedSLACounts(&combined)
+	}
 	combined.Stats = aggregateDistributedGeneratorStats(statsList)
 	return combined, fleetTPS, groupTPS
+}
+
+func clearDistributedSLACounts(batch *generatorrpc.MetricsBatch) {
+	if batch == nil {
+		return
+	}
+	batch.SLAEligible = nil
+	batch.SLAMissed = nil
+	if batch.FleetMetrics != nil {
+		batch.FleetMetrics.SLAEligible = nil
+		batch.FleetMetrics.SLAMissed = nil
+	}
+	for i := range batch.TransactionMetrics {
+		batch.TransactionMetrics[i].SLAEligible = nil
+		batch.TransactionMetrics[i].SLAMissed = nil
+	}
+	for i := range batch.Groups {
+		if batch.Groups[i].Metrics != nil {
+			batch.Groups[i].Metrics.SLAEligible = nil
+			batch.Groups[i].Metrics.SLAMissed = nil
+		}
+		for j := range batch.Groups[i].TransactionMetrics {
+			batch.Groups[i].TransactionMetrics[j].SLAEligible = nil
+			batch.Groups[i].TransactionMetrics[j].SLAMissed = nil
+		}
+	}
 }
 
 // distributedGroupRequestCounts is a group's attempted requests in a
@@ -785,7 +844,7 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 		live.Telemetry.DroppedResults = batch.Telemetry.DroppedResults
 		live.Telemetry.DroppedResultsAvailable = !batch.Telemetry.DroppedResultsUnavailable && batch.Telemetry.DroppedResults >= 0
 		live.Telemetry.SheddedArrivals = batch.Telemetry.SheddedArrivals
-		live.Telemetry.DroppedSubscriberBatches = batch.Telemetry.DroppedSubscriberBatches
+		live.Telemetry.DroppedSubscriberBatches = effectiveDroppedSubscriberBatches(batch.Telemetry)
 		live.Telemetry.MissingMetricWindows = batch.Telemetry.MissingMetricWindows
 	}
 	applyDistributedTelemetryTiming(live, batch)
@@ -1063,9 +1122,22 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 	// Protocol actions may have no business-transaction wrapper. Their evidence
 	// remains useful without manufacturing a fleet transaction population.
 	if batch.FleetMetrics == nil || batch.FleetMetrics.Count == 0 {
+		if len(batch.Transactions) == 0 && batch.TransactionSLACountsVersion == generatorrpc.CurrentTransactionSLACountsVersion && batch.SLAEligible != nil && batch.SLAMissed != nil {
+			live.SLAEligible = cloneInt64Ptr(batch.SLAEligible)
+			live.SLAMissed = cloneInt64Ptr(batch.SLAMissed)
+		}
 		return false
 	}
 	fleet := batch.FleetMetrics
+	if batch.TransactionSLACountsVersion == generatorrpc.CurrentTransactionSLACountsVersion {
+		if batch.SLAEligible != nil && batch.SLAMissed != nil {
+			live.SLAEligible = cloneInt64Ptr(batch.SLAEligible)
+			live.SLAMissed = cloneInt64Ptr(batch.SLAMissed)
+		} else if fleet.SLAEligible != nil && fleet.SLAMissed != nil {
+			live.SLAEligible = cloneInt64Ptr(fleet.SLAEligible)
+			live.SLAMissed = cloneInt64Ptr(fleet.SLAMissed)
+		}
+	}
 	live.TotalErrors = boundedMetricErrors(fleet.Count, fleet.Errors)
 	live.TotalTx = successfulMetricCount(fleet.Count, fleet.Errors)
 	if fleet.Count > 0 {
@@ -1098,6 +1170,10 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 	for _, aggregate := range batch.TransactionMetrics {
 		metrics := txMetricsFromAggregate(aggregate)
 		if metrics != nil {
+			if batch.TransactionSLACountsVersion != generatorrpc.CurrentTransactionSLACountsVersion {
+				metrics.SLAEligible = nil
+				metrics.SLAMissed = nil
+			}
 			live.Transactions[metrics.Name] = metrics
 		}
 	}
@@ -1108,6 +1184,10 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 			shares := make(map[string]*TransactionGroupShare, len(group.TransactionMetrics))
 			for _, aggregate := range group.TransactionMetrics {
 				if share := groupTransactionShareFromAggregate(aggregate); share != nil {
+					if batch.TransactionSLACountsVersion != generatorrpc.CurrentTransactionSLACountsVersion {
+						share.SLAEligible = nil
+						share.SLAMissed = nil
+					}
 					shares[strings.TrimSpace(aggregate.Name)] = share
 				}
 			}
@@ -1287,6 +1367,8 @@ func txMetricsFromAggregate(aggregate generatorrpc.MetricAggregate) *TxMetrics {
 		PhasePercentiles:   aggregate.PhaseSketches.Percentiles(),
 		Count:              aggregate.Count,
 		Errors:             aggregate.Errors,
+		SLAEligible:        cloneInt64Ptr(aggregate.SLAEligible),
+		SLAMissed:          cloneInt64Ptr(aggregate.SLAMissed),
 		BytesSent:          aggregate.BytesSent,
 		BytesReceived:      aggregate.BytesReceived,
 		ByteEvidence:       aggregate.ByteEvidence,
@@ -1743,6 +1825,10 @@ func mergeGeneratorMetricAggregateSeries(values []generatorrpc.MetricAggregate) 
 		}
 		if aggregate := mergeGeneratorMetricAggregates(series); aggregate != nil {
 			aggregate.Name = name
+			if name == distributedOverflowSeries {
+				aggregate.SLAEligible = nil
+				aggregate.SLAMissed = nil
+			}
 			out = append(out, *aggregate)
 		}
 	}
@@ -1761,6 +1847,13 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 		copy.Exemplars = append([]engine.TraceExemplar(nil), copy.Exemplars...)
 		copy.PhaseObserved = copy.PhaseObserved.Clone()
 		copy.PhaseSketches = copy.PhaseSketches.Clone()
+		if strings.TrimSpace(copy.Name) == distributedOverflowSeries || copy.SLAEligible == nil || copy.SLAMissed == nil {
+			copy.SLAEligible = nil
+			copy.SLAMissed = nil
+		} else {
+			copy.SLAEligible = cloneInt64Ptr(copy.SLAEligible)
+			copy.SLAMissed = cloneInt64Ptr(copy.SLAMissed)
+		}
 		if copy.PercentileQuality == "" && copy.DurationSketch == nil && copy.DurationDigest != nil {
 			// A generator that predates the sketch took its percentiles from
 			// its t-digest.
@@ -1783,9 +1876,16 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 	}
 	javaUncounted := false
 	llmUncounted := false
+	var slaEligibleSum, slaMissedSum int64
+	hasSLA := false
 	for _, value := range values {
 		if value.Count == 0 {
 			continue
+		}
+		if value.SLAEligible != nil && value.SLAMissed != nil {
+			hasSLA = true
+			slaEligibleSum += *value.SLAEligible
+			slaMissedSum += *value.SLAMissed
 		}
 		javaUncounted = javaUncounted || protocol.JavaHTTPPeerUncounted(value.JavaHTTP, value.Count, value.DependencyType)
 		llmUncounted = llmUncounted || generatorrpc.LLMPeerUncounted(value.LLM)
@@ -1864,6 +1964,12 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 	} else {
 		out.P50Ms, out.P90Ms, out.P95Ms, out.P99Ms = weightedAggregatePercentiles(values)
 		out.PercentileQuality = percentileQualityAveraged
+	}
+	if hasSLA && strings.TrimSpace(out.Name) != distributedOverflowSeries {
+		eligible := slaEligibleSum
+		missed := slaMissedSum
+		out.SLAEligible = &eligible
+		out.SLAMissed = &missed
 	}
 	return &out
 }

@@ -1,4 +1,4 @@
-import { RETURN_TO_ORIGIN_PATTERN, sanitizeReturnToOrigin, sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
+import { RETURN_TO_ORIGIN_PATTERN, sanitizeReturnToOrigin, sharedAssetsHrefWithReturn, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
 import type { SettingsSectionId } from './settingsSectionLayout'
 
 export interface SettingsDestination {
@@ -9,7 +9,7 @@ export interface SettingsDestination {
   subsection?: string
   governance?: string
   scope: 'deployment' | 'domain' | 'project' | 'browser'
-  resource?: 'cloud' | 'clusters' | 'pools' | 'allocation' | 'generators' | 'database'
+  resource?: 'cloud' | 'clusters' | 'pools' | 'allocation' | 'generators' | 'database' | 'controllers'
   /** Lives on the Shared assets page: Settings search and Access list it, and its links open that section. */
   sharedAssets?: SharedAssetsSection
   /** Test data's filter on arrival, for a destination that names one kind. */
@@ -35,8 +35,10 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   { id: 'platform', group: 'Platform', title: 'Controller & runtime', section: 'general', subsection: 'platform', scope: 'deployment' },
   { id: 'retention', group: 'Platform', title: 'Archive & HAR retention', section: 'capacity', subsection: 'retention', scope: 'deployment' },
   { id: 'entitlements', group: 'Platform', title: 'Edition & deployment limits', section: 'general', subsection: 'entitlements', scope: 'deployment' },
+  { id: 'controllers', group: 'Platform', title: 'Controllers', section: 'general', scope: 'deployment', resource: 'controllers' },
   { id: 'database', group: 'Platform', title: 'Database browser', section: 'general', scope: 'deployment', resource: 'database' },
   { id: 'thresholds', group: 'Alerts & Scheduling', title: 'Alert & stop policies', section: 'thresholds', scope: 'deployment' },
+  { id: 'metric-slas', group: 'Alerts & Scheduling', title: 'Metric SLAs', section: 'metric-slas', scope: 'deployment' },
   { id: 'notifications', group: 'Alerts & Scheduling', title: 'Notification routes', section: 'integrations', subsection: 'notifications', scope: 'deployment' },
   { id: 'admin-support', group: 'Alerts & Scheduling', title: 'Admin support channel', section: 'integrations', subsection: 'admin-support', scope: 'deployment' },
   { id: 'scheduling', group: 'Alerts & Scheduling', title: 'Schedule defaults', section: 'general', subsection: 'governance', governance: 'schedule-defaults', scope: 'deployment' },
@@ -109,7 +111,7 @@ export function settingsOwner(id: string): 'settings' | 'access' | 'shared-asset
 
 export function settingsHref(id: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash, resourceId?: string): string {
   const shared = sharedAssetsSectionForSetting(id)
-  if (shared) return sharedAssetsHref(shared, resourceId, currentHash, sharedAssetsKindForSetting(id))
+  if (shared) return sharedAssetsHrefWithReturn(shared, currentHash, resourceId, sharedAssetsKindForSetting(id))
   const targetOwner = settingsOwner(id)
   const current = new URLSearchParams(currentHash.split('?')[1] || '')
   const params = new URLSearchParams({ setting: settingsDestination(id)?.id || 'platform' })

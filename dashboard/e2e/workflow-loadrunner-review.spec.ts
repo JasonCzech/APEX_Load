@@ -488,12 +488,12 @@ test('LoadRunner settings apply inline, retain source evidence, and survive draf
   await page.keyboard.press('Space')
   await expect(mappedToggle).toBeChecked()
   await expect(allCategoriesCount).toHaveText(String(countBefore))
-  const themePicker = page.getByRole('combobox', { name: 'Dashboard color theme' })
-  const originalTheme = await themePicker.inputValue()
+  const themePicker = page.getByRole('radiogroup', { name: 'Dashboard color theme' })
+  const originalTheme = (await themePicker.locator('[role="radio"][aria-checked="true"]').getAttribute('data-theme-option')) ?? 'light'
   const toggleLabel = overallCounts.locator('label').filter({ has: page.getByRole('checkbox', { name: 'Mapped', exact: true }) })
   const accentColors = new Set<string>()
   for (const theme of ['dark', 'light', 'solarized-dark', 'solarized-light', 'monokai-dimmed']) {
-    await themePicker.selectOption(theme)
+    await themePicker.locator(`[data-theme-option="${theme}"]`).click()
     await mappedToggle.focus()
     const themeAccent = await mappedToggle.evaluate(element => getComputedStyle(element).getPropertyValue('--accent').trim())
     // The theme token is hexadecimal; computed color properties serialize as rgb().
@@ -513,7 +513,7 @@ test('LoadRunner settings apply inline, retain source evidence, and survive draf
     accentColors.add(rgb)
   }
   expect(accentColors.size).toBe(5)
-  await themePicker.selectOption(originalTheme)
+  await themePicker.locator(`[data-theme-option="${originalTheme}"]`).click()
   await expect(page.locator('.script-import-review-original-diagnostics')).toBeHidden()
   await expect(page.locator('.scripts-import-main').getByRole('tabpanel')).not.toContainText('Parameter mapping evidence')
   const mappedCategory = page.getByRole('region', { name: 'Mapped for replay', exact: true })

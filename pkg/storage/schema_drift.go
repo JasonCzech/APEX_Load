@@ -3,15 +3,16 @@ package storage
 import (
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 )
 
-// Drift report for a database at the baseline. A start at the baseline
-// issues no DDL, so revision tracking the baseline installed and something
-// later removed or disabled stays broken; this reports it on every start
-// instead of repairing it. Repair is WP3.3's opt-in repair mode.
+// Revision-tracking checks of a database at the baseline. A start at the
+// baseline issues no DDL, so revision tracking the baseline installed and
+// something later removed or disabled stays broken; these checks find it on
+// every start, alongside the golden-catalog comparison, and
+// verifySchemaAgainstGolden reports both as SchemaStatus.drift
+// (schema_repair.go). Repair mode re-creates what is missing.
 
 // schemaTrackingDrift lists what is wrong with the revision tracking of a
 // database at the baseline; empty when nothing is.
@@ -86,21 +87,9 @@ func (s *SQLiteStore) schemaTrackingDrift() ([]string, error) {
 	return drift, nil
 }
 
-// reportSchemaTrackingDrift logs schemaTrackingDrift; it never fails a start.
-func (s *SQLiteStore) reportSchemaTrackingDrift() {
-	drift, err := s.schemaTrackingDrift()
-	if err != nil {
-		slog.Warn("could not check the baseline's revision tracking for drift", "error", err)
-		return
-	}
-	for _, entry := range drift {
-		slog.Warn("schema drift at the baseline (not repaired)", "drift", entry)
-	}
-}
-
 func (s *SQLiteStore) sqliteTrackingDrift() ([]string, error) {
 	expected := map[string]string{} // name -> exact text, or "" when only presence matters
-	for _, triggers := range [][]sqliteNamedTrigger{sqliteSchedulerContentTriggers(), sqliteStartAdmissionTriggers()} {
+	for _, triggers := range sqliteRevisionTriggerSets() {
 		for _, trigger := range triggers {
 			expected[trigger.name] = ""
 		}
@@ -110,6 +99,11 @@ func (s *SQLiteStore) sqliteTrackingDrift() ([]string, error) {
 	}
 	for _, trigger := range sqliteScenarioRevisionTriggers() {
 		expected[trigger.name] = trigger.sql
+	}
+	for _, routine := range migrationDeclaredRoutinesUpTo(storeDialectSQLite, currentSchemaRelease(storeDialectSQLite).Version) {
+		if routine.kind == "trigger" {
+			expected[routine.name] = routine.statement
+		}
 	}
 	rows, err := s.db.Query(`SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'trigger'`)
 	if err != nil {
@@ -144,7 +138,7 @@ func (s *SQLiteStore) sqliteTrackingDrift() ([]string, error) {
 // installs to its table and function.
 func postgresExpectedTriggers() map[string][2]string {
 	expected := map[string][2]string{}
-	for _, tracking := range []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking()} {
+	for _, tracking := range postgresDeferredRevisionTrackings() {
 		function := strings.TrimSuffix(tracking.function, "()")
 		for _, table := range tracking.tables {
 			expected[tracking.triggerName(table)] = [2]string{table, function}
@@ -155,6 +149,41 @@ func postgresExpectedTriggers() map[string][2]string {
 	}
 	for _, trigger := range postgresScenarioRevisionTriggers() {
 		expected[trigger.name] = [2]string{trigger.table, trigger.function}
+	}
+	return expected
+}
+
+// postgresExpectedTriggersUpTo maps baseline and migration-declared triggers
+// up to maxVersion to their table and function.
+func postgresExpectedTriggersUpTo(maxVersion int) map[string][2]string {
+	expected := postgresExpectedTriggers()
+	if hasRegisteredSchemaMigration(slotAwareOwnershipGuardsMigrationName, maxVersion) {
+		expected[postgresTestsSlotGuardTriggerName] = [2]string{"tests", postgresTestsSlotGuardFunctionName}
+		expected[postgresLeaseSlotGuardTriggerName] = [2]string{"scheduler_leases", postgresLeaseSlotGuardFunctionName}
+		expected[postgresLeaseSlotAfterGuardTriggerName] = [2]string{"scheduler_leases", postgresLeaseSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(replaySessionLeasesExecutionSlotMigrationName, maxVersion) {
+		expected[postgresReplaySessionSlotGuardTriggerName] = [2]string{"replay_session_leases", postgresReplaySessionSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(testsPlacementAndGrantMigrationName, maxVersion) {
+		expected[postgresRunChangePlacementTriggerName] = [2]string{"tests", postgresRunChangePlacementFunctionName}
+	}
+	if hasRegisteredSchemaMigration(testQuotaReservationsMigrationName, maxVersion) {
+		expected[postgresTestQuotaReservationsSlotGuardTriggerName] = [2]string{"test_quota_reservations", postgresTestQuotaReservationsSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(fleetPoolsAndTargetsExecutionSlotMigrationName, maxVersion) {
+		expected[postgresFleetPoolsSlotGuardTriggerName] = [2]string{"fleet_pools", postgresFleetPoolsSlotGuardFunctionName}
+		expected[postgresExecutionTargetsSlotGuardTriggerName] = [2]string{"execution_targets", postgresExecutionTargetsSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(capacityIntentsExecutionSlotMigrationName, maxVersion) {
+		expected[postgresProvisioningRequestsSlotGuardTriggerName] = [2]string{"provisioning_requests", postgresProvisioningRequestsSlotGuardFunctionName}
+		expected[postgresCapacityInstanceIntentsSlotGuardTriggerName] = [2]string{"capacity_instance_intents", postgresCapacityInstanceIntentsSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(controllerScaleStateMigrationName, maxVersion) {
+		expected[postgresControllerScaleStateSlotGuardTriggerName] = [2]string{"controller_scale_state", postgresControllerScaleStateSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(scaleoutPhase5HardeningMigrationName, maxVersion) {
+		expected[postgresLiveTablesSlotGuardTriggerName] = [2]string{"live_tables", postgresLiveTablesSlotGuardFunctionName}
 	}
 	return expected
 }
@@ -186,7 +215,7 @@ func (s *SQLiteStore) postgresTrackingDrift() ([]string, error) {
 		return nil, err
 	}
 	var drift []string
-	for name, want := range postgresExpectedTriggers() {
+	for name, want := range postgresExpectedTriggersUpTo(currentSchemaRelease(storeDialectPostgres).Version) {
 		got, ok := stored[name]
 		switch {
 		case !ok:

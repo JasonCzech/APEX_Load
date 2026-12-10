@@ -218,6 +218,7 @@ export function scriptKeyPathsForProtocol(protocol?: string): readonly string[] 
 const FIELD_LABELS: Readonly<Record<string, string>> = {
   env: 'Environment variables',
   redaction_rules: 'Redaction rules',
+  'transaction_sla': 'Transaction SLAs',
   'http.tls': 'TLS settings',
   soap: 'SOAP settings',
   'soap.ws_security': 'WS-Security',
@@ -226,7 +227,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
 }
 
 const LABEL_WORDS: Readonly<Record<string, string>> = {
-  http: 'HTTP', https: 'HTTPS', tls: 'TLS', soap: 'SOAP', url: 'URL', urls: 'URLs', ws: 'WS', ms: '(ms)',
+  http: 'HTTP', https: 'HTTPS', tls: 'TLS', soap: 'SOAP', url: 'URL', urls: 'URLs', ws: 'WS', ms: '(ms)', sla: 'SLA',
   ip: 'IP', ips: 'IPs', jdk: 'JDK', jvm: 'JVM', vm: 'VM', dns: 'DNS', html: 'HTML', quic: 'QUIC', pac: 'PAC',
   ca: 'CA', id: 'ID', tps: 'TPS', tpm: 'TPM', rpm: 'RPM', ttl: 'TTL', mime: 'MIME', vusers: 'VUsers', csv: 'CSV',
   har: 'HAR', jwt: 'JWT', aimd: 'AIMD', ept: 'EPT', xbootclasspath: 'Xbootclasspath',
@@ -532,6 +533,18 @@ function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry
     const items = value.map(item => (isPlainObject(item) ? describeObjectFields(path, item) : describeNestedText(path, item)))
     return { kind: 'value', text: items.join(value.some(isPlainObject) ? '; ' : ', ') }
   }
+  if (path.startsWith('transaction_sla.transactions.') && isPlainObject(value)) {
+    if (value.disabled === true) return { kind: 'value', text: 'Excluded from SLA' }
+    const parts: string[] = []
+    if (typeof value.threshold_ms === 'number' && Number.isFinite(value.threshold_ms)) {
+      parts.push(`≤ ${formatRuntimeUnitValue(value.threshold_ms, 'ms')}`)
+    }
+    if (typeof value.required_met_pct === 'number' && Number.isFinite(value.required_met_pct)) {
+      parts.push(`must meet ${value.required_met_pct}%`)
+    }
+    if (parts.length > 0) return { kind: 'value', text: parts.join(' · ') }
+    return { kind: 'cleared', text: 'Not set (inherits)' }
+  }
   if (isPlainObject(value)) return { kind: 'value', text: describeObjectFields(path, value) }
   // A millisecond or byte value reads in its unit with the hint the editors show ("45000 ms (45 s)").
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -582,6 +595,7 @@ const SECTION_CATEGORIES: Readonly<Record<string, CanonicalRuntimeGroupId>> = {
   error_handling: 'errors_logging_diagnostics',
   log: 'errors_logging_diagnostics',
   results: 'errors_logging_diagnostics',
+  transaction_sla: 'errors_logging_diagnostics',
 }
 
 /** The catalog group of `path` or of its nearest catalogued ancestor (kafka.properties.KEY). */

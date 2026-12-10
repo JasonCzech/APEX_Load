@@ -71,6 +71,7 @@ export default function ReferenceField({ value, onChange, field, label, multilin
   const options = useMemo(() => scope && picker ? matching(scope.items, picker.query, picker.mode === 'inline') : [], [picker, scope])
   const unresolved = useMemo(() => scope ? unresolvedReferences(value, scope) : [], [scope, value])
 
+  const isDisabled = Boolean(inputProps.disabled)
   useEffect(() => { setActive(0) }, [picker?.query, picker?.mode])
   useEffect(() => {
     if (!picker) return undefined
@@ -93,6 +94,7 @@ export default function ReferenceField({ value, onChange, field, label, multilin
     })
   }
   const replaceRange = (from: number, to: number, text: string) => {
+    if (isDisabled) return
     onChange(`${value.slice(0, from)}${text}${value.slice(to)}`)
     placeCaret(from + text.length)
   }
@@ -108,6 +110,11 @@ export default function ReferenceField({ value, onChange, field, label, multilin
   const releaseLatest = useRef(releaseInsertTarget)
   releaseLatest.current = releaseInsertTarget
   useEffect(() => () => releaseLatest.current?.(insertHandle), [insertHandle])
+  useEffect(() => {
+    if (!isDisabled) return
+    setPicker(null)
+    releaseLatest.current?.(insertHandle)
+  }, [insertHandle, isDisabled])
   const pick = (item: ReferenceItem) => {
     if (picker?.mode === 'inline') {
       const caret = picker.start + 2 + picker.query.length
@@ -158,9 +165,10 @@ export default function ReferenceField({ value, onChange, field, label, multilin
         {multiline
           ? <textarea {...(inputProps as InputHTMLAttributes<HTMLTextAreaElement>)} {...shared} rows={rows} />
           : <input {...inputProps} type="text" {...shared} />}
-        {scope && <button type="button" className="btn btn-ghost btn-sm reference-insert" aria-label={`Insert a reference into ${label}`} aria-haspopup="listbox" aria-expanded={picker?.mode === 'search'}
+        {scope && <button type="button" className="btn btn-ghost btn-sm reference-insert" aria-label={`Insert a reference into ${label}`} aria-haspopup="listbox" aria-expanded={!isDisabled && picker?.mode === 'search'}
+          disabled={isDisabled}
           onMouseDown={remember} onClick={() => setPicker(current => current?.mode === 'search' ? null : { mode: 'search', query: '' })}>{'{ }'}</button>}
-        {picker && scope && (
+        {picker && scope && !isDisabled && (
           <span className="reference-picker" role="dialog" aria-label={`References for ${label}`}>
             {picker.mode === 'search' && <input ref={focusOnMount} type="search" autoComplete="off" className="reference-picker-search" role="combobox" aria-expanded="true" aria-controls={`${id}-listbox`} aria-activedescendant={options[active] ? `${id}-option-${active}` : undefined} aria-label="Find a reference" placeholder="Find a reference" value={picker.query}
               onChange={event => setPicker({ mode: 'search', query: event.target.value })} onKeyDown={event => { pickerKeys(event) }} />}
@@ -177,7 +185,7 @@ export default function ReferenceField({ value, onChange, field, label, multilin
           </span>
         )}
       </span>
-      <ReferenceWarnings id={`${id}-unresolved`} value={value} unresolved={unresolved} onReplace={replaceRange} />
+      <ReferenceWarnings id={`${id}-unresolved`} value={value} unresolved={unresolved} disabled={isDisabled} onReplace={replaceRange} />
     </span>
   )
 }
@@ -186,11 +194,12 @@ export default function ReferenceField({ value, onChange, field, label, multilin
  * The references in a value that nothing defines before the step, each with
  * fixes: a similar name, an extractor, or a parameter.
  */
-export function ReferenceWarnings({ id, value, unresolved: given, onReplace }: {
+export function ReferenceWarnings({ id, value, unresolved: given, disabled = false, onReplace }: {
   id?: string
   value: string
   /** The value's unresolved references, when the caller has them already. */
   unresolved?: UnresolvedReference[]
+  disabled?: boolean
   onReplace: (from: number, to: number, text: string) => void
 }) {
   const { scope, onAddExtractor, onCreateParameter } = useReferenceFieldContext()
@@ -202,10 +211,11 @@ export function ReferenceWarnings({ id, value, unresolved: given, onReplace }: {
       {unresolved.map(item => (
         <span key={`${item.token.from}:${item.token.text}`} className="reference-warning">
           <span>{item.message}.</span>
-          {item.suggestions.map(suggestion => <button key={suggestion} type="button" className="btn btn-ghost btn-sm" onClick={() => onReplace(item.token.from, item.token.to, `{{${suggestion}}}`)}>Use {`{{${suggestion}}}`}</button>)}
-          {item.token.root === 'var' && onAddExtractor && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onAddExtractor(item.name)}>Add an extractor</button>}
+          {item.suggestions.map(suggestion => <button key={suggestion} type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={() => { if (!disabled) onReplace(item.token.from, item.token.to, `{{${suggestion}}}`) }}>Use {`{{${suggestion}}}`}</button>)}
+          {item.token.root === 'var' && onAddExtractor && <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={() => { if (!disabled) onAddExtractor(item.name) }}>Add an extractor</button>}
           {(item.token.root === 'var' || item.token.root === 'param') && onCreateParameter && /^\w+$/.test(item.name) && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+            <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={() => {
+              if (disabled) return
               const created = onCreateParameter(item.name)
               if (created) onReplace(item.token.from, item.token.to, `{{param.${created}}}`)
             }}>Make it a parameter</button>

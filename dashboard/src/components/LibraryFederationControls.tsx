@@ -6,8 +6,8 @@ import { LIBRARY_SOURCE_OPTIONS, type UseLibraryFederationResult } from './useLi
 
 function sourceDescription(kind: LibraryKind) {
   if (kind === 'result') return 'Move completed result archives between this controller and a remote team library.'
-  if (kind === 'scenario') return 'Pull or promote reusable scenario definitions and referenced scripts between local and Remote Workspaces.'
-  return 'Pull or promote authored scripts between local storage and Remote Workspaces.'
+  if (kind === 'scenario') return 'Pull or promote reusable scenario definitions and referenced scripts between local and remote workspaces.'
+  return 'Pull or promote authored scripts between local storage and remote workspaces.'
 }
 
 function remoteStatusLabel(status?: string) {
@@ -15,7 +15,7 @@ function remoteStatusLabel(status?: string) {
 }
 
 function credentialsLabel(ready: boolean) {
-  return ready ? 'Credentials Ready' : 'Credentials Missing'
+  return ready ? 'Credentials ready' : 'Credentials missing'
 }
 
 type LibraryFederationControlsProps = {
@@ -31,10 +31,27 @@ type LibraryFederationControlsProps = {
   filterCount?: number
   onConfigureRemotes?: () => void
   summaryText?: string
+  titleHelp?: ReactNode
+  headerAccessory?: ReactNode
   headingLevel?: 'h2' | 'h3'
 }
 
-export default function LibraryFederationControls({ kind, federation, projectName, filtersActive, onResetFilters, searchControl, primaryAction, filterControls, filterCount, onConfigureRemotes, summaryText, headingLevel = 'h3' }: LibraryFederationControlsProps) {
+export default function LibraryFederationControls({
+  kind,
+  federation,
+  projectName,
+  filtersActive,
+  onResetFilters,
+  searchControl,
+  primaryAction,
+  filterControls,
+  filterCount,
+  onConfigureRemotes,
+  summaryText,
+  titleHelp,
+  headerAccessory,
+  headingLevel = 'h3',
+}: LibraryFederationControlsProps) {
   const {
     remotes,
     selectedRemoteId,
@@ -55,36 +72,51 @@ export default function LibraryFederationControls({ kind, federation, projectNam
   } = federation
   const generalBlockedReason = sourceFilter === 'host' && selectedRemoteId ? actionBlockedReason : ''
   const SectionHeading = headingLevel
+  const showRemoteSummary = sourceFilter === 'host' && Boolean(selectedRemoteId)
 
   return (
     <div className="library-source-controls">
       <div className="library-source-header">
         <div>
-          <SectionHeading className="section-title">{kind === 'result' ? 'Result runs' : kind === 'script' ? 'Script assets' : 'Saved scenarios'}</SectionHeading>
+          {titleHelp ? (
+            <div className="field-label-with-help">
+              <SectionHeading className="section-title">{kind === 'result' ? 'Result runs' : kind === 'script' ? 'Script assets' : 'Saved scenarios'}</SectionHeading>
+              {titleHelp}
+            </div>
+          ) : (
+            <SectionHeading className="section-title">{kind === 'result' ? 'Result runs' : kind === 'script' ? 'Script assets' : 'Saved scenarios'}</SectionHeading>
+          )}
           <p className="library-toolbar-subtitle">{summaryText || sourceDescription(kind)}</p>
         </div>
-        {sourceFilter === 'host' && selectedRemoteId && <div className="library-source-summary">
-          {onConfigureRemotes ? (
-            <button
-              type="button"
-              className={`script-health-token library-source-pill-link ${libraryStatusTone(selectedRemote?.status)}`}
-              onClick={onConfigureRemotes}
-              title="Manage Remote Workspaces in Settings > Integrations"
-            >{remoteStatusLabel(selectedRemote?.status)}</button>
-          ) : (
-            <span className={`script-health-token ${libraryStatusTone(selectedRemote?.status)}`}>{remoteStatusLabel(selectedRemote?.status)}</span>
-          )}
-          {onConfigureRemotes ? (
-            <button
-              type="button"
-              className={`script-health-token library-source-pill-link ${credentialsReady ? 'healthy' : 'danger'}`}
-              onClick={onConfigureRemotes}
-              title="Configure remote credentials in Settings > Integrations"
-            >{credentialsLabel(credentialsReady)}</button>
-          ) : (
-            <span className={`script-health-token ${credentialsReady ? 'healthy' : 'danger'}`}>{credentialsLabel(credentialsReady)}</span>
-          )}
-        </div>}
+        {(headerAccessory || showRemoteSummary) && (
+          <div className="library-source-summary">
+            {headerAccessory}
+            {showRemoteSummary && (
+              <>
+                {onConfigureRemotes ? (
+                  <button
+                    type="button"
+                    className={`script-health-token library-source-pill-link ${libraryStatusTone(selectedRemote?.status)}`}
+                    onClick={onConfigureRemotes}
+                    title="Manage remote workspaces in Settings > Integrations"
+                  >{remoteStatusLabel(selectedRemote?.status)}</button>
+                ) : (
+                  <span className={`script-health-token ${libraryStatusTone(selectedRemote?.status)}`}>{remoteStatusLabel(selectedRemote?.status)}</span>
+                )}
+                {onConfigureRemotes ? (
+                  <button
+                    type="button"
+                    className={`script-health-token library-source-pill-link ${credentialsReady ? 'healthy' : 'danger'}`}
+                    onClick={onConfigureRemotes}
+                    title="Configure remote credentials in Settings > Integrations"
+                  >{credentialsLabel(credentialsReady)}</button>
+                ) : (
+                  <span className={`script-health-token ${credentialsReady ? 'healthy' : 'danger'}`}>{credentialsLabel(credentialsReady)}</span>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       <LibraryToolbar filtersActive={filtersActive} filterCount={filterCount} search={searchControl} filters={filterControls} actions={<>{primaryAction}{filtersActive && onResetFilters && <button className="btn btn-secondary" type="button" onClick={onResetFilters}>Reset filters</button>}<button className="btn btn-secondary" type="button" onClick={() => void refreshCatalogs()} disabled={loading}>Refresh</button></>}>
@@ -98,14 +130,14 @@ export default function LibraryFederationControls({ kind, federation, projectNam
             ))}
           </select>
         </label>}
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-help-topic="source-filter">
           <span>Source</span>
           <select className="settings-input library-source-select" value={sourceFilter} onChange={event => setSourceFilter(event.target.value as LibrarySourceFilter)}>
             {LIBRARY_SOURCE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
         {sourceFilter === 'host' && <label className="project-redaction-rule-field">
-          <span>Project Mapping</span>
+          <span>Project mapping</span>
           <input
             className="settings-input"
             value={projectName?.trim() || projectMapping}

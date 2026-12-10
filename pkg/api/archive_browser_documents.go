@@ -192,7 +192,7 @@ func forEachBrowserDocumentArtifact(ctx context.Context, root, name, expectedSHA
 		}
 		validated, err := protocol.DecodeBrowserDocumentEvidence(scanner.Bytes())
 		if err != nil {
-			return err
+			return markRunArchiveUnreadable(err)
 		}
 		if err := fn(validated); err != nil {
 			return err
@@ -200,13 +200,13 @@ func forEachBrowserDocumentArtifact(ctx context.Context, root, name, expectedSHA
 		count++
 	}
 	if err := scanner.Err(); err != nil {
-		return err
+		return markArchiveLocalReadError(err)
 	}
 	if count != expectedCount {
-		return fmt.Errorf("browser document count is %d, want %d", count, expectedCount)
+		return runArchiveUnreadableErrorf("browser document count is %d, want %d", count, expectedCount)
 	}
 	if hex.EncodeToString(digest.Sum(nil)) != expectedSHA {
-		return errors.New("browser document artifact hash mismatch")
+		return runArchiveUnreadableErrorf("browser document artifact hash mismatch")
 	}
 	return ctx.Err()
 }
@@ -315,7 +315,7 @@ func readArchiveBrowserDocumentSummaryContext(ctx context.Context, record *stora
 // document evidence; captured says whether the run requested it.
 func readArchiveBrowserDocumentMeasurements(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) (*archiveBrowserDocumentAccumulator, bool, error) {
 	if err := validateBrowserDocumentManifest(manifest, true); err != nil {
-		return nil, false, err
+		return nil, false, markRunArchiveUnreadable(err)
 	}
 	if manifest.BrowserDocumentsFile == "" {
 		return nil, manifest.BrowserDocumentCaptureRequested, nil

@@ -138,7 +138,7 @@ func TestStandbyEpochBatchPreservesOtherRunAdoptions(t *testing.T) {
 	existing := []generatorrpc.RunAdoption{{TestID: "another-run", PriorGeneration: generation}}
 	batch := map[string][]generatorrpc.RunAdoption{claim.Target: existing}
 	candidate := &runAdoptionCandidate{test: &ManagedTest{ID: claim.TestID}}
-	if err := runner.addStandbyCapacityAdoptionTargets([]*runAdoptionCandidate{candidate}, batch); err != nil {
+	if _, err := runner.addStandbyCapacityAdoptionTargets([]*runAdoptionCandidate{candidate}, batch); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(batch[claim.Target], existing) || !reflect.DeepEqual(candidate.standbyTargets, []string{claim.Target}) {

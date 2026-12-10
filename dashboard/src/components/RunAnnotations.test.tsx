@@ -40,3 +40,87 @@ it('shows run time, reports notes for the timeline, and confirms before deleting
   expect(request).toHaveBeenCalledTimes(1)
  } finally {act(()=>root.unmount());container.remove();confirm.mockRestore()}
 })
+
+it('starts collapsed when empty if defaultCollapsedWhenEmpty is set and opens once notes exist', async () => {
+ request.mockReset()
+ request.mockResolvedValue({revision:1,annotations:[]})
+ const container=document.createElement('div');document.body.append(container);const root=createRoot(container)
+ try {
+  await act(async()=>root.render(<RunAnnotations testId="run-empty" canEdit defaultCollapsedWhenEmpty />))
+  const details = container.querySelector<HTMLDetailsElement>('details.run-report-disclosure')
+  expect(details).toBeTruthy()
+  expect(details?.open).toBe(false)
+  expect(container.textContent).toContain('0 notes')
+
+  request.mockResolvedValue({revision:2,annotations:[{id:'n1',timestamp:'2026-10-01T00:00:05Z',label:'Note',created_by:'editor'}]})
+  await act(async()=>root.render(<RunAnnotations testId="run-empty" canEdit defaultCollapsedWhenEmpty reloadKey={1} />))
+  expect(details?.open).toBe(true)
+  expect(container.textContent).toContain('1 note')
+
+  // Closing the disclosure stays closed across parent re-renders unless reloadKey increments again.
+  await act(async()=>{ details!.open = false; details!.dispatchEvent(new Event('toggle')) })
+  await act(async()=>root.render(<RunAnnotations testId="run-empty" canEdit={false} defaultCollapsedWhenEmpty reloadKey={1} />))
+  expect(details?.open).toBe(false)
+ } finally {act(()=>root.unmount());container.remove()}
+})
+
+it('opens with Load failed pill when initial annotation fetch fails', async () => {
+ request.mockReset()
+ request.mockRejectedValue(new Error('network down'))
+ const container=document.createElement('div');document.body.append(container);const root=createRoot(container)
+ try {
+  await act(async()=>root.render(<RunAnnotations testId="run-err" canEdit defaultCollapsedWhenEmpty />))
+  const details = container.querySelector<HTMLDetailsElement>('details.run-report-disclosure')
+  expect(details?.open).toBe(true)
+  expect(container.textContent).toContain('Load failed')
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('network down')
+ } finally {act(()=>root.unmount());container.remove()}
+})
+
+it('does not leak annotations or open state when testId changes without a key', async () => {
+ request.mockReset()
+ request.mockImplementation(async (path: string) => (
+  path.includes('run-with-notes')
+   ? { revision: 1, annotations: [{ id: 'a1', timestamp: '2026-10-01T00:00:05Z', label: 'Note', created_by: 'editor' }] }
+   : { revision: 1, annotations: [] }
+ ))
+ const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
+ try {
+  await act(async () => root.render(<RunAnnotations testId="run-with-notes" canEdit defaultCollapsedWhenEmpty />))
+  const details = container.querySelector<HTMLDetailsElement>('details.run-report-disclosure')
+  expect(details?.open).toBe(true)
+  await act(async () => root.render(<RunAnnotations testId="run-no-notes" canEdit defaultCollapsedWhenEmpty />))
+  expect(details?.open).toBe(false)
+  expect(container.textContent).toContain('0 notes')
+ } finally { act(() => root.unmount()); container.remove() }
+})
+
+it('ignores in-flight annotation mutations after unkeyed testId switch', async () => {
+ let resolvePost: ((value: unknown) => void) | undefined
+ request.mockReset()
+ request.mockImplementation((path: string, opts?: { method?: string }) => {
+  if (opts?.method === 'POST') return new Promise(resolve => { resolvePost = resolve })
+  return Promise.resolve({ revision: 1, annotations: [{ id: 'a1', timestamp: '2026-10-01T00:00:05Z', label: 'Note', created_by: 'editor' }] })
+ })
+ const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
+ try {
+  await act(async () => root.render(<RunAnnotations testId="run-a" startedAt="2026-10-01T00:00:00Z" canEdit />))
+  const labelInput = container.querySelector<HTMLInputElement>('input[maxLength="256"]')!
+  await act(async () => {
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(labelInput, 'Pending')
+   labelInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { container.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+  await act(async () => root.render(<RunAnnotations testId="run-b" startedAt="2026-10-01T00:00:00Z" canEdit />))
+  await act(async () => root.render(<RunAnnotations testId="run-a" startedAt="2026-10-01T00:00:00Z" canEdit />))
+  await act(async () => {
+   const refreshedLabel = container.querySelector<HTMLInputElement>('input[maxLength="256"]')!
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(refreshedLabel, 'KeepDraft')
+   refreshedLabel.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => resolvePost?.({ revision: 2, annotations: [] }))
+  expect(container.querySelector<HTMLButtonElement>('button')?.disabled).toBe(false)
+  expect(container.querySelector<HTMLInputElement>('input[maxLength="256"]')?.value).toBe('KeepDraft')
+  expect(container.textContent).toContain('Note')
+ } finally { act(() => root.unmount()); container.remove() }
+})

@@ -35,6 +35,19 @@ type CatalogTable struct {
 	ForeignKeys []CatalogForeignKey
 	Indexes     []CatalogIndex
 	Triggers    []string
+	// TriggerDefinitions maps each trigger to its definition as the database
+	// stores it, whitespace collapsed: sqlite_master.sql on SQLite,
+	// pg_get_triggerdef(oid, true) on PostgreSQL, which names the table without
+	// its schema when it is on the search_path (events, UPDATE OF columns, deferral,
+	// WHEN clause and function; a SQLite trigger's body too).
+	TriggerDefinitions map[string]string
+	// Checks are the table's CHECK constraints, sorted: each "CHECK (...)"
+	// clause of the stored CREATE TABLE on SQLite (whitespace collapsed),
+	// "<name> <pg_get_constraintdef>" on PostgreSQL.
+	Checks []string
+	// Unlogged marks a PostgreSQL UNLOGGED table (relpersistence 'u'):
+	// emptied by a crash and not replicated. Always false on SQLite.
+	Unlogged bool
 }
 
 // CatalogColumn is one column in table order.
@@ -49,6 +62,27 @@ type CatalogColumn struct {
 	// PrimaryKeyPosition is the 1-based position in the primary key, 0 when the
 	// column is not part of it.
 	PrimaryKeyPosition int
+	// Collation is the column's collation where it is not the default
+	// (SQLite: not BINARY; PostgreSQL: not its type's default).
+	Collation string
+	// Format is the full PostgreSQL type, format_type(atttypid, atttypmod):
+	// with its length, precision or array element type (data_type says only
+	// "character varying" or "ARRAY"). Empty on SQLite, whose Type is the
+	// declared type already.
+	Format string
+}
+
+// FullType is the column's complete type: Format where the database reports
+// one, Type otherwise.
+func (c CatalogColumn) FullType() string {
+	full := c.Type
+	if c.Format != "" {
+		full = c.Format
+	}
+	if c.Collation != "" {
+		full += " COLLATE " + c.Collation
+	}
+	return full
 }
 
 // CatalogForeignKey is one (possibly composite) foreign key.
@@ -58,9 +92,15 @@ type CatalogForeignKey struct {
 	Columns       []string
 	ParentTable   string
 	ParentColumns []string
-	// OnDelete is the normalised delete action: NO ACTION, RESTRICT, CASCADE,
-	// SET NULL or SET DEFAULT.
+	// OnDelete and OnUpdate are the normalised actions: NO ACTION,
+	// RESTRICT, CASCADE, SET NULL or SET DEFAULT.
 	OnDelete string
+	OnUpdate string
+	// Deferrable, Deferred and NotValid are PostgreSQL's condeferrable,
+	// condeferred and NOT convalidated; always false on SQLite.
+	Deferrable bool
+	Deferred   bool
+	NotValid   bool
 }
 
 // Index origins: an explicit CREATE INDEX, or the index backing a primary key
@@ -94,6 +134,13 @@ type CatalogIndex struct {
 	// behind. The planner never uses it; the online builder drops and
 	// rebuilds it (schema_online_indexes.go). Always false on SQLite.
 	Invalid bool
+	// Collations are the SQLite keys' collations, parallel to Columns ("" for
+	// the default BINARY); empty on PostgreSQL, whose Definition carries them.
+	Collations []string
+	// Definition is PostgreSQL's pg_get_indexdef from USING on: the access
+	// method, every key with its collation and operator class, INCLUDE
+	// columns, NULLS NOT DISTINCT and the predicate. Empty on SQLite.
+	Definition string
 }
 
 // Table returns the named table, or nil.
@@ -128,6 +175,14 @@ func (t *CatalogTable) Column(name string) *CatalogColumn {
 		}
 	}
 	return nil
+}
+
+// triggerNames are the table's triggers; none for a nil table.
+func (t *CatalogTable) triggerNames() []string {
+	if t == nil {
+		return nil
+	}
+	return t.Triggers
 }
 
 // Index returns the named index, or nil.
@@ -194,7 +249,80 @@ func (c *SchemaCatalog) sort() {
 		})
 		sort.SliceStable(table.Indexes, func(i, j int) bool { return table.Indexes[i].Name < table.Indexes[j].Name })
 		sort.Strings(table.Triggers)
+		sort.Strings(table.Checks)
 	}
+}
+
+// collapseSQLWhitespace collapses each run of whitespace to one space.
+func collapseSQLWhitespace(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// sqliteCheckClauses returns each CHECK (...) clause of a CREATE TABLE
+// statement, outside quoted text, whitespace collapsed.
+func sqliteCheckClauses(definition string) []string {
+	var clauses []string
+	lower := strings.ToLower(definition)
+	quote := byte(0)
+	for i := 0; i < len(definition); i++ {
+		c := definition[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quote = c
+			continue
+		case '[':
+			quote = ']'
+			continue
+		}
+		if !strings.HasPrefix(lower[i:], "check") || (i > 0 && isSQLIdentifierByte(definition[i-1])) ||
+			(i+5 < len(definition) && isSQLIdentifierByte(definition[i+5])) {
+			continue
+		}
+		j := i + 5
+		for j < len(definition) && (definition[j] == ' ' || definition[j] == '\t' || definition[j] == '\n' || definition[j] == '\r') {
+			j++
+		}
+		if j >= len(definition) || definition[j] != '(' {
+			continue
+		}
+		end, depth, inner := j, 0, byte(0)
+		for ; end < len(definition); end++ {
+			ch := definition[end]
+			if inner != 0 {
+				if ch == inner {
+					inner = 0
+				}
+				continue
+			}
+			switch ch {
+			case '\'', '"', '`':
+				inner = ch
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+		if end >= len(definition) {
+			break
+		}
+		clauses = append(clauses, "CHECK "+collapseSQLWhitespace(definition[j:end+1]))
+		i = end
+	}
+	return clauses
+}
+
+func isSQLIdentifierByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // normaliseForeignKeyAction maps both dialects' delete-action spellings onto
@@ -240,17 +368,21 @@ func loadSQLiteSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaCat
 	if err := loadSQLiteIndexes(ctx, db, catalog); err != nil {
 		return nil, fmt.Errorf("indexes: %w", err)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT tbl_name, name FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name`)
+	rows, err := db.QueryContext(ctx, `SELECT tbl_name, name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name`)
 	if err != nil {
 		return nil, err
 	}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
-		var tableName, trigger string
-		if err := rows.Scan(&tableName, &trigger); err != nil {
+		var tableName, trigger, definition string
+		if err := rows.Scan(&tableName, &trigger, &definition); err != nil {
 			return err
 		}
 		if table := catalog.Tables[tableName]; table != nil {
 			table.Triggers = append(table.Triggers, trigger)
+			if table.TriggerDefinitions == nil {
+				table.TriggerDefinitions = map[string]string{}
+			}
+			table.TriggerDefinitions[trigger] = collapseSQLWhitespace(definition)
 		}
 		return nil
 	}); err != nil {
@@ -262,7 +394,7 @@ func loadSQLiteSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaCat
 // loadSQLiteColumns lists every table with its columns. A table always has at
 // least one column, so the join also lists every table.
 func loadSQLiteColumns(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
-	rows, err := db.QueryContext(ctx, `SELECT m.name, p.name, p.type, p."notnull", p.dflt_value, p.pk
+	rows, err := db.QueryContext(ctx, `SELECT m.name, p.name, p.type, p."notnull", p.dflt_value, p.pk, CASE WHEN p.cid = 0 THEN COALESCE(m.sql, '') ELSE '' END
 		FROM sqlite_master AS m, pragma_table_info(m.name) AS p
 		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
 		ORDER BY m.name, p.cid`)
@@ -274,15 +406,20 @@ func loadSQLiteColumns(ctx context.Context, db catalogQuerier, catalog *SchemaCa
 		position int
 	}
 	keys := map[string][]keyed{}
+	definitions := map[string]string{}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
 		var (
-			tableName string
-			column    CatalogColumn
-			notNull   int
-			value     sql.NullString
+			tableName  string
+			column     CatalogColumn
+			notNull    int
+			value      sql.NullString
+			definition string
 		)
-		if err := rows.Scan(&tableName, &column.Name, &column.Type, &notNull, &value, &column.PrimaryKeyPosition); err != nil {
+		if err := rows.Scan(&tableName, &column.Name, &column.Type, &notNull, &value, &column.PrimaryKeyPosition, &definition); err != nil {
 			return err
+		}
+		if definition != "" {
+			definitions[tableName] = definition
 		}
 		column.Nullable = notNull == 0
 		column.Default, column.HasDefault = value.String, value.Valid
@@ -299,6 +436,16 @@ func loadSQLiteColumns(ctx context.Context, db catalogQuerier, catalog *SchemaCa
 	}); err != nil {
 		return err
 	}
+	// pragma_table_info carries no collation: read it from each column's
+	// clause of the stored CREATE TABLE.
+	for tableName, definition := range definitions {
+		collations := sqliteColumnCollations(definition)
+		table := catalog.Tables[tableName]
+		for i := range table.Columns {
+			table.Columns[i].Collation = collations[strings.ToLower(table.Columns[i].Name)]
+		}
+		table.Checks = sqliteCheckClauses(definition)
+	}
 	for tableName, tableKeys := range keys {
 		sort.Slice(tableKeys, func(i, j int) bool { return tableKeys[i].position < tableKeys[j].position })
 		table := catalog.Tables[tableName]
@@ -309,8 +456,65 @@ func loadSQLiteColumns(ctx context.Context, db catalogQuerier, catalog *SchemaCa
 	return nil
 }
 
+var (
+	sqliteColumnName      = regexp.MustCompile(`^\s*(?:"([^"]+)"|\[([^\]]+)\]|` + "`([^`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	sqliteColumnCollation = regexp.MustCompile(`(?i)\bCOLLATE\s+"?([A-Za-z_][A-Za-z0-9_]*)"?`)
+	sqliteTableConstraint = regexp.MustCompile(`(?i)^\s*(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)\b`)
+)
+
+// sqliteColumnCollations maps each column (lower case) of a CREATE TABLE
+// statement to its non-default collation (upper case; BINARY is the
+// default and maps to "").
+func sqliteColumnCollations(definition string) map[string]string {
+	collations := map[string]string{}
+	open, end := strings.IndexByte(definition, '('), strings.LastIndexByte(definition, ')')
+	if open < 0 || end <= open {
+		return collations
+	}
+	body := definition[open+1 : end]
+	var items []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"' || c == '`':
+			quote = c
+		case c == '[':
+			quote = ']'
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == ',' && depth == 0:
+			items = append(items, body[start:i])
+			start = i + 1
+		}
+	}
+	items = append(items, body[start:])
+	for _, item := range items {
+		if sqliteTableConstraint.MatchString(item) {
+			continue
+		}
+		name := sqliteColumnName.FindStringSubmatch(item)
+		if name == nil {
+			continue
+		}
+		column := strings.ToLower(name[1] + name[2] + name[3] + name[4])
+		rest := sqlCodeOnly(item[len(name[0]):])
+		if match := sqliteColumnCollation.FindStringSubmatch(rest); match != nil && !strings.EqualFold(match[1], "BINARY") {
+			collations[column] = strings.ToUpper(match[1])
+		}
+	}
+	return collations
+}
+
 func loadSQLiteForeignKeys(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
-	rows, err := db.QueryContext(ctx, `SELECT m.name, f.id, f."table", f."from", COALESCE(f."to", ''), f.on_delete
+	rows, err := db.QueryContext(ctx, `SELECT m.name, f.id, f."table", f."from", COALESCE(f."to", ''), f.on_delete, f.on_update
 		FROM sqlite_master AS m, pragma_foreign_key_list(m.name) AS f
 		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
 		ORDER BY m.name, f.id, f.seq`)
@@ -320,10 +524,10 @@ func loadSQLiteForeignKeys(ctx context.Context, db catalogQuerier, catalog *Sche
 	byID := map[string]map[int]int{}
 	return collectRows(rows, func(rows *sql.Rows) error {
 		var (
-			tableName, parent, column, parentCol, action string
-			id                                           int
+			tableName, parent, column, parentCol, action, update string
+			id                                                   int
 		)
-		if err := rows.Scan(&tableName, &id, &parent, &column, &parentCol, &action); err != nil {
+		if err := rows.Scan(&tableName, &id, &parent, &column, &parentCol, &action, &update); err != nil {
 			return err
 		}
 		table := catalog.Tables[tableName]
@@ -337,7 +541,7 @@ func loadSQLiteForeignKeys(ctx context.Context, db catalogQuerier, catalog *Sche
 		if !ok {
 			position = len(table.ForeignKeys)
 			byID[tableName][id] = position
-			table.ForeignKeys = append(table.ForeignKeys, CatalogForeignKey{ParentTable: parent, OnDelete: normaliseForeignKeyAction(action)})
+			table.ForeignKeys = append(table.ForeignKeys, CatalogForeignKey{ParentTable: parent, OnDelete: normaliseForeignKeyAction(action), OnUpdate: normaliseForeignKeyAction(update)})
 		}
 		key := &table.ForeignKeys[position]
 		key.Columns = append(key.Columns, column)
@@ -401,7 +605,7 @@ func loadSQLiteIndexes(ctx context.Context, db catalogQuerier, catalog *SchemaCa
 	}
 	// key = 1 keeps the declared key columns and drops the trailing rowid;
 	// cid -2 marks an expression key. Index names are unique per database.
-	columns, err := db.QueryContext(ctx, `SELECT l.name, x.cid, COALESCE(x.name, ''), x."desc"
+	columns, err := db.QueryContext(ctx, `SELECT l.name, x.cid, COALESCE(x.name, ''), x."desc", COALESCE(x.coll, '')
 		FROM sqlite_master AS m, pragma_index_list(m.name) AS l, pragma_index_xinfo(l.name) AS x
 		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND x.key = 1
 		ORDER BY l.name, x.seqno`)
@@ -412,9 +616,9 @@ func loadSQLiteIndexes(ctx context.Context, db catalogQuerier, catalog *SchemaCa
 		var (
 			indexName       string
 			cid, descending int
-			name            string
+			name, collation string
 		)
-		if err := rows.Scan(&indexName, &cid, &name, &descending); err != nil {
+		if err := rows.Scan(&indexName, &cid, &name, &descending, &collation); err != nil {
 			return err
 		}
 		at, ok := byName[indexName]
@@ -428,6 +632,10 @@ func loadSQLiteIndexes(ctx context.Context, db catalogQuerier, catalog *SchemaCa
 		}
 		index.Columns = append(index.Columns, name)
 		index.Descending = append(index.Descending, descending != 0)
+		if strings.EqualFold(collation, "BINARY") {
+			collation = ""
+		}
+		index.Collations = append(index.Collations, strings.ToUpper(collation))
 		return nil
 	}); err != nil {
 		return fmt.Errorf("index columns: %w", err)
@@ -523,21 +731,27 @@ func sqliteIndexKeyText(key string) string {
 	return strings.Join(strings.Fields(key), " ")
 }
 
+// loadPostgresSchemaCatalog reads the schema's tables, leaving out those an
+// extension owns (pg_depend deptype 'e': PostGIS spatial_ref_sys, say),
+// which are the extension's, not APEX Load's.
 func loadPostgresSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaCatalog, error) {
 	catalog := &SchemaCatalog{Dialect: string(storeDialectPostgres), Tables: map[string]*CatalogTable{}}
-	rows, err := db.QueryContext(ctx, `SELECT c.relname FROM pg_catalog.pg_class c
+	rows, err := db.QueryContext(ctx, `SELECT c.relname, c.relpersistence = 'u' FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')
+			AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass
+				AND d.objid = c.oid AND d.deptype = 'e')
 		ORDER BY c.relname`)
 	if err != nil {
 		return nil, err
 	}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
 		var name string
-		if err := rows.Scan(&name); err != nil {
+		var unlogged bool
+		if err := rows.Scan(&name, &unlogged); err != nil {
 			return err
 		}
-		catalog.Tables[name] = &CatalogTable{Name: name}
+		catalog.Tables[name] = &CatalogTable{Name: name, Unlogged: unlogged}
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("list tables: %w", err)
@@ -551,7 +765,7 @@ func loadPostgresSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaC
 	if err := loadPostgresIndexes(ctx, db, catalog); err != nil {
 		return nil, fmt.Errorf("indexes: %w", err)
 	}
-	rows, err = db.QueryContext(ctx, `SELECT c.relname, t.tgname FROM pg_catalog.pg_trigger t
+	rows, err = db.QueryContext(ctx, `SELECT c.relname, t.tgname, pg_catalog.pg_get_triggerdef(t.oid, true) FROM pg_catalog.pg_trigger t
 		JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = current_schema() AND NOT t.tgisinternal
@@ -560,12 +774,16 @@ func loadPostgresSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaC
 		return nil, err
 	}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
-		var tableName, trigger string
-		if err := rows.Scan(&tableName, &trigger); err != nil {
+		var tableName, trigger, definition string
+		if err := rows.Scan(&tableName, &trigger, &definition); err != nil {
 			return err
 		}
 		if table := catalog.Tables[tableName]; table != nil {
 			table.Triggers = append(table.Triggers, trigger)
+			if table.TriggerDefinitions == nil {
+				table.TriggerDefinitions = map[string]string{}
+			}
+			table.TriggerDefinitions[trigger] = collapseSQLWhitespace(definition)
 		}
 		return nil
 	}); err != nil {
@@ -575,10 +793,20 @@ func loadPostgresSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaC
 }
 
 func loadPostgresColumns(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
-	rows, err := db.QueryContext(ctx, `SELECT table_name, column_name, data_type, is_nullable, column_default
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		ORDER BY table_name, ordinal_position`)
+	// pg_attribute joined through pg_class (no regclass cast, which a table
+	// dropped meanwhile would fail): the full type, and the column's
+	// collation where it is not its type's default.
+	rows, err := db.QueryContext(ctx, `SELECT c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default,
+			COALESCE(pg_catalog.format_type(a.atttypid, a.atttypmod), ''),
+			COALESCE(CASE WHEN a.attcollation <> 0 AND a.attcollation <> ty.typcollation THEN co.collname END, '')
+		FROM information_schema.columns c
+		LEFT JOIN pg_catalog.pg_namespace pn ON pn.nspname = c.table_schema
+		LEFT JOIN pg_catalog.pg_class pc ON pc.relnamespace = pn.oid AND pc.relname = c.table_name
+		LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = pc.oid AND a.attname = c.column_name AND NOT a.attisdropped
+		LEFT JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
+		LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
+		WHERE c.table_schema = current_schema()
+		ORDER BY c.table_name, c.ordinal_position`)
 	if err != nil {
 		return err
 	}
@@ -588,7 +816,7 @@ func loadPostgresColumns(ctx context.Context, db catalogQuerier, catalog *Schema
 			column              CatalogColumn
 			value               sql.NullString
 		)
-		if err := rows.Scan(&tableName, &column.Name, &column.Type, &nullable, &value); err != nil {
+		if err := rows.Scan(&tableName, &column.Name, &column.Type, &nullable, &value, &column.Format, &column.Collation); err != nil {
 			return err
 		}
 		column.Nullable = nullable == "YES"
@@ -605,28 +833,38 @@ func loadPostgresColumns(ctx context.Context, db catalogQuerier, catalog *Schema
 // Key columns are unnested with their ordinality so composite keys keep
 // their declared order.
 func loadPostgresConstraints(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
-	rows, err := db.QueryContext(ctx, `SELECT c.relname, k.conname, k.contype, a.attname,
-			COALESCE(p.relname, ''), COALESCE(pa.attname, ''), k.confdeltype::text
+	// A CHECK constraint is one row with its definition (it may name no
+	// column, so its columns are not unnested).
+	rows, err := db.QueryContext(ctx, `SELECT c.relname, k.conname, k.contype, COALESCE(a.attname, ''),
+			COALESCE(p.relname, ''), COALESCE(pa.attname, ''), k.confdeltype::text, k.confupdtype::text,
+			k.condeferrable, k.condeferred, NOT k.convalidated,
+			CASE WHEN k.contype = 'c' THEN pg_catalog.pg_get_constraintdef(k.oid) ELSE '' END
 		FROM pg_catalog.pg_constraint k
 		JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		CROSS JOIN LATERAL unnest(k.conkey) WITH ORDINALITY AS key_column(attnum, position)
-		JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = key_column.attnum
+		LEFT JOIN LATERAL unnest(CASE WHEN k.contype = 'c' THEN NULL ELSE k.conkey END) WITH ORDINALITY AS key_column(attnum, position) ON TRUE
+		LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = key_column.attnum
 		LEFT JOIN pg_catalog.pg_class p ON p.oid = k.confrelid
 		LEFT JOIN pg_catalog.pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = k.confkey[key_column.position::int]
-		WHERE n.nspname = current_schema() AND k.contype IN ('p', 'f')
+		WHERE n.nspname = current_schema() AND k.contype IN ('p', 'f', 'c')
 		ORDER BY c.relname, k.contype, k.conname, key_column.position`)
 	if err != nil {
 		return err
 	}
 	foreignKeys := map[string]int{}
 	return collectRows(rows, func(rows *sql.Rows) error {
-		var tableName, name, kind, column, parent, parentColumn, action string
-		if err := rows.Scan(&tableName, &name, &kind, &column, &parent, &parentColumn, &action); err != nil {
+		var tableName, name, kind, column, parent, parentColumn, action, update, check string
+		var deferrable, deferred, notValid bool
+		if err := rows.Scan(&tableName, &name, &kind, &column, &parent, &parentColumn, &action, &update, &deferrable, &deferred, &notValid, &check); err != nil {
 			return err
 		}
 		table := catalog.Tables[tableName]
 		if table == nil {
+			return nil
+		}
+		if kind == "c" {
+			// pg_get_constraintdef ends a NOT VALID check with NOT VALID.
+			table.Checks = append(table.Checks, name+" "+collapseSQLWhitespace(check))
 			return nil
 		}
 		if kind == "p" {
@@ -641,7 +879,8 @@ func loadPostgresConstraints(ctx context.Context, db catalogQuerier, catalog *Sc
 		if !ok {
 			position = len(table.ForeignKeys)
 			foreignKeys[key] = position
-			table.ForeignKeys = append(table.ForeignKeys, CatalogForeignKey{Name: name, ParentTable: parent, OnDelete: normaliseForeignKeyAction(action)})
+			table.ForeignKeys = append(table.ForeignKeys, CatalogForeignKey{Name: name, ParentTable: parent, OnDelete: normaliseForeignKeyAction(action),
+				OnUpdate: normaliseForeignKeyAction(update), Deferrable: deferrable, Deferred: deferred, NotValid: notValid})
 		}
 		foreignKey := &table.ForeignKeys[position]
 		foreignKey.Columns = append(foreignKey.Columns, column)
@@ -661,7 +900,8 @@ func loadPostgresIndexes(ctx context.Context, db catalogQuerier, catalog *Schema
 			x.indexprs IS NOT NULL, COALESCE(pg_catalog.pg_get_expr(x.indpred, x.indrelid), ''),
 			COALESCE(k.contype::text, ''), NOT x.indisvalid, key_column.attnum, COALESCE(a.attname, ''),
 			(x.indoption[key_column.position::int - 1] & 1) = 1,
-			CASE WHEN key_column.attnum = 0 THEN pg_catalog.pg_get_indexdef(x.indexrelid, key_column.position::int, true) ELSE '' END
+			CASE WHEN key_column.attnum = 0 THEN pg_catalog.pg_get_indexdef(x.indexrelid, key_column.position::int, true) ELSE '' END,
+			CASE WHEN key_column.position = 1 THEN COALESCE(substring(pg_catalog.pg_get_indexdef(x.indexrelid) from ' USING .*$'), '') ELSE '' END
 		FROM pg_catalog.pg_index x
 		JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
 		JOIN pg_catalog.pg_class t ON t.oid = x.indrelid
@@ -677,12 +917,12 @@ func loadPostgresIndexes(ctx context.Context, db catalogQuerier, catalog *Schema
 	positions := map[string]int{}
 	return collectRows(rows, func(rows *sql.Rows) error {
 		var (
-			tableName, name, predicate, constraintKind, column, keyExpression string
-			unique, partial, expression, descending, invalid                  bool
-			attnum                                                            int
+			tableName, name, predicate, constraintKind, column, keyExpression, definition string
+			unique, partial, expression, descending, invalid                              bool
+			attnum                                                                        int
 		)
 		if err := rows.Scan(&tableName, &name, &unique, &partial, &expression, &predicate, &constraintKind, &invalid, &attnum, &column,
-			&descending, &keyExpression); err != nil {
+			&descending, &keyExpression, &definition); err != nil {
 			return err
 		}
 		table := catalog.Tables[tableName]
@@ -692,7 +932,8 @@ func loadPostgresIndexes(ctx context.Context, db catalogQuerier, catalog *Schema
 		key := tableName + "\x00" + name
 		position, ok := positions[key]
 		if !ok {
-			index := CatalogIndex{Name: name, Unique: unique, Partial: partial, Expression: expression, Predicate: predicate, Invalid: invalid}
+			index := CatalogIndex{Name: name, Unique: unique, Partial: partial, Expression: expression, Predicate: predicate, Invalid: invalid,
+				Definition: strings.TrimSpace(definition)}
 			switch constraintKind {
 			case "p":
 				index.Origin = CatalogIndexOriginPrimaryKey

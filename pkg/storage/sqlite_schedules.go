@@ -3,11 +3,15 @@ package storage
 // SQLite store — schedules. Split from sqlite.go (same package, behavior-preserving).
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -87,7 +91,7 @@ func (s *SQLiteStore) SaveScenarioSchedule(schedule *ScenarioSchedule) error {
 		analysis_policy_selections_json=excluded.analysis_policy_selections_json, last_run_test_id=excluded.last_run_test_id, last_run_at=excluded.last_run_at,
 		next_run_at=excluded.next_run_at, disabled_from=excluded.disabled_from, disabled_until=excluded.disabled_until, last_error=excluded.last_error, updated_at=excluded.updated_at
 		WHERE scenario_schedules.scenario_id=excluded.scenario_id AND scenario_schedules.project_id=excluded.project_id`,
-		schedule.ID, schedule.ScenarioID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.TimeslotID, schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.PendingApprovalID, schedule.OwnerSubject, schedule.OwnerDisplayName, string(governanceJSON), string(blackoutWindowsJSON), string(maintenanceWindowsJSON), string(availabilityWindowsJSON), string(analysisPolicySelectionsJSON),
+		schedule.ID, schedule.ScenarioID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), nullableString(schedule.TimeslotID), schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, nullableString(schedule.PendingApprovalID), schedule.OwnerSubject, schedule.OwnerDisplayName, string(governanceJSON), string(blackoutWindowsJSON), string(maintenanceWindowsJSON), string(availabilityWindowsJSON), string(analysisPolicySelectionsJSON),
 		nullableString(schedule.LastRunTestID), schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError, schedule.CreatedAt, schedule.UpdatedAt)
 	if err != nil {
 		return err
@@ -151,18 +155,22 @@ func (s *SQLiteStore) SaveScenarioScheduleWithApproval(schedule *ScenarioSchedul
 	}
 	approval.ScenarioID = schedule.ScenarioID
 	approval.ProjectID = schedule.ProjectID
+	// The approval row names the schedule (approvals.schedule_id is a key),
+	// so the schedule goes first. Its pending_approval_id has no key, but it
+	// is still set only once the approval is in place, in this transaction,
+	// so no committed or visible row names a missing approval.
 	var result sql.Result
 	if expectedRevision == 0 {
 		result, err = tx.Exec(`INSERT INTO scenario_schedules (id, scenario_id, project_id, revision, name, cron_expr, timezone, release_id, timeslot_id, run_name_template, enabled, approval_policy, missed_run_policy, conflict_summary, next_required_action, pending_approval_id, owner_subject, owner_display_name, governance_json, blackout_windows_json, maintenance_windows_json, availability_windows_json, analysis_policy_selections_json, last_run_test_id, last_run_at, next_run_at, disabled_from, disabled_until, last_error, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
-			schedule.ID, schedule.ScenarioID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.TimeslotID, schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.PendingApprovalID, schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON,
+			schedule.ID, schedule.ScenarioID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), nullableString(schedule.TimeslotID), schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, nil, schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON,
 			nullableString(schedule.LastRunTestID), schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError, schedule.CreatedAt, schedule.UpdatedAt)
 	} else {
 		schedule.Revision = expectedRevision + 1
 		approval.ScheduleRevision = schedule.Revision
 		result, err = tx.Exec(`UPDATE scenario_schedules SET revision=?, name=?, cron_expr=?, timezone=?, release_id=?, timeslot_id=?, run_name_template=?, enabled=?, approval_policy=?, missed_run_policy=?, conflict_summary=?, next_required_action=?, pending_approval_id=?, owner_subject=?, owner_display_name=?, governance_json=?, blackout_windows_json=?, maintenance_windows_json=?, availability_windows_json=?, analysis_policy_selections_json=?, last_run_test_id=?, last_run_at=?, next_run_at=?, disabled_from=?, disabled_until=?, last_error=?, updated_at=? WHERE id=? AND scenario_id=? AND project_id=? AND COALESCE(revision, 1)=?`,
-			schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.TimeslotID, schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.PendingApprovalID, schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON, nullableString(schedule.LastRunTestID), schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError, schedule.UpdatedAt, schedule.ID, schedule.ScenarioID, schedule.ProjectID, expectedRevision)
+			schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), nullableString(schedule.TimeslotID), schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, nil, schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON, nullableString(schedule.LastRunTestID), schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError, schedule.UpdatedAt, schedule.ID, schedule.ScenarioID, schedule.ProjectID, expectedRevision)
 	}
 	if err != nil {
 		return false, err
@@ -199,6 +207,9 @@ func (s *SQLiteStore) SaveScenarioScheduleWithApproval(schedule *ScenarioSchedul
 	}
 	if approvalAffected != 1 {
 		return false, errors.New("schedule approval belongs to another schedule")
+	}
+	if _, err := tx.Exec(`UPDATE scenario_schedules SET pending_approval_id=? WHERE id=?`, approval.ID, schedule.ID); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
@@ -254,7 +265,7 @@ func createScenarioScheduleIfAbsentWithExecutor(executor testSaveExecutor, sched
 	result, err := executor.Exec(`INSERT INTO scenario_schedules (id, scenario_id, project_id, revision, name, cron_expr, timezone, release_id, timeslot_id, run_name_template, enabled, approval_policy, missed_run_policy, conflict_summary, next_required_action, pending_approval_id, owner_subject, owner_display_name, governance_json, blackout_windows_json, maintenance_windows_json, availability_windows_json, analysis_policy_selections_json, last_run_test_id, last_run_at, next_run_at, disabled_from, disabled_until, last_error, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
-		schedule.ID, schedule.ScenarioID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.TimeslotID, schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.PendingApprovalID, schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON,
+		schedule.ID, schedule.ScenarioID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), nullableString(schedule.TimeslotID), schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, nullableString(schedule.PendingApprovalID), schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON,
 		nullableString(schedule.LastRunTestID), schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError, schedule.CreatedAt, schedule.UpdatedAt)
 	if err != nil {
 		schedule.Revision = originalRevision
@@ -318,7 +329,7 @@ func updateScenarioScheduleIfRevisionWithExecutor(executor testSaveExecutor, sch
 	}
 	nextRevision := expectedRevision + 1
 	result, err := executor.Exec(`UPDATE scenario_schedules SET revision=?, name=?, cron_expr=?, timezone=?, release_id=?, timeslot_id=?, run_name_template=?, enabled=?, approval_policy=?, missed_run_policy=?, conflict_summary=?, next_required_action=?, pending_approval_id=?, owner_subject=?, owner_display_name=?, governance_json=?, blackout_windows_json=?, maintenance_windows_json=?, availability_windows_json=?, analysis_policy_selections_json=?, last_run_test_id=?, last_run_at=?, next_run_at=?, disabled_from=?, disabled_until=?, last_error=?, updated_at=? WHERE id=? AND scenario_id=? AND project_id=? AND COALESCE(revision, 1)=?`,
-		nextRevision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.TimeslotID, schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.PendingApprovalID, schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON,
+		nextRevision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), nullableString(schedule.TimeslotID), schedule.RunNameTemplate, schedule.Enabled, schedule.ApprovalPolicy, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, nullableString(schedule.PendingApprovalID), schedule.OwnerSubject, schedule.OwnerDisplayName, governanceJSON, blackoutJSON, maintenanceJSON, availabilityJSON, analysisPolicySelectionsJSON,
 		nullableString(schedule.LastRunTestID), schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError, schedule.UpdatedAt,
 		schedule.ID, schedule.ScenarioID, schedule.ProjectID, expectedRevision)
 	if err != nil {
@@ -448,6 +459,10 @@ func prepareScenarioSchedule(schedule *ScenarioSchedule) (string, string, string
 // self-updates acquire row locks in the surrounding transaction on both SQLite
 // and PostgreSQL; deletion therefore cannot pass validation and orphan the child
 // before the schedule write commits.
+// ErrScheduleTimeslotInvalid refuses a scenario schedule whose timeslot is
+// missing or is another project's reservation. The API answers it 400.
+var ErrScheduleTimeslotInvalid = errors.New("invalid schedule timeslot")
+
 func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSchedule) error {
 	// Noted before the row lock below, which waits for an auto-scenario
 	// delete holding the scenario: a scenario that existed then and is gone
@@ -457,6 +472,51 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 	use, err := noteScenarioUsesIn(executor, schedule.ScenarioID)
 	if err != nil {
 		return err
+	}
+	// The project goes first, as project delete locks it before the
+	// project's scenarios: the schedule's project_id key would otherwise
+	// key-share it while this writer holds the scenario row (a deadlock).
+	var ownerProjectID string
+	switch err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, schedule.ScenarioID).Scan(&ownerProjectID); {
+	case err == nil:
+		if err := keyShareOwningProjectFirst(executor, ownerProjectID); err != nil {
+			return err
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	// The timeslot's reservation is read, and on PostgreSQL key-shared (the
+	// lock the write's timeslot_id key takes), before the scenario row: run
+	// delete locks its reservations FOR UPDATE before the auto scenario, so
+	// key-sharing the reservation while holding the scenario would deadlock
+	// with it. Its project is checked against the scenario's below.
+	schedule.TimeslotID = strings.TrimSpace(schedule.TimeslotID)
+	reservationProjectID, reservationFound := "", false
+	if schedule.TimeslotID != "" {
+		reservationQuery := `SELECT project_id FROM capacity_reservations WHERE id = ?`
+		if tx, ok := executor.(*storeTx); ok && tx.dialect == storeDialectPostgres {
+			reservationQuery += ` FOR KEY SHARE`
+		}
+		switch err := executor.QueryRow(reservationQuery, schedule.TimeslotID).Scan(&reservationProjectID); {
+		case err == nil:
+			reservationFound = true
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+	}
+	// The last run is key-shared on PostgreSQL (the lock the write's
+	// last_run_test_id key takes) before the scenario and schedule rows: run
+	// writers lock their test row and then its parent schedule (occurrence
+	// reconciliation on status changes, saves and deletes), so key-sharing
+	// the run while holding the schedule row would deadlock with them. A
+	// missing run is left to the foreign key on the write.
+	if lastRunTestID := strings.TrimSpace(schedule.LastRunTestID); lastRunTestID != "" {
+		if tx, ok := executor.(*storeTx); ok && tx.dialect == storeDialectPostgres {
+			var one int
+			if err := executor.QueryRow(`SELECT 1 FROM tests WHERE id = ? FOR KEY SHARE`, lastRunTestID).Scan(&one); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 	}
 	lockedScenario, err := executor.Exec(`UPDATE scenarios SET updated_at = updated_at WHERE id = ?`, schedule.ScenarioID)
 	if err != nil {
@@ -469,26 +529,14 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 	if affected != 1 {
 		return use.deletedOr(fmt.Errorf("scenario %q does not exist", schedule.ScenarioID))
 	}
-	var scenarioCount, distinctProjects int
-	var minProjectID, maxProjectID string
-	if err := executor.QueryRow(`SELECT COUNT(DISTINCT sc.id),
-		COUNT(DISTINCT COALESCE(NULLIF(s.project_id, ''), ?)),
-		COALESCE(MIN(COALESCE(NULLIF(s.project_id, ''), ?)), ?),
-		COALESCE(MAX(COALESCE(NULLIF(s.project_id, ''), ?)), ?)
-		FROM scenarios sc
-		LEFT JOIN scenario_scripts ss ON ss.scenario_id = sc.id
-		LEFT JOIN scripts s ON s.id = ss.script_id
-		WHERE sc.id = ?`, DefaultProjectID, DefaultProjectID, DefaultProjectID, DefaultProjectID, DefaultProjectID, schedule.ScenarioID).
-		Scan(&scenarioCount, &distinctProjects, &minProjectID, &maxProjectID); err != nil {
+	var scenarioProjectID string
+	if err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, schedule.ScenarioID).Scan(&scenarioProjectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
+		}
 		return err
 	}
-	if scenarioCount != 1 {
-		return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
-	}
-	if distinctProjects != 1 || normalizeProjectID(minProjectID) != normalizeProjectID(maxProjectID) {
-		return fmt.Errorf("scenario %q scripts span multiple projects", schedule.ScenarioID)
-	}
-	schedule.ProjectID = normalizeProjectID(minProjectID)
+	schedule.ProjectID = normalizeProjectID(scenarioProjectID)
 	schedule.ReleaseID = strings.TrimSpace(schedule.ReleaseID)
 	if schedule.ReleaseID != "" {
 		lockedRelease, err := executor.Exec(`UPDATE releases SET updated_at = updated_at WHERE id = ?`, schedule.ReleaseID)
@@ -504,7 +552,7 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 		}
 		var releaseProjectID, applicationProjectID string
 		var archivedAt sql.NullTime
-		if err := executor.QueryRow(`SELECT COALESCE(r.project_id, ''), COALESCE(a.project_id, ''), r.archived_at
+		if err := executor.QueryRow(`SELECT r.project_id, a.project_id, r.archived_at
 			FROM releases r JOIN applications a ON a.id = r.application_id WHERE r.id = ?`, schedule.ReleaseID).
 			Scan(&releaseProjectID, &applicationProjectID, &archivedAt); err != nil {
 			return err
@@ -521,6 +569,13 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 			return fmt.Errorf("release %q is archived", schedule.ReleaseID)
 		}
 	}
+	// The reservation must be the schedule's project's: timeslot_id is a NO
+	// ACTION key, so a pointer into another project would block that
+	// project's reservation and project deletes. One message for a missing
+	// and a foreign reservation, so the answer does not reveal which.
+	if schedule.TimeslotID != "" && (!reservationFound || normalizeProjectID(reservationProjectID) != schedule.ProjectID) {
+		return fmt.Errorf("%w: timeslot %q is not a reservation of the schedule's project", ErrScheduleTimeslotInvalid, schedule.TimeslotID)
+	}
 	var existingScenarioID string
 	if err := executor.QueryRow(`SELECT scenario_id FROM scenario_schedules WHERE id = ?`, schedule.ID).Scan(&existingScenarioID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -535,12 +590,12 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 }
 
 func (s *SQLiteStore) GetScenarioSchedule(id string) (*ScenarioSchedule, error) {
-	row := s.db.QueryRow(`SELECT id, scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, scenario_id, project_id, COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE id = ?`, id)
 	return scanScenarioSchedule(row)
 }
 
 func (s *SQLiteStore) ListScenarioSchedules(scenarioID string) ([]*ScenarioSchedule, error) {
-	rows, err := s.db.Query(`SELECT id, scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE scenario_id = ? ORDER BY created_at ASC`, scenarioID)
+	rows, err := s.db.Query(`SELECT id, scenario_id, project_id, COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE scenario_id = ? ORDER BY created_at ASC`, scenarioID)
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +604,7 @@ func (s *SQLiteStore) ListScenarioSchedules(scenarioID string) ([]*ScenarioSched
 }
 
 func (s *SQLiteStore) ListAllScenarioSchedules() ([]*ScenarioSchedule, error) {
-	rows, err := s.db.Query(`SELECT id, scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, scenario_id, project_id, COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -605,10 +660,11 @@ func deleteScenarioScheduleGuardedIfRevisionWithExecutor(executor scenarioSchedu
 	if active > 0 {
 		return ScheduleDeleteBlockedByActiveOccurrence, nil
 	}
-	if _, err := executor.Exec(`DELETE FROM scenario_schedule_approvals WHERE schedule_id = ?`, id); err != nil {
+	// Occurrences name approvals (approval_id), so they go first.
+	if _, err := executor.Exec(`DELETE FROM scenario_schedule_occurrences WHERE schedule_id = ?`, id); err != nil {
 		return "", err
 	}
-	if _, err := executor.Exec(`DELETE FROM scenario_schedule_occurrences WHERE schedule_id = ?`, id); err != nil {
+	if _, err := executor.Exec(`DELETE FROM scenario_schedule_approvals WHERE schedule_id = ?`, id); err != nil {
 		return "", err
 	}
 	result, err := executor.Exec(`DELETE FROM scenario_schedules WHERE id = ?`, id)
@@ -621,6 +677,10 @@ func deleteScenarioScheduleGuardedIfRevisionWithExecutor(executor scenarioSchedu
 	}
 	if affected != 1 {
 		return ScheduleDeleteMissing, nil
+	}
+	// Every caller commits right after a deletion.
+	if err := lockPostgresRevisionSingletonsBeforeCommit(executor); err != nil {
+		return "", err
 	}
 	return ScheduleDeleteDeleted, nil
 }
@@ -699,7 +759,7 @@ func (s *SQLiteStore) DeleteScenarioScheduleGuardedIfLeaseTermHeld(id, leaseName
 	return out, nil
 }
 
-const scenarioScheduleOccurrenceColumns = `id, schedule_id, scenario_id, COALESCE(project_id, ''), COALESCE(schedule_revision, 1),
+const scenarioScheduleOccurrenceColumns = `id, schedule_id, scenario_id, project_id, COALESCE(schedule_revision, 1),
 	COALESCE(revision, 1), COALESCE(transition_token, ''), planned_at, materialized_at, status,
 	COALESCE(reason_code, ''), COALESCE(test_id, ''), COALESCE(approval_id, ''), COALESCE(conflict_summary, ''), created_at, updated_at
 	FROM scenario_schedule_occurrences`
@@ -776,7 +836,9 @@ func prepareScenarioScheduleOccurrence(occurrence *ScenarioScheduleOccurrence) e
 }
 
 func (s *SQLiteStore) CreateScenarioScheduleOccurrenceIfAbsent(occurrence *ScenarioScheduleOccurrence) (bool, error) {
-	return createScenarioScheduleOccurrenceIfAbsentWithExecutor(s.db, occurrence)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return createScenarioScheduleOccurrenceIfAbsentWithExecutor(e, occurrence)
+	})
 }
 
 func createScenarioScheduleOccurrenceIfAbsentWithExecutor(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
@@ -809,7 +871,7 @@ func createScenarioScheduleOccurrenceIfAbsentLocked(executor testSaveExecutor, o
 		ON CONFLICT(schedule_id, planned_at) DO NOTHING`,
 		occurrence.ID, occurrence.ScheduleID, occurrence.ScenarioID, occurrence.ProjectID, occurrence.ScheduleRevision,
 		1, occurrence.TransitionToken, occurrence.PlannedAt, occurrence.MaterializedAt, occurrence.Status,
-		occurrence.ReasonCode, nullableString(occurrence.TestID), occurrence.ApprovalID, occurrence.ConflictSummary, occurrence.CreatedAt, occurrence.UpdatedAt)
+		occurrence.ReasonCode, nullableString(occurrence.TestID), nullableString(occurrence.ApprovalID), occurrence.ConflictSummary, occurrence.CreatedAt, occurrence.UpdatedAt)
 	if err != nil {
 		occurrence.Revision = originalRevision
 		occurrence.ScheduleRevision = originalScheduleRevision
@@ -830,7 +892,9 @@ func createScenarioScheduleOccurrenceIfAbsentLocked(executor testSaveExecutor, o
 // statement, so a stale sweep cannot claim work after a concurrent disable,
 // reschedule, or revision change has already committed.
 func (s *SQLiteStore) ClaimScenarioScheduleOccurrenceIfCurrent(occurrence *ScenarioScheduleOccurrence) (bool, error) {
-	return claimScenarioScheduleOccurrenceIfCurrentWithExecutor(s.db, occurrence)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return claimScenarioScheduleOccurrenceIfCurrentWithExecutor(e, occurrence)
+	})
 }
 
 func claimScenarioScheduleOccurrenceIfCurrentWithExecutor(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
@@ -868,7 +932,7 @@ func claimScenarioScheduleOccurrenceIfCurrentLocked(executor testSaveExecutor, o
 		ON CONFLICT(schedule_id, planned_at) DO NOTHING`,
 		occurrence.ID, occurrence.ScheduleID, occurrence.ScenarioID, occurrence.ProjectID, occurrence.ScheduleRevision,
 		1, occurrence.TransitionToken, occurrence.PlannedAt, occurrence.MaterializedAt, occurrence.Status,
-		occurrence.ReasonCode, nullableString(occurrence.TestID), occurrence.ApprovalID, occurrence.ConflictSummary, occurrence.CreatedAt, occurrence.UpdatedAt,
+		occurrence.ReasonCode, nullableString(occurrence.TestID), nullableString(occurrence.ApprovalID), occurrence.ConflictSummary, occurrence.CreatedAt, occurrence.UpdatedAt,
 		occurrence.ScheduleID, occurrence.ScheduleRevision, true, occurrence.PlannedAt)
 	if err != nil {
 		occurrence.Revision = originalRevision
@@ -920,7 +984,9 @@ func (s *SQLiteStore) ClaimScenarioScheduleOccurrenceIfCurrentAndLeaseTermHeld(o
 }
 
 func (s *SQLiteStore) CompareAndSwapScenarioScheduleOccurrence(occurrence *ScenarioScheduleOccurrence, expectedRevision int64) (bool, error) {
-	return compareAndSwapScenarioScheduleOccurrenceWithExecutor(s.db, occurrence, expectedRevision)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return compareAndSwapScenarioScheduleOccurrenceWithExecutor(e, occurrence, expectedRevision)
+	})
 }
 
 func compareAndSwapScenarioScheduleOccurrenceWithExecutor(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence, expectedRevision int64) (bool, error) {
@@ -944,7 +1010,7 @@ func compareAndSwapScenarioScheduleOccurrenceWithExecutor(executor testSaveExecu
 	result, err := executor.Exec(`UPDATE scenario_schedule_occurrences SET
 		materialized_at=?, status=?, reason_code=?, test_id=?, approval_id=?, conflict_summary=?, transition_token=?, revision=revision+1, updated_at=?
 		WHERE id=? AND schedule_id=? AND planned_at=? AND COALESCE(revision, 1)=?`,
-		occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, nullableString(occurrence.TestID), occurrence.ApprovalID,
+		occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, nullableString(occurrence.TestID), nullableString(occurrence.ApprovalID),
 		occurrence.ConflictSummary, occurrence.TransitionToken, occurrence.UpdatedAt, occurrence.ID, occurrence.ScheduleID, occurrence.PlannedAt, expectedRevision)
 	if err != nil {
 		occurrence.Revision = originalRevision
@@ -1248,7 +1314,7 @@ func (s *SQLiteStore) ListScenarioScheduleOccurrencesByTimeRange(projectID strin
 	query := `SELECT ` + scenarioScheduleOccurrenceColumns + ` WHERE planned_at >= ? AND planned_at < ?`
 	args := []any{from.UTC(), to.UTC()}
 	if !allProjects {
-		query += ` AND COALESCE(project_id, '') = ?`
+		query += ` AND project_id = ?`
 		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY planned_at DESC`
@@ -1390,7 +1456,7 @@ func bindScenarioScheduleOccurrenceParent(executor testSaveExecutor, occurrence 
 	}
 	var scenarioID, projectID string
 	var scheduleRevision int
-	if err := executor.QueryRow(`SELECT scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, occurrence.ScheduleID).
+	if err := executor.QueryRow(`SELECT scenario_id, project_id, COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, occurrence.ScheduleID).
 		Scan(&scenarioID, &projectID, &scheduleRevision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("scenario schedule %q does not exist", occurrence.ScheduleID)
@@ -1399,6 +1465,9 @@ func bindScenarioScheduleOccurrenceParent(executor testSaveExecutor, occurrence 
 	}
 	occurrence.ScenarioID = scenarioID
 	occurrence.ProjectID = normalizeProjectID(projectID)
+	if err := keyShareOwningProjectFirst(executor, occurrence.ProjectID); err != nil {
+		return err
+	}
 	if occurrence.ScheduleRevision < 1 {
 		occurrence.ScheduleRevision = scheduleRevision
 	}
@@ -1411,7 +1480,7 @@ func bindScenarioScheduleApprovalParent(executor testSaveExecutor, approval *Sce
 	}
 	var scenarioID, projectID string
 	var scheduleRevision int
-	if err := executor.QueryRow(`SELECT scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, approval.ScheduleID).
+	if err := executor.QueryRow(`SELECT scenario_id, project_id, COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, approval.ScheduleID).
 		Scan(&scenarioID, &projectID, &scheduleRevision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("scenario schedule %q does not exist", approval.ScheduleID)
@@ -1420,6 +1489,9 @@ func bindScenarioScheduleApprovalParent(executor testSaveExecutor, approval *Sce
 	}
 	approval.ScenarioID = scenarioID
 	approval.ProjectID = normalizeProjectID(projectID)
+	if err := keyShareOwningProjectFirst(executor, approval.ProjectID); err != nil {
+		return err
+	}
 	if approval.ScheduleRevision < 1 {
 		approval.ScheduleRevision = scheduleRevision
 	}
@@ -1427,7 +1499,7 @@ func bindScenarioScheduleApprovalParent(executor testSaveExecutor, approval *Sce
 }
 
 func (s *SQLiteStore) GetScenarioScheduleApproval(id string) (*ScenarioScheduleApproval, error) {
-	row := s.db.QueryRow(`SELECT id, schedule_id, scenario_id, COALESCE(project_id, ''), COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, schedule_id, scenario_id, project_id, COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE id = ?`, id)
 	return scanScenarioScheduleApproval(row)
 }
 
@@ -1447,7 +1519,7 @@ func (s *SQLiteStore) ListScenarioScheduleApprovalsPage(scheduleID string, limit
 }
 
 func (s *SQLiteStore) listScenarioScheduleApprovalsPage(scheduleID string, limit, offset int) ([]*ScenarioScheduleApproval, error) {
-	query := `SELECT id, schedule_id, scenario_id, COALESCE(project_id, ''), COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE schedule_id = ? ORDER BY requested_at DESC`
+	query := `SELECT id, schedule_id, scenario_id, project_id, COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE schedule_id = ? ORDER BY requested_at DESC`
 	args := []any{scheduleID}
 	if limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
@@ -1496,7 +1568,7 @@ func (s *SQLiteStore) ResolveScenarioScheduleApproval(approval *ScenarioSchedule
 		return false, nil
 	}
 	result, err = tx.Exec(`UPDATE scenario_schedules SET revision=?, pending_approval_id=?, next_required_action=?, last_error=?, updated_at=? WHERE id=? AND COALESCE(revision, 1)=? AND pending_approval_id=?`,
-		nextScheduleRevision, schedule.PendingApprovalID, schedule.NextRequiredAction, schedule.LastError, schedule.UpdatedAt, schedule.ID, expectedScheduleRevision, approval.ID)
+		nextScheduleRevision, nullableString(schedule.PendingApprovalID), schedule.NextRequiredAction, schedule.LastError, schedule.UpdatedAt, schedule.ID, expectedScheduleRevision, approval.ID)
 	if err != nil {
 		return false, err
 	}
@@ -1538,7 +1610,84 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseWithGeneration(name string, ownerI
 // transaction as acquisition. The owner and generation form an atomic fencing
 // term; timestamps remain useful database metadata, while callers maintain a
 // conservative request-anchored deadline in their own monotonic clock domain.
-func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, _ time.Time, ttl time.Duration) (bool, *SchedulerLease, error) {
+func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, now time.Time, ttl time.Duration) (bool, *SchedulerLease, error) {
+	return s.TryAcquireSchedulerLeaseTermContext(context.Background(), name, ownerID, now, ttl)
+}
+
+// WorkerExecutionLeasePrefix identifies worker-slot scheduler leases
+// (`controller-execution-slot-<N>`, N >= 1). Slot 0 keeps ExecutionLeaseName.
+const WorkerExecutionLeasePrefix = "controller-execution-slot-"
+
+// ExecutionLeaseNameForSlot returns the durable scheduler lease name for slot.
+func ExecutionLeaseNameForSlot(slot int) (string, error) {
+	if slot < 0 {
+		return "", fmt.Errorf("execution slot must be non-negative, got %d", slot)
+	}
+	if slot == 0 {
+		return ExecutionLeaseName, nil
+	}
+	return fmt.Sprintf("%s%d", WorkerExecutionLeasePrefix, slot), nil
+}
+
+// ExecutionSlotForLeaseName returns the execution slot for canonical execution
+// lease names (`controller-execution-leader` -> 0,
+// `controller-execution-slot-<N>` -> N >= 1). Non-execution lease names return ok=false.
+func ExecutionSlotForLeaseName(name string) (int, bool) {
+	name = strings.TrimSpace(name)
+	if name == ExecutionLeaseName {
+		return 0, true
+	}
+	if !strings.HasPrefix(name, WorkerExecutionLeasePrefix) {
+		return 0, false
+	}
+	suffix := strings.TrimPrefix(name, WorkerExecutionLeasePrefix)
+	if suffix == "" || suffix[0] < '1' || suffix[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return 0, false
+		}
+	}
+	slot, err := strconv.Atoi(suffix)
+	if err != nil || slot < 1 {
+		return 0, false
+	}
+	return slot, true
+}
+
+func resolveFencedExecutionSlot(leaseName string) (int, error) {
+	return resolveFencedExecutionSlotForMode(leaseName, testing.Testing())
+}
+
+func resolveFencedExecutionSlotForMode(leaseName string, allowTestSyntheticSlotZero bool) (int, error) {
+	leaseName = strings.TrimSpace(leaseName)
+	if leaseName == "" {
+		return 0, errors.New("scheduler lease name is required")
+	}
+	if slot, ok := ExecutionSlotForLeaseName(leaseName); ok {
+		return slot, nil
+	}
+	if strings.HasPrefix(leaseName, WorkerExecutionLeasePrefix) ||
+		leaseName == "scenario-scheduler" ||
+		strings.HasPrefix(leaseName, "secret-reference-mutation/") ||
+		!allowTestSyntheticSlotZero {
+		return 0, fmt.Errorf("invalid execution lease name %q", leaseName)
+	}
+	return 0, nil
+}
+
+// maxLeaseGeneration is the largest generation a lease row can reach; a
+// takeover beyond it is refused as exhausted.
+const maxLeaseGeneration = int64(^uint64(0) >> 1)
+
+// TryAcquireSchedulerLeaseTermContext is TryAcquireSchedulerLeaseTerm bounded
+// by ctx: a renewal that cannot reach the lease row before ctx ends gives up
+// instead of waiting without limit (HA-19, R-01). On PostgreSQL the server
+// also abandons the row lock wait, a margin before that deadline
+// (postgresLeaseLockBudget), so on a link faster than the margin a renewal
+// the caller gave up on does not land later.
+func (s *SQLiteStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, name string, ownerID string, _ time.Time, ttl time.Duration) (bool, *SchedulerLease, error) {
 	name = strings.TrimSpace(name)
 	ownerID = strings.TrimSpace(ownerID)
 	if name == "" {
@@ -1550,29 +1699,260 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 	if ttl <= 0 {
 		return false, nil, errors.New("scheduler lease ttl must be positive")
 	}
-	tx, err := s.db.Begin()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.db.dialect == storeDialectPostgres {
+		acquired, lease, err := s.tryAcquireSchedulerLeaseTermPostgres(ctx, name, ownerID, ttl)
+		if err != nil && ctx.Err() != nil {
+			s.db.markLeaseCallGivenUp(name)
+		}
+		return acquired, lease, err
+	}
+	return s.tryAcquireSchedulerLeaseTermSQLite(ctx, name, ownerID, ttl)
+}
+
+// markLeaseCallGivenUp records, for the reserved execution lease pool, a
+// lease call that ran out of time. That call's own connection is already
+// discarded (pgx closes a connection whose statement its context
+// interrupted, and database/sql drops it). The pool's other connections are
+// kept: each one taken by a later call is first checked within that call's
+// connect bound (leaseConnector.checkPooled), so a connection left dead by a
+// failover is discarded before the caller's retry (the execution leader
+// retries a renewal attempt given up at its bound once, with the rest of its
+// term) can hang on it, while a healthy one, on a database that is only slow
+// or refuses new connections (max_connections), stays the retry's. Other
+// pools and SQLite are left alone.
+func (db *storeDB) markLeaseCallGivenUp(name string) {
+	if db == nil || db.leaseDB == nil || db.leaseDB.leaseConnector == nil {
+		return
+	}
+	if _, isExecutionLease := ExecutionSlotForLeaseName(name); !isExecutionLease {
+		return
+	}
+	db.leaseDB.leaseConnector.markGivenUp()
+}
+
+// postgresSchedulerLeaseUpsert acquires or renews the lease in one autocommit
+// statement, so the row lock it takes is held for the statement's own
+// execution and never across a client round trip. Every timestamp of an
+// existing row comes from clock_timestamp() evaluated after the row lock is
+// granted (ON CONFLICT's WHERE and SET run on the locked row), so a renewal
+// that waited for the lock starts its term when it is applied, not when it
+// was sent. Before the insert can wait for the row, the source subquery's
+// WHERE sets this statement's lock_timeout to the caller's deadline, never
+// above an operator-configured lock_timeout, and leaves it unchanged when
+// the caller has no deadline. The last parameter is the owner the caller's
+// plain read found: an existing row is updated only while it still names that
+// owner, so the owner the row named before a successful acquisition is known
+// exactly (SchedulerLease.PreviousOwnerID). A row that changed hands since the
+// read is not acquired; the next attempt reads it again. The last column
+// returned, statement_timestamp(), is when the server received the statement:
+// updated_at less it is how long the statement waited, mostly for the row
+// lock (SchedulerLease.LockWait).
+const postgresSchedulerLeaseUpsert = `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
+SELECT ?, ?,
+	CASE
+		WHEN CAST(? AS TEXT) LIKE 'controller-execution-slot-%'
+			THEN GREATEST(1, COALESCE((SELECT MAX(generation) FROM scheduler_leases WHERE name = 'controller-execution-leader' OR name LIKE 'controller-execution-slot-%'), 0) + 1)
+		ELSE 1
+	END,
+	lease_clock.now, lease_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond', lease_clock.now
+FROM (SELECT clock_timestamp() AS now) AS lease_clock
+WHERE set_config('apexload.slot_aware', '1', true) = '1'
+	AND set_config('lock_timeout', (
+	SELECT CASE
+		WHEN CAST(? AS BIGINT) <= 0 THEN current_setting('lock_timeout')
+		WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < CAST(? AS BIGINT) THEN setting
+		ELSE CAST(? AS TEXT)
+	END FROM pg_settings WHERE name = 'lock_timeout'), true) IS NOT NULL
+ON CONFLICT (name) DO UPDATE SET (owner_id, generation, acquired_at, expires_at, updated_at) = (
+	SELECT EXCLUDED.owner_id,
+		CASE WHEN scheduler_leases.owner_id = EXCLUDED.owner_id THEN scheduler_leases.generation ELSE scheduler_leases.generation + 1 END,
+		CASE WHEN scheduler_leases.owner_id = EXCLUDED.owner_id THEN scheduler_leases.acquired_at ELSE renewal_clock.now END,
+		renewal_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond',
+		renewal_clock.now
+	FROM (SELECT clock_timestamp() AS now) AS renewal_clock)
+WHERE (scheduler_leases.expires_at <= clock_timestamp() OR scheduler_leases.owner_id = EXCLUDED.owner_id)
+	AND scheduler_leases.generation > 0
+	AND (scheduler_leases.owner_id = EXCLUDED.owner_id OR scheduler_leases.generation < ?)
+	AND scheduler_leases.owner_id = ?
+RETURNING name, owner_id, generation, acquired_at, expires_at, updated_at, statement_timestamp()`
+
+// postgresSchedulerLeaseRead reads the lease row and the database clock
+// without locking: a plain read never waits for a row lock.
+const postgresSchedulerLeaseRead = `SELECT owner_id, generation, expires_at, clock_timestamp() FROM scheduler_leases WHERE name = ?`
+
+func postgresSchedulerLeaseUpsertQuery(slotAware bool) string {
+	if slotAware {
+		return postgresSchedulerLeaseUpsert
+	}
+	return strings.Replace(postgresSchedulerLeaseUpsert,
+		"WHERE set_config('apexload.slot_aware', '1', true) = '1'",
+		"WHERE set_config('apexload.slot_aware', '0', true) = '0'",
+		1,
+	)
+}
+
+// tryAcquireSchedulerLeaseTermPostgres acquires or renews on PostgreSQL. A
+// replica that does not own an unexpired lease learns so from a plain read
+// and returns without touching the row lock, so a slow follower's attempts
+// never queue the leader's renewals and fenced writes behind it.
+func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, name string, ownerID string, ttl time.Duration) (bool, *SchedulerLease, error) {
+	current, found, err := s.readPostgresSchedulerLease(ctx, name)
+	if err != nil {
+		return false, nil, err
+	}
+	if found && current.ownerID != ownerID && current.expiresAt.After(current.databaseNow) {
+		return false, nil, nil
+	}
+	// The owner the row names now ("" for no row): the upsert takes the row
+	// only while it still names it (postgresSchedulerLeaseUpsert).
+	previousOwner := ""
+	if found {
+		previousOwner = current.ownerID
+	}
+	ttlMicros := int64((ttl + time.Microsecond - 1) / time.Microsecond)
+	lockBudget := func() int64 {
+		if deadline, ok := ctx.Deadline(); ok {
+			return postgresTimeoutMilliseconds(postgresLeaseLockBudget(time.Until(deadline)))
+		}
+		return 0
+	}
+	var lease SchedulerLease
+	var storedGeneration int64
+	var statementReceivedAt time.Time
+	query := postgresSchedulerLeaseUpsertQuery(slotAwareLeaseFromContext(ctx))
+	upsert := func(lockTimeoutMillis int64) error {
+		return s.db.leasePoolFor(name).QueryRowContext(ctx, query,
+			name, ownerID, name, ttlMicros,
+			lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
+			ttlMicros, maxLeaseGeneration, previousOwner).
+			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &statementReceivedAt)
+	}
+	// A takeover of an expired lease first waits only briefly for the row
+	// lock: an expired fenced writer that keeps it (frozen or partitioned) is
+	// then evicted, and the upsert keeps waiting for the rest of its budget,
+	// whether or not anything was evicted (another holder may simply be about
+	// to finish).
+	takeover := found && current.ownerID != ownerID
+	budget := lockBudget()
+	probed := false
+	firstLock := budget
+	if takeover && s.db.dialect == storeDialectPostgres {
+		probe := postgresTimeoutMilliseconds(postgresTakeoverLockProbe)
+		if budget == 0 || budget > probe {
+			firstLock, probed = probe, true
+		}
+	}
+	err = upsert(firstLock)
+	if probed && postgresLockNotAvailable(err) && ctx.Err() == nil {
+		if _, evictErr := s.evictExpiredSchedulerLeaseHolder(ctx, name, ownerID); evictErr != nil {
+			slog.Warn("could not look for an expired scheduler lease holder to evict", "lease", name, "err", evictErr)
+		}
+		if ctx.Err() == nil {
+			err = upsert(lockBudget())
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		// The upsert changed nothing: explain it from a plain read.
+		current, found, err := s.readPostgresSchedulerLease(ctx, name)
+		if err != nil || !found {
+			return false, nil, err
+		}
+		if current.ownerID != ownerID && !current.expiresAt.After(current.databaseNow) && current.generation >= maxLeaseGeneration {
+			return false, nil, fmt.Errorf("scheduler lease %q generation exhausted at %d", name, current.generation)
+		}
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if storedGeneration <= 0 {
+		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
+	}
+	lease.Generation = uint64(storedGeneration)
+	lease.SlotAware = slotAwareLeaseFromContext(ctx)
+	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
+	// Both instants are the server's clock: the wait between the statement's
+	// receipt and the row update, network time excluded.
+	lease.LockWait = max(lease.UpdatedAt.Sub(statementReceivedAt), 0)
+	return true, &lease, nil
+}
+
+// postgresLeaseLockBudget is the server-side lock_timeout for a lease call
+// with remaining time left on its context. The server's timer starts only
+// when the statement arrives, so it is set short of the client's deadline by
+// a margin: when the one-way latency is below the margin the server gives up
+// first and a call the client abandoned does not acquire the row afterwards.
+// On a slower link it can still land after the client gave up; the caller
+// then releases its token on timeout (executionLeadership.tick).
+func postgresLeaseLockBudget(remaining time.Duration) time.Duration {
+	margin := max(100*time.Millisecond, remaining/10)
+	return max(remaining-margin, time.Millisecond)
+}
+
+// readPostgresSchedulerLease reads the lease row with the database clock and
+// takes no lock. An invalid generation is an error, as on every lease path.
+func (s *SQLiteStore) readPostgresSchedulerLease(ctx context.Context, name string) (schedulerLeaseFenceRow, bool, error) {
+	var row schedulerLeaseFenceRow
+	err := s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseRead, name).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, err
+	}
+	if row.generation <= 0 {
+		return row, false, fmt.Errorf("scheduler lease %q has invalid generation %d", name, row.generation)
+	}
+	return row, true, nil
+}
+
+// tryAcquireSchedulerLeaseTermSQLite is the SQLite acquisition. SQLite has one
+// connection and no row locks, so the clock read first cannot go stale behind
+// another session's lock.
+func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, name string, ownerID string, ttl time.Duration) (bool, *SchedulerLease, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, nil, err
 	}
 	defer tx.Rollback()
-	now, err := preciseDatabaseTime(tx, s.db.dialect)
+	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
 	if err != nil {
 		return false, nil, fmt.Errorf("read scheduler database clock: %w", err)
 	}
+	// The owner the row names before this acquisition, in the same
+	// transaction: SQLite serializes it with the write below.
+	previousOwner := ""
+	if err := tx.QueryRowContext(ctx, `SELECT owner_id FROM scheduler_leases WHERE name = ?`, name).Scan(&previousOwner); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, nil, err
+	}
 	expiresAt := now.Add(ttl)
-	const maxLeaseGeneration = int64(^uint64(0) >> 1)
-	result, err := tx.Exec(`INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
-		VALUES (?, ?, 1, ?, ?, ?)
+	initialGeneration := int64(1)
+	if strings.HasPrefix(name, "controller-execution-slot-") {
+		var clusterMaxGen int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`, ExecutionLeaseName).Scan(&clusterMaxGen); err != nil {
+			return false, nil, err
+		}
+		if clusterMaxGen >= 1 {
+			initialGeneration = clusterMaxGen + 1
+		}
+	}
+	ctxSlotAware := slotAwareLeaseFromContext(ctx)
+	result, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 		owner_id=excluded.owner_id,
 		generation=CASE WHEN scheduler_leases.owner_id = excluded.owner_id THEN scheduler_leases.generation ELSE scheduler_leases.generation + 1 END,
 		acquired_at=CASE WHEN scheduler_leases.owner_id = excluded.owner_id THEN scheduler_leases.acquired_at ELSE excluded.acquired_at END,
 		expires_at=excluded.expires_at,
-		updated_at=excluded.updated_at
+		updated_at=excluded.updated_at,
+		slot_aware=?
 		WHERE (scheduler_leases.expires_at <= ? OR scheduler_leases.owner_id = ?)
 		AND scheduler_leases.generation > 0
 		AND (scheduler_leases.owner_id = ? OR scheduler_leases.generation < ?)`,
-		name, ownerID, now, expiresAt, now, now, ownerID, ownerID, maxLeaseGeneration)
+		name, ownerID, initialGeneration, now, expiresAt, now, ctxSlotAware, ctxSlotAware, now, ownerID, ownerID, maxLeaseGeneration)
 	if err != nil {
 		return false, nil, err
 	}
@@ -1586,7 +1966,7 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 			currentGeneration int64
 			currentExpiresAt  time.Time
 		)
-		queryErr := tx.QueryRow(`SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`, name).
+		queryErr := tx.QueryRowContext(ctx, `SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`, name).
 			Scan(&currentOwner, &currentGeneration, &currentExpiresAt)
 		if queryErr != nil && !errors.Is(queryErr, sql.ErrNoRows) {
 			return false, nil, queryErr
@@ -1601,14 +1981,17 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 	}
 	var lease SchedulerLease
 	var storedGeneration int64
-	if err := tx.QueryRow(`SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, ownerID).
-		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt); err != nil {
+	var slotAware any
+	if err := tx.QueryRowContext(ctx, `SELECT name, owner_id, generation, acquired_at, expires_at, updated_at, COALESCE(slot_aware, 0) FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, ownerID).
+		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &slotAware); err != nil {
 		return false, nil, err
 	}
 	if storedGeneration <= 0 {
 		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
 	}
 	lease.Generation = uint64(storedGeneration)
+	lease.SlotAware = sqlBool(slotAware)
+	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
 	if err := tx.Commit(); err != nil {
 		return false, nil, err
 	}
@@ -1619,25 +2002,86 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 // ownership predicate prevents a delayed shutdown from expiring a successor's
 // lease after failover.
 func (s *SQLiteStore) ReleaseSchedulerLease(name string, ownerID string) error {
+	return s.ReleaseSchedulerLeaseContext(context.Background(), name, ownerID)
+}
+
+// ReleaseSchedulerLeaseContext is ReleaseSchedulerLease bounded by ctx, for a
+// caller that must not wait without limit for the lease row or a connection.
+func (s *SQLiteStore) ReleaseSchedulerLeaseContext(ctx context.Context, name string, ownerID string) error {
 	name = strings.TrimSpace(name)
 	ownerID = strings.TrimSpace(ownerID)
 	if name == "" || ownerID == "" {
 		return errors.New("scheduler lease name and owner_id are required")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Keep the row (and therefore its monotonic generation) while making it
 	// immediately eligible for takeover. A delayed release remains fenced by the
 	// exact owner predicate and cannot expire a successor's lease.
-	_, err := s.db.Exec(`UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`, name, ownerID)
+	query := `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`
+	if s.db.dialect == storeDialectPostgres {
+		slotAware := "0"
+		if slotAwareLeaseFromContext(ctx) {
+			slotAware = "1"
+		}
+		query += fmt.Sprintf(` AND set_config('apexload.slot_aware', '%s', true) = '%s'`, slotAware, slotAware)
+	}
+	_, err := s.db.leasePoolFor(name).ExecContext(ctx, query, name, ownerID)
 	return err
+}
+
+// SchedulerLeaseOwnerContext reports which owner token the lease row names
+// (found is false when there is no row), expired or not. It is a plain read on
+// the lease's own pool, bounded by ctx, and takes no lock.
+func (s *SQLiteStore) SchedulerLeaseOwnerContext(ctx context.Context, name string) (string, bool, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false, errors.New("scheduler lease name is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var ownerID string
+	err := s.db.leasePoolFor(name).QueryRowContext(ctx, `SELECT owner_id FROM scheduler_leases WHERE name = ?`, name).Scan(&ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return ownerID, true, nil
 }
 
 func (s *SQLiteStore) GetSchedulerLease(name string) (*SchedulerLease, error) {
 	var lease SchedulerLease
-	err := s.db.QueryRow(`SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ?`, name).Scan(&lease.Name, &lease.OwnerID, &lease.Generation, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
+	var slotAware any
+	err := s.db.QueryRow(`SELECT name, owner_id, generation, acquired_at, expires_at, updated_at, COALESCE(slot_aware, 0) FROM scheduler_leases WHERE name = ?`, name).
+		Scan(&lease.Name, &lease.OwnerID, &lease.Generation, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &slotAware)
 	if err != nil {
 		return nil, err
 	}
+	lease.SlotAware = sqlBool(slotAware)
 	return &lease, nil
+}
+
+// MaxExecutionLeaseGenerationContext returns the highest persisted execution
+// lease generation across Primary and all worker slots.
+func (s *SQLiteStore) MaxExecutionLeaseGenerationContext(ctx context.Context) (uint64, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("storage is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var maxGen int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`, ExecutionLeaseName).Scan(&maxGen); err != nil {
+		return 0, err
+	}
+	if maxGen <= 0 {
+		return 0, nil
+	}
+	return uint64(maxGen), nil
 }
 
 func scanScenarioSchedule(row scanner) (*ScenarioSchedule, error) {

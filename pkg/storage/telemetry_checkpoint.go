@@ -35,10 +35,16 @@ func (s *SQLiteStore) SaveTelemetryCheckpoint(w TelemetryCheckpointWrite) (bool,
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if w.Generation > 0 || w.LeaseOwnerID != "" || w.LeaseName != "" {
 		if w.Generation == 0 || w.LeaseOwnerID == "" || w.LeaseName == "" {
 			return false, nil
 		}
+		slot, slotErr := resolveFencedExecutionSlot(w.LeaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseTermHeldInTransaction(tx, s.db.dialect, w.LeaseName, w.LeaseOwnerID, w.Generation)
 		if err != nil || !held {
 			return false, err
@@ -65,11 +71,16 @@ func (s *SQLiteStore) SaveTelemetryCheckpoint(w TelemetryCheckpointWrite) (bool,
 	if err != nil || incarnation != w.RunIncarnation {
 		return false, nil
 	}
-	result, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = ?, telemetry_checkpoint_revision = ?
- WHERE id = ? AND COALESCE(ref_key, '') = ? AND COALESCE(project_id, '') = ?
+	updateQuery := `UPDATE tests SET telemetry_checkpoint_json = ?, telemetry_checkpoint_revision = ?
+ WHERE id = ? AND COALESCE(ref_key, '') = ? AND project_id = ?
  AND execution_generation = ? AND telemetry_checkpoint_revision < ? AND COALESCE(initial_provenance_json, '') = ?
- AND status IN `+executingRunStatusIn,
-		joinArgs([]any{w.Payload, w.Revision, w.ID, w.RefKey, w.ProjectID, int64(w.Generation), w.Revision, provenance}, executingRunStatusArgs)...)
+ AND status IN ` + executingRunStatusIn
+	updateArgs := joinArgs([]any{w.Payload, w.Revision, w.ID, w.RefKey, w.ProjectID, int64(w.Generation), w.Revision, provenance}, executingRunStatusArgs)
+	if expectedSlot != nil {
+		updateQuery += ` AND execution_slot = ?`
+		updateArgs = append(updateArgs, *expectedSlot)
+	}
+	result, err := tx.Exec(updateQuery, updateArgs...)
 	if err != nil {
 		return false, err
 	}
@@ -91,7 +102,7 @@ func (s *SQLiteStore) LoadTelemetryCheckpoint(id, refKey, projectID string, star
 	var revision int64
 	var stored time.Time
 	err := s.db.QueryRow(`SELECT start_time, COALESCE(telemetry_checkpoint_json, ''), telemetry_checkpoint_revision FROM tests
- WHERE id = ? AND COALESCE(ref_key, '') = ? AND COALESCE(project_id, '') = ?`, id, refKey, projectID).Scan(&stored, &raw, &revision)
+ WHERE id = ? AND COALESCE(ref_key, '') = ? AND project_id = ?`, id, refKey, projectID).Scan(&stored, &raw, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, nil
 	}

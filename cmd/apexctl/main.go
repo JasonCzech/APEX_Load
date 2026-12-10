@@ -27,6 +27,7 @@ import (
 var apexctlCommandHandlers = map[string]func(){
 	"run":          runTest,
 	"brief":        briefCmd,
+	"report":       reportCmd,
 	"ci":           ciCmd,
 	"script":       scriptCmd,
 	"status":       statusCmd,
@@ -155,7 +156,28 @@ func runTest() {
 			slaSummary = apiResult.SLASummary
 		}
 	} else {
-
+		if args.runtimeOverrides != nil && (args.runtimeOverrides.parsed.TransactionSLA != nil || len(args.runtimeOverrides.parsed.OverrideFields) > 0) {
+			filteredSLA := dsl.FilterTransactionSLAConfigByOverrideFields(args.runtimeOverrides.parsed.TransactionSLA, args.runtimeOverrides.parsed.OverrideFields)
+			if issues := dsl.ValidateTransactionSLAOverrideIssues(filteredSLA); len(issues) > 0 {
+				fmt.Fprintf(os.Stderr, "error: invalid transaction SLA overrides: %s\n", strings.Join(issues, "; "))
+				os.Exit(exitCodeUsageOrConfiguration)
+			}
+			resolvedSLA := dsl.ResolveTransactionSLAPolicy(
+				script.Config.TransactionSLA,
+				dsl.TransactionSLALayer{},
+				dsl.TransactionSLALayer{
+					Config:         args.runtimeOverrides.parsed.TransactionSLA,
+					OverrideFields: args.runtimeOverrides.parsed.OverrideFields,
+				},
+				nil,
+				nil,
+			)
+			script.Config.TransactionSLA = resolvedSLA.ToScriptConfig()
+			if issues := dsl.ValidateTransactionSLAConfigIssues(script.Config.TransactionSLA); len(issues) > 0 {
+				fmt.Fprintf(os.Stderr, "error: invalid transaction SLA overrides: %s\n", strings.Join(issues, "; "))
+				os.Exit(exitCodeUsageOrConfiguration)
+			}
+		}
 		eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error creating engine: %s\n", scrubCLIText(err.Error(), cliRedaction))
@@ -196,7 +218,10 @@ func runTest() {
 		out := map[string]any{
 			"status": testRunOutcome(args.api != "", apiTestStatus(apiResult), slaSummary != nil && slaSummary.Breached, runErr),
 		}
-		if slaSummary != nil && slaSummary.Evaluated {
+		if slaSummary != nil && slaSummary.Incomplete {
+			out["sla_incomplete"] = true
+		}
+		if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached) {
 			out["sla_evaluated"] = true
 			out["sla_breached"] = slaSummary.Breached
 			if len(slaSummary.Details) > 0 {
@@ -205,6 +230,12 @@ func runTest() {
 		}
 		if slaSummary != nil && len(slaSummary.TransactionRuleResults) > 0 {
 			out["transaction_rule_results"] = slaSummary.TransactionRuleResults
+		}
+		if slaSummary != nil && len(slaSummary.TransactionResponseTimeSLAResults) > 0 {
+			out["transaction_response_time_sla_results"] = slaSummary.TransactionResponseTimeSLAResults
+		}
+		if slaSummary != nil && len(slaSummary.MetricSLAResults) > 0 {
+			out["metric_sla_results"] = slaSummary.MetricSLAResults
 		}
 		if slaSummary != nil && slaSummary.Breached {
 			if runErr != nil {
@@ -310,14 +341,26 @@ func runTest() {
 			fmt.Println(line)
 		}
 	}
-	if slaSummary != nil && slaSummary.Evaluated {
-		status := "passing"
+	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || slaSummary.Incomplete || len(slaSummary.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(slaSummary.MetricSLAResults)) > 0) {
+		status := "not evaluated"
+		if slaSummary.Evaluated || slaSummaryJudgedMetricSLA(slaSummary) {
+			status = "passing"
+		}
+		if slaSummary.Incomplete {
+			status = "incomplete"
+		}
 		if slaSummary.Breached {
 			status = "breached"
 		}
 		fmt.Printf("  SLA:          %s\n", status)
 		for _, detail := range slaSummary.Details {
 			fmt.Printf("    - %s\n", detail)
+		}
+		for _, row := range slaSummary.TransactionResponseTimeSLAResults {
+			fmt.Printf("    - %s / %s: <= %.0f ms (>= %.6g%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+		}
+		for _, line := range metricSLAResultLines(slaSummary.MetricSLAResults) {
+			fmt.Printf("    - %s\n", line)
 		}
 	}
 	if evidenceErr != nil {
@@ -342,6 +385,11 @@ func apiTestStatus(result *ApiTestResult) string {
 // scrubRunError rebuilds a run error from its scrubbed text, keeping the
 // input or configuration classification that decides the exit code.
 func scrubRunError(err error, rc *engine.RedactionConfig) error {
+	var incomplete *slaIncompleteError
+	if errors.As(err, &incomplete) {
+		// Fixed text with no run data; its type decides exit 1.
+		return err
+	}
 	scrubbed := errors.New(scrubCLIText(err.Error(), rc))
 	var configurationErr *cliConfigurationError
 	if errors.As(err, &configurationErr) {
@@ -528,7 +576,9 @@ func parseRunArgs(args []string) runArgs {
 	} else if r.timeout == 0 {
 		r.browserPolicy = bp
 		r.journeyPolicy = jp
-		r.timeout = r.duration + 30*time.Minute
+		// The default also covers a finished run's SLA outcome that is still
+		// pending while its archive finalizes.
+		r.timeout = r.duration + 30*time.Minute + slaStatusPendingWait
 	} else {
 		r.browserPolicy = bp
 		r.journeyPolicy = jp
@@ -573,10 +623,11 @@ Commands:
   run       Execute a performance test
   ci        Run a CI performance gate locally or through a controller
   brief     Print a finished run's agent brief: verdict, reasons, findings (JSON, Markdown or CTRF)
+  report    Export a finished run's report (html, pdf, docx, pptx, csv) or list report definitions
   script    Validate or explain a JSON DSL script
   status    Print a test's current status + SLA verdict (exits 1 on breach/failure)
   wait      Block until a started test finishes, then report SLA verdict
-  archive   Inspect an archive (verify integrity; evidence captures a pinned final result)
+  archive   Export, import, verify, or capture evidence for a run archive
   record    Record a browser script with the embedded recorder (ranked selectors + side-car HAR)
   record-agent  Start the localhost browser recording bridge for a remote dashboard
   github    Inspect and run GitHub Enterprise sync/check workflows
@@ -599,7 +650,7 @@ Run Flags:
   --vusers, -v    Number of virtual users             [default: 10]
   --duration, -d  Test duration (e.g. 5m, 1h)         [default: 1m]
   --ramp-up, -r   Ramp-up period (e.g. 30s, 2m)       [default: 0s]
-	--timeout        API run wait timeout                 [default: duration + 30m]
+	--timeout        API run wait timeout                 [default: duration + 65m]
   --env, -env     Runtime variable override (k=v)     [repeatable]
   --base-url      Override scenario base URL at run time
   --api           Run via API instead of locally (e.g. http://localhost:8080)

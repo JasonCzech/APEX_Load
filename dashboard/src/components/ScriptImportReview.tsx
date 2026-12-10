@@ -7,7 +7,12 @@ import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable'
 import ImportParameterInventory from './ImportParameterInventory'
 import ImportSourceInventory from './ImportSourceInventory'
 import { ImportSettingsProvider, type SettingsResult } from './ImportSettingsContext'
-import { usePublishReviewedImportScript } from './importRightRailState'
+import {
+  type ImportReviewRailTone,
+  useImportReviewRailHost,
+  usePublishImportReviewRail,
+  usePublishReviewedImportScript,
+} from './importRightRailState'
 import { type MutableRefObject, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import {
@@ -24,7 +29,7 @@ import { importActionEntries } from './importReviewIssues'
 import ParameterizationReview from './ParameterizationReview'
 import { ImportTransportPanel } from './ImportTransportPanel'
 import ImportExistingScripts from './ImportExistingScripts'
-import type { ImportSaveChoices } from './importReimport'
+import { importMatchesIdentity, type ImportSaveChoices } from './importReimport'
 import SharedImportValues from './SharedImportValues'
 import { importDraftExpiryStatus, protectedImportExpiryLabel, type ReplacedImportSessions } from './protectedImportSession'
 import SecretBindingReview, {
@@ -286,6 +291,18 @@ interface ReviewProps {
   // Replaces the save button once the reviewed draft is already saved, so the
   // review offers the next step instead of explaining why saving is disabled.
   savedAction?: { label: string; onClick: () => void }
+  /** Host-managed tab list rendered inline on the left of the unified sticky top bar. */
+  externalTabs?: ReactNode
+  /** Programmatic tab focus request from an external toolbar control. */
+  requestedTab?: { tab: ImportReviewTab; revision: number } | null
+  /** Importer-specific save target controls offloaded to the right rail when hosted. */
+  extraSaveTargets?: ReactNode
+  /** Optional primitive signature for extraSaveTargets so rail updates stay memo-friendly. */
+  extraSaveTargetsKey?: string
+  /** Importer-specific conversion reference details offloaded to the right rail when hosted. */
+  extraReferenceContent?: ReactNode
+  /** Optional primitive signature for extraReferenceContent so rail updates stay memo-friendly. */
+  extraReferenceKey?: string
   children?: ReactNode
 }
 
@@ -293,7 +310,7 @@ export default function ScriptImportReview({
   title,
   reviewGeneration = 0,
   subtitle,
-  subtitleInline = false,
+  subtitleInline: _subtitleInline = false,
   hideHeaderActions = false,
   readinessMessage,
   showCredentials: requestedCredentials = true,
@@ -371,14 +388,28 @@ export default function ScriptImportReview({
   onEdit,
   editDisabledReason,
   savedAction,
+  externalTabs,
+  requestedTab,
+  extraSaveTargets,
+  extraSaveTargetsKey,
+  extraReferenceContent,
+  extraReferenceKey,
   children,
 }: Props) {
+  void _subtitleInline
+  const railHost = useImportReviewRailHost()
   const [settingsBusy, setSettingsBusy] = useState(false)
   const settingsBusyRef = useRef(false)
-  // Where the importer saves, offered here at the Save step.
+  // Where the importer saves, offered in the right rail when hosted (or inline when standalone).
   const importDestination = useImportDestination()
   const [activeReviewTab, setActiveReviewTab] = useState<ImportReviewTab>('review')
   usePublishReviewedImportScript(script, activeReviewTab === 'data' ? 'parameter-data' : 'imported-metadata')
+  const lastRequestedTabRevRef = useRef(0)
+  useEffect(() => {
+    if (!requestedTab || requestedTab.revision === lastRequestedTabRevRef.current) return
+    lastRequestedTabRevRef.current = requestedTab.revision
+    setActiveReviewTab(requestedTab.tab)
+  }, [requestedTab])
   const [sourceIssueFocus, setSourceIssueFocus] = useState<ImportSourceIssueFocus | null>(null)
   const sourceIssueFocusRevision = useRef(0)
   const focusIssueSource = (issue: GroupedImportWorkspaceIssue) => {
@@ -406,8 +437,7 @@ export default function ScriptImportReview({
   useEffect(() => {
     const hasScript = Boolean(script)
     if (hasScript && !hadScriptRef.current) {
-      reviewSummaryRef.current?.focus()
-      reviewSummaryRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+      reviewSummaryRef.current?.focus({ preventScroll: true })
     }
     hadScriptRef.current = hasScript
     setSourceIssueFocus(null)
@@ -667,41 +697,48 @@ export default function ScriptImportReview({
   const previewEntries = useMemo(() => importActionEntries(script), [script])
   const selectedPreviewAction = previewEntries.find(entry => entry.path === previewAction)
   const filteredPreviewEntries = previewEntries.filter(entry => `${entry.path} ${entry.action.name} ${entry.action.type}`.toLowerCase().includes(previewSearch.toLowerCase()))
+  const showPreviewToolbar = compactReview || tabbed
+  const dedicatedPreviewTab = tabbed || previewInitiallyOpen
   const preview = useMemo(() => {
     if (!showPreview) return null
-    if ((compactReview || (tabbed && !previewData)) && selectedPreviewAction) {
+    if (showPreviewToolbar && selectedPreviewAction) {
       return previewJSON(selectedPreviewAction.action, false)
     }
-    return previewJSON((compactReview || (tabbed && !previewData)) ? previewSection === 'all' ? { ...script, metadata: undefined } : { [previewSection]: script[previewSection as keyof ScriptDefinition] } : previewData ?? { script }, false)
-  }, [compactReview, tabbed, previewData, previewSection, script, selectedPreviewAction, showPreview])
-  const previewPane = preview ? (
-    <details className="script-import-review-preview" open={tabbed || previewInitiallyOpen}>
-      <summary>
-        <h4>{previewTitle}{compactReview || tabbed ? ' — read-only' : ''}</h4>
-      </summary>
-      {(compactReview || (tabbed && !previewData)) && <div className="lr-preview-toolbar import-review-toolbar"><label>Section<select value={previewSection} onChange={e => { setPreviewSection(e.target.value); setPreviewAction('') }}>{['all', 'config', 'parameters', 'data_sources', 'init', 'actions', 'teardown'].map(section => <option key={section} value={section}>{section}</option>)}</select></label><label>Find action<input type="search" autoComplete="off" value={previewSearch} onChange={e => { setPreviewSearch(e.target.value); setPreviewAction('') }} /></label><label>Jump to action<select value={previewAction} onChange={e => { setPreviewAction(e.target.value); if (e.target.value) setPreviewSection(e.target.value.split('[')[0]) }}><option value="">Section overview</option>{filteredPreviewEntries.slice(0, 500).map(entry => <option key={entry.path} value={entry.path}>{entry.path} · {entry.action.name || entry.action.type}</option>)}</select></label><span>{filteredPreviewEntries.length} matching actions{filteredPreviewEntries.length > 500 ? ' · showing first 500, refine search to see more' : ''}</span><CodeLineWrapToggle wrapLines={previewWrap} onChange={setPreviewWrap} /><button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewFocus(v => !v)}>{previewFocus ? 'Restore preview' : 'Expand preview'}</button></div>}
+    if (showPreviewToolbar && previewSection !== 'all') {
+      return previewJSON({ [previewSection]: script[previewSection as keyof ScriptDefinition] }, false)
+    }
+    if (!compactReview && previewData !== undefined) {
+      return previewJSON(previewData, false)
+    }
+    return previewJSON(showPreviewToolbar ? { ...script, metadata: undefined } : previewData ?? { script }, false)
+  }, [compactReview, previewData, previewSection, script, selectedPreviewAction, showPreview, showPreviewToolbar])
+  const previewInner = preview ? (
+    <>
+      {showPreviewToolbar && <div className="lr-preview-toolbar import-review-toolbar"><label>Section<select value={previewSection} onChange={e => { setPreviewSection(e.target.value); setPreviewAction('') }}>{['all', 'config', 'parameters', 'data_sources', 'init', 'actions', 'teardown'].map(section => <option key={section} value={section}>{section}</option>)}</select></label><label>Find action<input type="search" autoComplete="off" value={previewSearch} onChange={e => { setPreviewSearch(e.target.value); setPreviewAction('') }} /></label><label>Jump to action<select value={previewAction} onChange={e => { setPreviewAction(e.target.value); if (e.target.value) setPreviewSection(e.target.value.split('[')[0]) }}><option value="">Section overview</option>{filteredPreviewEntries.slice(0, 500).map(entry => <option key={entry.path} value={entry.path}>{entry.path} · {entry.action.name || entry.action.type}</option>)}</select></label><span>{filteredPreviewEntries.length} matching actions{filteredPreviewEntries.length > 500 ? ' · showing first 500, refine search to see more' : ''}</span><CodeLineWrapToggle wrapLines={previewWrap} onChange={setPreviewWrap} /><button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewFocus(v => !v)}>{previewFocus ? 'Restore preview' : 'Expand preview'}</button></div>}
       {preview.truncated && (
         <div className="script-import-review-preview-note" role="status">
           Preview truncated for browser performance. The on-screen view is partial. Select an individual action or download the complete review JSON. You can save a blocked draft without reviewing every action.
         </div>
       )}
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
-        setPreviewExportError('')
-        try {
-          const full = previewJSON(compactReview ? { script } : previewData ?? { script }, true)
-          if (full.truncated) throw new Error('The full review exceeds the export safety limit. No partial file was downloaded.')
-          const url = URL.createObjectURL(new Blob([full.text], { type: 'application/json' }))
-          const link = document.createElement('a')
-          link.href = url
-          link.download = `${(script.name || 'script').replace(/[^a-zA-Z0-9_.-]/g, '_')}.review.json`
-          link.click()
-          const revokeURL = URL.revokeObjectURL.bind(URL)
-          setTimeout(() => revokeURL(url), 1000)
-        } catch (error) {
-          setPreviewExportError(error instanceof Error ? error.message : 'Unable to export the review.')
-        }
-      }}>Download complete review JSON</button>
-      <p>The downloaded review JSON includes every generated action as converted. The on-screen view shows the selected section or action.</p>
+      <div className="script-import-review-preview-export-row">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+          setPreviewExportError('')
+          try {
+            const full = previewJSON(compactReview ? { script } : previewData ?? { script }, true)
+            if (full.truncated) throw new Error('The full review exceeds the export safety limit. No partial file was downloaded.')
+            const url = URL.createObjectURL(new Blob([full.text], { type: 'application/json' }))
+            const link = document.createElement('a')
+            link.href = url
+            link.download = `${(script.name || 'script').replace(/[^a-zA-Z0-9_.-]/g, '_')}.review.json`
+            link.click()
+            const revokeURL = URL.revokeObjectURL.bind(URL)
+            setTimeout(() => revokeURL(url), 1000)
+          } catch (error) {
+            setPreviewExportError(error instanceof Error ? error.message : 'Unable to export the review.')
+          }
+        }}>Download complete review JSON</button>
+        <span className="script-import-review-preview-caption">The downloaded review JSON includes every generated action as converted. The on-screen view shows the selected section or action.</span>
+      </div>
       {previewExportError && <p role="alert">{previewExportError}</p>}
       <LinkedCodePane
         value={preview.text}
@@ -712,6 +749,14 @@ export default function ScriptImportReview({
         wrapLines={previewWrap}
         searchQuery={previewSearch}
       />
+    </>
+  ) : null
+  const previewPane = preview ? (
+    <details className="script-import-review-preview" open={dedicatedPreviewTab || undefined}>
+      <summary>
+        <h4>{previewTitle}{dedicatedPreviewTab && (compactReview || tabbed) ? ' — read-only' : ''}</h4>
+      </summary>
+      {previewInner}
     </details>
   ) : null
   const sortedReviewSections = [...reviewSections].sort((a, b) => {
@@ -826,8 +871,14 @@ export default function ScriptImportReview({
   const protectedSessionLabel = protectedImportExpiryLabel(protectedImportSessionExpiresAt)
   const importDraftExpiry = importDraftExpiryStatus(importDraftExpiresAt)
   const importDraftExpired = importDraftExpiry?.expired === true
+  const importDraftUrgent = Boolean(
+    importDraftExpiry
+    && !importDraftExpired
+    && importDraftExpiresAt
+    && Number.isFinite(Date.parse(importDraftExpiresAt))
+    && Date.parse(importDraftExpiresAt) - Date.now() <= 5 * 60_000,
+  )
   const compactHeader = compactReview || tabbed
-  const showSubtitleInline = subtitleInline || (typeof subtitle === 'string' && /dry-run validation|nothing has been saved/i.test(subtitle))
   // A review that does not show credentials has no Credentials tab to badge
   // or link to: its host names where credentials are set up instead.
   const credentialsTabHidden = tabbed && !requestedCredentials
@@ -840,84 +891,237 @@ export default function ScriptImportReview({
     : actionableReviewIssues.some(issue => issue.severity === 'blocker' || issue.severity === 'error')
 
   const settingsEditorDisabled = credentialEditing || settingsDisabled || saving || reviewBusy || importDraftExpired || parameterizationApplying || sharedValuesApplying || transportApplying || credentialAction !== null
+  const statusHeadline = progress
+    ? progress.label
+    : readinessMessage || (hasReviewBlockers ? 'Import review has blockers. Resolve them before replay.' : 'Import review ready. Review blockers and warnings before saving.')
+  const readinessSummaryString = normalizedDiagnostics
+    ? `${reviewSummary.blocking_behaviors} blocking behaviors · ${reviewSummary.review_behaviors} behaviors requiring review · ${reviewSummary.unsupported_behaviors} unsupported behaviors · ${reviewSummary.warnings} warnings · ${reviewSummary.informational} informational findings`
+    : `${groupedReviewIssueCount} finding${groupedReviewIssueCount === 1 ? '' : 's'} · ${blockingIssueCount} blocking · ${warningIssueCount} warning${warningIssueCount === 1 ? '' : 's'} · ${noteIssueCount} note${noteIssueCount === 1 ? '' : 's'}`
+  const railTone: ImportReviewRailTone = savedAction
+    ? 'saved'
+    : hasReviewBlockers
+      ? 'blocked'
+      : warningIssueCount > 0 || (normalizedDiagnostics && reviewSummary.warnings > 0)
+        ? 'warning'
+        : 'ready'
+
+  const reimportDisabled = saving || reviewBusy || sharedValuesApplying || credentialAction !== null
+  const existingScriptsKey = existingScripts
+    ? `${existingScripts.labels.join('\0')}::${importMatchesIdentity(existingScripts.choices.matches)}::${existingScripts.labels.map((_, index) => existingScripts.choices.choiceFor(index)).join(',')}`
+    : ''
+  const reimportControl = existingScripts?.choices.hasMatches
+    ? <ImportExistingScripts choices={existingScripts.choices} labels={existingScripts.labels} disabled={reimportDisabled} />
+    : null
+
+  const offloadToRail = railHost.hosted
+  const railReviewVisible = offloadToRail && railHost.reviewPanelVisible
+  const showInlineWhenCollapsed = !railReviewVisible
+  const credentialRecoveryMessage = 'Project-secret values configured during this review remain in Project Secrets independently of script saving. If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.'
+  const hasReferencePayload = Boolean(
+    (showOriginalDiagnostics && conversionNotes.length > 0)
+    || extraReferenceContent
+    || onSettingsApplied,
+  )
+
+  const conversionNotesKey = showOriginalDiagnostics
+    ? conversionNotes.map(note => `${note.id}:${note.title}:${note.description || ''}`).join('\0')
+    : ''
+  const latestOnCredentialSetupRef = useRef(onCredentialSetup)
+  latestOnCredentialSetupRef.current = onCredentialSetup
+
+  usePublishImportReviewRail('base', offloadToRail ? {
+    active: true,
+    activeReviewTab,
+    readiness: {
+      tone: railTone,
+      headline: statusHeadline,
+      summaryText: tabbed ? readinessSummaryString : undefined,
+      blockers: blockingIssueCount,
+      warnings: warningIssueCount,
+      notes: noteIssueCount,
+      credentialsToConfigure: credentialSetupCount,
+      preservedCredentials: preservedCredentialCount,
+      keptAsRecordedCredentials: keptAsRecordedCredentialCount,
+      requiredDataCount,
+      optionalDataCount,
+      onSelectCredentials: credentialsTabHidden
+        ? (onCredentialSetup ? () => latestOnCredentialSetupRef.current?.() : undefined)
+        : () => setActiveReviewTab('credentials'),
+      onSelectData: () => setActiveReviewTab('data'),
+      onSelectReview: () => setActiveReviewTab('review'),
+    },
+    sessionExpiry: importDraftExpiry
+      ? {
+          label: compactReview && !importDraftExpiry.expired
+            ? `Draft repair session expires ${formatDateTime(importDraftExpiresAt!, { seconds: true })}.`
+            : importDraftExpiry.label,
+          expired: importDraftExpiry.expired,
+          urgent: importDraftUrgent,
+        }
+      : null,
+    protectedSessionNote: protectedSessionLabel
+      ? `${protectedSessionLabel} Review this draft before the session expires. If it expires, inspect the source again before saving.`
+      : null,
+    credentialRecoveryNote: projectSecretsConfiguredForReview ? credentialRecoveryMessage : null,
+    destination: importDestination && onSave && !savedAction ? importDestination : null,
+    extraTargets: (reimportControl || extraSaveTargets) ? <>{reimportControl}{extraSaveTargets}</> : null,
+    saveDisabledReason: visibleSaveDisabledReason || null,
+    referenceSection: hasReferencePayload
+      ? {
+          notes: showOriginalDiagnostics && conversionNotes.length > 0 ? conversionNotes : undefined,
+          extraContent: (extraReferenceContent || onSettingsApplied)
+            ? <>{extraReferenceContent}{onSettingsApplied && <ImportSourceInventory script={script} />}</>
+            : undefined,
+        }
+      : null,
+  } : null, [
+    offloadToRail,
+    activeReviewTab,
+    railTone,
+    statusHeadline,
+    readinessSummaryString,
+    normalizedDiagnostics,
+    blockingIssueCount,
+    warningIssueCount,
+    noteIssueCount,
+    credentialSetupCount,
+    preservedCredentialCount,
+    keptAsRecordedCredentialCount,
+    requiredDataCount,
+    optionalDataCount,
+    credentialsTabHidden,
+    Boolean(onCredentialSetup),
+    compactReview,
+    importDraftExpiresAt,
+    importDraftExpiry?.label,
+    importDraftExpiry?.expired,
+    importDraftUrgent,
+    protectedSessionLabel,
+    projectSecretsConfiguredForReview,
+    importDestination,
+    Boolean(onSave),
+    Boolean(savedAction),
+    existingScriptsKey,
+    reimportDisabled,
+    extraSaveTargetsKey ?? Boolean(extraSaveTargets),
+    visibleSaveDisabledReason,
+    hasReferencePayload,
+    showOriginalDiagnostics,
+    conversionNotesKey,
+    extraReferenceKey ?? Boolean(extraReferenceContent),
+    Boolean(onSettingsApplied),
+    script,
+  ])
+
+  const actionsInStickyBar = offloadToRail && (tabbed || Boolean(externalTabs))
+  const reviewActionsNode = !hideHeaderActions ? (
+    <div className="script-import-review-actions">
+      {offloadToRail && !railReviewVisible && importDestination && onSave && !savedAction && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm script-import-review-destination-pill"
+          onClick={railHost.openRailReview}
+          title="Open Review & save companion panel to change destination folder"
+        >
+          Folder: {railHost.destinationLabel || 'Project root'}
+        </button>
+      )}
+      {onEdit && (
+        <button
+          // In the importer, opening the draft is the step's one primary.
+          className={compactReview ? 'btn btn-primary' : 'btn btn-secondary'}
+          onClick={() => { void runAction('edit') }}
+          disabled={Boolean(editDisabledReason) || credentialEditing || settingsBusy || importDraftExpired || parameterizationApplying || sharedValuesApplying || transportApplying || reviewBusy || !credentialsValid || credentialHandlerUnavailable || credentialAction !== null}
+          title={editDisabledReason ? editDisabledReason : importDraftExpired
+            ? 'Re-run the import to obtain a fresh credential-preserving draft before editing.'
+            : !credentialsValid
+              ? 'Enter valid secret reference names before editing this draft.'
+              : undefined}
+        >
+          {credentialAction === 'edit' ? 'Preparing editor…' : progress?.action === 'edit' ? 'Saving and opening…' : compactReview ? editLabel : resolvedEditLabel}
+        </button>
+      )}
+      {savedAction ? (
+        <button type="button" className="btn btn-primary" onClick={savedAction.onClick}>{savedAction.label}</button>
+      ) : onSave && (
+        <button
+          className={compactReview && onEdit ? 'btn btn-secondary' : 'btn btn-primary'}
+          onClick={() => { void runAction('save') }}
+          disabled={credentialEditing || settingsBusy || importDraftExpired || saving || saveDisabled || parameterizationApplying || sharedValuesApplying || transportApplying || reviewBusy || !credentialsValid || credentialHandlerUnavailable || credentialAction !== null}
+          aria-describedby={visibleSaveDisabledReason ? saveDisabledReasonId : undefined}
+          title={importDraftExpired
+            ? 'Re-run the import to obtain a fresh credential-preserving draft before saving.'
+            : visibleSaveDisabledReason || undefined}
+        >
+          {saving && progress?.action !== 'edit' ? 'Saving…' : credentialAction === 'save' ? 'Preparing credentials…' : (compactReview || tabbed) ? saveLabel : resolvedSaveLabel}
+        </button>
+      )}
+    </div>
+  ) : null
+
+  const SuggestionsWrapper = offloadToRail ? 'div' : 'details'
+  const suggestionsProps = offloadToRail
+    ? { className: 'import-review-suggestions import-review-suggestions-flat' }
+    : { className: 'import-review-suggestions', open: tabbed || !compactReview }
+
   const content = (
-    <div className={`script-import-review ${compactHeader ? 'script-import-review-compact' : ''}`}>
+    <div className={`script-import-review ${compactHeader ? 'script-import-review-compact' : ''}${offloadToRail ? ' script-import-review-hosted' : ''}`}>
+      {externalTabs && (
+        <div className={`import-review-topbar${reviewActionsNode ? ' has-actions' : ''}`}>
+          {externalTabs}
+          {actionsInStickyBar && reviewActionsNode && <div className="import-review-topbar-actions">{reviewActionsNode}</div>}
+        </div>
+      )}
       <div className="script-import-review-header" tabIndex={-1} ref={reviewSummaryRef}>
-        <p role="status">{progress ? <><span className="spinner" aria-hidden="true" /> {progress.label}</> : readinessMessage || (hasReviewBlockers ? 'Import review has blockers. Resolve them before replay.' : 'Import review ready. Review blockers and warnings before saving.')} {' '}
+        <p role="status">{progress ? <><span className="spinner" aria-hidden="true" /> {progress.label}</> : statusHeadline} {' '}
           {!compactHeader && <>{(script.init?.length || 0) + (script.actions?.length || 0) + (script.teardown?.length || 0)} total actions
           {' '}({script.init?.length || 0} initialization, {script.actions?.length || 0} main, {script.teardown?.length || 0} teardown).</>}
         </p>
-        <div>
-          <h3 className={compactHeader ? 'script-import-review-context' : undefined}>{title}</h3>{subtitle && (compactHeader && !showSubtitleInline ? <details><summary>Save & editor behavior</summary><p>{subtitle}</p></details> : <p>{subtitle}</p>)}
+        <div className="script-import-review-title-line">
+          <h3 className={compactHeader ? 'script-import-review-context' : undefined}>{title}</h3>
+          {subtitle && <p className="script-import-review-subtitle">{subtitle}</p>}
         </div>
-        {!hideHeaderActions && (
-        <div className="script-import-review-actions">
-          {onEdit && (
-            <button
-              // In the importer, opening the draft is the step's one primary.
-              className={compactReview ? 'btn btn-primary' : 'btn btn-secondary'}
-              onClick={() => { void runAction('edit') }}
-              disabled={Boolean(editDisabledReason) || credentialEditing || settingsBusy || importDraftExpired || parameterizationApplying || sharedValuesApplying || transportApplying || reviewBusy || !credentialsValid || credentialHandlerUnavailable || credentialAction !== null}
-              title={editDisabledReason ? editDisabledReason : importDraftExpired
-                ? 'Re-run the import to obtain a fresh credential-preserving draft before editing.'
-                : !credentialsValid
-                  ? 'Enter valid secret reference names before editing this draft.'
-                  : undefined}
-            >
-              {credentialAction === 'edit' ? 'Preparing editor…' : progress?.action === 'edit' ? 'Saving and opening…' : compactReview ? editLabel : resolvedEditLabel}
-            </button>
-          )}
-          {savedAction ? (
-            <button type="button" className="btn btn-primary" onClick={savedAction.onClick}>{savedAction.label}</button>
-          ) : onSave && (
-            <button
-              className={compactReview && onEdit ? 'btn btn-secondary' : 'btn btn-primary'}
-              onClick={() => { void runAction('save') }}
-              disabled={credentialEditing || settingsBusy || importDraftExpired || saving || saveDisabled || parameterizationApplying || sharedValuesApplying || transportApplying || reviewBusy || !credentialsValid || credentialHandlerUnavailable || credentialAction !== null}
-              aria-describedby={visibleSaveDisabledReason ? saveDisabledReasonId : undefined}
-              title={importDraftExpired
-                ? 'Re-run the import to obtain a fresh credential-preserving draft before saving.'
-                : visibleSaveDisabledReason || undefined}
-            >
-              {saving && progress?.action !== 'edit' ? 'Saving…' : credentialAction === 'save' ? 'Preparing credentials…' : (compactReview || tabbed) ? saveLabel : resolvedSaveLabel}
-            </button>
-          )}
-        </div>
-        )}
+        {!actionsInStickyBar && reviewActionsNode}
       </div>
 
-      {importDestination && onSave && !savedAction && (
+      {!offloadToRail && importDestination && onSave && !savedAction && (
         <div className="script-import-review-destination">{importDestination}</div>
       )}
 
       {visibleSaveDisabledReason && (
-        <div id={saveDisabledReasonId} className="script-import-review-save-disabled-reason" role="status">
+        <div
+          id={saveDisabledReasonId}
+          className={railReviewVisible ? 'sr-only' : 'script-import-review-save-disabled-reason'}
+          role="status"
+        >
           <strong>Why saving is unavailable:</strong> {visibleSaveDisabledReason}
         </div>
       )}
 
-      {protectedSessionLabel && (
+      {showInlineWhenCollapsed && protectedSessionLabel && (
         <div className="script-import-review-session" role="status">
           {protectedSessionLabel} Review this draft before the session expires. If it expires, inspect the source again before saving.
         </div>
       )}
 
-      {importDraftExpiry && (
+      {importDraftExpiry && (showInlineWhenCollapsed || importDraftExpired || importDraftUrgent) && (
         <div className="script-import-review-session" role={importDraftExpiry.expired ? 'alert' : 'status'}>
           {compactReview && !importDraftExpiry.expired ? `Draft repair session expires ${formatDateTime(importDraftExpiresAt!, { seconds: true })}.` : importDraftExpiry.label}
         </div>
       )}
 
-      {projectSecretsConfiguredForReview && (
+      {showInlineWhenCollapsed && projectSecretsConfiguredForReview && (
         <div className="script-import-review-session script-import-review-credential-recovery" role="status">
-          Project-secret values configured during this review remain in Project Secrets independently of script saving.
-          {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
+          {credentialRecoveryMessage}
         </div>
       )}
 
-      {tabbed && <div className="import-review-readiness" role="status">
+      {offloadToRail && tabbed && normalizedDiagnostics && readinessSummaryString && (
+        <span className="sr-only" role="group" aria-label="JMeter review summary">{readinessSummaryString}</span>
+      )}
+      {!offloadToRail && tabbed && <div className="import-review-readiness" role="status">
         {normalizedDiagnostics
-          ? <span role="group" aria-label="JMeter review summary">{reviewSummary.blocking_behaviors} blocking behaviors · {reviewSummary.review_behaviors} behaviors requiring review · {reviewSummary.unsupported_behaviors} unsupported behaviors · {reviewSummary.warnings} warnings · {reviewSummary.informational} informational findings</span>
+          ? <span role="group" aria-label="JMeter review summary">{readinessSummaryString}</span>
           : <span><strong>{groupedReviewIssueCount}</strong> finding{groupedReviewIssueCount === 1 ? '' : 's'} · {blockingIssueCount} blocking · {warningIssueCount} warning{warningIssueCount === 1 ? '' : 's'} · {noteIssueCount} note{noteIssueCount === 1 ? '' : 's'}</span>}
         {credentialSetupCount > 0 && credentialLink(<><strong>{credentialSetupCount}</strong> credential binding{credentialSetupCount === 1 ? '' : 's'} to configure</>)}
         {preservedCredentialCount > 0 && credentialLink(<><strong>{preservedCredentialCount}</strong> preserved credential{preservedCredentialCount === 1 ? '' : 's'} to review</>)}
@@ -968,13 +1172,13 @@ export default function ScriptImportReview({
 
       </ImportCredentialPlacement>
 
-      {showOriginalDiagnostics && conversionNotes.length > 0 && <details className="script-import-review-original-diagnostics" hidden={tabbed && activeReviewTab !== 'review'}><summary>Conversion reference ({conversionNotes.length})</summary><p>Technical converter notes are retained here for traceability. Actionable findings are grouped in Resolve import issues above.</p><ul>{conversionNotes.map(note => <li key={note.id}><strong>{note.title}:</strong> {note.description}</li>)}</ul></details>}
+      {showInlineWhenCollapsed && showOriginalDiagnostics && conversionNotes.length > 0 && <details className="script-import-review-original-diagnostics" hidden={tabbed && activeReviewTab !== 'review'}><summary>Conversion reference ({conversionNotes.length})</summary><p>Technical converter notes are retained here for traceability. Actionable findings are grouped in Resolve import issues above.</p><ul>{conversionNotes.map(note => <li key={note.id}><strong>{note.title}:</strong> {note.description}</li>)}</ul></details>}
 
       <div hidden={!showDataReview}>
       {tabbed && onSettingsApplied && <ImportParameterInventory script={script} allocationPreview={!hostAllocationPreview} />}
       {dataContent}
       {tabbed && !onSettingsApplied && !dataContent && !sharedValues?.candidates?.length && !hasParameterizationReview && <p className="import-review-empty">No editable data substitutions were reported. Review unresolved variables in Review and configure their producers in the Visual Editor.</p>}
-      {((onSharedValuesApplied && !!sharedValues?.candidates?.length) || hasParameterizationReview) && <details className="import-review-suggestions" open={tabbed || !compactReview}><summary>Suggested changes</summary>
+      {((onSharedValuesApplied && !!sharedValues?.candidates?.length) || hasParameterizationReview) && <SuggestionsWrapper {...suggestionsProps}>{!offloadToRail && <summary>Suggested changes</summary>}
       {sharedValues && onSharedValuesApplied && (sharedValues.candidates?.length ?? 0) > 0 && (
         <SharedImportValues
           guided={compactReview}
@@ -1008,7 +1212,7 @@ export default function ScriptImportReview({
         />
       )}
 
-      </details>}
+      </SuggestionsWrapper>}
       </div>
 
       {showPreview && previewPane}
@@ -1018,12 +1222,12 @@ export default function ScriptImportReview({
           {previewAside}
         </div>
       )}
-      {showPreviewAside && onSettingsApplied && <ImportSourceInventory script={script} />}
+      {showInlineWhenCollapsed && showPreviewAside && onSettingsApplied && <ImportSourceInventory script={script} />}
     </div>
   )
-  const reimportControl = existingScripts?.choices.hasMatches
-    ? <ImportExistingScripts choices={existingScripts.choices} labels={existingScripts.labels} disabled={saving || reviewBusy || sharedValuesApplying || credentialAction !== null} />
-    : null
-  const reviewContent = tabbed ? <>{reimportControl}{batchControls}<ImportReviewTabs active={activeReviewTab} onChange={setActiveReviewTab} visibleTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} counts={{ review: groupedReviewIssueCount, ...(credentialsTabHidden ? {} : { credentials: secretBindingRequirements.length }) }}>{content}</ImportReviewTabs></> : <>{reimportControl}{content}</>
+  const inlineReimport = !railReviewVisible ? reimportControl : null
+  const reviewContent = tabbed
+    ? <>{inlineReimport}{batchControls}<ImportReviewTabs active={activeReviewTab} onChange={setActiveReviewTab} visibleTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} counts={{ review: groupedReviewIssueCount, ...(credentialsTabHidden ? {} : { credentials: secretBindingRequirements.length }) }} actions={actionsInStickyBar ? reviewActionsNode : undefined}>{content}</ImportReviewTabs></>
+    : <>{inlineReimport}{content}</>
   return <ImportSourceIssueFocusContext.Provider value={sourceIssueFocus}><ImportSettingsProvider script={script} identity={settingsScript ? undefined : settingsIdentity} importSessionId={settingsScript ? undefined : settingsImportSessionId} disabled={settingsEditorDisabled} onApplied={onSettingsApplied} onBusyChange={handleReviewSettingsBusyChange}>{reviewContent}</ImportSettingsProvider></ImportSourceIssueFocusContext.Provider>
 }

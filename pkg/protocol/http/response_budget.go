@@ -2,10 +2,76 @@ package http
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"sync/atomic"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
+
+func canStreamDiscardResponseBody(
+	ctx context.Context,
+	h *HTTP,
+	action *protocol.Action,
+	resp *http.Response,
+	cacheHit bool,
+	isEventStream bool,
+	llmActive bool,
+	hasHARRecorder bool,
+	wantResources bool,
+) bool {
+	if h == nil || action == nil || resp == nil || cacheHit || isEventStream || llmActive || hasHARRecorder || wantResources {
+		return false
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+		return false
+	}
+	if !action.DiscardResponseBodyOnSuccess || action.CaptureMessageDetail || action.CaptureResourceDetails {
+		return false
+	}
+	if h.cache != nil || h.captureNetworkTrace || h.captureCorrelationEvidence || h.dataFormattingAutoDetect || len(h.dataFormattingChain) > 0 {
+		return false
+	}
+	if len(action.Extractors) > 0 || len(h.contentChecks) > 0 {
+		return false
+	}
+	if ctx != nil && ctx.Value(verificationContextKey{}) != nil {
+		return false
+	}
+	if h.shouldParseHTML(resp.Header) {
+		return false
+	}
+	for _, assertion := range action.Assertions {
+		if assertion.LegacyHTMLCheck && !h.outcome.legacyChecks {
+			continue
+		}
+		if assertionNeedsResponseBody(assertion) {
+			return false
+		}
+	}
+	explicit, _ := ParseExplicitResources(action.Params)
+	return len(explicit) == 0
+}
+
+type responseCaptureBudgetError struct {
+	limit int64
+}
+
+func (e *responseCaptureBudgetError) Error() string {
+	limit := maxHTTPResponseCaptureBytes
+	if e != nil && e.limit > 0 {
+		limit = e.limit
+	}
+	return fmt.Sprintf("HTTP response capture memory budget (%d bytes) exhausted", limit)
+}
+
+func isResponseCaptureBudgetExhausted(err error) bool {
+	var target *responseCaptureBudgetError
+	return errors.As(err, &target)
+}
 
 // maxHTTPResponseCaptureBytes bounds response bytes concurrently retained by
 // all HTTP VUsers in this process. Per-response limits alone do not prevent
@@ -76,7 +142,7 @@ func (l *responseCaptureLease) exhaustedError() error {
 	if l != nil && l.budget != nil && l.budget.limit > 0 {
 		limit = l.budget.limit
 	}
-	return fmt.Errorf("HTTP response capture memory budget (%d bytes) exhausted", limit)
+	return &responseCaptureBudgetError{limit: limit}
 }
 
 func (w *responseCaptureWriter) Write(content []byte) (int, error) {

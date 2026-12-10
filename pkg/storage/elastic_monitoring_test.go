@@ -114,8 +114,8 @@ func TestElasticCollectorSourceDefaultsExecutionFromConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	collector.AllowedMetricPacks = append(collector.AllowedMetricPacks, "elastic")
-	if err = s.SaveMonitoringCollector(collector); err != nil {
-		t.Fatal(err)
+	if ok, err := s.PatchMonitoringCollector(collector.ID, collector.ProjectID, nil, nil, nil, &collector.AllowedMetricPacks); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {

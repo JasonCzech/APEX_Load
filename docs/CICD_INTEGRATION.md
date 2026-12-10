@@ -61,7 +61,111 @@ apexctl run --script order-flow.json \
 ```
 
 CLI flags take precedence over script-declared goals (see
-`cmd/apexctl/sla.go:mergeGoalConfigs`).
+`cmd/apexctl/sla.go:mergeGoalConfigs`). Scripts may also define per-transaction
+response-time SLAs in `config.transaction_sla` (`default_threshold_ms`,
+`default_required_met_pct`, `transactions.<name>`), which apply in both local
+`apexctl` runs and controller runs, can be overridden per run with
+`--runtime-overrides`, and appear in `transaction_response_time_sla_results`.
+
+### Metric SLAs
+
+Controller runs are also judged by **metric SLAs**: pass/fail limits on route latency
+and on monitored metrics (Prometheus, Dynatrace, Elastic and collector host packs),
+judged once when the run ends. The deployment's system defaults
+([Settings → Metric SLAs](#/settings?setting=metric-slas)) apply to every run,
+pipeline runs included, so a run with no thresholds of its own can be failed by one.
+A local `apexctl run` (no controller) has neither route probes nor monitors and is
+never judged by them. The user guide's
+[Metric SLAs](APPLICATION_USER_GUIDE.md#building-a-scenario) section describes the model.
+
+`apexctl ci run --metric-slas-file <path>` adds a layer for one run, in controller
+mode only. The file is one JSON object (at most 256 KiB; unknown fields are refused):
+
+```json
+{
+  "overrides": {
+    "sla-3f9a1c0b7d2e": { "threshold": 150 },
+    "sla-8b41e6a09c57": { "disabled": true }
+  },
+  "additional": [
+    {
+      "id": "checkout-queue-depth",
+      "family": "monitor",
+      "metric": "queue_depth",
+      "unit": "count",
+      "statistic": "max",
+      "comparator": "lte",
+      "threshold": 500,
+      "severity": "fail",
+      "enabled": true
+    }
+  ]
+}
+```
+
+`overrides` is keyed by a system default's id and can set `disabled`, `threshold`,
+`comparator` and `severity`. Read the ids from `defaults[].id` in
+`GET /api/v1/projects/{id}/metric-slas`; the dashboard does not show them. An id that
+matches no default is ignored without an error, so a mistyped id changes nothing.
+
+`additional` holds the run's own SLAs:
+
+- `id` is required: 1 to 64 characters of `a-z`, `0-9`, `_` or `-`.
+- `enabled` must be sent as `true`. `apexctl` refuses a file that omits it; a direct
+  API request that omits it is accepted and the SLA is not applied.
+- `family` is `network_latency` or `monitor`, `statistic` is `avg`, `min` or `max`,
+  `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`, and `severity` is `fail` or
+  `warning`.
+- A `network_latency` SLA uses a route latency metric with its own unit (`ms`, or
+  `percent` for `probe_success_pct`) and cannot carry `source_id` or `pack`.
+- Optional fields are `name`, `source_id` (one attached monitor), `pack`,
+  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95),
+  `start_offset_seconds` and `end_offset_seconds`. Both offsets count seconds from the
+  start of load and bound the judged window, so the end offset must be greater than
+  the start offset; it does not trim the tail of the run.
+
+A `monitor` SLA in `additional` needs monitors: the request is refused with a 400 when
+run monitoring is off for the project, or when its `source_id` is not in the request's
+`--monitor-bindings-file`. With monitoring on but nothing attached that reports the
+metric, a fail-severity SLA cannot be judged and the run ends `monitoring_incomplete`.
+
+The same object is `goals.metric_slas` on `POST /api/v1/ci/runs`.
+
+| Result | CI outcome | `apexctl ci run` exit |
+| --- | --- | --- |
+| A fail-severity SLA breached | `sla_breached` | 1 |
+| A fail-severity SLA could not be judged (missing or thin evidence) and nothing breached | `monitoring_incomplete` | 3 |
+| A warning-severity SLA breached or could not be judged | no effect, except under `require_sla` (below) | — |
+| A system default that did not apply to the run | ignored | — |
+
+Three rules follow from the layering:
+
+- **`require_sla`.** A system default alone does not satisfy `goals.require_sla`. An
+  enabled SLA in `additional` lets the request through; overrides alone do not. The
+  run still needs one of its own criteria judged: a run whose only criteria were not
+  judged (a warning-severity added SLA that could not be evaluated, for example) ends
+  `execution_error`, exit 3.
+- **An added SLA that reuses a default's id is set aside**, not rejected: the default
+  judges the run and the added SLA is never evaluated. A `require_sla` request whose
+  added SLAs are all set aside this way, and that has no other threshold, is refused
+  with a 400.
+- **Route latency on distributed runs.** A distributed run records no route latency
+  probes today. A default route latency SLA is not applicable to it; an added
+  fail-severity one cannot be judged and ends `monitoring_incomplete`.
+
+Results appear as `metric_sla_results` in the CI run response and in
+`--json`/`--format json` output, as lines under "Monitoring criteria:" in the GitHub
+Check, under "Metric SLAs" in the step summary, and in JUnit as one testcase per SLA that applied
+(`metric_sla: <sentence> [<id>]`): a breach is a failure (`SLABreach`), a fail-severity
+SLA that was not evaluated is an error (`SLANotEvaluated`), a warning passes with a
+note, and a warning-severity SLA that was not evaluated is skipped.
+
+`apexctl run --api`, `apexctl status` and `apexctl wait` read the run's SLA status
+from `GET /api/v1/tests/{id}/sla-status`. While a finished run's archive is being
+finalized that endpoint answers 503 with `code: sla_status_pending`; `run` and `wait`
+keep waiting (up to 35 minutes from the first pending answer) and `status` exits 3 so you can
+check again. When the run's acceptance evidence is incomplete the status carries
+`sla_incomplete: true`, and all three commands exit 1.
 
 ### Per-run runtime overrides
 

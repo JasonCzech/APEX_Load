@@ -1,0 +1,54 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "load": "continuous",
+  "load_recovers": true,
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "sources_may_change": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-01T04:03:53.309+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-01T03:43:06.664923346Z",
+   "id": "sha256:2263c3eee277a84bdc0c6ed177fda038475fb6ed72cafb49f8e50163bbfff2d0",
+   "tag": "apexload-halab-controller:68daa63d6"
+  },
+  "generator": {
+   "created": "2026-12-01T03:45:03.938423595Z",
+   "id": "sha256:e74afe868383116692ac5a0ec8a758b75f2e3a3a9ca9faa1f472a9f80278edbf",
+   "tag": "apexload-halab-generator:68daa63d6"
+  }
+ },
+ "instance": 4,
+ "load": {
+  "duration": 300,
+  "fault_at": 30,
+  "groups": 3,
+  "quiet": 45,
+  "tolerate_generator_loss": true,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "H0T",
+ "seed": 20261127,
+ "started_utc": "2026-12-01T03:52:54.073+00:00",
+ "t0": 1796097205.17749,
+ "test_id": "fddc0607-0149-4f0f-9243-f503492ae380",
+ "title": "Generator SIGKILL under a live leader (loss tolerated, one spare generator)",
+ "tooling_commit": "68daa63d6",
+ "tooling_dirty": true,
+ "tooling_sha256": "cef0ee38cfb67aaf"
+}

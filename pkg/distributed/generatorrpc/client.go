@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pb "github.com/jasonczech/apexload/api/proto"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/internal/grpcclient"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -238,16 +239,19 @@ type MetricsBatch struct {
 	// PhaseSketchVersion is 1 when the fleet, transaction and action
 	// aggregates carry PhaseSketches; 0 from an older generator, whose
 	// per-phase percentiles are unknown.
-	PhaseSketchVersion         uint32
-	PropertyMetrics            []MetricAggregate
-	RegionMetrics              []MetricAggregate
-	Browser                    *BrowserMetrics
-	BrowserByDevice            []BrowserDeviceMetrics
-	Groups                     []GroupMetric
-	LifecycleState             string
-	LifecycleError             string
-	Telemetry                  *MetricsTelemetry
-	TransactionResponseTimeSLA []TransactionResponseTimeSLACompliance
+	PhaseSketchVersion          uint32
+	TransactionSLACountsVersion uint32
+	SLAEligible                 *int64
+	SLAMissed                   *int64
+	PropertyMetrics             []MetricAggregate
+	RegionMetrics               []MetricAggregate
+	Browser                     *BrowserMetrics
+	BrowserByDevice             []BrowserDeviceMetrics
+	Groups                      []GroupMetric
+	LifecycleState              string
+	LifecycleError              string
+	Telemetry                   *MetricsTelemetry
+	TransactionResponseTimeSLA  []TransactionResponseTimeSLACompliance
 	// HTTPVersionMix is the generator's run-to-date HTTP version mix; nil
 	// from older generators or before any HTTP action.
 	HTTPVersionMix              *protocol.HTTPVersionMix
@@ -284,6 +288,7 @@ type TransactionResponseTimeSLACompliance struct {
 	Group                string
 	Transaction          string
 	ThresholdMs          float64
+	RequiredMetPct       float64
 	TotalCount           int64
 	EligibleSuccessCount int64
 	ExcludedErrorCount   int64
@@ -427,6 +432,8 @@ type MetricAggregate struct {
 	// percentiles, kept for the fleet, transaction and action aggregates of a
 	// batch with PhaseSketchVersion 1; nil means unknown.
 	PhaseSketches *engine.PhaseSketches
+	SLAEligible   *int64
+	SLAMissed     *int64
 	// PercentileQuality is set where a controller merges aggregates, when
 	// their percentiles could not come from a merged sketch. It is never
 	// sent.
@@ -876,6 +883,7 @@ type generatorClockEstimate struct {
 const (
 	coordinatedStartClockEstimateMaxAge         = 5 * time.Minute
 	coordinatedStartClockEstimateMaxUncertainty = 250 * time.Millisecond
+	maxCoordinatedStartClockProbeSamples        = 3
 )
 
 type MetricsStream struct {
@@ -948,6 +956,15 @@ func (c *Client) Retain() (*Client, error) {
 	c.connection.refs++
 	c.connection.mu.Unlock()
 	return &Client{conn: c.conn, rpc: c.rpc, connection: c.connection}, nil
+}
+
+// ResetConnectBackoff makes a channel waiting out its reconnect backoff try
+// again now, so a caller retrying on codes.Unavailable reaches a peer that has
+// just come back instead of waiting for the next backoff step.
+func (c *Client) ResetConnectBackoff() {
+	if c != nil && c.conn != nil {
+		c.conn.ResetConnectBackoff()
+	}
 }
 
 func (c *Client) Close() error {
@@ -1298,10 +1315,14 @@ func (c *Client) observeGeneratorClock(controllerSentAt, controllerReceivedAt, g
 	}
 	c.clockMu.Lock()
 	current := c.clockEstimate
-	// Preserve a more precise recent sample when an unrelated heartbeat is
-	// briefly delayed. A stale estimate is always replaced so clock correction
-	// can follow long-lived drift.
-	if !current.known || controllerReceivedAt.Sub(current.observedAt) > coordinatedStartClockEstimateMaxAge || estimate.uncertainty <= current.uncertainty {
+	// Preserve a more precise eligible sample when an unrelated heartbeat is
+	// briefly delayed, while always allowing an ineligible or stale estimate
+	// (such as an initial high-uncertainty RTT spike) to be superseded.
+	currentIneligible := !current.known ||
+		controllerReceivedAt.Sub(current.observedAt) > coordinatedStartClockEstimateMaxAge ||
+		current.offset < -maxCoordinatedStartClockOffset || current.offset > maxCoordinatedStartClockOffset ||
+		current.uncertainty < 0 || current.uncertainty > coordinatedStartClockEstimateMaxUncertainty
+	if currentIneligible || estimate.uncertainty <= current.uncertainty {
 		c.clockEstimate = estimate
 	}
 	c.clockMu.Unlock()
@@ -1338,24 +1359,29 @@ func (c *Client) ensureCoordinatedStartClockEstimate(ctx context.Context) (gener
 		return generatorClockEstimate{}, fmt.Errorf("open coordinated start clock probe: %w", err)
 	}
 	defer heartbeat.CloseSend()
-	// Zero is deliberate for rolling compatibility: legacy generators return
-	// max(generatorNow,pingTimestamp), so a controller timestamp here would hide
-	// a generator clock that is behind the controller.
-	if err := heartbeat.Send(Heartbeat{GeneratorID: ClockProbeGeneratorID}); err != nil {
-		return generatorClockEstimate{}, fmt.Errorf("send coordinated start clock probe: %w", err)
+	// Sample up to maxCoordinatedStartClockProbeSamples times on the open
+	// stream so a single scheduler/GC RTT spike does not fail coordinated start
+	// before a clean sample is observed, while still failing closed if every
+	// sample exceeds the uncertainty bound.
+	for sample := 0; sample < maxCoordinatedStartClockProbeSamples; sample++ {
+		// Zero is deliberate for rolling compatibility: legacy generators return
+		// max(generatorNow,pingTimestamp), so a controller timestamp here would hide
+		// a generator clock that is behind the controller.
+		if err := heartbeat.Send(Heartbeat{GeneratorID: ClockProbeGeneratorID}); err != nil {
+			return generatorClockEstimate{}, fmt.Errorf("send coordinated start clock probe: %w", err)
+		}
+		if _, err := heartbeat.Receive(); err != nil {
+			return generatorClockEstimate{}, fmt.Errorf("receive coordinated start clock probe: %w", err)
+		}
+		if estimate, ok := c.coordinatedStartClockEstimate(time.Now()); ok {
+			return estimate, nil
+		}
 	}
-	if _, err := heartbeat.Receive(); err != nil {
-		return generatorClockEstimate{}, fmt.Errorf("receive coordinated start clock probe: %w", err)
-	}
-	estimate, ok := c.coordinatedStartClockEstimate(time.Now())
-	if !ok {
-		return generatorClockEstimate{}, fmt.Errorf(
-			"coordinated start clock estimate is unavailable, outside the %s offset bound, or exceeds %s uncertainty",
-			maxCoordinatedStartClockOffset,
-			coordinatedStartClockEstimateMaxUncertainty,
-		)
-	}
-	return estimate, nil
+	return generatorClockEstimate{}, fmt.Errorf(
+		"coordinated start clock estimate is unavailable, outside the %s offset bound, or exceeds %s uncertainty",
+		maxCoordinatedStartClockOffset,
+		coordinatedStartClockEstimateMaxUncertainty,
+	)
 }
 
 func (c *Client) AdjustVUsers(ctx context.Context, adjustment VUserAdjustment) (AdjustmentResult, error) {
@@ -2052,6 +2078,9 @@ func metricsBatchFromProto(batch *pb.MetricsBatch) MetricsBatch {
 		GroupTransactionsVersion:    batch.GetGroupTransactionsVersion(),
 		LLMSummaryVersion:           batch.GetLlmSummaryVersion(),
 		PhaseSketchVersion:          batch.GetPhaseSketchVersion(),
+		TransactionSLACountsVersion: batch.GetTransactionSlaCountsVersion(),
+		SLAEligible:                 batch.SlaEligible,
+		SLAMissed:                   batch.SlaMissed,
 		PropertyMetrics:             metricAggregatesFromProto(batch.GetPropertyMetrics()),
 		RegionMetrics:               metricAggregatesFromProto(batch.GetRegionMetrics()),
 		Browser:                     browserMetricsFromProto(batch.GetBrowserMetrics()),
@@ -2068,6 +2097,7 @@ func metricsBatchFromProto(batch *pb.MetricsBatch) MetricsBatch {
 		LiveBrowserTruncation:       liveBrowserTruncationFromProto(batch.GetLiveBrowserTruncation()),
 	}
 	gatePhaseSketches(&out)
+	gateTransactionSLACounts(&out)
 	return out
 }
 
@@ -2182,7 +2212,11 @@ func transactionResponseTimeSLAFromProto(rows []*pb.TransactionResponseTimeSLACo
 		if row == nil {
 			continue
 		}
-		out = append(out, TransactionResponseTimeSLACompliance{Group: row.GetGroup(), Transaction: row.GetTransaction(), ThresholdMs: row.GetThresholdMs(), TotalCount: row.GetTotalCount(), EligibleSuccessCount: row.GetEligibleSuccessCount(), ExcludedErrorCount: row.GetExcludedErrorCount(), MissedCount: row.GetMissedCount()})
+		pct := row.GetRequiredMetPct()
+		if pct <= 0 {
+			pct = dsl.DefaultTransactionSLARequiredMetPct
+		}
+		out = append(out, TransactionResponseTimeSLACompliance{Group: row.GetGroup(), Transaction: row.GetTransaction(), ThresholdMs: row.GetThresholdMs(), RequiredMetPct: pct, TotalCount: row.GetTotalCount(), EligibleSuccessCount: row.GetEligibleSuccessCount(), ExcludedErrorCount: row.GetExcludedErrorCount(), MissedCount: row.GetMissedCount()})
 	}
 	return out
 }
@@ -2391,6 +2425,8 @@ func metricAggregateFromProto(value *pb.MetricAggregate) *MetricAggregate {
 		MessagingVersion: value.GetMessagingVersion(),
 		PhaseObserved:    phaseObservationsFromProto(value.GetPhaseObserved(), value.GetCount()),
 		Exemplars:        traceExemplarsFromProto(value.GetExemplars()),
+		SLAEligible:      cloneInt64Ptr(value.SlaEligible),
+		SLAMissed:        cloneInt64Ptr(value.SlaMissed),
 	}
 	out.PhaseSketches = phaseSketchesFromProto(value.GetPhaseSketches(), out.PhaseObserved, out.Count)
 	return out
@@ -2466,6 +2502,87 @@ func gatePhaseSketches(batch *MetricsBatch) {
 	}
 }
 
+func cloneInt64Ptr(value *int64) *int64 {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
+func gateTransactionSLACounts(batch *MetricsBatch) {
+	if batch == nil {
+		return
+	}
+	clearAgg := func(agg *MetricAggregate) {
+		if agg != nil {
+			agg.SLAEligible = nil
+			agg.SLAMissed = nil
+		}
+	}
+	clearSlice := func(values []MetricAggregate) {
+		for i := range values {
+			values[i].SLAEligible = nil
+			values[i].SLAMissed = nil
+		}
+	}
+	clearSlice(batch.DependencyMetrics)
+	clearSlice(batch.SOAPMetrics)
+	clearSlice(batch.NetworkProfileMetrics)
+	clearSlice(batch.ActionMetrics)
+	clearSlice(batch.ActionDimensionMetrics)
+	clearSlice(batch.JointMetrics)
+	clearSlice(batch.ActionPropertyMetrics)
+	clearSlice(batch.PropertyMetrics)
+	clearSlice(batch.RegionMetrics)
+
+	if batch.TransactionSLACountsVersion != CurrentTransactionSLACountsVersion {
+		batch.SLAEligible = nil
+		batch.SLAMissed = nil
+		clearAgg(batch.FleetMetrics)
+		clearSlice(batch.TransactionMetrics)
+		for i := range batch.Groups {
+			clearAgg(batch.Groups[i].Metrics)
+			clearSlice(batch.Groups[i].TransactionMetrics)
+		}
+		return
+	}
+	normalizePair := func(eligible, missed **int64) {
+		if *eligible == nil || *missed == nil {
+			*eligible = nil
+			*missed = nil
+			return
+		}
+		*eligible = cloneInt64Ptr(*eligible)
+		*missed = cloneInt64Ptr(*missed)
+	}
+	normalizePair(&batch.SLAEligible, &batch.SLAMissed)
+	if batch.FleetMetrics != nil {
+		normalizePair(&batch.FleetMetrics.SLAEligible, &batch.FleetMetrics.SLAMissed)
+	}
+	for i := range batch.TransactionMetrics {
+		if strings.TrimSpace(batch.TransactionMetrics[i].Name) == metricOverflowSeries {
+			batch.TransactionMetrics[i].SLAEligible = nil
+			batch.TransactionMetrics[i].SLAMissed = nil
+			continue
+		}
+		normalizePair(&batch.TransactionMetrics[i].SLAEligible, &batch.TransactionMetrics[i].SLAMissed)
+	}
+	for i := range batch.Groups {
+		if batch.Groups[i].Metrics != nil {
+			normalizePair(&batch.Groups[i].Metrics.SLAEligible, &batch.Groups[i].Metrics.SLAMissed)
+		}
+		for j := range batch.Groups[i].TransactionMetrics {
+			if strings.TrimSpace(batch.Groups[i].TransactionMetrics[j].Name) == metricOverflowSeries {
+				batch.Groups[i].TransactionMetrics[j].SLAEligible = nil
+				batch.Groups[i].TransactionMetrics[j].SLAMissed = nil
+				continue
+			}
+			normalizePair(&batch.Groups[i].TransactionMetrics[j].SLAEligible, &batch.Groups[i].TransactionMetrics[j].SLAMissed)
+		}
+	}
+}
+
 // traceExemplarsFromProto keeps at most three well-formed exemplars with
 // distinct reasons; anything malformed is dropped, never repaired.
 func traceExemplarsFromProto(values []*pb.TraceExemplar) []engine.TraceExemplar {
@@ -2536,6 +2653,8 @@ func metricAggregateToProto(value *MetricAggregate) *pb.MetricAggregate {
 		Exemplars:            traceExemplarsToProto(value.Exemplars),
 		PhaseObserved:        phaseObservationsToProto(value.PhaseObserved),
 		PhaseSketches:        phaseSketchesToProto(value.PhaseSketches),
+		SlaEligible:          cloneInt64Ptr(value.SLAEligible),
+		SlaMissed:            cloneInt64Ptr(value.SLAMissed),
 	}
 }
 

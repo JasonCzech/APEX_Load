@@ -126,19 +126,21 @@ The run report's **Baseline Comparison → Resources** view reads frozen canonic
 
 ## Terminal performance criteria
 
-Use **Monitoring performance criteria** in Run setup. A criterion selects an exact source/query/series, unit, window offsets, comparator, threshold, minimum coverage and `fail` or `warning` severity. The default minimum is 95% and at least one eligible observation.
+Use **Metric SLAs** under Run settings › Advanced settings in the Scenario Builder (or under Monitoring for this run when launching). A metric SLA on a Prometheus query judges each of its series by average, minimum or maximum. Limits that need Prometheus's own evaluation, an exact terminal window, a total or sample freshness, are added under **Provider-pinned metric SLAs**: a pinned SLA selects an exact source/query/series, unit, window offsets, comparator, threshold, minimum coverage and `fail` or `warning` severity. The default minimum is 95% and at least one eligible observation.
 
 `series_points` evaluates settled compatible expression results on the frozen grid. Average, minimum and maximum describe those evaluations. They are not request-weighted latency statistics. Raw counter levels remain overlays; a sum over rolling rates or cumulative counters is not a run total. Quantile rules describe the minimum, maximum or mean of grid quantile estimates, and never a whole-run request percentile.
 
 For a run-window aggregate, supply an administrator-approved terminal expression such as `sum(increase(http_requests_total{job="checkout"}[{{window.duration}}]))`, declare its compatible unit/meaning, and choose `exact_window`. Every vector dependency must use exactly one full-window range; fixed ranges, nested ranges, fixed timestamps and offsets are rejected because they extend or shift the frozen interval. A single full-window subquery over an instant selector is supported. Only the supported duration token is substituted; APEX evaluates the expression at the specified window end and records that exact window. Prometheus range-function extrapolation and lookback semantics still apply. APEX does not reconstruct whole-run percentiles by combining per-step quantiles.
 
-Enable **Require known target sample freshness** when unknown or aged source samples must make a criterion unevaluable. Conclusive failures fail acceptance. Missing evidence for a fail-severity rule, or incomplete required monitoring, produces an **Inconclusive** report. Optional capture problems without fail criteria are warnings. Criteria are evaluated after collection finishes and never participate in load control or early stopping.
+Enable **Require known target sample freshness** on a pinned SLA when unknown or aged source samples must make it unevaluable. Conclusive failures fail acceptance. Missing evidence for a fail-severity rule, or incomplete required monitoring, produces an **Inconclusive** report. Optional capture problems without fail criteria are warnings. Criteria are evaluated after collection finishes and never participate in load control or early stopping.
+
+Metric SLAs on a Prometheus query come from two places: the deployment's system defaults ([Settings → Metric SLAs](#/settings?setting=metric-slas)), which apply to every run whose attached queries report the metric in the default's unit, and the scenario's own. A default that no attached query reports is not applicable and is ignored. Each series the query returns is judged separately, and one breaching series breaches the SLA; filters select series by label, and a series matches when it carries every filter. A query's terminal whole-run value is never judged as a series; use a provider-pinned SLA with `exact_window` for a terminal value. While the run is active, the run's pages show a provisional status and draw the limit on the monitor timeline. See [Metric SLAs](APPLICATION_USER_GUIDE.md#building-a-scenario) for the model and the verdict rules.
 
 CI remains pending during reconciliation (`monitoring_pending`). Missing required evidence closes the check as `monitoring_incomplete` with an evidence explanation; it cannot produce a passing check. The performance report retains its Inconclusive verdict.
 
 ## CLI, MCP and API
 
-Controller-managed runs use the normal test and preparation APIs with `monitor_bindings` and `goal.monitor_rules`. Standalone engine-only `apexctl run` does not launch target-query capture.
+Controller-managed runs use the normal test and preparation APIs with `monitor_bindings`, `goal_config.metric_slas` and, for provider-pinned SLAs, `goal_config.monitor_rules` (`goals.metric_slas` and `goals.monitor_rules` on a CI run). Standalone engine-only `apexctl run` does not launch target-query capture.
 
 ```bash
 apexctl prometheus create --project PROJECT --file disabled-connection.json

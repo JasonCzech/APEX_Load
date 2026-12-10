@@ -120,11 +120,11 @@ type GeneratorDrainRequest struct {
 }
 
 func (s *Server) handleGetFleetAlerts(w http.ResponseWriter, r *http.Request) {
-	alerts := buildFleetAlerts(s.systemInventory(r.Context()), s.runner.GetSystemSettings().Thresholds)
+	alerts := buildFleetAlerts(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettingsDurable().Thresholds)
 	s.applyFleetAlertAcknowledgements(alerts)
-	// A follower may serve the read, but only the execution leader owns external
-	// notification side effects.
-	if s.runner.isExecutionLeader() {
+	// A follower or worker may serve the read, but only the primary controller
+	// owns external notification side effects.
+	if s.runner.isPrimaryExecutionLeader() {
 		s.routeFleetAlertNotifications(alerts)
 	}
 	writeJSON(w, http.StatusOK, FleetAlertsResponse{Alerts: alerts, Count: len(alerts), UnacknowledgedCount: countUnacknowledgedFleetAlerts(alerts)})
@@ -136,7 +136,7 @@ type fleetAlertAckRequest struct {
 }
 
 func (s *Server) handleAckFleetAlert(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -156,7 +156,7 @@ func (s *Server) handleAckFleetAlert(w http.ResponseWriter, r *http.Request) {
 	if req.Acknowledged != nil {
 		acknowledged = *req.Acknowledged
 	}
-	alerts := buildFleetAlerts(s.systemInventory(r.Context()), s.runner.GetSystemSettings().Thresholds)
+	alerts := buildFleetAlerts(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettingsDurable().Thresholds)
 	var current *FleetAlert
 	for i := range alerts {
 		if alerts[i].ID == alertID {
@@ -227,7 +227,7 @@ func (s *Server) handleGetFleetCapacity(w http.ResponseWriter, r *http.Request) 
 	projectID = authorizedProjectOr(r, projectID)
 	region := strings.TrimSpace(r.URL.Query().Get("region"))
 	protocolName := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("protocol")))
-	capacity := buildFleetCapacity(s.systemInventory(r.Context()), s.runner.GetSystemSettings(), s.runner.listOperationalTestSnapshots(), projectID, region, protocolName)
+	capacity := buildFleetCapacity(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettingsDurable(), s.runner.listOperationalTestSnapshots(), projectID, region, protocolName)
 	if authorizedProjectID, scoped := authorizedProjectFromRequest(r); scoped {
 		capacity.ProjectSlots = fleetProjectSlotsForProject(capacity.ProjectSlots, authorizedProjectID)
 	}
@@ -268,7 +268,7 @@ func (s *Server) handleGetFleetLoadZones(w http.ResponseWriter, r *http.Request)
 	if projectID != "" {
 		tests = fleetTestsForProject(tests, projectID)
 	}
-	zones := buildFleetLoadZones(s.systemInventory(r.Context()), tests, protocolName)
+	zones := buildFleetLoadZones(s.clusterSystemInventory(r.Context()), tests, protocolName)
 	writeJSON(w, http.StatusOK, FleetLoadZonesResponse{LoadZones: zones, Count: len(zones)})
 }
 
@@ -283,6 +283,7 @@ func fleetTestsForProject(tests []*ManagedTest, projectID string) []*ManagedTest
 	return filtered
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleSetGeneratorDrainState(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -296,6 +297,9 @@ func (s *Server) handleSetGeneratorDrainState(w http.ResponseWriter, r *http.Req
 	req.DrainState = strings.TrimSpace(req.DrainState)
 	if req.Target == "" && req.GeneratorID == "" {
 		writeError(w, http.StatusBadRequest, "target or generator_id is required")
+		return
+	}
+	if !s.requireGeneratorExecutionSlot(w, r, firstNonEmpty(req.GeneratorID, req.Target)) {
 		return
 	}
 	if req.DrainState == "" {
@@ -329,6 +333,20 @@ func (s *Server) handleSetGeneratorDrainState(w http.ResponseWriter, r *http.Req
 	})
 }
 
+func generatorDrainStatesKeyForSlot(slot int) string {
+	if slot <= 0 {
+		return generatorDrainStatesStoreKey
+	}
+	return fmt.Sprintf("%s.slot.%d", generatorDrainStatesStoreKey, slot)
+}
+
+func (s *Server) activeGeneratorDrainStatesKey() string {
+	if s != nil && s.scaleOutEnabled && s.runner != nil {
+		return generatorDrainStatesKeyForSlot(s.runner.runnerExecutionSlot())
+	}
+	return generatorDrainStatesStoreKey
+}
+
 func (s *Server) saveGeneratorDrainStates(states map[string]string) error {
 	if s == nil || s.store == nil {
 		return nil
@@ -337,7 +355,7 @@ func (s *Server) saveGeneratorDrainStates(states map[string]string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.SaveSetting(generatorDrainStatesStoreKey, string(payload))
+	return s.store.SaveSetting(s.activeGeneratorDrainStatesKey(), string(payload))
 }
 
 func loadGeneratorDrainStates(store settingsPersistence) map[string]string {

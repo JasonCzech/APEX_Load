@@ -112,7 +112,7 @@ async function inspectHAR(page: Page, workspace: Workspace, name: string, entrie
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   const controls = page.getByRole('group', { name: 'Script import controls' })
   await controls.locator('input[type=file]').first().setInputFiles({ name: `${name}.har`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ log: { version: '1.2', creator: { name: 'Synthetic HAR evidence', version: '1' }, entries } })) })
   await controls.getByRole('textbox', { name: 'Script Name', exact: true }).fill(name)
@@ -232,7 +232,7 @@ async function screenshot(page: Page, info: TestInfo, name: string, focus: Locat
   if (!narrowName) return
   const originalViewport = page.viewportSize()
   if (!originalViewport) throw new Error('Narrow evidence screenshots require a managed viewport')
-  const collapseSidebar = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+  const collapseSidebar = page.getByRole('button', { name: 'Hide', exact: true })
   const collapsedForEvidence = await collapseSidebar.isVisible()
   try {
     // Use the operator's control before its responsive rail hides the toggle.
@@ -302,7 +302,7 @@ async function screenshot(page: Page, info: TestInfo, name: string, focus: Locat
     await focus.screenshot({ path: info.outputPath(narrowName.replace('.png', '-focused.png')) })
   } finally {
     await page.setViewportSize(originalViewport)
-    if (collapsedForEvidence) await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click()
+    if (collapsedForEvidence) await page.getByRole('button', { name: 'Keep visible', exact: true }).click()
   }
 }
 

@@ -21,6 +21,7 @@ import (
 
 func javaReviewTestServer(t *testing.T, protected bool, store storage.Store) *Server {
 	t.Helper()
+	t.Setenv(config.EnvArchiveDir, t.TempDir())
 	cfg := ServerConfig{Store: store, ImportAssetDir: t.TempDir()}
 	if protected {
 		wrapper, err := importartifact.NewLocalAESKeyWrapper(importartifact.LocalKeyOptions{Key: bytes.Repeat([]byte{0x43}, 32), KeyID: "java-review-test"})

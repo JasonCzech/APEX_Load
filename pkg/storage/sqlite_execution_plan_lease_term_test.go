@@ -30,6 +30,7 @@ func TestExecutionPlanMutationsRejectPriorLeaseTermAfterTakeover(t *testing.T) {
 		t.Fatalf("acquire old term = (%v, %#v, %v)", acquired, oldTerm, err)
 	}
 
+	seedReferenceProjects(t, oldStore, "project-a")
 	plan := &ExecutionPlan{ID: "lease-plan", ProjectID: "project-a", Name: "original", RunMode: "sequential", CreatedAt: now, UpdatedAt: now}
 	if saved, err := oldStore.SaveExecutionPlanIfLeaseTermHeld(plan, leaseName, oldOwner, oldTerm.Generation); err != nil || !saved {
 		t.Fatalf("save plan under old term = (%v, %v)", saved, err)

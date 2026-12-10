@@ -28,7 +28,7 @@ export default function CapacitySweepPanel({ sweep }: { sweep?: CapacitySweepRep
 
   return (
     <section aria-label="Capacity sweep analysis">
-      <h4>Capacity sweep analysis</h4>
+      <h3>Capacity sweep analysis</h3>
       {sweep.knee ? (
         <p className="run-report-muted">
           Detected latency knee at load {formatFixed(sweep.knee.load, 1)} ({sweep.mode}){sweep.knee.ttft_p95_ms !== undefined ? ` with TTFT P95 ${formatFixed(sweep.knee.ttft_p95_ms, 1)} ms` : ''} (slope {formatFixed(sweep.knee.slope_before, 2)} → {formatFixed(sweep.knee.slope_after, 2)}{sweep.knee.r_squared !== undefined ? `, R²=${formatFixed(sweep.knee.r_squared, 2)}` : ''}).

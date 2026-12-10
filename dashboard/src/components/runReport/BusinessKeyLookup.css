@@ -5,6 +5,18 @@
   padding: 18px 20px;
 }
 
+.business-key-lookup-disabled {
+  padding: 14px 18px;
+  gap: 6px;
+}
+
+.business-key-disabled-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .business-key-lookup h2,
 .business-key-lookup h3 {
   margin: 0;
@@ -15,12 +27,23 @@
   font-size: 15px;
 }
 
-.business-key-form,
+.business-key-form {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  gap: 10px 12px;
+}
+
+.business-key-values-field,
+.business-key-form-actions,
+.business-key-form .run-report-error {
+  grid-column: 1 / -1;
+}
+
 .business-key-mapping-form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
-  align-items: end;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: start;
 }
 
 .business-key-form label,
@@ -30,11 +53,35 @@
   gap: 4px;
   font-size: 13px;
   color: var(--text-secondary);
+  min-width: 0;
+}
+
+.business-key-mapping-form :is(input, select),
+.business-key-form select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  min-height: 34px;
+  box-sizing: border-box;
+}
+
+.business-key-mapping-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .business-key-form textarea {
-  min-height: 64px;
+  min-height: 68px;
+  width: 100%;
+  box-sizing: border-box;
   font-family: var(--font-mono, monospace);
+}
+
+.business-key-source-hint {
+  margin: 0 0 10px;
+  font-size: 12.5px;
 }
 
 .business-key-results {
@@ -58,6 +105,7 @@
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .business-key-table th,
@@ -71,19 +119,51 @@
 
 .business-key-table thead th {
   color: var(--text-muted);
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.04em);
 }
 
-.business-key-mappings ul {
-  margin: 8px 0;
-  padding-left: 20px;
+.business-key-mapping-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
 }
 
-.business-key-mappings li {
-  margin: 4px 0;
+.business-key-mapping-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  font-size: 12.5px;
+}
+
+.business-key-mapping-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.business-key-mapping-info span {
+  color: var(--text-secondary);
 }
 
 @media (max-width: 640px) {
+  .business-key-form,
+  .business-key-mapping-form {
+    grid-template-columns: 1fr;
+  }
+
   .business-key-table {
     display: block;
     overflow-x: auto;

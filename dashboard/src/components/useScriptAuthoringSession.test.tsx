@@ -267,4 +267,37 @@ describe('useScriptAuthoringSession', () => {
     expect(lazySession.validationIsCurrent).toBe(false)
     expect(lazySession.currentBinding?.fingerprint).toBe(draftFingerprint(formatScriptJson(lazyDoc)))
   })
+
+  it('preserves contentRevision and context in beginValidation even when documentKey is null until pending field drafts flush', async () => {
+    let pendingFieldDraft = true
+    let committedDoc = script('Initial')
+    const flushedDoc = script('Flushed Aura')
+    let pendingSession!: Session
+
+    function PendingFieldHarness() {
+      pendingSession = useScriptAuthoringSession({
+        resolveCurrentScript: () => committedDoc,
+        flushPendingEdits: () => {
+          pendingFieldDraft = false
+          committedDoc = flushedDoc
+          return { script: flushedDoc, editGeneration: 1 }
+        },
+        documentKey: null,
+        lazyDocumentKey: () => (pendingFieldDraft ? null : formatScriptJson(committedDoc)),
+        needsCurrentBinding: false,
+        contentRevision: 'rev-42',
+        context: '["proj-1",null,null]',
+      })
+      return null
+    }
+
+    await act(async () => root.render(<PendingFieldHarness />))
+    const draft = pendingSession.resolveDraft()
+    const req = pendingSession.beginValidation(draft, false)
+    expect(req.sent.contentRevision).toBe('rev-42')
+    expect(req.sent.context).toBe('["proj-1",null,null]')
+    expect(pendingSession.validationRequestIsCurrent(req)).toBe(true)
+    await act(async () => root.render(<PendingFieldHarness />))
+    expect(pendingSession.admitValidation(req, { validated_fingerprint: req.sent.fingerprint })).toBe('current')
+  })
 })

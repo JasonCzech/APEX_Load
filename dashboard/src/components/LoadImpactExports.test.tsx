@@ -19,7 +19,7 @@ it('exports all selected matrix columns without clipping and labels interval cov
   const width = Number(svg.getAttribute('width'))
   expect(width).toBe(1200)
   for (const rect of svg.querySelectorAll('rect')) expect(Number(rect.getAttribute('x')) + Number(rect.getAttribute('width'))).toBeLessThanOrEqual(width)
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Export Load Impact selected matrix data as CSV"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Export Load impact selected matrix data as CSV"]')!.click())
   const blob = vi.mocked(downloadBlob).mock.calls[0][0]
   const csv = await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(blob) })
   expect(csv).toContain('retained-run')

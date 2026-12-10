@@ -13,21 +13,26 @@ import {
 import type { ScriptDefinition } from '../types/scripts'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import {
+  canonicalRuntimeGroupDescription,
   catalogFieldsForScript,
   getCanonicalGroupForSection,
   type CanonicalRuntimeGroupId,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { readConfigValueAtPath, withScriptFieldValue } from './scriptFieldPath'
 import type { ReplayOptionsState } from './scriptEditorState'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
+import { concurrencyDebugProtocolUnsupportedReason } from './debugConcurrencyModel'
 import {
+  DEBUG_MULTI_VUSER_PACING_LABEL,
   DEBUG_OPTION_OWNED_PATHS,
   DEBUG_PACING_SKIPPED_LABEL,
   DEBUG_SESSION_PRECEDENCE,
   browserEmulationUserAgent,
   effectiveDebugValue,
+  hasPacingSessionOverride,
   isSessionOverridden,
   sessionOverridePaths,
   sessionOverrideValue,
@@ -115,6 +120,17 @@ function resolveActiveOptionValue(
   return undefined
 }
 
+const GROUP_GUIDANCE_NOTES: Readonly<Partial<Record<CanonicalRuntimeGroupId, string>>> = {
+  run_logic_pacing:
+    'Lifecycle executes init -> actions (or configured run blocks) -> teardown. Iteration pacing TPS controls group iteration rate (not HTTP RPS): open workloads schedule arrivals, while closed workloads share a token bucket.',
+  think_time:
+    'Think time pauses between actions (mean/distribution with multiplier and hard limit); iteration pacing controls when the next iteration begins.',
+  protocol_behavior_session:
+    'Default request headers and pinned cookies apply to every authored request unless overridden on an action. Cookie jar cleanup never removes pinned cookies.',
+  errors_logging_diagnostics:
+    'Configure iteration failure policy, log verbosity, run evidence redaction, protocol-mix health ratios, and per-transaction SLAs vs CLI aggregate goal rules.',
+}
+
 function SidebarSubsection({ title, text }: { title: string; text: string }) {
   return (
     <div className="utility-subsection">
@@ -125,6 +141,7 @@ function SidebarSubsection({ title, text }: { title: string; text: string }) {
 }
 
 function renderSidebarOptionChoices(
+  fieldPath: string | undefined,
   options: readonly string[] | undefined,
   activeOption: string | undefined,
   notes: Readonly<Record<string, string>> | undefined,
@@ -136,7 +153,9 @@ function renderSidebarOptionChoices(
       <div className="utility-stack" data-testid="runtime-help-options">
         {options.map(option => {
           const isCurrent = activeOption === option
-          const optionLabel = option === '' ? 'Unset (default)' : option
+          const optionLabel = option === ''
+            ? 'Unset (default)'
+            : ((fieldPath ? runtimeSelectOptionLabel(fieldPath, option) : undefined) ?? option)
           const note = notes && Object.prototype.hasOwnProperty.call(notes, option) ? notes[option] : undefined
           return (
             <div
@@ -240,9 +259,12 @@ export function RuntimeSettingsConfigHelpBody({
       if (isUnsetConfigValue(authoredVal)) return []
       const fieldSensitive = isWholeValueSensitiveCatalogField(meta)
       const displayVal = fieldSensitive ? authoredVal : catalogFieldDisplayValue(meta, authoredVal)
+      const selectLabel = !fieldSensitive && typeof displayVal === 'string'
+        ? runtimeSelectOptionLabel(meta.path, displayVal)
+        : undefined
       const valueText = fieldSensitive
         ? 'Set'
-        : formatHelpValue(displayVal, meta.unit)
+        : selectLabel ?? formatHelpValue(displayVal, meta.unit)
       const label = runtimeConfigFieldDisplayLabel(meta.path) ?? meta.label
       return [{ field: meta, label, valueText }]
     })
@@ -334,7 +356,6 @@ export function RuntimeSettingsConfigHelpBody({
                 ))}
               </div>
             )}
-            {parityNotice}
           </div>
         ) : (
           <div className="utility-card runtime-help-card" data-testid="runtime-help-overview">
@@ -348,9 +369,12 @@ export function RuntimeSettingsConfigHelpBody({
             </div>
             <p className="runtime-help-copy">
               {isImported
-                ? 'Compares runtime configuration extracted from the imported source bundle against APEX Load runtime settings.'
-                : group.description}
+                ? 'Compares runtime configuration extracted from the imported source bundle against APEX Load runtime settings. Preserved block scheduling and action sequences are migration evidence unless explicit run blocks drive execution.'
+                : canonicalRuntimeGroupDescription(group)}
             </p>
+            {!isImported && GROUP_GUIDANCE_NOTES[group.id] && (
+              <SidebarSubsection title="How this group behaves" text={GROUP_GUIDANCE_NOTES[group.id]!} />
+            )}
             <p className="utility-empty-state">
               {isImported
                 ? 'Review preserved source attributes here and select any editable APEX Load section or setting to configure runtime behavior.'
@@ -373,21 +397,24 @@ export function RuntimeSettingsConfigHelpBody({
   const richHelp = selectedField ? lookupConfigRichHelp(helpCatalog, selectedField.path) : undefined
 
   const title = scriptKeywordPath
-    ? (scriptKeywordHelp?.label || (scriptKeywordPath === 'protocol' ? 'Protocol' : 'DSL Schema Version'))
+    ? (scriptKeywordHelp?.label || (scriptKeywordPath === 'protocol' ? 'Protocol' : 'DSL schema version'))
     : (runtimeConfigFieldDisplayLabel(selectedField!.path) ?? selectedField!.label)
   const codePath = scriptKeywordPath ? `script.${scriptKeywordPath}` : selectedField!.path
   const currentValueDisplay = scriptKeywordPath
     ? (rawScriptValue || 'Unset')
     : sensitive
       ? (isUnsetConfigValue(rawValue) ? 'Not set' : 'Set')
-      : formatHelpValue(rawValue, selectedField!.unit, 'Unset (uses default)')
+      : (typeof rawValue === 'string' && rawValue !== '' ? runtimeSelectOptionLabel(selectedField!.path, rawValue) : undefined)
+        ?? formatHelpValue(rawValue, selectedField!.unit, 'Unset (uses default)')
   const defaultLabel = scriptKeywordPath ? 'Default' : 'Engine default'
   const defaultValueDisplay = scriptKeywordPath
     ? (scriptKeywordPath === 'version' ? '1.0' : 'http')
     : sensitive
       ? 'None (sensitive)'
       : selectedField!.default !== undefined
-        ? formatHelpValue(selectedField!.default, selectedField!.unit)
+        ? (typeof selectedField!.default === 'string' && selectedField!.default !== ''
+          ? runtimeSelectOptionLabel(selectedField!.path, selectedField!.default)
+          : undefined) ?? formatHelpValue(selectedField!.default, selectedField!.unit)
         : 'Protocol / automatic default'
   const rangeBounds = selectedField ? formatRangeBounds(selectedField) : null
   const whatItDoes = scriptKeywordPath
@@ -451,7 +478,7 @@ export function RuntimeSettingsConfigHelpBody({
 
       {implications && <SidebarSubsection title="Implications" text={implications} />}
 
-      {renderSidebarOptionChoices(choiceOptions, choiceActive, choiceNotes)}
+      {renderSidebarOptionChoices(scriptKeywordPath ? undefined : selectedField!.path, choiceOptions, choiceActive, choiceNotes)}
 
       <div className="utility-subsection">
         <div className="utility-inline-actions">
@@ -465,8 +492,6 @@ export function RuntimeSettingsConfigHelpBody({
           </button>
         </div>
       </div>
-
-      {parityNotice}
     </div>
   )
 }
@@ -581,6 +606,7 @@ export interface DebugRuntimeConfigHelpPanelProps {
   parityEntries?: RuntimeParityEntry[]
   paritySummary?: string
   onOpenImportedSource?: () => void
+  multiVUser?: boolean
 }
 
 const FORBIDDEN_OVERRIDE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -602,9 +628,11 @@ function resolveDebugRuntimeFieldOverlay(
   replayOptions: Pick<ReplayOptionsState, 'ignoreThinkTime' | 'afterFailure' | 'logLevel' | 'runtimeOverrides'>,
   engineDefaults: ReturnType<typeof useEngineConfigDefaults>,
   field: RuntimeConfigFieldMeta,
+  multiVUser = false,
 ): { updated: boolean; value?: unknown; provenanceLabel: string; provenanceNote: string } {
   const rawOverridePath = field.path.replace(/^config\./, '')
   const overridePath = normalizeRuntimeOverrideFieldPath(rawOverridePath) ?? rawOverridePath
+  const allowPacing = multiVUser || (!concurrencyDebugProtocolUnsupportedReason(script.protocol) && hasPacingSessionOverride(replayOptions.runtimeOverrides))
   const ownedOption = DEBUG_OPTION_OWNED_PATHS[overridePath]
 
   if (ownedOption) {
@@ -623,7 +651,11 @@ function resolveDebugRuntimeFieldOverlay(
     return { updated: false, provenanceLabel: 'Debug option', provenanceNote: note }
   }
 
-  if (overridePath === 'pacing' || overridePath.startsWith('pacing.')) {
+  if (
+    (overridePath === 'pacing' || overridePath.startsWith('pacing.'))
+    && !multiVUser
+    && !isSessionOverridden(replayOptions.runtimeOverrides, overridePath, allowPacing)
+  ) {
     return {
       updated: false,
       provenanceLabel: 'Debug skipped',
@@ -633,25 +665,27 @@ function resolveDebugRuntimeFieldOverlay(
 
   if (overridePath === 'http.user_agent' && browserEmulationUserAgent(script.config)) {
     const emulated = browserEmulationUserAgent(script.config)!
-    return { updated: true, value: emulated.value, provenanceLabel: 'Script default', provenanceNote: emulated.note }
+    return { updated: true, value: emulated.value, provenanceLabel: 'Script value', provenanceNote: emulated.note }
   }
 
-  if (isSessionOverridden(replayOptions.runtimeOverrides, overridePath)) {
+  if (isSessionOverridden(replayOptions.runtimeOverrides, overridePath, allowPacing)) {
     return {
       updated: true,
-      value: sessionOverrideValue(replayOptions.runtimeOverrides, overridePath),
+      value: sessionOverrideValue(replayOptions.runtimeOverrides, overridePath, allowPacing),
       provenanceLabel: 'Session override',
-      provenanceNote: 'Overridden for this Debug session only; the script draft is unchanged.',
+      provenanceNote: (overridePath === 'pacing' || overridePath.startsWith('pacing.'))
+        ? `Pacing: ${DEBUG_MULTI_VUSER_PACING_LABEL}${multiVUser ? '.' : '; single-VUser debug replay still skips pacing.'}`
+        : 'Overridden for this Debug session only; the script draft is unchanged.',
     }
   }
 
-  const childOverridePaths = sessionOverridePaths(replayOptions.runtimeOverrides)
+  const childOverridePaths = sessionOverridePaths(replayOptions.runtimeOverrides, allowPacing)
     .filter(candidate => candidate.startsWith(`${overridePath}.`))
   if (childOverridePaths.length > 0) {
     const merged = cloneSafeRecord(readConfigValueAtPath(script.config, field.path))
     for (const childPath of childOverridePaths) {
       const suffix = childPath.slice(overridePath.length + 1)
-      const childVal = sessionOverrideValue(replayOptions.runtimeOverrides, childPath)
+      const childVal = sessionOverrideValue(replayOptions.runtimeOverrides, childPath, allowPacing)
       if (field.type === 'key_value_map' || isMapKeyOverridePath(childPath) || !suffix.includes('.')) {
         if (!FORBIDDEN_OVERRIDE_KEYS.has(suffix)) {
           if (childVal === undefined) {
@@ -686,11 +720,11 @@ function resolveDebugRuntimeFieldOverlay(
   }
 
   const rawScriptVal = readConfigValueAtPath(script.config, field.path)
-  const inherited = effectiveDebugValue(overridePath, { script: script.config, engine: engineDefaults })
+  const inherited = effectiveDebugValue(overridePath, { script: script.config, engine: engineDefaults }, allowPacing)
   if (inherited.provenance === 'script' || (rawScriptVal !== undefined && rawScriptVal !== null && rawScriptVal !== '')) {
     return {
       updated: false,
-      provenanceLabel: 'Script default',
+      provenanceLabel: 'Script value',
       provenanceNote: 'Inherited from the script runtime settings.',
     }
   }
@@ -710,6 +744,7 @@ export function DebugRuntimeConfigHelpPanel({
   script,
   replayOptions,
   selectedFieldPath,
+  multiVUser = false,
   ...bodyProps
 }: DebugRuntimeConfigHelpPanelProps) {
   const engineDefaults = useEngineConfigDefaults()
@@ -720,7 +755,7 @@ export function DebugRuntimeConfigHelpPanel({
   let provenanceNote: string | undefined
 
   if (selectedField) {
-    const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, selectedField)
+    const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, selectedField, multiVUser)
     provenanceLabel = resolved.provenanceLabel
     provenanceNote = resolved.provenanceNote
     if (resolved.updated) {
@@ -737,7 +772,7 @@ export function DebugRuntimeConfigHelpPanel({
     for (const field of applicableFields) {
       const meta = runtimeConfigField(field.path)
       if (!meta) continue
-      const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, meta)
+      const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, meta, multiVUser)
       if (resolved.updated) {
         effectiveScript = withScriptFieldValue(effectiveScript, meta.path, resolved.value)
       }

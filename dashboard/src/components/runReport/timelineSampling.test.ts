@@ -25,6 +25,13 @@ describe('timeline sampling', () => {
     expect(small.every((p, i) => i === 0 || p.timestampMs! > small[i - 1].timestampMs!)).toBe(true)
     expect(data).toHaveLength(10000)
   })
+  it('keeps the first sample of each run of explicit gaps, so a downsampled line still breaks there', () => {
+    const data = Array.from({ length: 10000 }, (_, i) => point(i, { tps: (i >= 2000 && i < 2003) || i === 7777 ? null : 5 }))
+    const sampled = sampleTimeline(data, ['tps'], 100)
+    expect(sampled).toContain(data[2000])
+    expect(sampled).not.toContain(data[2001])
+    expect(sampled).toContain(data[7777])
+  })
   it('keeps each series first and last finite samples even when neither is a bucket extremum', () => {
     const data = Array.from({ length: 10000 }, (_, i) => point(i, {
       tps: i >= 10 && i <= 90 ? (i === 11 ? 0 : i === 12 ? 10 : 5) : NaN,
@@ -46,6 +53,16 @@ describe('timeline sampling', () => {
     expect(nearestTimelineTick([{ value: '00:01' }], { activeLabel: '00:01' })).toBe(0)
     expect(nearestTimelineTick([], { activeLabel: 20 })).toBe(-1)
   })
+  it('shows no synced sample when the lane has none within two of its intervals of the hovered time', () => {
+    // A lane sampled every 10 s that starts at 100 s, with a gap from 130 s to 400 s.
+    const ticks = [100, 110, 120, 130, 400, 410, 420].map(value => ({ value }))
+    expect(nearestTimelineTick(ticks, { activeLabel: 30 })).toBe(-1)
+    expect(nearestTimelineTick(ticks, { activeLabel: 85 })).toBe(0)
+    expect(nearestTimelineTick(ticks, { activeLabel: 250 })).toBe(-1)
+    expect(nearestTimelineTick(ticks, { activeLabel: 145 })).toBe(3)
+    // A lone sample has no interval to judge by, and is still matched.
+    expect(nearestTimelineTick([{ value: 500 }], { activeLabel: 20 })).toBe(0)
+  })
 })
 
 describe('manual timeline ranges', () => {
@@ -55,8 +72,11 @@ describe('manual timeline ranges', () => {
   it.each(['', '-1', '1:60', '1:00:60', 'hello', 'Infinity', '1d'])('rejects invalid relative input %s', text => {
     expect(parseTimelineTime(text, 'relative', origin)).toBeNull()
   })
-  it('uses UTC run date for clock input and explicit dates for midnight crossings', () => {
-    expect(parseTimelineTime('23:59:30.5', 'clock', origin)).toBe(origin + 30500)
+  it('reads clock input as the viewer\'s local time on the run\'s local date, and explicit dates for midnight crossings', () => {
+    // 30.5 s after the run start, as the viewer's own clock shows it.
+    const local = new Date(origin + 30500)
+    const pad = (value: number) => String(value).padStart(2, '0')
+    expect(parseTimelineTime(`${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}.5`, 'clock', origin)).toBe(origin + 30500)
     expect(parseTimelineTime('2026-10-27T00:01:00Z', 'clock', origin)).toBe(origin + 120000)
     expect(parseTimelineTime('2026-10-26T20:01:00-04:00', 'clock', origin)).toBe(origin + 120000)
     expect(parseTimelineTime('2026-02-30T12:00:00Z', 'clock', origin)).toBeNull()

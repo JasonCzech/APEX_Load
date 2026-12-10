@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1400,6 +1401,15 @@ func TestLiveTableEvacuationChannelFailureReleasesRunnerLock(t *testing.T) {
 	runEvacuationProvisionScenarioWithFault(t, false, "live-channel")
 }
 
+// A live-table channel that fails to open after the source fence rolls the
+// staged replacement back before any CommitWork. The journal stays at
+// source_fenced (its version 3 record cannot itself prove no CommitWork was
+// sent), yet the rollback's proof was made under it, so the replacement
+// still leaves the run's archive collection sources.
+func TestLiveTableEvacuationChannelFailureRetractsTheReplacementArchiveSource(t *testing.T) {
+	runEvacuationProvisionScenarioWithFault(t, true, "live-channel")
+}
+
 // evacuationProvisionBackendTimeout bounds each generator RPC of the
 // evacuation provision scenario. It covers AssignWork, CommitWork and the
 // replacement's 200 ms metrics-stream setup window over an in-memory
@@ -1566,9 +1576,29 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 		sourceClient = &supervisedEvacuationSource{failedClient}
 		test.remoteClientsByTarget["gen-a"] = sourceClient
 		backend.enableRunSupervision(time.Minute, 10*time.Second)
-		if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.Name, Status: test.Status, StartTime: started, Groups: []any{}}); err != nil {
+		// Stored as a real run is, under its project with a UTC start time:
+		// the archive collection intent is read joined to this row on both.
+		test.ProjectID = storage.DefaultProjectID
+		if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.Name, ProjectID: test.ProjectID, Status: test.Status, StartTime: started.UTC(), Groups: []any{}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// With a durable collection intent, the evacuation records the fenced
+	// source as a replaced archive source (HA-17), so a collection retry
+	// after a crash does not require it.
+	collectionIntent := continuity && (checkpointFailure == "" || checkpointFailure == "live-channel")
+	if collectionIntent {
+		if err := runner.prepareRunArchiveSources(test, []string{"gen-a"}, generation, token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Called from generator hooks too, so it reports instead of failing.
+	replacedSources := func() ([]string, error) {
+		intent, err := store.GetRunArchiveCollection(test.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read archive collection intent: %w", err)
+		}
+		return intent.ReplacedSources, nil
 	}
 
 	// A version 5 journal holds the commit intent while CommitWork and the
@@ -1602,6 +1632,13 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 			}
 			if guard.Phase != commitPhase || guard.StagedAt.IsZero() || len(guard.StagedTargets) != 1 || guard.StagedTargets[0] != "gen-b" || guard.SourceFencedAt.IsZero() {
 				return errors.New("replacement commit preceded durable positive source fence")
+			}
+			// Recorded at the durable source fence, before the replacement
+			// commits: a crash from here on leaves a retry that knows.
+			if collectionIntent {
+				if got, err := replacedSources(); err != nil || !slices.Equal(got, []string{"gen-a"}) {
+					return fmt.Errorf("replaced archive sources at the replacement commit = %v, %v; want [gen-a]", got, err)
+				}
 			}
 			if rollForward {
 				// The staged timing is the paused run's, and the commit intent
@@ -1676,6 +1713,28 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 			t.Fatal("channel-open failure leaked the runner read lock")
 		}
 		runner.mu.Unlock()
+		if collectionIntent {
+			if replacementClient == nil || replacementClient.commitCalls.Load() != 0 || service.ActiveVUsers() != 0 {
+				t.Fatal("the channel-open rollback did not stop an uncommitted replacement")
+			}
+			record, err := store.GetTest(test.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var guard runEvacuationCheckpoint
+			if err := json.Unmarshal([]byte(record.ContinuityCheckpoint), &guard); err != nil || guard.Phase != runEvacuationPhaseSourceFenced || !runEvacuationNextMayHaveRun(guard) {
+				t.Fatalf("journal after the channel-open rollback = %+v, %v; want it kept at source_fenced", guard, err)
+			}
+			if got := collectionSources(t, store, test.ID); !slices.Equal(got, []string{"gen-a"}) {
+				t.Fatalf("archive sources after the channel-open rollback = %v, want gen-b retracted", got)
+			}
+			runner.mu.RLock()
+			pending := len(test.rolledBackArchiveSources)
+			runner.mu.RUnlock()
+			if pending != 0 {
+				t.Fatalf("retraction still pending: %v", test.rolledBackArchiveSources)
+			}
+		}
 		cancel()
 		backend.closeRemoteResources(runner, test)
 		return
@@ -1724,6 +1783,12 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 	}
 	if len(impacts) != 1 || len(impacts[0].ToShards) != 1 || impacts[0].ToShards[0].Target != "gen-b" {
 		t.Fatalf("evacuation impacts = %+v, want replacement shard on gen-b", impacts)
+	}
+	if collectionIntent {
+		// The replacement gen-b is required; the fenced source gen-a is not.
+		if got, err := replacedSources(); err != nil || !slices.Equal(got, []string{"gen-a"}) {
+			t.Fatalf("replaced archive sources after the evacuation = %v, %v; want [gen-a]", got, err)
+		}
 	}
 	select {
 	case requestsAtFence := <-sourceStopped:

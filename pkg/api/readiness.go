@@ -26,8 +26,8 @@ const (
 	// controller's complete response below that budget so JSON encoding and the
 	// network write retain headroom even when one or more dependencies are slow.
 	defaultSystemReadinessProbeTimeout     = 2500 * time.Millisecond
-	defaultKubernetesReadinessProbeTimeout = 2 * time.Second
-	defaultMetadataReadinessProbeTimeout   = 2 * time.Second
+	defaultKubernetesReadinessProbeTimeout = defaultSystemReadinessProbeTimeout
+	defaultMetadataReadinessProbeTimeout   = defaultSystemReadinessProbeTimeout
 	uncancelableReadinessProbeCacheTTL     = time.Second
 	readinessSettingsRefreshInterval       = systemSettingsAuthRefreshInterval
 	readinessSettingsRefreshTimeout        = time.Second
@@ -36,6 +36,7 @@ const (
 
 type SystemReadinessResponse struct {
 	Status      string                 `json:"status"`
+	Reason      string                 `json:"reason,omitempty"`
 	GeneratedAt time.Time              `json:"generated_at"`
 	Checks      []SystemReadinessCheck `json:"checks"`
 }
@@ -397,11 +398,83 @@ func schedulerReadinessProjectionForScenarios(scenarios map[string]*StoredScenar
 	return projection
 }
 
+const readinessProbeGraceWindow = 15 * time.Second
+
+type cachedReadinessCheck struct {
+	check      SystemReadinessCheck
+	observedAt time.Time
+}
+
+func cloneReadinessDetails(src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func (s *Server) recordReadinessProbeResult(check SystemReadinessCheck, now time.Time) {
+	if s == nil || strings.TrimSpace(check.Name) == "" {
+		return
+	}
+	s.readinessCacheMu.Lock()
+	defer s.readinessCacheMu.Unlock()
+	if s.readinessCachedChecks == nil {
+		s.readinessCachedChecks = make(map[string]cachedReadinessCheck)
+	}
+	if check.Status == readinessStatusReady || check.Status == readinessStatusDegraded {
+		copied := check
+		copied.Details = cloneReadinessDetails(check.Details)
+		s.readinessCachedChecks[check.Name] = cachedReadinessCheck{check: copied, observedAt: now}
+	} else {
+		delete(s.readinessCachedChecks, check.Name)
+	}
+}
+
+func (s *Server) cachedReadinessCheckWithinGrace(name string, now time.Time, window time.Duration) (SystemReadinessCheck, bool) {
+	if s == nil || window <= 0 || strings.TrimSpace(name) == "" {
+		return SystemReadinessCheck{}, false
+	}
+	s.readinessCacheMu.Lock()
+	defer s.readinessCacheMu.Unlock()
+	entry, ok := s.readinessCachedChecks[name]
+	if !ok || now.Sub(entry.observedAt) > window {
+		return SystemReadinessCheck{}, false
+	}
+	if entry.check.Status != readinessStatusReady && entry.check.Status != readinessStatusDegraded {
+		return SystemReadinessCheck{}, false
+	}
+	copied := entry.check
+	details := cloneReadinessDetails(entry.check.Details)
+	if details == nil {
+		details = make(map[string]any, 2)
+	}
+	details["cached_grace"] = true
+	details["cached_age_ms"] = now.Sub(entry.observedAt).Milliseconds()
+	copied.Details = details
+	return copied, true
+}
+
 // systemReadinessWithin runs independent probes concurrently under one response
 // deadline. Individual dependency timeouts remain useful failure categories, but
 // they can no longer add together or let the ten-second generator RPC timeout
 // overrun the three-second Kubernetes readinessProbe.
 func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duration) SystemReadinessResponse {
+	if s.isRetiringController() {
+		return SystemReadinessResponse{
+			Status:      readinessStatusNotReady,
+			Reason:      "retiring",
+			GeneratedAt: time.Now().UTC(),
+			Checks: []SystemReadinessCheck{{
+				Name:    "controller_lifecycle",
+				Status:  readinessStatusNotReady,
+				Message: "controller instance is retiring for scale-in",
+			}},
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -456,13 +529,44 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 			if result.index < 0 || result.index >= len(probes) || completed[result.index] {
 				continue
 			}
+			now := time.Now().UTC()
+			reason := ""
+			if result.check.Details != nil {
+				if rawReason, ok := result.check.Details["reason"].(string); ok {
+					reason = rawReason
+				}
+			}
+			isTimeout := result.check.Status != readinessStatusReady && reason == "probe_timeout"
+			isCanceled := errors.Is(ctx.Err(), context.Canceled) || (result.check.Status != readinessStatusReady && reason == "probe_canceled")
+			if isTimeout &&
+				!s.shutdownRequested() &&
+				!s.isRetiringController() &&
+				!isCanceled {
+				if cached, ok := s.cachedReadinessCheckWithinGrace(probes[result.index].name, now, readinessProbeGraceWindow); ok {
+					checks[result.index] = cached
+					completed[result.index] = true
+					remaining--
+					continue
+				}
+			}
 			checks[result.index] = result.check
+			if !isTimeout && !isCanceled {
+				s.recordReadinessProbeResult(result.check, now)
+			}
 			completed[result.index] = true
 			remaining--
 		case <-probeCtx.Done():
 			reason := readinessProbeFailureReason(probeCtx.Err())
+			now := time.Now().UTC()
+			allowGrace := reason == "probe_timeout" && !s.shutdownRequested() && !s.isRetiringController()
 			for index, probe := range probes {
 				if !completed[index] {
+					if allowGrace {
+						if cached, ok := s.cachedReadinessCheckWithinGrace(probe.name, now, readinessProbeGraceWindow); ok {
+							checks[index] = cached
+							continue
+						}
+					}
 					checks[index] = s.incompleteReadinessCheck(probe.name, reason)
 				}
 			}
@@ -604,9 +708,9 @@ func readinessProbeFailureReason(err error) string {
 }
 
 // incompleteReadinessCheck supplies a safe result when a probe does not return
-// before the shared response deadline. Kubernetes and local in-memory cache
-// failures remain advisory; configured remote/unavailable dependencies fail
-// readiness closed.
+// before the shared response deadline. A slow Kubernetes API or cache (in
+// memory or Redis/Valkey) is advisory; a cache configuration error and the
+// other dependencies fail readiness closed.
 func (s *Server) incompleteReadinessCheck(name, reason string) SystemReadinessCheck {
 	status := readinessStatusNotReady
 	details := map[string]any{"reason": reason}
@@ -630,14 +734,17 @@ func (s *Server) incompleteReadinessCheck(name, reason string) SystemReadinessCh
 			message = "Kubernetes integration is not configured for this runtime"
 		}
 	case "cache_backend":
+		message = "cache backend probe did not complete before the response deadline"
 		if s != nil && s.cache != nil {
 			info := s.cache.Info()
 			details = mergeReadinessDetails(cacheReadinessDetails(info), details)
-			if info.ConfigError == "" && !cacheBackendIsRemote(info.Backend) {
-				status = readinessStatusDegraded
+			// The same verdict as a failed probe: a slow Redis/Valkey
+			// degrades readiness, a configuration error does not (HA-08).
+			status, _ = cacheBackendProbeFailureVerdict(info, reason, s.cacheProbeSucceeded.Load())
+			if status == readinessStatusDegraded && cacheBackendIsRemote(info.Backend) {
+				message = "cache backend probe did not complete before the response deadline; " + cacheBackendUnreachableMessage
 			}
 		}
-		message = "cache backend probe did not complete before the response deadline"
 	case "platform_integrations":
 		status = readinessStatusDegraded
 	}
@@ -749,18 +856,17 @@ func (s *Server) cacheBackendReadiness(ctx context.Context) SystemReadinessCheck
 	details := cacheReadinessDetails(info)
 	details["probe_latency_ms"] = roundMilliseconds(latency)
 	if err != nil {
-		status := readinessStatusDegraded
-		if info.ConfigError != "" || cacheBackendIsRemote(info.Backend) {
-			status = readinessStatusNotReady
-		}
-		details["reason"] = cacheProbeFailureReason(probeCtx, err, info)
+		reason := cacheProbeFailureReason(probeCtx, err, info)
+		details["reason"] = reason
+		status, message := cacheBackendProbeFailureVerdict(info, reason, s.cacheProbeSucceeded.Load())
 		return SystemReadinessCheck{
 			Name:    "cache_backend",
 			Status:  status,
-			Message: "cache backend probe failed",
+			Message: message,
 			Details: details,
 		}
 	}
+	s.cacheProbeSucceeded.Store(true)
 	message := "in-memory cache backend is ready"
 	if cacheBackendIsRemote(info.Backend) {
 		message = fmt.Sprintf("%s cache backend is reachable", info.Backend)
@@ -773,9 +879,48 @@ func (s *Server) cacheBackendReadiness(ctx context.Context) SystemReadinessCheck
 	}
 }
 
+// cacheBackendProbeFailureVerdict is the status of a cache probe that failed
+// (or did not complete) for reason. A broken install is not an outage: an
+// invalid configuration stays not_ready, and so does a Redis/Valkey that
+// refuses this controller's credentials or TLS settings while this process
+// has never reached it (wasReachable false), so a bad rollout stops at its
+// first replica. A refusal that starts after this controller had reached the
+// cache is a change on the Redis side (a regenerated key, an expired
+// certificate) that every replica sees at once: it degrades, like an outage,
+// so it does not take the whole fleet out of the Service. An unreachable or
+// slow Redis/Valkey degrades readiness too (HA-08): the execution lease and
+// every durable record live in the metadata store, so a controller whose
+// store is healthy keeps serving. A failed metadata store still makes the
+// aggregate not_ready on its own. (A wrong host or port, or a server that
+// requires TLS from a controller sending plain text, cannot always be told
+// from an outage, and degrades.) wasReachable is set by a successful
+// readiness probe or fan-out subscription.
+func cacheBackendProbeFailureVerdict(info CacheBackendInfo, reason string, wasReachable bool) (string, string) {
+	refused := reason == cacheRefusedAuthentication || reason == cacheRefusedTLS
+	switch {
+	case info.ConfigError != "":
+		return readinessStatusNotReady, "cache backend probe failed"
+	case refused && !wasReachable:
+		return readinessStatusNotReady, "cache backend refused this controller's credentials or TLS settings; check APEXLOAD_REDIS_URL and APEXLOAD_REDIS_TLS"
+	case refused:
+		return readinessStatusDegraded, "cache backend now refuses this controller's credentials or TLS settings (it accepted them before); " + cacheBackendUnreachableMessage
+	case cacheBackendIsRemote(info.Backend):
+		return readinessStatusDegraded, cacheBackendUnreachableMessage
+	default:
+		return readinessStatusDegraded, "cache backend probe failed"
+	}
+}
+
+// cacheBackendUnreachableMessage names what a controller without its shared
+// cache loses, so a degraded readiness says why it is degraded.
+const cacheBackendUnreachableMessage = "shared cache is unreachable: live updates from other controllers stop, and mutations sent with an Idempotency-Key, service-account API keys under a rate limit, and the CI token exchange are refused until it returns (run, CI and remote-run stops and aborts, execution-plan run stops, sign-in, and generator reconnects still work); the execution lease and stored data are unaffected"
+
 func cacheProbeFailureReason(ctx context.Context, err error, info CacheBackendInfo) string {
 	if info.ConfigError != "" {
 		return "configuration_invalid"
+	}
+	if refusal := cacheBackendRefusalReason(err); refusal != "" {
+		return refusal
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return "probe_timeout"
@@ -853,6 +998,144 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		}
 	}
 	details["probe_latency_ms"] = roundMilliseconds(time.Since(probeStart))
+	// A set rebind override is named by every wrapping key reason: while not
+	// ready it is in the message, while degraded it is the reason.
+	rebindNote := ""
+	if s.wrappingKey.rebindRequested() {
+		rebindNote = "; also, " + wrappingKeyRebindEnvVar + " is set"
+	}
+	if s.wrappingKey.configError() != nil {
+		// The configured wrapping key cannot be built: encrypted records
+		// cannot be opened, and this controller refuses execution leadership.
+		details["reason"] = "wrapping_key_configuration_invalid"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "the configured wrapping key cannot be used; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
+	if mismatch := s.wrappingKey.mismatchError(); errors.Is(mismatch, errInstallationWrappingKeyUnverified) {
+		// Sealed data exists and no configured key opens any of it: a wrong
+		// key, or a deliberate key change only a rebind accepts.
+		details["reason"] = "wrapping_key_unverified_sealed_data"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "no configured wrapping key opens this installation's sealed data; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
+	if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyRefused) {
+		// The key service refuses the active key itself: this controller
+		// refuses execution leadership until a recheck succeeds.
+		details["reason"] = "wrapping_key_refused"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "the key service refuses this controller's active wrapping key (disabled, deleted, or not usable by this controller's identity); see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
+	if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyMissing) {
+		// This controller has no wrapping key, and the installation uses one
+		// (key canaries, or sealed data): it could open nothing sealed, and
+		// refuses execution leadership.
+		details["reason"] = "wrapping_key_missing"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "this controller has no wrapping key, but this installation uses one; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
+	if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyRequirementUnknown) {
+		// This controller has no wrapping key and could not check whether the
+		// installation uses one: it does not contend until a check completes.
+		details["reason"] = "wrapping_key_requirement_unknown"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "this controller has no wrapping key and could not check whether this installation uses one; it does not contend until a check completes; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
+	if s.wrappingKey.mismatchError() != nil {
+		// Encrypted records sealed by the other controllers cannot be opened
+		// here, and this controller refuses execution leadership.
+		details["reason"] = "wrapping_key_mismatch"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "the configured wrapping key does not match this installation; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
+	status := s.wrappingKey.checkStatus()
+	if status.walking {
+		// The controller does not contend until its walk of every store
+		// concludes: a check in progress, not a refusal. Not ready, so a
+		// rolling update waits for it instead of terminating the controllers
+		// that lead (or may) while the new ones cannot. Liveness
+		// (/api/v1/system/health) is unaffected.
+		details["reason"] = "wrapping_key_checking_sealed_data"
+		message := "this controller's wrapping key opened none of the installation's sealed data sampled so far, and is reading every store before it records the first wrapping key canary; it does not contend for execution leadership until that completes"
+		if s.runner != nil && s.runner.continuityKeyWrapper == nil {
+			details["reason"] = "wrapping_key_requirement_checking"
+			message = "this controller has no wrapping key and is reading every store for sealed data; it does not contend for execution leadership until that completes"
+		}
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: message + rebindNote,
+			Details: details,
+		}
+	}
+	// Degraded conditions, most urgent first; the reason is the first that
+	// applies, and its message names the others.
+	type degradation struct{ reason, message string }
+	var degraded []degradation
+	if s.wrappingKey.rebindRequested() {
+		// The override is for one start; left set it would let a later
+		// misconfigured start replace the installation's key canaries.
+		degraded = append(degraded, degradation{"wrapping_key_rebind_set", wrappingKeyRebindEnvVar + " is set; unset it"})
+	}
+	if status.unverified {
+		// The key service could not be reached for the transient grace: the
+		// controller contends unverified and completes the check later.
+		degraded = append(degraded, degradation{"wrapping_key_unverified", "the wrapping key is not verified against this installation yet; do not rotate it"})
+	}
+	unreachable := s.wrappingKey.unreachableError()
+	if refusal := s.wrappingKey.leadingRefusal(); refusal != nil || errors.Is(unreachable, keywrap.ErrKeyServiceRefused) {
+		// While contending or leading, a refusal of the active key (seen by
+		// the periodic check or the background recheck) degrades readiness;
+		// not contending, it is not ready (above).
+		degraded = append(degraded, degradation{"wrapping_key_refused", "the key service refuses this controller's active wrapping key; a takeover by this controller would hold continue-policy runs"})
+	} else if unreachable != nil {
+		// The periodic check could not seal and open with the active key: a
+		// takeover now would hold the continue-policy runs.
+		degraded = append(degraded, degradation{"wrapping_key_unreachable", "the active wrapping key could not be used at the last periodic check; a takeover by this controller would hold continue-policy runs"})
+	}
+	if status.canarySetFull {
+		degraded = append(degraded, degradation{"wrapping_key_canary_set_full", "the wrapping key canary set is full; reset it with " + wrappingKeyRebindEnvVar + " before rotating"})
+	} else if status.previousUnrecorded > 0 {
+		// Phase 2 of a rotation would be refused: the previous key opens no
+		// canary yet. The controller retries recording it.
+		degraded = append(degraded, degradation{"wrapping_key_previous_unrecorded", "the previous wrapping key's canary is not recorded yet; do not make it the active key"})
+	}
+	if len(degraded) > 0 {
+		details["reason"] = degraded[0].reason
+		messages := make([]string, 0, len(degraded))
+		for _, d := range degraded {
+			messages = append(messages, d.message)
+		}
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusDegraded,
+			Message: "metadata store is reachable, but " + strings.Join(messages, "; also, "),
+			Details: details,
+		}
+	}
 	return SystemReadinessCheck{
 		Name:    "metadata_store",
 		Status:  readinessStatusReady,
@@ -1094,15 +1377,55 @@ func (s *Server) generatorRPCReadiness(ctx context.Context) SystemReadinessCheck
 
 func (s *Server) generatorRPCReadinessWithBackend(ctx context.Context, backend testExecutionBackend) SystemReadinessCheck {
 	executionMode := "local"
-	generators := []GeneratorInventoryEntry{}
-	if inventoryBackend, ok := backend.(inventoryExecutionBackend); ok {
+	inventoryBackend, isDistributed := backend.(inventoryExecutionBackend)
+	if isDistributed {
 		executionMode = "distributed"
+	}
+	transport := generatorrpc.TransportSecurityFromEnv()
+	if s != nil && s.scaleOutEnabled && s.haExecution && s.leadership != nil {
+		if !s.leadership.IsLeader() {
+			return SystemReadinessCheck{
+				Name:    "generator_rpc",
+				Status:  readinessStatusReady,
+				Message: "standby controller does not drive generator RPC",
+				Details: map[string]any{
+					"execution_mode": executionMode,
+					"role":           "standby",
+					"grpc_transport": transport.String(),
+				},
+			}
+		}
+		if slot := s.leadership.slot(); slot >= 1 {
+			hasConfiguredTargets := false
+			if distBackend, ok := backend.(*distributedExecutionBackend); ok {
+				hasConfiguredTargets = distBackend.hasBoundSlotTargets(slot)
+			}
+			if !hasConfiguredTargets && s.generatorDiscovery != nil && s.generatorDiscovery.hasDiscoverySpecs() {
+				hasConfiguredTargets = true
+			}
+			zeroDiscoveryFloor := s.generatorDiscovery != nil && s.generatorDiscovery.scaledToZeroReadinessAllowed()
+			if !hasConfiguredTargets || zeroDiscoveryFloor {
+				return SystemReadinessCheck{
+					Name:    "generator_rpc",
+					Status:  readinessStatusReady,
+					Message: "worker slot has no active generator targets required",
+					Details: map[string]any{
+						"execution_mode": executionMode,
+						"role":           "worker",
+						"execution_slot": slot,
+						"grpc_transport": transport.String(),
+					},
+				}
+			}
+		}
+	}
+	generators := []GeneratorInventoryEntry{}
+	if isDistributed {
 		generators = inventoryBackend.SystemInventory(ctx)
 	}
 	for i := range generators {
 		generators[i] = normalizeGeneratorInventoryEntry(generators[i])
 	}
-	transport := generatorrpc.TransportSecurityFromEnv()
 	if executionMode == "local" {
 		return SystemReadinessCheck{
 			Name:    "generator_rpc",
@@ -1273,9 +1596,12 @@ func (s *Server) platformIntegrationsReadinessWithSettings(settings readinessSet
 // project secret VALUES live.
 func wrappingKeyReadinessDetails() map[string]any {
 	provider, conflict := keywrap.ConfiguredWrappingProvider()
+	previous, previousConflict := keywrap.ConfiguredPreviousWrappingProvider()
 	return map[string]any{
-		"provider": provider,
-		"conflict": conflict,
+		"provider":          provider,
+		"conflict":          conflict,
+		"previous_provider": previous,
+		"previous_conflict": previousConflict,
 	}
 }
 

@@ -71,7 +71,7 @@ func (s *Server) reconcileRCAAutoAdmissions(ctx context.Context, after string) s
 		work, cancel := context.WithTimeout(ctx, rcaAutoQueueTimeout)
 		s.processRCAAutoAdmission(work, store, in)
 		cancel()
-		cursor = in.Key
+		cursor = in.TestID
 	}
 	return next
 }
@@ -91,7 +91,7 @@ func (s *Server) startRCAAutoAdmissionWorker() context.CancelFunc {
 			if ctx.Err() != nil {
 				return
 			}
-			if s.isExecutionLeader() {
+			if s.isPrimaryExecutionLeader() {
 				work, done := context.WithTimeout(ctx, 4*rcaAutoQueueTimeout)
 				cursor = s.reconcileRCAAutoAdmissions(work, cursor)
 				done()

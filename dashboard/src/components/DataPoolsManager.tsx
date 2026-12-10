@@ -1,3 +1,5 @@
+import { useMemo, useRef } from 'react'
+import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { SharedDataPool } from '../types'
 import SettingsConfirmDialog from './SettingsConfirmDialog'
 import SharedAssetUsedBy from './SharedAssetUsedBy'
@@ -63,6 +65,17 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
     rowsLoadBusy: dataPoolRowsLoadBusy, importDraft: dataPoolImportDraft, importMode: dataPoolImportMode, importBusy: dataPoolImportBusy,
     exportBusy: dataPoolExportBusy, rowDeleteBusy: dataPoolRowDeleteBusy, error: dataPoolActionError,
   } = c
+  const hasPendingImportDraft = Boolean(selectedDataPoolId && dataPoolImportDraft && dataPoolImportDraft.poolId === selectedDataPoolId)
+  const pendingImportRef = useRef({ hasPendingImportDraft, confirmImport: c.confirmImport, cancelImport: c.cancelImport })
+  pendingImportRef.current = { hasPendingImportDraft, confirmImport: c.confirmImport, cancelImport: c.cancelImport }
+  const importDraftGuard = useMemo<NavigationGuard>(() => ({
+    id: `data-pool-import-draft-${selectedDataPoolId || 'none'}`,
+    label: 'CSV import preview',
+    isDirty: () => pendingImportRef.current.hasPendingImportDraft,
+    save: () => pendingImportRef.current.confirmImport(),
+    discard: () => pendingImportRef.current.cancelImport(),
+  }), [selectedDataPoolId])
+  useNavigationGuard(importDraftGuard, hasPendingImportDraft)
   if (!selectedDataPoolId) return null
   const uses = poolUses(selectedDataPoolId)
   const scriptUses = poolScriptUses(selectedDataPoolId)
@@ -191,6 +204,11 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
           onAddColumn={canManage ? c.addColumn : undefined}
           // An unused column can go only once every row is loaded.
           onRemoveColumn={!canManage || dataPoolRowsHasMore ? undefined : c.removeColumn}
+          onScrollNearBottom={() => {
+            if (dataPoolRowsHasMore && dataPoolRowsNextCursor && !dataPoolRowsLoadBusy) {
+              void c.loadMoreRows()
+            }
+          }}
           rowActions={!canManage ? undefined : (gridRow, rowNumber) => (
             <button
               className="btn btn-sm btn-ghost"
@@ -204,19 +222,12 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
             </button>
           )}
         />
-        {dataPoolRowsHasMore && dataPoolRowsNextCursor && (
-          <div className="settings-inline-actions" style={{ marginTop: 12 }}>
-            <button
-              className="btn btn-secondary"
-              type="button"
-              disabled={dataPoolRowsLoadBusy}
-              onClick={() => { void c.loadMoreRows() }}
-            >
-              {dataPoolRowsLoadBusy
-                ? 'Loading rows…'
-                : `Load more rows (${groupThousands(Math.max(dataPoolRowsTotal - dataPoolRows.length, 0))} remaining)`}
-            </button>
-          </div>
+        {(dataPoolRowsHasMore && dataPoolRowsNextCursor) && (
+          <p className="setting-desc" role="status" aria-live="polite" style={{ marginTop: 8 }}>
+            {dataPoolRowsLoadBusy
+              ? 'Loading more rows…'
+              : `Showing ${groupThousands(dataPoolRows.length)} of ${groupThousands(dataPoolRowsTotal)} rows · scroll for more`}
+          </p>
         )}
       </div>
     </div>

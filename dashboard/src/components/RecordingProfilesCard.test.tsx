@@ -713,4 +713,111 @@ describe('RecordingProfilesCard', () => {
       expect(popoverPanel!.textContent).not.toBe('')
     }
   })
+
+  it('lets read-only users select and inspect profiles while disabling Manage profiles', async () => {
+    const onSelect = vi.fn()
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [{ id: 'p1', name: 'Read-only profile', http_script_level: 'url' }],
+      rules: [],
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    await act(async () => root.render(
+      <RecordingProfilesCard
+        projectId="proj-1"
+        selectedId="p1"
+        onSelect={onSelect}
+        canManage={false}
+      />,
+    ))
+    await flush()
+
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Recording profile"]')!
+    expect(select.disabled).toBe(false)
+    expect(select.value).toBe('p1')
+    expect(container.querySelector('[data-testid="recording-profile-summary"]')?.textContent).toContain('URL requests only')
+    expect(button(container, 'Manage profiles').disabled).toBe(true)
+
+    await act(async () => {
+      select.value = ''
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onSelect).toHaveBeenCalledWith('', undefined)
+    await act(async () => button(container, 'Manage profiles').click())
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('renders an inline profile list for Shared assets inspection and targeted editing', async () => {
+    const onSelect = vi.fn()
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [
+        { id: 'p1', name: 'Profile One', http_script_level: 'html' },
+        { id: 'p2', name: 'Profile Two', http_script_level: 'url' },
+      ],
+      rules: [],
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    await act(async () => root.render(
+      <RecordingProfilesCard
+        projectId="proj-1"
+        selectedId="p1"
+        onSelect={onSelect}
+        canManage={false}
+        showProfileList
+      />,
+    ))
+    await flush()
+
+    const list = container.querySelector('ul[aria-label="Saved recording profiles"]')!
+    expect(list).not.toBeNull()
+    expect(list.querySelectorAll('li')).toHaveLength(2)
+    expect(list.textContent).toContain('Profile One')
+    expect(list.textContent).toContain('Profile Two')
+    expect(list.querySelectorAll('button').length).toBe(2)
+
+    await act(async () => button(container, 'Inspect').click())
+    expect(onSelect).toHaveBeenCalledWith('p2', expect.objectContaining({ id: 'p2', name: 'Profile Two' }))
+
+    await act(async () => root.render(
+      <RecordingProfilesCard
+        projectId="proj-1"
+        selectedId="p1"
+        onSelect={onSelect}
+        canManage
+        showProfileList
+      />,
+    ))
+    await flush()
+
+    const editButtons = Array.from(list.querySelectorAll('button')).filter(b => b.textContent === 'Edit')
+    expect(editButtons).toHaveLength(2)
+    await act(async () => editButtons[1]!.click())
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+  })
+
+  it('keeps Manage profiles disabled while loading or after load failure, and clears prior updated_at on project switch', async () => {
+    let resolvePending: (value: { profiles: Array<{ id: string; name: string }>; rules: typeof rules; updated_at: string }) => void = () => undefined
+    apiMock.getRecordingProfiles.mockImplementationOnce(() => new Promise(resolve => { resolvePending = resolve }))
+
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="" onSelect={vi.fn()} />))
+    expect(button(container, 'Manage profiles').disabled).toBe(true)
+    await act(async () => button(container, 'Manage profiles').click())
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => {
+      resolvePending({ profiles: [{ id: 'p1', name: 'Existing' }], rules, updated_at: '2026-10-09T01:00:00Z' })
+    })
+    await flush()
+    expect(button(container, 'Manage profiles').disabled).toBe(false)
+
+    // Switch projects to one whose GET rejects: error displays, updatedAt is cleared, and Manage profiles stays disabled.
+    apiMock.getRecordingProfiles.mockRejectedValueOnce(new Error('network error'))
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-2" selectedId="" onSelect={vi.fn()} />))
+    expect(button(container, 'Manage profiles').disabled).toBe(true)
+    await flush()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('network error')
+    expect(button(container, 'Manage profiles').disabled).toBe(true)
+    await act(async () => button(container, 'Manage profiles').click())
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(apiMock.saveRecordingProfiles).not.toHaveBeenCalled()
+  })
 })

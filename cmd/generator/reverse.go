@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +23,7 @@ const (
 	generatorConnectivityModeEnv = "APEXLOAD_GENERATOR_CONNECTIVITY_MODE"
 	controllerURLEnv             = "APEXLOAD_CONTROLLER_URL"
 	executionTargetIDEnv         = "APEXLOAD_EXECUTION_TARGET_ID"
+	executionSlotEnv             = "APEXLOAD_EXECUTION_SLOT"
 	gatewayTokenEnv              = "APEXLOAD_GENERATOR_GATEWAY_TOKEN"
 	generatorLifecycleEnv        = "APEXLOAD_GENERATOR_LIFECYCLE"
 	generatorLaunchNonceEnv      = "APEXLOAD_LAUNCH_NONCE"
@@ -27,6 +31,7 @@ const (
 
 const (
 	reverseConnectInitialBackoff = time.Second
+	reverseConnectRedirectDelay  = 100 * time.Millisecond
 	// reverseConnectMaxBackoff bounds reconnection so a generator whose
 	// controller failed over reaches the new leader well inside an HA takeover
 	// window rather than sleeping through it.
@@ -34,14 +39,15 @@ const (
 )
 
 // reverseEnrollmentRejectionIsPermanent reports whether a gateway HTTP status
-// means retrying cannot succeed. Rate limiting (429) and request timeouts (408)
-// are transient: treating them as permanent made a throttled generator exit.
+// means retrying cannot succeed. Rate limiting (429), request timeouts (408),
+// and slot-ownership conflicts (409 wrong_execution_slot across live Q3 rebinds)
+// are transient: retrying reaches or follows the owning slot.
 func reverseEnrollmentRejectionIsPermanent(status int) bool {
 	if status < 400 || status >= 500 {
 		return false
 	}
 	switch status {
-	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+	case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
 		return false
 	}
 	return true
@@ -51,6 +57,7 @@ type reverseConnectorConfig struct {
 	URL               string
 	GeneratorID       string
 	ExecutionTargetID string
+	ExecutionSlot     *int
 	EnrollmentToken   string
 	Lifecycle         string
 	LaunchNonce       string
@@ -71,23 +78,103 @@ func (c reverseConnectorConfig) validate() error {
 	if c.Production && parsed.Scheme != "https" && parsed.Scheme != "wss" {
 		return errors.New("reverse connectivity requires HTTPS/WSS in production")
 	}
+	if c.ExecutionSlot != nil && *c.ExecutionSlot < 0 {
+		return errors.New("APEXLOAD_EXECUTION_SLOT must be non-negative")
+	}
 	if strings.EqualFold(strings.TrimSpace(c.Lifecycle), "burst") && strings.TrimSpace(c.LaunchNonce) == "" {
 		return errors.New("burst reverse connectivity requires APEXLOAD_LAUNCH_NONCE")
 	}
 	return nil
 }
 
+func parseReverseExecutionSlotEnv(raw string) (*int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	slot, err := strconv.Atoi(trimmed)
+	if err != nil || slot < 0 {
+		return nil, fmt.Errorf("invalid %s %q: must be a non-negative integer", executionSlotEnv, raw)
+	}
+	return &slot, nil
+}
+
 func (c reverseConnectorConfig) websocketURL() string {
+	return c.websocketURLForSlot(c.ExecutionSlot)
+}
+
+func (c reverseConnectorConfig) websocketURLForSlot(slotOverride *int) string {
 	parsed, _ := url.Parse(strings.TrimSpace(c.URL))
 	if parsed.Scheme == "https" {
 		parsed.Scheme = "wss"
 	} else if parsed.Scheme == "http" {
 		parsed.Scheme = "ws"
 	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/api/v1/generator-gateway/connect"
+	trimmedPath := strings.TrimRight(parsed.Path, "/")
+	basePrefix := trimmedPath
+	explicitSlot := -1
+	if strings.HasSuffix(trimmedPath, "/api/v1/generator-gateway/connect") {
+		basePrefix = strings.TrimSuffix(trimmedPath, "/api/v1/generator-gateway/connect")
+	} else if idx := strings.LastIndex(trimmedPath, "/api/v1/generator-gateway/slots/"); idx >= 0 {
+		rest := trimmedPath[idx+len("/api/v1/generator-gateway/slots/"):]
+		if parts := strings.Split(rest, "/"); len(parts) == 2 && parts[1] == "connect" {
+			if n, convErr := strconv.Atoi(parts[0]); convErr == nil && n >= 0 {
+				explicitSlot = n
+				basePrefix = trimmedPath[:idx]
+			}
+		}
+	}
+	targetSlot := explicitSlot
+	if slotOverride != nil && *slotOverride >= 0 {
+		targetSlot = *slotOverride
+	} else if targetSlot < 0 && c.ExecutionSlot != nil && *c.ExecutionSlot >= 0 {
+		targetSlot = *c.ExecutionSlot
+	}
+	if targetSlot > 0 {
+		parsed.Path = basePrefix + "/api/v1/generator-gateway/slots/" + strconv.Itoa(targetSlot) + "/connect"
+	} else {
+		parsed.Path = basePrefix + "/api/v1/generator-gateway/connect"
+	}
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
 	return parsed.String()
+}
+
+type reverseGatewayConflictHint struct {
+	Code          string `json:"code"`
+	ExecutionSlot *int   `json:"execution_slot"`
+}
+
+// reverseAmbiguousOwnershipCode is the gateway's 409 code for an execution
+// target whose generators belong to more than one fleet pool. Only an
+// administrator can resolve it, so the connector logs an error and retries at
+// the maximum backoff (it never exits: like every other 409 before, the
+// generator joins on its own once the pools are fixed).
+const reverseAmbiguousOwnershipCode = "ambiguous_fleet_pool_ownership"
+
+// parseReverseConflict reads a 409 body's machine-readable code and, for
+// wrong_execution_slot, the slot to dial.
+func parseReverseConflict(resp *http.Response) (code string, slot int, slotOK bool) {
+	if resp == nil || resp.Body == nil {
+		return "", 0, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil || len(body) == 0 {
+		return "", 0, false
+	}
+	var hint reverseGatewayConflictHint
+	if err := json.Unmarshal(body, &hint); err != nil {
+		return "", 0, false
+	}
+	if hint.Code != "wrong_execution_slot" || hint.ExecutionSlot == nil || *hint.ExecutionSlot < 0 {
+		return hint.Code, 0, false
+	}
+	return hint.Code, *hint.ExecutionSlot, true
+}
+
+func parseReverseConflictSlotHint(resp *http.Response) (int, bool) {
+	_, slot, ok := parseReverseConflict(resp)
+	return slot, ok
 }
 
 func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.ConnListener, config reverseConnectorConfig) error {
@@ -95,6 +182,8 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 		return err
 	}
 	backoff := reverseConnectInitialBackoff
+	slotOverride := config.ExecutionSlot
+	ambiguousOwnership := 0
 	for {
 		nonceBytes := make([]byte, 32)
 		if _, err := rand.Read(nonceBytes); err != nil {
@@ -110,7 +199,9 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 		if config.LaunchNonce != "" {
 			headers.Set("X-Apexload-Launch-Nonce", strings.TrimSpace(config.LaunchNonce))
 		}
-		ws, response, err := websocket.DefaultDialer.DialContext(ctx, config.websocketURL(), headers)
+		dialURL := config.websocketURLForSlot(slotOverride)
+		ws, response, err := websocket.DefaultDialer.DialContext(ctx, dialURL, headers)
+		sleepDelay := backoff
 		if err == nil {
 			backoff = reverseConnectInitialBackoff
 			conn := generatorrpc.NewWebSocketConn(ws)
@@ -124,19 +215,49 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 				return ctx.Err()
 			case <-conn.Done():
 			}
+			sleepDelay = reverseConnectInitialBackoff
 		} else if response != nil {
+			redirected := false
+			ambiguous := false
+			if response.StatusCode == http.StatusConflict {
+				code, hintedSlot, ok := parseReverseConflict(response)
+				ambiguous = code == reverseAmbiguousOwnershipCode
+				if ok {
+					changed := slotOverride == nil || *slotOverride != hintedSlot
+					next := hintedSlot
+					slotOverride = &next
+					if changed {
+						backoff = reverseConnectInitialBackoff
+						sleepDelay = reverseConnectRedirectDelay
+						redirected = true
+					}
+				}
+			}
 			_ = response.Body.Close()
 			if reverseEnrollmentRejectionIsPermanent(response.StatusCode) {
 				return fmt.Errorf("reverse generator enrollment rejected with HTTP %d", response.StatusCode)
 			}
+			if ambiguous {
+				ambiguousOwnership++
+				slog.Error("reverse generator enrollment refused: the execution target's generators belong to more than one fleet pool; an administrator must fix the pool membership; retrying at the maximum backoff",
+					"execution_target_id", strings.TrimSpace(config.ExecutionTargetID), "attempt", ambiguousOwnership, "retry_in", reverseConnectMaxBackoff)
+				backoff = reverseConnectMaxBackoff
+				sleepDelay = reverseConnectMaxBackoff
+			} else {
+				ambiguousOwnership = 0
+				if !redirected {
+					backoff = min(backoff*2, reverseConnectMaxBackoff)
+				}
+			}
+		} else {
+			backoff = min(backoff*2, reverseConnectMaxBackoff)
 		}
-		timer := time.NewTimer(backoff)
+		timer := time.NewTimer(sleepDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
 		case <-timer.C:
 		}
-		backoff = min(backoff*2, reverseConnectMaxBackoff)
 	}
 }

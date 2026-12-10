@@ -1,0 +1,356 @@
+# Docker Desktop HA lab: three HA controllers and four generators sharing one
+# PostgreSQL and one Redis, with fault-injection proxies in every controller's
+# path. For audits of leadership and failover only; see README.md.
+#
+# Run it through scripts/ha-lab/lab.py (it generates the secrets this file
+# needs and always passes `-p apexload-halab`). Nothing here reuses the
+# developer compose stack: its own project name, networks, volumes and host
+# ports (127.0.0.1:28xxx).
+name: apexload-halab
+
+x-controller: &controller
+  image: ${HALAB_CONTROLLER_IMAGE:?run scripts/ha-lab/lab.py init}
+  init: true
+  user: "65532:65532"
+  # Same policy as the developer stack. `docker kill` leaves a container down
+  # (a lost node); a process that dies on its own is restarted (a crashed pod).
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 90s # terminationGracePeriodSeconds in the HA Deployment
+  environment: &controller-env
+    APEXLOAD_ENV: ${HALAB_CONTROLLER_ENV:-development}
+    APEXLOAD_ADDR: "0.0.0.0:8080"
+    APEXLOAD_METRICS_ADDR: ":9091"
+    APEXLOAD_CONTROLLER_HA: "true"
+    APEXLOAD_CONTROLLER_SCALE_OUT: ${HALAB_SCALE_OUT:-false}
+    APEXLOAD_CONTROLLER_AUTOSCALING: ${HALAB_AUTOSCALING:-false}
+    APEXLOAD_CONTROLLER_MAX_SLOTS: ${HALAB_MAX_SLOTS:-4}
+    APEXLOAD_CONTROLLER_STANDBYS: ${HALAB_STANDBYS:-1}
+    APEXLOAD_CONTROLLER_PEER_KEY_FILE: ${HALAB_PEER_KEY_MOUNT:-/run/secrets/peer_key}
+    APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT: ${HALAB_PEER_HEADER_TIMEOUT:-4s}
+    # Empty = the default identity (<hostname>/<random>). Set only by the shared-identity scenario.
+    APEXLOAD_CONTROLLER_ID: ${HALAB_CONTROLLER_ID-}
+    APEXLOAD_STORE: postgres
+    # `pg`, `cache` and `gen-N` resolve to this controller's own toxiproxy.
+    APEXLOAD_DATABASE_URL: "postgres://apexload:${HALAB_POSTGRES_PASSWORD:?}@pg:5432/apexload?sslmode=disable"
+    APEXLOAD_DATABASE_MAX_OPEN_CONNS: "32"
+    APEXLOAD_DATABASE_MAX_IDLE_CONNS: "10"
+    APEXLOAD_DATABASE_CONN_MAX_LIFETIME: 30m
+    APEXLOAD_CACHE_BACKEND: redis
+    # `cache`, not `redis`: the proxy forwards to the real `redis`, and must not resolve that name to itself.
+    APEXLOAD_REDIS_URL: "redis://:${HALAB_REDIS_PASSWORD:?}@cache:6379/0"
+    APEXLOAD_REDIS_KEY_PREFIX: apexload:halab
+    APEXLOAD_REDIS_TIMEOUT: 2s
+    APEXLOAD_REDIS_FANOUT_CHANNEL: telemetry:fanout
+    APEXLOAD_WRAPPING_MASTER_KEY: ${HALAB_WRAPPING_KEY:?}
+    APEXLOAD_GENERATORS: ${HALAB_GENERATORS:-gen-1:9091,gen-2:9092,gen-3:9093,gen-4:9094}
+    APEXLOAD_GENERATOR_TIMEOUT: 5s
+    APEXLOAD_ALLOW_BOOTSTRAP_ADMIN: ${HALAB_ALLOW_BOOTSTRAP_ADMIN-}
+    APEXLOAD_BOOTSTRAP_SUBJECT: ${HALAB_BOOTSTRAP_SUBJECT-}
+    HALAB_PROXY_SECRET: ${HALAB_PROXY_SECRET-}
+    # One archive root shared by every controller: the lab's stand-in for the
+    # shared object store / ReadWriteMany staging volume of the HA contract.
+    APEXLOAD_ARCHIVE_DIR: /data/archives
+    APEXLOAD_EXPORT_DIR: /data/exports
+    APEXLOAD_ARCHIVE_READER_CACHE_DIR: /tmp/apexload-archive-read-cache
+    # Makes the admitted leader export fleet demand (the KEDA signal) on /metrics.
+    APEXLOAD_FLEET_ID: halab
+    APEXLOAD_ALLOW_PRIVATE_WEBHOOKS: "true"
+    APEXLOAD_NOTIFICATIONS_ALLOW_INSECURE_HTTP: "true"
+  secrets:
+    - peer_key
+  volumes:
+    - controller-shared:/data
+  tmpfs:
+    - /tmp
+  healthcheck:
+    # Liveness semantics (process health only), same cadence as the
+    # Kubernetes livenessProbe. Docker does not restart on "unhealthy"; the
+    # observer evaluates what a kubelet would have done.
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/v1/system/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 20s
+    timeout: 3s
+    retries: 3
+    start_period: 30s
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+x-generator: &generator
+  image: ${HALAB_GENERATOR_IMAGE:?run scripts/ha-lab/lab.py init}
+  init: true
+  user: "65532:65532"
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp
+
+x-generator-env: &generator-env
+  APEXLOAD_ENV: development
+  APEXLOAD_GENERATOR_LISTEN_ADDR: ":9090"
+  APEXLOAD_GENERATOR_HEALTH_ADDR: ":9092"
+  APEXLOAD_GENERATOR_MAX_VUSERS: "1000"
+  APEXLOAD_GENERATOR_STATE_DIR: /data/state
+  APEXLOAD_ARCHIVE_DIR: /data/archives
+  APEXLOAD_WRAPPING_MASTER_KEY: ${HALAB_WRAPPING_KEY:?}
+
+x-toxiproxy: &toxiproxy
+  image: ghcr.io/shopify/toxiproxy:2.12.0
+  restart: unless-stopped
+  command: ["-host", "0.0.0.0", "-config", "/config/toxiproxy.json"]
+  volumes:
+    - ./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    init: true
+    restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=${HALAB_PG_MAX_CONNECTIONS:-200}", "-c", "log_min_duration_statement=2000"]
+    environment:
+      POSTGRES_DB: apexload
+      POSTGRES_USER: apexload
+      POSTGRES_PASSWORD: ${HALAB_POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.5"}
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h postgres -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -tAc 'SELECT 1' | grep -qx 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    init: true
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${HALAB_REDIS_PASSWORD:?}
+    command: ["/bin/sh", "-ec", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis-data:/data
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.6"}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -h redis --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 3s
+
+  # One toxiproxy per controller. On the controller's private network it
+  # answers to `pg`, `cache` and `gen-1`..`gen-4`, so every controller uses the
+  # same addresses while its links can be cut independently.
+  toxiproxy-1:
+    <<: *toxiproxy
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}471:8474"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.11"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.21"}
+      ctl-1: {ipv4_address: "10.${HALAB_NET:-231}.1.20", aliases: [pg, cache, gen-1, gen-2, gen-3, gen-4, peer-1, peer-2, peer-3, peer-4, slot-0-a, slot-0-b, slot-1-a, slot-1-b, slot-0-only, slot-1-only, slot-2-only, slot-3-only]}
+  toxiproxy-2:
+    <<: *toxiproxy
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}472:8474"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.12"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.22"}
+      ctl-2: {ipv4_address: "10.${HALAB_NET:-231}.2.20", aliases: [pg, cache, gen-1, gen-2, gen-3, gen-4, peer-1, peer-2, peer-3, peer-4, slot-0-a, slot-0-b, slot-1-a, slot-1-b, slot-0-only, slot-1-only, slot-2-only, slot-3-only]}
+  toxiproxy-3:
+    <<: *toxiproxy
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}473:8474"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.13"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.23"}
+      ctl-3: {ipv4_address: "10.${HALAB_NET:-231}.3.20", aliases: [pg, cache, gen-1, gen-2, gen-3, gen-4, peer-1, peer-2, peer-3, peer-4, slot-0-a, slot-0-b, slot-1-a, slot-1-b, slot-0-only, slot-1-only, slot-2-only, slot-3-only]}
+  toxiproxy-4:
+    <<: *toxiproxy
+    profiles: ["scaleout-4"]
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}474:8474"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.14"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.24"}
+      ctl-4: {ipv4_address: "10.${HALAB_NET:-231}.4.20", aliases: [pg, cache, gen-1, gen-2, gen-3, gen-4, peer-1, peer-2, peer-3, peer-4, slot-0-a, slot-0-b, slot-1-a, slot-1-b, slot-0-only, slot-1-only, slot-2-only, slot-3-only]}
+
+  controller-1:
+    <<: *controller
+    image: ${HALAB_CONTROLLER_IMAGE_1-${HALAB_CONTROLLER_IMAGE:?run scripts/ha-lab/lab.py init}}
+    hostname: controller-1
+    environment:
+      <<: *controller-env
+      APEXLOAD_CONTROLLER_INTERNAL_ADDR: "peer-1:18081"
+      # Per-controller override for the wrapping-key scenarios (unset = the shared key; empty = no key).
+      APEXLOAD_WRAPPING_MASTER_KEY: ${HALAB_WRAPPING_KEY_1-${HALAB_WRAPPING_KEY:?}}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}081:8080", "127.0.0.1:${HALAB_PORT_PREFIX:-28}091:9091"]
+    networks:
+      ctl-1: {ipv4_address: "10.${HALAB_NET:-231}.1.10"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.11"}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      toxiproxy-1: {condition: service_started}
+  controller-2:
+    <<: *controller
+    image: ${HALAB_CONTROLLER_IMAGE_2-${HALAB_CONTROLLER_IMAGE:?run scripts/ha-lab/lab.py init}}
+    hostname: controller-2
+    environment:
+      <<: *controller-env
+      APEXLOAD_CONTROLLER_INTERNAL_ADDR: "peer-2:18082"
+      # Per-controller override for the wrapping-key scenarios (unset = the shared key; empty = no key).
+      APEXLOAD_WRAPPING_MASTER_KEY: ${HALAB_WRAPPING_KEY_2-${HALAB_WRAPPING_KEY:?}}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}082:8080", "127.0.0.1:${HALAB_PORT_PREFIX:-28}092:9091"]
+    networks:
+      ctl-2: {ipv4_address: "10.${HALAB_NET:-231}.2.10"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.12"}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      toxiproxy-2: {condition: service_started}
+  controller-3:
+    <<: *controller
+    image: ${HALAB_CONTROLLER_IMAGE_3-${HALAB_CONTROLLER_IMAGE:?run scripts/ha-lab/lab.py init}}
+    hostname: controller-3
+    environment:
+      <<: *controller-env
+      APEXLOAD_CONTROLLER_INTERNAL_ADDR: "peer-3:18083"
+      # Per-controller override for the wrapping-key scenarios (unset = the shared key; empty = no key).
+      APEXLOAD_WRAPPING_MASTER_KEY: ${HALAB_WRAPPING_KEY_3-${HALAB_WRAPPING_KEY:?}}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}083:8080", "127.0.0.1:${HALAB_PORT_PREFIX:-28}093:9091"]
+    networks:
+      ctl-3: {ipv4_address: "10.${HALAB_NET:-231}.3.10"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.13"}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      toxiproxy-3: {condition: service_started}
+  controller-4:
+    <<: *controller
+    profiles: ["scaleout-4"]
+    image: ${HALAB_CONTROLLER_IMAGE_4-${HALAB_CONTROLLER_IMAGE:?run scripts/ha-lab/lab.py init}}
+    hostname: controller-4
+    environment:
+      <<: *controller-env
+      APEXLOAD_CONTROLLER_INTERNAL_ADDR: "peer-4:18084"
+      APEXLOAD_WRAPPING_MASTER_KEY: ${HALAB_WRAPPING_KEY_4-${HALAB_WRAPPING_KEY:?}}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}085:8080", "127.0.0.1:${HALAB_PORT_PREFIX:-28}094:9091"]
+    networks:
+      ctl-4: {ipv4_address: "10.${HALAB_NET:-231}.4.10"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.14"}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      toxiproxy-4: {condition: service_started}
+
+  generator-1:
+    <<: *generator
+    hostname: generator-1
+    environment: {<<: *generator-env, APEXLOAD_GENERATOR_ID: halab-generator-1}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}291:9092"]
+    volumes: ["generator-1-data:/data"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.21"}
+  generator-2:
+    <<: *generator
+    hostname: generator-2
+    environment: {<<: *generator-env, APEXLOAD_GENERATOR_ID: halab-generator-2}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}292:9092"]
+    volumes: ["generator-2-data:/data"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.22"}
+  generator-3:
+    <<: *generator
+    hostname: generator-3
+    environment: {<<: *generator-env, APEXLOAD_GENERATOR_ID: halab-generator-3}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}293:9092"]
+    volumes: ["generator-3-data:/data"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.23"}
+  generator-4:
+    <<: *generator
+    # The mixed-fleet scenario runs this one generator from an older image.
+    image: ${HALAB_GENERATOR_IMAGE_4-${HALAB_GENERATOR_IMAGE:?}}
+    hostname: generator-4
+    environment: {<<: *generator-env, APEXLOAD_GENERATOR_ID: halab-generator-4}
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}294:9092"]
+    volumes: ["generator-4-data:/data"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.24"}
+
+  # Ground-truth system under test: counts requests per second and per source.
+  target:
+    image: python:3.12-alpine
+    init: true
+    restart: unless-stopped
+    read_only: true
+    command: ["python3", "-u", "/lab/target.py", "--port", "8090", "--journal", "/journal/target.jsonl"]
+    volumes:
+      - ./target/target.py:/lab/target.py:ro
+      - target-journal:/journal
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}190:8090"]
+    networks:
+      backend: {ipv4_address: "10.${HALAB_NET:-231}.0.9"}
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.9"}
+
+  # Mock Teams / Confluence / Power BI receivers: one journal line per call.
+  sinks:
+    image: python:3.12-alpine
+    init: true
+    restart: unless-stopped
+    read_only: true
+    command: ["python3", "-u", "/lab/sinks.py", "--port", "8091", "--journal", "/journal/sinks.jsonl"]
+    volumes:
+      - ./sinks/sinks.py:/lab/sinks.py:ro
+      - sinks-journal:/journal
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}191:8091"]
+    networks:
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.6"}
+
+  # Emulates the Kubernetes split: ready controllers vs. the active leader.
+  edge:
+    image: haproxy:3.0-alpine
+    restart: unless-stopped
+    environment:
+      HALAB_NET: "${HALAB_NET:-231}"
+      HALAB_SCALE_OUT: "${HALAB_SCALE_OUT:-false}"
+    volumes:
+      - ./edge/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}080:8080", "127.0.0.1:${HALAB_PORT_PREFIX:-28}084:8404"]
+    networks:
+      front: {ipv4_address: "10.${HALAB_NET:-231}.10.5"}
+
+secrets:
+  peer_key:
+    file: ${HALAB_PEER_KEY_FILE:-./.state/peer.key}
+
+networks:
+  backend:
+    ipam: {config: [{subnet: "10.${HALAB_NET:-231}.0.0/24"}]}
+  front:
+    ipam: {config: [{subnet: "10.${HALAB_NET:-231}.10.0/24"}]}
+  ctl-1:
+    ipam: {config: [{subnet: "10.${HALAB_NET:-231}.1.0/24"}]}
+  ctl-2:
+    ipam: {config: [{subnet: "10.${HALAB_NET:-231}.2.0/24"}]}
+  ctl-3:
+    ipam: {config: [{subnet: "10.${HALAB_NET:-231}.3.0/24"}]}
+  ctl-4:
+    ipam: {config: [{subnet: "10.${HALAB_NET:-231}.4.0/24"}]}
+
+volumes:
+  postgres-data:
+  redis-data:
+  controller-shared:
+  generator-1-data:
+  generator-2-data:
+  generator-3-data:
+  generator-4-data:
+  target-journal:
+  sinks-journal:

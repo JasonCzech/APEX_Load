@@ -593,6 +593,11 @@ func preserveCredentialSourceVariables(
 				Index: index,
 			})
 		}
+		switch dsl.CanonicalParameterType(parameter.Type) {
+		case "", "file", "list":
+		default:
+			continue
+		}
 		source := strings.TrimSpace(parameter.DataSource)
 		column := strings.TrimSpace(parameter.Column)
 		if source == "" || column == "" {

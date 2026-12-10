@@ -161,6 +161,10 @@ type replaySessionLeaseStore interface {
 	ReleaseRetainedReplaySessionLease(context.Context, string, string, string) (bool, error)
 }
 
+type slotAwareReplaySessionLeaseStore interface {
+	TryAcquireReplaySessionLeaseWithSlot(context.Context, string, string, string, time.Duration, int, int, int, string) (storage.ReplaySessionLeaseAcquireResult, error)
+}
+
 func watchReplaySessionLease(ctx context.Context, cancel context.CancelFunc, signal *replaySessionLeaseSignal) *replaySessionLeaseSignal {
 	if signal == nil {
 		return nil

@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -115,38 +116,45 @@ type RunArchiveManifest struct {
 	BrowserHAROmitted    map[string]int64             `json:"browser_har_omitted,omitempty"`
 	// BrowserInteractionsFile is the run's interaction evidence sidecar;
 	// BrowserInteractionsArtifact describes a generator's sidecar for transfer.
-	BrowserInteractionsFile           string                             `json:"browser_interactions_file,omitempty"`
-	BrowserInteractionRecordCount     int64                              `json:"browser_interaction_record_count,omitempty"`
-	BrowserInteractionsIncomplete     bool                               `json:"browser_interactions_incomplete,omitempty"`
-	BrowserInteractionsDropped        int64                              `json:"browser_interactions_dropped,omitempty"`
-	BrowserInteractionsArtifact       *RunArchiveEvidenceArtifact        `json:"browser_interactions_artifact,omitempty"`
-	BrowserDocumentRecordCount        int64                              `json:"browser_document_record_count,omitempty"`
-	BrowserDocumentsSHA256            string                             `json:"browser_documents_sha256,omitempty"`
-	BrowserDocumentsParquetSHA256     string                             `json:"browser_documents_parquet_sha256,omitempty"`
-	TransactionsFile                  string                             `json:"transactions_file"`
-	TransactionsParquetFile           string                             `json:"transactions_parquet_file,omitempty"`
-	ResourceSamplesFile               string                             `json:"resource_samples_file"`
-	ResourceSamplesParquetFile        string                             `json:"resource_samples_parquet_file,omitempty"`
-	IntervalSummariesFile             string                             `json:"interval_summaries_file"`
-	IntervalSummariesParquetFile      string                             `json:"interval_summaries_parquet_file,omitempty"`
-	TestManifestFile                  string                             `json:"test_manifest_file,omitempty"`
-	TestNotesFile                     string                             `json:"test_notes_file,omitempty"`
-	ELKEvidenceFile                   string                             `json:"elk_evidence_file,omitempty"`
-	DynatraceEvidenceFile             string                             `json:"dynatrace_evidence_file,omitempty"`
-	MonitorEvidenceFile               string                             `json:"monitor_evidence_file,omitempty"`
-	MonitorEvidenceCount              int64                              `json:"monitor_evidence_count,omitempty"`
-	MonitorManagementFile             string                             `json:"monitor_management_file,omitempty"`
-	MonitorManagementVersion          uint32                             `json:"monitor_management_version,omitempty"`
-	MonitorManagementSnapshotCount    int64                              `json:"monitor_management_snapshot_count,omitempty"`
-	MonitorManagementRowCount         int64                              `json:"monitor_management_row_count,omitempty"`
-	MonitorDiagnosticsFile            string                             `json:"monitor_diagnostics_file,omitempty"`
-	MonitorDiagnosticsCount           int64                              `json:"monitor_diagnostics_count,omitempty"`
-	FrozenMonitorRules                []analysis.MonitorRule             `json:"frozen_monitor_rules,omitempty"`
-	MonitorRulesFrozen                bool                               `json:"monitor_rules_frozen,omitempty"`
-	MonitoringStatus                  string                             `json:"monitoring_status,omitempty"`
-	MonitorRuleResults                []analysis.MonitorRuleResult       `json:"monitor_rule_results,omitempty"`
-	MonitorCoverage                   []RunMonitorCoverage               `json:"monitor_coverage,omitempty"`
-	Artifacts                         []RunArchiveArtifact               `json:"artifacts,omitempty"`
+	BrowserInteractionsFile        string                       `json:"browser_interactions_file,omitempty"`
+	BrowserInteractionRecordCount  int64                        `json:"browser_interaction_record_count,omitempty"`
+	BrowserInteractionsIncomplete  bool                         `json:"browser_interactions_incomplete,omitempty"`
+	BrowserInteractionsDropped     int64                        `json:"browser_interactions_dropped,omitempty"`
+	BrowserInteractionsArtifact    *RunArchiveEvidenceArtifact  `json:"browser_interactions_artifact,omitempty"`
+	BrowserDocumentRecordCount     int64                        `json:"browser_document_record_count,omitempty"`
+	BrowserDocumentsSHA256         string                       `json:"browser_documents_sha256,omitempty"`
+	BrowserDocumentsParquetSHA256  string                       `json:"browser_documents_parquet_sha256,omitempty"`
+	TransactionsFile               string                       `json:"transactions_file"`
+	TransactionsParquetFile        string                       `json:"transactions_parquet_file,omitempty"`
+	ResourceSamplesFile            string                       `json:"resource_samples_file"`
+	ResourceSamplesParquetFile     string                       `json:"resource_samples_parquet_file,omitempty"`
+	IntervalSummariesFile          string                       `json:"interval_summaries_file"`
+	IntervalSummariesParquetFile   string                       `json:"interval_summaries_parquet_file,omitempty"`
+	TestManifestFile               string                       `json:"test_manifest_file,omitempty"`
+	TestNotesFile                  string                       `json:"test_notes_file,omitempty"`
+	ELKEvidenceFile                string                       `json:"elk_evidence_file,omitempty"`
+	DynatraceEvidenceFile          string                       `json:"dynatrace_evidence_file,omitempty"`
+	MonitorEvidenceFile            string                       `json:"monitor_evidence_file,omitempty"`
+	MonitorEvidenceCount           int64                        `json:"monitor_evidence_count,omitempty"`
+	MonitorManagementFile          string                       `json:"monitor_management_file,omitempty"`
+	MonitorManagementVersion       uint32                       `json:"monitor_management_version,omitempty"`
+	MonitorManagementSnapshotCount int64                        `json:"monitor_management_snapshot_count,omitempty"`
+	MonitorManagementRowCount      int64                        `json:"monitor_management_row_count,omitempty"`
+	MonitorDiagnosticsFile         string                       `json:"monitor_diagnostics_file,omitempty"`
+	MonitorDiagnosticsCount        int64                        `json:"monitor_diagnostics_count,omitempty"`
+	FrozenMonitorRules             []analysis.MonitorRule       `json:"frozen_monitor_rules,omitempty"`
+	MonitorRulesFrozen             bool                         `json:"monitor_rules_frozen,omitempty"`
+	MonitoringStatus               string                       `json:"monitoring_status,omitempty"`
+	MonitorRuleResults             []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
+	// MetricSLAResults are the run's frozen metric SLAs judged at run end;
+	// MetricSLAEvaluation marks them written (once).
+	MetricSLAResults    []analysis.MetricSLAResult    `json:"metric_sla_results,omitempty"`
+	MetricSLAEvaluation *analysis.MetricSLAEvaluation `json:"metric_sla_evaluation,omitempty"`
+	MonitorCoverage     []RunMonitorCoverage          `json:"monitor_coverage,omitempty"`
+	Artifacts           []RunArchiveArtifact          `json:"artifacts,omitempty"`
+	// ReportAutoOutputs are the reports project templates generated when the
+	// run ended (EX6.4), each a declared, downloadable archive file.
+	ReportAutoOutputs                 []RunArchiveReportAutoOutput       `json:"report_auto_outputs,omitempty"`
 	TransactionCount                  int64                              `json:"transaction_count"`
 	ResourceSampleCount               int64                              `json:"resource_sample_count"`
 	IntervalSummaryCount              int64                              `json:"interval_summary_count"`
@@ -308,7 +316,10 @@ type RunArchiveProvenance struct {
 	Assignment                *GeneratorAssignmentSettings        `json:"assignment,omitempty"`
 	GeneratorShards           []GeneratorShardSummary             `json:"generator_shards,omitempty"`
 	GoalConfig                *GoalConfig                         `json:"goal_config,omitempty"`
-	TrafficProfile            *TrafficProfile                     `json:"traffic_profile,omitempty"`
+	// MetricSLAs is the metric SLA set frozen at Start: nil on runs admitted
+	// before metric SLAs existed, an empty list when none applied.
+	MetricSLAs     *analysis.RunMetricSLAFreeze `json:"metric_slas,omitempty"`
+	TrafficProfile *TrafficProfile              `json:"traffic_profile,omitempty"`
 	// JointEvidence is the run's joint evidence v4 projection, frozen at Start.
 	JointEvidence         *engine.JointProjection             `json:"joint_evidence,omitempty"`
 	RuntimeSettings       *RuntimeSettingsOverride            `json:"runtime_settings,omitempty"`
@@ -344,6 +355,38 @@ type RunArchiveProvenance struct {
 	// ran the run when this provenance was captured (0 without a durable
 	// execution fence). Orphan recovery matches it to the durable run row.
 	ExecutionGeneration uint64 `json:"execution_generation,omitempty"`
+
+	// ImportedFrom records the origin domain/project/run when this archive was
+	// imported from a portable dataset or run archive ZIP.
+	ImportedFrom *RunArchiveImportProvenance `json:"imported_from,omitempty"`
+}
+
+// RunArchiveImportProvenance describes the source domain, project, and run
+// recorded when a completed run dataset is imported into another controller or
+// project.
+type RunArchiveImportProvenance struct {
+	ImportedAt            time.Time  `json:"imported_at"`
+	ImportedBy            string     `json:"imported_by,omitempty"`
+	SourceTestID          string     `json:"source_test_id,omitempty"`
+	SourceRefKey          string     `json:"source_ref_key,omitempty"`
+	SourceProjectID       string     `json:"source_project_id,omitempty"`
+	SourceProjectName     string     `json:"source_project_name,omitempty"`
+	SourceDomainID        string     `json:"source_domain_id,omitempty"`
+	SourceDomainName      string     `json:"source_domain_name,omitempty"`
+	SourceApplicationName string     `json:"source_application_name,omitempty"`
+	SourceReleaseName     string     `json:"source_release_name,omitempty"`
+	SourceInstanceVersion string     `json:"source_instance_version,omitempty"`
+	ExportedAt            *time.Time `json:"exported_at,omitempty"`
+	Format                string     `json:"format,omitempty"`
+}
+
+func cloneRunArchiveImportProvenance(src *RunArchiveImportProvenance) *RunArchiveImportProvenance {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.ExportedAt = cloneTimePtr(src.ExportedAt)
+	return &cp
 }
 
 type RunArchiveGovernanceSnapshot struct {
@@ -516,6 +559,7 @@ type ResourceSample struct {
 	// ContainerCPUPeriodsDelta is the CFS periods elapsed since the previous
 	// sample, against which throttled periods are a share.
 	ContainerCPUPeriodsDelta uint64 `json:"container_cpu_periods_delta,omitempty"`
+	CoScheduledRuns          int    `json:"co_scheduled_runs,omitempty"`
 }
 
 type IntervalSummaryRecord struct {
@@ -538,6 +582,8 @@ type IntervalSummaryRecord struct {
 	ErrorPct                 float64                               `json:"error_pct"`
 	TotalTx                  int64                                 `json:"total_transactions"`
 	TotalErrors              int64                                 `json:"total_errors"`
+	SLAEligible              *int64                                `json:"sla_eligible,omitempty"`
+	SLAMissed                *int64                                `json:"sla_missed,omitempty"`
 	P50Ms                    float64                               `json:"p50_ms"`
 	P90Ms                    float64                               `json:"p90_ms"`
 	P95Ms                    float64                               `json:"p95_ms"`
@@ -587,6 +633,11 @@ type IntervalSummaryRecord struct {
 	TelemetryStatus   *TelemetryRunHealth                    `json:"telemetry_status,omitempty"`
 	ELK               *ELKCaptureStatus                      `json:"elk,omitempty"`
 	Dynatrace         *DynatraceCaptureStatus                `json:"dynatrace,omitempty"`
+	// Latency is the interval's network latency probe (DNS, connect, TLS,
+	// first byte per target), as the database row's latency_json: it feeds
+	// the route-latency chart after interval-row retention. Archives written
+	// before it was recorded carry none.
+	Latency *NetworkLatency `json:"latency,omitempty"`
 }
 
 // IntervalTransactionMetrics is the bounded, chart-focused transaction
@@ -594,11 +645,13 @@ type IntervalSummaryRecord struct {
 // attempts, Errors is a subset of Count, and TPS is the successful transaction
 // rate for the interval, matching the live TxMetrics contract.
 type IntervalTransactionMetrics struct {
-	Name   string  `json:"name"`
-	TPS    float64 `json:"tps"`
-	Count  int64   `json:"count"`
-	Errors int64   `json:"errors"`
-	AvgMs  float64 `json:"avg_ms"`
+	Name        string  `json:"name"`
+	TPS         float64 `json:"tps"`
+	Count       int64   `json:"count"`
+	Errors      int64   `json:"errors"`
+	AvgMs       float64 `json:"avg_ms"`
+	SLAEligible *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64  `json:"sla_missed,omitempty"`
 }
 
 type archivePage struct {
@@ -607,37 +660,44 @@ type archivePage struct {
 }
 
 type transactionEventFilter struct {
-	GroupDimension    string
-	GroupValue        string
-	ActionExact       string
-	TimeToExclusive   bool
-	PropertyName      string
-	PropertyValue     string
-	Population        string
-	Action            string
-	SOAPOperation     string
-	Group             string
-	Region            string
-	NetworkProfile    string
-	SourceTransaction string
-	Hierarchy         string
-	Phase             string
-	HasDetail         *bool
-	CorrelationID     string
-	TraceID           string
-	DependencyType    string
-	DependencyTarget  string
-	TimeFrom          *time.Time
-	TimeTo            *time.Time
-	Status            string
-	MinDurationMs     *float64
-	MaxDurationMs     *float64
-	MinBytes          *int64
-	MaxBytes          *int64
-	ErrorContains     string
-	Success           *bool
-	SortBy            string
-	SortDir           string
+	GroupDimension      string
+	GroupValue          string
+	ActionExact         string
+	ActionExactNames    []string
+	ActionExactSet      map[string]struct{}
+	TimeToExclusive     bool
+	IntervalScopeActive bool
+	PropertyName        string
+	PropertyValue       string
+	Population          string
+	Action              string
+	SOAPOperation       string
+	Group               string
+	Region              string
+	NetworkProfile      string
+	SourceTransaction   string
+	Hierarchy           string
+	Phase               string
+	HasDetail           *bool
+	CorrelationID       string
+	TraceID             string
+	DependencyType      string
+	DependencyTarget    string
+	TimeFrom            *time.Time
+	TimeTo              *time.Time
+	VUsersMin           *int64
+	VUsersMax           *int64
+	VUserGroups         []string
+	IntervalMatcher     *archiveIntervalMatcher
+	Status              string
+	MinDurationMs       *float64
+	MaxDurationMs       *float64
+	MinBytes            *int64
+	MaxBytes            *int64
+	ErrorContains       string
+	Success             *bool
+	SortBy              string
+	SortDir             string
 }
 
 // RunArchiveIdentityNames holds the display names for the ids in the manifest
@@ -650,8 +710,17 @@ type RunArchiveIdentityNames struct {
 	Scenario    string `json:"scenario,omitempty"`
 }
 
+type RunArchiveIntervalScope struct {
+	From        string   `json:"from,omitempty"`
+	To          string   `json:"to,omitempty"`
+	VUsersMin   *int64   `json:"vusers_min,omitempty"`
+	VUsersMax   *int64   `json:"vusers_max,omitempty"`
+	VUserGroups []string `json:"vuser_groups,omitempty"`
+}
+
 type RunArchiveReport struct {
 	TelemetryPolicy *TelemetryPolicyEvidence `json:"telemetry_policy,omitempty"`
+	IntervalScope   *RunArchiveIntervalScope `json:"interval_scope,omitempty"`
 	// TelemetryPolicySegments lists the run's telemetry policy segments when
 	// its policy changed while it ran (TEL-B), as the manifest records them.
 	TelemetryPolicySegments          []TelemetryPolicySegmentReceipt       `json:"telemetry_policy_segments,omitempty"`
@@ -665,14 +734,19 @@ type RunArchiveReport struct {
 	MessagingProgress     *protocol.MessagingProgressSnapshot `json:"messaging_progress,omitempty"`
 	MonitorDiagnostics    []RunMonitorDiagnostic              `json:"monitor_diagnostics,omitempty"`
 	MonitorRuleResults    []analysis.MonitorRuleResult        `json:"monitor_rule_results,omitempty"`
-	StatisticalFindings   []StatisticalFinding                `json:"statistical_findings,omitempty"`
-	BaselineComparison    *BaselineComparisonSnapshot         `json:"baseline_comparison,omitempty"`
-	IdentityNames         RunArchiveIdentityNames             `json:"identity_names"`
-	Outcome               *IntegrationOutcome                 `json:"outcome,omitempty"`
-	ByTransaction         map[string]RunArchiveActionStats    `json:"by_transaction,omitempty"`
-	ByUnknown             map[string]RunArchiveActionStats    `json:"by_unknown,omitempty"`
-	ByRequest             map[string]RunArchiveActionStats    `json:"by_request,omitempty"`
-	MetricPopulations     map[string]ArchiveMetricPopulation  `json:"metric_populations,omitempty"`
+	// MetricSLAResults is every metric SLA outcome of the run, provider-pinned
+	// monitor rules first (projected, marked legacy), then metric SLAs.
+	// MetricSLARollup counts them by status.
+	MetricSLAResults    []analysis.MetricSLAResult         `json:"metric_sla_results,omitempty"`
+	MetricSLARollup     *RunArchiveMetricSLARollup         `json:"metric_sla_rollup,omitempty"`
+	StatisticalFindings []StatisticalFinding               `json:"statistical_findings,omitempty"`
+	BaselineComparison  *BaselineComparisonSnapshot        `json:"baseline_comparison,omitempty"`
+	IdentityNames       RunArchiveIdentityNames            `json:"identity_names"`
+	Outcome             *IntegrationOutcome                `json:"outcome,omitempty"`
+	ByTransaction       map[string]RunArchiveActionStats   `json:"by_transaction,omitempty"`
+	ByUnknown           map[string]RunArchiveActionStats   `json:"by_unknown,omitempty"`
+	ByRequest           map[string]RunArchiveActionStats   `json:"by_request,omitempty"`
+	MetricPopulations   map[string]ArchiveMetricPopulation `json:"metric_populations,omitempty"`
 	// GroupBreakdown is, per metric population, each group's totals and the
 	// transactions (or requests) inside it. GroupBreakdownTruncated names the
 	// populations that had more group and name pairs than one report keeps.
@@ -703,30 +777,53 @@ type RunArchiveReport struct {
 	ErrorPatterns                     []RunArchiveErrorPattern                       `json:"error_patterns,omitempty"`
 	SummaryTimeline                   []RunArchiveSummaryPoint                       `json:"summary_timeline,omitempty"`
 	LoadLevelSummaries                []RunArchiveLoadLevelSummary                   `json:"load_level_summaries,omitempty"`
-	ByAction                          map[string]RunArchiveActionStats               `json:"by_action"`
-	ByGroup                           map[string]RunArchiveActionStats               `json:"by_group,omitempty"`
-	BySOAPOperation                   map[string]RunArchiveActionStats               `json:"by_soap_operation,omitempty"`
-	ByProperty                        map[string]RunArchiveActionStats               `json:"by_property,omitempty"`
-	ByNetworkProfile                  map[string]RunArchiveActionStats               `json:"by_network_profile,omitempty"`
-	ByRegion                          map[string]RunArchiveActionStats               `json:"by_region,omitempty"`
-	BySOAPFaultCode                   map[string]int64                               `json:"by_soap_fault_code,omitempty"`
-	BySOAPFaultCategory               map[string]int64                               `json:"by_soap_fault_category,omitempty"`
-	SOAPFaultTimeline                 []RunArchiveSOAPFaultTimelineBucket            `json:"soap_fault_timeline,omitempty"`
-	SOAPPayloadTimeline               []RunArchiveSOAPPayloadTimelineBucket          `json:"soap_payload_timeline,omitempty"`
-	BrowserByEngine                   map[string]*BrowserEngineLiveMetrics           `json:"browser_by_engine,omitempty"`
-	BrowserByPlatform                 map[string]*BrowserPlatformLiveMetrics         `json:"browser_by_platform,omitempty"`
-	BrowserByDevice                   map[string]*BrowserDeviceLiveMetrics           `json:"browser_by_device,omitempty"`
-	BrowserResources                  []BrowserResourceTiming                        `json:"browser_resources,omitempty"`
-	AuraActions                       []AuraActionRollup                             `json:"aura_actions,omitempty"`
-	BrowserVersionSkews               []BrowserVersionSkew                           `json:"browser_version_skews,omitempty"`
-	BrowserEvidenceWithheld           []BrowserEvidenceWithheld                      `json:"browser_evidence_withheld,omitempty"`
-	BrowserIterations                 []BrowserIterationTransaction                  `json:"browser_iterations,omitempty"`
-	SalesforceEPT                     []SalesforceEPTCalibration                     `json:"salesforce_ept,omitempty"`
-	AuraParity                        []AuraParityTransaction                        `json:"aura_parity,omitempty"`
-	Web2Migration                     *RunArchiveWeb2MigrationEvidence               `json:"web2_migration,omitempty"`
-	OracleDB                          *RunArchiveOracleDBEvidence                    `json:"oracle_db,omitempty"`
-	LLM                               *RunArchiveLLMSummary                          `json:"llm,omitempty"`
-	ResourcePeaks                     RunArchiveResourcePeaks                        `json:"resource_peaks"`
+	// Scalability is throughput and P95 against VUsers per load stage, with
+	// the knee and the SLA crossing (PT2.5), computed once for the page and
+	// the insights.
+	Scalability *RunArchiveScalability `json:"scalability,omitempty"`
+	// Insights are the rule-based findings the data supports (PT2.15);
+	// InsightsNotEvaluated names the rules that lacked an input.
+	Insights             []ReportInsight             `json:"insights"`
+	InsightsNotEvaluated []ReportInsightNotEvaluated `json:"insights_not_evaluated"`
+	// KPIs are the headline numbers per population (EX5.1), computed once
+	// so the page's tiles and every export's overview agree: "action",
+	// "transaction" (every named-transaction row as recorded), "unknown",
+	// and "script" (script transactions only) when the run's automatic
+	// per-request rows can be told apart. KPIDefault is the set the page
+	// opens on.
+	KPIs       map[string]ReportKPISet `json:"kpis,omitempty"`
+	KPIDefault string                  `json:"kpi_default,omitempty"`
+	// BreachWindows are the intervals over the run's goal limits (EX5.3):
+	// raw, as the timeline shades them, and sustained, as the run-shape
+	// strip shades them. Omitted when the run has no goal limit.
+	BreachWindows *RunArchiveBreachWindows `json:"breach_windows,omitempty"`
+	// Targets are the hosts and ports the run's requests called, by request
+	// count: at most 20, then one "other" row.
+	Targets                 []RunArchiveTarget                     `json:"targets,omitempty"`
+	ByAction                map[string]RunArchiveActionStats       `json:"by_action"`
+	ByGroup                 map[string]RunArchiveActionStats       `json:"by_group,omitempty"`
+	BySOAPOperation         map[string]RunArchiveActionStats       `json:"by_soap_operation,omitempty"`
+	ByProperty              map[string]RunArchiveActionStats       `json:"by_property,omitempty"`
+	ByNetworkProfile        map[string]RunArchiveActionStats       `json:"by_network_profile,omitempty"`
+	ByRegion                map[string]RunArchiveActionStats       `json:"by_region,omitempty"`
+	BySOAPFaultCode         map[string]int64                       `json:"by_soap_fault_code,omitempty"`
+	BySOAPFaultCategory     map[string]int64                       `json:"by_soap_fault_category,omitempty"`
+	SOAPFaultTimeline       []RunArchiveSOAPFaultTimelineBucket    `json:"soap_fault_timeline,omitempty"`
+	SOAPPayloadTimeline     []RunArchiveSOAPPayloadTimelineBucket  `json:"soap_payload_timeline,omitempty"`
+	BrowserByEngine         map[string]*BrowserEngineLiveMetrics   `json:"browser_by_engine,omitempty"`
+	BrowserByPlatform       map[string]*BrowserPlatformLiveMetrics `json:"browser_by_platform,omitempty"`
+	BrowserByDevice         map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
+	BrowserResources        []BrowserResourceTiming                `json:"browser_resources,omitempty"`
+	AuraActions             []AuraActionRollup                     `json:"aura_actions,omitempty"`
+	BrowserVersionSkews     []BrowserVersionSkew                   `json:"browser_version_skews,omitempty"`
+	BrowserEvidenceWithheld []BrowserEvidenceWithheld              `json:"browser_evidence_withheld,omitempty"`
+	BrowserIterations       []BrowserIterationTransaction          `json:"browser_iterations,omitempty"`
+	SalesforceEPT           []SalesforceEPTCalibration             `json:"salesforce_ept,omitempty"`
+	AuraParity              []AuraParityTransaction                `json:"aura_parity,omitempty"`
+	Web2Migration           *RunArchiveWeb2MigrationEvidence       `json:"web2_migration,omitempty"`
+	OracleDB                *RunArchiveOracleDBEvidence            `json:"oracle_db,omitempty"`
+	LLM                     *RunArchiveLLMSummary                  `json:"llm,omitempty"`
+	ResourcePeaks           RunArchiveResourcePeaks                `json:"resource_peaks"`
 	// ReleaseTrend is the compact release-over-release trend for this run (this run
 	// vs the immediately prior run in the same release). It is nil by default:
 	// buildRunArchiveReport is a pure function of a single archive record, so the
@@ -770,9 +867,37 @@ type RunArchiveReport struct {
 	// SelectedPopulation is the analyst-chosen metric population ("action",
 	// "transaction", or "unknown") for a single report export request.
 	SelectedPopulation string `json:"-"`
+	// TimeLocation is the zone an export states times in (EX5.4): the
+	// viewer's for a composed export, nil (UTC) for every server-only render.
+	TimeLocation *time.Location `json:"-"`
+	// RootCauseApplies says whether the rca section renders: the project's
+	// root-cause gate is on or the run has a saved analysis. Nil when the
+	// export could not tell (no store), which keeps the section.
+	RootCauseApplies *bool `json:"-"`
 	// TimelineAnnotations holds active run timeline annotations for report
 	// exports that include the graphs section.
 	TimelineAnnotations []storage.RunAnnotation `json:"-"`
+	// ServerSeries holds the archive series the dashboard-only cards' server
+	// sections draw (interval summaries, resource samples, the latency
+	// distribution), attached only for an export that places one of them
+	// ((*Server).attachReportServerSeries). Not part of the JSON contract.
+	ServerSeries *reportServerSeries `json:"-"`
+	// unscopedTimelineStart is, on a report cut to an interval scope, the
+	// run's first recorded interval before the cut: the zero an absolute
+	// view window counts from when the run has no started_at
+	// (reportWindowOrigin). Not part of the JSON contract.
+	unscopedTimelineStart time.Time
+}
+
+// RunArchiveTarget is one host and port the run's requests called, taken
+// from the recorded dependency targets (held in clear in the archive) with
+// the operation suffix removed. Port is 0 when the target named none.
+type RunArchiveTarget struct {
+	Host     string  `json:"host"`
+	Port     int     `json:"port,omitempty"`
+	Protocol string  `json:"protocol,omitempty"`
+	Requests int64   `json:"requests"`
+	SharePct float64 `json:"share_pct"`
 }
 
 // RunArchiveLoadLevelSummary preserves the evidence collected while one
@@ -857,6 +982,10 @@ type RunArchiveReportProfile struct {
 	// RootCauseHypothesisLimit caps the generated hypotheses the rca section
 	// shows; zero shows them all.
 	RootCauseHypothesisLimit int `json:"root_cause_hypothesis_limit,omitempty"`
+	// definition carries a report definition's per-block titles, notes and
+	// not-captured blocks when the profile was resolved from one (EX1.4);
+	// nil for a built-in profile. It is never serialized.
+	definition *reportDefinitionPlan
 }
 
 type RunArchiveNetworkPhaseSummary struct {
@@ -971,18 +1100,27 @@ type BrowserResourceTiming struct {
 }
 
 type RunArchiveSummaryPoint struct {
-	BrowserDocuments       *protocol.BrowserDocumentSummary `json:"browser_documents,omitempty"`
-	Timestamp              time.Time                        `json:"timestamp"`
-	ActiveVUsers           int64                            `json:"active_vusers"`
-	TPS                    float64                          `json:"tps"`
-	TargetTPS              float64                          `json:"target_tps,omitempty"`
-	ThroughputGapPct       float64                          `json:"throughput_gap_pct,omitempty"`
-	ThroughputTargetMissed bool                             `json:"throughput_target_missed,omitempty"`
-	ErrorPct               float64                          `json:"error_pct"`
-	P95Ms                  float64                          `json:"p95_ms"`
-	PercentileQuality      string                           `json:"percentile_quality,omitempty"`
-	TotalTx                int64                            `json:"total_transactions"`
-	TotalErrors            int64                            `json:"total_errors"`
+	BrowserDocuments       *protocol.BrowserDocumentSummary             `json:"browser_documents,omitempty"`
+	Timestamp              time.Time                                    `json:"timestamp"`
+	ActiveVUsers           int64                                        `json:"active_vusers"`
+	TPS                    float64                                      `json:"tps"`
+	TargetTPS              float64                                      `json:"target_tps,omitempty"`
+	ThroughputGapPct       float64                                      `json:"throughput_gap_pct,omitempty"`
+	ThroughputTargetMissed bool                                         `json:"throughput_target_missed,omitempty"`
+	ErrorPct               float64                                      `json:"error_pct"`
+	P95Ms                  float64                                      `json:"p95_ms"`
+	PercentileQuality      string                                       `json:"percentile_quality,omitempty"`
+	TotalTx                int64                                        `json:"total_transactions"`
+	TotalErrors            int64                                        `json:"total_errors"`
+	SLAEligible            *int64                                       `json:"sla_eligible,omitempty"`
+	SLAMissed              *int64                                       `json:"sla_missed,omitempty"`
+	Transactions           map[string]RunArchiveSummaryTransactionPoint `json:"transactions,omitempty"`
+}
+
+type RunArchiveSummaryTransactionPoint struct {
+	Name        string `json:"name,omitempty"`
+	SLAEligible *int64 `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64 `json:"sla_missed,omitempty"`
 }
 
 func (point RunArchiveSummaryPoint) HasP95() bool {
@@ -1080,6 +1218,10 @@ type RunArchiveOverview struct {
 	LoadModelGoals            *RunArchiveLoadModelGoals   `json:"load_model_goals,omitempty"`
 	GoalCompletion            *RunArchiveGoalCompletion   `json:"goal_completion,omitempty"`
 	GoalAttainment            *RunArchiveGoalAttainment   `json:"goal_attainment,omitempty"`
+	// ThroughputAttainment judges a paced VUser run stage by stage. When it is
+	// present, findings read it instead of ThroughputMissedIntervals, which
+	// compares every interval with the full-load target.
+	ThroughputAttainment *RunArchiveThroughputAttainment `json:"throughput_attainment,omitempty"`
 }
 
 // RunArchiveGoalAttainment states a goal or traffic-profile run's TPS goal
@@ -1158,7 +1300,13 @@ type RunArchiveActionStats struct {
 	P95Ms              float64                      `json:"p95_ms,omitempty"`
 	P99Ms              float64                      `json:"p99_ms,omitempty"`
 	PercentileQuality  string                       `json:"percentile_quality,omitempty"`
-	durations          []float64
+	// Origin is set on by_transaction rows only: "script" for a transaction
+	// the script names, "auto_request" for an automatic per-request
+	// transaction (its name is an action of the run's request population).
+	// Omitted when the archive's requests went unclassified, so there is no
+	// request population to compare with.
+	Origin    string `json:"origin,omitempty"`
+	durations []float64
 	// javaHTTPActions counts actual java_http actions, which JavaHTTP.Population
 	// reports; enclosing transactions and other protocols' actions are excluded.
 	javaHTTPActions int64
@@ -1324,11 +1472,13 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].Assignment = cloneGeneratorAssignmentSettings(groups[i].Assignment)
 		cloned[i].RunLogicGoals = cloneRunLogicGoalSnapshot(groups[i].RunLogicGoals)
 		cloned[i].TransactionResponseTimeSLAMs = cloneFloat64Ptr(groups[i].TransactionResponseTimeSLAMs)
+		cloned[i].ResolvedTransactionSLA = cloneViaJSON(groups[i].ResolvedTransactionSLA)
 		cloned[i].ParameterOverrides = dsl.CloneParameterPatches(groups[i].ParameterOverrides)
 		cloned[i].ParameterOverrideSources = cloneParameterOverrideSources(groups[i].ParameterOverrideSources)
 		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
 		cloned[i].ReplacedScriptSourceTypes = maps.Clone(groups[i].ReplacedScriptSourceTypes)
 		cloned[i].LinkedDataPools = cloneLinkedDataPoolUses(groups[i].LinkedDataPools)
+		cloned[i].DeclaredLiveTables = append([]DeclaredLiveTableUse(nil), groups[i].DeclaredLiveTables...)
 		cloned[i].runtimeSecretValues = nil
 	}
 	return cloned
@@ -1369,6 +1519,8 @@ func cloneGeneratorSafetyExitEvidence(value *GeneratorSafetyExitEvidence) *Gener
 type archiveActionSummaryBucket struct {
 	transactions    int64
 	errors          int64
+	slaEligible     int64
+	slaMissed       int64
 	totalDurationMs float64
 	durations       []float64
 }
@@ -1439,16 +1591,59 @@ func zipDirectoryContextWithReplacements(ctx context.Context, sourceDir string, 
 }
 
 func zipDirectoryContextWithSanitizers(ctx context.Context, sourceDir string, dst io.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}) error {
+	return zipDirectoryContextWithSanitizersAndExtras(ctx, sourceDir, dst, replacements, streamReplacements, omit, nil)
+}
+
+func zipDirectoryContextWithSanitizersAndExtras(ctx context.Context, sourceDir string, dst io.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}, extraFiles map[string][]byte) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	normalizedExtras := make(map[string][]byte, len(extraFiles))
+	extraNames := make([]string, 0, len(extraFiles))
+	for rawName, payload := range extraFiles {
+		trimmed := strings.TrimSpace(rawName)
+		if trimmed == "" || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "\x00") || strings.HasPrefix(trimmed, "/") || strings.HasSuffix(trimmed, "/") {
+			return fmt.Errorf("unsafe extra archive entry %q", rawName)
+		}
+		clean := path.Clean(trimmed)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || clean == archiveMaterializationCacheMarkerSuffix {
+			return fmt.Errorf("unsafe extra archive entry %q", rawName)
+		}
+		if _, dup := normalizedExtras[clean]; dup {
+			return fmt.Errorf("duplicate extra archive entry %q", clean)
+		}
+		normalizedExtras[clean] = payload
+		extraNames = append(extraNames, clean)
+	}
+	sort.Strings(extraNames)
+
 	zipWriter := zip.NewWriter(dst)
 	root, err := openArchiveDirectoryNoSymlink(sourceDir)
 	if err != nil {
 		_ = zipWriter.Close()
 		return err
 	}
-	err = zipArchiveDirectoryRoot(ctx, root, "", zipWriter, replacements, streamReplacements, omit)
+	seenPaths := make(map[string]struct{})
+	err = zipArchiveDirectoryRoot(ctx, root, "", zipWriter, replacements, streamReplacements, omit, seenPaths)
+	if err == nil {
+		for _, extraName := range extraNames {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			if _, exists := seenPaths[extraName]; exists {
+				err = fmt.Errorf("extra archive entry %q collides with existing archive file", extraName)
+				break
+			}
+			var fileWriter io.Writer
+			fileWriter, err = zipWriter.Create(extraName)
+			if err != nil {
+				break
+			}
+			if _, err = fileWriter.Write(normalizedExtras[extraName]); err != nil {
+				break
+			}
+		}
+	}
 	rootCloseErr := root.Close()
 	zipCloseErr := zipWriter.Close()
 	if err != nil {
@@ -1460,7 +1655,7 @@ func zipDirectoryContextWithSanitizers(ctx context.Context, sourceDir string, ds
 	return zipCloseErr
 }
 
-func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, zipWriter *zip.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}) error {
+func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, zipWriter *zip.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}, seen map[string]struct{}) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1493,6 +1688,9 @@ func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, 
 			return fmt.Errorf("archive contains symbolic link %s", filepath.Join(prefix, name))
 		}
 		archiveName := filepath.ToSlash(filepath.Join(prefix, name))
+		if seen != nil {
+			seen[archiveName] = struct{}{}
+		}
 		if _, omitted := omit[archiveName]; omitted {
 			continue
 		}
@@ -1501,7 +1699,7 @@ func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, 
 			if err != nil {
 				return err
 			}
-			err = zipArchiveDirectoryRoot(ctx, child, archiveName, zipWriter, replacements, streamReplacements, omit)
+			err = zipArchiveDirectoryRoot(ctx, child, archiveName, zipWriter, replacements, streamReplacements, omit, seen)
 			closeErr := child.Close()
 			if err != nil {
 				return err

@@ -27,7 +27,7 @@ var (
 		"created_at", "updated_at",
 	}}
 	scenariosTable = table{"scenarios", []string{
-		"id", "ref_key", "name", "duration", "start_delay", "termination_mode",
+		"id", "project_id", "ref_key", "name", "duration", "start_delay", "termination_mode",
 		"shakeout_enabled", "resource_baseline_enabled", "created_at", "updated_at",
 	}}
 	scenarioScriptsTable = table{"scenario_scripts", []string{

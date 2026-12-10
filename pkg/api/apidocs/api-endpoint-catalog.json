@@ -2636,6 +2636,16 @@
       "access": "Public (no authentication required)"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/generator-gateway/slots/{slot}/connect",
+      "operationId": "handleGeneratorGatewaySlotConnect",
+      "summary": "Generator Gateway Slot Connect",
+      "category": "Generator Gateway",
+      "public": true,
+      "authenticated": false,
+      "access": "Public (no authentication required)"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/integrations/admin-support/credentials",
       "operationId": "handleDeleteAdminSupportCredentials",
@@ -3817,6 +3827,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/projects/{id}/metric-slas",
+      "operationId": "handleProjectMetricSLAs",
+      "summary": "Project Metric SL As",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/projects/{id}/monitor-sources",
       "operationId": "handleMonitorSources",
       "summary": "Monitor Sources",
@@ -4717,6 +4737,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/replay/sessions/{session_id}/events",
+      "operationId": "handleScriptDebugSessionEvents",
+      "summary": "Script Debug Session Events",
+      "category": "Recording \u0026 Replay",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/replay/sessions/{session_id}/export",
       "operationId": "handleExportScriptDebugSession",
       "summary": "Export Script Debug Session",
@@ -4771,6 +4801,46 @@
       "operationId": "handleStopScriptDebugSession",
       "summary": "Stop Script Debug Session",
       "category": "Recording \u0026 Replay",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/definitions",
+      "operationId": "handleListReportDefinitions",
+      "summary": "List Report Definitions",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/reports/definitions",
+      "operationId": "handleCreateReportDefinition",
+      "summary": "Create Report Definition",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/reports/definitions/{id}",
+      "operationId": "handleDeleteReportDefinition",
+      "summary": "Delete Report Definition",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/reports/definitions/{id}",
+      "operationId": "handleUpdateReportDefinition",
+      "summary": "Update Report Definition",
+      "category": "Results \u0026 Reporting",
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
@@ -5037,6 +5107,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/scenarios/{id}/metric-slas",
+      "operationId": "handleScenarioMetricSLAs",
+      "summary": "Scenario Metric SL As",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/scenarios/{id}/monitor-bindings",
       "operationId": "handleMonitorBindings",
       "summary": "Monitor Bindings",
@@ -5237,6 +5317,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/script-debug/sessions/{session_id}/events",
+      "operationId": "handleScriptDebugSessionEvents_2",
+      "summary": "Script Debug Session Events",
+      "category": "Recording \u0026 Replay",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/script-debug/sessions/{session_id}/export",
       "operationId": "handleExportScriptDebugSession_2",
       "summary": "Export Script Debug Session",
@@ -5270,6 +5360,16 @@
       "path": "/api/v1/script-debug/sessions/{session_id}/resume",
       "operationId": "handleResumeScriptDebugSession_2",
       "summary": "Resume Script Debug Session",
+      "category": "Recording \u0026 Replay",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/script-debug/sessions/{session_id}/save",
+      "operationId": "handleSaveScriptDebugSession",
+      "summary": "Save Script Debug Session",
       "category": "Recording \u0026 Replay",
       "public": false,
       "authenticated": true,
@@ -5450,6 +5550,16 @@
       "path": "/api/v1/scripts/browser-to-http/preview",
       "operationId": "handlePreviewBrowserToHTTP",
       "summary": "Preview Browser To HTTP",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/scripts/debug/concurrency/preflight",
+      "operationId": "handleScriptDebugConcurrencyPreflightDraft",
+      "summary": "Script Debug Concurrency Preflight Draft",
       "category": "Script Authoring",
       "public": false,
       "authenticated": true,
@@ -6237,6 +6347,66 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/scripts/{id}/debug/concurrency/preflight",
+      "operationId": "handleScriptDebugConcurrencyPreflightStored",
+      "summary": "Script Debug Concurrency Preflight Stored",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs",
+      "operationId": "handleListScriptDebugRuns",
+      "summary": "List Script Debug Runs",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}",
+      "operationId": "handleDeleteScriptDebugRun",
+      "summary": "Delete Script Debug Run",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}",
+      "operationId": "handleGetScriptDebugRun",
+      "summary": "Get Script Debug Run",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}/evidence",
+      "operationId": "handleGetScriptDebugRunEvidence",
+      "summary": "Get Script Debug Run Evidence",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}/export",
+      "operationId": "handleExportScriptDebugRun",
+      "summary": "Export Script Debug Run",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/scripts/{id}/debug/sessions",
       "operationId": "handleStartScriptDebugScript",
       "summary": "Start Script Debug Script",
@@ -6684,6 +6854,36 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/controllers",
+      "operationId": "handleListControllerInstances",
+      "summary": "List Controller Instances",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: system:read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/controllers/slots/{slot}/drain",
+      "operationId": "handleDrainControllerSlot",
+      "summary": "Drain Controller Slot",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: system:read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/controllers/slots/{slot}/resume",
+      "operationId": "handleResumeControllerSlot",
+      "summary": "Resume Controller Slot",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: system:read"
     },
     {
       "method": "GET",
@@ -7247,6 +7447,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/tests/import",
+      "operationId": "handleImportRunDataset",
+      "summary": "Import Run Dataset",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: results:write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/tests/preflight",
       "operationId": "handlePreflightTest",
       "summary": "Preflight Test",
@@ -7517,6 +7727,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/latency-distribution",
+      "operationId": "handleGetRunArchiveLatencyDistribution",
+      "summary": "Get Run Archive Latency Distribution",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tests/{id}/archive/llm-latency-decomposition",
       "operationId": "handleGetRunArchiveLLMLatencyDecomposition",
       "summary": "Get Run Archive LLM Latency Decomposition",
@@ -7774,6 +7994,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/dataset",
+      "operationId": "handleExportRunDataset",
+      "summary": "Export Run Dataset",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
     },
     {
       "method": "GET",
@@ -8170,6 +8400,46 @@
       "path": "/api/v1/tests/{id}/report/annotations",
       "operationId": "handleSaveReportAnnotations",
       "summary": "Save Report Annotations",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/report/auto-outputs",
+      "operationId": "handleListReportAutoOutputs",
+      "summary": "List Report Auto Outputs",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tests/{id}/report/compose",
+      "operationId": "handleComposeTestReport",
+      "summary": "Compose Test Report",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/report/draft",
+      "operationId": "handleGetReportDraft",
+      "summary": "Get Report Draft",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/tests/{id}/report/draft",
+      "operationId": "handleSaveReportDraft",
+      "summary": "Save Report Draft",
       "category": "Test Execution",
       "public": false,
       "authenticated": true,

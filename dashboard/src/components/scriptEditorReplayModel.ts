@@ -9,9 +9,19 @@ import type {
   ScriptDebugLogLevel,
   ScriptDebugSession,
 } from '../types/replay'
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
+import { parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
+import { formatParameterTypeLabel } from './parameterChoiceCopy'
 import { formatReplayTime, parseReplayVariablesText } from './scriptEditorUtils'
+import { formatConcurrencyVUserLabel } from './debugConcurrencyModel'
 import type { ReplayActivityItem } from './scriptEditorState'
+
+export function debugParameterInputSource(parameter: ScriptParameterDefinition): string {
+  if (parameterUsesInlineValues(parameter)) return 'Inline values'
+  return parameterReadsDataset(parameter) && parameter.data_source
+    ? parameter.data_source
+    : formatParameterTypeLabel(parameter.type)
+}
 
 interface BrowserHTTPConversionReview {
   browserActionCount: number
@@ -260,9 +270,10 @@ export function debugLogLevelWeight(level: ScriptDebugLogLevel | 'all'): number 
 }
 
 export function formatDebugLogEntry(entry: ScriptDebugLogEntry): string {
+  const vuser = entry.vuser_id != null ? ` [${formatConcurrencyVUserLabel(entry.vuser_id)}]` : ''
   const location = entry.phase ? ` ${entry.phase} ${(entry.action_index ?? 0) + 1}` : ''
   const raw = entry.raw ? `\n${entry.raw}` : ''
-  return `[${formatReplayTime(entry.timestamp)}] ${entry.level.toUpperCase()} ${entry.category}${location} ${entry.message}${raw}`
+  return `[${formatReplayTime(entry.timestamp)}] ${entry.level.toUpperCase()}${vuser} ${entry.category}${location} ${entry.message}${raw}`
 }
 
 export {

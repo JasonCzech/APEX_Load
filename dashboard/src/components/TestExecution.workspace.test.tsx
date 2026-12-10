@@ -24,13 +24,13 @@ vi.mock('./TestExecutionCharts', () => ({ default: () => <div>Diagnostics Graphs
 vi.mock('./TestExecutionStatusPanels', () => ({ default: () => <div>Telemetry Capacity Content</div> }))
 vi.mock('./TestExecutionScenarioEditor', () => ({ default: () => null }))
 vi.mock('./TestNotesDialog', () => ({ default: () => null }))
-vi.mock('./GenerateReportModal', () => ({ default: () => null }))
-vi.mock('./ReportComposer', () => ({ default: () => null }))
 vi.mock('./ConfirmRunActionModal', () => ({ default: () => null }))
 vi.mock('./RunOutcomeSummary', () => ({ default: () => null }))
 vi.mock('./TestExecutionScenarioOverview', () => ({ default: () => null }))
 vi.mock('./TestExecutionHeroMetrics', () => ({ default: () => null }))
 vi.mock('./TestExecutionLiveControls', () => ({ default: () => <div>Live Controls Content</div> }))
+vi.mock('./LiveTablesPanel', () => ({ default: () => <div>Live Tables Content</div> }))
+vi.mock('./RunMonitorTimeline', () => ({ RunMonitorTimeline: () => <div>Monitor Timeline Content</div> }))
 vi.mock('./TestExecutionScenarioPreview', () => ({ default: () => null }))
 vi.mock('./TestExecutionSummary', () => ({ default: () => null }))
 vi.mock('./TestExecutionArchive', () => ({ default: () => null }))
@@ -83,12 +83,71 @@ describe('TestExecution advanced details', () => {
     expect(container.textContent).not.toContain('Prometheus connection')
   })
 
-  it('keeps all run-changing actions in Command Center', async () => {
-    await render()
+  it('keeps all run-changing actions in Command Center and adjusts back navigation for direct links', async () => {
+    await render({ fromCommandCenter: true })
     const text = container.querySelector('[data-testid="topbar"]')?.textContent || ''
     expect(text).toContain('Back to Command Center')
     expect(text).toContain('Run notes')
     expect(text).not.toMatch(/Pause|Resume|Stop|Abort|Start run|Pause VUsers|Revise/)
+
+    const onBack = vi.fn()
+    const onOpenCommandCenter = vi.fn()
+    await render({ fromCommandCenter: false, onBack, onOpenCommandCenter })
+    const directTopbar = container.querySelector('[data-testid="topbar"]')!
+    expect(directTopbar.textContent).toContain('Back')
+    expect(directTopbar.textContent).not.toContain('Back to Command Center')
+    expect(directTopbar.textContent).toContain('Open Command Center')
+    await act(async () => {
+      Array.from(directTopbar.querySelectorAll('button')).find(btn => btn.textContent === 'Back')?.click()
+      Array.from(directTopbar.querySelectorAll('button')).find(btn => btn.textContent === 'Open Command Center')?.click()
+    })
+    expect(onBack).toHaveBeenCalledTimes(1)
+    expect(onOpenCommandCenter).toHaveBeenCalledWith('run-1')
+  })
+
+  it('scopes supplementary panels by workspace tab and focuses live tables on demand', async () => {
+    configure({ ...makeTest('RUNNING'), data_pools: [{ alias: 'orders', source: 'tbl-1', access_mode: 'live' }] as unknown as TestSummary['data_pools'] })
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const onFocusTargetHandled = vi.fn()
+    await render({ focusTarget: 'live-tables', onFocusTargetHandled })
+
+    const liveSection = container.querySelector('#live-tables')
+    expect(liveSection).not.toBeNull()
+    expect(onFocusTargetHandled).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView).toHaveBeenCalled()
+    expect(container.textContent).not.toContain('Monitor Timeline Content')
+    expect(container.textContent).toContain('Run timeline annotations')
+
+    await clickTab('Diagnostics')
+    expect(container.querySelector('#live-tables')).toBeNull()
+    expect(container.textContent).toContain('Monitor Timeline Content')
+    expect(container.textContent).toContain('Run timeline annotations')
+  })
+
+  it('shows the run\'s metric SLAs so far on the Overview tab, loaded on use, and nothing without any', async () => {
+    await render()
+    expect(request).toHaveBeenCalledWith('/tests/run-1/sla-status', expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(container.textContent).not.toContain('Metric SLAs so far')
+
+    const sla = { id: 'lat', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' }
+    const fallback = request.getMockImplementation()!
+    request.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith('/sla-status')
+      ? Promise.resolve({ metric_slas: [sla], metric_slas_frozen: true, metric_sla_results: [{ sla, status: 'fail', unit: 'ms', observed: 140, series_evaluated: 1, series_breached: 1, series_not_evaluated: 0, coverage_pct: 100, message: '' }], metric_sla_provisional: { complete: true } })
+      : fallback(path, ...rest))
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await render()
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(container.textContent).toContain('Metric SLAs so far')
+    expect(container.textContent).toContain('Breaching so far')
+    expect(container.textContent).toContain('Average route latency at most 100 ms')
+
+    // Diagnostics shows it with the telemetry and capacity card, beside the transaction SLA table's place there.
+    await clickTab('Diagnostics')
+    expect(container.querySelectorAll('.metric-sla-live')).toHaveLength(1)
+    await clickTab('Configuration')
+    expect(container.textContent).not.toContain('Metric SLAs so far')
   })
 
   it('shows investigation evidence in the appropriate sections', async () => {
@@ -265,7 +324,7 @@ describe('TestExecution advanced details', () => {
     hooks.chart.mockReturnValue({ filteredData: [], summary: {}, timeRange: '3m', refAreaLeft: '', refAreaEnd: '', showRefArea: false, onTimeRangeChange: vi.fn(), onChartMouseDown: vi.fn(), onChartMouseMove: vi.fn(), onZoom: vi.fn(), onResetZoom: vi.fn() })
     hooks.actionBridge.mockReturnValue({ controlFeedback: '', showControlFeedback: false, startCapacityConflict: null, startShakeoutConflict: null, startFeedback: '', onDismissStartConflict: vi.fn(), onStart: vi.fn(), onConfirmStartAnyway: vi.fn(), onContinueAfterShakeoutFailure: vi.fn(), onStop: vi.fn(), onAbort: vi.fn(), onPause: vi.fn(), onResume: vi.fn() })
     hooks.liveControls.mockReturnValue({ showControls: true, onToggleControls: vi.fn(), vuserTargets: {}, onVuserTargetChange: vi.fn(), vuserGroupActions: {}, onVuserGroupActionChange: vi.fn(), vuserRampEnabled: false, onVuserRampEnabledChange: vi.fn(), vuserRampDuration: '1m', onVuserRampDurationChange: vi.fn(), durationInput: '5m', onDurationInputChange: vi.fn(), onScaleVUsers: vi.fn(), onPauseAllVUsers: vi.fn(), onAdjustDuration: vi.fn(), liveControlPreview: { currentTotal: 1, projectedTotal: 1, remainingSeconds: 60 } })
-    hooks.archive.mockReturnValue({ hasArchive: false, archiveError: '', archiveLoading: false, archiveReport: null, archiveAnalysis: null, archiveAnalysisLoading: false, archiveAnalysisError: '', archiveActionEntries: [], selectedArchiveAction: '', onSelectedArchiveActionChange: vi.fn(), archiveSOAPOperationEntries: [], selectedArchiveSOAPOperation: '', onSelectedArchiveSOAPOperationChange: vi.fn(), archiveGroups: [], selectedArchiveGroup: '', onSelectedArchiveGroupChange: vi.fn(), archiveErrorsOnly: false, onArchiveErrorsOnlyChange: vi.fn(), archiveTransactionSort: {}, onArchiveTransactionSortChange: vi.fn(), archiveTransactionFilters: {}, archiveTransactionFiltersActive: false, onArchiveTransactionFilterChange: vi.fn(), onArchiveTransactionFiltersReset: vi.fn(), archiveTransactionsLoading: false, archiveTransactionsTotal: 0, archivePageStart: 0, archivePageEnd: 0, archiveTransactionsOffset: 0, archivePageSize: 25, onPageSizeChange: vi.fn(), onPreviousPage: vi.fn(), onNextPage: vi.fn(), archiveTransactions: [], expandedArchiveEvent: null, onExpandedArchiveEventChange: vi.fn(), onDownloadArchive: vi.fn(), onDownloadBrowserDiagnostics: vi.fn(), onDownloadArchiveArtifact: vi.fn() })
+    hooks.archive.mockReturnValue({ hasArchive: false, archiveError: '', archiveLoading: false, archiveReport: null, archiveAnalysis: null, archiveAnalysisLoading: false, archiveAnalysisError: '', archiveActionEntries: [], selectedArchiveAction: '', onSelectedArchiveActionChange: vi.fn(), archiveSOAPOperationEntries: [], selectedArchiveSOAPOperation: '', onSelectedArchiveSOAPOperationChange: vi.fn(), archiveGroups: [], selectedArchiveGroup: '', onSelectedArchiveGroupChange: vi.fn(), archiveErrorsOnly: false, onArchiveErrorsOnlyChange: vi.fn(), archiveTransactionSort: {}, onArchiveTransactionSortChange: vi.fn(), archiveTransactionFilters: {}, archiveTransactionFiltersActive: false, onArchiveTransactionFilterChange: vi.fn(), onArchiveTransactionFiltersReset: vi.fn(), archiveTransactionsLoading: false, archiveTransactionsTotal: 0, hasMoreArchiveTransactions: false, onLoadMoreTransactions: vi.fn(), archivePageStart: 0, archivePageEnd: 0, archiveTransactionsOffset: 0, archivePageSize: 50, onPageSizeChange: vi.fn(), onPreviousPage: vi.fn(), onNextPage: vi.fn(), archiveTransactions: [], expandedArchiveEvent: null, onExpandedArchiveEventChange: vi.fn(), onDownloadArchive: vi.fn(), onDownloadBrowserDiagnostics: vi.fn(), onDownloadArchiveArtifact: vi.fn() })
     hooks.manifest.mockReturnValue({ manifest: null, manifestError: '', manifestLoading: false, reloadManifest: vi.fn() })
     hooks.importedGraphs.mockReturnValue({ importedDashboards: [], importedDashboardsLoading: false, importedDashboardsError: '' })
   }

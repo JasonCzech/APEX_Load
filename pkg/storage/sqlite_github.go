@@ -654,14 +654,9 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		if err != nil {
 			return GitHubScriptImportConflict, err
 		}
-		result, err := tx.Exec(`INSERT INTO scripts
-			(id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from,
-			 metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO NOTHING`, script.ID, script.RefKey, script.Name, script.Protocol, script.Version,
-			script.ProjectID, script.FolderID, script.GeneratedBy, script.GeneratedFrom,
-			encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-			script.CreatedAt, script.UpdatedAt)
+		result, err := tx.Exec(`INSERT INTO scripts (`+scriptRowColumns+`)
+			VALUES (`+scriptRowPlaceholders+`)
+			ON CONFLICT(id) DO NOTHING`, scriptRowValues(script, encoded)...)
 		if err != nil {
 			return GitHubScriptImportConflict, err
 		}
@@ -671,6 +666,9 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		}
 		if affected != 1 {
 			return GitHubScriptImportConflict, nil
+		}
+		if err := syncWrittenScriptDerivedRowsTx(tx, script, encoded); err != nil {
+			return GitHubScriptImportConflict, err
 		}
 		if err := s.upsertGitHubScriptLinkTx(tx, link); err != nil {
 			return GitHubScriptImportConflict, err
@@ -717,13 +715,14 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		if err := tx.QueryRow(`SELECT CAST(updated_at AS TEXT) FROM scripts WHERE id = ?`, script.ID).Scan(&currentUpdatedRaw); err != nil {
 			return GitHubScriptImportConflict, err
 		}
-		result, err := tx.Exec(`UPDATE scripts SET
-			ref_key = ?, name = ?, protocol = ?, version = ?, folder_id = ?, generated_by = ?, generated_from = ?,
-			metadata_json = ?, goal_config_json = ?, config = ?, data_sources = ?, parameters = ?, init = ?, actions = ?, teardown = ?, updated_at = ?
+		// The shared body assignment list (core_table_columns.go): a blank
+		// incoming ref_key keeps the stored one, which the link then names.
+		if strings.TrimSpace(script.RefKey) == "" {
+			script.RefKey = current.RefKey
+		}
+		result, err := tx.Exec(`UPDATE scripts SET `+scriptBodyFromArgs+`
 			WHERE id = ? AND project_id = ? AND CAST(updated_at AS TEXT) = ?`,
-			script.RefKey, script.Name, script.Protocol, script.Version, script.FolderID, script.GeneratedBy, script.GeneratedFrom,
-			encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-			script.UpdatedAt, script.ID, script.ProjectID, currentUpdatedRaw)
+			joinArgs(scriptBodyUpdateValues(script, encoded), []any{script.ID, script.ProjectID, currentUpdatedRaw})...)
 		if err != nil {
 			return GitHubScriptImportConflict, err
 		}
@@ -733,6 +732,9 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		}
 		if affected != 1 {
 			return GitHubScriptImportConflict, nil
+		}
+		if err := syncWrittenScriptDerivedRowsTx(tx, script, encoded); err != nil {
+			return GitHubScriptImportConflict, err
 		}
 	} else {
 		*script = *current
@@ -1165,9 +1167,9 @@ func (s *SQLiteStore) ReleaseGitHubScriptSyncClaim(scriptID, claimID string) (bo
 }
 
 func (s *SQLiteStore) githubAnchorProject(table, id string) (string, error) {
-	query := fmt.Sprintf(`SELECT COALESCE(NULLIF(project_id, ''), ?) FROM %s WHERE id = ?`, table)
+	query := fmt.Sprintf(`SELECT project_id FROM %s WHERE id = ?`, table)
 	var projectID string
-	if err := s.db.QueryRow(query, DefaultProjectID, id).Scan(&projectID); err != nil {
+	if err := s.db.QueryRow(query, id).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("%s anchor not found: %s", strings.TrimSuffix(table, "s"), id)
 		}
@@ -1213,12 +1215,12 @@ func rejectActiveGitHubProjectSyncClaimsTx(tx *storeTx, projectID string) error 
 }
 
 func lockGitHubAnchor(tx *storeTx, table, id, expectedProjectID string) error {
-	query := fmt.Sprintf(`SELECT COALESCE(NULLIF(project_id, ''), ?) FROM %s WHERE id = ?`, table)
+	query := fmt.Sprintf(`SELECT project_id FROM %s WHERE id = ?`, table)
 	if tx.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var projectID string
-	if err := tx.QueryRow(query, DefaultProjectID, id).Scan(&projectID); err != nil {
+	if err := tx.QueryRow(query, id).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%s anchor not found: %s", strings.TrimSuffix(table, "s"), id)
 		}
@@ -1282,7 +1284,7 @@ func (s *SQLiteStore) DeleteGitHubScriptLink(scriptID string) error {
 		return fmt.Errorf("github script link deletion requires a script id")
 	}
 	var projectID string
-	if err := s.db.QueryRow(`SELECT COALESCE(NULLIF(project_id, ''), ?) FROM scripts WHERE id = ?`, DefaultProjectID, scriptID).Scan(&projectID); err != nil {
+	if err := s.db.QueryRow(`SELECT project_id FROM scripts WHERE id = ?`, scriptID).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1410,7 +1412,7 @@ func (s *SQLiteStore) SaveGitHubSyncJob(job *GitHubSyncJob) error {
 		return err
 	}
 	var currentProjectID string
-	err = tx.QueryRow(`SELECT COALESCE(project_id, '') FROM github_sync_jobs WHERE id = ?`, job.ID).Scan(&currentProjectID)
+	err = tx.QueryRow(`SELECT project_id FROM github_sync_jobs WHERE id = ?`, job.ID).Scan(&currentProjectID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -1437,10 +1439,10 @@ func (s *SQLiteStore) SaveGitHubSyncJob(job *GitHubSyncJob) error {
 			started_by=excluded.started_by,
 			updated_at=excluded.updated_at,
 			completed_at=excluded.completed_at
-		WHERE COALESCE(NULLIF(github_sync_jobs.project_id, ''), ?) = excluded.project_id`,
+		WHERE github_sync_jobs.project_id = excluded.project_id`,
 		job.ID, job.ProjectID, job.Kind, job.Status, job.Owner, job.Repo, job.Branch, job.Path,
 		job.Total, job.Processed, job.Created, job.Updated, job.Conflicts, job.Errors, job.SummaryJSON, job.StartedBy,
-		job.CreatedAt, job.UpdatedAt, job.CompletedAt, DefaultProjectID)
+		job.CreatedAt, job.UpdatedAt, job.CompletedAt)
 	if err != nil {
 		return err
 	}

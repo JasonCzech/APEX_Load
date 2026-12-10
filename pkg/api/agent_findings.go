@@ -33,6 +33,7 @@ func collectAgentFindings(in agentFindingInputs) []AgentFinding {
 	findings = append(findings, agentSLARuleFindings(runID, report)...)
 	findings = append(findings, agentSLARowFindings(runID, report)...)
 	findings = append(findings, agentResponseTimeSLAFindings(runID, report)...)
+	findings = append(findings, agentMetricSLAFindings(runID, report)...)
 	findings = append(findings, agentRegressionFindings(runID, in.Comparison)...)
 	findings = append(findings, agentErrorPatternFindings(runID, report)...)
 	findings = append(findings, agentCompletenessFindings(runID, report)...)
@@ -450,6 +451,19 @@ func agentThroughputFindings(runID string, report *RunArchiveReport) []AgentFind
 				agentFormatNumber(attainment.TargetAverageTPS, "per_s"), attainment.OverWindows+attainment.UnderWindows, attainment.Windows),
 			Metric:   &AgentFindingMetric{Name: "throughput_per_s", Unit: "per_s", Observed: agentFloat(attainment.AchievedAverageTPS), Threshold: agentFloat(attainment.TargetAverageTPS)},
 			Sources:  []string{"goal_attainment"},
+			Evidence: evidence,
+		}}
+	}
+	if stages := report.Overview.ThroughputAttainment; stages != nil {
+		if stages.MissedStages == 0 {
+			return nil
+		}
+		return []AgentFinding{{
+			ID: agentFindingID(agentKindThroughputGap, "throughput"), Kind: agentKindThroughputGap, Severity: agentSeverityMinor, Confidence: agentConfidenceHigh,
+			// Group and stage names are the author's text.
+			Title:    agentSafeText("Throughput below its stage-scaled pace in "+throughputAttainmentMissedSummary(stages), agentTitleMaxRunes),
+			Metric:   &AgentFindingMetric{Name: "throughput_gap_pct", Unit: "pct", Observed: agentFloat(throughputAttainmentWorstGapPct(stages))},
+			Sources:  []string{"throughput_attainment"},
 			Evidence: evidence,
 		}}
 	}

@@ -46,7 +46,7 @@ func waitPrivateSourceQuery(t *testing.T, ctx context.Context, store *SQLiteStor
 	defer ticker.Stop()
 	for {
 		var waiting bool
-		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=? AND wait_event_type='Lock' AND query LIKE ?)`, name, query).Scan(&waiting); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE `+postgresOwnSessionCondition("application_name", "?")+` AND wait_event_type='Lock' AND query LIKE ?)`, name, query).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
@@ -180,7 +180,7 @@ func TestPostgresScenarioSourceAdmissionLockOrder(t *testing.T) {
 				waitPrivateSourceQuery(t, ctx, first, name, query, done, &joined)
 				if boundary == "publication" {
 					var waiting int
-					if err := first.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid WHERE a.application_name=? AND l.locktype='advisory' AND NOT l.granted AND l.classid::bigint=? AND l.objid::bigint=?`, name, libraryImportPublicationAdvisoryLock>>32, libraryImportPublicationAdvisoryLock&0xffffffff).Scan(&waiting); err != nil || waiting != 1 {
+					if err := first.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid WHERE `+postgresOwnSessionCondition("a.application_name", "?")+` AND l.locktype='advisory' AND NOT l.granted AND l.classid::bigint=? AND l.objid::bigint=?`, name, libraryImportPublicationAdvisoryLock>>32, libraryImportPublicationAdvisoryLock&0xffffffff).Scan(&waiting); err != nil || waiting != 1 {
 						t.Fatal("specific publication fence wait absent", waiting, err)
 					}
 					probePrivateSourceTuple(t, ctx, first, "projects", old.ProjectID, false)

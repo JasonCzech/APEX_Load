@@ -95,16 +95,33 @@ func hashLibraryScriptWithProjection(script *dsl.Script, maskSecrets bool) strin
 // the link was saved. All three are local to the project, like the script id:
 // a copy in another project links its own data pool and is still the same
 // script. The dataset name and row strategy stay in the hash.
+//
+// A live table declaration leaves out the same project-local choices: its
+// seed data pool, its project live table, and whether the run's changes are
+// saved to a data pool (an arriving script may not switch that on; see
+// clearUnresolvedLiveTableLinks). Its columns are authored and stay hashed, as
+// do its scope, selection, profile, seed policy and remaining options.
 func clearLibraryHashDataPoolIDs(copied *dsl.Script) {
-	if !dsl.ScriptHasDataPoolLinks(copied) {
+	if !dsl.ScriptReferencesDataPools(copied) && !dsl.ScriptHasLiveTableLinks(copied) {
 		return
 	}
 	copied.DataSources = append([]dsl.DataSource(nil), copied.DataSources...)
 	for i := range copied.DataSources {
-		if copied.DataSources[i].IsDataPoolLink() {
-			copied.DataSources[i].PoolID = ""
-			copied.DataSources[i].PoolName = ""
-			copied.DataSources[i].Columns = nil
+		source := &copied.DataSources[i]
+		if source.ReferencesDataPool() {
+			source.PoolID = ""
+			source.PoolName = ""
+			if source.IsDataPoolLink() {
+				source.Columns = nil
+			}
+		}
+		if source.IsLiveTableLink() && source.LiveTable != nil {
+			link := *source.LiveTable
+			link.ProjectTableID = ""
+			link.ProjectTableName = ""
+			link.EndMode = ""
+			link.OutputPoolName = ""
+			source.LiveTable = &link
 		}
 	}
 }
@@ -353,16 +370,39 @@ func hashCanonical(value any) string {
 	return fmt.Sprintf("sha256:%x", sum[:])
 }
 
+func (s *Server) librarySourceInstanceID() string {
+	if s == nil {
+		return ""
+	}
+	if !s.scaleOutEnabled || s.store == nil {
+		return s.controllerID
+	}
+	const settingKey = "library.source_instance_id"
+	if raw, err := s.store.GetSetting(settingKey); err == nil && strings.TrimSpace(raw) != "" {
+		return strings.TrimSpace(raw)
+	}
+	const scaleOutDefault = "apexload-scaleout"
+	_ = s.store.SaveSetting(settingKey, scaleOutDefault)
+	return scaleOutDefault
+}
+
 func (s *Server) libraryLink(remoteID string, projectID string, kind string, sourceInstanceID string, sourceItemID string) *librarySyncLink {
 	if remoteID == "" {
 		remoteID = "direct"
 	}
+	s.loadLibraryLinksState()
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()
 	link := s.libraryLinks[libraryLinkKey(remoteID, projectID, kind, sourceInstanceID, sourceItemID)]
 	if link == nil && strings.TrimSpace(projectID) != "" {
 		// Links written before project-aware synchronization are still readable.
 		link = s.libraryLinks[libraryLinkKey(remoteID, "", kind, sourceInstanceID, sourceItemID)]
+	}
+	if link == nil && s.scaleOutEnabled && sourceInstanceID == s.librarySourceInstanceID() && s.controllerID != "" && s.controllerID != sourceInstanceID {
+		link = s.libraryLinks[libraryLinkKey(remoteID, projectID, kind, s.controllerID, sourceItemID)]
+		if link == nil && strings.TrimSpace(projectID) != "" {
+			link = s.libraryLinks[libraryLinkKey(remoteID, "", kind, s.controllerID, sourceItemID)]
+		}
 	}
 	if link == nil {
 		return nil
@@ -546,7 +586,7 @@ func (s *Server) rememberRemoteImportLinks(remoteID string, bundle *LibraryBundl
 			continue
 		}
 		localHash, _ := s.localLibraryItemHash(item.Kind, localID)
-		if err := s.rememberLibraryLink(remoteID, bundle.Source.ProjectID, item.Kind, s.controllerID, localID, localID, item.LocalItemID, localHash, item.ContentHash); err != nil {
+		if err := s.rememberLibraryLink(remoteID, bundle.Source.ProjectID, item.Kind, s.librarySourceInstanceID(), localID, localID, item.LocalItemID, localHash, item.ContentHash); err != nil {
 			slog.Warn("failed to persist remote import link", "remote_id", remoteID, "error", err)
 		}
 	}

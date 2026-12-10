@@ -55,13 +55,13 @@ type blockedIdleEpochReleaseStore struct {
 	fail        bool
 }
 
-func (s *blockedIdleEpochReleaseStore) ReleaseSchedulerLeaseTermIfTestsIdle(name, owner string, generation uint64) (bool, error) {
+func (s *blockedIdleEpochReleaseStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, name, owner string, generation uint64) (bool, error) {
 	close(s.entered)
 	<-s.resume
 	if s.fail {
 		return false, errors.New("database unavailable")
 	}
-	return s.SQLiteStore.ReleaseSchedulerLeaseTermIfTestsIdle(name, owner, generation)
+	return s.SQLiteStore.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, name, owner, generation)
 }
 
 func TestIdleEpochRecoveryKeepsBoundedHealthBypassDuringDatabaseRelease(t *testing.T) {

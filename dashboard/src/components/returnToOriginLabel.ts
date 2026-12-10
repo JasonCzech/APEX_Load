@@ -1,7 +1,22 @@
 /** Formats the contextual "Return to ..." label for a sanitized `returnTo` hash. */
 export function returnToOriginLabel(returnTo: string): string {
+  if (/^#\/command-center(?:\/[^?#]+)?(?:\?|$)/.test(returnTo)) return 'Return to Command Center'
+  if (/^#\/test\/[^?#]+(?:\?|$)/.test(returnTo)) return 'Return to Run details'
+  if (/^#\/report\/[^?#]+(?:\?|$)/.test(returnTo)) return 'Return to Run report'
   if (/^#\/repository(?:\?|$)/.test(returnTo)) return 'Return to repository'
   if (/^#\/settings(?:\?|$)/.test(returnTo)) return 'Return to Settings'
   if (/^#\/access(?:\?|$)/.test(returnTo)) return 'Return to Access'
+  if (/^#\/shared-assets(?:\?|$)/.test(returnTo)) return 'Return to Shared assets'
+  if (/^#\/scripts(?:\?|$)/.test(returnTo)) return 'Return to Scripts'
+  if (/^#\/results(?:\?|$)/.test(returnTo)) return 'Return to Results'
+  if (/^#\/activity(?:\?|$)/.test(returnTo)) return 'Return to Activity'
+  if (/^#\/monitoring(?:\?|$)/.test(returnTo)) return 'Return to Monitoring'
+  if (/^#\/fleet(?:\?|$)/.test(returnTo)) return 'Return to Fleet'
+  if (/^#\/schedules(?:\?|$)/.test(returnTo)) return 'Return to Schedules'
+  if (/^#\/tests(?:\?|$)/.test(returnTo)) return 'Return to Scenarios'
+  if (/^#\/new-test(?:\?|$)/.test(returnTo)) return 'Return to New run'
+  if (/^#\/docs(?:\?|$)/.test(returnTo)) return 'Return to Help & documentation'
+  if (/^#\/swagger(?:\?|$)/.test(returnTo)) return 'Return to API docs'
+  if (/^#\/dashboard(?:\?|$)/.test(returnTo)) return 'Return to Dashboard'
   return 'Return to originating workflow'
 }

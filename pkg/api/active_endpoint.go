@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -35,16 +37,64 @@ type ExecutionReadinessResponse struct {
 	RecoveryFailedAttempts int        `json:"recovery_failed_attempts,omitempty"`
 	// CapacityReconciliationPending counts fleet pools whose provider sweep
 	// after a takeover has not yet succeeded; they refuse new launches.
-	CapacityReconciliationPending int    `json:"capacity_reconciliation_pending,omitempty"`
-	Message                       string `json:"message"`
+	CapacityReconciliationPending int `json:"capacity_reconciliation_pending,omitempty"`
+	// GeneratorOwnershipFaults counts generators this controller's slot
+	// refuses to bind because another live slot holds them: one generator is
+	// configured for two slots (SO-55). The addresses are in the controller log.
+	GeneratorOwnershipFaults int    `json:"generator_ownership_faults,omitempty"`
+	Message                  string `json:"message"`
+	// ExecutionLease names the lease's holder and generation as the lease
+	// store records them, on every replica (HA-13); omitted when HA execution
+	// leadership is off. A store that cannot be read within its bound is
+	// reported as state unavailable and changes nothing else in the answer.
+	ExecutionLease *ExecutionLeaseObservation `json:"execution_lease,omitempty"`
 }
 
 // handleExecutionReadiness is deliberately separate from the ordinary pod
 // readiness endpoint. Followers remain ready for dashboard and read-only API
 // traffic, while the active EndpointSlice and operators can verify that only an
 // admitted leader is eligible for CI/execution mutations.
-func (s *Server) handleExecutionReadiness(w http.ResponseWriter, _ *http.Request) {
-	leader := s.isExecutionLeader()
+func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request) {
+	wantSlot := 0
+	explicitSlot := false
+	if r != nil && r.URL != nil {
+		if rawSlot := strings.TrimSpace(r.URL.Query().Get("slot")); rawSlot != "" {
+			parsedSlot, convErr := strconv.Atoi(rawSlot)
+			if convErr != nil || parsedSlot < 0 {
+				writeError(w, http.StatusBadRequest, "invalid execution slot")
+				return
+			}
+			wantSlot = parsedSlot
+			explicitSlot = true
+		}
+	}
+	if explicitSlot && wantSlot >= 1 {
+		leader := s != nil && s.scaleOutEnabled && s.runner != nil && s.runner.isExecutionLeader() && s.runner.runnerExecutionSlot() == wantSlot
+		response := ExecutionReadinessResponse{
+			Status:          readinessStatusNotReady,
+			GeneratedAt:     time.Now().UTC(),
+			HAEnabled:       s != nil && s.haExecution,
+			ExecutionLeader: leader,
+			Message:         "controller does not hold the requested worker execution slot",
+		}
+		status := http.StatusServiceUnavailable
+		if leader {
+			response.Status = readinessStatusReady
+			response.Message = "controller is ready for the requested worker execution slot"
+			response.GeneratorOwnershipFaults = s.runner.generatorOwnershipFaultCount()
+			status = http.StatusOK
+		} else if s != nil && s.leadership != nil && s.scaleOutEnabled && s.leadership.slot() == wantSlot && s.leadership.IsLeader() {
+			if recovering, startedAt, attempts := s.executionRecovery.snapshot(); recovering {
+				response.Recovering = true
+				response.RecoveryStartedAt = &startedAt
+				response.RecoveryFailedAttempts = attempts
+				response.Message = "controller holds the worker execution lease but has not finished recovery"
+			}
+		}
+		writeJSON(w, status, response)
+		return
+	}
+	leader := s.isPrimaryExecutionLeader()
 	configured, published := s.activeExecutionEndpointState()
 	ready := leader && (!configured || published)
 	response := ExecutionReadinessResponse{
@@ -64,7 +114,7 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, _ *http.Request
 	} else if leader && configured {
 		response.Message = "execution leader has not published its active routing endpoint"
 	}
-	if s != nil && s.leadership != nil && s.leadership.IsLeader() {
+	if s != nil && s.leadership != nil && (!s.scaleOutEnabled || s.leadership.slot() == 0) && s.leadership.IsLeader() {
 		if recovering, startedAt, attempts := s.executionRecovery.snapshot(); recovering && !leader {
 			response.Recovering = true
 			response.RecoveryStartedAt = &startedAt
@@ -74,43 +124,176 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, _ *http.Request
 	}
 	if s != nil {
 		response.CapacityReconciliationPending = s.capacitySweep.pendingCount()
+		if leader {
+			response.GeneratorOwnershipFaults = s.runner.generatorOwnershipFaultCount()
+		}
+		if lease := s.observeExecutionLease(); lease != nil {
+			view := *lease
+			if !s.executionReadinessCallerAuthenticated(r) {
+				// The route is public (probes, the EndpointSlice): an anonymous
+				// caller sees the lease's state and generation only, never which
+				// controller holds it or when its term began and ends.
+				view = view.withoutHolder()
+			}
+			response.ExecutionLease = &view
+		}
 	}
 	writeJSON(w, status, response)
 }
 
+// executionReadinessCallerAuthenticated reports whether r carries a principal
+// the API's auth middleware would authenticate: a valid API key, session or
+// trusted-proxy identity, a dev-preview user, or any caller while
+// authentication is off (a bypass mode, where every authenticated route,
+// controller identities included, is open to every caller as well). The
+// execution-readiness route stays public, so this never refuses, writes or
+// audits anything: a missing or failed credential is simply anonymous. A
+// request with no credential material at all is anonymous without a store
+// read, so probes cost nothing extra.
+func (s *Server) executionReadinessCallerAuthenticated(r *http.Request) bool {
+	if s == nil || r == nil {
+		return false
+	}
+	options := authMiddlewareOptions{localAuthGeneration: s.activeLocalAuthGeneration}
+	settings, err := options.requestSettings(r, s.authSettingsForRequest, s.store)
+	if err != nil {
+		return false
+	}
+	if resolution, _, ok := devPreviewResolutionForRequest(settings, r); ok {
+		return resolution.User != nil
+	}
+	if isAuthBypassMode(settings.Mode) {
+		return true
+	}
+	if !requestCarriesCredentialMaterial(r, settings) {
+		return false
+	}
+	resolution, err := resolveRequestAuthPreflight(r, settings, s.store, options.localAuthGeneration())
+	return err == nil && (resolution.User != nil || resolution.ServiceAccount != nil)
+}
+
+// requestCarriesCredentialMaterial reports whether r has anything
+// resolveRequestAuth could authenticate: an API key or bearer token, a cookie
+// (OIDC, Entra and local sessions) or the trusted-proxy identity header.
+func requestCarriesCredentialMaterial(r *http.Request, settings AuthSettings) bool {
+	if extractAPIKey(r) != "" || strings.TrimSpace(r.Header.Get("Authorization")) != "" || len(r.Cookies()) > 0 {
+		return true
+	}
+	header := strings.TrimSpace(settings.UserHeader)
+	return header != "" && strings.TrimSpace(r.Header.Get(header)) != ""
+}
+
+type activeEndpointSlotState struct {
+	published   bool
+	ownerID     string
+	generation  uint64
+	lastAttempt time.Time
+}
+
+func (s *Server) activeExecutionEndpointSlotState(slot int) *activeEndpointSlotState {
+	if s.activeEndpointSlots == nil {
+		s.activeEndpointSlots = make(map[int]*activeEndpointSlotState)
+	}
+	state := s.activeEndpointSlots[slot]
+	if state == nil {
+		state = &activeEndpointSlotState{}
+		s.activeEndpointSlots[slot] = state
+	}
+	return state
+}
+
 func (s *Server) activeExecutionEndpointState() (configured bool, published bool) {
-	if s == nil || s.activeEndpointPublisher == nil {
+	return s.activeExecutionEndpointStateForSlot(0)
+}
+
+func (s *Server) activeExecutionEndpointStateForSlot(slot int) (configured bool, published bool) {
+	if s == nil || s.endpointPublisherForSlot(slot) == nil {
 		return false, false
 	}
 	s.activeEndpointMu.RLock()
 	defer s.activeEndpointMu.RUnlock()
-	return true, s.activeEndpointPublished
+	if state := s.activeEndpointSlots[slot]; state != nil {
+		return true, state.published
+	}
+	return true, false
+}
+
+func (s *Server) endpointPublisherForSlot(slot int) ExecutionEndpointPublisher {
+	if s == nil {
+		return nil
+	}
+	if s.activeEndpointPublisherFactory != nil {
+		s.activeEndpointMu.Lock()
+		if s.slotEndpointPublishers == nil {
+			s.slotEndpointPublishers = make(map[int]ExecutionEndpointPublisher)
+		}
+		pub, ok := s.slotEndpointPublishers[slot]
+		if !ok {
+			s.activeEndpointMu.Unlock()
+			created := s.activeEndpointPublisherFactory(slot)
+			s.activeEndpointMu.Lock()
+			if existing, exists := s.slotEndpointPublishers[slot]; exists {
+				pub = existing
+			} else if created != nil {
+				pub = created
+				s.slotEndpointPublishers[slot] = pub
+			}
+		}
+		s.activeEndpointMu.Unlock()
+		if pub != nil {
+			return pub
+		}
+	}
+	if slot <= 0 {
+		return s.activeEndpointPublisher
+	}
+	return nil
+}
+
+func (s *Server) hasAnyEndpointPublisherConfigured() bool {
+	if s == nil {
+		return false
+	}
+	return s.activeEndpointPublisher != nil || s.activeEndpointPublisherFactory != nil
 }
 
 func (s *Server) setActiveExecutionEndpointState(ownerID string, generation uint64, published bool) {
+	s.setActiveExecutionEndpointStateForSlot(0, ownerID, generation, published)
+}
+
+func (s *Server) setActiveExecutionEndpointStateForSlot(slot int, ownerID string, generation uint64, published bool) {
 	if s == nil || ownerID == "" || generation == 0 {
 		return
 	}
 	s.activeEndpointMu.Lock()
-	if generation < s.activeEndpointGeneration ||
-		(generation == s.activeEndpointGeneration && s.activeEndpointOwnerID != "" && s.activeEndpointOwnerID != ownerID) {
+	state := s.activeExecutionEndpointSlotState(slot)
+	if generation < state.generation ||
+		(generation == state.generation && state.ownerID != "" && state.ownerID != ownerID) {
 		s.activeEndpointMu.Unlock()
 		return
 	}
-	s.activeEndpointPublished = published
-	s.activeEndpointOwnerID = ownerID
-	s.activeEndpointGeneration = generation
-	s.activeEndpointLastAttempt = time.Now().UTC()
+	state.published = published
+	state.ownerID = ownerID
+	state.generation = generation
+	state.lastAttempt = time.Now().UTC()
 	s.activeEndpointMu.Unlock()
 }
 
 func (s *Server) activeExecutionEndpointTerm() (string, uint64) {
+	return s.activeExecutionEndpointTermForSlot(0)
+}
+
+func (s *Server) activeExecutionEndpointTermForSlot(slot int) (string, uint64) {
 	if s == nil {
 		return "", 0
 	}
 	s.activeEndpointMu.RLock()
 	defer s.activeEndpointMu.RUnlock()
-	return s.activeEndpointOwnerID, s.activeEndpointGeneration
+	state := s.activeEndpointSlots[slot]
+	if state == nil {
+		return "", 0
+	}
+	return state.ownerID, state.generation
 }
 
 func (s *Server) publishActiveExecutionEndpoint() {
@@ -120,8 +303,15 @@ func (s *Server) publishActiveExecutionEndpoint() {
 // Recovery needs reverse generators to reach the lease holder before adoption
 // can finish. Execution mutations still require admission at their handlers.
 func (s *Server) publishExecutionEndpoint(recovering bool) {
-	if s == nil || s.activeEndpointPublisher == nil || s.leadership == nil ||
-		!s.BoundAddrReady() || !s.leadership.IsLeader() || (!recovering && !s.isExecutionLeader()) {
+	if s == nil || s.leadership == nil || !s.BoundAddrReady() || !s.leadership.IsLeader() || (!recovering && !s.isExecutionLeader()) {
+		return
+	}
+	slot := 0
+	if s.runner != nil {
+		slot = s.runner.runnerExecutionSlot()
+	}
+	pub := s.endpointPublisherForSlot(slot)
+	if pub == nil {
 		return
 	}
 	ownerID, generation := s.leadership.executionLeaseTerm()
@@ -131,44 +321,67 @@ func (s *Server) publishExecutionEndpoint(recovering bool) {
 	// Record the term before starting the request. If the Kubernetes API commits
 	// the patch but the response is lost, leadership-loss cleanup still knows
 	// which exact durable term it is allowed to clear.
-	s.setActiveExecutionEndpointState(ownerID, generation, false)
+	s.setActiveExecutionEndpointStateForSlot(slot, ownerID, generation, false)
 	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), activeEndpointOperationTimeout)
 	defer timeoutCancel()
 	ctx, cancel := s.leadership.operationContext(timeoutCtx)
 	defer cancel()
-	if err := s.activeEndpointPublisher.Publish(ctx, ownerID, generation); err != nil {
-		s.setActiveExecutionEndpointState(ownerID, generation, false)
-		slog.Error("failed to publish active controller execution endpoint", "error", err)
+	if err := pub.Publish(ctx, ownerID, generation); err != nil {
+		s.setActiveExecutionEndpointStateForSlot(slot, ownerID, generation, false)
+		slog.Error("failed to publish active controller execution endpoint", "slot", slot, "error", err)
 		return
+	}
+	currentSlot := 0
+	if s.runner != nil {
+		currentSlot = s.runner.runnerExecutionSlot()
 	}
 	currentOwner, currentGeneration := s.leadership.executionLeaseTerm()
-	if ctx.Err() != nil || !s.leadership.IsLeader() || (!recovering && !s.isExecutionLeader()) || currentOwner != ownerID || currentGeneration != generation {
+	if ctx.Err() != nil || !s.leadership.IsLeader() || (!recovering && !s.isExecutionLeader()) || currentSlot != slot || currentOwner != ownerID || currentGeneration != generation {
 		// The publisher's generation fence prevents this old success from
 		// overwriting a successor. Keep local readiness closed as well.
-		s.setActiveExecutionEndpointState(ownerID, generation, false)
+		s.setActiveExecutionEndpointStateForSlot(slot, ownerID, generation, false)
 		return
 	}
-	s.setActiveExecutionEndpointState(ownerID, generation, true)
+	s.setActiveExecutionEndpointStateForSlot(slot, ownerID, generation, true)
 }
 
 func (s *Server) clearActiveExecutionEndpoint() {
-	if s == nil || s.activeEndpointPublisher == nil {
+	if s == nil {
 		return
 	}
-	ownerID, generation := s.activeExecutionEndpointTerm()
-	if ownerID == "" || generation == 0 {
-		return
+	type clearTarget struct {
+		slot       int
+		ownerID    string
+		generation uint64
+		pub        ExecutionEndpointPublisher
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), activeEndpointOperationTimeout)
-	defer cancel()
-	if err := s.activeEndpointPublisher.Clear(ctx, ownerID, generation); err != nil {
-		slog.Error("failed to clear stale active controller execution endpoint", "error", err)
+	var targets []clearTarget
+	s.activeEndpointMu.RLock()
+	for slot, state := range s.activeEndpointSlots {
+		if state == nil || state.ownerID == "" || state.generation == 0 {
+			continue
+		}
+		if pub := s.slotEndpointPublishers[slot]; pub != nil {
+			targets = append(targets, clearTarget{slot: slot, ownerID: state.ownerID, generation: state.generation, pub: pub})
+			continue
+		}
+		if slot <= 0 && s.activeEndpointPublisher != nil {
+			targets = append(targets, clearTarget{slot: slot, ownerID: state.ownerID, generation: state.generation, pub: s.activeEndpointPublisher})
+		}
 	}
-	s.setActiveExecutionEndpointState(ownerID, generation, false)
+	s.activeEndpointMu.RUnlock()
+	for _, item := range targets {
+		ctx, cancel := context.WithTimeout(context.Background(), activeEndpointOperationTimeout)
+		if err := item.pub.Clear(ctx, item.ownerID, item.generation); err != nil {
+			slog.Error("failed to clear stale active controller execution endpoint", "slot", item.slot, "error", err)
+		}
+		cancel()
+		s.setActiveExecutionEndpointStateForSlot(item.slot, item.ownerID, item.generation, false)
+	}
 }
 
 func (s *Server) runActiveExecutionEndpointPublisher(ctx context.Context) {
-	if s == nil || s.activeEndpointPublisher == nil {
+	if s == nil || !s.hasAnyEndpointPublisherConfigured() {
 		return
 	}
 	reconcile := func() {

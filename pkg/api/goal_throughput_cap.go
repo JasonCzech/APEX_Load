@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
@@ -196,6 +197,7 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 	}
 	executionCtx := test.executionCtx
 	executionGeneration := test.executionGeneration
+	control := test.goalControl
 	token := cloneRunSupervisionToken(test.remoteRunSupervisionToken)
 	sends := make([]shardCap, 0, len(caps))
 	for group, groupTPS := range caps {
@@ -227,6 +229,7 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 	if executionCtx == nil {
 		executionCtx = context.Background()
 	}
+	var accepted, fenced []string
 	for _, send := range sends {
 		capper, ok := send.client.(throughputCapClient)
 		if !ok {
@@ -244,8 +247,18 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 		cancel()
 		if err != nil && status.Code(err) != codes.Unimplemented {
 			slog.Warn("goal throughput cap not applied", "test_id", test.ID, "target", send.target, "group", send.group, "target_tps", send.tps, "error", err)
+			// Only a refusal by the generator's epoch fence is retried here. Any
+			// other failure, a timeout or an unreachable generator included, is
+			// left to the next sync: a refused or unanswered cap is not
+			// recorded, so the goal controller's next scale or target change
+			// sends it again, and a generator that is gone is evacuated, whose
+			// resync sends every share.
+			if goalThroughputCapEpochFenced(err) {
+				fenced = append(fenced, throughputCapKey(send.target, send.group))
+			}
 			continue
 		}
+		accepted = append(accepted, throughputCapKey(send.target, send.group))
 		// An Unimplemented peer is recorded too: it cannot take a cap, and
 		// asking again on every target change would only repeat the error.
 		tr.mu.Lock()
@@ -257,4 +270,111 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 		}
 		tr.mu.Unlock()
 	}
+	if control != nil && control.claimThroughputCapRetry(executionGeneration, accepted, fenced) {
+		tr.scheduleGoalThroughputCapRetry(executionCtx, test.ID, control)
+	}
+}
+
+// goalThroughputCapRetryDelay and goalThroughputCapMaxRetries bound the
+// retries of caps a generator's epoch fence refused: about a minute per
+// generator and term, longer than a term rotation or an adoption takes (tests
+// shorten the delay).
+var goalThroughputCapRetryDelay = 3 * time.Second
+
+const goalThroughputCapMaxRetries = 20
+
+// goalThroughputCapEpochFenced reports a cap refused because the generator's
+// execution epoch is not this term's right now: it is changing (Unavailable
+// while a generation is persisted or the previous one is fenced), it lapsed,
+// or the run's term moved on. Each clears once the run is bound to the term
+// that holds it. The generator's exact details are matched, not the bare
+// code: Unavailable is also how gRPC reports a generator it cannot reach,
+// which no retry of the cap fixes.
+func goalThroughputCapEpochFenced(err error) bool {
+	return anyErrorInTree(err, func(candidate error) bool {
+		grpcErr, ok := candidate.(interface{ GRPCStatus() *status.Status })
+		if !ok {
+			return false
+		}
+		state := grpcErr.GRPCStatus()
+		message := state.Message()
+		switch state.Code() {
+		case codes.Unavailable:
+			return message == generatorrpc.ExecutionGenerationTransitionPersistingMessage ||
+				message == generatorrpc.ExecutionGenerationFencingMessage
+		case codes.FailedPrecondition:
+			return message == generatorrpc.ExecutionGenerationSessionExpiredMessage ||
+				(strings.HasPrefix(message, "execution generation ") && strings.Contains(message, " is not active; current generation is "))
+		}
+		return false
+	})
+}
+
+// goalThroughputCapFenceEpisode counts the retries spent on one generator's
+// fence refusals of one group's cap under one execution generation.
+type goalThroughputCapFenceEpisode struct {
+	generation uint64
+	retries    int
+}
+
+// claimThroughputCapRetry records the outcome of one cap sync and reports
+// whether a retry should be scheduled now; accepted and fenced name shards
+// by throughputCapKey. Budgets are per shard and term: a shard whose
+// generator took its cap ends its episode, a new execution
+// generation starts a fresh one, and a generator that keeps refusing spends
+// only its own budget, so it cannot leave a later refusal by another
+// generator, or under a later term, without a retry. A retry already armed
+// covers every refused cap, as it re-sends whatever is not recorded.
+func (control *goalControllerState) claimThroughputCapRetry(generation uint64, accepted, fenced []string) bool {
+	control.capRetryMu.Lock()
+	defer control.capRetryMu.Unlock()
+	for _, shard := range accepted {
+		delete(control.capFenceEpisodes, shard)
+	}
+	if len(fenced) == 0 || control.capRetryArmed {
+		return false
+	}
+	due := false
+	for _, shard := range fenced {
+		episode := control.capFenceEpisodes[shard]
+		if episode.generation != generation {
+			episode = goalThroughputCapFenceEpisode{generation: generation}
+		}
+		if episode.retries < goalThroughputCapMaxRetries {
+			episode.retries++
+			due = true
+		}
+		if control.capFenceEpisodes == nil {
+			control.capFenceEpisodes = make(map[string]goalThroughputCapFenceEpisode)
+		}
+		control.capFenceEpisodes[shard] = episode
+	}
+	control.capRetryArmed = due
+	return due
+}
+
+// scheduleGoalThroughputCapRetry syncs the run's caps again after a delay. A
+// refused cap is not recorded, so the retry sends it under whatever term then
+// holds the run (after a same-process term rotation, the new generation and
+// token); without it the old cap would stay until the next target change or
+// scale. The retry belongs to the run's execution context: when the run ends,
+// the runner shuts down or this replica loses its lease, it is dropped
+// without sending anything (an adoption resyncs every share under its own
+// context).
+func (tr *TestRunner) scheduleGoalThroughputCapRetry(executionCtx context.Context, id string, control *goalControllerState) {
+	go func() {
+		timer := time.NewTimer(goalThroughputCapRetryDelay)
+		defer timer.Stop()
+		select {
+		case <-executionCtx.Done():
+		case <-timer.C:
+		}
+		control.capRetryMu.Lock()
+		control.capRetryArmed = false
+		control.capRetryMu.Unlock()
+		if executionContextExpired(executionCtx) {
+			return
+		}
+		tr.syncGoalThroughputCaps(id)
+	}()
 }

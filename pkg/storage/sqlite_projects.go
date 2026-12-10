@@ -180,6 +180,10 @@ func (s *SQLiteStore) ListDomains() ([]*Domain, error) {
 	return domains, rows.Err()
 }
 
+// ErrDomainHasFleetPools refuses a domain delete while a fleet pool is
+// scoped to the domain.
+var ErrDomainHasFleetPools = errors.New("domain has fleet pools")
+
 func (s *SQLiteStore) DeleteDomain(id string) error {
 	id = normalizeDomainID(id)
 	if id == DefaultDomainID {
@@ -207,6 +211,17 @@ func (s *SQLiteStore) DeleteDomain(id string) error {
 	}
 	if count > 0 {
 		return errors.New("domain has projects")
+	}
+	// A fleet pool scoped to the domain would fail closed on its next scale
+	// once the domain is gone. The handler names the pools first; this check
+	// repeats it in the delete's transaction, which narrows (pool writers do
+	// not lock the domain row, so it does not close) the window for a pool
+	// scoped to the domain after the handler looked.
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM fleet_pools WHERE domain_id = ?`, id).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrDomainHasFleetPools
 	}
 	var repositoryID string
 	if err := tx.QueryRow(`SELECT id FROM application_repositories WHERE domain_id = ?`, id).Scan(&repositoryID); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -246,6 +261,14 @@ func (s *SQLiteStore) DeleteDomain(id string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM domain_feature_policies WHERE domain_id = ?`, id); err != nil {
+		return err
+	}
+	// The deployment constraint goes in the same transaction as the domain,
+	// so a refused delete (projects or pools remain) keeps it.
+	if _, err := tx.Exec(`DELETE FROM domain_execution_target_allowlist WHERE domain_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM domain_deployment_targets WHERE domain_id = ?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM domains WHERE id = ?`, id); err != nil {
@@ -582,7 +605,7 @@ func (s *SQLiteStore) SaveApplication(application *Application) error {
 	applicationExisted := affected == 1
 	if applicationExisted {
 		var currentProjectID string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID); err != nil {
 			return err
 		}
 		if normalizeProjectID(currentProjectID) != application.ProjectID {
@@ -592,7 +615,7 @@ func (s *SQLiteStore) SaveApplication(application *Application) error {
 	result, err := tx.Exec(`INSERT INTO applications (id, project_id, name, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at
-		WHERE COALESCE(NULLIF(applications.project_id, ''), '`+DefaultProjectID+`')=excluded.project_id`,
+		WHERE applications.project_id=excluded.project_id`,
 		application.ID, application.ProjectID, application.Name, application.CreatedAt, application.UpdatedAt)
 	if err != nil {
 		return err
@@ -679,7 +702,7 @@ func (s *SQLiteStore) UpdateApplicationIfUnchanged(application *Application, exp
 	var currentProjectID string
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT) FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID, &currentUpdatedAt, &currentUpdatedRaw); err != nil {
+	if err := tx.QueryRow(`SELECT project_id, updated_at, CAST(updated_at AS TEXT) FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID, &currentUpdatedAt, &currentUpdatedRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -703,7 +726,7 @@ func (s *SQLiteStore) UpdateApplicationIfUnchanged(application *Application, exp
 
 func (s *SQLiteStore) GetApplication(id string) (*Application, error) {
 	var application Application
-	err := s.db.QueryRow(`SELECT id, COALESCE(project_id, ''), name, created_at, updated_at FROM applications WHERE id = ?`, id).Scan(
+	err := s.db.QueryRow(`SELECT id, project_id, name, created_at, updated_at FROM applications WHERE id = ?`, id).Scan(
 		&application.ID, &application.ProjectID, &application.Name, &application.CreatedAt, &application.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -713,7 +736,7 @@ func (s *SQLiteStore) GetApplication(id string) (*Application, error) {
 }
 
 func (s *SQLiteStore) ListApplications() ([]*Application, error) {
-	rows, err := s.db.Query(`SELECT id, COALESCE(project_id, ''), name, created_at, updated_at FROM applications ORDER BY name ASC`)
+	rows, err := s.db.Query(`SELECT id, project_id, name, created_at, updated_at FROM applications ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -744,7 +767,7 @@ func (s *SQLiteStore) DeleteApplication(id string) error {
 	}
 	defer tx.Rollback()
 	var projectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, id).Scan(&projectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, id).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -766,12 +789,18 @@ func (s *SQLiteStore) DeleteApplication(id string) error {
 	if _, err := tx.Exec(`UPDATE releases SET updated_at = updated_at WHERE application_id = ?`, id); err != nil {
 		return err
 	}
+	// Each reference is its own indexed count: an application_id OR
+	// release_id IN (subquery) term is a hashed SubPlan filter on PostgreSQL,
+	// a scan no index serves. A row naming both is counted twice; only zero
+	// matters.
 	var dependentCount int
 	if err := tx.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
-		(SELECT COUNT(*) FROM external_result_imports WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
+		(`+applicationRunCountQuery+`) + (`+applicationReleaseRunCountQuery+`) +
+		(SELECT COUNT(*) FROM external_result_imports WHERE application_id = ?) +
+		(SELECT COUNT(*) FROM external_result_imports WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
 		(SELECT COUNT(*) FROM scenario_schedules WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
-		(SELECT COUNT(*) FROM execution_plans WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
+		(SELECT COUNT(*) FROM execution_plans WHERE application_id = ?) +
+		(SELECT COUNT(*) FROM execution_plans WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
 		(SELECT COUNT(*) FROM execution_plan_schedules WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
 		(SELECT COUNT(*) FROM release_sla_waivers WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?))`,
 		id, id, id, id, id, id, id, id, id).Scan(&dependentCount); err != nil {
@@ -819,7 +848,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 		return errors.New("release application id is required")
 	}
 	var applicationProjectID string
-	if err := s.db.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
+	if err := s.db.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
 		return fmt.Errorf("load release application: %w", err)
 	}
 	if strings.TrimSpace(release.ProjectID) == "" {
@@ -850,7 +879,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 		`UPDATE applications SET updated_at = updated_at WHERE id = ?`, release.ApplicationID, "release", "application"); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
 		return err
 	}
 	if normalizeProjectID(applicationProjectID) != release.ProjectID {
@@ -866,7 +895,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 	}
 	if affected == 1 {
 		var currentApplicationID, currentProjectID string
-		if err := tx.QueryRow(`SELECT application_id, COALESCE(project_id, '') FROM releases WHERE id = ?`, release.ID).Scan(&currentApplicationID, &currentProjectID); err != nil {
+		if err := tx.QueryRow(`SELECT application_id, project_id FROM releases WHERE id = ?`, release.ID).Scan(&currentApplicationID, &currentProjectID); err != nil {
 			return err
 		}
 		if currentApplicationID != release.ApplicationID || normalizeProjectID(currentProjectID) != release.ProjectID {
@@ -877,7 +906,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET group_id=excluded.group_id, name=excluded.name, updated_at=excluded.updated_at, archived_at=excluded.archived_at
 		WHERE releases.application_id=excluded.application_id
-		AND COALESCE(NULLIF(releases.project_id, ''), '`+DefaultProjectID+`')=excluded.project_id`,
+		AND releases.project_id=excluded.project_id`,
 		release.ID, release.GroupID, release.ApplicationID, release.ProjectID, release.Name, release.CreatedAt, release.UpdatedAt, release.ArchivedAt)
 	if err != nil {
 		return err
@@ -910,7 +939,7 @@ func (s *SQLiteStore) UpdateReleaseIfUnchanged(release *Release, expectedUpdated
 	}
 	defer tx.Rollback()
 	var preliminaryProjectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM releases
+	if err := tx.QueryRow(`SELECT project_id FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC LIMIT 1`, release.ID, release.ID, release.ID).Scan(&preliminaryProjectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -927,7 +956,7 @@ func (s *SQLiteStore) UpdateReleaseIfUnchanged(release *Release, expectedUpdated
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
 	var currentID, groupID string
-	if err := tx.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT)
+	if err := tx.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, updated_at, CAST(updated_at AS TEXT)
 		FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC LIMIT 1`, release.ID, release.ID, release.ID).Scan(
@@ -964,7 +993,7 @@ func resolveReleaseFamilyIdentityTx(tx *storeTx, id string) (projectID string, g
 	if id == "" {
 		return "", "", errors.New("release id is required")
 	}
-	err = tx.QueryRow(`SELECT COALESCE(project_id, ''), COALESCE(NULLIF(group_id, ''), id)
+	err = tx.QueryRow(`SELECT project_id, COALESCE(NULLIF(group_id, ''), id)
 		FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC LIMIT 1`, id, id, id).Scan(&projectID, &groupID)
@@ -976,7 +1005,7 @@ func resolveReleaseFamilyIdentityTx(tx *storeTx, id string) (projectID string, g
 
 func (s *SQLiteStore) GetRelease(id string) (*Release, error) {
 	var release Release
-	err := s.db.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at
+	err := s.db.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at
 		FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC
@@ -991,7 +1020,7 @@ func (s *SQLiteStore) GetRelease(id string) (*Release, error) {
 
 func (s *SQLiteStore) ListReleases(applicationID string, includeArchived bool) ([]*Release, error) {
 	args := []any{}
-	query := `SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at FROM releases`
+	query := `SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at FROM releases`
 	filters := []string{}
 	if applicationID != "" {
 		filters = append(filters, `application_id = ?`)
@@ -1023,7 +1052,7 @@ func (s *SQLiteStore) ListReleases(applicationID string, includeArchived bool) (
 
 func (s *SQLiteStore) ListReleasesByProject(projectID string, includeArchived bool) ([]*Release, error) {
 	projectID = normalizeProjectID(projectID)
-	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at
+	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at
 		FROM releases
 		WHERE project_id = ?
 		ORDER BY COALESCE(NULLIF(group_id, ''), id) ASC, updated_at DESC, id ASC`, projectID)
@@ -1099,7 +1128,7 @@ func (s *SQLiteStore) ListReleaseFamilyMembers(id string) ([]*Release, error) {
 	if id == "" {
 		return nil, errors.New("release id is required")
 	}
-	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at
+	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at
 		FROM releases
 		WHERE COALESCE(NULLIF(group_id, ''), id) = (
 			SELECT COALESCE(NULLIF(group_id, ''), id)
@@ -1390,10 +1419,10 @@ func (s *SQLiteStore) saveProject(project *Project, provisionLegacyHierarchy boo
 	if err := lockProjectPlacement(tx, project.DomainID, project.CategoryID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO projects (id, domain_id, category_id, name, settings_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET domain_id=excluded.domain_id, category_id=excluded.category_id, name=excluded.name, settings_json=excluded.settings_json, updated_at=excluded.updated_at`,
-		project.ID, project.DomainID, project.CategoryID, project.Name, string(settingsJSON), project.CreatedAt, project.UpdatedAt)
+	_, err = tx.Exec(`INSERT INTO projects (`+projectRowColumns+`)
+		VALUES (`+projectRowPlaceholders+`)
+		ON CONFLICT(id) DO UPDATE SET `+projectUpdateFromExcluded,
+		projectRowValues(project, settingsJSON)...)
 	if err != nil {
 		return err
 	}
@@ -1443,8 +1472,8 @@ func (s *SQLiteStore) UpdateProjectIfUnchanged(project *Project, expectedUpdated
 		return false, nil
 	}
 	project.UpdatedAt = localVersionTimestamp()
-	result, err := tx.Exec(`UPDATE projects SET domain_id = ?, category_id = ?, name = ?, settings_json = ?, updated_at = ?
-		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, project.DomainID, project.CategoryID, project.Name, string(settingsJSON), project.UpdatedAt, project.ID, currentUpdatedRaw)
+	result, err := tx.Exec(`UPDATE projects SET `+projectUpdateFromArgs+`
+		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, append(projectUpdateValues(project, settingsJSON), project.ID, currentUpdatedRaw)...)
 	if err != nil {
 		return false, err
 	}
@@ -1456,49 +1485,36 @@ func (s *SQLiteStore) UpdateProjectIfUnchanged(project *Project, expectedUpdated
 }
 
 func (s *SQLiteStore) GetProject(id string) (*Project, error) {
-	var project Project
-	var settingsJSON string
-	err := s.db.QueryRow(`SELECT id, COALESCE(domain_id, ''), COALESCE(category_id, ''), name, COALESCE(settings_json, ''), created_at, updated_at FROM projects WHERE id = ?`, id).Scan(
-		&project.ID, &project.DomainID, &project.CategoryID, &project.Name, &settingsJSON, &project.CreatedAt, &project.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	project.DomainID = normalizeDomainID(project.DomainID)
-	project.CategoryID = normalizeRepositoryCategoryID(project.CategoryID)
-	if settingsJSON != "" && settingsJSON != "null" {
-		if err := json.Unmarshal([]byte(settingsJSON), &project.Settings); err != nil {
-			return nil, fmt.Errorf("unmarshal project settings: %w", err)
-		}
-	}
-	return &project, nil
+	return scanProjectRow(s.db.QueryRow(`SELECT `+projectSelectColumns+` FROM projects WHERE id = ?`, id))
 }
 
 func (s *SQLiteStore) ListProjects() ([]*Project, error) {
-	rows, err := s.db.Query(`SELECT id, COALESCE(domain_id, ''), COALESCE(category_id, ''), name, COALESCE(settings_json, ''), created_at, updated_at FROM projects ORDER BY name ASC`)
+	rows, err := s.db.Query(`SELECT ` + projectSelectColumns + ` FROM projects ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var projects []*Project
 	for rows.Next() {
-		var project Project
-		var settingsJSON string
-		if err := rows.Scan(&project.ID, &project.DomainID, &project.CategoryID, &project.Name, &settingsJSON, &project.CreatedAt, &project.UpdatedAt); err != nil {
+		project, err := scanProjectRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		project.DomainID = normalizeDomainID(project.DomainID)
-		project.CategoryID = normalizeRepositoryCategoryID(project.CategoryID)
-		if settingsJSON != "" && settingsJSON != "null" {
-			if err := json.Unmarshal([]byte(settingsJSON), &project.Settings); err != nil {
-				return nil, fmt.Errorf("unmarshal project settings: %w", err)
-			}
-		}
-		projects = append(projects, &project)
+		projects = append(projects, project)
 	}
 	return projects, rows.Err()
 }
 
+// The run terms of DeleteApplication's reference count, each served by its
+// own index (schema_index_wave_plans_test.go).
+const (
+	applicationRunCountQuery        = `SELECT COUNT(*) FROM tests WHERE application_id = ?`
+	applicationReleaseRunCountQuery = `SELECT COUNT(*) FROM tests WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)`
+)
+
 func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejectActive bool) (LeaseFencedDeleteResult, error) {
+	// Acquire row locks in ascending Global Lock Order (Rank 5: projects FOR UPDATE
+	// -> Rank 7: tests FOR UPDATE), gating all project-scoped writers before deleting.
 	projectQuery := `SELECT id FROM projects WHERE id = ?`
 	if dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
@@ -1514,7 +1530,7 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 	// Lock every project test in deterministic order before deciding whether the
 	// graph is safe to delete. SaveTestIfLeaseHeld takes the execution lease first,
 	// so the fenced caller uses the same lock order and cannot deadlock a takeover.
-	lockQuery := `SELECT id, COALESCE(status, '') FROM tests WHERE project_id = ? ORDER BY id`
+	lockQuery := `SELECT id, COALESCE(status, ''), execution_slot, placement_state FROM tests WHERE project_id = ? ORDER BY id`
 	if dialect == storeDialectPostgres {
 		lockQuery += ` FOR UPDATE`
 	}
@@ -1522,18 +1538,70 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 	if err != nil {
 		return LeaseFencedDeleteFenced, err
 	}
-	defer lockedRows.Close()
+	type lockedProjectTest struct {
+		id             string
+		status         string
+		slot           int
+		placementState string
+	}
+	var workerSlotTests []lockedProjectTest
 	for lockedRows.Next() {
-		var testID, status string
-		if err := lockedRows.Scan(&testID, &status); err != nil {
+		var testID, status, placementState string
+		var slot int
+		if err := lockedRows.Scan(&testID, &status, &slot, &placementState); err != nil {
+			lockedRows.Close()
 			return LeaseFencedDeleteFenced, err
 		}
-		if rejectActive && activeTestStatusForDeletion(status) {
+		if rejectActive && (activeTestStatusForDeletion(status) || placementState == "granted") {
+			lockedRows.Close()
 			return LeaseFencedDeleteActive, nil
+		}
+		if rejectActive && (slot >= 1 || placementState == "in_window") {
+			workerSlotTests = append(workerSlotTests, lockedProjectTest{id: testID, status: status, slot: slot, placementState: placementState})
 		}
 	}
 	if err := lockedRows.Err(); err != nil {
+		lockedRows.Close()
 		return LeaseFencedDeleteFenced, err
+	}
+	if err := lockedRows.Close(); err != nil {
+		return LeaseFencedDeleteFenced, err
+	}
+	if rejectActive {
+		workerAliveCache := make(map[int]bool)
+		for _, workerTest := range workerSlotTests {
+			needsWorkerCheck := !terminalTestStatusForDeletion(workerTest.status) || workerTest.placementState == "in_window"
+			if !needsWorkerCheck {
+				unfinishedArchive, err := testHasUnfinishedArchiveWorkTx(tx, workerTest.id)
+				if err != nil {
+					return LeaseFencedDeleteFenced, err
+				}
+				needsWorkerCheck = unfinishedArchive
+			}
+			if !needsWorkerCheck {
+				continue
+			}
+			if workerTest.slot == 0 {
+				return LeaseFencedDeleteActive, nil
+			}
+			alive, cached := workerAliveCache[workerTest.slot]
+			if !cached {
+				workerLease, leaseErr := ExecutionLeaseNameForSlot(workerTest.slot)
+				if leaseErr != nil || workerLease == "" {
+					alive = false
+				} else {
+					var err error
+					alive, err = schedulerLeaseUnexpiredInTx(tx, dialect, workerLease)
+					if err != nil {
+						return LeaseFencedDeleteFenced, err
+					}
+				}
+				workerAliveCache[workerTest.slot] = alive
+			}
+			if alive {
+				return LeaseFencedDeleteActive, nil
+			}
+		}
 	}
 	return LeaseFencedDeleteDeleted, nil
 }
@@ -1573,6 +1641,10 @@ func (s *SQLiteStore) DeleteProjectIfLeaseHeld(id, leaseName, leaseOwnerID strin
 	if err != nil {
 		return LeaseFencedDeleteFenced, err
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil || slot != 0 {
+		return LeaseFencedDeleteFenced, nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return LeaseFencedDeleteFenced, err
@@ -1610,6 +1682,11 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 	}
 
 	if err := queueProjectAnalysisCleanupTx(tx, id); err != nil {
+		return err
+	}
+	// The import_assets rows deleted below are the only record of their
+	// stored objects' keys (WP4.7).
+	if err := queueProjectImportAssetCleanupTx(tx, id); err != nil {
 		return err
 	}
 	if err := rejectActiveGitHubProjectSyncClaimsTx(tx, id); err != nil {
@@ -1661,41 +1738,11 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		}
 	}
 
-	// Scenario ownership is derived from its scripts. Select only scenarios
-	// whose scripts all belong to this project, avoiding deletion of malformed
-	// cross-project scenarios while still removing the normal project-owned case.
-	scenarioSubquery := `SELECT DISTINCT ss.scenario_id
-		FROM scenario_scripts ss
-		JOIN scripts sc ON sc.id = ss.script_id
-		WHERE sc.project_id = ?
-		AND NOT EXISTS (
-			SELECT 1 FROM scenario_scripts other_ss
-			JOIN scripts other_sc ON other_sc.id = other_ss.script_id
-			WHERE other_ss.scenario_id = ss.scenario_id AND other_sc.project_id <> ?
-		)`
-	ownedScenarioRows, err := tx.Query(scenarioSubquery, id, id)
-	if err != nil {
-		return err
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer ownedScenarioRows.Close()
-	ownedScenarioIDs := []string{}
-	for ownedScenarioRows.Next() {
-		var scenarioID string
-		if err := ownedScenarioRows.Scan(&scenarioID); err != nil {
-			ownedScenarioRows.Close()
-			return err
-		}
-		ownedScenarioIDs = append(ownedScenarioIDs, scenarioID)
-	}
-	if err := ownedScenarioRows.Err(); err != nil {
-		ownedScenarioRows.Close()
-		return err
-	}
-	ownedScenarioRows.Close()
+	// The project's scenarios are the rows whose project_id is this project
+	// (WP4.2), scripts or none. Every script of a scenario is in the
+	// scenario's project, so these are also every scenario naming one of
+	// the project's scripts.
+	scenarioSubquery := `SELECT id FROM scenarios WHERE project_id = ?`
 
 	type projectDelete struct {
 		query string
@@ -1705,6 +1752,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM baseline_comparison_snapshots WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM scenario_comparison_policies WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM import_assets WHERE project_id = ?`, []any{id}},
+		// Bindings name project live tables (project_table_id), so they go
+		// before the tables.
+		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM project_live_table_operator_receipts WHERE instance_id IN (SELECT id FROM project_live_table_instances WHERE project_id=?)`, []any{id}},
 		{`DELETE FROM project_live_table_journal WHERE instance_id IN (SELECT id FROM project_live_table_instances WHERE project_id=?)`, []any{id}},
 		{`DELETE FROM project_live_table_attachments WHERE project_id=?`, []any{id}},
@@ -1718,37 +1768,43 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`UPDATE capacity_reservations SET bound_test_id = NULL, bound_test_status = NULL, updated_at = ? WHERE bound_test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{time.Now().UTC(), id}},
 		{`DELETE FROM github_check_intents WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM powerbi_publishes WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM app_settings WHERE EXISTS (
-			SELECT 1 FROM tests t WHERE t.project_id = ?
-			AND (SUBSTR(app_settings.key, 1, LENGTH('report:annotations:' || t.id || ':')) = 'report:annotations:' || t.id || ':'
-				OR SUBSTR(app_settings.key, 1, LENGTH('run:notifications:' || t.id || ':')) = 'run:notifications:' || t.id || ':')
-		)`, []any{id}},
 		{`DELETE FROM github_check_links WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?) OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM test_history WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM rca_critiques WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM rca_analyses WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM business_key_project_keys WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM rca_evidence_revisions WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM test_notes WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM test_telemetry_policy_segments WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM test_interval_summaries WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM grafana_dashboard_snapshots WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM run_archives WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`UPDATE run_evidence_receipts SET state = 'tombstoned' WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM archive_finalization_jobs WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM archive_refresh_jobs WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`UPDATE scenario_schedules SET last_run_test_id = NULL WHERE last_run_test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM scenario_schedule_occurrences WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?) OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id, id}},
-		{`INSERT INTO deleted_test_identities (test_id, project_id, deleted_at) SELECT id, COALESCE(project_id, ''), ? FROM tests WHERE project_id = ? ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, deleted_at = excluded.deleted_at`, []any{time.Now().UTC(), id}},
+		{`DELETE FROM scenario_schedule_occurrences WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?) OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id}},
+		{`INSERT INTO deleted_test_identities (test_id, project_id, deleted_at) SELECT id, project_id, ? FROM tests WHERE project_id = ? ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, deleted_at = excluded.deleted_at`, []any{time.Now().UTC(), id}},
+		// Pure children of the run (test_history, test_notes,
+		// test_interval_summaries, test_telemetry_policy_segments,
+		// grafana_dashboard_snapshots) go with it by their cascading keys.
 		{`DELETE FROM tests WHERE project_id = ?`, []any{id}},
 
 		// Recurring scenario governance and the scenario itself.
-		{`DELETE FROM scenario_schedule_approvals WHERE project_id = ? OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id}},
-		{`DELETE FROM scenario_schedules WHERE project_id = ? OR scenario_id IN (` + scenarioSubquery + `)`, []any{id, id, id}},
-		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id, id}},
-		{`DELETE FROM scenario_scripts WHERE scenario_id IN (` + scenarioSubquery + `)`, []any{id, id}},
+		{`DELETE FROM scenario_schedule_approvals WHERE project_id = ? OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id}},
+		{`DELETE FROM scenario_schedules WHERE project_id = ? OR scenario_id IN (` + scenarioSubquery + `)`, []any{id, id}},
+		// The scenarios are locked here, where the scenario_scripts trigger
+		// locks them (scenario_use_locks.go, step 5), so a scenario with no
+		// scripts is locked in the same order as one with scripts.
+		{lockProjectScenariosSQL(tx.dialect), []any{id}},
+		{`DELETE FROM scenario_scripts WHERE scenario_id IN (` + scenarioSubquery + `)`, []any{id}},
+		// Group rows of another project's scenario naming one of this
+		// project's scripts break the scenario-script project invariant and
+		// cannot be written now; were one there, it would block the script
+		// delete below on its foreign key, so it goes too.
+		{`DELETE FROM scenario_scripts WHERE script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id}},
 
 		// Shared data and authoring assets.
+		// Script links hold a key to the pool with no delete action, so they
+		// go before the pools (the scripts' cascade would come too late).
+		// A link to one of the project's pools from another project's script
+		// (validation refuses one) would block the pool delete too, so it goes.
+		{`DELETE FROM script_data_pool_links WHERE project_id = ? OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM shared_data_pool_rows WHERE pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM shared_data_pools WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM authoring_sessions WHERE project_id = ?`, []any{id}},
@@ -1758,8 +1814,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM correlation_rulesets WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM monitoring_collectors WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM grafana_dashboards WHERE project_id = ?`, []any{id}},
-		{`DELETE FROM dashboard_definitions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM dashboard_definition_revisions WHERE project_id = ?`, []any{id}},
+		{`DELETE FROM dashboard_definitions WHERE project_id = ?`, []any{id}},
+		{`DELETE FROM report_definitions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM grafana_import_sessions WHERE project_id = ?`, []any{id}},
 
 		// Execution-plan schedules, approvals, occurrences, and run state.
@@ -1807,24 +1864,41 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM runtime_secret_provisioning_attempts WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM project_secrets WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM project_secret_provider_metadata WHERE project_id = ?`, []any{id}},
+		// object_archive_states names its script or scenario by
+		// (resource_type, resource_id), with no key: it goes with them.
+		{`DELETE FROM object_archive_states WHERE (resource_type = 'script' AND resource_id IN (SELECT id FROM scripts WHERE project_id = ?)) OR (resource_type = 'scenario' AND resource_id IN (SELECT id FROM scenarios WHERE project_id = ?))`, []any{id, id}},
 		{`DELETE FROM scripts WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM folders WHERE project_id = ?`, []any{id}},
+		// The scenarios go after everything that names them and before the
+		// project row their project_id references (deleted last, in
+		// deleteProjectAuthGrantsTx).
+		{`DELETE FROM scenarios WHERE project_id = ?`, []any{id}},
 	}
 	for _, deletion := range deletes {
 		if _, err := tx.Exec(deletion.query, deletion.args...); err != nil {
 			return err
 		}
 	}
-	for _, scenarioID := range ownedScenarioIDs {
-		if _, err := tx.Exec(`DELETE FROM scenarios WHERE id = ?`, scenarioID); err != nil {
-			return err
-		}
+	if err := deleteProjectAuthGrantsTx(tx, id); err != nil {
+		return err
 	}
-	return deleteProjectAuthGrantsTx(tx, id)
+	// A statement above may delete nothing, so the first revision-tracked
+	// event can be an admission-only one; both callers commit right after.
+	return lockPostgresRevisionSingletonsBeforeCommit(tx)
+}
+
+// lockProjectScenariosSQL locks a project's scenarios for its delete:
+// FOR UPDATE in id order on PostgreSQL, the order the scenario revision
+// triggers lock them in. SQLite serializes writers and needs no row lock.
+func lockProjectScenariosSQL(dialect storeDialect) string {
+	if dialect == storeDialectPostgres {
+		return `SELECT id FROM scenarios WHERE project_id = ? ORDER BY id FOR UPDATE`
+	}
+	return `SELECT id FROM scenarios WHERE project_id = ?`
 }
 
 // deleteProjectAuthGrantsTx removes every auth grant on the project (directory
-// mapping grants, embedded service-account grants, direct role bindings) and
+// mapping grants, service-account grants, direct role bindings) and
 // the project row itself. It runs last so that, on PostgreSQL, the
 // platform-wide auth mutation fence is held only for these few statements and
 // the commit rather than for the whole project graph delete: Entra sign-in and
@@ -1840,8 +1914,8 @@ func deleteProjectAuthGrantsTx(tx *storeTx, id string) error {
 	if err := deleteDirectoryScopeGrants(tx, "project", id, time.Now().UTC()); err != nil {
 		return err
 	}
-	// Service-account grants are JSON rather than rows, so a DELETE by
-	// project_id cannot cover them.
+	// Service-account grant scope_id is polymorphic, so no foreign key
+	// cascades them: they are deleted by scope.
 	if err := deleteProjectServiceAccountGrants(tx, id); err != nil {
 		return err
 	}
@@ -1853,126 +1927,14 @@ func deleteProjectAuthGrantsTx(tx *storeTx, id string) error {
 }
 
 func deleteProjectServiceAccountGrants(tx *storeTx, projectID string) error {
-	rows, err := tx.Query(`SELECT id, COALESCE(project_roles_json, '') FROM service_accounts ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	type update struct {
-		id    string
-		roles string
-	}
-	updates := []update{}
-	for rows.Next() {
-		var id, encoded string
-		if err := rows.Scan(&id, &encoded); err != nil {
-			rows.Close()
-			return err
-		}
-		roles := map[string][]string{}
-		if strings.TrimSpace(encoded) != "" && strings.TrimSpace(encoded) != "null" {
-			if err := json.Unmarshal([]byte(encoded), &roles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s project grants: %w", id, err)
-			}
-		}
-		if _, exists := roles[projectID]; !exists {
-			continue
-		}
-		delete(roles, projectID)
-		data, err := json.Marshal(roles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		updates = append(updates, update{id: id, roles: string(data)})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, update := range updates {
-		if _, err := tx.Exec(`UPDATE service_accounts SET project_roles_json = ?, updated_at = ? WHERE id = ?`, update.roles, time.Now().UTC(), update.id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deleteServiceAccountBindingsByScope(tx, serviceAccountScopeProject, projectID)
 }
 
 func deleteDomainServiceAccountGrants(tx *storeTx, domainID, repositoryID string) error {
-	rows, err := tx.Query(`SELECT id, COALESCE(domain_roles_json, ''), COALESCE(repository_roles_json, '') FROM service_accounts ORDER BY id`)
-	if err != nil {
+	if err := deleteServiceAccountBindingsByScope(tx, serviceAccountScopeDomain, domainID); err != nil {
 		return err
 	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	type update struct {
-		id              string
-		domainRoles     string
-		repositoryRoles string
-	}
-	updates := []update{}
-	for rows.Next() {
-		var id, encodedDomains, encodedRepositories string
-		if err := rows.Scan(&id, &encodedDomains, &encodedRepositories); err != nil {
-			rows.Close()
-			return err
-		}
-		domainRoles := map[string][]string{}
-		if strings.TrimSpace(encodedDomains) != "" && strings.TrimSpace(encodedDomains) != "null" {
-			if err := json.Unmarshal([]byte(encodedDomains), &domainRoles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s domain grants: %w", id, err)
-			}
-		}
-		repositoryRoles := map[string][]string{}
-		if strings.TrimSpace(encodedRepositories) != "" && strings.TrimSpace(encodedRepositories) != "null" {
-			if err := json.Unmarshal([]byte(encodedRepositories), &repositoryRoles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s repository grants: %w", id, err)
-			}
-		}
-		_, domainGrant := domainRoles[domainID]
-		_, repositoryGrant := repositoryRoles[repositoryID]
-		if !domainGrant && (!repositoryGrant || strings.TrimSpace(repositoryID) == "") {
-			continue
-		}
-		delete(domainRoles, domainID)
-		if strings.TrimSpace(repositoryID) != "" {
-			delete(repositoryRoles, repositoryID)
-		}
-		domainData, err := json.Marshal(domainRoles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		repositoryData, err := json.Marshal(repositoryRoles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		updates = append(updates, update{id: id, domainRoles: string(domainData), repositoryRoles: string(repositoryData)})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, update := range updates {
-		if _, err := tx.Exec(`UPDATE service_accounts SET domain_roles_json = ?, repository_roles_json = ?, updated_at = ? WHERE id = ?`,
-			update.domainRoles, update.repositoryRoles, time.Now().UTC(), update.id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deleteServiceAccountBindingsByScope(tx, serviceAccountScopeRepository, repositoryID)
 }
 
 func (s *SQLiteStore) SaveFolder(folder *Folder) error {

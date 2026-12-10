@@ -6,6 +6,7 @@ import type { Application, Release } from '../types'
 import type { LibraryAssignment } from '../types/storedContent'
 import { boundedAllSettled } from '../utils/boundedAllSettled'
 import { getErrorMessage } from '../utils/errorUtils'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import DialogLayer from './ux/DialogLayer'
 import './MoveScriptsDialog.css'
 import './LibraryAssignmentDialog.css'
@@ -84,8 +85,11 @@ export default function LibraryAssignmentDialog({ projectId, kind, items, onClos
     submitting.current = false; setBusy(false); onBusy([]); onResult(successful, message)
     if (!errors.length) onClose()
   }
-  return <DialogLayer><div className="modal-overlay"><div className="modal move-scripts-dialog library-assignment-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy}>
-    <div className="modal-header"><h3 id={titleId}>Change application/releases</h3></div>
+  return <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(close)}><div className="modal move-scripts-dialog library-assignment-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy}>
+    <div className="modal-header">
+      <h3 id={titleId}>Change application/releases</h3>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={close}>Close</button>
+    </div>
     <div className="modal-form">
       <p>{items.length === 1 ? items[0].name : `${items.length} selected ${kind}`}</p>
       <details><summary>Current assignments</summary><ul>{remaining.map(item => <li key={item.id}>{item.name}: {assignmentSummary(item.library_assignment)}</li>)}</ul></details>
@@ -96,10 +100,10 @@ export default function LibraryAssignmentDialog({ projectId, kind, items, onClos
       })}</fieldset>}
       {valid && <p>Replacement: {application ? `${applications.find(app => app.id === application)?.name} · ${selected.map(id => releases.find(release => release.id === id)?.name || id).join(', ') || 'No releases'}` : 'Unassigned'}. {changed.length} will change.</p>}
       {loading && <p role="status">Loading applications and releases…</p>}
-      {loadError && <p role="alert">{loadError} <button onClick={() => setReload(value => value + 1)}>Retry loading</button></p>}
+      {loadError && <p role="alert">{loadError} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReload(value => value + 1)}>Retry loading</button></p>}
       {notice && <p role="status">{notice}</p>}
       {!!failures.length && <ul role="alert">{failures.map(failure => <li key={failure.id}>{remaining.find(item => item.id === failure.id)?.name}: {failure.error}</li>)}</ul>}
-      {conflicts && <button disabled={busy} onClick={() => { void reloadConflicts() }}>Reload conflicting assignments</button>}
-    </div><div className="modal-actions"><button className="btn btn-secondary" disabled={busy} onClick={close}>Cancel</button><button className="btn btn-primary" disabled={busy || loading || !!loadError || !valid || conflicts || !changed.length} onClick={() => { void submit() }}>{busy ? 'Saving…' : failures.length ? 'Retry failed assignments' : 'Apply assignment'}</button></div>
+      {conflicts && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => { void reloadConflicts() }}>Reload conflicting assignments</button>}
+    </div><div className="modal-actions"><button type="button" className="btn btn-secondary" disabled={busy} onClick={close}>Cancel</button><button type="button" className="btn btn-primary" disabled={busy || loading || !!loadError || !valid || conflicts || !changed.length} onClick={() => { void submit() }}>{busy ? 'Saving…' : failures.length ? 'Retry failed assignments' : 'Apply assignment'}</button></div>
   </div></div></DialogLayer>
 }

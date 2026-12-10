@@ -53,6 +53,8 @@ resource "azurerm_container_group" "generator_template" {
       APEXLOAD_ENV                         = "production"
       AZURE_CLIENT_ID                      = azurerm_user_assigned_identity.generator.client_id
       APEXLOAD_CONTROLLER_URL              = var.controller_public_url
+      # SO-71: dial the execution target's slot directly (see variables.tf).
+      APEXLOAD_EXECUTION_SLOT = tostring(var.generator_execution_slot)
     }
 
     secure_environment_variables = local.container_instances_direct ? {} : {
@@ -99,6 +101,7 @@ output "container_instances_registration_manifest" {
       burst_owner      = "apex"
       archive_mode     = "controller_pull"
       enrollment_token = local.container_instances_direct ? null : local.generator_gateway_token
+      execution_slot   = var.generator_execution_slot
       status           = "active"
       azure_container_instances = {
         resource_group           = azurerm_resource_group.main.name

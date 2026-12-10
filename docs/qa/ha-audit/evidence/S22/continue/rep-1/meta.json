@@ -1,0 +1,61 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "any",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T23:52:06.630+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
+  },
+  "generator": {
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 30,
+  "fault_at": 1,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "s22_gen_after": 4,
+  "s22_gen_before": 2,
+  "s22_leaked_quota_reservations": "0",
+  "s22_saw_granted": true,
+  "s22_start_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': '9c8222a8273d57ac', 'test_id':"
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S22",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T23:51:03.202+00:00",
+ "t0": 1796601076.922677,
+ "test_id": "086d473f-3f55-4106-a621-7f3dfe732495",
+ "title": "Worker rotates term during start grant: stale grant refused/voided, test runs once",
+ "tooling_commit": "1743cd489",
+ "tooling_dirty": false,
+ "tooling_sha256": "34a1c61c7badb243"
+}

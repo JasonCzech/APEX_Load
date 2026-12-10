@@ -108,6 +108,9 @@ func renderExecutionPlanScheduleRunName(schedule *storage.ExecutionPlanSchedule,
 }
 
 func (tr *TestRunner) CreateExecutionPlanSchedule(planID string, req CreateExecutionPlanScheduleRequest, actors ...testCreationActor) (*storage.ExecutionPlanSchedule, error) {
+	if tr != nil && tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, err
@@ -118,6 +121,9 @@ func (tr *TestRunner) CreateExecutionPlanSchedule(planID string, req CreateExecu
 func (tr *TestRunner) UpdateExecutionPlanSchedule(planID, scheduleID string, req CreateExecutionPlanScheduleRequest, actors ...testCreationActor) (*storage.ExecutionPlanSchedule, bool, error) {
 	if tr.execPlanScheduleStore == nil {
 		return nil, false, fmt.Errorf("storage is not configured")
+	}
+	if tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, false, errPrimarySlotRequired
 	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
@@ -141,6 +147,9 @@ func (tr *TestRunner) UpdateExecutionPlanSchedule(planID, scheduleID string, req
 }
 
 func (tr *TestRunner) upsertExecutionPlanSchedule(planID, scheduleID string, existing *storage.ExecutionPlanSchedule, req CreateExecutionPlanScheduleRequest, actors ...testCreationActor) (*storage.ExecutionPlanSchedule, error) {
+	if tr != nil && tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, err
@@ -428,6 +437,9 @@ func (tr *TestRunner) ListExecutionPlanSchedulesForPlan(planID string) ([]*stora
 func (tr *TestRunner) DeleteExecutionPlanScheduleForPlan(planID, scheduleID string) (bool, error) {
 	if tr.execPlanScheduleStore == nil {
 		return false, nil
+	}
+	if tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return false, errPrimarySlotRequired
 	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
@@ -957,12 +969,34 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 	if tr.execPlanRunStore == nil {
 		return fmt.Errorf("execution-plan run storage is not configured")
 	}
+	// While this process materializes the occurrence's run under this term,
+	// its running anchor (or the anchor it is about to write) is not an
+	// interrupted one; the next sweep finds the run finished. The hold is
+	// checked on both sides of the read, so either order works: a
+	// materialization that took its hold after the first check and wrote its
+	// anchor before the read still holds the run at the second one (or has
+	// released it, and the row is read again below).
+	if tr.executionPlanRunMaterializationHeld(occurrence.RunID, leaseTerm) {
+		return nil
+	}
 	run, err := tr.execPlanRunStore.GetExecutionPlanRun(occurrence.RunID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("load execution-plan run %s while recovering occurrence: %w", occurrence.RunID, err)
 	}
+	if tr.executionPlanRunMaterializationHeld(occurrence.RunID, leaseTerm) {
+		return nil
+	}
 	if run == nil || errors.Is(err, sql.ErrNoRows) {
 		return tr.materializeClaimedExecutionPlanScheduleOccurrence(schedule, occurrence, now, leaseTerm)
+	}
+	if strings.EqualFold(run.RunMode, "parallel") && strings.EqualFold(run.Status, "running") {
+		// The row may predate a final transition made and released between
+		// the read and the second check; never close the run from it.
+		current, loadErr := tr.execPlanRunStore.GetExecutionPlanRun(run.ID)
+		if loadErr != nil || current == nil {
+			return fmt.Errorf("reload running parallel execution-plan run %s while recovering occurrence: %w", run.ID, firstNonNilError(loadErr, sql.ErrNoRows))
+		}
+		run = current
 	}
 
 	// A sequential running anchor is rehydrated independently from its persisted
@@ -977,7 +1011,9 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 		if loadErr != nil || recovered == nil {
 			return fmt.Errorf("reload recovered parallel execution-plan run %s: %w", run.ID, firstNonNilError(loadErr, sql.ErrNoRows))
 		}
-		if strings.EqualFold(recovered.Status, "completed") && recovered.TransitionToken != interruptedParallelExecutionPlanTransitionToken {
+		if recoveredParallelExecutionPlanRunMaterialized(recovered) || executionPlanRunStopped(recovered.Entries) {
+			// A run Stop plan closed was materialized and then stopped, as a
+			// stopped sequential run is.
 			occurrence.ConflictSummary = ""
 			return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "materialized", "recovered", recovered.ID, "", leaseTerm)
 		}
@@ -985,13 +1021,40 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 		occurrence.ConflictSummary = lastErr
 		return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "failed", "materialization_interrupted", recovered.ID, lastErr, leaseTerm)
 	}
-	if strings.EqualFold(run.RunMode, "parallel") && strings.EqualFold(run.Status, "failed") &&
-		run.TransitionToken == interruptedParallelExecutionPlanTransitionToken {
+	// A failed parallel run that handed nothing to the queue was rolled back,
+	// whichever token its last write carried (an older controller's
+	// materializer wrote its own rollback with a random token); a run of
+	// either mode with the interrupted token was rolled back or abandoned
+	// before it was launched.
+	if strings.EqualFold(run.Status, "failed") && !executionPlanRunStopped(run.Entries) &&
+		(run.TransitionToken == interruptedParallelExecutionPlanTransitionToken || (strings.EqualFold(run.RunMode, "parallel") && executionPlanRunWillNotExecute(run))) {
 		lastErr := "parallel execution-plan materialization was interrupted; replay was suppressed to avoid duplicate tests"
 		occurrence.ConflictSummary = lastErr
 		return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "failed", "materialization_interrupted", run.ID, lastErr, leaseTerm)
 	}
 	return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "materialized", "recovered", run.ID, "", leaseTerm)
+}
+
+// recoveredParallelExecutionPlanRunMaterialized reports whether recovery
+// finished the materialization of an interrupted parallel run, so that its
+// schedule occurrence is recorded materialized. It did unless it rolled the
+// run back or could not reconstruct it (both leave the interrupted token): a
+// completed run, and also a failed one whose other entries were handed to the
+// queue and run (an entry a user stopped before it started, one that failed
+// its governance check), as a live materialization with failed entries is
+// recorded materialized. A failed run with no entry handed off runs nothing.
+func recoveredParallelExecutionPlanRunMaterialized(run *storage.ExecutionPlanRun) bool {
+	if run == nil || run.TransitionToken == interruptedParallelExecutionPlanTransitionToken {
+		return false
+	}
+	switch {
+	case strings.EqualFold(run.Status, "completed"):
+		return true
+	case strings.EqualFold(run.Status, "failed"):
+		return executionPlanRunHasCreatedEntry(run)
+	default:
+		return false
+	}
 }
 
 func (tr *TestRunner) materializeClaimedExecutionPlanScheduleOccurrence(schedule *storage.ExecutionPlanSchedule, occurrence *storage.ExecutionPlanScheduleOccurrence, now time.Time, leaseTerm executionLeaseTerm) error {
@@ -1032,6 +1095,12 @@ func (tr *TestRunner) materializeClaimedExecutionPlanScheduleOccurrence(schedule
 		attribSubject = actor.Subject
 	}
 	result, err := tr.materializeAndRunExecutionPlanWithRunIDAndTerm(plan, attribSubject, actor.DisplayName, runName, occurrence.RunID, leaseTerm, actor)
+	if errors.Is(err, errExecutionPlanRunNotAnchored) {
+		// Nothing of the run was written (its anchor's create failed and did
+		// not commit): keep the occurrence materializing, and a later sweep
+		// materializes it again under the same run id.
+		return err
+	}
 	if err != nil {
 		persistedRunID := ""
 		if tr.execPlanRunStore != nil {
@@ -1298,7 +1367,7 @@ func executionPlanScheduleOccurrenceOutcome(occurrence *storage.ExecutionPlanSch
 }
 
 func (tr *TestRunner) enqueueExecutionPlanScheduleOccurrenceFinalizeRetry(occurrence *storage.ExecutionPlanScheduleOccurrence, expectedRevision int64, now time.Time, lastErr string, leaseTerm executionLeaseTerm) {
-	if tr == nil || occurrence == nil || tr.execPlanScheduleStore == nil {
+	if tr == nil || occurrence == nil || tr.execPlanScheduleStore == nil || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	snapshot := *occurrence

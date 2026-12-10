@@ -270,7 +270,7 @@ test('HAR capture guide, 2-HAR Salesforce Correlation Studio, draft exclusion, a
 
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
 
   const controls = page.getByRole('group', { name: 'Script import controls' })
 
@@ -372,7 +372,6 @@ test('HAR capture guide, 2-HAR Salesforce Correlation Studio, draft exclusion, a
   // and verify the decoded Aura envelope editor renders sub-actions cleanly
   await expect(page.getByRole('treeitem', { name: /04_aura/ })).toHaveCount(0)
   await page.getByRole('treeitem', { name: /04 - POST aura/ }).click()
-  await page.getByRole('button', { name: 'Edit request body in center', exact: true }).click()
   const auraEditor = page.getByRole('region', { name: 'Aura envelope', exact: true })
   await expect(auraEditor).toBeVisible()
   await expect(auraEditor).toContainText('InteractionSearchController')

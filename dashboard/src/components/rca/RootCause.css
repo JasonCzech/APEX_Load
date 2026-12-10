@@ -268,14 +268,37 @@
   flex-wrap: wrap;
 }
 
-.rca-provenance {
-  font-size: 12px;
-  overflow-wrap: anywhere;
+.rca-panel details,
+.rca-hypothesis details {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
 }
 
-.rca-provenance summary {
-  color: var(--text-muted);
+.rca-hypothesis details {
+  margin: 8px 0;
+}
+
+.rca-panel details > summary,
+.rca-hypothesis details > summary {
   cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rca-panel details[open] > summary,
+.rca-hypothesis details[open] > summary {
+  margin-bottom: 8px;
+}
+
+.rca-provenance {
+  margin: 4px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 640px) {

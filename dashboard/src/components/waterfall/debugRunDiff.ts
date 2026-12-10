@@ -369,26 +369,36 @@ export function hasRunDiff(roots: readonly DebugWaterfallNode[]): boolean {
   return found
 }
 
+export type RunDiffRecordMetadata = Pick<
+  DebugRunRecord,
+  'transactions' | 'draft' | 'concurrency' | 'concurrencySummary' | 'contentFingerprint' | 'contentHash'
+>
+
 export interface RunDiffOption {
   id: string
   label: string
   report: BrowserReplayReport
-  record?: Pick<DebugRunRecord, 'transactions' | 'draft'>
+  record?: RunDiffRecordMetadata
 }
 
 export const CURRENT_RUN_ID = '__current__'
 
-const runLabel = (report: BrowserReplayReport, prefix: string) =>
-  `${prefix}${report.started_at ? formatDateTime(report.started_at, { milliseconds: false }) : 'Unknown start'} · ${report.stopped ? 'Stopped' : report.success ? 'Passed' : 'Failed'} · ${report.events.length} executions`
+const runVUserCountLabel = (record?: RunDiffRecordMetadata | null) => {
+  const count = record?.concurrency?.vusers ?? record?.concurrencySummary?.vusers.planned
+  return count && count > 1 ? `${count} VUsers` : '1 VUser'
+}
+
+const runLabel = (report: BrowserReplayReport, prefix: string, record?: RunDiffRecordMetadata | null) =>
+  `${prefix}${report.started_at ? formatDateTime(report.started_at, { milliseconds: false }) : 'Unknown start'} · ${runVUserCountLabel(record)} · ${report.stopped ? 'Stopped' : report.success ? 'Passed' : 'Failed'} · ${report.events.length} executions`
 
 const sameRun = (a: BrowserReplayReport, b: BrowserReplayReport) =>
   a === b || (Boolean(a.replay_session_id) && a.replay_session_id === b.replay_session_id) || (a.started_at === b.started_at && a.events.length === b.events.length)
 
 /** Retained runs plus the current run when it is not retained yet; one rule for the mount check and the panel. */
-export function buildRunDiffOptions(runs: readonly DebugRunRecord[], current?: BrowserReplayReport | null, currentRecord?: Pick<DebugRunRecord, 'transactions' | 'draft'> | null): RunDiffOption[] {
-  const list: RunDiffOption[] = runs.map((run, i) => ({ id: run.id, label: runLabel(run.report, i === 0 ? 'Latest · ' : ''), report: run.report, record: run }))
+export function buildRunDiffOptions(runs: readonly DebugRunRecord[], current?: BrowserReplayReport | null, currentRecord?: RunDiffRecordMetadata | null): RunDiffOption[] {
+  const list: RunDiffOption[] = runs.map((run, i) => ({ id: run.id, label: runLabel(run.report, i === 0 ? 'Latest · ' : '', run), report: run.report, record: run }))
   if (current && !runs.some(r => sameRun(r.report, current))) {
-    list.unshift({ id: CURRENT_RUN_ID, label: runLabel(current, 'This run · '), report: current, record: currentRecord ?? undefined })
+    list.unshift({ id: CURRENT_RUN_ID, label: runLabel(current, 'This run · ', currentRecord), report: current, record: currentRecord ?? undefined })
   }
   return list
 }

@@ -399,6 +399,68 @@ describe('useExecutionChartModel', () => {
     ])
   })
 
+  it('retains SLA eligible and missed counts across live to archive transition', async () => {
+    const livePoint: MetricsHistoryPoint = {
+      time: '8:00:00 PM',
+      timestampMs: Date.UTC(2026, 4, 12, 20, 0, 0),
+      vusers: 5,
+      tps: 10,
+      avgMs: 120,
+      errorPct: 0,
+      p50: 100,
+      p90: 140,
+      p99: 180,
+      slaEligible: 10,
+      slaMissed: 1,
+    }
+    const archived = mapArchiveSummarySamples([
+      {
+        timestamp: '2026-05-12T20:00:00Z',
+        test_id: 'test-1',
+        test_name: 'Checkout',
+        active_vusers: 5,
+        tps: 10,
+        avg_response_ms: 120,
+        error_pct: 0,
+        total_transactions: 10,
+        total_errors: 0,
+        p50_ms: 100,
+        p90_ms: 140,
+        p95_ms: 160,
+        p99_ms: 180,
+        sla_eligible: 10,
+        sla_missed: 1,
+        transactions: {
+          Checkout: { name: 'Checkout', tps: 10, count: 10, errors: 0, avg_ms: 120, sla_eligible: 10, sla_missed: 1 },
+        },
+      },
+    ])
+
+    await act(async () => {
+      root.render(
+        <ChartHarness
+          test={{ status: 'RUNNING', history: [] }}
+          history={[]}
+          localMetricsHistory={[livePoint]}
+        />,
+      )
+    })
+    expect(archived[0].slaEligible).toBe(10)
+    expect(archived[0].slaMissed).toBe(1)
+
+    await act(async () => {
+      root.render(
+        <ChartHarness
+          test={{ status: 'COMPLETE', archive: { interval_summary_count: 1 }, history: [] }}
+          history={[]}
+          localMetricsHistory={[]}
+          archiveSummaryHistory={archived}
+        />,
+      )
+    })
+    expect(readTestId('filtered-count')).toBe('1')
+  })
+
   function readTestId(testId: string) {
     return container.querySelector(`[data-testid="${testId}"]`)?.textContent
   }

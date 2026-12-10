@@ -45,24 +45,42 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
 		if err != nil || !held {
 			return false, err
 		}
 	}
-	query := `SELECT COALESCE(project_id, ''), start_time, end_time, status FROM tests WHERE id = ?`
+	if err := keyShareOwningProjectFirst(tx, failure.ProjectID); err != nil {
+		return false, err
+	}
+	query := `SELECT project_id, start_time, end_time, status, execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
-	var project, status string
+	var project, status, placementState string
 	var start time.Time
 	var end sql.NullTime
-	if err := tx.QueryRow(query, failure.TestID).Scan(&project, &start, &end, &status); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(query, failure.TestID).Scan(&project, &start, &end, &status, &currentSlot, &placementState); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
+	}
+	if expectedSlot != nil {
+		if currentSlot != *expectedSlot {
+			return false, nil
+		}
+		if *expectedSlot >= 1 && placementState != "in_window" {
+			return false, nil
+		}
 	}
 	canonical := func(at time.Time) time.Time {
 		if s.db.dialect == storeDialectPostgres {
@@ -83,7 +101,7 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 		return false, nil
 	}
 	_, err = tx.Exec(`INSERT INTO run_archive_failures (test_id, project_id, test_start_time, test_end_time, test_status, reason, recorded_at)
-		SELECT id, COALESCE(NULLIF(project_id, ''), 'unassigned'), start_time, end_time, status, ?, ? FROM tests WHERE id = ?
+		SELECT id, project_id, start_time, end_time, status, ?, ? FROM tests WHERE id = ?
         ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, test_start_time = excluded.test_start_time,
         test_end_time = excluded.test_end_time, test_status = excluded.test_status, reason = excluded.reason, recorded_at = excluded.recorded_at
         WHERE run_archive_failures.project_id <> excluded.project_id OR run_archive_failures.test_start_time <> excluded.test_start_time
@@ -95,6 +113,9 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 	// The run is terminal and never adopted again. Without an archive commit to
 	// drop its recovery checkpoint, drop it here; the revision is retained.
 	if _, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND telemetry_checkpoint_json IS NOT NULL`, failure.TestID); err != nil {
+		return false, err
+	}
+	if err := closeTestPlacementWindowIfArchiveDoneTx(tx, failure.TestID); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -109,7 +130,7 @@ func (s *SQLiteStore) GetRunArchiveFailure(testID string) (*RunArchiveFailure, e
 	var failure RunArchiveFailure
 	err := s.db.QueryRow(`SELECT f.test_id, f.project_id, f.test_start_time, f.test_end_time, f.test_status, f.reason, f.recorded_at
 		FROM run_archive_failures f JOIN tests t ON t.id = f.test_id
-		WHERE f.test_id = ? AND f.project_id = COALESCE(NULLIF(t.project_id, ''), 'unassigned')
+		WHERE f.test_id = ? AND f.project_id = t.project_id
 		AND f.test_start_time = t.start_time AND f.test_end_time = t.end_time AND f.test_status = t.status
 		AND (f.reason <> ? OR t.started_at IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = f.test_id)
@@ -119,6 +140,17 @@ func (s *SQLiteStore) GetRunArchiveFailure(testID string) (*RunArchiveFailure, e
 		return nil, err
 	}
 	return &failure, nil
+}
+
+// keyShareTerminalRunProjectFirst is the first lock of a status transaction
+// that ends in recordUnconfirmedTerminalArchive (or a failed occurrence): both
+// write project-keyed rows after the run row is locked by the status UPDATE,
+// so the project is key-shared before it (DeleteProject's order).
+func keyShareTerminalRunProjectFirst(tx *storeTx, id, status string) error {
+	if status != "COMPLETE" && status != "FAILED" && status != "ABORTED" {
+		return nil
+	}
+	return keyShareRunProjectFirst(tx, id)
 }
 
 // recordUnconfirmedTerminalArchive shares the lifecycle transaction: a terminal
@@ -135,11 +167,14 @@ func recordUnconfirmedTerminalArchive(tx *storeTx, id, status string) error {
 	if status != "COMPLETE" && status != "FAILED" && status != "ABORTED" {
 		return nil
 	}
-	if _, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND status = ? AND telemetry_checkpoint_json IS NOT NULL`, id, status); err != nil {
+	// It also retires the run's HA continuity checkpoint (HA-16): the
+	// adoption credentials go, the failover record and the participant
+	// targets an archive retry needs stay.
+	if err := retireTerminalRunRecoveryState(tx, id, status); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`INSERT INTO run_archive_failures (test_id, project_id, test_start_time, test_end_time, test_status, reason, recorded_at)
- SELECT id, COALESCE(NULLIF(project_id, ''), 'unassigned'), start_time, end_time, status, ?, ? FROM tests
+ SELECT id, project_id, start_time, end_time, status, ?, ? FROM tests
  WHERE id = ? AND status = ? AND end_time IS NOT NULL AND started_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = tests.id)
  AND NOT EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = tests.id)

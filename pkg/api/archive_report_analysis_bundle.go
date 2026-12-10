@@ -69,9 +69,13 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 			if item.HasSLA {
 				threshold = toFloat(item.SLAMs)
 			}
-			slaRows = append(slaRows, []string{runID, item.Name, toInt(item.Volume), toFloat(item.P95Ms), threshold, toFloat(item.ErrorPct), item.Result})
+			slaRows = append(slaRows, []string{runID, item.Name, toInt(item.Volume), toFloat(item.P95Ms), threshold, toFloat(item.ErrorPct), item.Result, item.ResultKind, slaRowResultStatus(item)})
 		}
-		if err := writeCSV("transaction_sla.csv", []string{"run_id", "transaction", "sample_count", "p95_ms", "sla_ms", "error_pct", "result"}, slaRows); err != nil {
+		if err := writeCSV("transaction_sla.csv", []string{"run_id", "transaction", "sample_count", "p95_ms", "sla_ms", "error_pct", "result", "result_kind", "result_status"}, slaRows); err != nil {
+			_ = archive.Close()
+			return err
+		}
+		if err := writeCSV("metric_sla.csv", metricSLABundleHeader, metricSLABundleRows(runID, reportArchiveMetricSLAResults(report))); err != nil {
 			_ = archive.Close()
 			return err
 		}

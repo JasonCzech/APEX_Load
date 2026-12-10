@@ -17,7 +17,8 @@ vi.mock('../hooks/useApi', () => ({
   useApi: () => apiMock,
 }))
 
-vi.mock('./dslParameterCatalog', () => ({
+vi.mock('./dslParameterCatalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('./dslParameterCatalog')>()),
   useDslParameterCatalog: () => ({
     catalog: {
       types: [{ type: 'list', label: 'Custom list', description: 'List values' }],
@@ -397,7 +398,7 @@ describe('InputsPanel', () => {
     })
 
     const form = document.querySelector('[data-testid="mock-parameter-form"]') as HTMLElement
-    expect(form.getAttribute('data-readonly-fields')).toBe('values')
+    expect(form.getAttribute('data-readonly-fields')).toBe('data_source,column,values')
 
     const resetInsideBtn = [...document.querySelectorAll('[role="dialog"] button')].find(
       btn => btn.textContent === 'Reset to inherited',
@@ -408,6 +409,151 @@ describe('InputsPanel', () => {
     })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
     expect(resetInsideBtn.disabled).toBe(true)
+  })
+
+  it('scenario layer opens the dialog with dataset and column locked', async () => {
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: false, tableChoices: [], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement).click()
+    })
+    const form = document.querySelector('[data-testid="mock-parameter-form"]') as HTMLElement
+    expect(form.getAttribute('data-readonly-fields')).toBe('data_source,column')
+  })
+
+  it('run layer keeps dataset and column editable', async () => {
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="run"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: false, tableChoices: [], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement).click()
+    })
+    const form = document.querySelector('[data-testid="mock-parameter-form"]') as HTMLElement
+    expect(form.getAttribute('data-readonly-fields')).toBe('')
+  })
+
+  it('parameters mode hides data and bindings, and keeps parameter findings', async () => {
+    const onOpenData = vi.fn()
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          sections="parameters"
+          onOpenData={onOpenData}
+          inherited={baseEffective}
+          bindings={[{ pool_id: '', alias: 'queue', scope: 'project', project_table_id: 'table-1', access_mode: 'live', selection_strategy: 'next' }]}
+          parameterOverrides={{ Buyers: { user: { selection: 'unique' } }, Ghosts: { user: { selection: 'unique' } } }}
+          scripts={[]}
+          capabilities={{ editBindings: false, tableChoices: [], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+          issues={[
+            { severity: 'error', code: 'binding_missing_column', group: 'Buyers', alias: 'nowhere', message: 'Alias nowhere lacks a column.' },
+            { severity: 'warning', code: 'unknown_group', group: 'Ghosts', message: 'Ghosts is not a group.' },
+            { severity: 'warning', code: 'parameter_policy', group: 'Buyers', parameter: 'user', message: 'User selection is unusual.' },
+            { severity: 'error', code: 'binding_missing_column', group: 'Buyers', alias: 'users', parameter: 'user', message: 'Column email is missing from users.' },
+          ]}
+        />,
+      )
+    })
+    await flush()
+    expect(container.querySelector('.inputs-panel-intro')?.textContent).toBe(
+      "Adjust each group's parameters for this scenario. Runs, schedules and plan entries of the scenario start from these.",
+    )
+    expect(container.querySelector('.inputs-bindings')).toBeNull()
+    expect(container.textContent).not.toContain('Columns needed')
+    expect(container.textContent).not.toContain('Alias nowhere lacks a column.')
+    expect(container.textContent).toContain('Overrides for “Ghosts” are not applied')
+    expect(container.textContent).toContain('User selection is unusual.')
+    const dataFinding = Array.from(container.querySelectorAll('.inputs-issue')).find(el => el.textContent?.includes('Column email is missing from users.'))
+    const openData = Array.from(dataFinding?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Open Data')
+    expect(openData).toBeTruthy()
+    await act(async () => { openData?.click() })
+    expect(onOpenData).toHaveBeenCalledTimes(1)
+    const policyFinding = Array.from(container.querySelectorAll('.inputs-issue')).find(el => el.textContent?.includes('User selection is unusual.'))
+    expect(policyFinding?.querySelector('button')).toBeNull()
+    expect(container.querySelector('button[aria-label="Edit user"]')?.getAttribute('data-scenario-field')).toBe('run.parameter_overrides')
+    const summary = container.querySelector('details.inputs-group summary small')?.textContent || ''
+    expect(summary).not.toContain('data source')
+    expect(summary).toMatch(/parameters? · 1 overridden$/)
+    expect(apiMock.listDataPools).not.toHaveBeenCalled()
+    expect(apiMock.listProjectLiveTables).not.toHaveBeenCalled()
+  })
+
+  it('points unfixable override notices to Run settings when parameters are not editable here', async () => {
+    const onEditParameters = vi.fn()
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{ Buyers: { gone: { selection: 'unique' } }, Ghosts: { user: { selection: 'unique' } } }}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot'], editParameters: false }}
+          onEditParameters={onEditParameters}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    const jumps = Array.from(container.querySelectorAll('button')).filter(button => button.textContent === 'Edit in Run settings')
+    expect(jumps).toHaveLength(2)
+    expect(container.querySelector('button[aria-label="Remove override for gone"]')).toBeNull()
+    await act(async () => { jumps[0].click() })
+    expect(onEditParameters).toHaveBeenCalledTimes(1)
+  })
+
+  it('default mode is unchanged for plan entry and run', async () => {
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="plan_entry"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot'], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    expect(container.querySelector('.inputs-bindings')).not.toBeNull()
+    expect(container.textContent).toContain('Columns needed')
+    expect(container.querySelector('details.inputs-group summary small')?.textContent).toContain('data source')
   })
 
   it('Bind adds a binding for the alias', async () => {
@@ -1046,5 +1192,106 @@ describe('InputsPanel', () => {
     expect(notices.filter(text => text.includes('Data pool "Customers" has no rows.'))).toHaveLength(0)
     // "inventory" is unbound across multiple groups that lack data rows; the top-level notice renders once, not per group.
     expect(notices.filter(text => text.includes('Alias "inventory" is not bound to any data pool.'))).toHaveLength(1)
+  })
+
+  it('keeps details.inputs-group open and scopes table containment inside .inputs-table-container across binding swaps', async () => {
+    const effective: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        ...baseEffective.groups[0],
+        data: [
+          { alias: 'users', columns: ['email'], available_columns: ['email'], source: 'data_pool', pool_id: 'pool-1', pool_name: 'Customers', layer: 'script', strategy: 'sequential' },
+        ],
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={effective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: true }}
+          canManageDataPools={true}
+          canImportRows={true}
+        />,
+      )
+    })
+    await flush()
+
+    expect(container.querySelectorAll('.inputs-table-container > .inputs-table')).toHaveLength(2)
+    expect((container.querySelector('details.inputs-group') as HTMLDetailsElement).open).toBe(true)
+
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={effective}
+          bindings={[{ alias: 'users', pool_id: 'pool-other', pool_name: 'Other accounts', access_mode: 'read_only', selection_strategy: 'sequential' }]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: true }}
+          canManageDataPools={true}
+          canImportRows={true}
+        />,
+      )
+    })
+    await flush()
+
+    const details = container.querySelector('details.inputs-group') as HTMLDetailsElement
+    expect(details.open).toBe(true)
+    const usersRow = [...container.querySelectorAll('tbody tr')].find(row => row.querySelector('td[data-label="Alias"] code')?.textContent === 'users')
+    expect(usersRow?.textContent).toContain("Overrides the script's data pool")
+  })
+
+  it('toggles data-narrow on .inputs-panel via ResizeObserver for narrow widths while ignoring 0px unmeasured rects', async () => {
+    const callbacks: Array<(entries: Array<{ contentRect: { width: number } }>) => void> = []
+    class MockResizeObserver {
+      constructor(cb: (entries: Array<{ contentRect: { width: number } }>) => void) {
+        callbacks.push(cb)
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+    try {
+      await act(async () => {
+        root.render(
+          <InputsPanel
+            projectId="proj-1"
+            layer="scenario"
+            inherited={baseEffective}
+            bindings={[]}
+            parameterOverrides={{}}
+            scripts={[]}
+            capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: true }}
+            canManageDataPools={true}
+            canImportRows={true}
+          />,
+        )
+      })
+      await flush()
+
+      const panel = container.querySelector('section.inputs-panel') as HTMLElement
+      expect(panel.getAttribute('data-narrow')).toBeNull()
+      expect(callbacks.length).toBeGreaterThan(0)
+
+      callbacks[0]([{ contentRect: { width: 520 } }])
+      expect(panel.getAttribute('data-narrow')).toBe('true')
+
+      callbacks[0]([{ contentRect: { width: 0 } }])
+      expect(panel.getAttribute('data-narrow')).toBeNull()
+
+      callbacks[0]([{ contentRect: { width: 640 } }])
+      expect(panel.getAttribute('data-narrow')).toBe('true')
+
+      callbacks[0]([{ contentRect: { width: 800 } }])
+      expect(panel.getAttribute('data-narrow')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

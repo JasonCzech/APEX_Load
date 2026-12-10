@@ -76,8 +76,8 @@ export default function ParameterAllocationPreview({
     [allocated, catalog, parameter, script],
   )
   const slice = useMemo(
-    () => (allocated && !preflightBlocker ? allocationPreviewSlice(script, parameter) : null),
-    [allocated, parameter, preflightBlocker, script],
+    () => (allocated && !preflightBlocker ? allocationPreviewSlice(script, parameter, catalog) : null),
+    [allocated, catalog, parameter, preflightBlocker, script],
   )
 
   const canQueryServer = Boolean(
@@ -177,7 +177,7 @@ export default function ParameterAllocationPreview({
 
   return (
     <section className="parameter-info-group parameter-allocation-preview" aria-label="Row allocation">
-      <h5 className="parameter-info-group-title">Row allocation</h5>
+      <h4 className="parameter-info-group-title">Row allocation</h4>
       <p>
         Each VUser reserves its own {isCounter ? 'number block' : 'rows'} for the whole run. Enter
         a planned VUser count to check capacity.

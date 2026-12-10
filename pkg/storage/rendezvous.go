@@ -43,20 +43,28 @@ func validateRendezvousRecord(r RendezvousRecord) error {
 	}
 	return validateLivePayload(r.Snapshot, MaxRendezvousSnapshotBytes)
 }
-func lockRendezvousRun(ctx context.Context, tx *storeTx, run, project string) error {
+func lockRendezvousRun(ctx context.Context, tx *storeTx, run, project string, term LiveTableExecutionTerm) error {
+	expectedSlot, fencedSlot, err := resolveLiveTableExecutionSlot(term)
+	if err != nil {
+		return err
+	}
 	if _, err := lockProjectForOwnedMutationContext(ctx, tx, project); err != nil {
 		return err
 	}
-	query := `SELECT COALESCE(project_id,''),status FROM tests WHERE id=?`
+	query := `SELECT project_id,status,execution_slot FROM tests WHERE id=?`
 	if tx.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var actual, status string
-	if err := tx.QueryRowContext(ctx, query, run).Scan(&actual, &status); err != nil {
+	var actualSlot int
+	if err := tx.QueryRowContext(ctx, query, run).Scan(&actual, &status, &actualSlot); err != nil {
 		return err
 	}
 	if normalizeProjectID(actual) != project {
 		return ErrLiveTableConflict
+	}
+	if fencedSlot && actualSlot != expectedSlot {
+		return ErrLiveTableFenced
 	}
 	switch status {
 	case "INITIALIZING", "STARTING", "RUNNING", "PAUSED", "QUEUED":
@@ -94,7 +102,7 @@ func (s *SQLiteStore) InitializeRendezvous(ctx context.Context, r RendezvousReco
 		return err
 	}
 	defer tx.Rollback()
-	if err = lockRendezvousRun(ctx, tx, r.RunID, r.ProjectID); err != nil {
+	if err = lockRendezvousRun(ctx, tx, r.RunID, r.ProjectID, term); err != nil {
 		return err
 	}
 	existing, owner, err := readRendezvousTx(ctx, tx, r.RunID, r.Group, r.ProjectID)
@@ -129,7 +137,7 @@ func (s *SQLiteStore) ClaimRendezvous(ctx context.Context, run, group, project s
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err = lockRendezvousRun(ctx, tx, run, project); err != nil {
+	if err = lockRendezvousRun(ctx, tx, run, project, term); err != nil {
 		return nil, err
 	}
 	r, owner, err := readRendezvousTx(ctx, tx, run, group, project)
@@ -160,7 +168,7 @@ func (s *SQLiteStore) SaveRendezvous(ctx context.Context, r RendezvousRecord, pr
 		return err
 	}
 	defer tx.Rollback()
-	if err = lockRendezvousRun(ctx, tx, r.RunID, r.ProjectID); err != nil {
+	if err = lockRendezvousRun(ctx, tx, r.RunID, r.ProjectID, term); err != nil {
 		return err
 	}
 	old, owner, err := readRendezvousTx(ctx, tx, r.RunID, r.Group, r.ProjectID)

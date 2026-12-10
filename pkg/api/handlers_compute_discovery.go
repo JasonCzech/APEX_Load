@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -84,6 +86,9 @@ type ExecutionTargetPoolCapacity struct {
 }
 
 func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	connection, ok := s.loadCloudConnection(w, r.PathValue("id"))
 	if !ok {
 		return
@@ -102,7 +107,42 @@ func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Reques
 	}
 	result.Status, result.Summary = summarizeClusterProbes(result.Probes)
 	if s.cloudStore != nil {
-		_ = s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt)
+		if fencedStore, ok := s.cloudStore.(interface {
+			UpdateCloudConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
+		}); ok && s.scaleOutPrimaryFencingEnabled() {
+			term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+			if !termOK {
+				return
+			}
+			held, healthErr := fencedStore.UpdateCloudConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection.ID, result.Status, result.Summary, result.CheckedAt)
+			if errors.Is(healthErr, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "cloud connection not found")
+				return
+			}
+			if healthErr != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update cloud connection health")
+				return
+			}
+			if !held {
+				writeScaleOutFencedMutationNotHeld(w)
+				return
+			}
+		} else if !s.scaleOutEnabled {
+			// Without scale-out the stored health is a best-effort cache of
+			// this answer, as before: a failed write does not fail the test.
+			if healthErr := s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt); healthErr != nil {
+				slog.Warn("failed to record cloud connection health", "cloud_connection_id", connection.ID, "error", healthErr)
+			}
+		} else {
+			if healthErr := s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt); healthErr != nil {
+				if errors.Is(healthErr, sql.ErrNoRows) {
+					writeError(w, http.StatusNotFound, "cloud connection not found")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to update cloud connection health")
+				return
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

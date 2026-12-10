@@ -14,10 +14,10 @@ import (
 // The ledger decides before anything a newer build may have changed, and a
 // ledger that cannot be read is never another tool's ledger.
 
-// A newer build (ledger 101) that keeps a compatibility VIEW under a retired
+// A newer build that keeps a compatibility VIEW under a retired
 // table name is newer_build (no Start fresh), not foreign_objects.
 func TestNewerLedgerWithViewUnderLegacyNameIsNewerBuild(t *testing.T) {
-	path := baselineDatabaseWith(t, newerLedgerRow, `CREATE VIEW import_batches AS SELECT 1 AS x`)
+	path := baselineDatabaseWith(t, newerLedgerRow(), `CREATE VIEW import_batches AS SELECT 1 AS x`)
 	refusal := wantRefusalCause(t, openAndClose(path), SchemaRefusalNewerBuild)
 	if refusal.StartsFreshInstead() {
 		t.Fatalf("refusal = %+v", refusal)
@@ -27,7 +27,7 @@ func TestNewerLedgerWithViewUnderLegacyNameIsNewerBuild(t *testing.T) {
 // A newer build that replaced a baseline table with a view of the same name
 // is newer_build, not foreign_objects.
 func TestNewerLedgerWithBaselineTableNowAViewIsNewerBuild(t *testing.T) {
-	path := baselineDatabaseWith(t, newerLedgerRow, `DROP TABLE app_settings`, `CREATE VIEW app_settings AS SELECT 1 AS key`)
+	path := baselineDatabaseWith(t, newerLedgerRow(), `DROP TABLE app_settings`, `CREATE VIEW app_settings AS SELECT 1 AS key`)
 	wantRefusalCause(t, openAndClose(path), SchemaRefusalNewerBuild)
 }
 
@@ -46,7 +46,7 @@ func TestDamagedLedgerStatementAtBaselineIsCorrupt(t *testing.T) {
 // parse here: its rows cannot be read, so the newer ledger cannot be seen.
 // That is unparsable_schema (no Start fresh), never foreign_ledger.
 func TestNewerLedgerWhoseLedgerStatementDoesNotParseCannotBeInspected(t *testing.T) {
-	path := baselineDatabaseWith(t, newerLedgerRow, `PRAGMA writable_schema=ON`,
+	path := baselineDatabaseWith(t, newerLedgerRow(), `PRAGMA writable_schema=ON`,
 		`UPDATE sqlite_master SET sql = replace(sql, 'CREATE TABLE', 'CREATE FUTURE TABLE') WHERE name = 'schema_migrations'`)
 	refusal := wantRefusalCause(t, openAndClose(path), SchemaRefusalCannotInspect)
 	if refusal.Reason != SchemaRefusalReasonUnparsableSchema || refusal.StartsFreshInstead() {

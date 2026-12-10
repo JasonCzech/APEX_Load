@@ -278,41 +278,36 @@ describe('ApplicationRepositoryPage', () => {
   })
 
 
-  it('inspects related assets within the application scope and opens their retained history', async () => {
+  it('inspects related assets in the Details rail within application scope and opens retained history', async () => {
     const scenario = { id: 'scenario-1', name: 'Visible scenario', scripts: [{ script_id: 'script-1', script_name: 'Checkout Smoke' }], associated_releases: [{ id: 'release-1', application_id: application.id }], created_at: '' }
     scriptApiMock.listScenarios.mockResolvedValue({ scenarios: [scenario, { ...scenario, id: 'other', name: 'Other application scenario', associated_releases: [{ id: 'other-release', application_id: 'other-app' }] }], count: 2 })
     const onOpenTest = vi.fn()
     await act(async () => root.render(<ApplicationRepositoryPage domains={[domain]} activeDomain={domain} activeApplication={application} applicationRepository={repository} categories={[category]} projects={[project]} canManageRepository canManageProjects canManageReleases onDomainChange={vi.fn()} onRepositoryRefresh={vi.fn()} onProjectsRefresh={vi.fn()} onProjectCreated={vi.fn()} onOpenTest={onOpenTest} />))
     await flushPromises()
+    expect(container.querySelector('.repository-inspection')).toBeNull()
+    expect(container.querySelector('.repository-pagination')).toBeNull()
     await act(async () => findButton(container, 'Checkout Smoke')?.click())
-    const panel = container.querySelector('.repository-inspection') as HTMLElement
-    expect(panel).toBe(document.activeElement)
-    expect(panel.textContent).toContain('Visible scenario')
-    expect(panel.textContent).not.toContain('Other application scenario')
-    await act(async () => findButton(panel, 'Visible scenario')?.click())
-    expect(container.querySelector('.repository-inspection')?.textContent).toContain('Scenario scripts')
+    const rail = container.querySelector('[data-testid="repository-right-rail-details"]') as HTMLElement
+    expect(rail).not.toBeNull()
+    expect(rail.textContent).toContain('Visible scenario')
+    expect(rail.textContent).not.toContain('Other application scenario')
+    await act(async () => findButton(rail, 'Visible scenario')?.click())
+    expect(rail.textContent).toContain('Scenario scripts')
     // A run's status reads as on its row, in sentence case.
-    expect(findButton(container.querySelector('.repository-inspection') as HTMLElement, 'Checkout Run', false)?.textContent).toContain('· Complete')
-    await act(async () => findButton(container.querySelector('.repository-inspection') as HTMLElement, 'Checkout Run', false)?.click())
+    expect(findButton(rail, 'Checkout Run', false)?.textContent).toContain('· Complete')
+    await act(async () => findButton(rail, 'Checkout Run', false)?.click())
     expect(onOpenTest).toHaveBeenCalledWith('test-1', project.id)
   })
 
-  it('selects only the displayed page, offers explicit all-matching selection, and restores search after reopening', async () => {
+  it('supports continuous scroll with matching-item selection and restores search after reopening', async () => {
     scriptApiMock.listScripts.mockResolvedValue({ scripts: Array.from({ length: 27 }, (_, index) => ({ id: `script-${index}`, name: `Checkout ${String(index).padStart(2, '0')}`, protocol: 'http', version: '1', project_id: project.id, created_at: '', associated_releases: [{ id: 'release-1', application_id: application.id }] })), count: 27 })
     const render = () => root.render(<ApplicationRepositoryPage domains={[domain]} activeDomain={domain} activeApplication={application} applicationRepository={repository} categories={[category]} projects={[project]} canManageRepository canManageProjects canManageReleases onDomainChange={vi.fn()} onRepositoryRefresh={vi.fn()} onProjectsRefresh={vi.fn()} onProjectCreated={vi.fn()} />)
     await act(async () => render())
     await flushPromises()
     await act(async () => findButton(container, 'Scripts', false)?.click())
-    expect(container.querySelectorAll('.repository-asset-table tbody tr')).toHaveLength(10)
+    expect(container.querySelectorAll('.repository-asset-table tbody tr')).toHaveLength(27)
     expect(container.querySelector('.repository-asset-table')?.getAttribute('data-table-pagination')).toBe('off')
-    await act(async () => findCheckbox(container, 'Select all items on this page')?.click())
-    expect(container.textContent).toContain('10 items selected')
-    expect(container.textContent).toContain('Select all 27 matching items')
-    await act(async () => findButton(container, 'Next page')?.click())
-    expect(findCheckbox(container, 'Select all items on this page')?.checked).toBe(false)
-    await act(async () => findCheckbox(container, 'Select all items on this page')?.click())
-    expect(container.textContent).toContain('20 items selected')
-    await act(async () => findButton(container, 'Select all 27 matching items')?.click())
+    await act(async () => findCheckbox(container, 'Select all matching repository items')?.click())
     expect(container.textContent).toContain('27 items selected')
     const search = container.querySelector('input[placeholder="Find by name, ID, project, release, protocol, status…"]') as HTMLInputElement
     await act(async () => setInputValue(search, 'Checkout 26'))
@@ -542,8 +537,6 @@ describe('ApplicationRepositoryPage', () => {
 
     expect(testApiMock.listTests).toHaveBeenNthCalledWith(1, { project_id: project.id, limit: 100, offset: 0 })
     expect(testApiMock.listTests).toHaveBeenNthCalledWith(2, { project_id: project.id, limit: 100, offset: 100 })
-    expect(container.textContent).toContain('Late Page Run')
-    await act(async () => setSelectValue(container.querySelector('[aria-label="Repository rows per page"]') as HTMLSelectElement, 'all'))
     expect(container.querySelector('.repository-asset-table-virtualized')?.getAttribute('data-table-pagination')).toBe('off')
     expect(container.querySelectorAll('.repository-asset-table tbody tr:not([aria-hidden="true"])').length).toBeLessThan(101)
   })
@@ -577,11 +570,11 @@ describe('ApplicationRepositoryPage', () => {
 
     const row = Array.from(container.querySelectorAll('tbody tr')).find(candidate => candidate.textContent?.includes('Checkout Run'))
     expect(row).toBeDefined()
+    expect(row?.querySelector('.ux-row-actions-toggle')).toBeNull()
     const buttons = Array.from(row?.querySelectorAll('button') ?? []) as HTMLButtonElement[]
     const openButton = buttons.find(button => button.textContent?.trim() === 'Open')
-    const runDashboardButton = buttons.find(button => button.textContent?.trim() === 'Command Center')
     expect(openButton).toBeDefined()
-    expect(runDashboardButton).toBeDefined()
+    expect(buttons.find(button => button.textContent?.trim() === 'Command Center')).toBeUndefined()
 
     await act(async () => {
       openButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -589,6 +582,16 @@ describe('ApplicationRepositoryPage', () => {
 
     expect(onOpenTest).toHaveBeenCalledWith('test-1', project.id)
     expect(onOpenCommandCenter).not.toHaveBeenCalled()
+
+    await act(async () => {
+      row?.querySelector<HTMLButtonElement>('.workspace-row-primary')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="repository-right-rail"]') as HTMLElement
+    const runDashboardButton = Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Command Center') as HTMLButtonElement | undefined
+    expect(runDashboardButton).toBeDefined()
+    expect(runDashboardButton?.getAttribute('aria-label')).toBe('Open Checkout Run in Command Center')
 
     await act(async () => {
       runDashboardButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -1810,5 +1813,184 @@ describe('ApplicationRepositoryPage', () => {
     await act(async () => setActive?.click())
 
     expect(onProjectSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'project-other' }))
+  })
+
+  it('uses context-aware columns per tab, gates checkboxes by per-kind permission, and inspects Structure cards in Details', async () => {
+    const projectWithSettings = {
+      ...project,
+      settings: { max_concurrent_tests: 4, max_vusers: 2500 },
+    }
+    const renderWithAccess = (props: Partial<Parameters<typeof ApplicationRepositoryPage>[0]>) => root.render(
+      <ApplicationRepositoryPage
+        domains={[domain]}
+        activeDomain={domain}
+        activeApplication={application}
+        applicationRepository={repository}
+        categories={[category]}
+        projects={[projectWithSettings]}
+        canManageRepository={false}
+        canManageProjects={false}
+        canManageReleases={false}
+        canDeleteProjects={false}
+        canManageScripts={false}
+        canManageTests={false}
+        canManageDataPools={false}
+        canOpenAdminSettingsPage={false}
+        onDomainChange={vi.fn()}
+        onRepositoryRefresh={vi.fn()}
+        onProjectsRefresh={vi.fn()}
+        onProjectCreated={vi.fn()}
+        {...props}
+      />,
+    )
+
+    await act(async () => renderWithAccess({}))
+    await flushPromises()
+    // Without delete or archive permission on any visible row kind, selection column is hidden.
+    expect(container.querySelector('.repository-select-checkbox')).toBeNull()
+
+    await act(async () => renderWithAccess({ canManageReleases: true }))
+    await flushPromises()
+    // Only release row is selectable when user holds release management only.
+    expect(findCheckbox(container, 'Select 2026.05')).toBeDefined()
+    expect(findCheckbox(container, 'Select Checkout Smoke')).toBeUndefined()
+    expect(findCheckbox(container, 'Select Checkout API')).toBeUndefined()
+
+    const headerLabels = () => Array.from(container.querySelectorAll('.repository-asset-table th')).map(th => th.textContent?.replace(/[↕↑↓\s]+$/g, '').trim())
+    expect(headerLabels()).toContain('Type')
+    expect(headerLabels()).toContain('Release')
+    expect(headerLabels()).toContain('Protocol')
+    expect(headerLabels()).toContain('Created by')
+
+    await act(async () => findButton(container, 'Projects', false)?.click())
+    const projectHeaders = headerLabels()
+    expect(projectHeaders).not.toContain('Type')
+    expect(projectHeaders).not.toContain('Release')
+    expect(projectHeaders).not.toContain('Protocol')
+    expect(projectHeaders).not.toContain('Created by')
+
+    await act(async () => findButton(container, 'Data pools', false)?.click())
+    const dataPoolHeaders = headerLabels()
+    expect(dataPoolHeaders).not.toContain('Type')
+    expect(dataPoolHeaders).not.toContain('Release')
+    expect(dataPoolHeaders).not.toContain('Protocol')
+    expect(dataPoolHeaders).not.toContain('Created by')
+
+    await act(async () => findButton(container, 'Structure', false)?.click())
+    await act(async () => findButton(container, 'Checkout API')?.click())
+    const rail = container.querySelector('[data-testid="repository-right-rail"]')!
+    expect(rail.textContent).toContain('Project details')
+    expect(rail.textContent).toContain('Governance & limits')
+    expect(rail.textContent).toContain('2500')
+    expect(rail.querySelector('a[href*="setting=projects"]')).toBeNull()
+
+    await act(async () => renderWithAccess({ canOpenAdminSettingsPage: true }))
+    expect(container.querySelector('[data-testid="repository-right-rail"] a[href*="setting=projects"]')).not.toBeNull()
+  })
+
+  it('displays User ID in the Repository Created by column, sorts by it, and surfaces full name + ID + editor/run-by attribution in Details', async () => {
+    repositoryApiMock.listProjectReleases.mockResolvedValue([])
+    scriptApiMock.listScripts.mockResolvedValue({
+      scripts: [{
+        id: 'scr-attr',
+        name: 'Auth Flow',
+        protocol: 'http',
+        version: '1.0.0',
+        project_id: project.id,
+        created_at: '2026-05-01T09:00:00Z',
+        activity: {
+          creator: {
+            id: 'act-c',
+            project_id: project.id,
+            resource_type: 'script',
+            resource_id: 'scr-attr',
+            action: 'create',
+            actor_type: 'user',
+            actor_subject: 'user:zoe',
+            actor_display_name: 'Zoe',
+            status: 'success',
+            created_at: '2026-05-01T09:00:00Z',
+          },
+          last_modifier: {
+            id: 'act-m',
+            project_id: project.id,
+            resource_type: 'script',
+            resource_id: 'scr-attr',
+            action: 'modify',
+            actor_type: 'user',
+            actor_subject: 'user:alice',
+            actor_display_name: 'Alice',
+            status: 'success',
+            created_at: '2026-05-03T11:30:00Z',
+          },
+        },
+      }],
+    })
+    scriptApiMock.listScenarios.mockResolvedValue({ scenarios: [] })
+    scriptApiMock.listDataPools.mockResolvedValue({ data_pools: [] })
+    testApiMock.listTests.mockResolvedValue({
+      tests: [{
+        id: 'run-attr',
+        name: 'Checkout Baseline Run',
+        status: 'COMPLETE',
+        project_id: project.id,
+        total_vusers: 25,
+        duration: '5m',
+        groups: [{ name: 'main', script_id: 'scr-attr', protocol: 'http', vusers: 25 }],
+        created_at: '2026-05-04T08:00:00Z',
+        started_at: '2026-05-04T08:01:00Z',
+        created_by_subject: 'user:alice',
+        created_by_display_name: 'Alice',
+        started_by_subject: 'svc:runner',
+        started_by_display_name: 'Runner Service',
+      }],
+    })
+
+    await act(async () => {
+      root.render(
+        <ApplicationRepositoryPage
+          domains={[domain]}
+          activeDomain={domain}
+          activeApplication={null}
+          applicationRepository={repository}
+          categories={[category]}
+          projects={[project]}
+          canManageRepository
+          canManageProjects
+          canManageReleases
+          onDomainChange={vi.fn()}
+          onRepositoryRefresh={vi.fn()}
+          onProjectsRefresh={vi.fn()}
+          onProjectCreated={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+
+    await act(async () => findButton(container, 'Scripts', false)?.click())
+    const scriptRow = container.querySelector('.repository-asset-table tbody tr')!
+    expect(scriptRow.querySelector('td[aria-label="Created by"]')?.textContent?.trim()).toBe('user:zoe')
+    await act(async () => { scriptRow.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="repository-right-rail"]')!
+    expect(rail.textContent).toContain('Zoe (user:zoe)')
+    expect(rail.textContent).toContain('Alice (user:alice)')
+
+    await act(async () => findButton(container, 'All', false)?.click())
+    const sortByCreator = Array.from(container.querySelectorAll<HTMLButtonElement>('.repository-asset-table thead th.sortable button'))
+      .find(btn => btn.textContent?.includes('Created by'))!
+    await act(async () => { sortByCreator.click() })
+    await act(async () => { sortByCreator.click() })
+    const descendingNames = Array.from(container.querySelectorAll('.repository-asset-table tbody tr .workspace-row-primary'))
+      .map(el => el.textContent?.trim())
+    expect(descendingNames[0]).toBe('Auth Flow')
+
+    await act(async () => findButton(container, 'Runs', false)?.click())
+    const runRow = container.querySelector('.repository-asset-table tbody tr')!
+    expect(runRow.querySelector('td[aria-label="Created by"]')?.textContent?.trim()).toBe('user:alice')
+    await act(async () => { runRow.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    expect(rail.textContent).toContain('Alice (user:alice)')
+    expect(rail.textContent).toContain('Runner Service (svc:runner)')
   })
 })

@@ -569,6 +569,12 @@ func (collector *importedCredentialCollector) collectParameterValues(name string
 		matched = parameter
 	}
 	if matched == nil {
+		if refs := collector.resolveDeclaredDataSourceReferences(name); len(refs) > 0 {
+			for _, ref := range refs {
+				collector.collectDataSourceColumnByName(ref[0], ref[1])
+			}
+			return
+		}
 		if !collector.strictLocators {
 			collector.collectDataSourceColumnByName("", name)
 			collector.collectSingleColumnDataSourceValues(name)
@@ -585,18 +591,104 @@ func (collector *importedCredentialCollector) collectParameterValues(name string
 		collector.seen[value] = struct{}{}
 		collector.values = append(collector.values, value)
 	}
-	if column := strings.TrimSpace(matched.Column); column != "" {
-		collector.collectDataSourceColumnByName(matched.DataSource, column)
-	} else if !collector.strictLocators {
-		collector.collectDataSourceColumnByName(matched.DataSource, matched.Name)
-		if strings.TrimSpace(matched.DataSource) != "" {
-			collector.collectSingleColumnDataSourceValues(matched.DataSource)
+	if len(matched.Values) == 0 && parameterTypeReadsDataSource(matched.Type) {
+		if column := strings.TrimSpace(matched.Column); column != "" {
+			collector.collectDataSourceColumnByName(matched.DataSource, column)
+		} else if !collector.strictLocators {
+			collector.collectDataSourceColumnByName(matched.DataSource, matched.Name)
+			if strings.TrimSpace(matched.DataSource) != "" {
+				collector.collectSingleColumnDataSourceValues(matched.DataSource)
+			}
 		}
 	}
 }
 
+func parameterTypeReadsDataSource(paramType string) bool {
+	switch dsl.CanonicalParameterType(paramType) {
+	case "", "file", "list":
+		return true
+	default:
+		return false
+	}
+}
+
+func (collector *importedCredentialCollector) dataSourceDeclaresColumn(ds dsl.DataSource, column string) bool {
+	trimmed := strings.TrimSpace(column)
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(ds.Type), "jsonl") {
+		for field := range ds.Fields {
+			if strings.TrimSpace(field) == trimmed {
+				return true
+			}
+		}
+		for _, col := range ds.Columns {
+			if strings.TrimSpace(col) == trimmed {
+				return true
+			}
+		}
+		return false
+	}
+	cols, _ := parseImportedDataSourceRecords(ds, !collector.strictLocators)
+	return len(cols) > 0 && importedDataSourceColumnIndex(cols, trimmed) >= 0
+}
+
+func (collector *importedCredentialCollector) resolveDeclaredDataSourceReferences(reference string) [][2]string {
+	if collector == nil || collector.script == nil || reference == "" {
+		return nil
+	}
+	var verified [][2]string
+	seenVerified := make(map[[2]string]struct{})
+	fallbackSrc := ""
+	fallbackCol := ""
+	for i := 0; i < len(reference); i++ {
+		if reference[i] != '.' || i == 0 || i == len(reference)-1 {
+			continue
+		}
+		candSrc := strings.TrimSpace(reference[:i])
+		candCol := strings.TrimSpace(reference[i+1:])
+		if candSrc == "" || candCol == "" {
+			continue
+		}
+		candLower := strings.ToLower(candSrc)
+		for _, ds := range collector.script.DataSources {
+			if ds.IsControllerSupplied() || strings.EqualFold(strings.TrimSpace(ds.Type), "file") {
+				continue
+			}
+			dsName := strings.TrimSpace(ds.Name)
+			if dsName == "" || strings.ToLower(dsName) != candLower {
+				continue
+			}
+			if collector.dataSourceDeclaresColumn(ds, candCol) {
+				pair := [2]string{strings.ToLower(dsName), candCol}
+				if _, exists := seenVerified[pair]; !exists {
+					seenVerified[pair] = struct{}{}
+					verified = append(verified, [2]string{dsName, candCol})
+				}
+			} else if len(dsName) > len(fallbackSrc) {
+				fallbackSrc = dsName
+				fallbackCol = candCol
+			}
+		}
+	}
+	if len(verified) > 0 {
+		return verified
+	}
+	if fallbackSrc != "" {
+		return [][2]string{{fallbackSrc, fallbackCol}}
+	}
+	return nil
+}
+
 func (collector *importedCredentialCollector) collectDataTemplateValues(reference string) {
 	if collector.script == nil || reference == "" {
+		return
+	}
+	if refs := collector.resolveDeclaredDataSourceReferences(reference); len(refs) > 0 {
+		for _, ref := range refs {
+			collector.collectDataSourceColumnByName(ref[0], ref[1])
+		}
 		return
 	}
 	if source, column, found := strings.Cut(reference, "."); found {
@@ -611,8 +703,12 @@ func (collector *importedCredentialCollector) collectDataSourceColumnByName(sour
 		return
 	}
 	sourceName = strings.TrimSpace(sourceName)
+	sourceLower := strings.ToLower(sourceName)
 	for _, ds := range collector.script.DataSources {
-		if sourceName != "" && !strings.EqualFold(strings.TrimSpace(ds.Name), sourceName) {
+		if ds.IsControllerSupplied() || strings.EqualFold(strings.TrimSpace(ds.Type), "file") {
+			continue
+		}
+		if sourceName != "" && strings.ToLower(strings.TrimSpace(ds.Name)) != sourceLower {
 			continue
 		}
 		for _, value := range importedDataSourceColumnValuesWithOptions(ds, column, !collector.strictLocators) {
@@ -624,9 +720,6 @@ func (collector *importedCredentialCollector) collectDataSourceColumnByName(sour
 			}
 			collector.seen[value] = struct{}{}
 			collector.values = append(collector.values, value)
-		}
-		if sourceName != "" {
-			return
 		}
 	}
 }
@@ -669,7 +762,8 @@ func (collector *importedCredentialCollector) collectScriptSensitiveParametersAn
 	for _, parameter := range collector.script.Parameters {
 		name := strings.TrimSpace(parameter.Name)
 		col := strings.TrimSpace(parameter.Column)
-		if !collector.isSensitiveName(name) && !collector.isSensitiveName(col) {
+		readsDataSource := len(parameter.Values) == 0 && parameterTypeReadsDataSource(parameter.Type)
+		if !collector.isSensitiveName(name) && !(readsDataSource && collector.isSensitiveName(col)) {
 			continue
 		}
 		collector.collectParameterValues(name)

@@ -67,6 +67,11 @@ type fileDataSource struct {
 // the rows when it creates a test or starts a replay.
 var ErrUnresolvedDataPoolLink = errors.New("links a data pool whose rows were not supplied; only a controller test or replay can read data pools")
 
+// ErrUnstrippedLiveTableSource refuses a live_table declaration that the
+// controller did not turn into a provisioned table. Only a controller test or
+// replay supplies live tables; the declaration itself holds no rows.
+var ErrUnstrippedLiveTableSource = errors.New("declares a live table that was not provisioned; only a controller test or replay can supply live tables")
+
 const (
 	maxDataProviderSources    = 128
 	maxDataProviderInputBytes = 128 << 20
@@ -140,6 +145,9 @@ func NewShardedDataProviderWithAssets(sources []dsl.DataSource, shard DataShardC
 			// Checked before any content is read: a link that still carries
 			// inline data must never run that stale copy as CSV.
 			return nil, fmt.Errorf("data source %q: %w", src.Name, ErrUnresolvedDataPoolLink)
+		}
+		if src.IsLiveTableLink() {
+			return nil, fmt.Errorf("data source %q: %w", src.Name, ErrUnstrippedLiveTableSource)
 		}
 		if strings.EqualFold(strings.TrimSpace(src.Type), "file") {
 			fileSource, err := loadFileDataSource(src, assets)
@@ -276,11 +284,21 @@ func loadDataSource(src dsl.DataSource, assets map[string][]byte) (*dataSource, 
 	ds.columnValues = make(map[string][]string, len(ds.columns))
 	for columnIndex, column := range ds.columns {
 		column = strings.TrimSpace(column)
+		limit := len(ds.rows)
+		if explicit, ok := lookupColumnRowCount(src.ColumnRowCounts, column); ok {
+			limit = min(max(0, explicit), len(ds.rows))
+			for rowIndex := limit; rowIndex < len(ds.rows); rowIndex++ {
+				if columnIndex < len(ds.rows[rowIndex]) {
+					ds.rows[rowIndex][columnIndex] = ""
+				}
+			}
+		}
 		if _, duplicate := ds.columnValues[column]; duplicate {
 			continue
 		}
-		values := make([]string, len(ds.rows))
-		for rowIndex, row := range ds.rows {
+		values := make([]string, limit)
+		for rowIndex := 0; rowIndex < limit; rowIndex++ {
+			row := ds.rows[rowIndex]
 			if columnIndex < len(row) {
 				values[rowIndex] = strings.TrimSpace(row[columnIndex])
 			}
@@ -298,6 +316,27 @@ func loadDataSource(src dsl.DataSource, assets map[string][]byte) (*dataSource, 
 	}
 
 	return ds, nil
+}
+
+func lookupColumnRowCount(counts map[string]int, column string) (int, bool) {
+	column = strings.TrimSpace(column)
+	if column == "" || len(counts) == 0 {
+		return 0, false
+	}
+	if count, ok := counts[column]; ok {
+		return count, true
+	}
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if strings.TrimSpace(key) == column {
+			return counts[key], true
+		}
+	}
+	return 0, false
 }
 
 func loadJSONLDataSource(src dsl.DataSource, assets map[string][]byte) (*dataSource, error) {
@@ -867,9 +906,10 @@ type DataProviderLimits struct {
 // counts toward its aggregate limits for a source that carries its content
 // inline, loading it exactly as a run does. measured is false for a source
 // whose content lives elsewhere (a path, a storage reference, a staged asset)
-// and for a data pool link; err is the error a run would report loading it.
+// and for a data pool link or live table declaration; err is the error a run
+// would report loading it.
 func MeasureInlineDataSource(src dsl.DataSource) (inputBytes, cells int64, measured bool, err error) {
-	if src.IsDataPoolLink() || strings.TrimSpace(src.StagedAsset) != "" || strings.TrimSpace(src.InlineData) == "" {
+	if src.IsControllerSupplied() || strings.TrimSpace(src.StagedAsset) != "" || strings.TrimSpace(src.InlineData) == "" {
 		return 0, 0, false, nil
 	}
 	if strings.EqualFold(strings.TrimSpace(src.Type), "file") {

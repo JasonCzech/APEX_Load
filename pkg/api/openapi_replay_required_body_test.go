@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,6 +28,8 @@ func TestReplayStartContractsMarkABodyRequiredOnlyWhereTheHandlerRefusesAnEmptyO
 		"/api/v1/scripts/replay/sessions",
 		"/api/v1/scripts/debug/sessions",
 		"/api/v1/scripts/browser-replay/sessions",
+		"/api/v1/scripts/debug/concurrency/preflight",
+		"/api/v1/scripts/{id}/debug/concurrency/preflight",
 	}
 	optional := []string{
 		"/api/v1/scripts/{id}/replay",
@@ -48,8 +51,16 @@ func TestReplayStartContractsMarkABodyRequiredOnlyWhereTheHandlerRefusesAnEmptyO
 	}
 
 	server := NewServer(ServerConfig{})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "Stored Required Body Check",
+		Protocol: "http",
+		Version:  "1.0.0",
+		Config:   dsl.ScriptConfig{BaseURL: "https://example.test"},
+		Actions:  []dsl.Action{{Name: "ok", Type: "GET", Method: "GET", Target: "/ok"}},
+	})
 	for _, path := range required {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
+		targetPath := strings.ReplaceAll(path, "{id}", stored.ID)
+		req := httptest.NewRequest(http.MethodPost, targetPath, strings.NewReader(""))
 		req.Header.Set("Content-Type", "application/json")
 		resp := httptest.NewRecorder()
 		server.mux.ServeHTTP(resp, req)

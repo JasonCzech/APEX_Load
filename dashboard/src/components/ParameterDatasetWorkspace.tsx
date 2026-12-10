@@ -2,6 +2,8 @@ import { useId, useRef } from 'react'
 import { DatasetReadPopover } from './DatasetReadExplainer'
 import DatasetSettings from './DatasetSettings'
 import LinkedDatasetWorkspace from './LinkedDatasetWorkspace'
+import LiveTableDatasetWorkspaceMount from './LiveTableDatasetWorkspaceMount'
+import { isLiveTableDataset } from './liveTableDatasetLabels'
 import { isLinkedDataset } from './linkedDatasetModel'
 import { DATASET_POOL_MOVE_ACCESS_FAILED } from './datasetPoolMoveModel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
@@ -9,6 +11,7 @@ import type { ParameterDataDialogProps } from './ScriptEditorParameterDataDialog
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
 import { rawDraftKey } from './scriptEditorParameterDataModel'
 import { isDelimitedDataSource } from './inlineDataCodec'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import { datasetRemovalImpact } from './parameterIntegrity'
 import { parseInlineData, summarizeInlineData, validateInlineData } from './scriptEditorUtils'
 import { confirmAction } from './ux/confirmAction'
@@ -25,7 +28,7 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
   const sources = props.script.data_sources || []
   const index = props.index !== undefined && sources[props.index] ? props.index : 0
   const source = sources[index]
-  const parameters = props.script.parameters?.filter(parameter => parameter.data_source?.trim().toLowerCase() === source?.name.trim().toLowerCase()) || []
+  const parameters = props.script.parameters?.filter(parameter => parameterReadsDataset(parameter) && parameter.data_source?.trim().toLowerCase() === source?.name.trim().toLowerCase()) || []
   const blocker = !props.readOnly && props.onMoveDatasetToPool && source ? (props.moveDatasetBlocker?.(index) || '') : ''
   const moveReasonId = `${useId()}-move-reason`
   const requestRemoveDataSource = async (name: string) => {
@@ -41,6 +44,19 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
     latestProps.current.onRemoveDataSource?.(name)
   }
   if (!source) return null
+  if (isLiveTableDataset(source)) {
+    return <LiveTableDatasetWorkspaceMount
+      key={`${index}:live:${source.name}`}
+      script={props.script}
+      index={index}
+      source={source}
+      linking={props.dataPoolLinking}
+      readOnly={Boolean(props.readOnly)}
+      dataUsage={props.dataUsage}
+      onRequestRemove={props.onRemoveDataSource ? name => void requestRemoveDataSource(name) : undefined}
+      onShowParameter={props.onShowParameter}
+    />
+  }
   if (isLinkedDataset(source)) {
     return <LinkedDatasetWorkspace
       key={`${index}:${source.pool_id || ''}`}
@@ -82,8 +98,8 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
               Use a data pool instead
             </button>
           )}
-          {props.onRemoveDataSource && (
-            <button type="button" className="btn btn-sm btn-danger" disabled={props.readOnly} onClick={() => void requestRemoveDataSource(source.name)}>
+          {!props.readOnly && props.onRemoveDataSource && (
+            <button type="button" className="btn btn-sm btn-danger" onClick={() => void requestRemoveDataSource(source.name)}>
               Delete dataset
             </button>
           )}
@@ -99,6 +115,7 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
       <DatasetSettings index={index} source={source} readOnly={props.readOnly} onUpdateDataSource={props.onUpdateDataSource} />
       {!isDelimitedDataSource(source) ? <p role="status">{source.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</p> : !source.inline_data?.trim() && (source.path || source.storage_ref || source.staged_asset) ? <p role="status">External source: <code>{source.path || source.storage_ref || source.staged_asset}</code>. Contents are not loaded here. Attach an inline copy to inspect it; generator availability is checked by execution preflight.<label className="btn btn-secondary file-btn">Attach inline copy<input type="file" accept=".csv,.dat,.txt" disabled={props.readOnly} onChange={event => { props.onImportDataSourceFile(index, event.target.files?.[0] || null); event.currentTarget.value = '' }} /></label></p> : <ParameterDataEditor
         {...props}
+        showHeaderTitle={false}
         key={`${index}:${source.name}`}
         index={index}
         source={source}

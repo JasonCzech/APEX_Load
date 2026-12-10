@@ -16,22 +16,36 @@ export interface SectionListKeysOptions {
 export interface ViewportMaxHeightOptions {
   /** Custom CSS property set on wide screens to bound rail height to the visible viewport. */
   maxHeightProperty?: string
-  /** Minimum viewport width (px) before sticky height bounding activates (default 1101). */
+  /** Minimum viewport width (px) before sticky height bounding activates (default 1101; 0 bounds at all widths). */
   minWidthPx?: number
+  /** Extra clearance preserved below the element above the viewport/scroller bottom edge (default 28). */
+  bottomGapPx?: number
+  /** Minimum clamped height in px when viewport/scroller space is tight (default 160). */
+  minHeightPx?: number
 }
 
 function attachSectionNavMaxHeight(
   el: HTMLElement,
   cssVarName: string,
   narrowBreakpointPx = NARROW_BREAKPOINT_PX,
+  bottomGapPx = BOTTOM_GAP_PX,
+  minHeightPx = MIN_RAIL_HEIGHT_PX,
 ): () => void {
   const scroller = el.closest<HTMLElement>('.main-content')
   let rafId: number | null = null
+  const narrowMedia = narrowBreakpointPx >= 0 && typeof window.matchMedia === 'function'
+    ? window.matchMedia(`(width <= ${narrowBreakpointPx}px)`)
+    : null
 
   const updateMaxHeight = () => {
     if (!el.isConnected) return
+    const isNarrow = narrowBreakpointPx >= 0 && (
+      narrowMedia && typeof narrowMedia.matches === 'boolean'
+        ? narrowMedia.matches
+        : window.innerWidth <= narrowBreakpointPx
+    )
     // Narrow screens collapse side panels into stacked or inline layouts.
-    if (window.innerWidth <= narrowBreakpointPx || el.hidden || el.closest('[hidden]')) {
+    if (isNarrow || el.hidden || el.closest('[hidden]')) {
       el.style.removeProperty(cssVarName)
       return
     }
@@ -46,8 +60,8 @@ function attachSectionNavMaxHeight(
     const containerBottom = hasScrollerLayout ? scrollerRect!.bottom : window.innerHeight
     const containerTop = hasScrollerLayout ? scrollerRect!.top : 0
     const effectiveTop = Math.max(rect.top, containerTop)
-    const availableZoomed = Math.floor((containerBottom - effectiveTop) / zoomVal - BOTTOM_GAP_PX)
-    const maxH = Math.max(MIN_RAIL_HEIGHT_PX, availableZoomed)
+    const availableZoomed = Math.floor((containerBottom - effectiveTop) / zoomVal - bottomGapPx)
+    const maxH = Math.max(minHeightPx, availableZoomed)
     const nextValue = `${maxH}px`
     if (el.style.getPropertyValue(cssVarName) !== nextValue) {
       el.style.setProperty(cssVarName, nextValue)
@@ -65,6 +79,7 @@ function attachSectionNavMaxHeight(
   updateMaxHeight()
   scroller?.addEventListener('scroll', scheduleUpdate, { passive: true })
   window.addEventListener('resize', scheduleUpdate, { passive: true })
+  narrowMedia?.addEventListener?.('change', scheduleUpdate)
 
   let ro: ResizeObserver | undefined
   const observedSiblings = new Set<Element>()
@@ -117,6 +132,7 @@ function attachSectionNavMaxHeight(
     if (rafId !== null) window.cancelAnimationFrame(rafId)
     scroller?.removeEventListener('scroll', scheduleUpdate)
     window.removeEventListener('resize', scheduleUpdate)
+    narrowMedia?.removeEventListener?.('change', scheduleUpdate)
     ro?.disconnect()
     observedSiblings.clear()
     elMo?.disconnect()
@@ -216,13 +232,22 @@ export function useSectionListKeys(options?: SectionListKeysOptions) {
  */
 export function useViewportMaxHeight(options?: ViewportMaxHeightOptions) {
   const maxHeightProperty = options?.maxHeightProperty || DEFAULT_MAX_HEIGHT_PROPERTY
-  const narrowBreakpointPx = (options?.minWidthPx ?? (NARROW_BREAKPOINT_PX + 1)) - 1
+  const minWidthPx = options?.minWidthPx
+  const narrowBreakpointPx = minWidthPx === undefined ? NARROW_BREAKPOINT_PX : minWidthPx - 1
+  const bottomGapPx = options?.bottomGapPx ?? BOTTOM_GAP_PX
+  const minHeightPx = options?.minHeightPx ?? MIN_RAIL_HEIGHT_PX
   const cleanupRef = useRef<(() => void) | null>(null)
   return useCallback((element: HTMLElement | null) => {
     cleanupRef.current?.()
     cleanupRef.current = null
     if (element) {
-      cleanupRef.current = attachSectionNavMaxHeight(element, maxHeightProperty, narrowBreakpointPx)
+      cleanupRef.current = attachSectionNavMaxHeight(
+        element,
+        maxHeightProperty,
+        narrowBreakpointPx,
+        bottomGapPx,
+        minHeightPx,
+      )
     }
-  }, [maxHeightProperty, narrowBreakpointPx])
+  }, [bottomGapPx, maxHeightProperty, minHeightPx, narrowBreakpointPx])
 }

@@ -250,7 +250,7 @@ func (s *Server) startTelemetryNotificationWorker() {
 			if ctx.Err() != nil {
 				return
 			}
-			if s.isExecutionLeader() {
+			if s.isPrimaryExecutionLeader() {
 				s.reconcileTelemetryNotifications(ctx)
 			}
 			select {
@@ -371,11 +371,21 @@ func (s *Server) deliverTelemetryNotification(ctx context.Context, store telemet
 		outcome = "deferred"
 		return
 	}
+	// Once admitted, the request belongs to the notifier: it may still be
+	// delivered after ctx ends (shutdown cancels this worker before it drains
+	// the notifier, which lets admitted deliveries finish). Recording such a
+	// delivery as a retry would make the next leader send it again, and chat
+	// destinations do not deduplicate. So wait for the notifier's own result,
+	// which it always reports (as failed when the drain deadline cancels the
+	// request), bounded only by the claim's work deadline.
+	deadline, _ := work.Deadline()
+	await, stopAwait := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer stopAwait()
 	select {
 	case status := <-result:
 		if status == "delivered" {
 			outcome = "delivered"
 		}
-	case <-work.Done():
+	case <-await.Done():
 	}
 }

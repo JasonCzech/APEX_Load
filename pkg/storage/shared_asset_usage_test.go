@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"context"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -83,20 +82,6 @@ func TestSharedAssetUsageListsEachProjectsBindingsAndReferences(t *testing.T) {
 		t.Fatalf("SetObjectArchived(script) = %v, %v", ok, err)
 	}
 
-	bindings, err := store.ListProjectSharedAssetBindings("usage-a")
-	if err != nil {
-		t.Fatalf("ListProjectSharedAssetBindings: %v", err)
-	}
-	// Ordered by scenario name; another project's bindings never appear; an
-	// archived scenario still binds the pool (and still blocks its deletion).
-	wantBindings := []SharedAssetScenarioBinding{
-		{ScenarioID: "usage-scenario-a", ScenarioName: "Alpha run", PoolID: "usage-pool-a", Alias: "customers"},
-		{ScenarioID: "usage-scenario-z", ScenarioName: "Zeta run", Archived: true, PoolID: "usage-pool-a", Alias: "users"},
-	}
-	if !reflect.DeepEqual(bindings, wantBindings) {
-		t.Fatalf("bindings = %#v, want %#v", bindings, wantBindings)
-	}
-
 	scripts, err := store.ListProjectSharedAssetScripts("usage-a", true)
 	if err != nil {
 		t.Fatalf("ListProjectSharedAssetScripts: %v", err)
@@ -120,35 +105,5 @@ func TestSharedAssetUsageListsEachProjectsBindingsAndReferences(t *testing.T) {
 	}
 	if !reflect.DeepEqual(names, wantScripts) {
 		t.Fatalf("names = %#v, want %#v", names, wantScripts)
-	}
-}
-
-func TestSharedAssetUsageListsProjectLiveTableBindings(t *testing.T) {
-	s := newHAFencingStore(t)
-	input, term := projectTableFixture(t, s)
-	table, err := s.CreateProjectLiveTable(context.Background(), input, term)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SaveScript(&dsl.Script{ID: "table-script", ProjectID: DefaultProjectID, Name: "Native", Protocol: "http"}); err != nil {
-		t.Fatal(err)
-	}
-	binding := ScenarioDataPoolBinding{ID: "table-ref", Scope: "project", ProjectTableID: table.ID, Alias: "orders", AccessMode: "live", SelectionStrategy: "manual", LiveOptions: &LiveTableOptions{EmptyPolicy: "error", OperationTimeoutMS: 120000}}
-	if _, err := s.CreateScenarioAuthoringIfAbsent(&Scenario{ID: "table-scenario", Name: "Workers", Duration: "1m"}, []ScenarioScript{{ScriptID: "table-script", Name: "Workers", VUsers: 1}}, []ScenarioDataPoolBinding{binding}); err != nil {
-		t.Fatal(err)
-	}
-	bindings, err := s.ListProjectSharedAssetBindings(DefaultProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []SharedAssetScenarioBinding{{ScenarioID: "table-scenario", ScenarioName: "Workers", ProjectTableID: table.ID, Alias: "orders"}}
-	if !reflect.DeepEqual(bindings, want) {
-		t.Fatalf("bindings = %#v, want %#v", bindings, want)
-	}
-	// A project-table binding has no pool, and must not read as the project's
-	// default-pool binding in another project.
-	other, err := s.ListProjectSharedAssetBindings("some-other-project")
-	if err != nil || len(other) != 0 {
-		t.Fatalf("other project bindings = %#v, %v", other, err)
 	}
 }

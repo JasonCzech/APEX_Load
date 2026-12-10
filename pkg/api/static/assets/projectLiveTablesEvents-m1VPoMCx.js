@@ -1,0 +1,1 @@
+var e=`apexload:project-live-tables-changed`;function t(t){typeof window<`u`&&t&&window.dispatchEvent(new CustomEvent(e,{detail:{projectId:t}}))}function n(t){if(typeof window>`u`)return()=>void 0;let n=e=>{let n=e.detail?.projectId;n&&t(n)};return window.addEventListener(e,n),()=>window.removeEventListener(e,n)}export{n,t};

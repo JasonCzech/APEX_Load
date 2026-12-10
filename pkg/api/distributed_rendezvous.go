@@ -38,7 +38,7 @@ func distributedRendezvousContracts(test *ManagedTest, group TestGroup) ([]rende
 	if len(specs) == 0 {
 		return nil, nil
 	}
-	if test.ScenarioMode == "goal_oriented" || test.GoalConfig != nil || group.stageDriven || len(group.Stages) > 0 || strings.EqualFold(group.script.Config.RunLogic.WorkloadModel, "open") || group.script.Config.JMeter != nil {
+	if test.ScenarioMode == "goal_oriented" || goalConfigHasExecutionControls(test.GoalConfig) || group.stageDriven || len(group.Stages) > 0 || strings.EqualFold(group.script.Config.RunLogic.WorkloadModel, "open") || group.script.Config.JMeter != nil {
 		return nil, errors.New("distributed rendezvous requires a fixed closed group without adaptive targets, stages or source plans")
 	}
 	if group.VUsers < 1 || group.VUsers > rendezvous.MaxPopulation {
@@ -125,7 +125,7 @@ func (tr *TestRunner) prepareGroupRendezvous(ctx context.Context, test *ManagedT
 		callCtx, cancel := context.WithTimeout(callCtx, 4*time.Second)
 		defer cancel()
 		return tr.trackDurableWrite(func() error {
-			return store.SaveRendezvous(callCtx, storage.RendezvousRecord{RunID: test.ID, Group: group.Name, ProjectID: test.ProjectID, Revision: next.Revision, Snapshot: body}, previous, liveStorageTerm(term))
+			return store.SaveRendezvous(callCtx, storage.RendezvousRecord{RunID: test.ID, Group: group.Name, ProjectID: test.ProjectID, Revision: next.Revision, Snapshot: body}, previous, tr.liveStorageTerm(term))
 		})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -134,11 +134,11 @@ func (tr *TestRunner) prepareGroupRendezvous(ctx context.Context, test *ManagedT
 		var r *storage.RendezvousRecord
 		e := tr.trackDurableWrite(func() error {
 			var claimErr error
-			r, claimErr = store.ClaimRendezvous(ctx, test.ID, group.Name, test.ProjectID, liveStorageTerm(term))
+			r, claimErr = store.ClaimRendezvous(ctx, test.ID, group.Name, test.ProjectID, tr.liveStorageTerm(term))
 			return claimErr
 		})
 		if e != nil {
-			return e
+			return runAdoptionStoreError(e)
 		}
 		var snapshot rendezvous.Snapshot
 		if e = json.Unmarshal(r.Snapshot, &snapshot); e != nil {
@@ -156,7 +156,7 @@ func (tr *TestRunner) prepareGroupRendezvous(ctx context.Context, test *ManagedT
 				return e
 			}
 			err = tr.trackDurableWrite(func() error {
-				return store.InitializeRendezvous(ctx, storage.RendezvousRecord{RunID: test.ID, Group: group.Name, ProjectID: test.ProjectID, Snapshot: body}, liveStorageTerm(term))
+				return store.InitializeRendezvous(ctx, storage.RendezvousRecord{RunID: test.ID, Group: group.Name, ProjectID: test.ProjectID, Snapshot: body}, tr.liveStorageTerm(term))
 			})
 		}
 	}

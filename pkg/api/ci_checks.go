@@ -170,7 +170,7 @@ func (s *Server) startCIGitHubCheckReconciliation() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
-			if s.isExecutionLeader() {
+			if s.isPrimaryExecutionLeader() {
 				s.reconcileIncompleteCIGitHubChecks(ctx)
 			}
 			select {
@@ -187,7 +187,7 @@ func (s *Server) startCIGitHubCheckReconciliation() {
 }
 
 func (s *Server) reconcileIncompleteCIGitHubChecks(ctx context.Context) {
-	if s == nil || s.runner == nil || !s.isExecutionLeader() {
+	if s == nil || s.runner == nil || !s.isPrimaryExecutionLeader() {
 		return
 	}
 	leaderCtx, cancelLeader := s.runner.executionOperationContext(ctx)
@@ -802,11 +802,13 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 	if id := sanitizeCIExternalText(metadata.TelemetryBudgetPolicyID, 128); id != "" {
 		lines = append(lines, "", "Telemetry budgets: chosen by the run (project policy "+id+"), not the system threshold settings.")
 	}
-	if len(response.MonitorRuleResults) > 0 {
+	metricSLALines := ciGitHubCheckMetricSLALines(response.MetricSLAResults)
+	if len(response.MonitorRuleResults) > 0 || len(metricSLALines) > 0 {
 		lines = append(lines, "", "Monitoring criteria:")
 		for _, result := range response.MonitorRuleResults {
 			lines = append(lines, "- "+sanitizeCIExternalText(result.Rule.Metric, 128)+": "+sanitizeCIExternalText(result.Status, 32)+"; "+sanitizeCIExternalText(result.Message, 512))
 		}
+		lines = append(lines, metricSLALines...)
 	}
 	responseError := strings.TrimSpace(response.Error)
 	if responseError == "" && test != nil {
@@ -828,7 +830,8 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 	if details := sanitizeCIExternalDetails(response.SLADetails); len(details) > 0 {
 		lines = append(lines, "", "SLA failures:")
 		for _, detail := range details {
-			lines = append(lines, "- "+detail)
+			// Details quote authored SLA names and metrics: literal text.
+			lines = append(lines, "- "+ciMarkdownLineText(detail, len(detail)))
 		}
 	}
 	return truncateCIUTF8WithSuffix(strings.Join(lines, "\n"), ciGitHubCheckSummaryMaxBytes, ciGitHubCheckTruncatedSuffix)
@@ -946,49 +949,84 @@ type ciGitHubCheckSLARow struct {
 // summary. Server timing limits are evaluated against the worst transaction,
 // matching the goal controller's any-transaction breach semantics.
 func ciGitHubCheckSLARows(test *ManagedTest, response ciRunResponse) []ciGitHubCheckSLARow {
-	if test == nil || test.GoalConfig == nil {
+	slaResults := response.TransactionResponseTimeSLAResults
+	if len(slaResults) == 0 && test != nil && test.LiveMetrics != nil {
+		slaResults = test.LiveMetrics.TransactionResponseTimeSLA
+	}
+	hasGoals := test != nil && goalConfigHasExecutionControls(test.GoalConfig)
+	if !hasGoals && len(slaResults) == 0 {
 		return nil
 	}
-	config := test.GoalConfig
-	live := test.LiveMetrics
 	terminal := ciRunTerminal(response.Status)
-	rows := make([]ciGitHubCheckSLARow, 0, 5)
-	appendFloat := func(metric string, threshold *float64, unit string, actual float64, available bool) {
-		if threshold == nil {
-			return
-		}
-		actualText, result := ciGitHubCheckSLAResult(actual, available, *threshold, terminal, unit)
-		rows = append(rows, ciGitHubCheckSLARow{
-			metric:    metric,
-			threshold: fmt.Sprintf("≤ %.2f%s", *threshold, unit),
-			actual:    actualText,
-			result:    result,
-		})
-	}
-
-	if live != nil {
-		appendFloat("P95 latency", config.P95LatencyMs, " ms", live.P95Ms, true)
-		appendFloat("Error rate", config.MaxErrorPct, "%", live.ErrorPct, true)
-	} else {
-		appendFloat("P95 latency", config.P95LatencyMs, " ms", 0, false)
-		appendFloat("Error rate", config.MaxErrorPct, "%", 0, false)
-	}
-	serverProcessing, hasServerProcessing := ciGitHubCheckMaxServerTelemetry(live, slaTelemetryMetricAvgServerProcessingMs)
-	appendFloat("Average server processing", config.MaxAvgServerProcessingMs, " ms", serverProcessing, hasServerProcessing)
-	transfer, hasTransfer := ciGitHubCheckMaxServerTelemetry(live, slaTelemetryMetricAvgTransferMs)
-	appendFloat("Average transfer", config.MaxAvgTransferMs, " ms", transfer, hasTransfer)
-	if config.MaxErrorCount != nil {
-		actual, result := "Not available", ciGitHubCheckSLANoActualResult(terminal)
-		if live != nil {
-			actual = fmt.Sprintf("%d", live.TotalErrors)
-			if live.TotalErrors > int64(*config.MaxErrorCount) {
-				result = "FAIL"
-			} else {
-				result = "PASS"
+	rows := make([]ciGitHubCheckSLARow, 0, 5+len(slaResults))
+	if hasGoals {
+		config := test.GoalConfig
+		live := test.LiveMetrics
+		appendFloat := func(metric string, threshold *float64, unit string, actual float64, available bool) {
+			if threshold == nil {
+				return
 			}
+			actualText, result := ciGitHubCheckSLAResult(actual, available, *threshold, terminal, unit)
+			rows = append(rows, ciGitHubCheckSLARow{
+				metric:    metric,
+				threshold: fmt.Sprintf("≤ %.2f%s", *threshold, unit),
+				actual:    actualText,
+				result:    result,
+			})
+		}
+
+		if live != nil {
+			appendFloat("P95 latency", config.P95LatencyMs, " ms", live.P95Ms, true)
+			appendFloat("Error rate", config.MaxErrorPct, "%", live.ErrorPct, true)
+		} else {
+			appendFloat("P95 latency", config.P95LatencyMs, " ms", 0, false)
+			appendFloat("Error rate", config.MaxErrorPct, "%", 0, false)
+		}
+		serverProcessing, hasServerProcessing := ciGitHubCheckMaxServerTelemetry(live, slaTelemetryMetricAvgServerProcessingMs)
+		appendFloat("Average server processing", config.MaxAvgServerProcessingMs, " ms", serverProcessing, hasServerProcessing)
+		transfer, hasTransfer := ciGitHubCheckMaxServerTelemetry(live, slaTelemetryMetricAvgTransferMs)
+		appendFloat("Average transfer", config.MaxAvgTransferMs, " ms", transfer, hasTransfer)
+		if config.MaxErrorCount != nil {
+			actual, result := "Not available", ciGitHubCheckSLANoActualResult(terminal)
+			if live != nil {
+				actual = fmt.Sprintf("%d", live.TotalErrors)
+				if live.TotalErrors > int64(*config.MaxErrorCount) {
+					result = "FAIL"
+				} else {
+					result = "PASS"
+				}
+			}
+			rows = append(rows, ciGitHubCheckSLARow{
+				metric: "Error count", threshold: fmt.Sprintf("≤ %d", *config.MaxErrorCount), actual: actual, result: result,
+			})
+		}
+	}
+	for _, r := range slaResults {
+		if r.ThresholdMs <= 0 {
+			continue
+		}
+		txLabel := firstNonEmpty(r.Transaction, "All transactions")
+		if r.Group != "" {
+			txLabel = r.Group + " / " + txLabel
+		}
+		actualText := "Not available"
+		switch {
+		case r.EligibleSuccessCount > 0:
+			actualText = fmt.Sprintf("%.1f%% (%d/%d met)", r.MetPct, r.EligibleSuccessCount-r.MissedCount, r.EligibleSuccessCount)
+		case r.Status == "not_observed":
+			actualText = "Not observed"
+		case r.ExcludedErrorCount > 0:
+			actualText = fmt.Sprintf("Excluded errors: %d", r.ExcludedErrorCount)
+		}
+		sourceSuffix := ""
+		if r.ThresholdSource != "" {
+			sourceSuffix = " [" + sanitizeCIExternalText(r.ThresholdSource, 32) + "]"
 		}
 		rows = append(rows, ciGitHubCheckSLARow{
-			metric: "Error count", threshold: fmt.Sprintf("≤ %d", *config.MaxErrorCount), actual: actual, result: result,
+			metric:    strings.NewReplacer("|", "\\|", "\r", " ", "\n", " ").Replace(sanitizeCIExternalText("Transaction SLA: "+txLabel, 128)),
+			threshold: fmt.Sprintf("≤ %.0f ms (≥ %.1f%%)%s", r.ThresholdMs, r.RequiredMetPct, sourceSuffix),
+			actual:    actualText,
+			result:    strings.ToUpper(firstNonEmpty(r.Status, "unknown")),
 		})
 	}
 	return rows

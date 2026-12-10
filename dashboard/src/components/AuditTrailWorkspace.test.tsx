@@ -402,16 +402,21 @@ describe('AuditTrailWorkspace', () => {
     })
     expect(onSelectEvent).toHaveBeenLastCalledWith(expect.any(Object), { userInitiated: true })
 
-    // Load older events appends deduplicated rows using offset: events.length (2).
-    const loadOlderButton = findButton(container, 'Load older events')!
+    // Scrolling near bottom loads older events and appends deduplicated rows using offset: events.length (2).
+    expect(container.querySelector('.access-load-older')?.textContent).toBe('Showing 2 matching events · scroll for older')
+    const tableWrap = container.querySelector('.access-table-wrap') as HTMLDivElement
+    Object.defineProperty(tableWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(tableWrap, 'clientHeight', { configurable: true, value: 200 })
+    tableWrap.scrollTop = 900
     await act(async () => {
-      loadOlderButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      tableWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     await flushPromises()
 
     expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 2, limit: 50 }))
     // evt-a was already loaded, so 2 + 49 new unique rows = 51.
     expect(container.querySelectorAll('.access-table-wrap tbody tr')).toHaveLength(51)
+    expect(container.querySelector('.access-load-older')?.textContent).toBe('All 51 matching events loaded')
   })
 
   it('renders Restricted notice when canQuery=false without heading, prevents double Load older clicks, enforces audit-events export cap, and labels retry cleanly', async () => {
@@ -476,11 +481,14 @@ describe('AuditTrailWorkspace', () => {
     expect(apiMock.downloadAuthUserActivity).not.toHaveBeenCalled()
     expect(apiMock.downloadAuthAuditEvents).toHaveBeenCalledTimes(1)
 
-    // Synchronous double-click before state commits must only issue one offset request.
-    const loadOlderBtn = findButton(container, 'Load older events')!
+    // Synchronous double-scroll before state commits must only issue one offset request.
+    const auditTableWrap = container.querySelector('.access-table-wrap') as HTMLDivElement
+    Object.defineProperty(auditTableWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(auditTableWrap, 'clientHeight', { configurable: true, value: 200 })
+    auditTableWrap.scrollTop = 900
     await act(async () => {
-      loadOlderBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      loadOlderBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      auditTableWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+      auditTableWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     expect(apiMock.listAuthAuditEvents).toHaveBeenCalledTimes(3)
     await act(async () => {

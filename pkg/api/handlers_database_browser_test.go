@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -117,6 +118,52 @@ func TestDatabaseBrowserSwitch(t *testing.T) {
 		rows := serveDatabaseBrowser(server, databaseBrowserRequest("/api/v1/system/database/tables/project_secrets/rows", databaseBrowserAdmin()))
 		if tc.want != (rows.Code == http.StatusOK) || !tc.want && rows.Code != http.StatusNotFound {
 			t.Errorf("env %q desktop %v: rows = %d %s", tc.env, tc.desktop, rows.Code, rows.Body.String())
+		}
+	}
+}
+
+// The capabilities carry the drift the store recorded at its start (WP3.3),
+// whether or not the browser is on; a fresh database has none.
+func TestDatabaseBrowserCapabilitiesReportSchemaDrift(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "drift.db")
+	store, err := storage.NewSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(server *Server) DatabaseBrowserCapabilities {
+		t.Helper()
+		response := serveDatabaseBrowser(server, databaseBrowserRequest("/api/v1/system/database/capabilities", databaseBrowserAdmin()))
+		var caps DatabaseBrowserCapabilities
+		if err := json.Unmarshal(response.Body.Bytes(), &caps); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("capabilities = %d %s", response.Code, response.Body.String())
+		}
+		return caps
+	}
+	if caps := read(&Server{store: store}); len(caps.Drift) != 0 {
+		t.Fatalf("fresh database drift = %+v", caps.Drift)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Drop an index outside the store, then start again.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP INDEX idx_tests_status_start_time`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	reopened, err := storage.NewSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	for _, enabled := range []string{"true", "false"} {
+		t.Setenv(config.EnvDatabaseBrowserEnabled, enabled)
+		caps := read(&Server{store: reopened})
+		if len(caps.Drift) != 1 || caps.Drift[0].Name != "idx_tests_status_start_time" || caps.Drift[0].Problem != "missing" || !caps.Drift[0].Repairable {
+			t.Fatalf("browser enabled=%s: drift = %+v", enabled, caps.Drift)
 		}
 	}
 }

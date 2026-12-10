@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import type { DashboardAuthStatus, DashboardSystemSettings, Domain, Project } from '../types'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
+import { preserveWorkspaceScopeHref } from './helpRouteKey'
 import {
   buildConfiguredAccessSummary,
   filterConfiguredSettingsGroups,
@@ -586,7 +587,7 @@ export default function AccessRightRail({
 
               {destinationHelp.docsHref && (
                 <div>
-                  <a className="related-link" href={destinationHelp.docsHref}>
+                  <a className="related-link" href={preserveWorkspaceScopeHref(destinationHelp.docsHref, typeof window !== 'undefined' ? window.location.hash : '')}>
                     Open documentation
                   </a>
                 </div>

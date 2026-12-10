@@ -73,6 +73,9 @@ it('opens only an explicitly approved dashboard destination on a verified saved 
   const link = container.querySelector<HTMLAnchorElement>('a[target="_blank"]')!
   expect(link.href).toBe('https://dashboards.example.com/apex')
   expect(link.rel).toBe('noopener noreferrer')
+  expect(link.classList.contains('related-link')).toBe(true)
+  expect(link.classList.contains('related-link-external')).toBe(true)
+  expect(link.textContent).toContain('(opens in a new tab)')
   await click('Edit'); await input('Approved Kibana / OpenSearch Dashboards URL', 'https://dashboards.example.com/new'); await input('Name (required)', 'Navigation draft')
   expect(link.href).toBe('https://dashboards.example.com/apex')
   await click('Discard draft')

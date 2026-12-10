@@ -99,7 +99,7 @@ func (s *Server) admitScenarioSavePrecondition(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "scenario save policy unavailable")
 		return scenarioSaveAdmission{}, false
 	}
-	projectID, status, _ := resolveProjectIDFromScenarioScripts(groups, s.store)
+	projectID, status, _ := storedScenarioProjectID(durable, groups, s.store)
 	if status != 0 {
 		writeError(w, http.StatusServiceUnavailable, "scenario save policy unavailable")
 		return scenarioSaveAdmission{}, false

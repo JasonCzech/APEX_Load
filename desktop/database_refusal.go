@@ -136,9 +136,19 @@ func desktopRefusalText(refusal *storage.SchemaRefusalError, canStartFresh bool,
 		}
 		return "This version could not read your local database without changing it (see the details for SQLite's error). " +
 			"Open it once with the version of APEX Load that wrote it (or the sqlite3 shell) so it closes cleanly; then start again."
+	case storage.SchemaRefusalPendingMigrationsReadOnly:
+		if refusal.Backend == "postgres" {
+			return "The PostgreSQL schema APEX Load is set to use needs schema updates this version applies when it starts, but the login APEX Load uses may not change it (see the details for which updates and why). " +
+				"Start once with a login that owns the schema, on the primary server; nothing was changed."
+		}
+		return "Your local database needs schema updates this version applies when it starts, but it is read-only (see the details for which updates). " +
+			"Make the database file and its folder writable, or remove mode=ro from APEXLOAD_DB, and start again; nothing was changed."
 	case storage.SchemaRefusalMissingSchema, storage.SchemaRefusalSchemaNotUsable:
 		return "The PostgreSQL schema APEX Load is set to use does not exist or this login may not use it. Check search_path in APEXLOAD_DATABASE_URL and the login's grants, then start again."
 	case storage.SchemaRefusalTriggerFunctionsChanged:
+		if refusal.Reason == storage.SchemaRefusalReasonFunctionsMissing {
+			return "The PostgreSQL schema APEX Load is set to use is missing revision-tracking functions. Start APEX Load once with APEXLOAD_SCHEMA_REPAIR=1 (with a login that owns the schema), which re-creates them and their triggers; then start as usual."
+		}
 		return "The PostgreSQL schema APEX Load is set to use has changed revision-tracking functions (it may have been renamed). See the details for the statements that repair it, then start again."
 	case storage.SchemaRefusalIncompleteBaseline:
 		found = "Your local database is missing tables this version needs. Restore it from a backup."

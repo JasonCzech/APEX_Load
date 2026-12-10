@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const (
@@ -82,7 +84,7 @@ func (s *Server) handleGetSystemRestartCapabilities(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) systemRestartCapabilities(r *http.Request) SystemRestartCapabilities {
-	inventory := s.systemInventory(r.Context())
+	inventory := s.clusterSystemInventory(r.Context())
 	caps := SystemRestartCapabilities{
 		Enabled:              false,
 		ExecutionMode:        inventory.ExecutionMode,
@@ -109,7 +111,7 @@ func (s *Server) systemRestartCapabilities(r *http.Request) SystemRestartCapabil
 }
 
 func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	caps := s.systemRestartCapabilities(r)
@@ -247,7 +249,7 @@ func (s *Server) beginRestart(key string) (func(), bool) {
 }
 
 func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) (SystemRestartResult, error) {
-	inventory := s.systemInventory(r.Context())
+	inventory, liveConfirmed := s.clusterSystemInventoryWithOptions(r.Context(), true)
 	if inventory.ExecutionMode != "distributed" {
 		result := baseRestartResult(req, s.k8sRestart.Namespace)
 		result.Status = "blocked"
@@ -263,16 +265,35 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 		s.auditSystemRestart(r, req, "failed", result, nil)
 		return result, restartNotFoundError{message: result.Message}
 	}
+	slotActiveRuns := 0
+	for _, run := range activeRestartRuns(s.runner.listOperationalTestSnapshots()) {
+		if !s.scaleOutEnabled || managedTestEffectiveOwnerSlot(run) == entry.ExecutionSlot {
+			slotActiveRuns++
+		}
+	}
 	reachable := generatorReachable(entry.Status)
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.ActiveVUsers = entry.ActiveVUsers
+	result.ActiveRunCount = slotActiveRuns
 	result.Reachable = &reachable
-	result.Workload = s.k8sRestart.GeneratorStatefulSet
+	result.Workload = s.generatorStatefulSetForSlot(entry.ExecutionSlot)
 
 	if !req.Force {
+		if s.scaleOutEnabled && entry.ExecutionSlot >= 1 && !liveConfirmed[entry.ExecutionSlot] {
+			result.Status = "blocked"
+			result.Message = fmt.Sprintf("live generator inventory for slot %d is unavailable; force is required", entry.ExecutionSlot)
+			s.auditSystemRestart(r, req, "blocked", result, nil)
+			return result, writeConflictResult(result)
+		}
 		if !reachable {
 			result.Status = "blocked"
 			result.Message = "generator is unreachable; force is required to restart an unconfirmed pod"
+			s.auditSystemRestart(r, req, "blocked", result, nil)
+			return result, writeConflictResult(result)
+		}
+		if slotActiveRuns > 0 {
+			result.Status = "blocked"
+			result.Message = fmt.Sprintf("execution slot %d has %d active run(s); force is required", entry.ExecutionSlot, slotActiveRuns)
 			s.auditSystemRestart(r, req, "blocked", result, nil)
 			return result, writeConflictResult(result)
 		}
@@ -292,7 +313,7 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 		return result, writeConflictResult(result)
 	}
 	result.PodName = pod.Name
-	s.bestEffortDrainGenerator(r, entry.Target)
+	s.bestEffortDrainGeneratorForSlot(r, entry.Target, entry.ExecutionSlot)
 	if err := s.kubeRestarter.DeletePod(r.Context(), s.k8sRestart.Namespace, pod.Name); err != nil {
 		result.Status = "failed"
 		result.Message = err.Error()
@@ -307,17 +328,59 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 }
 
 func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequest) (SystemRestartResult, error) {
-	inventory := s.systemInventory(r.Context())
+	inventory, liveConfirmed := s.clusterSystemInventoryWithOptions(r.Context(), true)
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.Workload = s.k8sRestart.GeneratorStatefulSet
-	activeRuns := activeRestartRuns(s.runner.listOperationalTestSnapshots())
-	result.ActiveRunCount = len(activeRuns)
-	for _, generator := range inventory.Generators {
-		result.ActiveVUsers += generator.ActiveVUsers
-	}
 	if inventory.ExecutionMode != "distributed" {
+		result.ActiveRunCount = len(activeRestartRuns(s.runner.listOperationalTestSnapshots()))
+		for _, generator := range inventory.Generators {
+			result.ActiveVUsers += generator.ActiveVUsers
+		}
 		result.Status = "blocked"
 		result.Message = "generator workload restart requires distributed execution"
+		s.auditSystemRestart(r, req, "blocked", result, nil)
+		return result, writeConflictResult(result)
+	}
+	targetSlot := 0
+	matched := false
+	for slot := 0; slot < s.effectiveMaxSlots(); slot++ {
+		if sts := s.generatorStatefulSetForSlot(slot); sts != "" && sts == req.Target {
+			targetSlot = slot
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		for _, generator := range inventory.Generators {
+			if strings.TrimSpace(req.Target) != "" && (generator.Target == req.Target || generator.GeneratorID == req.Target || generator.PodName == req.Target) {
+				targetSlot = generator.ExecutionSlot
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		result.Status = "not_found"
+		result.Message = fmt.Sprintf("generator workload %q was not found", req.Target)
+		s.auditSystemRestart(r, req, "failed", result, nil)
+		return result, restartNotFoundError{message: result.Message}
+	}
+	activeRuns := activeRestartRuns(s.runner.listOperationalTestSnapshots())
+	for _, run := range activeRuns {
+		if !s.scaleOutEnabled || managedTestEffectiveOwnerSlot(run) == targetSlot {
+			result.ActiveRunCount++
+		}
+	}
+	for _, generator := range inventory.Generators {
+		if !s.scaleOutEnabled || generator.ExecutionSlot == targetSlot {
+			result.ActiveVUsers += generator.ActiveVUsers
+		}
+	}
+	statefulSetName := s.generatorStatefulSetForSlot(targetSlot)
+	result.Workload = statefulSetName
+	if !req.Force && s.scaleOutEnabled && targetSlot >= 1 && !liveConfirmed[targetSlot] {
+		result.Status = "blocked"
+		result.Message = fmt.Sprintf("live generator inventory for slot %d is unavailable; force is required", targetSlot)
 		s.auditSystemRestart(r, req, "blocked", result, nil)
 		return result, writeConflictResult(result)
 	}
@@ -327,7 +390,7 @@ func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequ
 		s.auditSystemRestart(r, req, "blocked", result, nil)
 		return result, writeConflictResult(result)
 	}
-	if err := s.kubeRestarter.RolloutRestart(r.Context(), "statefulset", s.k8sRestart.Namespace, s.k8sRestart.GeneratorStatefulSet); err != nil {
+	if err := s.kubeRestarter.RolloutRestart(r.Context(), "statefulset", s.k8sRestart.Namespace, statefulSetName); err != nil {
 		result.Status = "failed"
 		result.Message = err.Error()
 		return result, err
@@ -421,18 +484,19 @@ func generatorReachable(status string) bool {
 }
 
 func (s *Server) resolveGeneratorPod(r *http.Request, entry GeneratorInventoryEntry) (KubePodRef, error) {
+	selector := s.generatorSelectorForSlot(entry.ExecutionSlot)
 	host := hostOfTarget(entry.Target)
 	if net.ParseIP(host) != nil {
-		pod, err := s.kubeRestarter.PodByIP(r.Context(), s.k8sRestart.Namespace, s.k8sRestart.GeneratorSelector, host)
+		pod, err := s.kubeRestarter.PodByIP(r.Context(), s.k8sRestart.Namespace, selector, host)
 		if err == nil {
 			return pod, nil
 		}
 	}
-	pods, err := s.kubeRestarter.ListPods(r.Context(), s.k8sRestart.Namespace, s.k8sRestart.GeneratorSelector)
+	pods, err := s.kubeRestarter.ListPods(r.Context(), s.k8sRestart.Namespace, selector)
 	if err != nil {
 		return KubePodRef{}, fmt.Errorf("Kubernetes pod inventory is unavailable: %w", err)
 	}
-	pod := resolveGeneratorPodFromList(entry, pods, s.k8sRestart.GeneratorStatefulSet)
+	pod := resolveGeneratorPodFromList(entry, pods, s.generatorStatefulSetForSlot(entry.ExecutionSlot))
 	if pod.Name == "" {
 		return KubePodRef{}, fmt.Errorf("generator pod is not in the cluster inventory; it may already be gone")
 	}
@@ -494,16 +558,44 @@ func hostOfTarget(target string) string {
 }
 
 func (s *Server) bestEffortDrainGenerator(r *http.Request, target string) {
+	s.bestEffortDrainGeneratorState(target, "draining")
+}
+
+func (s *Server) bestEffortDrainGeneratorState(target, state string) {
 	backend, ok := s.runner.getExecutionBackend().(drainableExecutionBackend)
 	if !ok {
 		return
 	}
-	if err := backend.SetGeneratorDrainState(target, "draining"); err != nil {
+	if err := backend.SetGeneratorDrainState(target, state); err != nil {
 		return
 	}
 	if persistent, ok := backend.(persistentDrainBackend); ok {
 		_ = s.saveGeneratorDrainStates(persistent.GeneratorDrainStates())
 	}
+}
+
+func (s *Server) bestEffortDrainGeneratorForSlot(r *http.Request, target string, slot int) {
+	if s == nil {
+		return
+	}
+	ownSlot := 0
+	if s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+	}
+	if !s.scaleOutEnabled || slot <= 0 || slot == ownSlot {
+		s.bestEffortDrainGenerator(r, target)
+		return
+	}
+	ctx := context.Background()
+	if r != nil && r.Context() != nil {
+		ctx = r.Context()
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, _ = s.postInternalPeerCommand(drainCtx, slot, "set-generator-drain-state", setGeneratorDrainStateRequest{
+		Target:     target,
+		DrainState: "draining",
+	}, nil, internalCommandMaxBodyBytes)
 }
 
 func activeRestartRuns(tests []*ManagedTest) []*ManagedTest {

@@ -262,6 +262,12 @@ func (b *distributedExecutionBackend) maintainGeneratorExecutionEpoch(ctx contex
 		return
 	}
 	for {
+		if !tr.holdsExecutionLeadership() {
+			if !waitForGeneratorEpochKeeper(ctx, generatorEpochKeeperFollowerPoll) {
+				return
+			}
+			continue
+		}
 		generation, leaseOwnerID, _, err := tr.generatorExecutionClaim()
 		if err != nil {
 			if !waitForGeneratorEpochKeeper(ctx, generatorEpochKeeperFollowerPoll) {
@@ -304,9 +310,11 @@ func (b *distributedExecutionBackend) maintainGeneratorExecutionTerm(ctx context
 			return
 		}
 
+		tr.refreshGeneratorOwnershipFaults(ctx)
 		targets := b.generatorEpochKeeperTargets()
 		renewalErr := b.claimConfiguredGeneratorExecutionEpoch(ctx, clients, targets, generation, leaseOwnerID, leaseDeadline)
-		if renewalErr != nil && tr.recoverExpiredGeneratorEpoch(ctx, generation, leaseOwnerID, renewalErr) {
+		b.recordGeneratorEpochPass(generation, leaseOwnerID, targets, clients, renewalErr)
+		if renewalErr != nil && (tr.recoverExpiredGeneratorEpoch(ctx, generation, leaseOwnerID, renewalErr) || tr.recoverAheadGeneratorEpoch(ctx, generation, leaseOwnerID, renewalErr)) {
 			return
 		}
 		remaining := time.Until(leaseDeadline)
@@ -340,11 +348,23 @@ func (b *distributedExecutionBackend) generatorEpochKeeperTargets() []string {
 	if b == nil {
 		return nil
 	}
+	b.targetsMu.RLock()
+	slotBound := b.slotTargetsBound
+	boundSlot := b.boundSlot
+	b.targetsMu.RUnlock()
+	if b.executionSlot != nil {
+		slot := b.executionSlot()
+		if slot >= 1 && (!slotBound || boundSlot != slot) {
+			return nil
+		}
+	}
 	// Keep cordoned/draining targets process-fenced too. Run-scoped loss fences
 	// are renewed independently and must never interrupt unrelated assignments.
 	unique := make(map[string]struct{})
 	for _, spec := range b.configuredTargetSpecs() {
-		if spec.Address != "" {
+		// A generator another live slot holds is not this slot's to claim:
+		// claiming it would only be refused again (SO-55).
+		if spec.Address != "" && !b.ownershipFaults.faulted(spec.Address) {
 			unique[spec.Address] = struct{}{}
 		}
 	}
@@ -436,7 +456,7 @@ enqueue:
 				_ = result.client.Close()
 			}
 			delete(clients, result.target)
-			failures = append(failures, fmt.Errorf("renew generator %s execution generation: %w", result.target, result.err))
+			failures = append(failures, &generatorEpochTargetError{target: result.target, err: result.err})
 			continue
 		}
 		clients[result.target] = result.client

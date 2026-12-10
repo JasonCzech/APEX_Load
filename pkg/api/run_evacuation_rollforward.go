@@ -181,7 +181,10 @@ func runEvacuationRollForwardWorkloadEligible(test *ManagedTest, guard runEvacua
 // forward to. A rolling_forward journal carries it with the successor's planned
 // intent. Otherwise it is built as a committed promotion builds it: the
 // predecessor's lineage over the next topology, with the fenced source kept
-// for archive collection only.
+// for archive collection only. Its armed_at stays the predecessor's: it is the
+// lineage's arm, the last moment the term that armed it is known to have
+// observed the run (failoverGapStart), and the successor building it has not
+// observed the run yet.
 func runEvacuationRollForwardCheckpoint(guard runEvacuationCheckpoint) runContinuityCheckpoint {
 	if guard.RollForwardCheckpoint != nil {
 		checkpoint := *guard.RollForwardCheckpoint
@@ -194,7 +197,6 @@ func runEvacuationRollForwardCheckpoint(guard runEvacuationCheckpoint) runContin
 	checkpoint.CompletedTargets = slices.Clone(checkpoint.CompletedTargets)
 	checkpoint.ArchiveTargets = runEvacuationArchiveTargets(guard, checkpoint.ArchiveTargets)
 	checkpoint.PendingAdoptions = slices.Clone(checkpoint.PendingAdoptions)
-	checkpoint.ArmedAt = time.Now().UTC()
 	return checkpoint
 }
 
@@ -394,7 +396,7 @@ func (tr *TestRunner) commitRunEvacuationRollForwardCapacity(ctx context.Context
 		if err != nil || !podCapacityAckConfirms(ack, row.Incarnation) {
 			return fmt.Errorf("%s: generator did not confirm the replacement reservation: %v %s", target, err, ack.GetErrorMessage())
 		}
-		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", executionLeaseName, owner, generation); err != nil {
+		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", tr.executionLeaseName(), owner, generation); err != nil {
 			return fmt.Errorf("%s: commit the replacement reservation: %w", target, err)
 		}
 	}

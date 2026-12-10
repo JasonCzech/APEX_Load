@@ -178,7 +178,7 @@ func (s *Server) handleGetPrometheusOperation(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) resumePrometheusInspections(parent context.Context) {
-	if s.runner == nil || !s.runner.isExecutionLeader() {
+	if s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
 		return
 	}
 	store, ok := s.store.(storage.PrometheusInspectionStore)
@@ -250,7 +250,7 @@ func (s *Server) executeDirectPrometheusInspection(parent context.Context, store
 			message = "Prometheus inspection failed"
 		}
 	}
-	if ctx.Err() != nil || !s.runner.isExecutionLeader() {
+	if ctx.Err() != nil || !s.runner.isPrimaryExecutionLeader() {
 		return
 	}
 	projection = sanitizePrometheusInspectionProjection(projection, op.ProjectID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -682,20 +683,23 @@ func TestApplyPowerBIVerdictOverride(t *testing.T) {
 	}
 	defer store.Close()
 
+	if err := store.SaveTest(&storage.TestRecord{ID: "test-1", ProjectID: storage.DefaultProjectID, Name: "test-1", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 	report := &RunArchiveReport{Verdict: &ReportVerdict{Status: reportVerdictFail, Failed: true}}
 	applyPowerBIVerdictOverride(store, report, "test-1")
 	if report.Verdict.Status != reportVerdictFail {
 		t.Fatalf("verdict changed without any saved override: %+v", report.Verdict)
 	}
 
-	if err := saveReportAnnotations(store, &ReportAnnotations{
-		TestID:             "test-1",
-		Profile:            "executive",
+	// The verdict is the run's (run_report_verdicts), set from the executive report.
+	if saved, err := saveRunReportVerdictIfUnchanged(store, "test-1", runReportVerdict{
 		VerdictOverride:    "Conditional Pass",
 		VerdictExplanation: "transient breach, self-recovered",
-		SectionComments:    map[string]string{},
-	}); err != nil {
-		t.Fatalf("save annotations: %v", err)
+		Profile:            "executive",
+		UpdatedAt:          time.Now().UTC(),
+	}, ""); err != nil || !saved {
+		t.Fatalf("save verdict: %v %v", saved, err)
 	}
 	applyPowerBIVerdictOverride(store, report, "test-1")
 	if report.Verdict.Status != reportVerdictConditional || !report.Verdict.Conditional {
@@ -837,6 +841,37 @@ func TestBuildPowerBIRows(t *testing.T) {
 	for name := range txCols {
 		if _, ok := txRows[0][name]; !ok {
 			t.Fatalf("declared transaction column %q has no value", name)
+		}
+	}
+}
+
+func TestPowerBIRunRowCarriesMetricSLAColumns(t *testing.T) {
+	report := &RunArchiveReport{Manifest: metricSLAReportManifest(
+		metricSLAReportFixture("fail", analysis.MetricSLAStatusFail, 180),
+		metricSLAReportFixture("warn", analysis.MetricSLAStatusWarning, 120),
+		metricSLAReportFixture("pass", analysis.MetricSLAStatusPass, 40),
+		metricSLAReportFixture("thin", analysis.MetricSLAStatusNotEvaluated, 0),
+		metricSLAReportFixture("na", analysis.MetricSLAStatusNotApplicable, 0),
+	)}
+	attachReportVerdictAndSLA(report)
+	row := buildPowerBIRunRow(report, "pub", time.Now(), "")
+	if row["metric_sla_evaluated"] != int64(3) || row["metric_sla_failed"] != int64(1) {
+		t.Fatalf("metric SLA columns = %v / %v, want 3 / 1", row["metric_sla_evaluated"], row["metric_sla_failed"])
+	}
+	empty := buildPowerBIRunRow(&RunArchiveReport{Manifest: metricSLAReportManifest()}, "pub", time.Now(), "")
+	if empty["metric_sla_evaluated"] != int64(0) || empty["metric_sla_failed"] != int64(0) {
+		t.Fatalf("a report without a rollup must still send zeros: %v", empty)
+	}
+	if powerBIDatasetSchemaVersion < 3 {
+		t.Fatal("the metric SLA columns need dataset schema version 3")
+	}
+	columns := map[string]bool{}
+	for _, column := range powerBIRunsColumns() {
+		columns[column["name"].(string)] = true
+	}
+	for key := range row {
+		if !columns[key] {
+			t.Errorf("run row key %q has no dataset column", key)
 		}
 	}
 }

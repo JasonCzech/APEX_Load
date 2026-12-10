@@ -77,7 +77,15 @@ func authResolutionActor(resolution authResolution) string {
 }
 
 func resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.Store, expectedLocalGeneration ...string) (authResolution, error) {
-	if account, user, ok, err := authenticatedUserFromAPIKey(r, store); err != nil {
+	return resolveRequestAuthMode(r, settings, store, false, expectedLocalGeneration...)
+}
+
+func resolveRequestAuthPreflight(r *http.Request, settings AuthSettings, store storage.Store, expectedLocalGeneration ...string) (authResolution, error) {
+	return resolveRequestAuthMode(r, settings, store, true, expectedLocalGeneration...)
+}
+
+func resolveRequestAuthMode(r *http.Request, settings AuthSettings, store storage.Store, readOnly bool, expectedLocalGeneration ...string) (authResolution, error) {
+	if account, user, ok, err := lookupAuthenticatedUserFromAPIKey(r, store, !readOnly); err != nil {
 		return authResolution{}, err
 	} else if ok {
 		return authResolution{User: user, ServiceAccount: account}, nil
@@ -101,7 +109,7 @@ func resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.St
 		if err != nil {
 			return authResolution{}, err
 		}
-		localUser, err := applyLocalUserBindingsAtGeneration(r.Context(), user, store, &generation)
+		localUser, err := applyLocalUserBindingsAtGenerationMode(r.Context(), user, store, &generation, readOnly)
 		if err != nil {
 			return authResolution{}, err
 		}
@@ -112,9 +120,15 @@ func resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.St
 		if len(expectedLocalGeneration) > 0 {
 			expected = expectedLocalGeneration[0]
 		}
-		user, _, err := authenticatedUserFromLocalSession(r, store, expected)
-		if err != nil {
-			return authResolution{}, err
+		var user *AuthenticatedUser
+		var authErr error
+		if readOnly {
+			user, _, authErr = authenticatedUserFromLocalSessionReadOnly(r, store, expected)
+		} else {
+			user, _, authErr = authenticatedUserFromLocalSession(r, store, expected)
+		}
+		if authErr != nil {
+			return authResolution{}, authErr
 		}
 		return authResolution{User: user, AuthSettings: &settings, EntraGeneration: generation}, nil
 	}
@@ -129,7 +143,7 @@ func resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.St
 	if err != nil {
 		return authResolution{}, err
 	}
-	localUser, err := applyLocalUserBindingsAtGeneration(r.Context(), user, store, &generation)
+	localUser, err := applyLocalUserBindingsAtGenerationMode(r.Context(), user, store, &generation, readOnly)
 	if err != nil {
 		return authResolution{}, err
 	}
@@ -216,9 +230,9 @@ func trustedProxyRequestAllowed(r *http.Request, settings AuthSettings) bool {
 	return false
 }
 
-// requestSourceIP returns the immediate peer IP (r.RemoteAddr). Behind a
-// TLS-terminating proxy this is the proxy's address — exactly what the allowlist
-// should match. X-Forwarded-For is intentionally NOT trusted here (it is client-
+// requestSourceIP returns the immediate peer IP (r.RemoteAddr), or the
+// verified hop-0 OrigRemoteAddr when arriving over an authenticated 1-hop peer
+// tunnel. X-Forwarded-For is intentionally NOT trusted here (it is client-
 // controlled and would defeat the gate).
 // ipInTrustedProxyCIDRs reports whether ip falls in auth.trusted_proxy_cidrs
 // (CIDRs or bare IPs).
@@ -281,6 +295,16 @@ func parseForwardedHop(raw string) net.IP {
 }
 
 func requestSourceIP(r *http.Request) net.IP {
+	if r == nil {
+		return nil
+	}
+	if peer, ok := verifiedPeerFromContext(r.Context()); ok {
+		host := strings.TrimSpace(peer.OrigRemoteAddr)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		return net.ParseIP(strings.TrimSpace(host))
+	}
 	host := strings.TrimSpace(r.RemoteAddr)
 	if host == "" {
 		return nil
@@ -296,6 +320,10 @@ func applyLocalUserBindings(upstream *AuthenticatedUser, store storage.Store) (*
 }
 
 func applyLocalUserBindingsAtGeneration(ctx context.Context, upstream *AuthenticatedUser, store storage.Store, generation *int64) (*AuthenticatedUser, error) {
+	return applyLocalUserBindingsAtGenerationMode(ctx, upstream, store, generation, false)
+}
+
+func applyLocalUserBindingsAtGenerationMode(ctx context.Context, upstream *AuthenticatedUser, store storage.Store, generation *int64, readOnly bool) (*AuthenticatedUser, error) {
 	if upstream == nil {
 		return nil, fmt.Errorf("authentication required")
 	}
@@ -310,6 +338,12 @@ func applyLocalUserBindingsAtGeneration(ctx context.Context, upstream *Authentic
 		if errors.Is(err, sql.ErrNoRows) {
 			users, listErr := store.ListUsers(storage.UserFilter{Limit: 1})
 			if listErr == nil && len(users) == 0 {
+				if readOnly {
+					if !productionMode() {
+						return upstream, nil
+					}
+					return nil, fmt.Errorf("user is not onboarded")
+				}
 				return bootstrapFirstAdmin(ctx, upstream, store, generation)
 			}
 			return nil, fmt.Errorf("user is not onboarded")
@@ -337,7 +371,7 @@ func applyLocalUserBindingsAtGeneration(ctx context.Context, upstream *Authentic
 	local.LastSeenAt = &now
 	local.DisplayName = firstNonEmpty(upstream.DisplayName, local.DisplayName)
 	local.Email = firstNonEmpty(upstream.Email, local.Email)
-	if shouldUpdateUserIdentitySeen(local.ID, previousDisplayName, previousEmail, local.DisplayName, local.Email, now) {
+	if !readOnly && shouldUpdateUserIdentitySeen(local.ID, previousDisplayName, previousEmail, local.DisplayName, local.Email, now) {
 		local.UpdatedAt = now
 		var err error
 		fencedStore, fenced := store.(legacyInteractiveMutationStore)
@@ -551,6 +585,10 @@ func bootstrapAdminEnabled() bool {
 }
 
 func authenticatedUserFromAPIKey(r *http.Request, store storage.Store) (*AuthenticatedServiceAccount, *AuthenticatedUser, bool, error) {
+	return lookupAuthenticatedUserFromAPIKey(r, store, true)
+}
+
+func lookupAuthenticatedUserFromAPIKey(r *http.Request, store storage.Store, recordUsage bool) (*AuthenticatedServiceAccount, *AuthenticatedUser, bool, error) {
 	if store == nil {
 		return nil, nil, false, nil
 	}
@@ -574,9 +612,11 @@ func authenticatedUserFromAPIKey(r *http.Request, store storage.Store) (*Authent
 	if account.ExpiresAt != nil && !account.ExpiresAt.After(time.Now().UTC()) {
 		return nil, nil, false, fmt.Errorf("service account key is expired")
 	}
-	usedAt := time.Now().UTC()
-	if err := store.UpdateServiceAccountLastUsed(account.ID, usedAt); err == nil {
-		account.LastUsedAt = &usedAt
+	if recordUsage {
+		usedAt := time.Now().UTC()
+		if err := store.UpdateServiceAccountLastUsed(account.ID, usedAt); err == nil {
+			account.LastUsedAt = &usedAt
+		}
 	}
 	user := authenticatedUserFromServiceAccount(account)
 	return &AuthenticatedServiceAccount{ID: account.ID, Name: account.Name, Description: account.Description, Scopes: normalizeAuthenticatedServiceAccountScopes(account.Scopes)}, user, true, nil

@@ -10,12 +10,12 @@ test('[U12 U20] live run summary shows readable averaged throughput and observed
   await expect(shelf).toBeVisible()
   const summary = shelf.locator('[aria-label="Run summary"]')
   await expect(summary.locator('.command-metric-pill > span')).toHaveText([
-    'Observed / Target Load', 'Elapsed · remaining', 'Requests/s (10 s avg)', 'Transaction response (latest avg · P95)', 'Request error rate (run to date)',
+    'Observed / target load', 'Elapsed · remaining', 'Requests/s (10 s avg)', 'Transaction response (latest avg · P95)', 'Request error rate (run to date)',
   ])
   const tps = summary.locator('.command-metric-pill').filter({ hasText: 'Requests/s (10 s avg)' }).locator('strong')
   await expect(tps).toHaveText(/^[\d,]+\.\d$/)
   await expect.poll(async () => Number((await tps.innerText()).replace(/,/g, ''))).toBeGreaterThan(0)
-  const load = summary.locator('.command-metric-pill').filter({ hasText: 'Observed / Target Load' }).locator('strong')
+  const load = summary.locator('.command-metric-pill').filter({ hasText: 'Observed / target load' }).locator('strong')
   await expect(load).toHaveText('2 / 2 VU')
   for (const width of [1281, 1280, 932]) {
     await page.setViewportSize({ width, height: 900 })

@@ -48,7 +48,7 @@ func (tr *TestRunner) runtimeOverrideSecretAttemptActive(id string) bool {
 // attempts whose lease has already expired and schedules a one-shot recovery
 // for attempts created shortly before a controller restart.
 func (tr *TestRunner) scheduleRuntimeOverrideSecretAttemptReconciliation() {
-	if tr == nil || tr.secretAttemptStore == nil || !tr.beginRuntimeOverrideSecretRecovery() {
+	if tr == nil || tr.secretAttemptStore == nil || tr.runnerExecutionSlot() != 0 || !tr.beginRuntimeOverrideSecretRecovery() {
 		return
 	}
 	defer tr.endRuntimeOverrideSecretRecovery()
@@ -64,7 +64,7 @@ func (tr *TestRunner) scheduleRuntimeOverrideSecretAttemptReconciliation() {
 			continue
 		}
 		if !attempt.LeaseExpiresAt.After(now) {
-			if tr.holdsExecutionLeadership() {
+			if tr.holdsExecutionLeadership() && tr.runnerExecutionSlot() == 0 {
 				if err := tr.reconcileRuntimeOverrideSecretAttempt(attempt); err != nil {
 					slog.Warn("runtime credential provisioning recovery failed", "attempt_id", attempt.ID, "test_id", attempt.TestID, "error", err)
 					tr.scheduleRuntimeOverrideSecretAttempt(attempt.ID, now.Add(runtimeOverrideSecretRecoveryRetry))
@@ -82,7 +82,7 @@ func (tr *TestRunner) scheduleRuntimeOverrideSecretAttemptReconciliation() {
 }
 
 func (tr *TestRunner) scheduleRuntimeOverrideSecretAttempt(_ string, expiresAt time.Time) {
-	if tr == nil {
+	if tr == nil || tr.runnerExecutionSlot() != 0 {
 		return
 	}
 	delay := time.Until(expiresAt)
@@ -117,6 +117,9 @@ func (tr *TestRunner) scheduleRuntimeOverrideSecretAttempt(_ string, expiresAt t
 		tr.beginRuntimeOverrideSecretRecoveryLocked()
 		tr.secretRecovery.mu.Unlock()
 		defer tr.endRuntimeOverrideSecretRecovery()
+		if tr.runnerExecutionSlot() != 0 {
+			return
+		}
 		if !tr.holdsExecutionLeadership() {
 			// A follower keeps the sweep armed: leadership may move here
 			// without this process observing a term transition.
@@ -151,7 +154,7 @@ func (tr *TestRunner) stopRuntimeOverrideSecretAttemptReconciliation() {
 }
 
 func (tr *TestRunner) reconcileExpiredRuntimeOverrideSecretAttempts(now time.Time) error {
-	if tr == nil || tr.secretAttemptStore == nil {
+	if tr == nil || tr.secretAttemptStore == nil || tr.runnerExecutionSlot() != 0 {
 		return nil
 	}
 	if !tr.beginRuntimeOverrideSecretRecovery() {
@@ -223,7 +226,13 @@ func (tr *TestRunner) reconcileRuntimeOverrideSecretAttempt(record *storage.Runt
 		defer release()
 		names := append([]string(nil), record.SecretNames...)
 		sort.Strings(names)
-		tr.retireRuntimeOverrideSecretNames(record.ProjectID, names, "scenario", strings.TrimSpace(record.RefKey), attempt.AuditActor, "deferred_scenario_retirement", nil)
+		retireResourceType := "scenario"
+		retireTrigger := "deferred_scenario_retirement"
+		if strings.HasPrefix(strings.TrimSpace(record.Actor), "runtime-test-retirement:") {
+			retireResourceType = "test"
+			retireTrigger = "deferred_test_retirement"
+		}
+		tr.retireRuntimeOverrideSecretNames(record.ProjectID, names, retireResourceType, strings.TrimSpace(record.RefKey), attempt.AuditActor, retireTrigger, nil)
 		return tr.completeRuntimeOverrideSecretAttempt(attempt)
 	}
 	for _, name := range record.SecretNames {
@@ -239,7 +248,7 @@ func (tr *TestRunner) reconcileRuntimeOverrideSecretAttempt(record *storage.Runt
 		scenario, scripts, err := tr.scenarioStore.GetScenario(strings.TrimSpace(record.TestID))
 		if err == nil && scenario != nil {
 			tr.mu.RLock()
-			projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
+			projectID, singleProject := tr.storedScenarioProjectIDLocked(scenario, scripts)
 			tr.mu.RUnlock()
 			if singleProject && normalizeProjectID(projectID) == normalizeProjectID(record.ProjectID) {
 				if scenarioRuntimeCommitFingerprint(scenario, scripts) == strings.TrimSpace(record.CommitFingerprint) {

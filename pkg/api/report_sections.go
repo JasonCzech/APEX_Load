@@ -82,7 +82,9 @@ func reportSectionsForProfile(profile RunArchiveReportProfile) []reportSectionRe
 		}
 		seen[id] = struct{}{}
 		if renderer, ok := reportSectionRegistry[id]; ok {
-			sections = append(sections, renderer)
+			sections = append(sections, profile.definition.decorate(renderer))
+		} else if captured, ok := profile.definition.capturedSection(id); ok {
+			sections = append(sections, captured)
 		}
 	}
 	return sections
@@ -130,6 +132,15 @@ func pdfHeading(lines *[]string, heading string) {
 // appendPerformanceIntervalTable keeps a printable evidence sample in PDF and
 // Word instead of pointing the reader to another format for every timeline.
 func appendPerformanceIntervalTable(lines *[]string, timeline []RunArchiveSummaryPoint) {
+	appendPerformanceIntervalTableIn(lines, timeline, time.UTC)
+}
+
+// appendPerformanceIntervalTableIn is appendPerformanceIntervalTable with
+// its times in the report's zone, named in the column header.
+func appendPerformanceIntervalTableIn(lines *[]string, timeline []RunArchiveSummaryPoint, location *time.Location) {
+	if location == nil {
+		location = time.UTC
+	}
 	if len(timeline) == 0 {
 		*lines = append(*lines, "No interval timeline was captured for this run.", "")
 		return
@@ -153,14 +164,14 @@ func appendPerformanceIntervalTable(lines *[]string, timeline []RunArchiveSummar
 		indices = append(indices, index)
 	}
 	sort.Ints(indices)
-	*lines = append(*lines, "Representative intervals show start, peak throughput, slowest p95, and end.", "|Time (UTC)|VUsers|TPS|p95 ms|Error %|")
+	*lines = append(*lines, "Representative intervals show start, peak throughput, slowest p95, and end.", "|Time ("+reportZoneName(location)+")|VUsers|TPS|p95 ms|Error %|")
 	for _, index := range indices {
 		point := timeline[index]
 		p95 := "n/a"
 		if point.HasP95() {
 			p95 = fmt.Sprintf("%.0f", point.P95Ms)
 		}
-		*lines = append(*lines, fmt.Sprintf("|%s|%d|%.1f|%s|%.2f|", point.Timestamp.UTC().Format("02 Jan 15:04"), point.ActiveVUsers, point.TPS, p95, point.ErrorPct))
+		*lines = append(*lines, fmt.Sprintf("|%s|%d|%.1f|%s|%.2f|", point.Timestamp.In(location).Format("02 Jan 15:04"), point.ActiveVUsers, point.TPS, p95, point.ErrorPct))
 	}
 	*lines = append(*lines, "")
 }
@@ -391,6 +402,8 @@ func csvSLARows(write reportCSVWriteFunc, section string, rows []SLAComplianceRo
 			{"sla_ms", sla},
 			{"error_pct", formatCSVFloat(row.ErrorPct)},
 			{"result", row.Result},
+			{"result_kind", row.ResultKind},
+			{"result_status", slaRowResultStatus(row)},
 		}
 		for _, entry := range entries {
 			if err := write(section, row.Name, entry[0], entry[1]); err != nil {
@@ -490,7 +503,7 @@ func pdfTransactionResponseTimeSLALines(lines *[]string, rows []TransactionRespo
 	if len(rows) == 0 {
 		return
 	}
-	*lines = append(*lines, "Transaction response-time SLA (95% of successful samples required)")
+	*lines = append(*lines, "Transaction response-time SLA")
 	for _, row := range rows {
 		transaction := firstNonEmptyReportText(row.Transaction, "No named transaction observed")
 		*lines = append(*lines, fmt.Sprintf("- %s / %s: %d total, %d eligible, %d excluded errors, %d missed (%.2f%%); %.2f%% met, %.2f%% required; threshold %.0f ms - %s",
@@ -571,6 +584,14 @@ var reportSectionLabels = map[string]string{
 	"report_authorship":    "Report authorship",
 	"llm_performance":      "LLM inference performance",
 	"protocol_diagnostics": "Protocol diagnostics",
+	"insights":             "Insights",
+	"scalability":          "Scalability",
+	"targets":              "Targets",
+	// The dashboard-only cards' server renderings (report_sections_series.go).
+	"phases_timeline":         "Network phases over time",
+	"infrastructure_timeline": "Infrastructure over time",
+	"load_impact":             "Load impact",
+	"latency_distribution":    "Latency distribution",
 }
 
 // reportSectionTitle is a section's name, falling back to its id.
@@ -582,12 +603,22 @@ func reportSectionTitle(id string) string {
 }
 
 // reportApplicableSections is the profile's sections that apply to the run,
-// in order, and the names of those that do not.
+// in order, and the names of those that do not. A profile resolved from a
+// report definition first names the definition's blocks that have no server
+// rendering.
 func reportApplicableSections(profile RunArchiveReportProfile, d *runArchiveHTMLReportData) ([]reportSectionRenderer, []string) {
 	var applicable []reportSectionRenderer
 	var notCaptured []string
+	if profile.definition != nil {
+		notCaptured = append(notCaptured, profile.definition.NotCaptured...)
+	}
 	for _, section := range reportSectionsForProfile(profile) {
 		if section.Applies != nil && !section.Applies(d) {
+			// A definition's card may state a caveat instead (§1.6).
+			if caveat, ok := profile.definition.caveatSection(section); ok {
+				applicable = append(applicable, caveat)
+				continue
+			}
 			notCaptured = append(notCaptured, section.Label)
 			continue
 		}
@@ -625,6 +656,12 @@ var reportSectionApplies = map[string]func(d *runArchiveHTMLReportData) bool{
 	reportSectionBrowserFindings: func(d *runArchiveHTMLReportData) bool { return !d.BrowserFindingsView().NotCaptured },
 	reportSectionInteractionMap:  func(d *runArchiveHTMLReportData) bool { return !d.InteractionMapView().NotCaptured },
 	reportSectionJourneyRisk:     func(d *runArchiveHTMLReportData) bool { return !d.JourneyRiskView().NotCaptured },
+	// The generated root cause renders only where the page presents it
+	// (EX5.4): the project's root-cause gate is on or a saved analysis exists.
+	"rca":                    reportRootCauseApplies,
+	reportSectionInsights:    reportInsightsApply,
+	reportSectionScalability: reportScalabilityApply,
+	reportSectionTargets:     reportTargetsApply,
 }
 
 // buildReportSectionRegistry constructs the registry. Each entry ports the
@@ -648,6 +685,9 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("verdict"))
 			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation))
+			if d.Verdict.Note != "" {
+				*lines = append(*lines, "Note: "+d.Verdict.Note)
+			}
 			if d.AnalystAssessmentInVerdict() {
 				*lines = append(*lines, "Analyst assessment: "+d.Annotations.VerdictOverride+" - "+reportProvidedValue(d.Annotations.VerdictExplanation), "Assessment author: "+reportProvidedValue(d.Annotations.VerdictAuthor()))
 			}
@@ -657,18 +697,34 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := write("verdict", "", "status", d.Verdict.Status); err != nil {
 				return err
 			}
-			return write("verdict", "", "explanation", d.Verdict.Explanation)
+			if err := write("verdict", "", "explanation", d.Verdict.Explanation); err != nil {
+				return err
+			}
+			if d.Verdict.Note == "" {
+				return nil
+			}
+			return write("verdict", "", "note", d.Verdict.Note)
 		}})
 	add(reportSectionRenderer{ID: "official_outcome", Label: "Official Outcome",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("official_outcome"))
-			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation), "")
+			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation))
+			if d.Verdict.Note != "" {
+				*lines = append(*lines, "Note: "+d.Verdict.Note)
+			}
+			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
 			if err := write("official_outcome", "", "status", d.Verdict.Status); err != nil {
 				return err
 			}
-			return write("official_outcome", "", "explanation", d.Verdict.Explanation)
+			if err := write("official_outcome", "", "explanation", d.Verdict.Explanation); err != nil {
+				return err
+			}
+			if d.Verdict.Note == "" {
+				return nil
+			}
+			return write("official_outcome", "", "note", d.Verdict.Note)
 		}})
 
 	// --- Overviews ---------------------------------------------------------
@@ -688,17 +744,29 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					*lines = append(*lines, fmt.Sprintf("%s: %d records, %d errors, p95 %.1f ms%s, average %s/s", reportPopulationLabel(key), population.Transactions, population.Errors, population.P95Ms, reportPercentileQualitySuffix(population.PercentileQuality), reportPopulationRate(population.AverageRate)))
 				}
 			}
+			// The page's KPI tiles, from the report's one KPI list (EX5.1).
+			kpis := reportExportKPISet(report)
 			headline := reportHeadline(report)
+			scopeLabel := "whole run"
+			if isScopedReport(report) {
+				scopeLabel = "filtered window"
+			}
 			*lines = append(*lines,
 				fmt.Sprintf("Archive records: %s", formatPDFInt(report.Overview.Transactions)),
-				"Headline metrics: "+headline.Label,
-				fmt.Sprintf("Error rate: %s (%s of %s)", formatReportPercentage(headline.ErrorPct), formatPDFInt(headline.Errors), formatPDFInt(headline.Transactions)),
-				fmt.Sprintf("P95 latency: %s%s; average %s (min %.1f ms / max %.1f ms)", formatReportMs(headline.P95Ms), reportPercentileQualitySuffix(headline.PercentileQuality), formatReportMs(headline.AvgResponseMs), headline.MinResponseMs, headline.MaxResponseMs),
-				fmt.Sprintf("Peak TPS (attempts/s): %.1f", headline.PeakTPS),
-				fmt.Sprintf("Peak active VUsers: %s", formatPDFInt(report.Overview.PeakActiveVUsers)),
+				"Headline metrics: "+kpis.Label+" · "+scopeLabel,
+				fmt.Sprintf("Error rate: %s (%s of %s)", kpis.Tile(reportKPIErrorRate).Value, formatPDFInt(kpis.Errors), formatPDFInt(kpis.Count)),
 			)
+			for _, tile := range kpis.Tiles() {
+				if tile.ID == reportKPIErrorRate {
+					continue
+				}
+				*lines = append(*lines, fmt.Sprintf("%s: %s%s", tile.Label, tile.Value, reportPercentileQualitySuffix(tile.Quality)))
+			}
+			if headline.Transactions > 0 {
+				*lines = append(*lines, fmt.Sprintf("Response range: %.1f ms to %.1f ms", headline.MinResponseMs, headline.MaxResponseMs))
+			}
 			if report.Overview.PeakTargetTPS > 0 {
-				*lines = append(*lines, fmt.Sprintf("Peak target TPS: %.1f", report.Overview.PeakTargetTPS))
+				*lines = append(*lines, "Peak throughput target: "+formatReportMetric("/s", report.Overview.PeakTargetTPS, true))
 			}
 			*lines = append(*lines, "")
 		}
@@ -736,7 +804,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					return err
 				}
 			}
-			return nil
+			return csvKPIRows(write, report)
 		}
 	}
 	add(reportSectionRenderer{ID: "executive_overview", Label: "Executive Overview",
@@ -751,6 +819,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			pdfSLALines(lines, d.SLARows)
 			pdfTransactionResponseTimeSLALines(lines, d.TransactionResponseTimeSLAResults)
 			pdfTransactionSLARuleLines(lines, d.TransactionRuleResults)
+			pdfMetricSLALines(lines, d.MetricSLAs, false)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -760,7 +829,10 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := csvTransactionResponseTimeSLARows(write, "sla", d.TransactionResponseTimeSLAResults); err != nil {
 				return err
 			}
-			return csvTransactionSLARules(write, "sla", d.TransactionRuleResults)
+			if err := csvTransactionSLARules(write, "sla", d.TransactionRuleResults); err != nil {
+				return err
+			}
+			return csvMetricSLARows(write, "sla", reportArchiveMetricSLAResults(d.Report))
 		}})
 	add(reportSectionRenderer{ID: "sla_detail", Label: "SLA Compliance",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
@@ -768,6 +840,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			pdfSLALines(lines, d.SLARows)
 			pdfTransactionResponseTimeSLALines(lines, d.TransactionResponseTimeSLAResults)
 			pdfTransactionSLARuleLines(lines, d.TransactionRuleResults)
+			pdfMetricSLALines(lines, d.MetricSLAs, true)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -777,7 +850,10 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := csvTransactionResponseTimeSLARows(write, "sla", d.TransactionResponseTimeSLAResults); err != nil {
 				return err
 			}
-			return csvTransactionSLARules(write, "sla", d.TransactionRuleResults)
+			if err := csvTransactionSLARules(write, "sla", d.TransactionRuleResults); err != nil {
+				return err
+			}
+			return csvMetricSLARows(write, "sla", reportArchiveMetricSLAResults(d.Report))
 		}})
 
 	// --- Performance graphs ------------------------------------------------
@@ -787,7 +863,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			for _, chart := range reportDocumentChartSpecs(d.Report) {
 				*lines = append(*lines, reportDocumentChartMarker+chart.ID)
 			}
-			appendPerformanceIntervalTable(lines, d.Report.SummaryTimeline)
+			appendPerformanceIntervalTableIn(lines, d.Report.SummaryTimeline, reportTimeLocation(d.Report))
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
 			return csvNote(write, "graphs", "Time-series graphs are available in the HTML report; see summary_timeline rows for the underlying data.")
@@ -1147,21 +1223,25 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 
 	// --- Actions -----------------------------------------------------------
 	add(reportSectionRenderer{ID: "actions", Label: "Action Summary",
+		// PDF and CSV list the same population's rows as the HTML and the
+		// page's group breakdown (reportPopulationActions, EX5.1).
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
-			if len(d.Report.ByAction) == 0 {
+			actions, _ := reportPopulationActions(d.Report)
+			if len(actions) == 0 {
 				pdfHeading(lines, reportSectionTitle("actions"))
 				*lines = append(*lines, "No action-level archive data was recorded.", "")
 				return
 			}
-			appendPDFStatsSection(lines, "Top actions", d.Report.ByAction, 12)
+			appendPDFStatsSection(lines, "Top actions", actions, 12)
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
-			names := sortedArchiveReportStatKeys(d.Report.ByAction)
+			actions, _ := reportPopulationActions(d.Report)
+			names := sortedArchiveReportStatKeys(actions)
 			if len(names) == 0 {
 				return csvNote(write, "action", "No action-level archive data was recorded.")
 			}
 			for _, action := range names {
-				if err := writeArchiveReportStatsCSVRows(write, "action", action, d.Report.ByAction[action]); err != nil {
+				if err := writeArchiveReportStatsCSVRows(write, "action", action, actions[action]); err != nil {
 					return err
 				}
 			}
@@ -1176,6 +1256,19 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 
 	// --- Time anatomy ------------------------------------------------------
 	add(reportSectionRenderer{ID: "time_anatomy", PDF: timeAnatomyPDF, CSV: timeAnatomyCSV})
+
+	// --- Computed once for the page (PT2.5, PT2.15, PT2.16) -----------------
+	// Server-only blocks (export track §1.4): no built-in profile declares
+	// them; report definitions place them.
+	add(reportSectionRenderer{ID: reportSectionInsights, PDF: insightsPDF, CSV: insightsCSV})
+	add(reportSectionRenderer{ID: reportSectionScalability, PDF: scalabilityPDF, CSV: scalabilityCSV})
+	add(reportSectionRenderer{ID: reportSectionTargets, PDF: targetsPDF, CSV: targetsCSV})
+	// The dashboard-only cards' server renderings (owner decision
+	// 2026-12-07): like the computed sections, no built-in profile declares
+	// them; report definitions place them through the cards' fallbacks.
+	for _, section := range reportSeriesSections() {
+		reg[section.ID] = section
+	}
 
 	// --- Network phases ----------------------------------------------------
 	add(reportSectionRenderer{ID: "network_phases", Label: "Network Phase Breakdown",
@@ -1277,7 +1370,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			*lines = append(*lines,
 				fmt.Sprintf("CPU process: %.1f%%", peaks.CPUProcessPct),
 				fmt.Sprintf("Memory process: %.1f MB", peaks.MemProcessMB),
-				fmt.Sprintf("Network sent/received: %.1f / %.1f Kbps", peaks.NetSentKbps, peaks.NetRecvKbps),
+				fmt.Sprintf("Network sent/received peak: %.1f / %.1f KB/s", peaks.NetSentKbps, peaks.NetRecvKbps),
 				"")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {

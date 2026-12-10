@@ -53,6 +53,22 @@
   border: 1px solid var(--border);
   border-radius: var(--radius, 8px);
   background: var(--bg-surface, var(--bg-secondary));
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pp-row.is-clickable,
+.pp-row[role='button'] {
+  cursor: pointer;
+}
+
+.pp-row.is-clickable:hover,
+.pp-row[role='button']:hover {
+  background: var(--bg-hover);
+}
+
+.pp-row.is-inspected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-surface, var(--bg-secondary)));
 }
 
 .pp-row-main {
@@ -231,7 +247,7 @@
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: var(--shadow-elevated, 0 20px 60px rgba(0, 0, 0, 0.4));
+  box-shadow: var(--shadow-md);
   animation: ppModalIn 0.16s ease-out;
 }
 .ux-dialog-layer .pp-modal {
@@ -291,7 +307,7 @@
   letter-spacing: var(--label-tracking, 0.04em);
   color: var(--text-secondary);
 }
-.pp-field input,
+.pp-field input:not([type="checkbox"]):not([type="radio"]),
 .pp-field select,
 .pp-field textarea {
   width: 100%;
@@ -493,7 +509,7 @@
   width: auto;
   padding: 0;
 }
-@media (max-width: 720px) {
+@media (max-width: 820px) {
   .pp-entry-head {
     display: none;
   }

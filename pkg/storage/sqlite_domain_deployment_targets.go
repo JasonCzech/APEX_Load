@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -108,17 +109,40 @@ func (s *SQLiteStore) listAllowedExecutionTargetIDs(domainID string) ([]string, 
 // write explicit rather than letting a stale client clobber a target someone
 // else created in the meantime.
 func (s *SQLiteStore) UpsertDomainDeploymentTargetIfUnchanged(target *DomainDeploymentTarget, expectedUpdatedAt time.Time) (bool, error) {
+	held, saved, err := s.upsertDomainDeploymentTargetIfUnchangedInternal(context.Background(), target, expectedUpdatedAt, "", 0, false)
+	if !held && err == nil {
+		return false, nil
+	}
+	return saved, err
+}
+
+// UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld writes the target under
+// optimistic concurrency while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, target *DomainDeploymentTarget, expectedUpdatedAt time.Time) (bool, bool, error) {
+	return s.upsertDomainDeploymentTargetIfUnchangedInternal(ctx, target, expectedUpdatedAt, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) upsertDomainDeploymentTargetIfUnchangedInternal(ctx context.Context, target *DomainDeploymentTarget, expectedUpdatedAt time.Time, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
 	if target == nil {
-		return false, errors.New("deployment target is required")
+		return false, false, errors.New("deployment target is required")
 	}
 	if err := target.Validate(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	tx, err := s.db.Begin()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
 
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
@@ -126,53 +150,59 @@ func (s *SQLiteStore) UpsertDomainDeploymentTargetIfUnchanged(target *DomainDepl
 	// created_at is read here, in the same statement as the concurrency token,
 	// rather than re-read after commit: a post-commit read that fails would
 	// leave the caller holding a wrong CreatedAt with no error to notice.
-	err = tx.QueryRow(`SELECT updated_at, CAST(updated_at AS TEXT), created_at FROM domain_deployment_targets WHERE domain_id = ?`,
+	err = tx.QueryRowContext(ctx, `SELECT updated_at, CAST(updated_at AS TEXT), created_at FROM domain_deployment_targets WHERE domain_id = ?`,
 		target.DomainID).Scan(&currentUpdatedAt, &currentUpdatedRaw, &currentCreatedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if !expectedUpdatedAt.IsZero() {
 			// The caller believed a target existed; it does not (or was
 			// deleted). Refuse rather than resurrect it under stale intent.
-			return false, nil
+			return true, false, nil
 		}
 		now := localVersionTimestamp()
 		target.CreatedAt, target.UpdatedAt = now, now
-		if _, err := tx.Exec(`INSERT INTO domain_deployment_targets (
+		if _, err := tx.ExecContext(ctx, `INSERT INTO domain_deployment_targets (
 				domain_id, provider, default_cluster_id, default_execution_target_id, updated_by_subject, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			target.DomainID, target.Provider, nullableClusterID(target.DefaultClusterID),
 			nullableExecutionTargetID(target.DefaultExecutionTargetID), target.UpdatedBySubject, target.CreatedAt, target.UpdatedAt); err != nil {
-			return false, err
+			return true, false, err
 		}
 		if err := replaceAllowedExecutionTargetsTx(tx, target.DomainID, target.AllowedExecutionTargetIDs); err != nil {
-			return false, err
+			return true, false, err
 		}
-		return true, tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return false, false, err
+		}
+		return true, true, nil
 	case err != nil:
-		return false, err
+		return true, false, err
 	}
 
 	if expectedUpdatedAt.IsZero() || !currentUpdatedAt.Equal(expectedUpdatedAt) {
-		return false, nil
+		return true, false, nil
 	}
 	target.UpdatedAt = localVersionTimestamp()
-	result, err := tx.Exec(`UPDATE domain_deployment_targets SET
+	result, err := tx.ExecContext(ctx, `UPDATE domain_deployment_targets SET
 			provider = ?, default_cluster_id = ?, default_execution_target_id = ?, updated_by_subject = ?, updated_at = ?
 		WHERE domain_id = ? AND CAST(updated_at AS TEXT) = ?`,
 		target.Provider, nullableClusterID(target.DefaultClusterID), nullableExecutionTargetID(target.DefaultExecutionTargetID), target.UpdatedBySubject,
 		target.UpdatedAt, target.DomainID, currentUpdatedRaw)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return false, err
+		return true, false, err
 	}
 	if err := replaceAllowedExecutionTargetsTx(tx, target.DomainID, target.AllowedExecutionTargetIDs); err != nil {
-		return false, err
+		return true, false, err
 	}
 	target.CreatedAt = currentCreatedAt
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
 }
 
 // nullableClusterID keeps default_cluster_id NULL rather than ” so the
@@ -217,18 +247,41 @@ func replaceAllowedExecutionTargetsTx(tx *storeTx, domainID string, targetIDs []
 // allowed: removing a constraint can only widen what a pool may do, so it can
 // never put an existing pool into a conflicting state.
 func (s *SQLiteStore) DeleteDomainDeploymentTarget(domainID string) error {
-	tx, err := s.db.Begin()
+	_, err := s.deleteDomainDeploymentTargetInternal(context.Background(), domainID, "", 0, false)
+	return err
+}
+
+// DeleteDomainDeploymentTargetIfLeaseHeld removes a domain deployment target
+// while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) DeleteDomainDeploymentTargetIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, domainID string) (bool, error) {
+	return s.deleteDomainDeploymentTargetInternal(ctx, domainID, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) deleteDomainDeploymentTargetInternal(ctx context.Context, domainID, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM domain_execution_target_allowlist WHERE domain_id = ?`, strings.TrimSpace(domainID)); err != nil {
-		return err
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
 	}
-	if _, err := tx.Exec(`DELETE FROM domain_deployment_targets WHERE domain_id = ?`, strings.TrimSpace(domainID)); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM domain_execution_target_allowlist WHERE domain_id = ?`, strings.TrimSpace(domainID)); err != nil {
+		return true, err
 	}
-	return tx.Commit()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM domain_deployment_targets WHERE domain_id = ?`, strings.TrimSpace(domainID)); err != nil {
+		return true, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ListFleetPoolsForDomain backs the conflict report shown when a superuser

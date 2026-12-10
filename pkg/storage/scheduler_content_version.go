@@ -54,7 +54,13 @@ func sqliteSchedulerContentTriggers() []sqliteNamedTrigger {
 	for _, table := range tables {
 		for _, operation := range []string{"INSERT", "UPDATE", "DELETE"} {
 			trigger := "apexload_scheduler_content_" + table + "_" + operation
-			query := "CREATE TRIGGER IF NOT EXISTS " + trigger + " AFTER " + operation + " ON " + table +
+			// An UPDATE that changes no column (a lock-only no-op update) is
+			// no content change.
+			when := ""
+			if operation == "UPDATE" {
+				when = " WHEN " + rowChangedSQL(storeDialectSQLite, baselineRevisionColumnsOf(table))
+			}
+			query := "CREATE TRIGGER IF NOT EXISTS " + trigger + " AFTER " + operation + " ON " + table + when +
 				" BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"
 			triggers = append(triggers, sqliteNamedTrigger{name: trigger, table: table, operation: operation, sql: query})
 		}
@@ -90,12 +96,15 @@ func postgresSchedulerContentRevisionFunctionSQL() string {
 	// marker coalesces those callbacks (including callbacks from several tracked
 	// tables) into one revision update per transaction. The custom setting is
 	// transaction-local, and comparing the XID also remains safe if a connection
-	// happens to retain an empty/reset setting between pooled transactions.
+	// happens to retain an empty/reset setting between pooled transactions. An
+	// UPDATE that changes no column of its row (a lock-only no-op update) is
+	// no content change and bumps nothing.
 	return `CREATE OR REPLACE FUNCTION apexload_bump_scheduler_content_revision()
 		RETURNS TRIGGER AS $body$
 		DECLARE
 			current_xid TEXT := pg_current_xact_id()::text;
 		BEGIN
+			` + postgresRowUnchangedReturnSQL(schedulerContentRevisionTables()) + `
 			IF current_setting('apexload.scheduler_content_revision_xid', true) IS DISTINCT FROM current_xid THEN
 				UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1;
 				PERFORM set_config('apexload.scheduler_content_revision_xid', current_xid, true);

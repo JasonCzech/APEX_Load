@@ -16,6 +16,13 @@ import (
 )
 
 func (s *Server) handleStartRecording(w http.ResponseWriter, r *http.Request) {
+	// Scale-out keeps the proxy recorder on the primary slot. Without it every
+	// controller, HA followers included, serves the recorder as before.
+	if s != nil && !s.bridgeMode && s.runner != nil {
+		if !requireScaleOutPrimaryLeader(s, w) {
+			return
+		}
+	}
 	var req struct {
 		Name                  string   `json:"name"`
 		ProjectID             string   `json:"project_id,omitempty"`
@@ -448,8 +455,34 @@ func (s *Server) handleRecorderStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	browserActive := s.browserRecording.Active()
-	if browserActive != nil && projectID != "" && normalizeProjectID(browserActive.ProjectID) != normalizeProjectID(projectID) {
-		browserActive = nil
+	if browserActive != nil {
+		if projectID != "" && normalizeProjectID(browserActive.ProjectID) != normalizeProjectID(projectID) {
+			browserActive = nil
+		} else if !s.requestCanViewProjectPayload(r, browserActive.ProjectID) {
+			browserActive = nil
+		}
+	}
+	if browserActive == nil && s.scaleOutEnabled {
+		for _, candidate := range s.listPeerBrowserRecordings(r.Context(), projectID) {
+			if candidate == nil {
+				continue
+			}
+			if candidate.Status != BrowserRecordingActive && candidate.Status != BrowserRecordingPaused {
+				continue
+			}
+			if projectID != "" && normalizeProjectID(candidate.ProjectID) != normalizeProjectID(projectID) {
+				continue
+			}
+			if !s.requestCanViewProjectPayload(r, candidate.ProjectID) {
+				continue
+			}
+			if browserActive == nil || candidate.StartedAt.After(browserActive.StartedAt) {
+				browserActive = candidate
+			}
+		}
+	}
+	if browserActive != nil && (browserActive.ScrubSensitive || !s.canExportRawRecording(r, browserActive.ProjectID)) {
+		browserActive = recordbridge.SanitizeBrowserRecordingSessionForResponse(browserActive)
 	}
 	localClient := s.recorderClientIsLocal(r)
 	resp := map[string]any{
@@ -460,7 +493,7 @@ func (s *Server) handleRecorderStatus(w http.ResponseWriter, r *http.Request) {
 		"browser": map[string]any{
 			"availability": s.browserRecordingAvailability(),
 			"active":       browserActive,
-			"install":      s.browserInstall.snapshot(),
+			"install":      s.aggregateBrowserRecorderInstall(r.Context(), s.browserInstall.snapshot()),
 		},
 	}
 	// The CA file's path is only useful, and only shown, to a browser on the
@@ -516,6 +549,9 @@ func recorderProxyAvailability(proxy recorder.ProxyState, localClient bool) map[
 func (s *Server) recorderClientIsLocal(r *http.Request) bool {
 	if s.desktopMode {
 		return true
+	}
+	if _, forwarded := verifiedPeerFromContext(r.Context()); forwarded {
+		return false
 	}
 	if !recorderHostIsLoopback(r.RemoteAddr) || !recorderHostIsLoopback(r.Host) {
 		return false

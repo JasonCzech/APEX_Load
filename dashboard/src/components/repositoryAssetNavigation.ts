@@ -1,4 +1,4 @@
-import { sharedAssetsHref } from './sharedAssetsNavigation'
+import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
 
 /** A pool belongs to a project; never carry another project's application/release. */
 export function repositoryDataPoolHref(poolId: string, projectId: string, origin: string) {
@@ -10,5 +10,5 @@ export function repositoryDataPoolHref(poolId: string, projectId: string, origin
       if (value) scope.set(field, value)
     }
   }
-  return sharedAssetsHref('test-data', poolId, `#/repository?${scope}`)
+  return sharedAssetsHrefWithReturn('test-data', `#/repository?${scope}`, poolId)
 }

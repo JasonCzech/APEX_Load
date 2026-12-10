@@ -1,7 +1,5 @@
 package api
 
-import "github.com/jasonczech/apexload/pkg/internal/importreview"
-
 import (
 	"context"
 	"crypto/rand"
@@ -22,9 +20,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/buildinfo"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/internal/importreview"
 	"github.com/jasonczech/apexload/pkg/runcontract"
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -38,12 +38,114 @@ func (s *Server) requireExecutionLeader(w http.ResponseWriter) bool {
 	if s.isExecutionLeader() {
 		return true
 	}
-	writeError(w, http.StatusServiceUnavailable, "this controller replica is not the active execution leader; retry against the active controller")
+	writeNotExecutionLeader(w, "", nil)
 	return false
 }
 
-func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
+func (s *Server) requirePrimaryExecutionLeader(w http.ResponseWriter) bool {
 	if !s.requireExecutionLeader(w) {
+		return false
+	}
+	if s != nil && s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		writeOwnerSlotMismatchConflict(w, errPrimarySlotRequired.Error())
+		return false
+	}
+	return true
+}
+
+func (s *Server) scaleOutPrimaryFencingEnabled() bool {
+	return s != nil && s.scaleOutEnabled && s.runner != nil && s.runner.durableExecutionFence
+}
+
+func requireScaleOutPrimaryLeader(s *Server, w http.ResponseWriter) bool {
+	if s == nil || !s.scaleOutEnabled {
+		return true
+	}
+	return s.requirePrimaryExecutionLeader(w)
+}
+
+func captureScaleOutPrimaryTermForHandler(s *Server, w http.ResponseWriter) (executionLeaseTerm, bool) {
+	if s == nil || s.runner == nil {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return executionLeaseTerm{}, false
+	}
+	term, termErr := s.runner.captureExecutionLeaseTerm()
+	if termErr != nil {
+		writeNotExecutionLeader(w, "", termErr)
+		return executionLeaseTerm{}, false
+	}
+	return term, true
+}
+
+func writeScaleOutFencedMutationNotHeld(w http.ResponseWriter) {
+	writeNotExecutionLeader(w, "", errNotExecutionLeader)
+}
+
+func (s *Server) testStatusForRoutingError(id string) string {
+	if s == nil || s.runner == nil {
+		return ""
+	}
+	if test, ok := s.runner.GetTestSummary(id); ok && test != nil {
+		return test.Status
+	}
+	return ""
+}
+
+func writeControlSlotOrLeaderError(w http.ResponseWriter, defaultStatus int, err error) {
+	switch {
+	case errors.Is(err, errNotExecutionLeader):
+		writeNotExecutionLeader(w, "", err)
+	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
+		writeOwnerSlotMismatchConflict(w, err.Error())
+	default:
+		writeError(w, defaultStatus, err.Error())
+	}
+}
+
+// notExecutionLeaderMessage is requireExecutionLeader's answer.
+const notExecutionLeaderMessage = "this controller replica is not the active execution leader; retry against the active controller"
+
+const (
+	// notExecutionLeaderCode is the machine-readable code of every answer a
+	// replica that is not the admitted execution leader (a follower, or the
+	// lease holder still recovering) gives a request only the leader serves.
+	notExecutionLeaderCode = "not_execution_leader"
+	// notExecutionLeaderRetryAfterSeconds is that answer's Retry-After: a
+	// retry may reach the leader behind the same address, and a takeover
+	// admits its leader within seconds of acquiring the lease.
+	notExecutionLeaderRetryAfterSeconds = 1
+)
+
+// writeNotExecutionLeader answers a request this replica refuses because it
+// is not the admitted execution leader (HA-11): 503 with Retry-After and code
+// not_execution_leader, so a client can tell it from a server fault, plus
+// test_id when one is given. It is a designed refusal, not an error: the
+// access log records it at INFO with its code (accessLogLevel), never as an
+// internal server error. cause is the error that ended the request, or nil
+// for a plain leader check. A cause that says more than errNotExecutionLeader
+// (a fenced write refused for an expired or unclaimed execution epoch, which
+// can also happen on the leader) is logged at INFO, scrubbed, under the
+// request's ref, so the client's generic answer can be traced; otherwise the
+// line is DEBUG.
+func writeNotExecutionLeader(w http.ResponseWriter, testID string, cause error) {
+	ref := errorReferenceFor(w)
+	if cause != nil && cause.Error() != errNotExecutionLeader.Error() {
+		slog.Info("refused a request only the execution leader serves", "ref", ref, "code", notExecutionLeaderCode,
+			"detail", scrub.Value(cause.Error(), scrub.Policy{}))
+	} else {
+		slog.Debug("refused a request only the execution leader serves: this controller is not the admitted execution leader",
+			"ref", ref, "code", notExecutionLeaderCode)
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(notExecutionLeaderRetryAfterSeconds))
+	body := map[string]string{"error": notExecutionLeaderMessage, "code": notExecutionLeaderCode}
+	if testID != "" {
+		body["test_id"] = testID
+	}
+	writeJSON(w, http.StatusServiceUnavailable, body)
+}
+
+func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req CreateTestRequest
@@ -113,7 +215,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "analysis policy store unavailable")
 			return
 		}
-		if errors.Is(err, errRunPolicyConfiguration) {
+		if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, errSlotPlacementConflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -136,6 +238,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.create", "success", "test", test.ID, test.ProjectID, map[string]any{"name": test.Name, "status": test.Status})
 	markAuthoringReceiptVersion(w, receipt)
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	response := maskManagedTest(test)
 	if response != nil {
 		response.IgnoredRuntimeFields = ignoredRuntimeFields
@@ -221,7 +324,7 @@ func (s *Server) handlePreflightTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "analysis policy store unavailable")
 			return
 		}
-		if errors.Is(err, errRunPolicyConfiguration) {
+		if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, errSlotPlacementConflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -262,9 +365,11 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 		limit:         limit,
 		offset:        offset,
 	})
+	masked := maskManagedTests(tests)
+	s.decorateManagedTestsScaleOut(r.Context(), masked...)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tests":   maskManagedTests(tests),
-		"count":   len(tests),
+		"tests":   masked,
+		"count":   len(masked),
 		"total":   total,
 		"limit":   limit,
 		"offset":  offset,
@@ -354,7 +459,9 @@ func (s *Server) handleGetTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, maskManagedTestWithOptions(test, opts))
+	masked := maskManagedTestWithOptions(test, opts)
+	s.decorateManagedTestsScaleOut(r.Context(), masked)
+	writeJSON(w, http.StatusOK, masked)
 }
 
 func (s *Server) handleGetTestManifest(w http.ResponseWriter, r *http.Request) {
@@ -470,39 +577,40 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		if errors.Is(err, errStartAdmissionEvidenceStale) || retryableStartSecretRequirement(err) {
-			w.Header().Set("Retry-After", "1")
-			// The client gets the retry guidance. Underlying provider or storage
-			// failures are hidden from it and logged under the ref; a pure
-			// admission race is a designed retry with nothing more to log.
-			ref := errorReferenceFor(w)
-			clientMessage := err.Error()
-			var requirementErr *startSecretRequirementError
-			if errors.As(err, &requirementErr) {
-				clientMessage = requirementErr.Error()
-				if requirementErr.cause != nil {
-					ref = logServerError(w, http.StatusServiceUnavailable, requirementErr.cause, "code", "start_admission_temporarily_unavailable", "test_id", id)
-				}
-			} else if errors.Is(err, errStartAdmissionEvidenceStale) {
-				if errors.Is(err, errRunPolicyStoreUnavailable) {
-					clientMessage = "analysis policy store unavailable"
-				} else {
-					clientMessage = errStartAdmissionEvidenceStale.Error()
-				}
-				if err != errStartAdmissionEvidenceStale {
-					ref = logServerError(w, http.StatusServiceUnavailable, err, "code", "start_admission_temporarily_unavailable", "test_id", id)
-				}
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
+		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+			if slotMismatchShouldStampHeader(s.runner, s.testStatusForRoutingError(id)) {
+				writeOwnerSlotMismatchConflict(w, err.Error())
+			} else {
+				writeError(w, http.StatusConflict, err.Error())
 			}
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"error":   clientMessage,
-				"code":    "start_admission_temporarily_unavailable",
-				"test_id": id,
-				"ref":     ref,
-			})
 			return
 		}
 		if errors.Is(err, errPreparationInProgress) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_in_progress", "test_id": id})
+			return
+		}
+		if errors.Is(err, errPreparationAbortedTermRotation) {
+			// Final for this preparation (its ready loop fails it): no
+			// Retry-After. A new preparation can be created.
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_aborted_term_rotation", "test_id": id})
+			return
+		}
+		if errors.Is(err, errNoUsableGenerator) {
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
+		if errors.Is(err, errNotExecutionLeader) {
+			// The term this start captured ended while it was evaluated (a
+			// rotation, an idle term release, a lost lease): not a bad request.
+			writeExecutionTermEnded(w, s.runner.leadership, id)
+			return
+		}
+		if errors.Is(err, errSlotPlacementConflict) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -513,15 +621,26 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {
 	case "PENDING":
 		details := map[string]any{"status": test.Status, "pending_reason": test.PendingReason, "queue_position": test.QueuePosition}
 		s.recordAuditEvent(r, "test.start", "pending", "test", id, test.ProjectID, details)
-		s.recordAuditEvent(r, "capacity.fair_share.defer", "blocked", "test", id, test.ProjectID, details)
+		deferAction := "capacity.fair_share.defer"
+		pendingMsg := "test queued until project capacity is available"
+		if strings.Contains(strings.ToLower(strings.TrimSpace(test.PendingReason)), "controller capacity") {
+			deferAction = "controller_scaleout.capacity.defer"
+			pendingMsg = test.PendingReason
+		} else if reason := strings.TrimSpace(test.PendingReason); reason != "" {
+			pendingMsg = reason
+		}
+		s.recordAuditEvent(r, deferAction, "blocked", "test", id, test.ProjectID, details)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":  "pending",
-			"test_id": id,
-			"message": "test queued until project capacity is available",
+			"status":         "pending",
+			"test_id":        id,
+			"pending_reason": test.PendingReason,
+			"message":        pendingMsg,
+			"test":           maskManagedTest(test),
 		})
 		return
 	case "INITIALIZING":
@@ -578,6 +697,9 @@ func (s *Server) waitForStartResponseState(id string) (*ManagedTest, bool) {
 		if !ok {
 			return nil, false
 		}
+		if s.runner != nil && s.runner.scaleOutEnabled && test.executionSlot != s.runner.runnerExecutionSlot() && managedTestEffectivePlacementState(test) == "in_window" {
+			return test, true
+		}
 		if test.Status != "INITIALIZING" || time.Now().After(deadline) {
 			return test, true
 		}
@@ -624,34 +746,96 @@ func browserDensityGateAuditDetails(advisory *CapacityAdvisory) map[string]any {
 	return details
 }
 
+func (s *Server) writeComparisonBaselineError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNotExecutionLeader) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
+	if errors.Is(err, errPrimarySlotRequired) {
+		writeOwnerSlotMismatchConflict(w, err.Error())
+		return
+	}
+	if errors.Is(err, errWrongExecutionSlot) || strings.Contains(err.Error(), "post-window completed placement state") {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if strings.Contains(err.Error(), "test not found") {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
+}
+
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handlePinComparisonBaseline(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, err := s.runner.PinComparisonBaseline(id)
 	if err != nil {
-		if strings.Contains(err.Error(), "test not found") {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.writeComparisonBaselineError(w, err)
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.pin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, err := s.runner.UnpinComparisonBaseline(id)
 	if err != nil {
-		if strings.Contains(err.Error(), "test not found") {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.writeComparisonBaselineError(w, err)
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.unpin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
+}
+
+// runStopRecordRetryMessage is the client message of a stop, abort or CI
+// abort answered 503 because the run's interrupted hold, or who stopped a
+// held run, could not be recorded yet.
+const runStopRecordRetryMessage = "the run's interrupted hold or who stopped it could not be recorded yet; retry the request"
+
+// writeRunStopRecordRetry answers a stop, abort or CI abort that failed with
+// errRunAdoptionHoldStopRetry: 503 with Retry-After and code
+// run_stop_record_retry. The store's failure is logged under the ref, never
+// sent to the client; prefix (the CI abort's "failed to abort CI run: ")
+// leads the generic message.
+func writeRunStopRecordRetry(w http.ResponseWriter, prefix string, err error) {
+	w.Header().Set("Retry-After", "5")
+	ref := logServerError(w, http.StatusServiceUnavailable, err, "code", "run_stop_record_retry")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+		"error": prefix + runStopRecordRetryMessage,
+		"code":  "run_stop_record_retry",
+		"ref":   ref,
+	})
+}
+
+// writeStopError answers a failed stop or abort: a stop of a run whose
+// interrupted hold, or a held run's stopped-by actor, could not be written
+// yet (503 with Retry-After, its cause logged under a ref), or one that
+// reached a replica that is not the execution leader (503), is retryable;
+// anything else is a bad request, as before.
+func writeStopError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errRunAdoptionHoldStopRetry):
+		writeRunStopRecordRetry(w, "", err)
+	case errors.Is(err, errStartAdmissionEvidenceStale):
+		writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, err.Error())
+	case errors.Is(err, errNotExecutionLeader):
+		writeNotExecutionLeader(w, "", err)
+	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
+		writeOwnerSlotMismatchConflict(w, err.Error())
+	default:
+		writeError(w, http.StatusBadRequest, err.Error())
+	}
 }
 
 func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {
@@ -661,7 +845,7 @@ func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.StopTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStopErrorForTest(w, s.runner, s.testStatusForRoutingError(id), err)
 		return
 	}
 	projectID := ""
@@ -684,7 +868,7 @@ func (s *Server) handleAbortTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.AbortTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStopErrorForTest(w, s.runner, s.testStatusForRoutingError(id), err)
 		return
 	}
 	projectID := ""
@@ -700,13 +884,14 @@ func (s *Server) handleAbortTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": status, "test_id": id, "abort_requested": true})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handlePauseTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
 	id := r.PathValue("id")
 	if err := s.runner.PauseTest(id); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -717,13 +902,14 @@ func (s *Server) handlePauseTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "paused", "test_id": id})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleResumeTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
 	id := r.PathValue("id")
 	if err := s.runner.ResumeTest(id); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -734,6 +920,7 @@ func (s *Server) handleResumeTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "resumed", "test_id": id})
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -743,11 +930,31 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 	projectID := ""
 	name := ""
 	status := ""
+	testSlot := 0
+	terminal := false
 	if test, ok := s.runner.GetTest(id); ok {
 		projectID = test.ProjectID
 		name = test.Name
 		status = test.Status
-		if metadata, metadataErr := decodeCIRunMetadata(test.MaterializationKey); metadataErr == nil && metadata.PublishCheck {
+		testSlot = test.executionSlot
+		terminal = isTerminalTestStatus(test.Status)
+		if err := s.runner.checkTestDeletionAllowedBeforeExternalSync(test); err != nil {
+			if errors.Is(err, errTestCurrentlyActive) {
+				writeError(w, http.StatusNotFound, "test not found or currently active")
+				return
+			}
+			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+				if s.runner.runnerExecutionSlot() == 0 && terminal && testSlot > 0 {
+					writeError(w, http.StatusConflict, err.Error())
+				} else {
+					writeOwnerSlotMismatchConflict(w, err.Error())
+				}
+				return
+			}
+			writeError(w, http.StatusServiceUnavailable, "failed to verify test deletion readiness: "+err.Error())
+			return
+		}
+		if metadata, metadataErr := decodeCIRunMetadata(test.MaterializationKey); metadataErr == nil && metadata.PublishCheck && s.runner.canSyncExternalBeforeDelete(test) {
 			response, responseErr := s.buildCIRunResponse(r.Context(), test)
 			if responseErr != nil {
 				writeError(w, http.StatusBadGateway, "failed to prepare the required GitHub Check before deletion: "+responseErr.Error())
@@ -766,7 +973,19 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
+			return
+		}
+		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+			if s.runner.runnerExecutionSlot() == 0 && terminal && testSlot > 0 {
+				writeError(w, http.StatusConflict, err.Error())
+			} else {
+				writeOwnerSlotMismatchConflict(w, err.Error())
+			}
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to delete test: "+err.Error())
@@ -780,13 +999,21 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
+// handleGetMetrics answers 503 when a run's interval rows were pruned and
+// its archive cannot be read (WP5.7).
+//
+// OpenAPI-Responses: 503
 func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	historySince, historyLimit, ok := liveMetricsHistoryWindowFromQuery(w, r.URL.Query())
 	if !ok {
 		return
 	}
-	test, ok := s.runner.GetTestMetricsWindow(id, historySince, historyLimit)
+	test, ok, err := s.runner.GetTestMetricsWindowContext(r.Context(), id, historySince, historyLimit)
+	if err != nil {
+		writeIntervalHistoryUnavailable(w, err)
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
@@ -879,6 +1106,18 @@ func (s *Server) handleGetLiveErrorEvidence(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		limit = parsed
+	}
+	if summary, ok := s.runner.GetTestSummary(id); !ok || summary == nil {
+		writeError(w, http.StatusNotFound, "test not found")
+		return
+	} else if !isTerminalTestStatus(summary.Status) && s.runner.leadership != nil {
+		if !s.requireExecutionLeader(w) {
+			return
+		}
+		if summary.executionSlot != s.runner.runnerExecutionSlot() {
+			writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
+			return
+		}
 	}
 	evidence, ok := s.runner.ListLiveErrorEvidence(id, signature, action, limit)
 	if !ok {
@@ -984,6 +1223,9 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 		writeScriptPlacementError(w, err)
 		return
 	}
+	if !s.requireDataPoolManageForLiveOutputs(w, r, script, nil) {
+		return
+	}
 	if err := validateJavaVMParameterSafety(script); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1072,7 +1314,8 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Java Vuser scripts must be saved through authoring-session review and approval")
 		return
 	}
-	baseline, err := s.attestRecordingBaselineCapture(
+	baseline, err := s.attestRecordingBaselineCaptureContext(
+		r.Context(),
 		script.ProjectID,
 		script,
 		wrapper.SourceRecordingSessionID,
@@ -1080,6 +1323,8 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		switch {
+		case errors.Is(err, errRecordingCaptureVerificationUnavailable):
+			writeError(w, http.StatusServiceUnavailable, err.Error())
 		case errors.Is(err, errRecordingCaptureSourceNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
 		default:
@@ -1301,6 +1546,9 @@ func (s *Server) handleGetScript(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	script, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -1310,31 +1558,37 @@ func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate the durable revision when the store keeps one, and name it, so
-	// the result binds to the exact stored document it describes.
-	// Without one (no revision store, a failed read, a moved script) the
-	// response names no revision and the editor validates its baseline as a
-	// draft instead.
+	// Validate the durable revision when the store keeps one, and fail closed if
+	// the script was deleted or reassigned across projects after the cache read.
 	durable, found, err := s.runner.GetScriptAuthoringDurable(id)
-	if err != nil {
-		slog.Warn("durable script read for validation failed", "script_id", id, "error", err)
-	}
-	if err == nil && found && durable != nil && durable.Script != nil &&
-		durable.ID == script.ID && durable.ProjectID == script.ProjectID && durable.ContentRevision != "" {
-		binding := s.runner.secretBindingForScript(durable.Script)
+	if errors.Is(err, errScriptAuthoringUnsupported) {
+		binding := s.runner.secretBindingForScript(script.Script)
 		resolver := s.runner.secretResolverForBinding(binding)
-		response := buildScriptValidationResponse(id, durable.Script, resolver)
-		response.ValidatedContentRevision = durable.ContentRevision
-		s.applyLinkedDataPoolReplayReadiness(&response, durable.Script)
-		s.attachValidationContext(r, &response, durable.ProjectID, durable.Script, binding, resolver)
+		response := buildScriptValidationResponse(id, script.Script, resolver)
+		s.applyLinkedDataPoolReplayReadiness(&response, script.Script)
+		s.attachValidationContext(r, &response, script.ProjectID, script.Script, binding, resolver)
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
-	binding := s.runner.secretBindingForScript(script.Script)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrScriptAuthoringNotFound) {
+			writeError(w, http.StatusNotFound, "script not found")
+			return
+		}
+		slog.Warn("durable script read for validation failed", "script_id", id, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "script is temporarily unavailable")
+		return
+	}
+	if !found || durable == nil || durable.Script == nil || durable.ID != script.ID || normalizeProjectID(durable.ProjectID) != normalizeProjectID(script.ProjectID) {
+		writeError(w, http.StatusNotFound, "script not found")
+		return
+	}
+	binding := s.runner.secretBindingForScript(durable.Script)
 	resolver := s.runner.secretResolverForBinding(binding)
-	response := buildScriptValidationResponse(id, script.Script, resolver)
-	s.applyLinkedDataPoolReplayReadiness(&response, script.Script)
-	s.attachValidationContext(r, &response, script.ProjectID, script.Script, binding, resolver)
+	response := buildScriptValidationResponse(id, durable.Script, resolver)
+	response.ValidatedContentRevision = durable.ContentRevision
+	s.applyLinkedDataPoolReplayReadiness(&response, durable.Script)
+	s.attachValidationContext(r, &response, durable.ProjectID, durable.Script, binding, resolver)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -1508,6 +1762,7 @@ func (s *Server) storedImportDraftForValidation(r *http.Request, scoped *dsl.Scr
 	if id == "" || s.runner == nil {
 		return nil, false
 	}
+	s.runner.refreshScriptsForHARead(true)
 	stored, ok := s.runner.GetScript(id)
 	if !ok || stored == nil || stored.Script == nil || !isCredentialPreservingImport(stored.Script) ||
 		normalizeProjectID(stored.ProjectID) != normalizeProjectID(scoped.ProjectID) ||
@@ -1596,6 +1851,9 @@ func (s *Server) draftForSecretBinding(script *dsl.Script) (*dsl.Script, error) 
 
 func (s *Server) handleMoveScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -1627,11 +1885,21 @@ func (s *Server) handleMoveScript(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "folder_id": req.FolderID})
 }
 
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
+	if !s.requireExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, ok := s.runner.GetTestSummary(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "test not found")
+		return
+	}
+	ownerSlot := managedTestEffectiveOwnerSlot(test)
+	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && isTerminalTestStatus(test.Status)
+	if s.runner.leadership != nil && !exemptSlotZeroTerminal && ownerSlot != s.runner.runnerExecutionSlot() {
+		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
 		return
 	}
 	var req struct {
@@ -1642,6 +1910,22 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	}
 	moved, err := s.runner.MoveTestDurable(id, req.FolderID)
 	if err != nil {
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
+			return
+		}
+		if errors.Is(err, errWrongExecutionSlot) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
+		if errors.Is(err, storage.ErrMoveActiveWorkerTest) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to move test: "+err.Error())
 		return
 	}
@@ -1653,6 +1937,7 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "folder_id": req.FolderID})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleScaleVUsers(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1706,7 +1991,7 @@ func (s *Server) handleScaleVUsers(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, engine.ErrInitialRampInProgress) || errors.Is(err, errTestLoadNotReady) || errors.Is(err, errDistributedTestActivating) {
 			status = http.StatusConflict
 		}
-		writeError(w, status, err.Error())
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), status, err)
 		return
 	}
 	projectID := ""
@@ -1740,6 +2025,7 @@ func (s *Server) handleScaleVUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleUpdateGoalTarget(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1763,7 +2049,7 @@ func (s *Server) handleUpdateGoalTarget(w http.ResponseWriter, r *http.Request) 
 
 	update, err := s.runner.UpdateGoalTargetTPS(id, req.Group, req.TargetTPS)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -1782,6 +2068,7 @@ func (s *Server) handleUpdateGoalTarget(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, update)
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleAdjustDuration(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1805,7 +2092,7 @@ func (s *Server) handleAdjustDuration(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.runner.AdjustDuration(id, dur); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -1823,6 +2110,7 @@ func (s *Server) handleAdjustDuration(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handlePreviewRuntimeAdjustment(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1831,14 +2119,16 @@ func (s *Server) handlePreviewRuntimeAdjustment(w http.ResponseWriter, r *http.R
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	preview, err := s.runner.PreviewRuntimeAdjustment(r.PathValue("id"), req)
+	id := r.PathValue("id")
+	preview, err := s.runner.PreviewRuntimeAdjustment(id, req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, preview)
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleApplyRuntimeAdjustment(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1847,12 +2137,33 @@ func (s *Server) handleApplyRuntimeAdjustment(w http.ResponseWriter, r *http.Req
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	before, _ := s.runner.GetTest(r.PathValue("id"))
-	preview, err := s.runner.ApplyRuntimeAdjustment(r.PathValue("id"), req)
+	id := r.PathValue("id")
+	before, _ := s.runner.GetTestSummary(id)
+	preview, err := s.runner.ApplyRuntimeAdjustment(id, req)
 	if err != nil {
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
+			return
+		}
 		status := http.StatusBadRequest
-		if preview != nil || strings.TrimSpace(req.ExpectedRevision) != "" {
+		slotMismatch := errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired)
+		if preview != nil || strings.TrimSpace(req.ExpectedRevision) != "" || slotMismatch {
 			status = http.StatusConflict
+		}
+		if slotMismatch {
+			testStatus := ""
+			if before != nil {
+				testStatus = before.Status
+			} else {
+				testStatus = s.testStatusForRoutingError(id)
+			}
+			if slotMismatchShouldStampHeader(s.runner, testStatus) {
+				w.Header().Set(ownerMismatchHeader, "1")
+			}
 		}
 		writeJSON(w, status, map[string]any{"error": err.Error(), "preview": preview})
 		return
@@ -2032,6 +2343,10 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
+	if ceilingErr := validateScaleOutMaxSlotsCeiling(s.scaleOutEnabled, s.scaleOutMaxSlots, decoded.Settings.ControllerScaling.MaxSlots); ceilingErr != nil {
+		writeError(w, http.StatusBadRequest, ceilingErr.Error())
+		return
+	}
 	ifMatchRevision, err := parseSystemSettingsIfMatch(r.Header.Get("If-Match"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -2123,6 +2438,15 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		"notification_credential_count_before":         result.PreviousCredentialCount,
 		"notification_credential_count_after":          result.CandidateCredentialCount,
 	}
+	if result.MetricSLADefaultsChanged {
+		auditDetails["metric_sla_defaults_changed"] = true
+		auditDetails["metric_sla_default_count_before"] = len(result.Previous.MetricSLAs.Defaults)
+		auditDetails["metric_sla_default_count_after"] = len(result.Updated.MetricSLAs.Defaults)
+		auditDetails["metric_sla_default_ids_added"] = result.MetricSLADefaultIDsAdded
+		auditDetails["metric_sla_default_ids_changed"] = result.MetricSLADefaultIDsChanged
+		auditDetails["metric_sla_default_ids_removed"] = result.MetricSLADefaultIDsRemoved
+		auditDetails["metric_sla_defaults_reordered"] = result.MetricSLADefaultsReordered
+	}
 	if requiredAuditOperationID != "" {
 		if auditErr := s.completeRequiredAuditOperation(r, requiredAuditOperationID, "system.settings.update", "success", "updated", "system_settings", "global", "", auditDetails); auditErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "system settings were updated but the governed-change audit outcome could not be persisted; reload settings before retrying")
@@ -2130,6 +2454,10 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		}
 	} else {
 		s.recordAuditEvent(r, "system.settings.update", "success", "system_settings", "global", "", auditDetails)
+	}
+
+	if s.scaleOutEnabled && s.leadership != nil {
+		s.leadership.setMaxSlots(s.maxTrackedScaleOutSlots())
 	}
 
 	s.writeSystemSettingsResponseForRequest(r.Context(), w, http.StatusOK, result.Updated)
@@ -2210,52 +2538,95 @@ func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings Sys
 	writeJSON(w, status, response)
 }
 
-func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+func (s *Server) prepareScopedWSAuth(w http.ResponseWriter, r *http.Request, projectID string) (func(context.Context, string, bool, bool) bool, bool) {
+	authorizeDetailed, ok := s.prepareScopedWSAuthDetailed(w, r, projectID)
+	if !ok {
+		return nil, false
+	}
+	return func(ctx context.Context, proj string, requireEditor, bounded bool) bool {
+		allowed, _ := authorizeDetailed(ctx, proj, requireEditor, bounded)
+		return allowed
+	}, true
+}
+
+func (s *Server) prepareScopedWSAuthDetailed(w http.ResponseWriter, r *http.Request, projectID string) (func(context.Context, string, bool, bool) (bool, bool), bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), defaultCacheWriteTimeout)
 	defer cancel()
 	release, err := s.acquireDebugWSAuth(ctx)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-		return
+		return nil, false
 	}
 	bounded := s.websocketSupportsBoundedAuth()
-	var authorize func(context.Context, string, bool, bool) bool
+	var authorize func(context.Context, string, bool, bool) (bool, bool)
 	if bounded {
-		authorize = s.websocketBoundedScopedAuthorizer(r.WithContext(ctx))
+		authorize = s.websocketBoundedScopedAuthorizerDetailed(r.WithContext(ctx))
 	} else {
 		// Legacy stores cannot cancel their initial identity snapshot. At most
 		// maxConcurrentDebugWSAuthChecks goroutines may be stuck here; each keeps
 		// its slot until it finishes, even if the request has already timed out.
-		result := make(chan func(context.Context, string, bool, bool) bool, 1)
+		result := make(chan func(context.Context, string, bool, bool) (bool, bool), 1)
 		go func() {
 			defer release()
-			result <- s.websocketBoundedScopedAuthorizer(r.WithContext(ctx))
+			result <- s.websocketBoundedScopedAuthorizerDetailed(r.WithContext(ctx))
 		}()
 		select {
 		case authorize = <-result:
 		case <-ctx.Done():
 			writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-			return
+			return nil, false
 		}
 	}
 	// Refuse the upgrade if the provider or project grant changed since the
 	// middleware admitted it. A live settings change can occur between them.
-	allowed := !bounded || authorize(ctx, projectID, false, true)
+	allowed := !bounded
 	if bounded {
+		allowed, _ = authorize(ctx, projectID, false, true)
 		release()
 	}
 	if ctx.Err() != nil {
 		writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-		return
+		return nil, false
 	}
 	if !allowed {
 		writeError(w, http.StatusForbidden, "websocket authorization changed")
+		return nil, false
+	}
+	return authorize, true
+}
+
+func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	authorize, ok := s.prepareScopedWSAuthDetailed(w, r, projectID)
+	if !ok {
 		return
 	}
-	s.hub.serveProjectWS(w, r, projectID, func() bool { return authorize(context.Background(), projectID, false, false) }, func(parent context.Context, eventProjectID string) bool {
-		return s.debugWSMayDeliver(parent, eventProjectID, authorize)
-	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	fanoutBacked := s.scaleOutEnabled || (s.haExecution && !s.runner.holdsExecutionLeadership())
+	if s.scaleOutEnabled {
+		// SO-17: with scale-out the shared /ws is served by whichever
+		// controller the client reached, and every controller has its own
+		// events to deliver. A fan-out outage degrades it to this
+		// controller's events (remote events resume when fan-out does)
+		// instead of refusing it or closing it: reconnecting elsewhere would
+		// not restore the missing events.
+		fanoutBacked = false
+	}
+	if fanoutBacked && s.remoteFanoutConfigured() && !s.fanoutSubscribed.Load() {
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")
+		return
+	}
+	var debugAuthorized func(context.Context, string) bool
+	if !s.scaleOutEnabled {
+		legacyAuthorize := func(ctx context.Context, proj string, requireEditor, bounded bool) bool {
+			allowed, _ := authorize(ctx, proj, requireEditor, bounded)
+			return allowed
+		}
+		debugAuthorized = func(parent context.Context, eventProjectID string) bool {
+			return s.debugWSMayDeliver(parent, eventProjectID, legacyAuthorize)
+		}
+	}
+	s.hub.serveProjectWSWithFanoutDetailedAuth(w, r, projectID, fanoutBacked, func() (bool, bool) { return authorize(context.Background(), projectID, false, false) }, debugAuthorized, s.websocketDeliveryAuthorizerDetailed(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
@@ -2266,10 +2637,27 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := normalizeProjectID(test.ProjectID)
-	authorize := s.websocketBoundedScopedAuthorizer(r)
-	s.hub.serveTestWS(w, r, id, projectID, func() bool {
+	authorize, ok := s.prepareScopedWSAuthDetailed(w, r, projectID)
+	if !ok {
+		return
+	}
+	fanoutBacked := (s.scaleOutEnabled && (!s.runner.holdsExecutionLeadership() || managedTestEffectiveOwnerSlot(test) != s.runner.runnerExecutionSlot())) ||
+		(s.haExecution && !s.runner.holdsExecutionLeadership())
+	if fanoutBacked && s.remoteFanoutConfigured() && !s.fanoutSubscribed.Load() {
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")
+		return
+	}
+	var fanoutNeeded func() bool
+	if s.scaleOutEnabled {
+		testID := test.ID
+		fanoutNeeded = func() bool {
+			return s.runner.testStreamRequiresFanout(testID)
+		}
+	}
+	s.hub.serveTestWSWithDynamicFanoutDetailedAuth(w, r, test.ID, projectID, fanoutBacked, fanoutNeeded, func() (bool, bool) {
 		return authorize(context.Background(), projectID, false, false)
-	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	}, s.websocketDeliveryAuthorizerDetailed(r, projectID, authorize))
 }
 
 var validateScript = importreview.ValidateScript
@@ -2427,6 +2815,27 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	// correlation ID and return a generic message referencing that ID. Inside
 	// the access logger the ID is the request ID, so the reported ref also
 	// finds the request's access line.
+	//
+	// A store error from a project_id constraint (storage.ErrProjectIDRequired,
+	// WP4.1) is the caller's missing project, not a server fault: answer 400
+	// with the sentinel's text and none of the driver detail.
+	if status >= http.StatusInternalServerError && strings.Contains(msg, storage.ErrProjectIDRequired.Error()) {
+		slog.Warn("store refused a write without a project", "detail", scrub.Value(msg, scrub.Policy{}))
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": storage.ErrProjectIDRequired.Error()})
+		return
+	}
+	// A foreign-key refusal (storage.ErrReferenceConflict, WP4.5). The rule:
+	// a handler that answers it as a client error (4xx) is passing on a
+	// store refusal caused by the request, which named a record that is
+	// gone or removes one still in use: answer 409 with the sentinel's text
+	// and none of the driver detail. A handler that answers 5xx reached it
+	// on an internal path no request input decides; that stays a 500, whose
+	// detail (the driver's constraint text) is logged below under the ref.
+	if status >= http.StatusBadRequest && status < http.StatusInternalServerError && strings.Contains(msg, storage.ErrReferenceConflict.Error()) {
+		slog.Warn("store refused a write on a reference", "status", status, "detail", scrub.Value(msg, scrub.Policy{}))
+		writeJSON(w, http.StatusConflict, map[string]string{"error": storage.ErrReferenceConflict.Error()})
+		return
+	}
 	if status >= http.StatusInternalServerError {
 		writeJSON(w, status, map[string]string{
 			"error": "internal server error",
@@ -2473,6 +2882,10 @@ func newErrorReference() string {
 
 type SLABreachReport = runcontract.SLABreachReport
 
+// MetricSLAProvisional is the provisional-evaluation block of an active
+// run's SLA status.
+type MetricSLAProvisional = runcontract.MetricSLAProvisional
+
 func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
@@ -2480,17 +2893,29 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 	test, ok := s.runner.GetTest(id)
 	if ok {
 		if isTerminalTestStatus(test.Status) {
+			// A finished run is answered from its archive; drop any
+			// provisional evaluation held for it.
+			s.runner.metricSLALive().evict(test.ID)
 			manifest, err := s.runner.GetRunArchiveManifest(id)
 			if err == nil {
 				s.writeArchivedSLAReport(w, id, manifest)
 				return
 			}
-			if (test.GoalConfig != nil && len(test.GoalConfig.TransactionRules) > 0) || managedTestHasTransactionResponseTimeSLA(test) {
-				writeError(w, http.StatusServiceUnavailable, "terminal transaction SLA evidence is not yet available")
+			if criteria := terminalSLACriteriaForTest(test); criteria.any() && s.answerTerminalSLAStatusWithoutManifest(w, id, test, criteria) {
 				return
 			}
 		}
-		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics)
+		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettingsDurable())
+		var metricResults []analysis.MetricSLAResult
+		var provisional *runcontract.MetricSLAProvisional
+		if frozen && !isTerminalTestStatus(test.Status) {
+			// An active run: judge the frozen set on the evidence so far.
+			// Display only; the archive's results are the verdict.
+			if results, state, ok := s.runner.provisionalMetricSLAs(r.Context(), test, metricSLAs); ok {
+				metricResults, provisional = results, state
+			}
+		}
+		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics, metricSLAs, frozen, metricResults, provisional)
 		return
 	}
 
@@ -2511,12 +2936,268 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 	s.writeArchivedSLAReport(w, id, manifest)
 }
 
+// answerTerminalSLAStatusWithoutManifest answers for a finished run whose
+// archive manifest could not be read yet, from the archive's state: the
+// manifest after all, "pending" (503), an error, or "incomplete". It reports
+// false when the live view should answer instead, which is only ever the case
+// for criteria that cannot fail the run (warning-only rules, or metric SLAs
+// of a run that did not complete).
+func (s *Server) answerTerminalSLAStatusWithoutManifest(w http.ResponseWriter, id string, test *ManagedTest, criteria terminalSLACriteria) bool {
+	now := time.Now()
+	// Metric SLAs that cannot fail the run, with no transaction criteria
+	// beside them, take the bounded advisory path. (Warning-only transaction
+	// rules keep the path below, as before metric SLAs existed.)
+	if !criteria.canFail() && !criteria.transaction {
+		return s.answerAdvisorySLAStatusWithoutManifest(w, id, test, criteria, now)
+	}
+	// The run has criteria its archive judges: a live report would show
+	// them unjudged as passing, so answer from the archive's state instead.
+	recovering := runArchiveRecoveryLive(test.ArchiveRecovery, now)
+	jobPending, jobErr := s.runner.archiveFinalizationJobPending(test.ID)
+	if jobErr == nil {
+		jobErr = s.runner.archiveStateLookupError(test.ID)
+	}
+	if jobErr != nil {
+		writeError(w, http.StatusInternalServerError, "the run's archive state could not be read")
+		return true
+	}
+	// A finalization job (prepared or not) will still publish the archive,
+	// but jobs retry without limit: past the longest legitimate finalization
+	// (collection recovery plus one attempt) a job that never succeeds is
+	// stuck, not pending.
+	recovering = recovering || jobPending && slaFinalizationStillExpected(test, now)
+	if definitiveRunArchiveFailure(test.ArchiveFailure) && !recovering {
+		// Finalization gave up: the outcome will never arrive. (The routine
+		// "unconfirmed" marker, written with every terminal status until the
+		// archive job exists, is not.)
+		writeError(w, http.StatusInternalServerError, "the run's archive could not be finalized, so its SLA outcome is unavailable")
+		return true
+	}
+	absent, lookupErr := s.runArchiveAbsent(test.ID)
+	if lookupErr == nil && !absent {
+		// The record exists: the in-memory attach may simply lag the catalog
+		// commit, so read once more.
+		if manifest, err := s.runner.GetRunArchiveManifest(test.ID); err == nil {
+			s.writeArchivedSLAReport(w, id, manifest)
+			return true
+		}
+	}
+	pending := recovering || slaStatusPending(test, now)
+	if lookupErr != nil || !absent && !pending {
+		// The archive's existence could not be checked, or it exists and
+		// stayed unreadable: an error, never "pending" or "incomplete".
+		writeError(w, http.StatusInternalServerError, "the run's archive could not be read")
+		return true
+	}
+	if pending {
+		writeSLAStatusPending(w, criteria.label())
+		return true
+	}
+	if !criteria.canFail() {
+		return false
+	}
+	// Long finished with no archive (pruned by retention, or never
+	// published): the archived outcome is unknown.
+	report := SLABreachReport{TestID: id, Status: test.Status, SLAIncomplete: true,
+		Details: []string{"the run's archive is not available, so its SLA outcome is unknown"}}
+	if criteria.metricSLAsFrozen {
+		report.MetricSLAs, report.MetricSLAsFrozen = criteria.metricSLAs, true
+	}
+	writeJSON(w, http.StatusOK, report)
+	return true
+}
+
+// Advisory criteria cannot change a run's outcome, so their wait is always
+// bounded: slaStatusAdvisoryWait while an archive is on its way (kept below
+// the time apexctl waits on a pending status by default; a caller with a
+// shorter --timeout of its own can still time out while results are pending),
+// and slaStatusAdvisoryGrace right after a run that reached its load phase
+// ends, before its finalization job exists.
+const (
+	slaStatusAdvisoryWait  = 30 * time.Minute
+	slaStatusAdvisoryGrace = 2 * time.Minute
+)
+
+// answerAdvisorySLAStatusWithoutManifest answers for criteria that cannot
+// fail the run. Their results are worth a bounded wait while an archive is
+// actually coming; anything else (no archive expected, a lost or unreadable
+// archive, a storage error, a wait that ran out) leaves the answer to the
+// live view. It never answers with an error or an incomplete SLA.
+func (s *Server) answerAdvisorySLAStatusWithoutManifest(w http.ResponseWriter, id string, test *ManagedTest, criteria terminalSLACriteria, now time.Time) bool {
+	jobPending, jobErr := s.runner.archiveFinalizationJobPending(test.ID)
+	if jobErr != nil || s.runner.archiveStateLookupError(test.ID) != nil {
+		return false
+	}
+	absent, lookupErr := s.runArchiveAbsent(test.ID)
+	if lookupErr != nil {
+		return false
+	}
+	if !absent {
+		if manifest, err := s.runner.GetRunArchiveManifest(test.ID); err == nil {
+			s.writeArchivedSLAReport(w, id, manifest)
+			return true
+		}
+	}
+	if test.EndedAt == nil {
+		return false
+	}
+	sinceEnd := now.Sub(*test.EndedAt)
+	working := jobPending || runArchiveRecoveryLive(test.ArchiveRecovery, now)
+	gaveUp := definitiveRunArchiveFailure(test.ArchiveFailure) && !working
+	coming := !gaveUp && (working || !absent)
+	if coming && sinceEnd < slaStatusAdvisoryWait || !gaveUp && test.StartedAt != nil && sinceEnd < slaStatusAdvisoryGrace {
+		writeSLAStatusPending(w, criteria.label())
+		return true
+	}
+	return false
+}
+
+// terminalSLACriteria are a finished run's criteria that only its archive
+// judges.
+type terminalSLACriteria struct {
+	transaction, transactionFail bool
+	// metric: the run froze metric SLAs, so its results exist only in the
+	// archive; metricFail: some of them can fail the run or leave it
+	// incomplete.
+	metric, metricFail bool
+	monitor            bool
+	metricSLAs         []analysis.ResolvedMetricSLA
+	metricSLAsFrozen   bool
+}
+
+func (c terminalSLACriteria) any() bool {
+	return c.transaction || c.metric || c.monitor
+}
+
+// canFail reports criteria that can fail or make the run incomplete; a
+// warning-only set never fails a run.
+func (c terminalSLACriteria) canFail() bool {
+	return c.transactionFail || c.metricFail || c.monitor
+}
+
+func (c terminalSLACriteria) label() string {
+	switch {
+	case c.transaction:
+		return "transaction SLA"
+	case c.metric:
+		return "metric SLA"
+	}
+	return "monitoring SLA"
+}
+
+func terminalSLACriteriaForTest(test *ManagedTest) terminalSLACriteria {
+	var c terminalSLACriteria
+	if test.GoalConfig != nil {
+		for _, rule := range test.GoalConfig.TransactionRules {
+			c.transaction = true
+			c.transactionFail = c.transactionFail || rule.Severity != "warning"
+		}
+	}
+	if managedTestHasTransactionResponseTimeSLA(test) {
+		c.transaction, c.transactionFail = true, true
+	}
+	complete := strings.EqualFold(test.Status, "COMPLETE")
+	// Frozen metric SLAs are judged from the archive whatever the run's
+	// final status and severity, so until the manifest exists their results
+	// are pending. Only fail-severity ones on a completed run (like
+	// monitoring criteria and required monitors) can change its outcome.
+	c.metricSLAs, c.metricSLAsFrozen = metricSLAStatusForTest(test, SystemSettings{})
+	c.metric = c.metricSLAsFrozen && len(c.metricSLAs) > 0
+	c.metricFail = complete && c.metric && hasFailSeverityMetricSLA(c.metricSLAs)
+	if complete && test.GoalConfig != nil {
+		for _, rule := range test.GoalConfig.MonitorRules {
+			c.monitor = c.monitor || rule.Severity != "warning"
+		}
+	}
+	if complete && test.MonitorBindings != nil {
+		for _, binding := range test.MonitorBindings.Sources {
+			c.monitor = c.monitor || binding.Required
+		}
+	}
+	return c
+}
+
+// slaStatusPendingCode marks a finished run whose SLA outcome is still being
+// judged. It is a machine-readable field because 5xx error text is scrubbed.
+const slaStatusPendingCode = "sla_status_pending"
+
+// writeSLAStatusPending answers 503 with Retry-After and the pending code.
+// It bypasses writeError, which replaces every 5xx body with a generic
+// message; the access log records the code at INFO (accessLogLevel), since
+// pending is expected, not a server fault.
+func writeSLAStatusPending(w http.ResponseWriter, label string) {
+	w.Header().Set("Retry-After", "5")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "terminal " + label + " evidence is not yet available", "code": slaStatusPendingCode})
+}
+
+// slaFinalizationStillExpected bounds how long after a run ends an archive
+// job is still expected to publish it.
+func slaFinalizationStillExpected(test *ManagedTest, now time.Time) bool {
+	return test.EndedAt == nil || now.Sub(*test.EndedAt) < archiveCollectionTerminalDeadline+archiveFinalizationAttemptTimeout
+}
+
+// runArchiveRecoveryLive reports a collection or publication that is still
+// being retried: its archive can still arrive, whatever failure was recorded
+// for an earlier attempt and however long ago the run ended.
+func runArchiveRecoveryLive(recovery *RunArchiveRecovery, now time.Time) bool {
+	if recovery == nil {
+		return false
+	}
+	// Liveness is read from stored state; past the retry window (plus one
+	// finalization attempt) no worker is still expected to finish it.
+	if recovery.RetryWindowEndsAt != nil && now.After(recovery.RetryWindowEndsAt.Add(archiveFinalizationAttemptTimeout)) {
+		return false
+	}
+	switch recovery.State {
+	case "collection_pending", "cache_recovery_pending", "publication_pending":
+		return true
+	}
+	return false
+}
+
+func definitiveRunArchiveFailure(failure *storage.RunArchiveFailure) bool {
+	if failure == nil {
+		return false
+	}
+	switch failure.Reason {
+	case storage.RunArchiveFailureLocalFinalization, storage.RunArchiveFailureRemoteCollection, storage.RunArchiveFailureRemoteUnavailable:
+		return true
+	}
+	return false
+}
+
+// runArchiveAbsent reports whether the run has no archive record at all;
+// a failed lookup is an error, never "absent".
+func (s *Server) runArchiveAbsent(id string) (bool, error) {
+	if s.store == nil {
+		_, known := s.runner.GetRunArchive(id)
+		return !known, nil
+	}
+	record, err := s.store.GetRunArchive(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return record == nil, nil
+}
+
+// slaStatusPendingWindow is how long after a run ends its archive may still
+// be finalizing: twice the controller's finalization attempt. Past it, a
+// missing archive is not "pending" any more.
+const slaStatusPendingWindow = 2 * archiveFinalizationAttemptTimeout
+
+func slaStatusPending(test *ManagedTest, now time.Time) bool {
+	return test.EndedAt == nil || now.Sub(*test.EndedAt) < slaStatusPendingWindow
+}
+
 func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manifest *RunArchiveManifest) {
 	status := "COMPLETE"
 	if manifest != nil && strings.TrimSpace(manifest.Status) != "" {
 		status = manifest.Status
 	}
-	writeJSON(w, http.StatusOK, SLABreachReport{
+	report := SLABreachReport{
 		TestID:                            id,
 		Status:                            status,
 		SLAEvaluated:                      manifest.SLAEvaluated,
@@ -2524,15 +3205,31 @@ func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manife
 		Details:                           manifest.SLADetails,
 		TransactionRuleResults:            manifest.TransactionRuleResults,
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), manifest.TransactionResponseTimeSLAResults...),
-	})
+		MetricSLAResults:                  reportMetricSLAResults(manifest),
+		// Report and CI treat incomplete acceptance evidence as Inconclusive;
+		// clients see the same signal here.
+		SLAIncomplete: monitoringAcceptanceIncomplete(manifest),
+	}
+	if freeze := metricSLAsFromManifest(manifest); freeze != nil {
+		report.MetricSLAs, report.MetricSLAsFrozen = analysis.CloneResolvedMetricSLAs(freeze.SLAs), true
+	} else if manifest.InitialProvenance != nil {
+		// Admitted before metric SLAs existed: final, with none (as the
+		// in-memory answer reports it).
+		report.MetricSLAsFrozen = true
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
-func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics) {
+func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics, metricSLAs []analysis.ResolvedMetricSLA, metricSLAsFrozen bool, metricResults []analysis.MetricSLAResult, provisional *runcontract.MetricSLAProvisional) {
 	if live == nil {
 		writeJSON(w, http.StatusOK, SLABreachReport{
-			TestID:      id,
-			Status:      status,
-			SLABreached: false,
+			TestID:               id,
+			Status:               status,
+			SLABreached:          false,
+			MetricSLAs:           metricSLAs,
+			MetricSLAsFrozen:     metricSLAsFrozen,
+			MetricSLAResults:     metricResults,
+			MetricSLAProvisional: provisional,
 		})
 		return
 	}
@@ -2540,10 +3237,10 @@ func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *G
 	breach := live.GoalStatus != nil && live.GoalStatus.BreachActive
 	var details []string
 	if live.GoalStatus != nil && live.GoalStatus.LatencyBreached {
-		details = append(details, "P95 latency breached threshold")
+		details = append(details, goalLatencyBreachDetail)
 	}
 	if live.GoalStatus != nil && live.GoalStatus.ErrorBreached {
-		details = append(details, "Error percentage breached threshold")
+		details = append(details, goalErrorRateBreachDetail)
 	}
 	if live.GoalStatus != nil && live.GoalStatus.ErrorCountBreached {
 		details = append(details, "Total error count breached threshold")
@@ -2566,6 +3263,10 @@ func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *G
 		SLABreached:                       breach,
 		Details:                           details,
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), live.TransactionResponseTimeSLA...),
+		MetricSLAs:                        metricSLAs,
+		MetricSLAsFrozen:                  metricSLAsFrozen,
+		MetricSLAResults:                  metricResults,
+		MetricSLAProvisional:              provisional,
 	})
 }
 
@@ -2578,6 +3279,9 @@ func managedTestHasTransactionResponseTimeSLA(test *ManagedTest) bool {
 	}
 	for _, group := range test.Groups {
 		if group.TransactionResponseTimeSLAMs != nil {
+			return true
+		}
+		if group.ResolvedTransactionSLA != nil && group.ResolvedTransactionSLA.HasJudgedTarget() {
 			return true
 		}
 	}

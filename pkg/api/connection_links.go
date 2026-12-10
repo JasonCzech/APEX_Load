@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -305,12 +306,15 @@ type LinkedExemplar struct {
 
 // ExemplarPage is one page of a run's archived exemplars. CaptureTruncated
 // means the archive kept fewer exemplars than the run selected, not that
-// more pages follow; Total counts the matching exemplars across all pages.
+// more pages follow; Total counts the exemplars matching every applied filter
+// across all pages. Sort is the order applied: duration_desc (errors first,
+// then slowest, across the whole run) or time (the archive's file order).
 // LinksUnavailable means the link settings could not be read, so exemplars
 // carry no links.
 type ExemplarPage struct {
 	Exemplars        []LinkedExemplar `json:"exemplars"`
 	Total            int              `json:"total"`
+	Sort             string           `json:"sort"`
 	CaptureTruncated bool             `json:"capture_truncated"`
 	LinksUnavailable bool             `json:"links_unavailable,omitempty"`
 }
@@ -463,8 +467,10 @@ func (s *Server) handleGetRCAWindowLinks(w http.ResponseWriter, r *http.Request)
 }
 
 // handleGetRunArchiveExemplars pages through a run's post-run exemplars,
-// optionally for one group, transaction name, population and time window,
-// each with deep links into the run's trace providers.
+// optionally for one group, transaction name, population, reason and time
+// window, each with deep links into the run's trace providers. sort is
+// duration_desc (default: errors first, then slowest, across the whole run)
+// or time (the archive's file order).
 func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Request) {
 	test, record, lease, ok := s.requireRunArchiveTest(w, r)
 	if !ok {
@@ -475,12 +481,48 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
+	query := r.URL.Query()
+	nameSet, _, nameErr := parseArchiveScopedNames(query["name"])
+	if nameErr != "" {
+		writeError(w, http.StatusBadRequest, nameErr)
+		return
+	}
+	group, population := strings.TrimSpace(query.Get("group")), strings.TrimSpace(query.Get("population"))
+	reason := strings.TrimSpace(query.Get("reason"))
+	if reason != "" && !validExemplarReason(reason) {
+		writeError(w, http.StatusBadRequest, "invalid reason: want error, slowest_success or near_median")
+		return
+	}
+	order := strings.TrimSpace(query.Get("sort"))
+	switch order {
+	case "":
+		order = exemplarSortDuration
+	case exemplarSortDuration, exemplarSortTime:
+	default:
+		writeError(w, http.StatusBadRequest, "invalid sort: want duration_desc or time")
+		return
+	}
+	// from, to, and active VUser bounds filter the exemplars' timestamps.
+	scope, scopeErr := parseArchiveIntervalScopeQuery(query)
+	if scopeErr != "" {
+		writeError(w, http.StatusBadRequest, scopeErr)
+		return
+	}
+	var matcher *archiveIntervalMatcher
+	if scope.active() {
+		builtMatcher, err := buildArchiveIntervalMatcher(record, scope)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read archive interval summaries: "+err.Error())
+			return
+		}
+		matcher = builtMatcher
+	}
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read archive manifest")
 		return
 	}
-	out := ExemplarPage{Exemplars: []LinkedExemplar{}, CaptureTruncated: manifest.ExemplarsTruncated}
+	out := ExemplarPage{Exemplars: []LinkedExemplar{}, Sort: order, CaptureTruncated: manifest.ExemplarsTruncated}
 	if manifest.ExemplarsFile == "" {
 		writeJSON(w, http.StatusOK, out)
 		return
@@ -498,39 +540,7 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 		slog.Warn("exemplar trace links unavailable", "test_id", test.ID, "error", err)
 		out.LinksUnavailable, targets = true, nil
 	}
-	query := r.URL.Query()
-	name, group, population := strings.TrimSpace(query.Get("name")), strings.TrimSpace(query.Get("group")), strings.TrimSpace(query.Get("population"))
-	// from and to bound the exemplars' timestamps, inclusive.
-	var from, to time.Time
-	for _, bound := range []struct {
-		key string
-		at  *time.Time
-	}{{"from", &from}, {"to", &to}} {
-		if raw := strings.TrimSpace(query.Get(bound.key)); raw != "" {
-			parsed, err := time.Parse(time.RFC3339Nano, raw)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "invalid "+bound.key+": want an RFC 3339 time")
-				return
-			}
-			*bound.at = parsed
-		}
-	}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for scanner.Scan() {
-		var exemplar ArchiveExemplar
-		if err := json.Unmarshal(scanner.Bytes(), &exemplar); err != nil {
-			writeError(w, http.StatusInternalServerError, "archived exemplar is invalid")
-			return
-		}
-		if name != "" && exemplar.Name != name || group != "" && exemplar.Group != group || population != "" && exemplar.Population != population ||
-			!from.IsZero() && exemplar.Timestamp.Before(from) || !to.IsZero() && exemplar.Timestamp.After(to) {
-			continue
-		}
-		out.Total++
-		if out.Total <= page.Offset || len(out.Exemplars) >= page.Limit {
-			continue
-		}
+	link := func(exemplar ArchiveExemplar) LinkedExemplar {
 		linked := LinkedExemplar{ArchiveExemplar: exemplar, Links: []ExemplarLink{}}
 		values := deeplink.Values{TraceID: exemplar.TraceID, From: exemplar.Timestamp.Add(-exemplarLinkWindow), To: exemplar.Timestamp.Add(exemplarLinkWindow)}
 		for _, t := range targets {
@@ -538,11 +548,55 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 				linked.Links = append(linked.Links, ExemplarLink{Provider: t.provider, ConnectionID: t.connectionID, URL: link})
 			}
 		}
-		out.Exemplars = append(out.Exemplars, linked)
+		return linked
+	}
+	// The default order ranks the whole file but keeps only the page's
+	// offset+limit best, so memory follows the page, not the archive.
+	keep := page.Offset + page.Limit
+	if page.Limit == 0 {
+		keep = 0
+	} else if keep < page.Offset {
+		keep = math.MaxInt
+	}
+	top := &exemplarTopK{k: keep}
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for seq := 0; scanner.Scan(); seq++ {
+		var exemplar ArchiveExemplar
+		if err := json.Unmarshal(scanner.Bytes(), &exemplar); err != nil {
+			writeError(w, http.StatusInternalServerError, "archived exemplar is invalid")
+			return
+		}
+		if len(nameSet) > 0 {
+			if _, ok := nameSet[exemplar.Name]; !ok {
+				continue
+			}
+		}
+		if group != "" && exemplar.Group != group || population != "" && exemplar.Population != population ||
+			reason != "" && exemplar.Reason != reason ||
+			!scope.matchesTimestamp(exemplar.Timestamp) ||
+			(matcher != nil && !matcher.matchesTimestamp(exemplar.Timestamp.UTC())) {
+			continue
+		}
+		out.Total++
+		if order == exemplarSortDuration {
+			top.offer(rankedExemplar{ArchiveExemplar: exemplar, seq: seq})
+			continue
+		}
+		if out.Total <= page.Offset || len(out.Exemplars) >= page.Limit {
+			continue
+		}
+		out.Exemplars = append(out.Exemplars, link(exemplar))
 	}
 	if err := scanner.Err(); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read archive exemplars")
 		return
+	}
+	if order == exemplarSortDuration {
+		ranked := top.ranked()
+		for index := page.Offset; index < len(ranked) && len(out.Exemplars) < page.Limit; index++ {
+			out.Exemplars = append(out.Exemplars, link(ranked[index].ArchiveExemplar))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

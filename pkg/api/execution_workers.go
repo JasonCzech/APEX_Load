@@ -38,9 +38,12 @@ func (tr *TestRunner) waitExecutionWorkers(ctx context.Context) error {
 	// entered before dependent stores and the event hub are torn down.
 	for {
 		tr.terminalRetryMu.Lock()
-		pending := len(tr.terminalRetrying)
+		pendingTerminal := len(tr.terminalRetrying)
 		tr.terminalRetryMu.Unlock()
-		if pending == 0 {
+		tr.seqMu.Lock()
+		pendingPlan := len(tr.seqPlanRetrying)
+		tr.seqMu.Unlock()
+		if pendingTerminal == 0 && pendingPlan == 0 {
 			return nil
 		}
 		timer := time.NewTimer(10 * time.Millisecond)

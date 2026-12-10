@@ -7,7 +7,18 @@ export const populationLabels: Record<MetricPopulation, string> = {
 }
 export function defaultReportPopulation(report: RunArchiveReport | null): MetricPopulation {
   if (report && !report.metric_populations) return 'unknown'
-  return (['action', 'transaction', 'unknown'] as const).find(key => (report?.metric_populations?.[key]?.transactions ?? 0) > 0) || 'action'
+  return (['transaction', 'action', 'unknown'] as const).find(key => (report?.metric_populations?.[key]?.transactions ?? 0) > 0) || 'action'
+}
+/** The population an export route is asked for: "script" is the collapsed Transactions (EX5). */
+export type ReportExportPopulation = MetricPopulation | 'script'
+
+/**
+ * The export population for a page population: script transactions when the
+ * report tells script rows apart (its transaction population has
+ * script-only totals), since the server reads "transaction" as every row.
+ */
+export function exportPopulationFor(report: RunArchiveReport | null | undefined, population: MetricPopulation): ReportExportPopulation {
+  return population === 'transaction' && report?.metric_populations?.transaction?.script_only !== undefined ? 'script' : population
 }
 /** Old reports contain only mixed records; never relabel them as measured requests. */
 export function reportPopulationActions(report: RunArchiveReport | null, population?: MetricPopulation): Record<string, RunArchiveActionStats> {

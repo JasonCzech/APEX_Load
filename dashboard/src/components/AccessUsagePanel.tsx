@@ -1,5 +1,5 @@
 import './Access.css'
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useApi } from '../hooks/useApi'
 import type { Domain, Project, DashboardAuditEventFilter, DashboardUserActivityResponse } from '../types'
 import { downloadBlob } from '../utils/fileUtils'
@@ -8,6 +8,7 @@ import { csvBlob, activityDateError } from './accessReporting'
 import { formatDurationSeconds, formatNumber, formatTimestamp } from './accessUtils'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger'
 
 type Filter = { project: string; domain: string; actor: string; after: string; before: string }
 /** The parent keys this report by workspace so a scope change discards pending results and filters. */
@@ -36,14 +37,18 @@ export default function AccessUsagePanel({
   }
   const [draft, setDraft] = useState<Filter>(initial)
   const [filter, setFilter] = useState<Filter>(initial)
-  const [page, setPage] = useState(0)
   const [data, setData] = useState<DashboardUserActivityResponse | null>(null)
+  const [runs, setRuns] = useState<NonNullable<DashboardUserActivityResponse['usage_runs']>>([])
+  const [runsHasMore, setRunsHasMore] = useState(false)
+  const [runsLoadingMore, setRunsLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const [exporting, setExporting] = useState(false)
   const [sort, setSort] = useState<'user' | 'runs' | 'vusers' | 'duration' | 'seconds'>('seconds')
   const [ascending, setAscending] = useState(false)
+  const generationRef = useRef(0)
+  const runsLoadingMoreRef = useRef(false)
   const baseId = useId().replace(/:/g, '')
   const dateErrorId = `${baseId}-usage-date-error`
   const usageCaptionId = `${baseId}-usage-caption`
@@ -67,13 +72,20 @@ export default function AccessUsagePanel({
     onFilterSummaryChange(parts.length > 0 ? parts.join(' · ') : 'All recorded activity')
   }, [domains, filter.actor, filter.after, filter.before, filter.domain, filter.project, onFilterSummaryChange, projects])
   useEffect(() => {
+    const generation = ++generationRef.current
+    runsLoadingMoreRef.current = false
+    setRunsLoadingMore(false)
     if (!canQuery) {
       setData(null)
+      setRuns([])
+      setRunsHasMore(false)
       setError('')
       return
     }
     let cancelled = false
     setData(null)
+    setRuns([])
+    setRunsHasMore(false)
     setError('')
     const query: DashboardAuditEventFilter = {
       report: 'usage',
@@ -83,20 +95,68 @@ export default function AccessUsagePanel({
       created_after: filter.after ? new Date(filter.after).toISOString() : undefined,
       created_before: filter.before ? new Date(filter.before).toISOString() : undefined,
       limit: 25,
-      offset: page * 25,
+      offset: 0,
     }
     void api
       .getAuthUserActivity(query)
       .then((result) => {
-        if (!cancelled) setData(result)
+        if (!cancelled && generationRef.current === generation) {
+          setData(result)
+          setRuns(result.usage_runs || [])
+          setRunsHasMore(Boolean(result.has_more))
+        }
       })
       .catch((error) => {
-        if (!cancelled) setError(getErrorMessage(error, 'Unable to load usage'))
+        if (!cancelled && generationRef.current === generation) setError(getErrorMessage(error, 'Unable to load usage'))
       })
     return () => {
       cancelled = true
     }
-  }, [api, canQuery, filter, page, revision])
+  }, [api, canQuery, filter, revision])
+  const loadMoreRuns = useCallback(() => {
+    if (!canQuery || !data || !runsHasMore || runsLoadingMoreRef.current) return
+    const generation = generationRef.current
+    runsLoadingMoreRef.current = true
+    setRunsLoadingMore(true)
+    const query: DashboardAuditEventFilter = {
+      report: 'usage',
+      project_id: filter.project || undefined,
+      domain_id: filter.domain || undefined,
+      actor_subject: filter.actor.trim() || undefined,
+      created_after: filter.after ? new Date(filter.after).toISOString() : undefined,
+      created_before: filter.before ? new Date(filter.before).toISOString() : undefined,
+      limit: 25,
+      offset: runs.length,
+    }
+    void api
+      .getAuthUserActivity(query)
+      .then((result) => {
+        if (generationRef.current !== generation) return
+        const nextRuns = result.usage_runs || []
+        setRuns((current) => {
+          const seen = new Set(current.map((item) => item.id))
+          return [...current, ...nextRuns.filter((item) => !seen.has(item.id))]
+        })
+        setRunsHasMore(Boolean(result.has_more) && nextRuns.length > 0)
+      })
+      .catch((err) => {
+        if (generationRef.current === generation) {
+          setNotice(getErrorMessage(err, 'Unable to load more matching runs'))
+        }
+      })
+      .finally(() => {
+        if (generationRef.current === generation) {
+          runsLoadingMoreRef.current = false
+          setRunsLoadingMore(false)
+        }
+      })
+  }, [api, canQuery, data, filter, runs.length, runsHasMore])
+  const { scrollRef: runsScrollRef, handleScroll: handleRunsScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore: runsHasMore,
+    loading: !data || runsLoadingMore,
+    onLoadMore: loadMoreRuns,
+    contentCount: runs.length,
+  })
   const rows = [...(data?.usage.by_user || [])].sort((a, b) => {
     const values = {
       user: (a.key || '').localeCompare(b.key || ''),
@@ -150,7 +210,6 @@ export default function AccessUsagePanel({
   }
   const apply = (next: Filter) => {
     setFilter(next)
-    setPage(0)
     setRevision((value) => value + 1)
   }
   return (
@@ -244,7 +303,7 @@ export default function AccessUsagePanel({
       </p>
       {error ? (
         <p role="alert">
-          {error} <button type="button" onClick={() => setRevision((value) => value + 1)}>Retry usage</button>
+          {error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRevision((value) => value + 1)}>Retry usage</button>
         </p>
       ) : !data ? (
         <LoadingState inline what="usage" />
@@ -258,7 +317,7 @@ export default function AccessUsagePanel({
               Export usage CSV
             </button>
           </div>
-          <div className="access-table-wrap" tabIndex={0} role="region" aria-labelledby={usageCaptionId}>
+          <div className="access-table-wrap" data-table-pagination="off" tabIndex={0} role="region" aria-labelledby={usageCaptionId}>
             <table className="access-data-table access-usage-table">
               <caption id={usageCaptionId} className="sr-only">Usage by user</caption>
               <thead>
@@ -321,7 +380,7 @@ export default function AccessUsagePanel({
             <EmptyState compact title="No runs match these filters." hint="Clear the actor or broaden the creation dates." />
           )}
           <h4>Matching runs</h4>
-          <div className="access-table-wrap" data-table-pagination="off" tabIndex={0} role="region" aria-labelledby={runsCaptionId}>
+          <div ref={runsScrollRef} onScroll={handleRunsScroll} className="access-table-wrap" data-table-pagination="off" tabIndex={0} role="region" aria-labelledby={runsCaptionId}>
             <table className="access-data-table">
               <caption id={runsCaptionId} className="sr-only">Matching runs</caption>
               <thead>
@@ -333,7 +392,7 @@ export default function AccessUsagePanel({
                 </tr>
               </thead>
               <tbody>
-                {(data.usage_runs || []).map((run) => (
+                {runs.map((run) => (
                   <tr key={run.id}>
                     <td>
                       <a
@@ -350,15 +409,13 @@ export default function AccessUsagePanel({
               </tbody>
             </table>
           </div>
-          <nav aria-label="Usage run pagination" className="access-pagination">
-            <button className="btn btn-secondary" type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
-              Previous runs
-            </button>
-            <span>Page {page + 1}</span>
-            <button className="btn btn-secondary" type="button" disabled={!data.has_more} onClick={() => setPage(page + 1)}>
-              Next runs
-            </button>
-          </nav>
+          <p role="status">
+            {runsLoadingMore
+              ? `Showing ${runs.length.toLocaleString()} matching run${runs.length === 1 ? '' : 's'} · Loading more…`
+              : runsHasMore
+                ? `Showing ${runs.length.toLocaleString()} matching run${runs.length === 1 ? '' : 's'} · scroll for more`
+                : `Showing ${runs.length.toLocaleString()} matching run${runs.length === 1 ? '' : 's'}`}
+          </p>
         </>
       )}
       {notice && <p role="status">{notice}</p>}

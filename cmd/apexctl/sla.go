@@ -5,16 +5,22 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 type SLASummary struct {
-	Evaluated              bool                                   `json:"evaluated"`
-	Breached               bool                                   `json:"breached"`
-	Details                []string                               `json:"details,omitempty"`
-	TransactionRuleResults []runcontract.TransactionSLARuleResult `json:"transaction_rule_results,omitempty"`
+	Evaluated                         bool                                           `json:"evaluated"`
+	Breached                          bool                                           `json:"breached"`
+	Incomplete                        bool                                           `json:"incomplete,omitempty"`
+	Details                           []string                                       `json:"details,omitempty"`
+	TransactionRuleResults            []runcontract.TransactionSLARuleResult         `json:"transaction_rule_results,omitempty"`
+	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
+	// MetricSLAResults are the run's metric SLA outcomes (route latency and
+	// monitored metrics), provider-pinned monitor rules first.
+	MetricSLAResults []analysis.MetricSLAResult `json:"metric_sla_results,omitempty"`
 }
 
 func resolveGoalConfig(script *dsl.Script, args runArgs) *runcontract.GoalConfig {
@@ -158,14 +164,14 @@ func firstInt(primary, fallback *int) *int {
 }
 
 func evaluateLocalSLA(result *engine.RunResult, goalConfig *runcontract.GoalConfig) *SLASummary {
-	if result == nil || goalConfig == nil {
+	if result == nil || (goalConfig == nil && len(result.FinalSnapshot.TransactionResponseTimeSLA) == 0) {
 		return nil
 	}
 	summary := &SLASummary{}
 	configured := 0
 	evaluated := 0
 
-	if goalConfig.P95LatencyMs != nil {
+	if goalConfig != nil && goalConfig.P95LatencyMs != nil {
 		configured++
 		if result.TotalTransactions > 0 {
 			evaluated++
@@ -175,7 +181,7 @@ func evaluateLocalSLA(result *engine.RunResult, goalConfig *runcontract.GoalConf
 			}
 		}
 	}
-	if goalConfig.MaxErrorPct != nil {
+	if goalConfig != nil && goalConfig.MaxErrorPct != nil {
 		configured++
 		attempts := result.TotalTransactions + result.TotalErrors
 		if attempts > 0 {
@@ -186,14 +192,14 @@ func evaluateLocalSLA(result *engine.RunResult, goalConfig *runcontract.GoalConf
 			}
 		}
 	}
-	if goalConfig.MaxErrorCount != nil {
+	if goalConfig != nil && goalConfig.MaxErrorCount != nil {
 		configured++
 		evaluated++
 		if result.TotalErrors > int64(*goalConfig.MaxErrorCount) {
 			summary.Details = append(summary.Details, fmt.Sprintf("Error count %d exceeded %d", result.TotalErrors, *goalConfig.MaxErrorCount))
 		}
 	}
-	if goalConfig.MaxAvgServerProcessingMs != nil {
+	if goalConfig != nil && goalConfig.MaxAvgServerProcessingMs != nil {
 		configured++
 		if actionName, value, ok := maxServerTelemetryMetric(result.FinalSnapshot.ByAction, func(metrics *engine.ServerTelemetrySummary) float64 {
 			return metrics.AvgServerProcessingMs
@@ -204,7 +210,7 @@ func evaluateLocalSLA(result *engine.RunResult, goalConfig *runcontract.GoalConf
 			}
 		}
 	}
-	if goalConfig.MaxAvgTransferMs != nil {
+	if goalConfig != nil && goalConfig.MaxAvgTransferMs != nil {
 		configured++
 		if actionName, value, ok := maxServerTelemetryMetric(result.FinalSnapshot.ByAction, func(metrics *engine.ServerTelemetrySummary) float64 {
 			return metrics.AvgTransferMs
@@ -213,6 +219,42 @@ func evaluateLocalSLA(result *engine.RunResult, goalConfig *runcontract.GoalConf
 			if value > *goalConfig.MaxAvgTransferMs {
 				summary.Details = append(summary.Details, fmt.Sprintf("Transfer time %.1fms exceeded %.1fms on %s", value, *goalConfig.MaxAvgTransferMs, actionName))
 			}
+		}
+	}
+	for _, row := range result.FinalSnapshot.TransactionResponseTimeSLA {
+		reqPct := row.RequiredMetPct
+		if reqPct <= 0 {
+			reqPct = dsl.DefaultTransactionSLARequiredMetPct
+		}
+		res := runcontract.TransactionResponseTimeSLAResult{
+			Group:                row.Group,
+			Transaction:          row.Transaction,
+			ThresholdMs:          row.ThresholdMs,
+			TotalCount:           row.TotalCount,
+			EligibleSuccessCount: row.EligibleSuccessCount,
+			ExcludedErrorCount:   row.ExcludedErrorCount,
+			MissedCount:          row.MissedCount,
+			RequiredMetPct:       reqPct,
+			Status:               "not_evaluated",
+		}
+		if row.Transaction != "" && row.TotalCount == 0 {
+			res.Status = "not_observed"
+		} else if row.EligibleSuccessCount > 0 {
+			res.MissedPct = float64(row.MissedCount) * 100 / float64(row.EligibleSuccessCount)
+			res.MetPct = 100 - res.MissedPct
+			res.Status = "pass"
+			if res.MetPct < reqPct {
+				res.Status = "fail"
+				summary.Details = append(summary.Details, fmt.Sprintf("%s met its %.0f ms response-time SLA for %.1f%% of successful samples (required %.6g%%)", row.Transaction, row.ThresholdMs, res.MetPct, reqPct))
+			}
+		}
+		summary.TransactionResponseTimeSLAResults = append(summary.TransactionResponseTimeSLAResults, res)
+		switch res.Status {
+		case "pass", "fail":
+			configured++
+			evaluated++
+		case "not_evaluated":
+			configured++
 		}
 	}
 	summary.Evaluated = configured > 0 && configured == evaluated

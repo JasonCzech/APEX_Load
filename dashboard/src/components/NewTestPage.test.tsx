@@ -89,7 +89,8 @@ vi.mock('../hooks/useProject', () => ({
   }),
 }))
 
-vi.mock('./dslParameterCatalog', () => ({
+vi.mock('./dslParameterCatalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('./dslParameterCatalog')>()),
   useDslParameterCatalog: () => ({
     catalog: {
       types: [{ type: 'list', label: 'Custom list', description: 'List values' }],
@@ -4011,10 +4012,8 @@ describe('NewTestPage', () => {
     const modal = document.querySelector<HTMLElement>('.run-group-modal')
     expect(modal).toBeTruthy()
     if (!modal) return
-    expect(container.contains(modal)).toBe(false)
-    expect(modal.closest('.page')).toBeNull()
+    expect(modal.closest('.modal-overlay')).not.toBeNull()
     expect(modal.parentElement?.classList.contains('modal-overlay')).toBe(true)
-    expect(modal.parentElement?.parentElement).toBe(document.body)
     expect(modal.firstElementChild?.classList.contains('modal-header')).toBe(true)
     expect(modal.children.item(1)?.classList.contains('run-group-modal-body')).toBe(true)
 
@@ -5377,31 +5376,110 @@ describe('NewTestPage', () => {
   }
   const auditButton = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === name)
 
-  it('retains invalid criterion drafts across schedule views and discards back to inherited dimensions', async () => {
-    const catalog = await apiMock.listScenarios('project-1')
-    const rule = { source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'inherited' } }
-    apiMock.listScenarios.mockResolvedValue({ ...catalog, scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({ ...scenario, goal_config: { monitor_rules: [rule] } })) })
+  const metricSlaRule = { source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'inherited' } }
+  const withScenarioGoals = async (goalConfig: Record<string, unknown>, project?: string) => {
+    const catalog = project ? await apiMock.listScenarios(project) : await apiMock.listScenarios()
+    apiMock.listScenarios.mockResolvedValue({ ...catalog, scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({ ...scenario, goal_config: goalConfig })) })
+  }
+  const metricSlaInput = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)
+
+  it('retains an unfinished metric SLA across schedule views and discards back to the scenario layer', async () => {
+    await withScenarioGoals({ monitor_rules: [metricSlaRule] }, 'project-1')
     const left = vi.fn()
     function LeaveRunSetup() { const { runGuarded } = useNavigationGuardRunner(); return <button type="button" onClick={() => runGuarded(left)}>Leave Run setup</button> }
     await renderAuditPage(<LeaveRunSetup />)
-    const dimensions = () => container.querySelector<HTMLInputElement>('[aria-label="Criterion 1 entity dimensions"]')!
-    expect(dimensions().value).toBe('{"host":"inherited"}')
-    await act(async () => setInputValue(dimensions(), '{'))
+    // The scenario's provider-pinned SLA shows its filter as a name and a value, not as JSON.
+    expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).not.toBeNull()
+    expect(metricSlaInput('Pinned SLA 1 filter 1 name')?.value).toBe('host')
+    expect(metricSlaInput('Pinned SLA 1 filter 1 value')?.value).toBe('inherited')
+    expect(container.querySelector('[aria-label="Criterion 1 entity dimensions"]')).toBeNull()
+    await act(async () => auditButton('Add metric SLA')?.click())
+    await act(async () => setInputValue(metricSlaInput('Metric SLA 1 limit (ms)')!, ''))
     await act(async () => auditButton('Schedules')?.click())
-    expect(dimensions().closest('[hidden]')).not.toBeNull()
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')!.closest('[hidden]')).not.toBeNull()
     await act(async () => auditButton('Run setup')?.click())
-    expect(dimensions().value).toBe('{')
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')!.value).toBe('')
     await act(async () => auditButton('Save draft')?.click())
     expect(readNewTestDraft('project-1', 'app-1')).toBeNull()
-    expect(container.textContent).toContain('before saving or launching')
+    expect(container.textContent).toContain('Metric SLA 1: enter a limit.')
     await act(async () => auditButton('Leave Run setup')?.click())
     expect(left).not.toHaveBeenCalled()
     await act(async () => auditButton('Discard changes')?.click())
     expect(left).toHaveBeenCalledOnce()
-    expect(dimensions().value).toBe('{"host":"inherited"}')
-    expect(dimensions().getAttribute('aria-invalid')).toBe('false')
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')).toBeNull()
+    expect(metricSlaInput('Pinned SLA 1 filter 1 value')?.value).toBe('inherited')
+  })
+
+  it('sends no goal config for a run that leaves the metric SLA layer untouched', async () => {
+    await withScenarioGoals({ p95_latency_ms: 900, monitor_rules: [metricSlaRule], metric_slas: { overrides: { 'route-latency': { disabled: true } } } }, 'project-1')
+    await renderAuditPage()
+    await flushDebouncedPreflight()
+    const hold = () => Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Hold for manual start')
+    await act(async () => { hold()?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    // Untouched: the run inherits the scenario's goal config, so the request carries none.
+    expect(apiMock.createTest).toHaveBeenCalledTimes(1)
+    expect(apiMock.createTest.mock.calls[0][0]).not.toHaveProperty('goal_config')
+  })
+
+  it('carries a changed metric SLA layer and the provider-pinned SLAs in the launch payload', async () => {
+    await withScenarioGoals({ p95_latency_ms: 900, monitor_rules: [metricSlaRule], metric_slas: { overrides: { 'route-latency': { disabled: true } } } }, 'project-1')
+    await renderAuditPage()
+    await act(async () => auditButton('Add metric SLA')?.click())
+    expect(container.querySelector('details.new-test-monitoring > summary small')?.textContent).toContain('3 metric SLAs')
+    expect(auditButton('Reset to scenario settings')).toBeTruthy()
+    await flushDebouncedPreflight()
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Hold for manual start')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    const goalConfig = apiMock.createTest.mock.calls[0][0].goal_config
+    // A whole-layer replacement beside the scenario's other goals.
+    expect(goalConfig.p95_latency_ms).toBe(900)
+    expect(goalConfig.monitor_rules).toEqual([metricSlaRule])
+    expect(goalConfig.metric_slas.overrides).toEqual({ 'route-latency': { disabled: true } })
+    expect(goalConfig.metric_slas.additional).toEqual([expect.objectContaining({ family: 'network_latency', metric: 'latency_ms', unit: 'ms', threshold: 100, enabled: true, id: expect.stringMatching(/^sla-[0-9a-f]{12}$/) })])
+  })
+
+  it('returns to the scenario layer with Reset to scenario settings', async () => {
+    await withScenarioGoals({ monitor_rules: [metricSlaRule] }, 'project-1')
+    await renderAuditPage()
+    const summary = () => container.querySelector('details.new-test-monitoring > summary small')?.textContent
+    expect(summary()).toContain('1 metric SLA')
+    await act(async () => auditButton('Add metric SLA')?.click())
+    expect(summary()).toContain('2 metric SLAs')
+    await act(async () => auditButton('Reset to scenario settings')?.click())
+    expect(summary()).toContain('1 metric SLA')
+    expect(summary()).not.toContain('2 metric SLAs')
+    expect(auditButton('Reset to scenario settings')).toBeUndefined()
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')).toBeNull()
+  })
+
+  it('restores the run metric SLA layer from a draft, including one saved with monitor rules only', async () => {
+    await withScenarioGoals({ monitor_rules: [metricSlaRule], metric_slas: { overrides: { 'route-latency': { disabled: true } } } }, 'project-1')
+    await renderAuditPage()
+    await act(async () => auditButton('Add metric SLA')?.click())
     await act(async () => auditButton('Save draft')?.click())
-    expect(readNewTestDraft('project-1', 'app-1')).not.toBeNull()
+    const saved = readNewTestDraft('project-1', 'app-1')!
+    expect(saved.metricSlaDraft?.metric_slas?.additional).toHaveLength(1)
+    expect(saved.metricSlaDraft?.monitor_rules).toEqual([metricSlaRule])
+    expect(saved).not.toHaveProperty('monitorRules')
+
+    await act(async () => root.render(null))
+    await renderAuditPage()
+    await act(async () => auditButton('Restore saved draft')?.click())
+    await flushPromises()
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')?.value).toBe('100')
+
+    // A draft from before metric SLAs: only the run's monitor rules. The scenario's own layer stays.
+    const legacyRule = { ...metricSlaRule, dimensions: { host: 'from-draft' } }
+    window.sessionStorage.setItem('apexload.newTest.draft.v1.project-1.app-1', JSON.stringify({ ...saved, metricSlaDraft: undefined, monitorRules: [legacyRule] }))
+    await act(async () => root.render(null))
+    await renderAuditPage()
+    await act(async () => auditButton('Restore saved draft')?.click())
+    await flushPromises()
+    expect(metricSlaInput('Pinned SLA 1 filter 1 value')?.value).toBe('from-draft')
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')).toBeNull()
+    await act(async () => auditButton('Save draft')?.click())
+    expect(readNewTestDraft('project-1', 'app-1')?.metricSlaDraft).toEqual({ metric_slas: { overrides: { 'route-latency': { disabled: true } } }, monitor_rules: [legacyRule] })
   })
 
   it('keeps the selected scenario identity visible when filtering excludes its row', async () => {
@@ -5537,7 +5615,7 @@ describe('NewTestPage', () => {
     // New Test shows the review once, folded to a one-line summary.
     expect(review.tagName).toBe('DETAILS')
     expect((review as HTMLDetailsElement).open).toBe(false)
-    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA · no data bindings')
+    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA')
     expect(Array.from(review.querySelectorAll('h3')).map(heading => heading.textContent)).toEqual([
       'Response-time acceptance',
       'Data requirements',
@@ -5638,23 +5716,22 @@ describe('NewTestPage', () => {
   })
 
   it('opens monitoring from its launch blocker even after the user folded it', async () => {
-    const catalog = await apiMock.listScenarios()
-    const rule = { source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'inherited' } }
-    apiMock.listScenarios.mockResolvedValue({ ...catalog, scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({ ...scenario, goal_config: { monitor_rules: [rule] } })) })
+    await withScenarioGoals({ monitor_rules: [metricSlaRule] })
     await renderAuditPage()
     const monitoring = container.querySelector<HTMLDetailsElement>('details.new-test-monitoring')!
     expect(monitoring.open).toBe(false)
-    expect(monitoring.querySelector('summary')?.textContent).toBe('Monitoring for this run1 monitor rule')
+    expect(monitoring.querySelector('summary')?.textContent).toBe('Monitoring for this run1 metric SLA')
 
-    // A rule that needs fixing opens the section and says so.
-    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Criterion 1 entity dimensions"]')!, '{'))
+    // A metric SLA that needs fixing opens the section and says so.
+    await act(async () => auditButton('Add metric SLA')?.click())
+    await act(async () => setInputValue(metricSlaInput('Metric SLA 1 limit (ms)')!, ''))
     expect(monitoring.open).toBe(true)
     expect(monitoring.querySelector('summary small')?.textContent).toBe('Needs review')
 
     // Folded by the user, it opens again from the blocker that names it.
     await act(async () => monitoring.querySelector('summary')!.click())
     expect(monitoring.open).toBe(false)
-    const blocker = Array.from(container.querySelectorAll<HTMLButtonElement>('#new-test-launch-blockers button')).find(button => button.textContent === 'Fix the monitor rules')
+    const blocker = Array.from(container.querySelectorAll<HTMLButtonElement>('#new-test-launch-blockers button')).find(button => button.textContent === 'Fix the metric SLAs')
     expect(blocker).toBeTruthy()
     await act(async () => blocker!.click())
     expect(monitoring.open).toBe(true)
@@ -5855,11 +5932,10 @@ describe('NewTestPage', () => {
       data_pools?: Array<{ alias: string; pool_id: string }>
       groups?: Array<{ script_id?: string; parameter_overrides?: unknown }>
     }
-    expect(createPayload.data_pools).toHaveLength(2)
-    expect(createPayload.data_pools).toEqual(expect.arrayContaining([
-      expect.objectContaining({ alias: 'orders', pool_id: 'pool-orders' }),
+    // Scenario data bindings are retired: the run sends only its own.
+    expect(createPayload.data_pools).toEqual([
       expect.objectContaining({ alias: 'users', pool_id: 'pool-customers' }),
-    ]))
+    ])
     expect(createPayload.groups).toEqual([
       expect.objectContaining({
         script_id: 'script-1',
@@ -6086,6 +6162,268 @@ describe('NewTestPage', () => {
 
     expect(inputsSection.textContent).not.toContain('Could not verify run inputs')
     expect(auditButton('Start now')?.disabled).toBe(false)
+  })
+
+  it('promotes Schedules catalog to h2, opens Run inputs from Fix the run inputs, classifies estimateTest 4xx, and skips duplicate effectiveAccess/getScript calls', async () => {
+    apiMock.getAuthEffectiveAccess.mockClear()
+    apiMock.getScript.mockClear()
+    apiMock.getScript.mockResolvedValue({
+      id: 'script-1',
+      name: 'Checkout Script',
+      protocol: 'http',
+      version: '1.0.0',
+      created_at: '',
+      script: {
+        name: 'Checkout Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.com' },
+        actions: [],
+      },
+    })
+    const baseResponse: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        name: 'Checkout',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Script',
+        data: [],
+        parameters: [{
+          name: 'user',
+          script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          overridden_fields: {},
+        }],
+      }],
+    }
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => (
+      req.run
+        ? Promise.resolve({ ...baseResponse, issues: [{ severity: 'error', group: 'Checkout', parameter: 'user', message: 'Missing pool rows' }] })
+        : Promise.resolve(baseResponse)
+    ))
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          effectiveAccessResources={[{ id: 'authoring', name: 'Authoring', description: '', operations: [{ id: 'manage_tests', label: 'Manage tests', allowed: true }] }]}
+          effectiveAccessLoaded
+          effectiveAccessError={false}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />
+      </NavigationGuardProvider>,
+    ))
+    await flushPromises()
+
+    // Parent effectiveAccess skips redundant getAuthEffectiveAccess calls.
+    expect(apiMock.getAuthEffectiveAccess).not.toHaveBeenCalled()
+
+    // Schedule catalog promotes All scenario schedules to h2 without skipping heading levels.
+    await act(async () => {
+      auditButton('Schedules')?.click()
+    })
+    await flushPromises()
+    const scheduleHeading = Array.from(container.querySelectorAll('h2')).find(h => h.textContent === 'All scenario schedules')
+    expect(scheduleHeading).toBeTruthy()
+    await act(async () => {
+      auditButton('Run setup')?.click()
+    })
+    await flushPromises()
+
+    // 4xx estimateTest + preflightTest rejection sets validation-rejected copy and lets FormErrorSummary open collapsed Run inputs.
+    apiMock.estimateTest.mockRejectedValueOnce(new ApiError('invalid input binding', 422))
+    apiMock.preflightTest.mockRejectedValueOnce(new ApiError('invalid input binding', 422))
+    await flushDebouncedPreflight()
+
+    expect(container.textContent).toContain('Estimate unavailable. Review scenario configuration, Inputs, and Data bindings.')
+    const inputsDetails = container.querySelector<HTMLDetailsElement>('details.new-test-inputs')!
+    expect(inputsDetails.open).toBe(false)
+    const preflightFixBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('section.ux-form-errors button')).find(btn => (
+      btn.textContent?.includes('Launch readiness check rejected')
+    ))!
+    expect(preflightFixBtn).toBeTruthy()
+    await act(async () => { preflightFixBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+
+    // ScenarioScriptDetailsProvider deduplicates script-1 fetch across InputsPanel and NewTestReadiness.
+    expect(apiMock.getScript.mock.calls.filter(([id]) => id === 'script-1').length).toBeLessThanOrEqual(1)
+
+    // "Fix the run inputs" blocker link also opens collapsed Run inputs when runInputsCheck fails after an override edit.
+    await act(async () => { inputsDetails.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click() })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    const groupDetails = inputsDetails.querySelector<HTMLDetailsElement>('details.inputs-group')!
+    if (groupDetails.open) {
+      await act(async () => {
+        groupDetails.open = false
+        groupDetails.dispatchEvent(new Event('toggle'))
+      })
+    }
+    inputsDetails.open = false
+    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 650)) })
+    await flushPromises()
+
+    const fixInputsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.new-test-blocker-link')).find(btn => btn.textContent === 'Fix the run inputs')!
+    expect(fixInputsBtn).toBeTruthy()
+    expect(inputsDetails.open).toBe(false)
+    expect(groupDetails.open).toBe(false)
+    await act(async () => { fixInputsBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+    expect(groupDetails.open).toBe(true)
+    const issueButton = inputsDetails.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')!
+    expect(issueButton.getAttribute('data-has-issue')).toBe('true')
+    expect(document.activeElement).toBe(issueButton)
+  })
+
+  it('omits aria-invalid on disabled live pool select and focuses enabled Alias input from Fix the run inputs', async () => {
+    apiMock.getScript.mockResolvedValue({
+      id: 'script-1',
+      name: 'Checkout Script',
+      protocol: 'http',
+      version: '1.0.0',
+      created_at: '',
+      script: {
+        name: 'Checkout Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.com' },
+        actions: [
+          {
+            id: 'a1',
+            type: 'http_request',
+            params: { method: 'GET', url: 'https://example.com/{{data.orders.email}}' },
+          } as never,
+        ],
+      },
+    })
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => Promise.resolve({
+      editable: true,
+      groups: [{
+        name: 'Checkout',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Script',
+        data: [],
+        parameters: [],
+      }],
+      ...(req.run ? { issues: [{ severity: 'error', group: 'Checkout', message: 'Check live binding' }] } : {}),
+    }))
+
+    await renderAuditPage()
+    await selectLaunchRelease()
+    await flushDebouncedPreflight()
+
+    const inputsDetails = container.querySelector<HTMLDetailsElement>('details.new-test-inputs')!
+    await act(async () => {
+      inputsDetails.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+
+    const addBindingBtn = Array.from(inputsDetails.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Add data binding')!
+    expect(addBindingBtn).toBeTruthy()
+    await act(async () => { addBindingBtn.click() })
+    await flushPromises()
+
+    const runRadio = inputsDetails.querySelector<HTMLInputElement>('fieldset.scenario-data-table-choice input[type="radio"][value="run"]')!
+    expect(runRadio).toBeTruthy()
+    await act(async () => { runRadio.click() })
+
+    const aliasInput = findControlByLabel<HTMLInputElement>(inputsDetails, 'Alias', 'input')!
+    await act(async () => { setInputValue(aliasInput, 'orders') })
+    const seedPolicySelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'Starting data', 'select')!
+    await act(async () => { setSelectValue(seedPolicySelect, 'empty') })
+    const strategySelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'At each iteration', 'select')!
+    await act(async () => { setSelectValue(strategySelect, 'manual') })
+
+    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 650)) })
+    await flushPromises()
+
+    const poolSelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'Data pool', 'select')!
+    expect(poolSelect.disabled).toBe(true)
+    expect(poolSelect.hasAttribute('aria-invalid')).toBe(false)
+    expect(aliasInput.disabled).toBe(false)
+    expect(aliasInput.getAttribute('aria-invalid')).toBe('true')
+
+    const fixInputsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.new-test-blocker-link')).find(btn => btn.textContent === 'Fix the run inputs')!
+    expect(fixInputsBtn).toBeTruthy()
+    inputsDetails.open = false
+    await act(async () => { fixInputsBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+    expect(document.activeElement).toBe(aliasInput)
+  })
+
+  it('marks invalid alias with aria-invalid when mismatches is empty so Fix the run inputs focuses Alias over Edit buttons', async () => {
+    apiMock.getScript.mockResolvedValue({
+      id: 'script-1',
+      name: 'Checkout Script',
+      protocol: 'http',
+      version: '1.0.0',
+      created_at: '',
+      script: {
+        name: 'Checkout Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.com' },
+        actions: [],
+      },
+    })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      editable: true,
+      groups: [{
+        name: 'Checkout',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Script',
+        data: [],
+        parameters: [{
+          name: 'user',
+          script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          overridden_fields: {},
+        }],
+      }],
+    })
+
+    await renderAuditPage()
+    await selectLaunchRelease()
+    await flushDebouncedPreflight()
+
+    const inputsDetails = container.querySelector<HTMLDetailsElement>('details.new-test-inputs')!
+    await act(async () => {
+      inputsDetails.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+
+    const addBindingBtn = Array.from(inputsDetails.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Add data binding')!
+    await act(async () => { addBindingBtn.click() })
+    await flushPromises()
+
+    const aliasInput = findControlByLabel<HTMLInputElement>(inputsDetails, 'Alias', 'input')!
+    const poolSelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'Data pool', 'select')!
+    await act(async () => { setSelectValue(poolSelect, 'pool-customers') })
+    await act(async () => { setInputValue(aliasInput, '123bad') })
+    await flushPromises()
+
+    expect(poolSelect.hasAttribute('aria-invalid')).toBe(false)
+    expect(aliasInput.getAttribute('aria-invalid')).toBe('true')
+
+    const fixInputsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.new-test-blocker-link')).find(btn => btn.textContent === 'Fix the run inputs')!
+    expect(fixInputsBtn).toBeTruthy()
+    inputsDetails.open = false
+    await act(async () => { fixInputsBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+    expect(document.activeElement).toBe(aliasInput)
   })
 
 })

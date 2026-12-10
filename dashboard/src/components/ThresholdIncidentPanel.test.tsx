@@ -30,7 +30,7 @@ it('persists acknowledgement, preserves active severity and opens the test', asy
  const health=vi.fn(); const open=vi.fn()
  await act(async()=>root.render(<Panel projectId="p" canManage onHealth={health} onSelectTest={open} />))
  expect(container.textContent).toContain('Auto-stop requested')
- const button=(name:string)=>Array.from(container.querySelectorAll('button')).find(b=>b.textContent===name)!
+ const button=(name:string)=>Array.from(container.querySelectorAll<HTMLElement>('button, a')).find(b=>b.textContent===name)!
  expect(button('Open test').getAttribute('aria-label')).toContain('Open test for Checkout ')
  expect(button('Acknowledge').getAttribute('aria-label')).toContain('Acknowledge Checkout ')
  await act(async()=>button('Acknowledge').click())
@@ -51,7 +51,7 @@ it('disambiguates duplicate incident rows with incident IDs and falls back when 
   active_count: 3,
  })
  await act(async () => root.render(<Panel projectId="p" canManage onHealth={vi.fn()} onSelectTest={vi.fn()} />))
- const openLabels = Array.from(container.querySelectorAll('button')).filter(b => b.textContent === 'Open test').map(b => b.getAttribute('aria-label') || '')
+ const openLabels = Array.from(container.querySelectorAll<HTMLElement>('button, a')).filter(b => b.textContent === 'Open test').map(b => b.getAttribute('aria-label') || '')
  expect(openLabels).toHaveLength(3)
  expect(new Set(openLabels).size).toBe(3)
  expect(openLabels[0]).toContain('(one)')
@@ -67,4 +67,30 @@ it('ignores a delayed response from the previous project', async()=>{
  await act(async()=>resolve({...base,incidents:[incident],active_count:1}))
  expect(container.textContent).not.toContain('Checkout')
  expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Acknowledge')).toBe(false)
+})
+
+it('contains incidents inside a keyboard-scrollable region, formats decimal metrics cleanly, and pins range and pagination outside the scroller', async () => {
+ const longFloatIncident: Incident = {
+  ...incident,
+  id: 'float-1',
+  severity: 'warning',
+  active: false,
+  payload: { metric: 'throughput_rps', value: 42.134632792160794, threshold: 50, transaction: 'Login' },
+ }
+ vi.mocked(request).mockResolvedValue({ ...base, incidents: [longFloatIncident], active_count: 0 })
+ await act(async () => root.render(<Panel projectId="p" canManage onHealth={vi.fn()} onSelectTest={vi.fn()} />))
+
+ const historySection = container.querySelector('.monitor-incident-history')!
+ expect(historySection.querySelector('details')).toBeNull()
+ const scrollRegion = historySection.querySelector<HTMLElement>('.monitor-alert-history-scroll[role="region"][tabindex="0"]')
+ expect(scrollRegion).not.toBeNull()
+ expect(scrollRegion?.textContent).toContain('42.13 / threshold 50')
+ expect(scrollRegion?.textContent).not.toContain('42.13463279')
+
+ const pagination = historySection.querySelector<HTMLElement>('.monitor-incident-pagination')
+ expect(pagination).not.toBeNull()
+ expect(scrollRegion?.contains(pagination)).toBe(false)
+ expect(pagination?.textContent).toContain('Showing 1–1')
+ expect(pagination?.textContent).toContain('Newer incidents')
+ expect(pagination?.textContent).toContain('Older incidents')
 })

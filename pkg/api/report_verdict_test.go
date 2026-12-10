@@ -167,8 +167,8 @@ func TestBuildSLAComplianceRowsNoSLAConfigured(t *testing.T) {
 	if rows[0].HasSLA {
 		t.Fatalf("HasSLA should be false with no goal config, got %#v", rows[0])
 	}
-	if rows[0].ResultKind != "na" || rows[0].Result != "—" {
-		t.Fatalf("expected na/— result with no SLA, got %q/%q", rows[0].ResultKind, rows[0].Result)
+	if rows[0].ResultKind != "no_sla" || rows[0].Result != "No SLA" || rows[0].LimitPct != nil {
+		t.Fatalf("expected no_sla/No SLA result with no SLA, got %q/%q", rows[0].ResultKind, rows[0].Result)
 	}
 }
 
@@ -349,5 +349,71 @@ func TestSLAComplianceRowsCarryPercentilesIntoCSV(t *testing.T) {
 	// The report screen's population peak must be reproducible from the CSV.
 	if !strings.Contains(csvBuf.String(), "metric_populations,transaction,peak_tps,61") || !strings.Contains(csvBuf.String(), "metric_populations,action,peak_tps,Unknown") {
 		t.Fatalf("engineer csv missing population peak_tps rows:\n%s", csvBuf.String())
+	}
+}
+
+func TestBuildSLAComplianceRowsCarriesResponseTimeSourceAndNotObserved(t *testing.T) {
+	report := &RunArchiveReport{
+		Manifest: &RunArchiveManifest{},
+		ByTransaction: map[string]RunArchiveActionStats{
+			"Checkout": {Transactions: 20, P95Ms: 420},
+		},
+		MetricPopulations: map[string]ArchiveMetricPopulation{
+			"transaction": {RunArchiveActionStats: RunArchiveActionStats{Transactions: 20, P95Ms: 420}},
+		},
+		TransactionResponseTimeSLAResults: []TransactionResponseTimeSLAResult{
+			{
+				Group:           "alpha_idle",
+				Transaction:     "Checkout",
+				ThresholdMs:     700,
+				ThresholdSource: "group_override",
+				RequiredMetPct:  95,
+				Status:          "not_observed",
+			},
+			{
+				Group:                "buyers",
+				Transaction:          "Checkout",
+				ThresholdMs:          500,
+				ThresholdSource:      "script",
+				EligibleSuccessCount: 20,
+				MissedCount:          0,
+				MetPct:               100,
+				RequiredMetPct:       95,
+				Status:               "pass",
+			},
+			{
+				Group:           "buyers",
+				Transaction:     "NeverRan",
+				ThresholdMs:     800,
+				ThresholdSource: "group_override",
+				RequiredMetPct:  98,
+				Status:          "not_observed",
+			},
+		},
+	}
+
+	rows := buildSLAComplianceRows(report)
+	if len(rows) != 2 {
+		t.Fatalf("len(rows) = %d, want 2: %#v", len(rows), rows)
+	}
+	byName := buildSLAComplianceRowMap(report)
+	checkout, ok := byName["Checkout"]
+	if !ok {
+		t.Fatalf("missing Checkout row: %#v", byName)
+	}
+	if checkout.ResponseTimeSLAThresholdSource != "script" || checkout.ResponseTimeSLAMetPct == nil || *checkout.ResponseTimeSLAMetPct != 100 || checkout.ResponseTimeSLAMs == nil || *checkout.ResponseTimeSLAMs != 500 || checkout.ResponseTimeSLARequiredMetPct == nil || *checkout.ResponseTimeSLARequiredMetPct != 95 {
+		t.Fatalf("unexpected Checkout response-time SLA fields: %+v", checkout)
+	}
+	neverRan, ok := byName["NeverRan"]
+	if !ok {
+		t.Fatalf("missing NeverRan not_observed row: %#v", byName)
+	}
+	if neverRan.ResultKind != "not_observed" || neverRan.Result != "Not observed" || neverRan.ResponseTimeSLAThresholdSource != "group_override" || neverRan.ResponseTimeSLAMs == nil || *neverRan.ResponseTimeSLAMs != 800 || neverRan.ResponseTimeSLARequiredMetPct == nil || *neverRan.ResponseTimeSLARequiredMetPct != 98 {
+		t.Fatalf("unexpected NeverRan row: %+v", neverRan)
+	}
+
+	rollup := buildSLARollup(byName)
+	if rollup.Evaluated != 0 || rollup.Failed != 0 || rollup.NA != 2 {
+		t.Fatalf("not_observed should count under NA without inflating Evaluated/Failed: %+v", rollup)
 	}
 }

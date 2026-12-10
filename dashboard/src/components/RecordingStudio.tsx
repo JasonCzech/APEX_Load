@@ -24,6 +24,7 @@ import {
   useNavigationGuardRunner,
   useUnsavedWorkGuard,
 } from "../hooks/NavigationGuardProvider";
+import { useHasTopbarContributionProvider } from "../hooks/TopbarContributionProvider";
 import { useRecordingApi } from "../hooks/useApi";
 import {
   API_ORIGIN,
@@ -60,9 +61,8 @@ import BrowserRecorderControlPanel, {
   type SelectedRecordingStepSummary,
 } from "./BrowserRecorderControlPanel";
 import DeviceCapturePanel from "./DeviceCapturePanel";
-import RecordingHelpPopover, {
-  type RecordingHelpFieldId,
-} from "./RecordingHelpPopover";
+import type { RecordingHelpFieldId } from "./RecordingHelpPopover";
+import type { DeviceCaptureDetailsSummary } from "./RecordingRightRail";
 import { readStoredString, writeStoredString } from "../utils/browserStorage";
 import RecordingMarkerControls from "./RecordingMarkerControls";
 import {
@@ -101,6 +101,7 @@ import {
   recorderProxyHostIsLocal,
   recorderProxyPort,
 } from "./recordingProxyCommands";
+import "./recordingSharedControls.css";
 import "./RecordingStudio.css";
 import { HTTPVersionModeField } from "./HTTPVersionModeField";
 import { type HTTPVersionImportMode } from "./httpVersionModel";
@@ -969,15 +970,37 @@ export default function RecordingStudio({
     });
   }, []);
   const [selectedHelpField, setSelectedHelpField] =
-    useState<RecordingHelpFieldId | null>(null);
+    useState<string | null>(null);
+  const [deviceCaptureSummary, setDeviceCaptureSummary] =
+    useState<DeviceCaptureDetailsSummary | null>(null);
   const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0);
   const [helpFocusTrigger, setHelpFocusTrigger] = useState(0);
-  const handleSelectHelpField = useCallback((fieldId: RecordingHelpFieldId) => {
+  const handleSelectHelpField = useCallback((fieldId: RecordingHelpFieldId | string) => {
     setSelectedHelpField(fieldId);
     setHelpFocusTrigger((count) => count + 1);
   }, []);
   const handleClearHelpField = useCallback(() => {
     setSelectedHelpField(null);
+  }, []);
+  useEffect(() => {
+    const root = studioRootRef.current;
+    if (!root) return;
+    const handleWorkspaceTopicInteraction = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('[data-testid="recording-right-rail"], [aria-modal="true"]')) return;
+      const host = target.closest<HTMLElement>('[data-help-topic]');
+      const key = host?.dataset.helpTopic?.trim();
+      if (key) {
+        setSelectedHelpField(key);
+      }
+    };
+    root.addEventListener('focusin', handleWorkspaceTopicInteraction);
+    root.addEventListener('click', handleWorkspaceTopicInteraction);
+    return () => {
+      root.removeEventListener('focusin', handleWorkspaceTopicInteraction);
+      root.removeEventListener('click', handleWorkspaceTopicInteraction);
+    };
   }, []);
   const [selectedBrowserStepSummary, setSelectedBrowserStepSummary] =
     useState<SelectedRecordingStepSummary | null>(null);
@@ -2751,6 +2774,12 @@ export default function RecordingStudio({
       } else if (states === null) {
         showFeedback(
           `Saved the login state from "${session.name}", but the saved login states could not be listed. Open Advanced options to try again.`,
+        );
+      } else if (saved?.shared === false) {
+        // Several controllers, but the state stayed on this one (for
+        // example, no wrapping key to share it encrypted).
+        showFeedback(
+          `Saved the login state from "${session.name}" on this controller only. Recordings that start on another controller can't use it.`,
         );
       } else {
         showFeedback(
@@ -6268,7 +6297,17 @@ export default function RecordingStudio({
       ? ({ kind: "step", step: selectedBrowserStepSummary } as const)
       : recordingMode === "proxy" && selectedSession && selectedRequest
         ? ({ kind: "request", request: selectedRequest } as const)
-        : null;
+        : recordingMode === "device"
+          ? ({
+              kind: "device",
+              device: deviceCaptureSummary ?? {
+                name: "Phone or tablet capture",
+                status: "setup",
+                address: api.browserRecorderBridge ? "Loading interface…" : "Recording Agent required",
+                requestCount: 0,
+              },
+            } as const)
+          : null;
   const activeFormIncludeHosts =
     recordingMode === "browser"
       ? parseHostList(browserIncludeHosts)
@@ -6282,29 +6321,37 @@ export default function RecordingStudio({
         ? parseHostList(excludeHosts)
         : [];
 
+  const hasTopbarContributionProvider = useHasTopbarContributionProvider();
+
   return (
     <div ref={studioRootRef} className="page recording-studio">
       <div
         className={`recording-studio-layout has-recording-right-rail${rightRailCollapsed ? " right-rail-collapsed" : ""}`}
       >
         <div className="recording-studio-main">
-      <div className="page-header">
-        <div>
-          <h2>Recording Studio</h2>
-          <p className="page-subtitle">
-            Record a browser session and convert it to a test script
-          </p>
+      {(!hasTopbarContributionProvider || onClose) && (
+        <div className={hasTopbarContributionProvider ? "rec-page-header-compact" : "page-header"}>
+          {hasTopbarContributionProvider ? (
+            <h2 className="sr-only">Recording Studio</h2>
+          ) : (
+            <div>
+              <h2>Recording Studio</h2>
+              <p className="page-subtitle">
+                Record a browser session and convert it to a test script
+              </p>
+            </div>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleBack}
+            >
+              Back
+            </button>
+          )}
         </div>
-        {onClose && (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleBack}
-          >
-            Back
-          </button>
-        )}
-      </div>
+      )}
 
       {feedback && (
         <div
@@ -6378,14 +6425,6 @@ export default function RecordingStudio({
           <h2 className="rec-stage-heading" tabIndex={-1} ref={stageHeadingRef}>
             {stageHeadingText}
           </h2>
-          <button
-            type="button"
-            className="rec-inline-action"
-            aria-expanded={!rightRailCollapsed}
-            onClick={toggleRightRailCollapsed}
-          >
-            Help &amp; context
-          </button>
         </div>
       </div>
       <RecordingProfilesCard
@@ -6413,7 +6452,6 @@ export default function RecordingStudio({
               onEdit={onEdit}
               onSessionStateChange={handleBrowserSessionStateChange}
               onOperationBusyChange={setBrowserPanelOperationBusy}
-              onSelectHelpField={handleSelectHelpField}
               onSelectedStepSummaryChange={setSelectedBrowserStepSummary}
               onStepSelected={handleBrowserStepSelected}
               onConversionOptionsChange={setBrowserConversionOptions}
@@ -6539,7 +6577,8 @@ export default function RecordingStudio({
                   {agentBuildNotice}
                 </div>
               )}
-              <div className="rec-form-row">
+              <div className="rec-form-grid">
+              <div className="rec-form-row rec-form-row--full" data-help-topic="start_url">
                 <label className="rec-label" htmlFor="rec-browser-start-url">
                   Start URL
                 </label>
@@ -6571,7 +6610,7 @@ export default function RecordingStudio({
                 </div>
               </div>
               {browserURLError && <p id="browser-url-error" role="alert">{browserURLError}</p>}
-              <div className="rec-form-row">
+              <div className="rec-form-row" data-help-topic="session_name">
                 <label className="rec-label" htmlFor="rec-browser-session-name">Session name</label>
                 <input
                   id="rec-browser-session-name"
@@ -6581,7 +6620,7 @@ export default function RecordingStudio({
                   placeholder="e.g. Login & Checkout Flow"
                 />
               </div>
-              <div className="rec-form-row">
+              <div className="rec-form-row" data-help-topic="device_preset">
                 <label className="rec-label" htmlFor="rec-browser-device-preset">
                   Emulated device preset
                 </label>
@@ -6602,11 +6641,11 @@ export default function RecordingStudio({
                     ))}
                 </select>
               </div>
-              <p className="rec-browser-emulation-note">
+              <p className="rec-browser-emulation-note rec-form-row--full sr-only">
                 Presets emulate viewport, mobile mode and touch on the recording
                 workstation. They do not qualify Chrome on a physical iPad.
               </p>
-              <div className="rec-form-row">
+              <div className="rec-form-row" data-help-topic="initial_section">
                 <label className="rec-label" htmlFor="rec-browser-initial-section">
                   Initial section
                 </label>
@@ -6626,7 +6665,8 @@ export default function RecordingStudio({
                   <option value="teardown">Teardown (cleanup)</option>
                 </select>
               </div>
-              <label className="rec-checkbox-row">
+              </div>
+              <label className="rec-checkbox-row" data-help-topic="capture_har">
                 <input
                   type="checkbox"
                   checked={browserCaptureHAR}
@@ -6637,20 +6677,13 @@ export default function RecordingStudio({
                   scripting)
                 </span>
               </label>
-              <label className="rec-checkbox-row">
+              <label className="rec-checkbox-row" data-help-topic="capture_hovers">
                 <input
                   type="checkbox"
                   checked={browserCaptureHovers}
                   onChange={(e) => setBrowserCaptureHovers(e.target.checked)}
                 />
-                <span>
-                  Record hover actions{" "}
-                  <span className="rec-hint">
-                    (off: only clicks, typing and other interactions become
-                    steps. Turn on for menus or tooltips that open only on
-                    hover)
-                  </span>
-                </span>
+                <span>Record hover actions</span>
               </label>
 
               <button
@@ -6664,7 +6697,7 @@ export default function RecordingStudio({
               </button>
               {browserOptionsOpen && (
                 <div className="rec-browser-options" id="rec-browser-options">
-                  <label className="rec-checkbox-row">
+                  <label className="rec-checkbox-row" data-help-topic="allow_sidebar">
                     <input
                       type="checkbox"
                       checked={browserSidebar}
@@ -6678,7 +6711,7 @@ export default function RecordingStudio({
                       </span>
                     </span>
                   </label>
-                  <label className="rec-checkbox-row">
+                  <label className="rec-checkbox-row" data-help-topic="screenshots">
                     <input
                       type="checkbox"
                       checked={browserScreenshots}
@@ -6686,7 +6719,7 @@ export default function RecordingStudio({
                     />
                     <span>Capture per-step screenshot thumbnails</span>
                   </label>
-                  <label className="rec-checkbox-row">
+                  <label className="rec-checkbox-row" data-help-topic="ws_payloads">
                     <input
                       type="checkbox"
                       checked={browserWSPayloads}
@@ -6698,38 +6731,26 @@ export default function RecordingStudio({
                         : "Capture WebSocket frame payloads"}
                     </span>
                   </label>
-                  <div className="rec-field-with-help">
-                    <label className="rec-checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={scrubSensitive}
-                        onChange={(e) => {
-                          userChangedScrubRef.current = true;
-                          setScrubSensitive(e.target.checked);
-                        }}
-                      />
-                      <span>Scrub sensitive credentials and headers</span>
-                    </label>
-                    <RecordingHelpPopover
-                      fieldId="scrub_sensitive"
-                      onSelectHelpField={handleSelectHelpField}
+                  <label className="rec-checkbox-row" data-help-topic="scrub_sensitive">
+                    <input
+                      type="checkbox"
+                      checked={scrubSensitive}
+                      onChange={(e) => {
+                        userChangedScrubRef.current = true;
+                        setScrubSensitive(e.target.checked);
+                      }}
                     />
-                  </div>
-                  <div className="rec-field-with-help">
-                    <label className="rec-checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={browserDisableQUIC}
-                        onChange={(e) => setBrowserDisableQUIC(e.target.checked)}
-                      />
-                      <span>Disable HTTP/3 (QUIC) in the recorded browser</span>
-                    </label>
-                    <RecordingHelpPopover
-                      fieldId="disable_quic"
-                      onSelectHelpField={handleSelectHelpField}
+                    <span>Scrub sensitive credentials and headers</span>
+                  </label>
+                  <label className="rec-checkbox-row" data-help-topic="disable_quic">
+                    <input
+                      type="checkbox"
+                      checked={browserDisableQUIC}
+                      onChange={(e) => setBrowserDisableQUIC(e.target.checked)}
                     />
-                  </div>
-                  <div className="rec-form-row">
+                    <span>Disable HTTP/3 (QUIC) in the recorded browser</span>
+                  </label>
+                  <div className="rec-form-row" data-help-topic="include_hosts">
                     <div>
                       <label className="rec-label" htmlFor="rec-browser-include-hosts">
                         Include hosts
@@ -6752,7 +6773,7 @@ export default function RecordingStudio({
                       </span>
                     )}
                   </div>
-                  <div className="rec-form-row">
+                  <div className="rec-form-row" data-help-topic="exclude_hosts">
                     <div>
                       <label className="rec-label" htmlFor="rec-browser-exclude-hosts">
                         Exclude hosts
@@ -6777,19 +6798,13 @@ export default function RecordingStudio({
                     )}
                   </div>
                   {storageStatesListed && (
-                    <div className="rec-form-row">
-                      <div className="rec-field-with-help">
-                        <label className="rec-label" htmlFor="rec-browser-storage-state">
-                          Start signed in{" "}
-                          <span className="rec-hint">
-                            (a login state saved from an earlier recording)
-                          </span>
-                        </label>
-                        <RecordingHelpPopover
-                          fieldId="start_signed_in"
-                          onSelectHelpField={handleSelectHelpField}
-                        />
-                      </div>
+                    <div className="rec-form-row" data-help-topic="start_signed_in">
+                      <label className="rec-label" htmlFor="rec-browser-storage-state">
+                        Start signed in{" "}
+                        <span className="rec-hint">
+                          (a login state saved from an earlier recording)
+                        </span>
+                      </label>
                       <select
                         id="rec-browser-storage-state"
                         className="rec-input"
@@ -6861,6 +6876,7 @@ export default function RecordingStudio({
               recordingProfile={recordingProfile}
               scrubSensitive={scrubSensitive}
               onIncludeHostsChange={setDeviceIncludeHosts}
+              onDeviceSummaryChange={setDeviceCaptureSummary}
             />
           </div>
         ) : (
@@ -7345,7 +7361,7 @@ export default function RecordingStudio({
 
             {!activeSession ? (
               <div className="rec-start-form">
-                <div className="rec-form-row">
+                <div className="rec-form-row" data-help-topic="session_name">
                   <label className="rec-label" htmlFor="rec-proxy-session-name">Session name</label>
                   <input
                     id="rec-proxy-session-name"
@@ -7355,7 +7371,7 @@ export default function RecordingStudio({
                     placeholder="e.g. Login & Checkout Flow"
                   />
                 </div>
-                <div className="rec-form-row">
+                <div className="rec-form-row" data-help-topic="include_hosts">
                   <label className="rec-label" htmlFor="rec-proxy-include-hosts">
                     Include hosts{" "}
                     <span className="rec-hint">
@@ -7378,7 +7394,7 @@ export default function RecordingStudio({
                     </span>
                   )}
                 </div>
-                <div className="rec-form-row">
+                <div className="rec-form-row" data-help-topic="exclude_hosts">
                   <label className="rec-label" htmlFor="rec-proxy-exclude-hosts">
                     Exclude hosts{" "}
                     <span className="rec-hint">
@@ -7400,7 +7416,7 @@ export default function RecordingStudio({
                     </span>
                   )}
                 </div>
-                <label className="rec-checkbox-row">
+                <label className="rec-checkbox-row" data-help-topic="capture_cookies">
                   <input
                     type="checkbox"
                     checked={captureCookies}
@@ -7411,23 +7427,17 @@ export default function RecordingStudio({
                   />
                   <span>Capture cookies (may include secrets)</span>
                 </label>
-                <div className="rec-field-with-help">
-                  <label className="rec-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={scrubSensitive}
-                      onChange={(e) => {
-                        userChangedScrubRef.current = true;
-                        setScrubSensitive(e.target.checked);
-                      }}
-                    />
-                    <span>Scrub sensitive credentials and headers</span>
-                  </label>
-                  <RecordingHelpPopover
-                    fieldId="scrub_sensitive"
-                    onSelectHelpField={handleSelectHelpField}
+                <label className="rec-checkbox-row" data-help-topic="scrub_sensitive">
+                  <input
+                    type="checkbox"
+                    checked={scrubSensitive}
+                    onChange={(e) => {
+                      userChangedScrubRef.current = true;
+                      setScrubSensitive(e.target.checked);
+                    }}
                   />
-                </div>
+                  <span>Scrub sensitive credentials and headers</span>
+                </label>
                 <button
                   className="btn btn-primary rec-start-btn"
                   onClick={handleStart}

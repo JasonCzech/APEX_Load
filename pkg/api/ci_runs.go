@@ -50,27 +50,56 @@ type ciRunExecutionRequest struct {
 }
 
 type ciRunGoalsRequest struct {
-	MonitorRules             []analysis.MonitorRule `json:"monitor_rules,omitempty"`
-	P95LatencyMs             *float64               `json:"p95_latency_ms,omitempty"`
-	MaxErrorPct              *float64               `json:"max_error_pct,omitempty"`
-	MaxAvgServerProcessingMs *float64               `json:"max_avg_server_processing_ms,omitempty"`
-	MaxAvgTransferMs         *float64               `json:"max_avg_transfer_ms,omitempty"`
-	MaxErrorCount            *int                   `json:"max_error_count,omitempty"`
-	RequireSLA               bool                   `json:"require_sla"`
-	RequireResults           bool                   `json:"require_results"`
+	MonitorRules []analysis.MonitorRule `json:"monitor_rules,omitempty"`
+	// MetricSLAs is the run's metric SLA layer (overrides of system defaults
+	// and SLAs of its own). Only SLAs it adds count as explicit goals.
+	MetricSLAs               *analysis.MetricSLAConfig `json:"metric_slas,omitempty"`
+	P95LatencyMs             *float64                  `json:"p95_latency_ms,omitempty"`
+	MaxErrorPct              *float64                  `json:"max_error_pct,omitempty"`
+	MaxAvgServerProcessingMs *float64                  `json:"max_avg_server_processing_ms,omitempty"`
+	MaxAvgTransferMs         *float64                  `json:"max_avg_transfer_ms,omitempty"`
+	MaxErrorCount            *int                      `json:"max_error_count,omitempty"`
+	RequireSLA               bool                      `json:"require_sla"`
+	RequireResults           bool                      `json:"require_results"`
 }
 
 func (g ciRunGoalsRequest) loadGoalsEvaluated() bool {
 	return g.P95LatencyMs != nil || g.MaxErrorPct != nil || g.MaxAvgServerProcessingMs != nil || g.MaxAvgTransferMs != nil || g.MaxErrorCount != nil
 }
 
-func (g ciRunGoalsRequest) evaluated() bool { return g.loadGoalsEvaluated() || len(g.MonitorRules) > 0 }
+// evaluated reports whether the request carries goals of its own that the
+// run will judge. At admission metric SLAs count only when the request adds
+// one (spec WP1.7): an override may name a default that does not exist or
+// does not apply, so it cannot promise a judged SLA. At run end an override
+// that was judged does count (applyMetricSLAResults); a default alone never
+// satisfies require_sla.
+func (g ciRunGoalsRequest) evaluated() bool {
+	return g.loadGoalsEvaluated() || len(g.MonitorRules) > 0 || g.MetricSLAs.HasEnabledAdditional()
+}
+
+// ciRequireSLAOnlyByShadowedMetricSLAs reports a require_sla request whose
+// only criteria are added metric SLAs that current defaults shadow: the run
+// could only end as an execution error.
+func ciRequireSLAOnlyByShadowedMetricSLAs(goals ciRunGoalsRequest, defaults []analysis.MetricSLA, script *dsl.Script) bool {
+	if !goals.RequireSLA || goals.loadGoalsEvaluated() || len(goals.MonitorRules) > 0 || !goals.MetricSLAs.HasEnabledAdditional() {
+		return false
+	}
+	if script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA) {
+		return false
+	}
+	for _, sla := range analysis.ResolveMetricSLAs(defaults, goals.MetricSLAs).SLAs {
+		if sla.Provenance == analysis.MetricSLAProvenanceScenario {
+			return false
+		}
+	}
+	return true
+}
 
 func (g ciRunGoalsRequest) goalConfig() *GoalConfig {
-	if !g.evaluated() {
+	if !g.evaluated() && g.MetricSLAs == nil {
 		return nil
 	}
-	return cloneGoalConfig(&GoalConfig{MonitorRules: g.MonitorRules, P95LatencyMs: g.P95LatencyMs, MaxErrorPct: g.MaxErrorPct, MaxAvgServerProcessingMs: g.MaxAvgServerProcessingMs, MaxAvgTransferMs: g.MaxAvgTransferMs, MaxErrorCount: g.MaxErrorCount})
+	return cloneGoalConfig(&GoalConfig{MonitorRules: g.MonitorRules, MetricSLAs: g.MetricSLAs, P95LatencyMs: g.P95LatencyMs, MaxErrorPct: g.MaxErrorPct, MaxAvgServerProcessingMs: g.MaxAvgServerProcessingMs, MaxAvgTransferMs: g.MaxAvgTransferMs, MaxErrorCount: g.MaxErrorCount})
 }
 
 type ciRunSource struct {
@@ -174,25 +203,29 @@ type ciRunMetadata struct {
 }
 
 type ciRunResponse struct {
-	MonitoringStatus     string                       `json:"monitoring_status,omitempty"`
-	MonitorRuleResults   []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
-	MonitoringIncomplete bool                         `json:"-"`
-	SchemaVersion        int                          `json:"schema_version"`
-	TestID               string                       `json:"test_id"`
-	Status               string                       `json:"status"`
-	Outcome              string                       `json:"outcome"`
-	SLAEvaluated         bool                         `json:"sla_evaluated"`
-	SLABreached          bool                         `json:"sla_breached"`
-	SLADetails           []string                     `json:"sla_details,omitempty"`
-	Transactions         int64                        `json:"transactions"`
-	Errors               int64                        `json:"errors"`
-	TPS                  float64                      `json:"tps"`
-	DurationMs           int64                        `json:"duration_ms"`
-	ResultsPresent       bool                         `json:"results_present"`
-	StatusURL            string                       `json:"status_url"`
-	ReportURL            string                       `json:"report_url"`
-	CheckURL             string                       `json:"check_url,omitempty"`
-	Error                string                       `json:"error,omitempty"`
+	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
+	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
+	// MetricSLAResults are the run's metric SLA outcomes, legacy
+	// provider-pinned rules included (marked legacy).
+	MetricSLAResults                  []analysis.MetricSLAResult         `json:"metric_sla_results,omitempty"`
+	MonitoringIncomplete              bool                               `json:"-"`
+	SchemaVersion                     int                                `json:"schema_version"`
+	TestID                            string                             `json:"test_id"`
+	Status                            string                             `json:"status"`
+	Outcome                           string                             `json:"outcome"`
+	SLAEvaluated                      bool                               `json:"sla_evaluated"`
+	SLABreached                       bool                               `json:"sla_breached"`
+	SLADetails                        []string                           `json:"sla_details,omitempty"`
+	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
+	Transactions                      int64                              `json:"transactions"`
+	Errors                            int64                              `json:"errors"`
+	TPS                               float64                            `json:"tps"`
+	DurationMs                        int64                              `json:"duration_ms"`
+	ResultsPresent                    bool                               `json:"results_present"`
+	StatusURL                         string                             `json:"status_url"`
+	ReportURL                         string                             `json:"report_url"`
+	CheckURL                          string                             `json:"check_url,omitempty"`
+	Error                             string                             `json:"error,omitempty"`
 
 	terminalEvidenceChecked  bool `json:"-"`
 	terminalEvidenceVerified bool `json:"-"`
@@ -241,7 +274,7 @@ func resolveCIRunCreateProjectID(r *http.Request, _ storage.Store) (string, int,
 }
 
 func (s *Server) handleCreateCIRun(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req ciRunCreateRequest
@@ -442,8 +475,29 @@ func (s *Server) handleCreateCIRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if !existingOK {
 		bindings := requestMonitorBindings(req.MonitorBindings)
-		if err := s.runner.validateTestMonitorBindings(req.ProjectID, bindings, req.Goals.goalConfig()); err != nil {
+		// A copy of the defaults: this handler does not hold tr.mu. A CI
+		// layer whose id a default also uses is shadowed, not rejected, so a
+		// default never blocks a start on its own. The one exception is
+		// require_sla when every added metric SLA is shadowed: that run could
+		// only end as an execution error, so it is refused up front (checked
+		// against today's defaults; admission freezes its own set).
+		defaults := s.runner.GetSystemSettingsDurable().MetricSLAs.Defaults
+		if ciRequireSLAOnlyByShadowedMetricSLAs(req.Goals, defaults, script) {
+			writeError(w, 400, "goals.require_sla is true but every added metric SLA uses the id of a system default, so it is set aside and never judged; rename them or add another SLA threshold")
+			return
+		}
+		if err := s.runner.validateTestMonitorBindings(req.ProjectID, bindings, req.Goals.goalConfig(), defaults); err != nil {
 			writeError(w, 400, err.Error())
+			return
+		}
+		// A CI run has no scenario to inherit bindings from, so a pinned
+		// metric SLA needs its source bound in this request.
+		if err := validateMetricSLAPinnedSources(bindings, req.Goals.goalConfig(), defaults); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		if hasEnabledMonitorMetricSLA(req.Goals.goalConfig(), defaults) && !runMonitoringEnabled(req.ProjectID) {
+			writeError(w, 400, "metric SLAs on monitor data require run monitoring to be enabled for this project")
 			return
 		}
 		if len(req.Goals.MonitorRules) > 0 {
@@ -676,13 +730,23 @@ func (s *Server) ciRunSecretResolver(req ciRunCreateRequest) (engine.SecretResol
 }
 
 func ciRunNeedsStart(test *ManagedTest) bool {
-	return test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") && test.StartedAt == nil
+	if test == nil {
+		return false
+	}
+	ps := managedTestEffectivePlacementState(test)
+	if ps == "granted" || ps == "in_window" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") && test.StartedAt == nil
 }
 
 func retryableCIRunStartError(err error) bool {
 	return errors.Is(err, errNotExecutionLeader) ||
 		errors.Is(err, errRunnerShuttingDown) ||
 		errors.Is(err, errStartAdmissionEvidenceStale) ||
+		errors.Is(err, errNoUsableGenerator) ||
+		errors.Is(err, errPrimaryControllerUnavailable) ||
+		startAdmissionTemporarilyUnavailable(err) ||
 		retryableStartSecretRequirement(err)
 }
 
@@ -690,7 +754,7 @@ func ciRunStartStateAdoptable(test *ManagedTest) bool {
 	if test == nil {
 		return false
 	}
-	if test.StartedAt != nil {
+	if test.StartedAt != nil || managedTestEffectivePlacementState(test) == "granted" {
 		return true
 	}
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {
@@ -707,10 +771,23 @@ func (s *Server) ciRunShakeoutActivelyOwned(id string) bool {
 		return false
 	}
 	s.runner.mu.RLock()
-	defer s.runner.mu.RUnlock()
 	test := s.runner.tests[id]
-	return test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+	localOwned := test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
 		test.pendingScriptShakeoutOutcome == nil && test.executionCtx != nil && test.executionCtx.Err() == nil
+	remoteSlot := 0
+	if !localOwned && s.scaleOutEnabled && test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+		managedTestEffectivePlacementState(test) == "in_window" && test.executionSlot >= 1 &&
+		test.executionSlot != s.runner.runnerExecutionSlot() {
+		remoteSlot = test.executionSlot
+	}
+	s.runner.mu.RUnlock()
+	if localOwned {
+		return true
+	}
+	if remoteSlot >= 1 {
+		return s.runner.isRemoteWorkerInWindowLeaseActive(context.Background(), remoteSlot)
+	}
+	return false
 }
 
 // startOrAdoptCIRun makes every exact-retry path idempotent across the final
@@ -792,6 +869,14 @@ func (s *Server) respondFailedCIRunStart(w http.ResponseWriter, r *http.Request,
 		if term, err := s.runner.captureExecutionLeaseTerm(); err == nil {
 			s.runner.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test, term)
 		}
+		if errors.Is(startErr, errNoUsableGenerator) {
+			writeNoUsableGenerator(w, test.ID, startErr)
+			return
+		}
+		if errors.Is(startErr, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, test.ID, startErr)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, startErr.Error())
 		return
 	}
@@ -859,10 +944,17 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
-	test, ok := s.runner.GetTest(r.PathValue("id"))
+	test, ok := s.runner.GetTestSummary(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "CI run not found")
 		return
+	}
+	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && (ciRunTerminal(test.Status) || s.runner.scaleOutEnabled)
+	if !exemptSlotZeroTerminal {
+		if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
 	}
 	metadata, err := decodeCIRunMetadata(test.MaterializationKey)
 	if err != nil {
@@ -897,11 +989,32 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	if !ciRunTerminal(test.Status) {
 		actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 		if err := s.runner.AbortCIRunAsActor(test.ID, abortReason, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-			status := http.StatusConflict
-			if errors.Is(err, errNotExecutionLeader) {
-				status = http.StatusServiceUnavailable
+			var stopUnavailable *remoteStopUnavailableError
+			if errors.Is(err, errRunAdoptionHoldStopRetry) {
+				writeRunStopRecordRetry(w, "failed to abort CI run: ", err)
+				return
 			}
-			writeError(w, status, "failed to abort CI run: "+err.Error())
+			if errors.Is(err, errStartAdmissionEvidenceStale) {
+				writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, "failed to abort CI run: "+err.Error())
+				return
+			}
+			if errors.Is(err, errNotExecutionLeader) {
+				writeNotExecutionLeader(w, "", err)
+				return
+			}
+			if errors.As(err, &stopUnavailable) {
+				writeScaleOutUnavailable(w, false, "", 0, "failed to abort CI run: "+err.Error())
+				return
+			}
+			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+				if slotMismatchShouldStampHeader(s.runner, test.Status) {
+					writeOwnerSlotMismatchConflict(w, "failed to abort CI run: "+err.Error())
+				} else {
+					writeError(w, http.StatusConflict, "failed to abort CI run: "+err.Error())
+				}
+				return
+			}
+			writeError(w, http.StatusConflict, "failed to abort CI run: "+err.Error())
 			return
 		}
 	}
@@ -922,6 +1035,9 @@ func (s *Server) resolveCIRunScript(req ciRunCreateRequest) (*dsl.Script, string
 			return nil, "", false, fmt.Errorf("invalid inline script: %w", err)
 		}
 		return script, identity, true, nil
+	}
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	stored, ok := s.runner.GetScript(strings.TrimSpace(req.ScriptID))
 	if !ok || stored == nil || stored.Script == nil {
@@ -988,7 +1104,8 @@ func validateCIRunRequest(req ciRunCreateRequest, policy storage.GitHubActionsPo
 			return fmt.Errorf("execution.variables[%q] is invalid or too large", key)
 		}
 	}
-	if req.Goals.RequireSLA && !req.Goals.evaluated() {
+	hasScriptSLA := dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	if req.Goals.RequireSLA && !req.Goals.evaluated() && !hasScriptSLA {
 		return fmt.Errorf("goals.require_sla is true but no SLA threshold was supplied")
 	}
 	if err := validateCIGoals(req.Goals); err != nil {
@@ -1094,6 +1211,9 @@ func validateCIGoals(goals ciRunGoalsRequest) error {
 		if err := rule.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := goals.MetricSLAs.Validate(); err != nil {
+		return fmt.Errorf("goals.metric_slas: %w", err)
 	}
 	if goals.P95LatencyMs != nil && *goals.P95LatencyMs <= 0 {
 		return fmt.Errorf("goals.p95_latency_ms must be greater than zero")
@@ -2185,6 +2305,11 @@ func (s *Server) evaluateCIRunResponse(ctx context.Context, test *ManagedTest) (
 		breached, details := ciLiveSLABreach(test.LiveMetrics.GoalStatus)
 		response.SLABreached = response.SLABreached || breached
 		response.SLADetails = compactNonEmptyStrings(append(response.SLADetails, details...)...)
+		if len(test.LiveMetrics.TransactionResponseTimeSLA) > 0 {
+			rows := append([]TransactionResponseTimeSLAResult(nil), test.LiveMetrics.TransactionResponseTimeSLA...)
+			enrichTransactionResponseTimeSLASources(rows, test)
+			response.TransactionResponseTimeSLAResults = rows
+		}
 		if test.LiveMetrics.Telemetry != nil {
 			scrubber := newManagedTestTelemetryTextScrubber(test)
 			scrubbedTel := scrubLiveTelemetryHealth(test.LiveMetrics.Telemetry, scrubber)
@@ -2355,13 +2480,20 @@ func normalizeCIAbortReason(reason string) string {
 	}
 }
 
+// ciAbortReasonFromError reads the CI abort reason a run's error records: the
+// word after "ci abort reason: ", up to the first separator, since a held or
+// finalized run appends its own detail ("ci abort reason: timed_out; ...").
 func ciAbortReasonFromError(testError string) string {
 	const prefix = "ci abort reason: "
 	trimmed := strings.TrimSpace(testError)
 	if !strings.HasPrefix(trimmed, prefix) {
 		return ""
 	}
-	return normalizeCIAbortReason(strings.TrimPrefix(trimmed, prefix))
+	reason := strings.TrimPrefix(trimmed, prefix)
+	if end := strings.IndexAny(reason, "; ,\t\n("); end >= 0 {
+		reason = reason[:end]
+	}
+	return normalizeCIAbortReason(reason)
 }
 
 func ciRunTerminal(status string) bool {
@@ -2373,6 +2505,13 @@ func ciRunTerminal(status string) bool {
 	}
 }
 
+// The live goal check's latency and error-rate details; the report verdict
+// matches them to its own latency and error-rate reasons.
+const (
+	goalLatencyBreachDetail   = "P95 latency breached threshold"
+	goalErrorRateBreachDetail = "Error percentage breached threshold"
+)
+
 func ciLiveSLABreach(status *GoalStatus) (bool, []string) {
 	if status == nil {
 		return false, nil
@@ -2382,7 +2521,7 @@ func ciLiveSLABreach(status *GoalStatus) (bool, []string) {
 		breached bool
 		detail   string
 	}{
-		{status.LatencyBreached, "P95 latency breached threshold"}, {status.ErrorBreached, "Error percentage breached threshold"},
+		{status.LatencyBreached, goalLatencyBreachDetail}, {status.ErrorBreached, goalErrorRateBreachDetail},
 		{status.ErrorCountBreached, "Total error count breached threshold"}, {status.ServerProcessingBreached, "Server processing time breached threshold"}, {status.TransferBreached, "Transfer time breached threshold"},
 		{status.LCPBreached, "Largest Contentful Paint breached threshold"}, {status.INPBreached, "Interaction to Next Paint breached threshold"}, {status.CLSBreached, "Cumulative Layout Shift breached threshold"},
 		{status.ThrottledRequestsBreached, "Event Hubs throttled requests breached threshold"}, {status.EndToEndLatencyBreached, "Event Hubs end-to-end latency breached threshold"}, {status.PartitionSkewBreached, "Event Hubs partition skew breached threshold"},

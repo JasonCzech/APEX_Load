@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -146,7 +148,8 @@ func (s *Server) handleCreateAuthoringSession(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// authoring_sessions.project_id has no foreign key to projects.
+	// authoring_sessions.project_id is a foreign key (WP4.5); checked here so
+	// a missing project is a 400 naming it, not a reference conflict.
 	if !s.requireStorableProjectID(w, req.ProjectID) {
 		return
 	}
@@ -162,6 +165,12 @@ func (s *Server) handleCreateAuthoringSession(w http.ResponseWriter, r *http.Req
 	if err := validateScriptPlacement(s.store, &req.Draft); err != nil {
 		writeScriptPlacementError(w, err)
 		return
+	}
+	if !s.requireDataPoolManageForLiveOutputs(w, r, &req.Draft, nil) {
+		return
+	}
+	if len(req.Draft.Config.JavaVuser.ClasspathAssets) > 0 {
+		clearArchiveWriteDeadline(w)
 	}
 	var importAttestationClaim *importDraftAttestationClaim
 	if isCredentialPreservingImport(&req.Draft) {
@@ -429,6 +438,9 @@ func (s *Server) handleUpdateAuthoringSession(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if len(req.Draft.Config.JavaVuser.ClasspathAssets) > 0 || (existing.Draft != nil && len(existing.Draft.Config.JavaVuser.ClasspathAssets) > 0) {
+		clearArchiveWriteDeadline(w)
+	}
 	if err := s.validateAuthoringJavaClasspathAssetMutation(&req.Draft, existing.Draft); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -564,6 +576,9 @@ func (s *Server) handleApproveAuthoringSession(w http.ResponseWriter, r *http.Re
 	// nothing downstream of here validates the placement.
 	if err := validateScriptPlacement(s.store, session.Draft); err != nil {
 		writeScriptPlacementError(w, err)
+		return
+	}
+	if !s.requireDataPoolManageForLiveOutputs(w, r, session.Draft, nil) {
 		return
 	}
 
@@ -1038,6 +1053,47 @@ func authoringSessionIdempotentID(projectID, idempotencyKey string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload:authoring-session-create:"+scope)).String()
 }
 
+func canonicalizeJavaClasspathStorageRefForHash(storageRef string) string {
+	trimmed := strings.TrimSpace(storageRef)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme != "file" || parsed.Host != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || !filepath.IsAbs(parsed.Path) {
+		return trimmed
+	}
+	slash := filepath.ToSlash(filepath.Clean(parsed.Path))
+	idx := strings.LastIndex(slash, "/projects/")
+	if idx < 0 {
+		return trimmed
+	}
+	parts := strings.Split(strings.TrimPrefix(slash[idx+len("/projects/"):], "/"), "/")
+	if len(parts) != 5 {
+		return trimmed
+	}
+	namespace, importID, prefix, capHex, digest := parts[0], parts[1], parts[2], parts[3], parts[4]
+	if namespace == "" || strings.Contains(namespace, "..") ||
+		importID == "" || safeImportAssetSegment(importID) != importID ||
+		!isLowerHexLen(digest, 64) || prefix != digest[:2] || !isLowerHexLen(capHex, 64) {
+		return trimmed
+	}
+	return "capability://projects/" + namespace + "/" + importID + "/" + prefix + "/" + capHex + "/" + digest
+}
+
+func canonicalizeAuthoringDraftForHash(draft *dsl.Script) *dsl.Script {
+	if draft == nil || len(draft.Config.JavaVuser.ClasspathAssets) == 0 {
+		return draft
+	}
+	cloned := *draft
+	assets := make([]dsl.JavaClasspathAsset, len(draft.Config.JavaVuser.ClasspathAssets))
+	copy(assets, draft.Config.JavaVuser.ClasspathAssets)
+	for i := range assets {
+		assets[i].StorageRef = canonicalizeJavaClasspathStorageRefForHash(assets[i].StorageRef)
+	}
+	cloned.Config.JavaVuser.ClasspathAssets = assets
+	return &cloned
+}
+
 func authoringSessionCreateRequestHash(session *storage.AuthoringSession) string {
 	if session == nil {
 		return ""
@@ -1056,7 +1112,7 @@ func authoringSessionCreateRequestHash(session *storage.AuthoringSession) string
 		Source:      normalizeAuthoringSessionSource(session.Source),
 		Name:        strings.TrimSpace(session.Name),
 		Status:      normalizeAuthoringSessionStatus(session.Status),
-		Draft:       session.Draft,
+		Draft:       canonicalizeAuthoringDraftForHash(session.Draft),
 		ReviewState: reviewState,
 	})
 	if err != nil {

@@ -1,11 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import DialogLayer from './ux/DialogLayer'
+import { useEffect, useMemo, useState } from 'react'
+import ModalDialog from './ux/ModalDialog'
 import LoadingState from './ux/LoadingState'
 import Notice from './ux/Notice'
 import ParameterForm from './ParameterForm'
 import { useDslParameterCatalog } from './dslParameterCatalog'
-import { useModalDialog } from '../hooks/useModalDialog'
 import type { InputLayer, ParameterPatch } from '../types/inputs'
 import type { ScriptDataSource, ScriptParameterDefinition } from '../types/scripts'
 import { applyParameterPatch, hasParameterPatch, LAYER_LABELS, mergePatch } from './inputsModel'
@@ -45,21 +43,11 @@ export default function ParameterOverrideDialog({
   onClose,
   returnFocusSelector,
 }: ParameterOverrideDialogProps) {
-  const titleId = useId()
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
   const [draft, setDraft] = useState<ParameterPatch>(() => mergePatch(undefined, patch || {}))
 
   useEffect(() => {
     setDraft(mergePatch(undefined, patch || {}))
   }, [groupName, inherited.name, patch])
-
-  useModalDialog({
-    dialogRef,
-    initialFocusRef: closeButtonRef,
-    onClose,
-    returnFocusSelector,
-  })
 
   const { catalog, status: catalogStatus, retry: retryCatalog } = useDslParameterCatalog()
 
@@ -81,84 +69,65 @@ export default function ParameterOverrideDialog({
 
   const hasDraft = hasParameterPatch(draft)
 
-  return createPortal(
-    <DialogLayer>
-      <div className="editor-dialog-backdrop group-run-settings-overlay inputs-override-overlay" role="presentation">
-        <div
-          ref={dialogRef}
-          className="editor-dialog group-run-settings-dialog inputs-override-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-        >
-          <header className="editor-dialog-header group-run-settings-header">
-            <div>
-              <h2 id={titleId} className="panel-title">{inherited.name} — {groupName}</h2>
-              <p className="editor-dialog-subtitle">
-                {LAYER_LABELS[layer]} override. Fields you do not change keep the value shown as inherited.
-              </p>
-            </div>
-            <button
-              ref={closeButtonRef}
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={onClose}
-            >
-              Close
+  return (
+    <ModalDialog
+      open
+      title={`${inherited.name} — ${groupName}`}
+      subtitle={`${LAYER_LABELS[layer]} override. Fields you do not change keep the value shown as inherited.`}
+      headerTag="h2"
+      size="md"
+      className="group-run-settings-dialog inputs-override-dialog"
+      bodyClassName="group-run-settings-body"
+      returnFocusSelector={returnFocusSelector}
+      onClose={onClose}
+      footer={(
+        <>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={!hasDraft}
+            onClick={() => setDraft({})}
+          >
+            Reset to inherited
+          </button>
+          <div className="action-parameter-editor-actions group-run-settings-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Cancel
             </button>
-          </header>
-
-          <div className="editor-dialog-body group-run-settings-body">
-            {catalogStatus === 'loading' && <LoadingState what="parameter fields" inline />}
-            {catalogStatus === 'failed' && (
-              <Notice
-                tone="error"
-                action={<button type="button" className="btn btn-secondary btn-sm" onClick={retryCatalog}>Retry</button>}
-              >
-                Unable to load parameter fields from the controller; using built-in field definitions.
-              </Notice>
-            )}
-            <ParameterForm
-              mode="override"
-              catalog={catalog}
-              parameter={applyParameterPatch(inherited, draft)}
-              inherited={inherited}
-              dataSources={adaptedSources}
-              columnsForSource={source => source.columns || []}
-              parameterNames={otherParameterNames}
-              readOnlyFields={readOnlyFields}
-              onChange={delta => setDraft(current => mergePatch(current, delta))}
-            />
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                onApply(hasDraft ? draft : undefined)
+                onClose()
+              }}
+            >
+              Apply
+            </button>
           </div>
-
-          <footer className="settings-status-header group-run-settings-footer">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={!hasDraft}
-              onClick={() => setDraft({})}
-            >
-              Reset to inherited
-            </button>
-            <div className="action-parameter-editor-actions group-run-settings-actions">
-              <button type="button" className="btn" onClick={onClose}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  onApply(hasDraft ? draft : undefined)
-                  onClose()
-                }}
-              >
-                Apply
-              </button>
-            </div>
-          </footer>
-        </div>
-      </div>
-    </DialogLayer>,
-    document.body,
+        </>
+      )}
+    >
+      {catalogStatus === 'loading' && <LoadingState what="parameter fields" inline />}
+      {catalogStatus === 'failed' && (
+        <Notice
+          tone="error"
+          action={<button type="button" className="btn btn-secondary btn-sm" onClick={retryCatalog}>Retry</button>}
+        >
+          Unable to load parameter fields from the controller; using built-in field definitions.
+        </Notice>
+      )}
+      <ParameterForm
+        mode="override"
+        catalog={catalog}
+        parameter={applyParameterPatch(inherited, draft)}
+        inherited={inherited}
+        dataSources={adaptedSources}
+        columnsForSource={source => source.columns || []}
+        parameterNames={otherParameterNames}
+        readOnlyFields={readOnlyFields}
+        onChange={delta => setDraft(current => mergePatch(current, delta))}
+      />
+    </ModalDialog>
   )
 }

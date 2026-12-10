@@ -29,6 +29,7 @@ import {
 } from './debugSessionOverrides'
 import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import { normalizeRuntimeOverrideFieldPath } from './runtimeSettingsModel'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 import { readConfigValueAtPath } from './scriptFieldPath'
 import { settingsHref } from './settingsNavigation'
 import type { RuntimeAgentPromptSeed } from './useRuntimeSettingsCompanionState'
@@ -187,6 +188,23 @@ function statusDescription(reason: string): string {
   }
 }
 
+function formatStatusReasonLabel(reason: string): string {
+  switch (reason) {
+    case 'disabled_by_policy':
+      return 'Disabled by policy'
+    case 'disabled_for_project':
+      return 'Disabled for project'
+    case 'provider_not_allowed':
+      return 'Provider not allowed'
+    case 'missing_credential':
+      return 'Missing credential'
+    case 'not_configured':
+      return 'Not configured'
+    default:
+      return reason.replace(/_/g, ' ')
+  }
+}
+
 function configValuesEqual(a: unknown, b: unknown): boolean {
   const aNull = a === undefined || a === null
   const bNull = b === undefined || b === null
@@ -211,6 +229,10 @@ function formatProposalDisplayValue(
   if (value === '') return isBaseline ? 'Not set' : 'Empty'
   if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
   const raw = String(value)
+  if (typeof value === 'string' && fieldMeta) {
+    const optionLabel = runtimeSelectOptionLabel(fieldMeta.path, raw)
+    if (optionLabel) return optionLabel
+  }
   if (fieldMeta?.unit) {
     return fieldMeta.unit === 'pct' ? `${raw}%` : `${raw} ${fieldMeta.unit}`
   }
@@ -228,6 +250,7 @@ function resolveDebugProposalSessionStatus(
   fieldMeta: RuntimeConfigFieldMeta | undefined,
   scriptConfig: ScriptDefinition['config'],
   sessionOverrides?: DebugSessionOverrideDraft,
+  multiVUserSessionOverrides = false,
 ): DebugProposalSessionStatus {
   const overridePath = normalizeRuntimeOverrideFieldPath(proposalPath)
   if (!fieldMeta || !overridePath) {
@@ -241,14 +264,14 @@ function resolveDebugProposalSessionStatus(
       reason: `Controlled by Debug option "${owner}". Change it in Debug options or Apply to draft.`,
     }
   }
-  if (overridePath === 'pacing' || overridePath.startsWith('pacing.')) {
+  if (!multiVUserSessionOverrides && (overridePath === 'pacing' || overridePath.startsWith('pacing.'))) {
     return {
       overridePath,
       overridable: false,
       reason: `${DEBUG_PACING_SKIPPED_LABEL}. Applies to draft only.`,
     }
   }
-  if (!fieldMeta.scopes.includes('scenario') || !isDebugSessionOverridablePath(overridePath)) {
+  if (!fieldMeta.scopes.includes('scenario') || !isDebugSessionOverridablePath(overridePath, multiVUserSessionOverrides)) {
     return {
       overridePath,
       overridable: false,
@@ -272,7 +295,7 @@ function resolveDebugProposalSessionStatus(
     const username = effectiveDebugValue('soap.ws_security.username_token.username', {
       session: sessionOverrides,
       script: scriptConfig,
-    }).value
+    }, multiVUserSessionOverrides).value
     if (typeof username !== 'string' || username.trim() === '') {
       return {
         overridePath,
@@ -291,6 +314,7 @@ interface AgentProposalCardProps {
   workspaceMode: 'author' | 'debug'
   replaying: boolean
   sessionOverrides?: DebugSessionOverrideDraft
+  multiVUserSessionOverrides?: boolean
   confirmCautionKey: string | null
   onSetConfirmCautionKey: (key: string | null) => void
   onApplySessionOverride?: (overridePath: string, value: unknown) => void
@@ -305,6 +329,7 @@ function AgentProposalCard({
   workspaceMode,
   replaying,
   sessionOverrides,
+  multiVUserSessionOverrides = false,
   confirmCautionKey,
   onSetConfirmCautionKey,
   onApplySessionOverride,
@@ -323,7 +348,7 @@ function AgentProposalCard({
   const isDraftStale = canApplyDraft && !isDraftApplied && !configValuesEqual(liveValue, proposal.localBaselineValue)
 
   const debugSessionStatus = workspaceMode === 'debug'
-    ? resolveDebugProposalSessionStatus(proposal.path, fieldMeta, config, sessionOverrides)
+    ? resolveDebugProposalSessionStatus(proposal.path, fieldMeta, config, sessionOverrides, multiVUserSessionOverrides)
     : null
   const overridePath = debugSessionStatus?.overridePath ?? null
   const canApplySession = Boolean(
@@ -339,13 +364,13 @@ function AgentProposalCard({
     && targetValue === undefined
     && !draftAlreadyUnset,
   )
-  const isSessionOverridePresent = Boolean(overridePath && isSessionOverridden(sessionOverrides, overridePath))
+  const isSessionOverridePresent = Boolean(overridePath && isSessionOverridden(sessionOverrides, overridePath, multiVUserSessionOverrides))
   const isAppliedToSession = Boolean(
     canApplySession
     && overridePath
     && (targetValue === undefined
       ? !isSessionOverridePresent && draftAlreadyUnset
-      : isSessionOverridePresent && configValuesEqual(sessionOverrideValue(sessionOverrides, overridePath), targetValue)),
+      : isSessionOverridePresent && configValuesEqual(sessionOverrideValue(sessionOverrides, overridePath, multiVUserSessionOverrides), targetValue)),
   )
   const canClickSession = Boolean(
     canApplySession
@@ -516,6 +541,7 @@ export interface RuntimeSettingsAgentPanelProps {
   workspaceMode?: 'author' | 'debug'
   replaying?: boolean
   sessionOverrides?: DebugSessionOverrideDraft
+  multiVUserSessionOverrides?: boolean
   onApplySessionOverride?: (overridePath: string, value: unknown) => void
   activeGroupId?: string
   activeGroupLabel?: string
@@ -538,6 +564,7 @@ export function RuntimeSettingsAgentPanel({
   workspaceMode = 'author',
   replaying = false,
   sessionOverrides,
+  multiVUserSessionOverrides = false,
   onApplySessionOverride,
   activeGroupId,
   activeGroupLabel,
@@ -689,10 +716,8 @@ export function RuntimeSettingsAgentPanel({
         ? `Group: ${activeGroupLabel}`
         : `Protocol: ${script.protocol || 'http'}`)
 
-  const settingsLink = useMemo(
-    () => settingsHref('ai-agent', typeof window !== 'undefined' ? window.location.hash : ''),
-    [],
-  )
+  const currentHash = typeof window !== 'undefined' ? window.location.hash : ''
+  const settingsLink = useMemo(() => settingsHref('ai-agent', currentHash), [currentHash])
   const adminCanConfigureReason =
     status?.status_reason === 'not_configured' ||
     status?.status_reason === 'provider_not_allowed' ||
@@ -824,7 +849,7 @@ export function RuntimeSettingsAgentPanel({
         <div className="utility-card runtime-help-card" data-testid="runtime-agent-status-banner">
           <div className="utility-card-header">
             <strong>AI agent not ready</strong>
-            <span className="ux-type-chip">{status.status_reason}</span>
+            <span className="ux-type-chip">{formatStatusReasonLabel(status.status_reason)}</span>
           </div>
           <p className="runtime-help-copy">{statusDescription(status.status_reason)}</p>
           {((accessLoaded && canManageSystem && adminCanConfigureReason) || showAskAdminInBanner) && (
@@ -906,6 +931,7 @@ export function RuntimeSettingsAgentPanel({
                           workspaceMode={isDebugWorkspace ? 'debug' : 'author'}
                           replaying={replaying}
                           sessionOverrides={sessionOverrides}
+                          multiVUserSessionOverrides={multiVUserSessionOverrides}
                           confirmCautionKey={confirmCautionKey}
                           onSetConfirmCautionKey={setConfirmCautionKey}
                           onApplySessionOverride={onApplySessionOverride}

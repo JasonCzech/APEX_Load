@@ -1,0 +1,85 @@
+.import-dataset-body {
+  display: grid;
+  gap: 14px;
+}
+
+.import-dataset-intro {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.import-dataset-scope {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--subtle-fill);
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.import-dataset-scope div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.import-dataset-scope dt {
+  color: var(--text-muted);
+}
+
+.import-dataset-scope dd {
+  margin: 0;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.import-dataset-field {
+  display: grid;
+  gap: 6px;
+}
+
+.import-dataset-field > span:first-child {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.import-dataset-file-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.import-dataset-progress {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.import-dataset-warnings {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--subtle-fill);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.import-dataset-warnings ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.import-dataset-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}

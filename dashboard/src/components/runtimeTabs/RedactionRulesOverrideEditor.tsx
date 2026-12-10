@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import type { RedactionRule } from '../../types/runtimeSettings'
+import { useRuntimeCompanionRail } from '../runtime-settings/RuntimeCompanionRailContext'
 
 export interface RedactionRulesOverrideEditorProps {
   /** The rules this layer runs with, and whether the layers below set any. */
@@ -13,6 +14,8 @@ export interface RedactionRulesOverrideEditorProps {
    */
   onRules: (rules: RedactionRule[]) => void
   onReset: () => void
+  /** Suppresses the duplicate inline caption when rendered inside a subsection that already has a Redaction rules heading. */
+  hideHeadingLabel?: boolean
 }
 
 /**
@@ -29,7 +32,8 @@ function patternIssue(pattern: string): string | undefined {
  * evidence are replaced, on top of the project's rules. A layer's list
  * replaces the list a lower layer sets, so an edit writes the whole list.
  */
-export default function RedactionRulesOverrideEditor({ effective, inheritsRules, onRules, onReset }: RedactionRulesOverrideEditorProps) {
+export default function RedactionRulesOverrideEditor({ effective, inheritsRules, onRules, onReset, hideHeadingLabel = false }: RedactionRulesOverrideEditorProps) {
+  const companionRail = useRuntimeCompanionRail()
   const [name, setName] = useState('')
   const [pattern, setPattern] = useState('')
   const [replacement, setReplacement] = useState('')
@@ -61,8 +65,8 @@ export default function RedactionRulesOverrideEditor({ effective, inheritsRules,
   }))
   return (
     <div className="runtime-override-kv-table" role="group" aria-label="Redaction rules" data-testid="redaction-rules-editor">
-      <span>Redaction rules</span>
-      <p className="form-hint">Each pattern is a regular expression (RE2 syntax). Its matches in run evidence are replaced with the rule's replacement, or [REDACTED] when it has none. These rules apply on top of the project's redaction rules.</p>
+      {!hideHeadingLabel && <span>Redaction rules</span>}
+      {!companionRail && <p className="form-hint">Each pattern is a regular expression (RE2 syntax). Its matches in run evidence are replaced with the rule's replacement, or [REDACTED] when it has none. These rules apply on top of the project's redaction rules.</p>}
       {rows.length === 0 && <p className="form-hint">{inheritsRules ? 'No rules (overrides inherited).' : 'No rules.'}</p>}
       {rows.map((rule, index) => {
         const issue = patternIssue(rule.pattern ?? '')

@@ -341,7 +341,7 @@ describe('scenarioPayloadUtils', () => {
     expect(payloadGroup.runtime_settings?.run_logic).toEqual({ iterations: 4, max_transactions: 25 })
   })
 
-  it('builds a scenario upsert payload with groups, goal config, runtime settings, and data pools', () => {
+  it('builds a scenario upsert payload with groups, goal config and runtime settings', () => {
     const payload = buildScenarioUpsertPayload({
       name: ' Goal Scenario ',
       duration: '10m',
@@ -384,12 +384,6 @@ describe('scenarioPayloadUtils', () => {
         continue_on_error: true,
         snapshot_on_error: true,
       },
-      dataPools: [{
-        pool_id: 'pool-1',
-        alias: 'customers',
-        access_mode: 'read_only',
-        selection_strategy: 'sequential',
-      }],
     })
 
     expect(payload).toEqual({
@@ -433,13 +427,8 @@ describe('scenarioPayloadUtils', () => {
         auto_transactions: 'per_action',
         error_handling: { continue_on_error: true, snapshot_on_error: true },
       },
-      data_pools: [{
-        pool_id: 'pool-1',
-        alias: 'customers',
-        access_mode: 'read_only',
-        selection_strategy: 'sequential',
-      }],
     })
+    expect(payload).not.toHaveProperty('data_pools')
   })
 
   it('keeps zero-valued browser and messaging goal thresholds', () => {
@@ -1595,7 +1584,6 @@ it('uses one execution contract for scenario save, new run and revision with ind
   assignment:{mode:'region_weighted',region_weights:{east:70,west:30}},
   groups:[{name:'load',scriptId:'script',vusers:2,rampUp:'5s',rampDown:'5s',startOffset:'10s',initialization:'at_once',role:'load',stages:[{type:'hold',duration:'1m',target_vusers:2}],runtimeSettings:{log_level:'',auto_transactions:'',web_runtime:{additional_attributes:{mode:'group'}}}}],
   goalConfig:{transaction_response_time_sla_ms:500},runtimeSettings:{log_level:'',auto_transactions:'',web_runtime:{additional_attributes:{mode:'root'}},env:{KEY:'{{secret.key}}'},redaction_rules:[{pattern:'private',replacement:'safe'}]},
-  dataPools:[{pool_id:'first',alias:'customers',access_mode:'read_only',selection_strategy:'unique'},{pool_id:'second',alias:'orders',access_mode:'read_only',selection_strategy:'random'}],
  }
  const saved=buildScenarioUpsertPayload(input)
  const run=buildCreateTestPayload(input)
@@ -1606,12 +1594,25 @@ it('uses one execution contract for scenario save, new run and revision with ind
  input.runtimeSettings.web_runtime!.additional_attributes!.mode='changed'
  input.groups[0].runtimeSettings!.web_runtime!.additional_attributes!.mode='changed'
  input.groups[0].stages![0].duration='1s'
- input.dataPools![0].alias='changed'
  expect(saved.assignment?.region_weights?.east).toBe(70)
  expect(saved.runtime_settings?.web_runtime?.additional_attributes?.mode).toBe('root')
  expect(saved.groups[0].runtime_settings?.web_runtime?.additional_attributes?.mode).toBe('group')
  expect(saved.groups[0].stages?.[0].duration).toBe('1m')
- expect(saved.data_pools?.map(binding=>binding.alias)).toEqual(['customers','orders'])
+ expect(saved).not.toHaveProperty('data_pools')
+})
+
+it('run creation still sends data_pools; the scenario save never does', () => {
+ const input: Parameters<typeof buildScenarioUpsertPayload>[0] = {
+  name:'Run data',projectId:'project',duration:'1m',startDelay:'',scenarioMode:'vuser_driven',scriptShakeout:false,resourceBaseline:false,
+  groups:[{name:'load',scriptId:'script',vusers:1,rampUp:'',rampDown:'',initialization:'at_runtime',stages:[],runtimeSettings:{log_level:'',auto_transactions:''}}],
+  goalConfig:{},runtimeSettings:{log_level:'',auto_transactions:''},
+ }
+ const bindings=[{pool_id:'first',alias:'customers',access_mode:'read_only' as const,selection_strategy:'unique' as const}]
+ const run=buildCreateTestPayload({...input,dataPools:bindings})
+ expect(run.data_pools?.map(binding=>binding.alias)).toEqual(['customers'])
+ bindings[0].alias='changed'
+ expect(run.data_pools?.[0].alias).toBe('customers')
+ expect(buildScenarioUpsertPayload(input)).not.toHaveProperty('data_pools')
 })
 
 

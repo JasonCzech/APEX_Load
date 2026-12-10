@@ -85,6 +85,7 @@ type RemoteRunProxyResponse struct {
 }
 
 func (s *Server) handleCreateRemoteRun(w http.ResponseWriter, r *http.Request) {
+	extendLongSyncWriteDeadline(w, r)
 	var req RemoteRunCreateRequest
 	// The runtime settings are forwarded as decoded, so a key this controller
 	// does not know would reach the remote already dropped.
@@ -466,6 +467,9 @@ func (s *Server) prepareRemoteRunCreateRequest(ctx context.Context, remote Libra
 		return req, nil, "", "", "", err
 	}
 	localScenarioID := strings.TrimSpace(req.ScenarioID)
+	if localScenarioID != "" && s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	// A scenario's telemetry acceptance policy names a local policy, which the
 	// pushed library bundle does not carry: the remote would judge the run by
 	// its own copy's choice or its project's default, never the local choice.
@@ -598,10 +602,17 @@ func remoteRunCreateProjectFromStore(req CreateTestRequest, store storage.Store)
 		return nil
 	}
 	if strings.TrimSpace(req.ScenarioID) != "" {
-		_, scripts, err := getPublishedImportScenario(store, strings.TrimSpace(req.ScenarioID))
+		scenario, scripts, err := getPublishedImportScenario(store, strings.TrimSpace(req.ScenarioID))
 		if err != nil {
 			return "", fmt.Errorf("local scenario not found")
 		}
+		// The scenario's stored project (WP4.2), which a scenario with no
+		// scripts keeps; its scripts are checked against it below.
+		projectID, status, message := storedScenarioProjectID(scenario, scripts, store)
+		if status != 0 {
+			return "", fmt.Errorf("local scenario: %s", message)
+		}
+		add(projectID)
 		for _, script := range scripts {
 			if err := addScript(script.ScriptID); err != nil {
 				return "", err
@@ -660,6 +671,10 @@ func resolveRemoteRunCreateProjectID(r *http.Request, store storage.Store) (stri
 
 func (s *Server) pushRemoteWorkspaceItem(ctx context.Context, remote LibraryRemote, kind string, id string, localProjectID string, remoteProjectID string, includeDependencies bool) (*LibraryRemoteTransferResponse, error) {
 	localProjectID = normalizeProjectID(localProjectID)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	bundle, err := s.buildLibraryBundle(kind, id, localProjectID, includeDependencies)
 	if err != nil {
 		return nil, err

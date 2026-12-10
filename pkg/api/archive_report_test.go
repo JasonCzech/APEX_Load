@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -686,6 +687,7 @@ func consistencyMatrixReport() *RunArchiveReport {
 			Artifacts: []RunArchiveArtifact{
 				{Name: "transactions.jsonl", Kind: "transactions", Format: "jsonl", RecordType: "transaction", Count: 42, SizeBytes: 4096, SHA256: "abc123"},
 			},
+			MetricSLAResults: []analysis.MetricSLAResult{metricSLAReportFixture("route-latency", analysis.MetricSLAStatusFail, 180)},
 			Provenance: RunArchiveProvenance{
 				ProjectID:            "checkout",
 				ReleaseID:            "2026.06",
@@ -1785,5 +1787,87 @@ func TestRunArchiveChangeAttributionCountsGroupOverrides(t *testing.T) {
 		if got.RuntimeOverrides || len(got.RuntimeOverrideFields) != 0 {
 			t.Errorf("%s attribution = %v %v, want no overrides", name, got.RuntimeOverrides, got.RuntimeOverrideFields)
 		}
+	}
+}
+
+func TestBuildRunArchiveReportSummaryTimelineSLAPairs(t *testing.T) {
+	archiveDir := t.TempDir()
+	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	manifest := RunArchiveManifest{
+		SchemaVersion:         archiveSchemaVersion,
+		TestID:                "sla-timeline-pairs",
+		TestName:              "SLA Timeline Pairs",
+		Status:                "COMPLETE",
+		TransactionsFile:      "transactions.jsonl",
+		ResourceSamplesFile:   "resources.jsonl",
+		IntervalSummariesFile: "interval_summaries.jsonl",
+	}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(archiveDir, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifestBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archiveDir, "transactions.jsonl"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archiveDir, "resources.jsonl"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	int64Ptr := func(v int64) *int64 { return &v }
+	summaries := []storage.IntervalSummaryRecord{
+		{
+			Timestamp:   at,
+			TPS:         10,
+			SLAEligible: int64Ptr(10),
+			SLAMissed:   int64Ptr(2),
+			Transactions: map[string]*storage.IntervalTransactionRecord{
+				"Checkout": {Name: "Checkout", Count: 10, SLAEligible: int64Ptr(10), SLAMissed: int64Ptr(2)},
+				"Partial":  {Name: "Partial", Count: 5, SLAEligible: int64Ptr(5)},
+			},
+		},
+		{
+			Timestamp:   at.Add(5 * time.Second),
+			TPS:         8,
+			SLAEligible: int64Ptr(8), // missing SLAMissed: partial pair must be skipped
+			Transactions: map[string]*storage.IntervalTransactionRecord{
+				"Checkout": {Name: "Checkout", Count: 8, SLAEligible: int64Ptr(8), SLAMissed: int64Ptr(1)},
+			},
+		},
+	}
+	var sumBuf []byte
+	for _, s := range summaries {
+		line, mErr := json.Marshal(s)
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		sumBuf = append(append(sumBuf, line...), '\n')
+	}
+	if err := os.WriteFile(filepath.Join(archiveDir, "interval_summaries.jsonl"), sumBuf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := buildRunArchiveReport(&storage.RunArchiveRecord{ArchivePath: archiveDir, ManifestPath: manifestPath})
+	if err != nil {
+		t.Fatalf("buildRunArchiveReport: %v", err)
+	}
+	if len(report.SummaryTimeline) != 2 {
+		t.Fatalf("len(SummaryTimeline) = %d, want 2", len(report.SummaryTimeline))
+	}
+	p0 := report.SummaryTimeline[0]
+	if p0.SLAEligible == nil || *p0.SLAEligible != 10 || p0.SLAMissed == nil || *p0.SLAMissed != 2 {
+		t.Fatalf("SummaryTimeline[0] SLA = (%v, %v), want (10, 2)", p0.SLAEligible, p0.SLAMissed)
+	}
+	if _, hasPartial := p0.Transactions["Partial"]; hasPartial {
+		t.Fatalf("expected partial tx SLA pair to be excluded: %+v", p0.Transactions)
+	}
+	if ck := p0.Transactions["Checkout"]; ck.SLAEligible == nil || *ck.SLAEligible != 10 || ck.SLAMissed == nil || *ck.SLAMissed != 2 {
+		t.Fatalf("SummaryTimeline[0].Transactions[Checkout] = %+v, want (10, 2)", ck)
+	}
+	p1 := report.SummaryTimeline[1]
+	if p1.SLAEligible != nil || p1.SLAMissed != nil || len(p1.Transactions) != 0 {
+		t.Fatalf("partial summary SLA pair must drop fleet & tx SLA fields: %+v", p1)
 	}
 }

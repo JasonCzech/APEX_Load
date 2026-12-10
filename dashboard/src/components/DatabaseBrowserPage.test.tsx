@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DatabaseBrowserPage from './DatabaseBrowserPage'
@@ -9,6 +9,7 @@ import {
   databaseExportErrorMessage,
   databaseExportFilename,
   groupTablesByDomain,
+  orderDrift,
   parseJsonValue,
   referenceTarget,
   toGridRows,
@@ -112,7 +113,73 @@ describe('DatabaseBrowserPage', () => {
     request.mockResolvedValue({ enabled: false, disabled_reason: 'Set APEXLOAD_DB_BROWSER_ENABLED=true.', read_only: true, max_page_size: 200, timeout_seconds: 3 })
     await act(async () => root.render(<DatabaseBrowserPage canManage />))
     expect(container.textContent).toContain('Set APEXLOAD_DB_BROWSER_ENABLED=true.')
+    expect(container.querySelector('[aria-label="Schema status"]')).toBeNull()
     expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows schema drift, missing first, even with the browser off', async () => {
+    request.mockResolvedValue({
+      enabled: false, disabled_reason: 'The database browser is off.', read_only: true, max_page_size: 200, timeout_seconds: 3,
+      drift: [
+        { kind: 'table', table: 'stray_probe', problem: 'unexpected' },
+        { kind: 'index', table: 'tests', name: 'idx_tests_status_start_time', problem: 'missing', detail: '(status, start_time DESC) [index]', repairable: true },
+      ],
+    })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    const status = container.querySelector('[aria-label="Schema status"]')!
+    expect(status.querySelector('summary')!.textContent).toBe("2 differences from this build's schema (1 repairable)")
+    expect(status.textContent).toContain('APEXLOAD_SCHEMA_REPAIR=1')
+    const items = [...status.querySelectorAll('li')].map(item => item.textContent)
+    expect(items[0]).toContain('missing index tests.idx_tests_status_start_time (repairable)')
+    expect(items[1]).toContain('unexpected table stray_probe')
+  })
+
+  it('lists long drift in pages', async () => {
+    const drift = Array.from({ length: 60 }, (_, index) => ({ kind: 'column', table: 't', name: `c${index}`, problem: 'unexpected' }))
+    request.mockResolvedValue({ enabled: false, read_only: true, max_page_size: 200, timeout_seconds: 3, drift })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    expect(container.querySelectorAll('[aria-label="Schema status"] li')).toHaveLength(50)
+    expect(container.textContent).toContain('These need a fix by hand.')
+    await act(async () => button('10 more')!.click())
+    expect(container.querySelectorAll('[aria-label="Schema status"] li')).toHaveLength(60)
+  })
+
+  it('says when drift was checked, and words a comparison that could not run on its own', async () => {
+    request.mockResolvedValue({
+      enabled: false, read_only: true, max_page_size: 200, timeout_seconds: 3, drift_checked_at: '2026-11-23T10:00:00Z',
+      drift: [{ kind: 'catalog', problem: 'unverified', detail: 'no golden catalog: missing' }],
+    })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    const status = container.querySelector('[aria-label="Schema status"]')!
+    expect(status.textContent).toContain("The schema could not be compared with this build's: no golden catalog: missing.")
+    expect(status.textContent).toContain('Checked when this controller started')
+    expect(status.textContent).not.toContain('difference')
+    expect(status.textContent).not.toContain('fix by hand')
+  })
+
+  it('says a check did not run even when other differences are listed', async () => {
+    request.mockResolvedValue({
+      enabled: false, read_only: true, max_page_size: 200, timeout_seconds: 3,
+      drift: [
+        { kind: 'tracking', problem: 'unverified', detail: 'the revision-tracking checks could not run: timeout' },
+        { kind: 'index', table: 'tests', name: 'idx_x', problem: 'missing' },
+      ],
+    })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    const status = container.querySelector('[aria-label="Schema status"]')!
+    expect(status.textContent).toContain('Part of the schema could not be checked, so the list below may be incomplete: the revision-tracking checks could not run: timeout.')
+    expect(status.querySelector('summary')!.textContent).toContain("1 difference from this build's schema")
+    expect(status.querySelectorAll('li')).toHaveLength(1)
+  })
+
+  it('orders drift by what to restore first', () => {
+    const ordered = orderDrift([
+      { kind: 'catalog', problem: 'unverified' },
+      { kind: 'table', table: 'a', problem: 'unexpected' },
+      { kind: 'column', table: 'b', name: 'x', problem: 'changed' },
+      { kind: 'index', table: 'c', name: 'i', problem: 'missing' },
+    ])
+    expect(ordered.map(item => item.problem)).toEqual(['missing', 'changed', 'unexpected', 'unverified'])
   })
 
   it('pages a table, shows a row and follows a reference', async () => {
@@ -134,7 +201,11 @@ describe('DatabaseBrowserPage', () => {
     expect(container.textContent).toContain('hidden · 2.0 KB')
     expect(container.textContent).toContain('continuity_checkpoint_json (hidden)')
 
-    await act(async () => button('Load more')!.click())
+    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })) })
     expect(request).toHaveBeenCalledWith('/system/database/tables/tests/rows?cursor=c1&limit=50')
     expect(container.textContent).toContain('run-2')
     expect(container.textContent).toContain('2 rows loaded')
@@ -236,7 +307,11 @@ describe('DatabaseBrowserPage', () => {
     await act(async () => button('Close')!.click())
     expect(document.activeElement?.textContent).toBe('alpha')
 
-    await act(async () => button('Load more')!.click())
+    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })) })
     await clickTable('beta')
     await act(async () => alphaMore.resolve({ ...pageOf('alpha'), rows: [{ key: 'late', cells: [{ value: 'late' }, { value: 'LATE-ALPHA' }] }] }))
     expect(container.textContent).toContain('BETA-VALUE')
@@ -337,5 +412,55 @@ describe('DatabaseBrowserPage', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     await clickTable('alpha')
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('The native save bridge is unavailable in the desktop application.')
+  })
+
+  it('calls onDetailOpen once per row open without re-triggering on export and focuses Row details when revealed', async () => {
+    request.mockImplementation(async (path: string) => {
+      if (path === '/system/database/capabilities') return enabledCaps
+      if (path === '/system/database/tables') return alphaBeta
+      if (path.startsWith('/system/database/tables/alpha/rows/')) return { table: 'alpha', columns: ['id', 'v'], row: pageOf('alpha').rows[0] }
+      if (path.startsWith('/system/database/tables/alpha/rows')) return pageOf('alpha')
+      throw new Error(`unexpected ${path}`)
+    })
+    const pendingExport = deferred<Response>()
+    apiFetch.mockReturnValueOnce(pendingExport.promise)
+
+    const onDetailOpen = vi.fn()
+    let latestSlot: React.ReactNode = null
+    let revealPanel!: () => void
+    function Host() {
+      const [slot, setSlot] = React.useState<React.ReactNode>(null)
+      const [hidden, setHidden] = React.useState(true)
+      latestSlot = slot
+      revealPanel = () => setHidden(false)
+      return (
+        <div>
+          <DatabaseBrowserPage
+            canManage
+            initialTable="alpha"
+            onDetailSlotChange={setSlot}
+            onDetailOpen={() => {
+              onDetailOpen()
+              revealPanel()
+            }}
+          />
+          <div data-testid="detail-host" hidden={hidden}>{slot}</div>
+        </div>
+      )
+    }
+
+    await act(async () => root.render(<Host />))
+    await act(async () => (container.querySelector('button[aria-label="Show row 1"]') as HTMLButtonElement).click())
+    expect(onDetailOpen).toHaveBeenCalledTimes(1)
+    expect(latestSlot).not.toBeNull()
+
+    await act(async () => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()) }))
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="detail-host"] h4'))
+
+    // Export toggles exporting and re-renders openDetailNode, but must NOT re-trigger onDetailOpen.
+    await act(async () => button('Export CSV')!.click())
+    expect(onDetailOpen).toHaveBeenCalledTimes(1)
+    await act(async () => pendingExport.resolve(new Response('id\n', { status: 200 })))
+    expect(onDetailOpen).toHaveBeenCalledTimes(1)
   })
 })

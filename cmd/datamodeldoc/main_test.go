@@ -35,7 +35,7 @@ func TestReferencesWithoutAConstraintAreDashedAndOptional(t *testing.T) {
 	doc := render(loadTestSchema(t))
 	for _, line := range []string{
 		// Overview edges take their style from the schema, not from the spine list.
-		`capacity_reservations |o..o{ tests : "timeslot_id"`,
+		`scenario_schedule_approvals |o..o{ scenario_schedules : "pending_approval_id"`,
 		`execution_targets |o..o{ fleet_pools : "execution_target_id"`,
 		// NOT NULL DEFAULT '' still means "none" for a column with no constraint.
 		`cluster_connections |o..o{ fleet_pools : "cluster_id"`,
@@ -129,6 +129,20 @@ func TestHelpSubsetRejectsWhatHelpCannotDraw(t *testing.T) {
 		if helpRelationship.MatchString(line) {
 			t.Errorf("relationship %q should be rejected", line)
 		}
+	}
+}
+
+func TestMisnamedTablesCarryANote(t *testing.T) {
+	doc := render(loadTestSchema(t))
+	for _, name := range []string{"tests", "bruno_source_artifacts", "bruno_source_revisions", "bruno_native_import_batches", "appdynamics_inspections", "appdynamics_quota_pools", "appdynamics_quota_leases"} {
+		if !strings.Contains(doc, "- `"+name+"`: "+tableNotes[name]+"\n") {
+			t.Errorf("doc has no note for %s", name)
+		}
+	}
+	s := loadTestSchema(t)
+	delete(s.tables, "appdynamics_quota_leases")
+	if err := validate(s); err == nil || !strings.Contains(err.Error(), "tableNotes appdynamics_quota_leases: no such table") {
+		t.Fatalf("validate() = %v, want a note for a missing table", err)
 	}
 }
 

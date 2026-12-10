@@ -708,6 +708,59 @@ describe('buildLocalReplayPreflight', () => {
     expect(preflight.checks?.find(check => check.id === 'data_sources')?.status).toBe('fail')
   })
 
+  it('ignores residual data_source fields on values-overridden and generator parameters', () => {
+    const preflight = buildLocalReplayPreflight({
+      ...baseScript,
+      data_sources: [
+        {
+          name: 'merged_parameters',
+          type: 'csv',
+          inline_data: 'email\nalice@example.com\n',
+          strategy: 'sequential',
+          first_row_header: true,
+        },
+      ],
+      parameters: [
+        {
+          name: 'active_user',
+          type: 'file',
+          data_source: 'merged_parameters',
+          column: 'email',
+        },
+        {
+          name: 'inline_override',
+          type: 'file',
+          data_source: 'deleted_before_merge',
+          column: 'email',
+          values: ['override@example.com'],
+        },
+        {
+          name: 'generated_nonce',
+          type: 'random_string',
+          data_source: 'deleted_before_merge',
+          column: 'nonce',
+          length: 12,
+        },
+      ],
+      actions: [
+        {
+          name: 'Login',
+          type: 'GET',
+          method: 'GET',
+          target: '/login?u={{param.active_user}}&o={{param.inline_override}}&n={{param.generated_nonce}}',
+        },
+      ],
+    })
+
+    expect(preflight.valid).toBe(true)
+    expect(preflight.data_source_issues).toEqual([])
+    expect(preflight.warnings).toEqual([])
+    expect(preflight.checks?.find(check => check.id === 'data_sources')).toMatchObject({
+      status: 'warn',
+      detail: '1 data source configured.',
+    })
+  })
+
   it('counts init, actions, and teardown in replay order', () => {
     const preflight = buildLocalReplayPreflight({
       ...baseScript,
@@ -1097,12 +1150,14 @@ describe('buildLocalReplayPreflight', () => {
     const cases = await readinessParityCases()
     expect(cases.length).toBeGreaterThan(0)
     const facts = (preflight: ReplayPreflight) => ({
+      valid: preflight.valid,
       missing_variables: preflight.missing_variables || [],
       blocking_variables: preflight.blocking_variables || [],
       placeholder_variables: preflight.placeholder_variables || [],
       late_produced_variables: preflight.late_produced_variables || [],
       param_blocking_variables: preflight.param_blocking_variables || [],
       config_blocking_variables: preflight.config_blocking_variables || [],
+      data_source_issues: preflight.data_source_issues || [],
       issues: preflight.issues || [],
     })
     // The server lists why a value blocks for a parameter and a configuration draft.

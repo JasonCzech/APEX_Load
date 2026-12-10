@@ -690,7 +690,7 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 	// timings are read (previously the callbacks wrote result.* directly, racing
 	// finalizeHTTPServerTelemetry on the error path under -race).
 	var traceMu sync.Mutex
-	var dnsStart, connStart, tlsStart time.Time
+	var getConnStart, dnsStart, connStart, tlsStart time.Time
 	// HTTP/3 attempt budget: QUIC attempts for every redirect hop the action
 	// may follow, plus one quic-go retry for the whole action. auto+h3's TCP
 	// attempts, fallbacks included, are not charged: the router falls back at
@@ -709,7 +709,7 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 	// and server time fall in the time after TTFB, with the rest of the
 	// chain. Overwriting the setup with a later leg's would subtract it from
 	// the first leg's TTFB.
-	var traceDNSTime, traceConnectTime, traceTLSTime, traceTTFB time.Duration
+	var traceConnWaitTime, traceDNSTime, traceConnectTime, traceTLSTime, traceTTFB time.Duration
 	// wroteHeaders records whether any hop's headers reached a connection, so a
 	// request that failed before sending does not claim its trace was sent.
 	wroteHeaders := false
@@ -720,6 +720,11 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 	}
 	trace := &httptrace.ClientTrace{
 		GetConn: func(string) {
+			traceMu.Lock()
+			if traceTTFB == 0 && getConnStart.IsZero() {
+				getConnStart = time.Now()
+			}
+			traceMu.Unlock()
 			netTrace.onGetConn()
 			if h3Receipt.onGetConn() > h3AttemptLimit && h3Cancel != nil {
 				// One logical action gets the hops its redirects allow plus a
@@ -768,6 +773,15 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 			h3Receipt.onGotConn(info.Reused)
 			traceMu.Lock()
 			connectionReused = info.Reused
+			if traceTTFB == 0 && !getConnStart.IsZero() {
+				wait := time.Since(getConnStart)
+				if !info.Reused {
+					wait -= traceDNSTime + traceConnectTime + traceTLSTime
+				}
+				if wait >= 100*time.Microsecond {
+					traceConnWaitTime = wait
+				}
+			}
 			traceMu.Unlock()
 			netTrace.onGotConn(info)
 		},
@@ -889,6 +903,7 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 	// before reading the timings.
 	applyTraceTelemetry := func() (bool, int, time.Duration) {
 		traceMu.Lock()
+		result.ConnectionWaitTime = traceConnWaitTime
 		result.DNSTime = traceDNSTime
 		result.ConnectTime = traceConnectTime
 		result.TLSTime = traceTLSTime
@@ -1069,6 +1084,7 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 	bodyReadStart := time.Now()
 	var (
 		n             int64
+		decodedBytes  int64
 		bodyReadErr   error
 		sseFirstEvent time.Duration
 		sseEventCount int
@@ -1106,6 +1122,7 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 		if bodyReadErr == nil {
 			bodyReadErr = writeErr
 		}
+		decodedBytes = int64(buf.Len())
 	} else if isEventStream {
 		var err error
 		if isNDJSON {
@@ -1120,8 +1137,12 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 		if bodyReadErr == nil {
 			bodyReadErr = writeErr
 		}
+		decodedBytes = int64(buf.Len())
+	} else if canStreamDiscardResponseBody(ctx, h, action, resp, cacheHit, isEventStream, llmActive, harRecorder != nil, responseSet != nil && responseSet.wantResources) {
+		decodedBytes, bodyReadErr = copyResponse(io.Discard, decoder, h.receiveBufferBytes)
 	} else {
 		_, bodyReadErr = copyResponse(&responseCaptureWriter{buffer: buf, lease: captureLease}, decoder, h.receiveBufferBytes)
+		decodedBytes = int64(buf.Len())
 	}
 	bodyReadDuration := time.Since(bodyReadStart)
 	contentComplete, contentDecoded := false, false
@@ -1141,7 +1162,7 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 		_ = resp.Body.Close()
 	}
 	if netTrace != nil && !cacheHit {
-		netTrace.setBodyBytes(n, int64(buf.Len()))
+		netTrace.setBodyBytes(n, decodedBytes)
 	}
 	if harRecorder != nil && !cacheHit && (contentDecoded || h.captureNetworkTrace) {
 		harRecorder.decodedBody(resp, buf.Bytes(), bodyReadErr == nil && contentComplete)

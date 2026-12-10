@@ -51,6 +51,20 @@ func newHABrowserRecorderTestServerWithStore(t *testing.T, fake *fakeBrowserReco
 	return server
 }
 
+func acquireHALeadershipForBrowserTest(t *testing.T, server *Server) {
+	t.Helper()
+	t.Cleanup(server.leadership.relinquish)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		server.leadership.tick()
+		if server.isExecutionLeader() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("HA server did not reach admitted execution leadership in time")
+}
+
 type failOnceBrowserRecordingBaselineStore struct {
 	SQLiteStore *storage.SQLiteStore
 	fail        bool
@@ -87,12 +101,12 @@ type browserRecordingRollbackTakeoverStore struct {
 	renewOnce     sync.Once
 }
 
-func (s *failOnceBrowserRecordingLocatorStore) CompareAndSwapSetting(key, expected, value string) (bool, error) {
-	if s.fail && strings.HasPrefix(key, browserRecordingSaveLocatorKeyPrefix) && expected == "" {
+func (s *failOnceBrowserRecordingLocatorStore) CompareAndSwapBrowserRecordingSaveLocator(locator storage.BrowserRecordingSaveLocator, expected string) (bool, error) {
+	if s.fail && expected == "" {
 		s.fail = false
 		return false, errors.New("injected browser recording locator failure")
 	}
-	return s.SQLiteStore.CompareAndSwapSetting(key, expected, value)
+	return s.SQLiteStore.CompareAndSwapBrowserRecordingSaveLocator(locator, expected)
 }
 
 func (s *failOnceBrowserRecordingPublicationStore) CompleteDirectImportReceipt(
@@ -121,15 +135,20 @@ func (s *browserRecordingRollbackTakeoverStore) RenewDirectImportReceipt(
 	return s.SQLiteStore.RenewDirectImportReceipt(id, ownerToken, now, lease)
 }
 
-func (s *failOnceBrowserRecordingPublicationStore) CompareAndSwapSetting(key, expected, value string) (bool, error) {
+func (s *failOnceBrowserRecordingPublicationStore) CompareAndSwapBrowserRecordingSaveLocator(locator storage.BrowserRecordingSaveLocator, expected string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if strings.HasPrefix(key, browserRecordingSaveLocatorKeyPrefix) &&
-		strings.Contains(expected, `"state":"staged"`) &&
-		strings.Contains(value, `"state":"published"`) && s.failPublish {
+	if strings.Contains(expected, `"state":"staged"`) &&
+		strings.Contains(locator.LocatorJSON, `"state":"published"`) && s.failPublish {
 		s.failPublish = false
 		return false, errors.New("injected browser locator publication failure")
 	}
+	return s.SQLiteStore.CompareAndSwapBrowserRecordingSaveLocator(locator, expected)
+}
+
+func (s *failOnceBrowserRecordingPublicationStore) CompareAndSwapSetting(key, expected, value string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if key == libraryImportClaimsSettingKey && s.failClaimCleanup &&
 		strings.Contains(expected, `"remote_id":"direct-import:browser-recording"`) &&
 		strings.Contains(expected, `"committed":true`) &&
@@ -1459,11 +1478,11 @@ func TestHandleConvertBrowserRecordingRetriesAfterLocatorPersistenceFailure(t *t
 	if got := len(server.runner.ListScripts()); got != 0 {
 		t.Fatalf("locator failure published %d script(s), want none", got)
 	}
-	locatorKey, err := server.browserRecordingSaveLocatorKey(id)
+	locatorKey, err := server.browserRecordingSaveLocatorID(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := base.GetSetting(locatorKey); err != nil || raw != "" {
+	if raw, err := base.GetBrowserRecordingSaveLocator(locatorKey); err != nil || raw != "" {
 		t.Fatalf("locator failure left locator %q err=%v", raw, err)
 	}
 
@@ -1477,7 +1496,7 @@ func TestHandleConvertBrowserRecordingRetriesAfterLocatorPersistenceFailure(t *t
 	if got := len(server.runner.ListScripts()); got != 1 {
 		t.Fatalf("locator retry scripts = %d, want 1", got)
 	}
-	if raw, err := base.GetSetting(locatorKey); err != nil || raw == "" {
+	if raw, err := base.GetBrowserRecordingSaveLocator(locatorKey); err != nil || raw == "" {
 		t.Fatalf("locator retry did not persist locator: %q err=%v", raw, err)
 	}
 }
@@ -1495,23 +1514,23 @@ func TestRemoveBrowserRecordingSaveLocatorClearsReceiptBearingStagedValue(t *tes
 		RequestSHA256:    "request-digest",
 	}}
 	stored := []*StoredScript{{ID: "script-1"}}
-	if err := server.persistBrowserRecordingSaveLocator("recording-1", "proj-1", stored, attempt); err != nil {
+	if err := server.persistBrowserRecordingSaveLocator("recording-1", storage.DefaultProjectID, stored, attempt); err != nil {
 		t.Fatal(err)
 	}
-	locatorKey, err := server.browserRecordingSaveLocatorKey("recording-1")
+	locatorKey, err := server.browserRecordingSaveLocatorID("recording-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := base.GetSetting(locatorKey); err != nil || raw == "" {
+	if raw, err := base.GetBrowserRecordingSaveLocator(locatorKey); err != nil || raw == "" {
 		t.Fatalf("staged receipt-bearing locator = %q err=%v", raw, err)
 	}
-	if err := server.removeBrowserRecordingSaveLocator("recording-1", "proj-1", stored, attempt); err != nil {
+	if err := server.removeBrowserRecordingSaveLocator("recording-1", storage.DefaultProjectID, stored, attempt); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := base.GetSetting(locatorKey); err != nil || raw != "" {
+	if raw, err := base.GetBrowserRecordingSaveLocator(locatorKey); err != nil || raw != "" {
 		t.Fatalf("compensated locator = %q err=%v, want empty", raw, err)
 	}
-	if err := server.publishBrowserRecordingSaveLocator("recording-1", "proj-1", stored, attempt); err == nil {
+	if err := server.publishBrowserRecordingSaveLocator("recording-1", storage.DefaultProjectID, stored, attempt); err == nil {
 		t.Fatal("publication recreated an absent staged locator")
 	}
 }
@@ -1614,11 +1633,11 @@ func TestRollbackBrowserRecordingSavePreservesLocatorWhenReceiptTakeoverWins(t *
 	if rollbackErr == nil || !strings.Contains(rollbackErr.Error(), "ownership moved") {
 		t.Fatalf("losing rollback error=%v, want ownership-moved result", rollbackErr)
 	}
-	locatorKey, err := server.browserRecordingSaveLocatorKey(recordingID)
+	locatorKey, err := server.browserRecordingSaveLocatorID(recordingID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := base.GetSetting(locatorKey)
+	raw, err := base.GetBrowserRecordingSaveLocator(locatorKey)
 	if err != nil || raw == "" {
 		t.Fatalf("losing rollback removed staged locator: raw=%q err=%v", raw, err)
 	}
@@ -1633,7 +1652,7 @@ func TestRollbackBrowserRecordingSavePreservesLocatorWhenReceiptTakeoverWins(t *
 	if err := server.recoverStagedBrowserRecordingConversionsAtStartup(); err != nil {
 		t.Fatal(err)
 	}
-	raw, err = base.GetSetting(locatorKey)
+	raw, err = base.GetBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1700,6 +1719,7 @@ func TestHandleConvertBrowserRecordingHARetryFinishesEveryPublicationFailure(t *
 				t.Fatal(err)
 			}
 			server := newHABrowserRecorderTestServerWithStore(t, newFakeBrowserRecorder(recordedBrowserArtifact()), sqliteOverlay(store))
+			acquireHALeadershipForBrowserTest(t, server)
 			id := startBrowserRecordingViaAPI(t, server)
 			stopBrowserRecordingViaAPI(t, server, id)
 			body := `{"name":"HA publication retry","expected_script_count":1}`
@@ -1734,11 +1754,11 @@ func TestHandleConvertBrowserRecordingHARetryFinishesEveryPublicationFailure(t *
 					t.Fatalf("exact HA retry retained claim %#v", claim)
 				}
 			}
-			locatorKey, err := server.browserRecordingSaveLocatorKey(id)
+			locatorKey, err := server.browserRecordingSaveLocatorID(id)
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, err := base.GetSetting(locatorKey)
+			raw, err := base.GetBrowserRecordingSaveLocator(locatorKey)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1867,11 +1887,11 @@ func TestHandleConvertBrowserRecordingRestartAdoptsStagedLocatorBeforeClaimCommi
 	if err := first.persistBrowserRecordingSaveLocator(id, "proj-1", stored, attempt); err != nil {
 		t.Fatal(err)
 	}
-	locatorKey, err := first.browserRecordingSaveLocatorKey(id)
+	locatorKey, err := first.browserRecordingSaveLocatorID(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stagedRaw, err := base.GetSetting(locatorKey)
+	stagedRaw, err := base.GetBrowserRecordingSaveLocator(locatorKey)
 	if err != nil || stagedRaw == "" {
 		t.Fatalf("staged locator = %q err=%v", stagedRaw, err)
 	}
@@ -1917,7 +1937,7 @@ func TestHandleConvertBrowserRecordingRestartAdoptsStagedLocatorBeforeClaimCommi
 			t.Fatalf("exact retry created unexpected script id %q", script.ID)
 		}
 	}
-	finalRaw, err := base.GetSetting(locatorKey)
+	finalRaw, err := base.GetBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1941,6 +1961,7 @@ func TestHandleConvertBrowserRecordingHAAdoptsExpiredPreCommitStageAndRetriesExa
 	}
 	artifact := recordedBrowserArtifact()
 	first := newHABrowserRecorderTestServerWithStore(t, newFakeBrowserRecorder(artifact), sqliteOverlay(store))
+	acquireHALeadershipForBrowserTest(t, first)
 	id := startBrowserRecordingViaAPI(t, first)
 	stopBrowserRecordingViaAPI(t, first, id)
 	req := browserRecordingConvertRequest{Name: "HA crash-window retry", ExpectedScriptCount: 1}
@@ -2104,12 +2125,13 @@ func TestLoadDurableBrowserRecordingConversionRejectsTamperedLocator(t *testing.
 	}
 	t.Cleanup(func() { _ = base.Close() })
 	server := newBrowserRecorderTestServerWithStore(t, newFakeBrowserRecorder(nil), base)
-	key, err := server.browserRecordingSaveLocatorKey("tampered-recording")
+	key, err := server.browserRecordingSaveLocatorID("tampered-recording")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := base.SaveSetting(key, `{"version":1,"recording_id":"tampered-recording","project_id":"proj-1","script_ids":["attacker-script"],"proof":"forged"}`); err != nil {
-		t.Fatal(err)
+	if ok, err := base.CompareAndSwapBrowserRecordingSaveLocator(storage.BrowserRecordingSaveLocator{RecordingID: key, ProjectID: storage.DefaultProjectID, State: storage.BrowserRecordingSaveLocatorStaged,
+		LocatorJSON: `{"version":1,"recording_id":"tampered-recording","project_id":"proj-1","script_ids":["attacker-script"],"proof":"forged"}`}, ""); err != nil || !ok {
+		t.Fatalf("store the tampered locator: %v %v", ok, err)
 	}
 	if _, err := server.loadDurableBrowserRecordingConversion("tampered-recording"); err == nil || !strings.Contains(err.Error(), "proof does not match") {
 		t.Fatalf("tampered locator error = %v, want proof mismatch", err)

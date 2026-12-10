@@ -794,8 +794,8 @@ func (s *metricsStoreSpy) GetCorrelationRuleset(string) (*storage.CorrelationRul
 func (s *metricsStoreSpy) ListCorrelationRulesets(string, int, int) ([]*storage.CorrelationRuleset, error) {
 	return nil, nil
 }
-func (s *metricsStoreSpy) DeleteCorrelationRuleset(string) error                      { return nil }
-func (s *metricsStoreSpy) SaveMonitoringCollector(*storage.MonitoringCollector) error { return nil }
+func (s *metricsStoreSpy) DeleteCorrelationRuleset(string) error                        { return nil }
+func (s *metricsStoreSpy) CreateMonitoringCollector(*storage.MonitoringCollector) error { return nil }
 func (s *metricsStoreSpy) GetMonitoringCollector(string) (*storage.MonitoringCollector, error) {
 	return nil, nil
 }
@@ -841,7 +841,7 @@ func (s *metricsStoreSpy) SaveGrafanaDashboardSnapshot(*storage.GrafanaDashboard
 func (s *metricsStoreSpy) GetGrafanaDashboardSnapshot(string, string) (*storage.GrafanaDashboardSnapshot, error) {
 	return nil, sql.ErrNoRows
 }
-func (s *metricsStoreSpy) SaveReusableBlock(*storage.ReusableBlock) error { return nil }
+func (s *metricsStoreSpy) CreateReusableBlock(*storage.ReusableBlock) error { return nil }
 func (s *metricsStoreSpy) GetReusableBlock(string) (*storage.ReusableBlock, error) {
 	return nil, nil
 }
@@ -1012,8 +1012,10 @@ func (s *metricsStoreSpy) DeleteUserRoleBinding(id string) error { return nil }
 func (s *metricsStoreSpy) ListUserRoleBindings(userID string) ([]*storage.UserRoleBinding, error) {
 	return nil, nil
 }
-func (s *metricsStoreSpy) CountActiveGlobalRoleHolders(role string) (int, error)   { return 0, nil }
-func (s *metricsStoreSpy) DeleteAuditEventsBefore(cutoff time.Time) (int64, error) { return 0, nil }
+func (s *metricsStoreSpy) CountActiveGlobalRoleHolders(role string) (int, error) { return 0, nil }
+func (s *metricsStoreSpy) DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return 0, nil
+}
 func (s *metricsStoreSpy) SaveAuditEvent(event *storage.AuditEvent) error {
 	if event != nil {
 		clone := *event
@@ -3625,12 +3627,17 @@ func TestLoadStoredTestHistoryTrimsHistoryWindow(t *testing.T) {
 	}
 }
 
+// A finished run boots from its stored terminal summary (WP5.3) without a
+// history read, and its full history is loaded on demand, once, into the
+// bounded cache.
 func TestTerminalHistoryHydratesLatestAtBootAndUsesBoundedOnDemandCache(t *testing.T) {
 	now := time.Date(2026, time.August, 4, 12, 0, 0, 0, time.UTC)
 	endedAt := now.Add(time.Minute)
+	latest := &LiveMetrics{Timestamp: endedAt, TotalTx: 2}
 	store := &metricsStoreSpy{
 		listedTests: []*storage.TestRecord{{
 			ID: "terminal-history", Name: "terminal", Status: "COMPLETE", StartTime: now, EndTime: &endedAt,
+			TerminalSummaryJSON: terminalRunSummaryJSON(&ManagedTest{ID: "terminal-history", LiveMetrics: latest, History: []*LiveMetrics{latest}}),
 		}},
 		historyByTestID: map[string][]any{
 			"terminal-history": {
@@ -3644,8 +3651,8 @@ func TestTerminalHistoryHydratesLatestAtBootAndUsesBoundedOnDemandCache(t *testi
 	if canonical == nil || len(canonical.History) != 1 || canonical.History[0].TotalTx != 2 {
 		t.Fatalf("boot terminal history = %#v, want latest point only", canonical)
 	}
-	if store.limitedHistoryCalls != 1 || store.limitedHistoryLimit != 1 {
-		t.Fatalf("boot history calls/limit = %d/%d, want 1/1", store.limitedHistoryCalls, store.limitedHistoryLimit)
+	if store.limitedHistoryCalls != 0 {
+		t.Fatalf("boot read terminal history %d times, want none: the summary is in the row", store.limitedHistoryCalls)
 	}
 	if len(canonical.Sparkline) != 1 {
 		t.Fatalf("boot terminal sparkline = %#v, want latest point only", canonical.Sparkline)
@@ -3660,7 +3667,7 @@ func TestTerminalHistoryHydratesLatestAtBootAndUsesBoundedOnDemandCache(t *testi
 	if !ok || len(second.History) != 2 || second.History[0].TotalTx != 1 {
 		t.Fatalf("cached history snapshot leaked caller mutation: %#v", second)
 	}
-	if store.limitedHistoryCalls != 2 || store.limitedHistoryLimit != maxManagedTestHistory {
+	if store.limitedHistoryCalls != 1 || store.limitedHistoryLimit != maxManagedTestHistory {
 		t.Fatalf("on-demand history calls/limit = %d/%d, want one cached load at %d", store.limitedHistoryCalls, store.limitedHistoryLimit, maxManagedTestHistory)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
@@ -21,6 +22,7 @@ type MetricsCollector struct {
 	snapshots                            []MetricsSnapshot
 	snapshotSizes                        []int
 	snapshotBytes                        int
+	maxSnapshots                         int
 	snapshotsMu                          sync.RWMutex
 	targetsMu                            sync.RWMutex
 	current                              *liveCounters
@@ -35,7 +37,7 @@ type MetricsCollector struct {
 	targetTPS                            float64
 	groupTargetTPS                       map[string]float64
 	groupActiveFn                        func() map[string]int
-	transactionResponseTimeSLAThresholds map[string]float64
+	transactionResponseTimeSLAJudges     map[string]*dsl.TransactionSLAJudge
 	transactionResponseTimeSLACumulative map[string]*TransactionResponseTimeSLACompliance
 	groupRunTotals                       sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
 	// jointProjection, when set, counts every sample of its population
@@ -177,6 +179,8 @@ type MetricsSnapshot struct {
 	Telemetry                  *TelemetryMetrics                      `json:"telemetry,omitempty"`
 	Resources                  *SystemResources                       `json:"resources,omitempty"`
 	TransactionResponseTimeSLA []TransactionResponseTimeSLACompliance `json:"transaction_response_time_sla,omitempty"`
+	SLAEligible                *int64                                 `json:"sla_eligible,omitempty"`
+	SLAMissed                  *int64                                 `json:"sla_missed,omitempty"`
 	// HTTPVersions is the run-to-date HTTP version mix (nil before the first
 	// HTTP action); unlike the window fields it is cumulative.
 	HTTPVersions *protocol.HTTPVersionMix `json:"http_versions,omitempty"`
@@ -191,6 +195,7 @@ type TransactionResponseTimeSLACompliance struct {
 	Group                string
 	Transaction          string
 	ThresholdMs          float64
+	RequiredMetPct       float64
 	TotalCount           int64
 	EligibleSuccessCount int64
 	ExcludedErrorCount   int64
@@ -412,6 +417,8 @@ type ActionMetrics struct {
 	ByteSamples      int64  `json:"byte_samples,omitempty"`
 	// Exemplars are this window's requests whose trace context was sent.
 	Exemplars          []TraceExemplar `json:"exemplars,omitempty"`
+	SLAEligible        *int64          `json:"sla_eligible,omitempty"`
+	SLAMissed          *int64          `json:"sla_missed,omitempty"`
 	exemplarCandidates int64
 }
 
@@ -421,25 +428,39 @@ func NewMetricsCollector(bufferSize int) *MetricsCollector {
 	}
 	return &MetricsCollector{
 		ch:                                   make(chan *protocol.Result, bufferSize),
+		maxSnapshots:                         3600,
 		current:                              &liveCounters{},
 		resCollector:                         NewResourceCollector(),
 		done:                                 make(chan struct{}),
 		aggregateDone:                        make(chan struct{}),
 		groupTargetTPS:                       make(map[string]float64),
-		transactionResponseTimeSLAThresholds: make(map[string]float64),
+		transactionResponseTimeSLAJudges:     make(map[string]*dsl.TransactionSLAJudge),
 		transactionResponseTimeSLACumulative: make(map[string]*TransactionResponseTimeSLACompliance),
 	}
 }
 
-func (mc *MetricsCollector) SetTransactionResponseTimeSLAThresholds(thresholds map[string]float64) {
+// SetTransactionResponseTimeSLAJudges installs per-group canonical SLA judges.
+func (mc *MetricsCollector) SetTransactionResponseTimeSLAJudges(judges map[string]*dsl.TransactionSLAJudge) {
 	mc.targetsMu.Lock()
 	defer mc.targetsMu.Unlock()
-	mc.transactionResponseTimeSLAThresholds = make(map[string]float64, len(thresholds))
-	for group, threshold := range thresholds {
-		if threshold > 0 && !math.IsNaN(threshold) && !math.IsInf(threshold, 0) {
-			mc.transactionResponseTimeSLAThresholds[strings.TrimSpace(group)] = threshold
+	mc.transactionResponseTimeSLAJudges = make(map[string]*dsl.TransactionSLAJudge, len(judges))
+	for group, judge := range judges {
+		if judge != nil {
+			mc.transactionResponseTimeSLAJudges[strings.TrimSpace(group)] = judge
 		}
 	}
+}
+
+func (mc *MetricsCollector) SetTransactionResponseTimeSLAThresholds(thresholds map[string]float64) {
+	judges := make(map[string]*dsl.TransactionSLAJudge, len(thresholds))
+	for group, threshold := range thresholds {
+		if threshold > 0 && !math.IsNaN(threshold) && !math.IsInf(threshold, 0) {
+			if judge := dsl.NewTransactionSLAJudgeFromScriptConfig(nil, threshold); judge != nil {
+				judges[strings.TrimSpace(group)] = judge
+			}
+		}
+	}
+	mc.SetTransactionResponseTimeSLAJudges(judges)
 }
 
 func (mc *MetricsCollector) SetTargetTPS(target float64) {
@@ -523,6 +544,21 @@ func (mc *MetricsCollector) Start(interval time.Duration) {
 		mc.startedAt = time.Now()
 		go mc.aggregate(interval)
 	})
+}
+
+// SetMaxSnapshots caps how many historical interval snapshots this collector
+// retains in memory; values <= 0 use the default limit (3600).
+func (mc *MetricsCollector) SetMaxSnapshots(n int) {
+	if mc == nil {
+		return
+	}
+	mc.snapshotsMu.Lock()
+	if n <= 0 {
+		mc.maxSnapshots = 3600
+	} else {
+		mc.maxSnapshots = n
+	}
+	mc.snapshotsMu.Unlock()
 }
 
 func (mc *MetricsCollector) EnableIdleSnapshots(enabled bool) {
@@ -735,15 +771,27 @@ func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window tim
 	}
 	snapshotSize := estimateMetricsSnapshotBytes(snap)
 	mc.snapshotsMu.Lock()
+	limit := mc.maxSnapshots
+	if limit <= 0 {
+		limit = 3600
+	}
 	mc.snapshots = append(mc.snapshots, snap)
 	mc.snapshotSizes = append(mc.snapshotSizes, snapshotSize)
 	mc.snapshotBytes += snapshotSize
-	for (len(mc.snapshots) > 3600 || mc.snapshotBytes > maxMetricsSnapshotBytes) && len(mc.snapshots) > 1 {
+	for (len(mc.snapshots) > limit || mc.snapshotBytes > maxMetricsSnapshotBytes) && len(mc.snapshots) > 1 {
 		mc.snapshotBytes -= mc.snapshotSizes[0]
 		mc.snapshots[0] = MetricsSnapshot{}
 		mc.snapshotSizes[0] = 0
 		mc.snapshots = mc.snapshots[1:]
 		mc.snapshotSizes = mc.snapshotSizes[1:]
+	}
+	if cap(mc.snapshots) > 32 && len(mc.snapshots)*4 < cap(mc.snapshots) {
+		compacted := make([]MetricsSnapshot, len(mc.snapshots), max(len(mc.snapshots)*2, 4))
+		copy(compacted, mc.snapshots)
+		mc.snapshots = compacted
+		compactedSizes := make([]int, len(mc.snapshotSizes), cap(compacted))
+		copy(compactedSizes, mc.snapshotSizes)
+		mc.snapshotSizes = compactedSizes
 	}
 	mc.snapshotsMu.Unlock()
 }
@@ -779,9 +827,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 		groupTargets[name] = target
 	}
 	groupActiveFn := mc.groupActiveFn
-	slaThresholds := make(map[string]float64, len(mc.transactionResponseTimeSLAThresholds))
-	for group, threshold := range mc.transactionResponseTimeSLAThresholds {
-		slaThresholds[group] = threshold
+	slaJudges := make(map[string]*dsl.TransactionSLAJudge, len(mc.transactionResponseTimeSLAJudges))
+	for group, judge := range mc.transactionResponseTimeSLAJudges {
+		slaJudges[group] = judge
 	}
 	mc.targetsMu.RUnlock()
 
@@ -817,6 +865,21 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	groupTransactionSketches := make(map[string]*DurationSketch)
 	groupTransactionDurationSum := make(map[string]time.Duration)
 	groupTransactionEntries := 0
+	fleetHasActiveSLA := false
+	for _, judge := range slaJudges {
+		if judge.HasActiveTarget() {
+			fleetHasActiveSLA = true
+			break
+		}
+	}
+	var fleetSLAEligible, fleetSLAMissed int64
+	type windowSLACounts struct {
+		active   bool
+		eligible int64
+		missed   int64
+	}
+	txSLACounts := make(map[string]*windowSLACounts)
+	groupTxSLACounts := make(map[string]*windowSLACounts)
 
 	mc.targetsMu.RLock()
 	jointProjection, groupProtocols := mc.jointProjection, mc.groupProtocols
@@ -829,25 +892,46 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 		}
 		if r.BusinessTransaction {
 			group := strings.TrimSpace(r.Group)
-			transaction := strings.TrimSpace(r.ActionName)
-			// A browser session's cold iteration is reported, not judged.
-			judged := r.PropertyDimensions[protocol.BrowserIterationDimension] != protocol.IterationCold
-			if threshold, configured := slaThresholds[group]; configured && transaction != "" && judged {
-				key := group + "\x00" + transaction
-				compliance := mc.transactionResponseTimeSLACumulative[key]
-				if compliance == nil && len(mc.transactionResponseTimeSLACumulative) < maxMetricDimensionEntries {
-					compliance = &TransactionResponseTimeSLACompliance{Group: group, Transaction: transaction, ThresholdMs: threshold}
-					mc.transactionResponseTimeSLACumulative[key] = compliance
+			judge := slaJudges[group]
+			var decision dsl.TransactionSLADecision
+			var hasSampleSLATarget bool
+			if judge != nil {
+				hasSampleSLATarget = judge.HasTargetFor(r.ActionName)
+				decision = judge.JudgeResult(r)
+				switch decision.Judgement {
+				case dsl.TransactionSLAMet:
+					fleetSLAEligible++
+				case dsl.TransactionSLAMissed:
+					fleetSLAEligible++
+					fleetSLAMissed++
 				}
-				if compliance != nil {
-					compliance.TotalCount++
-					if r.Success {
-						compliance.EligibleSuccessCount++
-						if float64(r.Duration)/float64(time.Millisecond) > threshold {
+				if decision.Judgement == dsl.TransactionSLAExcludedError ||
+					decision.Judgement == dsl.TransactionSLAMet ||
+					decision.Judgement == dsl.TransactionSLAMissed {
+					key := group + "\x00" + strings.ToLower(decision.Transaction)
+					compliance := mc.transactionResponseTimeSLACumulative[key]
+					if compliance == nil && len(mc.transactionResponseTimeSLACumulative) < maxMetricDimensionEntries {
+						compliance = &TransactionResponseTimeSLACompliance{
+							Group:          group,
+							Transaction:    decision.Transaction,
+							ThresholdMs:    decision.ThresholdMs,
+							RequiredMetPct: decision.RequiredMetPct,
+						}
+						mc.transactionResponseTimeSLACumulative[key] = compliance
+					}
+					if compliance != nil {
+						compliance.ThresholdMs = decision.ThresholdMs
+						compliance.RequiredMetPct = decision.RequiredMetPct
+						compliance.TotalCount++
+						switch decision.Judgement {
+						case dsl.TransactionSLAExcludedError:
+							compliance.ExcludedErrorCount++
+						case dsl.TransactionSLAMet:
+							compliance.EligibleSuccessCount++
+						case dsl.TransactionSLAMissed:
+							compliance.EligibleSuccessCount++
 							compliance.MissedCount++
 						}
-					} else {
-						compliance.ExcludedErrorCount++
 					}
 				}
 			}
@@ -884,6 +968,20 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					MaxDuration: r.Duration,
 				}
 				snap.ByTransaction[transactionName] = tm
+			}
+			if hasSampleSLATarget && transactionName != metricOverflowLabel {
+				entry := txSLACounts[transactionName]
+				if entry == nil {
+					entry = &windowSLACounts{active: true}
+					txSLACounts[transactionName] = entry
+				}
+				switch decision.Judgement {
+				case dsl.TransactionSLAMet:
+					entry.eligible++
+				case dsl.TransactionSLAMissed:
+					entry.eligible++
+					entry.missed++
+				}
 			}
 			mergeActionResult(tm, r)
 			recordTraceExemplar(tm, r)
@@ -941,6 +1039,20 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					gtm.Errors++
 				}
 				shareKey := groupName + "\x00" + shareName
+				if hasSampleSLATarget && groupName != metricOverflowLabel && shareName != metricOverflowLabel {
+					entry := groupTxSLACounts[shareKey]
+					if entry == nil {
+						entry = &windowSLACounts{active: true}
+						groupTxSLACounts[shareKey] = entry
+					}
+					switch decision.Judgement {
+					case dsl.TransactionSLAMet:
+						entry.eligible++
+					case dsl.TransactionSLAMissed:
+						entry.eligible++
+						entry.missed++
+					}
+				}
 				groupTransactionDurationSum[shareKey] += r.Duration
 				if groupTransactionSketches[shareKey] == nil {
 					groupTransactionSketches[shareKey] = NewDurationSketch()
@@ -1083,22 +1195,51 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	if mc.httpVersions.Actions > 0 {
 		snap.HTTPVersions = mc.httpVersions.Clone()
 	}
-	if len(slaThresholds) > 0 {
+	if len(slaJudges) > 0 {
 		keys := make([]string, 0, len(mc.transactionResponseTimeSLACumulative))
 		for key := range mc.transactionResponseTimeSLACumulative {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		snap.TransactionResponseTimeSLA = make([]TransactionResponseTimeSLACompliance, 0, len(keys)+len(slaThresholds))
-		observedGroups := make(map[string]bool, len(slaThresholds))
+		snap.TransactionResponseTimeSLA = make([]TransactionResponseTimeSLACompliance, 0, len(keys)+len(slaJudges))
+		observedGroups := make(map[string]bool, len(slaJudges))
+		observedTx := make(map[string]bool, len(keys))
 		for _, key := range keys {
 			row := *mc.transactionResponseTimeSLACumulative[key]
 			observedGroups[row.Group] = true
+			observedTx[row.Group+"\x00"+strings.ToLower(row.Transaction)] = true
 			snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, row)
 		}
-		for group, threshold := range slaThresholds {
+		for group, judge := range slaJudges {
+			if judge == nil {
+				continue
+			}
+			for _, rule := range judge.ConfiguredTransactions() {
+				normName := dsl.NormalizeTransactionSLAMetricName(rule.Name)
+				if normName == "" || observedTx[group+"\x00"+strings.ToLower(normName)] {
+					continue
+				}
+				if rule.ThresholdMs != nil && *rule.ThresholdMs > 0 {
+					pct := dsl.DefaultTransactionSLARequiredMetPct
+					if rule.RequiredMetPct != nil && *rule.RequiredMetPct > 0 {
+						pct = *rule.RequiredMetPct
+					}
+					snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, TransactionResponseTimeSLACompliance{
+						Group:          group,
+						Transaction:    normName,
+						ThresholdMs:    *rule.ThresholdMs,
+						RequiredMetPct: pct,
+					})
+				}
+			}
 			if !observedGroups[group] {
-				snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, TransactionResponseTimeSLACompliance{Group: group, ThresholdMs: threshold})
+				if thr, pct, ok := judge.DefaultTarget(); ok {
+					snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, TransactionResponseTimeSLACompliance{
+						Group:          group,
+						ThresholdMs:    thr,
+						RequiredMetPct: pct,
+					})
+				}
 			}
 		}
 		sort.Slice(snap.TransactionResponseTimeSLA, func(i, j int) bool {
@@ -1188,7 +1329,19 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	if mc.llmSummary != nil {
 		snap.LLM = mc.llmSummary.Clone()
 	}
+	if fleetHasActiveSLA {
+		eligible := fleetSLAEligible
+		missed := fleetSLAMissed
+		snap.SLAEligible = &eligible
+		snap.SLAMissed = &missed
+	}
 	for name, am := range snap.ByTransaction {
+		if c := txSLACounts[name]; c != nil && c.active && name != metricOverflowLabel {
+			eligible := c.eligible
+			missed := c.missed
+			am.SLAEligible = &eligible
+			am.SLAMissed = &missed
+		}
 		finalizeActionMetrics(am, transactionDurationSum[name], transactionDigests[name])
 		am.PhaseSketches = transactionPhases[name].Snapshot()
 	}
@@ -1199,6 +1352,12 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	for group, transactions := range snap.ByGroupTransaction {
 		for name, share := range transactions {
 			key := group + "\x00" + name
+			if c := groupTxSLACounts[key]; c != nil && c.active && group != metricOverflowLabel && name != metricOverflowLabel {
+				eligible := c.eligible
+				missed := c.missed
+				share.SLAEligible = &eligible
+				share.SLAMissed = &missed
+			}
 			share.AvgDuration = groupTransactionDurationSum[key] / time.Duration(share.Count)
 			if sketch := groupTransactionSketches[key]; sketch != nil {
 				share.P50, share.P90 = time.Duration(sketch.Quantile(0.50)), time.Duration(sketch.Quantile(0.90))

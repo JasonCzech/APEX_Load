@@ -9,6 +9,8 @@ import { useModalDialog } from '../hooks/useModalDialog'
 import DialogLayer from './ux/DialogLayer'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
+import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import { sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
@@ -47,6 +49,8 @@ interface Props {
   availableLabels?: Record<string, string[]>
   /** The test-wide runtime row: the scenario-default layer every group inherits. */
   testRuntimeSettings?: ScenarioRuntimeSettingsDraft
+  /** Legacy GoalConfig.transaction_response_time_sla_ms from CreateTestModal. */
+  legacyScenarioBlanketMs?: number
   /** Draft scope for the runtime editors' unsent-input recovery. */
   draftScope?: string
 }
@@ -108,11 +112,12 @@ function scriptActionsOf(script?: StoredScript): ScriptActionDefinition[] | unde
  * the library list carries only summaries) so every inherited value is the real one. Edits are
  * partial rows written through the runtime settings model; Apply hands them to the group.
  */
-function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSettings, draftScope, onApply, onClose }: {
+function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSettings, legacyScenarioBlanketMs, draftScope, onApply, onClose }: {
   groups: ScenarioDraftGroup[]
   scripts: StoredScript[]
   index: number
   testRuntimeSettings?: ScenarioRuntimeSettingsDraft
+  legacyScenarioBlanketMs?: number
   draftScope?: string
   onApply: (next: ScenarioRuntimeSettingsDraft | undefined) => void
   onClose: () => void
@@ -122,10 +127,11 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
   const { getConfigDefaults } = useSystemApi()
   const group = groups[index]
   const listed = scripts.find(script => script.id === group?.scriptId)
-  const [fetchedConfig, setFetchedConfig] = useState<{ scriptId: string; config?: ScriptConfig; actions?: ScriptActionDefinition[]; failed?: boolean }>()
+  const [fetchedConfig, setFetchedConfig] = useState<{ scriptId: string; config?: ScriptConfig; actions?: ScriptActionDefinition[]; emittingNames?: string[]; failed?: boolean }>()
   const [engineDefaults, setEngineDefaults] = useState<ScriptConfig | undefined>()
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(group?.runtimeSettings)
   const [touched, setTouched] = useState(false)
+  const [runtimeValidationError, setRuntimeValidationError] = useState<string | null>(null)
   // Escape, the backdrop, Close and Cancel ask before dropping an edit the group does not have yet.
   const requestClose = discardGuardedClose(
     () => touched && !sameRuntimeOverrideRow(draft ? buildRuntimeSettingsPayload(draft) : undefined, group?.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) : undefined),
@@ -138,7 +144,15 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
     let cancelled = false
     const scriptId = group.scriptId
     getScript(scriptId)
-      .then(full => { if (!cancelled) setFetchedConfig({ scriptId, config: scriptConfigOf(full), actions: scriptActionsOf(full) }) })
+      .then(full => {
+        if (cancelled) return
+        setFetchedConfig({
+          scriptId,
+          config: scriptConfigOf(full),
+          actions: scriptActionsOf(full),
+          emittingNames: full.script ? collectScriptTransactionNames(full.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined,
+        })
+      })
       .catch(() => { if (!cancelled) setFetchedConfig({ scriptId, failed: true }) })
     return () => { cancelled = true }
   }, [getScript, group?.scriptId, needsScriptFetch])
@@ -155,12 +169,14 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
   const label = group.name || `Group ${index + 1}`
   const editorGroups = groups.map((candidate, candidateIndex) => {
     const script = scripts.find(entry => entry.id === candidate.scriptId)
+    const listedEmitting = script?.script ? collectScriptTransactionNames(script.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined
     return {
       name: candidate.name || `Group ${candidateIndex + 1}`,
       scriptId: candidate.scriptId,
       protocol: script?.protocol,
       scriptConfig: candidateIndex === index ? scriptConfig : scriptConfigOf(script),
       scriptActions: candidateIndex === index ? scriptActions : scriptActionsOf(script),
+      emittingTransactionNames: candidateIndex === index ? (listedEmitting ?? fetchedConfig?.emittingNames) : listedEmitting,
     }
   })
   const overrides = groups.map((candidate, candidateIndex) => (candidateIndex === index ? draft : candidate.runtimeSettings))
@@ -185,16 +201,20 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
             onFocusChange={() => {}}
             scenarioDefault={runtimeOverrideRowFromDraft(testRuntimeSettings) as RuntimeSettingsOverride | undefined}
             scenarioDefaultLabel="Test override"
+            legacyScenarioBlanketMs={legacyScenarioBlanketMs}
+            legacyGroupBlanketMs={group.transactionResponseTimeSlaMs}
             engineDefaults={engineDefaults}
             overrides={overrides}
             onChange={(_, next) => { setTouched(true); setDraft(next) }}
             onApplyToGroups={() => {}}
+            onValidationChange={setRuntimeValidationError}
           />
         </div>
+        {runtimeValidationError && <p className="form-error" role="alert">{runtimeValidationError}</p>}
         <p className="groups-note" data-testid="runtime-dialog-staging-note">Apply keeps these overrides on the group. Nothing is saved until you submit the test.</p>
         <div className="modal-actions">
           <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={() => (touched ? onApply(draft) : onClose())}>Apply to group</button>
+          <button type="button" className="btn btn-primary" disabled={Boolean(runtimeValidationError)} onClick={() => (touched ? onApply(draft) : onClose())}>Apply to group</button>
         </div>
       </div>
     </div></DialogLayer>
@@ -212,9 +232,14 @@ export default function CreateTestGroupsEditor({
   generatorInventory,
   availableLabels,
   testRuntimeSettings,
+  legacyScenarioBlanketMs,
   draftScope,
 }: Props) {
   const [runtimeGroupIndex, setRuntimeGroupIndex] = useState<number | null>(null)
+  const [vuserDrafts, setVuserDrafts] = useState<Record<number, string>>({})
+  // Preserves each staged group's pre-edit stage proportions while typing across
+  // intermediate digits (e.g., 100 -> "" -> 200) so scaling never flattens stages to 1.
+  const stageScalingBaselines = useRef(new Map<number, LoadStageDraft[]>())
   // Keyed by group index -- the same handle onUpdateGroup uses. Removing a
   // group shifts the indexes, so the map is dropped wholesale on removal.
   const observerClampSnapshots = useRef(new Map<number, ObserverClampSnapshot>())
@@ -242,13 +267,13 @@ export default function CreateTestGroupsEditor({
     <div className="groups-section">
       <div className="groups-header">
         <div>
-          <h4>{scenarioMode === 'goal_oriented' ? 'Script Seed Groups' : 'VUser Groups'}</h4>
+          <h4>{scenarioMode === 'goal_oriented' ? 'Script seed groups' : 'VUser groups'}</h4>
           {scenarioMode === 'goal_oriented' && (
             <p className="groups-note">Seed VUsers define the initial script distribution until goal-based autoscaling is implemented.</p>
           )}
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onAddGroup}>
-          + Add Group
+          + Add group
         </button>
       </div>
 
@@ -258,6 +283,13 @@ export default function CreateTestGroupsEditor({
       // rather than locking the field.
       const stagePeak = stagePeakVUsers(group.stages)
       const vusersOwnedByStages = stagePeak > 0 && group.vusers === stagePeak
+      const rawVUsersDraft = vuserDrafts[idx]
+      const parsedDraftVUsers = rawVUsersDraft !== undefined ? Number(rawVUsersDraft) : undefined
+      const draftVUsersInvalid = rawVUsersDraft !== undefined && (
+        rawVUsersDraft.trim() === ''
+        || !Number.isFinite(parsedDraftVUsers)
+        || (parsedDraftVUsers ?? 0) < 1
+      )
       return (
         <div key={idx} className="group-row">
           <div className="group-number">{idx + 1}</div>
@@ -279,6 +311,13 @@ export default function CreateTestGroupsEditor({
                   const scriptId = event.target.value
                   const nextIsBrowser = isBrowserScript(scripts, scriptId)
                   const leavesObserver = group.role === 'observer' && !nextIsBrowser
+                  stageScalingBaselines.current.delete(idx)
+                  setVuserDrafts(current => {
+                    if (!(idx in current)) return current
+                    const rest = { ...current }
+                    delete rest[idx]
+                    return rest
+                  })
                   onUpdateGroup(idx, {
                     scriptId,
                     ...(leavesObserver
@@ -304,11 +343,21 @@ export default function CreateTestGroupsEditor({
               </span>
               <input
                 type="number"
-                value={group.vusers}
+                value={rawVUsersDraft ?? String(group.vusers)}
+                aria-invalid={draftVUsersInvalid ? true : undefined}
                 onChange={(event) => {
-                  const nextVUsers = clampVUsersForRole(Number(event.target.value), group.role, 1)
+                  const raw = event.target.value
+                  setVuserDrafts(current => ({ ...current, [idx]: raw }))
+                  if (raw.trim() === '') return
+                  const parsed = Number(raw)
+                  if (!Number.isFinite(parsed) || parsed < 1) return
+                  const nextVUsers = clampVUsersForRole(parsed, group.role, 1)
                   if (stagePeak > 0 && group.stages?.length) {
-                    const scaledStages = scaleGroupStagesToPeak(group.stages, nextVUsers)
+                    const baseline = stageScalingBaselines.current.get(idx) ?? group.stages
+                    if (!stageScalingBaselines.current.has(idx)) {
+                      stageScalingBaselines.current.set(idx, group.stages)
+                    }
+                    const scaledStages = scaleGroupStagesToPeak(baseline, nextVUsers)
                     const stagesChanged = !sameStageTargetValues(scaledStages, group.stages)
                     onUpdateGroup(idx, {
                       vusers: nextVUsers,
@@ -317,6 +366,15 @@ export default function CreateTestGroupsEditor({
                     return
                   }
                   onUpdateGroup(idx, { vusers: nextVUsers })
+                }}
+                onBlur={() => {
+                  stageScalingBaselines.current.delete(idx)
+                  setVuserDrafts(current => {
+                    if (!(idx in current)) return current
+                    const rest = { ...current }
+                    delete rest[idx]
+                    return rest
+                  })
                 }}
                 min={1}
                 max={maxVUsersForRole(group.role)}
@@ -372,6 +430,13 @@ export default function CreateTestGroupsEditor({
                 value={group.role || 'load'}
                 onChange={(event) => {
                   const role = event.target.value as ScenarioDraftGroup['role']
+                  stageScalingBaselines.current.delete(idx)
+                  setVuserDrafts(current => {
+                    if (!(idx in current)) return current
+                    const rest = { ...current }
+                    delete rest[idx]
+                    return rest
+                  })
                   onUpdateGroup(idx, {
                     role,
                     ...(role === 'observer'
@@ -383,7 +448,7 @@ export default function CreateTestGroupsEditor({
               >
                 <option value="load">Load</option>
                 <option value="observer" disabled={!isBrowserScript(scripts, group.scriptId)}>
-                  Observer Canary{!isBrowserScript(scripts, group.scriptId) ? ' (browser scripts only)' : ''}
+                  Observer canary{!isBrowserScript(scripts, group.scriptId) ? ' (browser scripts only)' : ''}
                 </option>
               </select>
               {group.role === 'observer' && <small>Observer canaries are capped at {OBSERVER_MAX_VUSERS} VUsers.</small>}
@@ -422,8 +487,10 @@ export default function CreateTestGroupsEditor({
                 aria-label={`Remove ${group.name || `group ${idx + 1}`}`}
                 onClick={() => {
                   // Removal renumbers every later group, so index-keyed
-                  // snapshots would restore onto the wrong group.
+                  // snapshots and edit drafts would refer to the wrong group.
                   observerClampSnapshots.current.clear()
+                  stageScalingBaselines.current.clear()
+                  setVuserDrafts({})
                   onRemoveGroup(idx)
                 }}
                 title="Remove group"
@@ -442,6 +509,7 @@ export default function CreateTestGroupsEditor({
           scripts={scripts}
           index={runtimeGroupIndex}
           testRuntimeSettings={testRuntimeSettings}
+          legacyScenarioBlanketMs={legacyScenarioBlanketMs}
           draftScope={draftScope}
           onClose={() => setRuntimeGroupIndex(null)}
           onApply={next => {

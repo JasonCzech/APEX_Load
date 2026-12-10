@@ -28,6 +28,7 @@ import {
   BROWSER_QUIC_OPTIONS,
 } from '../runtime-settings/scenarioOverrideOptions'
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { useRuntimeCompanionRail } from '../runtime-settings/RuntimeCompanionRailContext'
 import { HTTP_TRANSPORT_PANEL_HEADINGS, type HTTPTransportTabId } from '../scriptEditorRuntimeSettingsModel'
 import { applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { BROWSER_OPTION_CARDS, SCENARIO_BROWSER_GRID_PATHS, browserSettingGroup } from './scenarioBrowserControls'
@@ -143,6 +144,7 @@ export interface HttpTransportOverrideTabProps {
  * authentication and (for browser groups) the Playwright browser.
  */
 export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, clearCacheForNewUserShown, browserGroup, browserSharedControls, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, originLabelFor, soapOnly, children }: HttpTransportOverrideTabProps) {
+  const companionRail = useRuntimeCompanionRail()
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, stringOverride, triInherited, field } = ctx
   const show = (id: HttpSubTabId) => subTabs.includes(id) && (id !== 'browser_emulation' || browserApplicable)
   const subHeading = (id: HttpSubTabId) => (
@@ -327,7 +329,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
               {field(NEW_USER_EACH_ITERATION_PATH, 'Simulate a new user each iteration', (
                 <TriStateOverrideSelect
                   label="Simulate a new user each iteration"
-                  hint="Clear both learned cookies and simulated cache before the next iteration."
+                  hint={companionRail ? undefined : 'Clear both learned cookies and simulated cache before the next iteration.'}
                   value={boolOverride(NEW_USER_EACH_ITERATION_PATH)}
                   inheritedValue={triInherited(NEW_USER_EACH_ITERATION_PATH, Boolean(inheritedBrowserEmulation.cache?.new_user_each_iteration), Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration))}
                   onChange={next => (next === undefined ? resetPaths(NEW_USER_EACH_ITERATION_PATH) : patchBrowserEmulation({ cache: { new_user_each_iteration: next } }))}
@@ -352,7 +354,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
             {subHeading('timeouts')}
             <div className="scenario-browser-grid">
               <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} renderField={field} />
-              <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
+              {!companionRail && <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>}
               <HttpSoapSpecOverrideFields tab="timeouts" ctx={httpSpecContext} />
             </div>
           </section>
@@ -366,10 +368,14 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                 'http.version': (
                   <>
                     {http3PolicyIssues(effectiveHttp.version, { http: effectiveHttp, web: effectiveWebRuntimeForHTTP3, target: scriptBaseURL }).map(issue => <p key={issue} className="http3-policy-issue" role="alert">{issue}</p>)}
-                    <div className="form-hint">
-                      Inherit uses the next configured layer; an effective empty value auto-negotiates. Explicit versions are exact, and required HTTP/2 never falls back to HTTP/1.1.
+                    {companionRail ? (
                       <HTTP3ExecutionNote policy={effectiveHttp.version} />
-                    </div>
+                    ) : (
+                      <div className="form-hint">
+                        Inherit uses the next configured layer; an effective empty value auto-negotiates. Explicit versions are exact, and required HTTP/2 never falls back to HTTP/1.1.
+                        <HTTP3ExecutionNote policy={effectiveHttp.version} />
+                      </div>
+                    )}
                     <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic} overrideLayer
                       disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
                       onChange={patch => patchQuic(patch as Record<string, unknown>)}
@@ -377,10 +383,12 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   </>
                 ),
               }} />
-              <details className="http-advanced-options">
-                <summary>Advanced connection guidance</summary>
-                <p>Connection-specific headers require exact HTTP/1.1. Unsupported imported socket options remain review-only compatibility metadata.</p>
-              </details>
+              {!companionRail && (
+                <details className="http-advanced-options">
+                  <summary>Advanced connection guidance</summary>
+                  <p>Connection-specific headers require exact HTTP/1.1. Unsupported imported socket options remain review-only compatibility metadata.</p>
+                </details>
+              )}
               <SocketCompatibilityPanel
                 additionalAttributes={effectiveSocketAttributes}
                 originLabel={webOriginLabel}
@@ -402,7 +410,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   ),
                 }} />
               </div>
-              <p className="form-hint">Skipping TLS verification does not validate the server certificate (test environments only).</p>
+              {!companionRail && <p className="form-hint">Skipping TLS verification does not validate the server certificate (test environments only).</p>}
             </>
           </section>
         )}
@@ -536,7 +544,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   {browserCards.map(card => field(card.path, card.title, (
                     <TriStateOverrideSelect
                       label={card.title}
-                      hint={card.hint}
+                      hint={companionRail ? undefined : card.hint}
                       value={boolOverride(card.path)}
                       inheritedValue={triInherited(card.path, browserCardInherited(inheritedBrowser, card.path), browserCardInherited(effectiveBrowser, card.path))}
                       onChange={next => (next === undefined ? resetPaths(card.path) : patchBrowserConfig(browserCardPatch(card.path, next)))}

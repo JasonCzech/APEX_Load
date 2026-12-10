@@ -383,7 +383,7 @@ func (s *Server) resolveStoredDashboardResult(ctx context.Context, ds graphDataS
 }
 
 func (s *Server) resolveStoredDashboardResultWithBudget(ctx context.Context, ds graphDataSource, d *storage.GrafanaDashboard, testID string, start, end time.Time, stepSeconds int, aggregatePoints, aggregateBytes *atomic.Int64, querySemaphore chan struct{}) (DashboardPanelsResult, bool) {
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	panels := resolveDashboardPanels(ctx, ds, dashboardResolvePlan{
 		dashboardID: d.ID,
 		panels:      d.Panels,

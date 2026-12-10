@@ -16,6 +16,11 @@ type deploymentLeaseTestStartPersistence interface {
 	SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error)
 }
 
+type grantTestStartPersistence interface {
+	SaveTestStartWithGrantAcceptance(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID string, grant storage.TestStartGrantAcceptance, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error)
+	SaveTestStartInlineShakeoutLaunch(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID string, inlineLaunch storage.TestStartInlineShakeoutLaunch, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error)
+}
+
 type managedTestStartPersistenceSnapshot struct {
 	record                        *storage.TestRecord
 	testID                        string
@@ -23,6 +28,9 @@ type managedTestStartPersistenceSnapshot struct {
 	executionGeneration           uint64
 	authorizedDeploymentOwnerID   string
 	authorizedDeploymentTokenHash string
+	globalMaxConcurrentTests      int
+	grantAcceptance               *storage.TestStartGrantAcceptance
+	inlineShakeoutLaunch          *storage.TestStartInlineShakeoutLaunch
 }
 
 func newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartPersistenceSnapshot {
@@ -36,9 +44,19 @@ func newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartP
 		snapshot.testID = test.ID
 		snapshot.executionFence = test.executionFence
 		snapshot.executionGeneration = test.executionGeneration
+		if test.pendingGrantAcceptance != nil {
+			ga := *test.pendingGrantAcceptance
+			snapshot.grantAcceptance = &ga
+		}
+		if test.pendingInlineShakeoutLaunch != nil {
+			il := *test.pendingInlineShakeoutLaunch
+			snapshot.inlineShakeoutLaunch = &il
+		}
 		if snapshot.record != nil {
-			// The fenced Start commit stamps this term on the durable row.
+			// The fenced Start commit stamps this term on the durable row and carries
+			// the time-overlapped VUser ceiling so storage ledger rows match admission.
 			snapshot.record.ExecutionGeneration = test.executionGeneration
+			snapshot.record.PrecomputedQuotaCeiling = admissionVUserCeiling(test)
 		}
 	}
 	return snapshot
@@ -52,6 +70,7 @@ func classifyStartTransitionPersistenceError(err error) error {
 	if err == nil || errors.Is(err, errStartAdmissionEvidenceStale) ||
 		errors.Is(err, errNotExecutionLeader) || errors.Is(err, errRunnerShuttingDown) ||
 		errors.Is(err, storage.ErrDeploymentLeaseActive) ||
+		errors.Is(err, storage.ErrTestQuotaExceeded) ||
 		errors.Is(err, storage.ErrTestStartIdentityChanged) ||
 		errors.Is(err, storage.ErrCapacityReservationStartInvalid) || errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -62,10 +81,17 @@ func classifyStartTransitionPersistenceError(err error) error {
 // saveManagedTestStartRecord is the only persistence path for entering a state
 // that may begin execution. It combines the durable test write with the shared
 // deployment lease guard, and (under HA) with the execution-leader fence.
+// Callers must hold tr.mu when test or tr is shared across goroutines; paths
+// that run without tr.mu held build a snapshot under tr.mu and call
+// saveManagedTestStartSnapshot directly.
 func (tr *TestRunner) saveManagedTestStartRecord(test *ManagedTest) error {
 	snapshot := newManagedTestStartPersistenceSnapshot(test)
+	snapshot.globalMaxConcurrentTests = tr.settings.General.MaxConcurrentTests
 	if err := tr.saveManagedTestStartSnapshot(snapshot); err != nil {
 		return err
+	}
+	if test != nil && snapshot.record != nil && snapshot.record.ReservedVUsers > test.reservedVUsers {
+		test.reservedVUsers = snapshot.record.ReservedVUsers
 	}
 	if test != nil && tr.durableExecutionFence {
 		test.durableExecutionGeneration = snapshot.record.ExecutionGeneration
@@ -99,10 +125,38 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 		if snapshot.executionFence == "" {
 			return fmt.Errorf("%w: test has no claimed execution epoch", errNotExecutionLeader)
 		}
-		saved, err := store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
-			snapshot.record, executionLeaseName, snapshot.executionFence, storage.DefaultDeploymentLeaseName,
-			snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+		var (
+			saved bool
+			err   error
 		)
+		if snapshot.inlineShakeoutLaunch != nil {
+			grantStore, ok := tr.testStore.(grantTestStartPersistence)
+			if !ok {
+				return fmt.Errorf("inline shakeout grant launch persistence is unavailable for the configured test store")
+			}
+			saved, err = grantStore.SaveTestStartInlineShakeoutLaunch(
+				snapshot.record, tr.executionLeaseName(), snapshot.executionFence, *snapshot.inlineShakeoutLaunch,
+				storage.DefaultDeploymentLeaseName, snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+			)
+		} else if snapshot.grantAcceptance != nil {
+			grantStore, ok := tr.testStore.(grantTestStartPersistence)
+			if !ok {
+				return fmt.Errorf("grant acceptance persistence is unavailable for the configured test store")
+			}
+			saved, err = grantStore.SaveTestStartWithGrantAcceptance(
+				snapshot.record, tr.executionLeaseName(), snapshot.executionFence, *snapshot.grantAcceptance,
+				storage.DefaultDeploymentLeaseName, snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+			)
+		} else {
+			if snapshot.record != nil {
+				snapshot.record.EnforceQuotaOnStart = tr.scaleOutEnabled
+				snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
+			}
+			saved, err = store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
+				snapshot.record, tr.executionLeaseName(), snapshot.executionFence, storage.DefaultDeploymentLeaseName,
+				snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+			)
+		}
 		if err != nil {
 			if errors.Is(err, storage.ErrTestProjectRevisionChanged) || errors.Is(err, storage.ErrTestStartAdmissionRevisionChanged) {
 				return errStartAdmissionEvidenceStale
@@ -113,6 +167,10 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 			return fmt.Errorf("%w: test %s belongs to an expired execution epoch", errNotExecutionLeader, snapshot.testID)
 		}
 		return nil
+	}
+	if snapshot.inlineShakeoutLaunch == nil && snapshot.grantAcceptance == nil && snapshot.record != nil {
+		snapshot.record.EnforceQuotaOnStart = tr.scaleOutEnabled
+		snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
 	}
 	err := store.SaveTestStartIfNoDeploymentLease(
 		snapshot.record, storage.DefaultDeploymentLeaseName,

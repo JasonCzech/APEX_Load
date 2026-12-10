@@ -3,6 +3,8 @@ package generatorrpc
 import (
 	"context"
 	"net"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,5 +140,99 @@ func TestHeartbeatHoldsThePublishedClockWhileATestIsAssigned(t *testing.T) {
 	service.mu.Unlock()
 	if offset := probe(); offset < -time.Second || offset > time.Second {
 		t.Fatalf("an idle heartbeat did not re-anchor: offset %s", offset)
+	}
+}
+
+type delayedHeartbeatControlServer struct {
+	*Service
+	exchanges atomic.Int32
+	delayFn   func(exchange int32) time.Duration
+}
+
+func (s *delayedHeartbeatControlServer) Heartbeat(stream pb.GeneratorControl_HeartbeatServer) error {
+	return s.Service.Heartbeat(&delayedHeartbeatStream{
+		GeneratorControl_HeartbeatServer: stream,
+		parent:                           s,
+	})
+}
+
+type delayedHeartbeatStream struct {
+	pb.GeneratorControl_HeartbeatServer
+	parent *delayedHeartbeatControlServer
+}
+
+func (s *delayedHeartbeatStream) Recv() (*pb.HeartbeatPing, error) {
+	ping, err := s.GeneratorControl_HeartbeatServer.Recv()
+	if err == nil && s.parent != nil && s.parent.delayFn != nil {
+		exchange := s.parent.exchanges.Add(1)
+		if d := s.parent.delayFn(exchange); d > 0 {
+			time.Sleep(d)
+		}
+	}
+	return ping, err
+}
+
+func dialDelayedClockProbeClient(t *testing.T, svc *delayedHeartbeatControlServer) *Client {
+	t.Helper()
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer()
+	pb.RegisterGeneratorControlServer(server, svc)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+func TestEnsureCoordinatedStartClockEstimateRetriesTransientHighUncertaintySample(t *testing.T) {
+	svc := &delayedHeartbeatControlServer{
+		Service: NewService("generator-clock-retry", 10),
+		delayFn: func(exchange int32) time.Duration {
+			if exchange == 1 {
+				return 530 * time.Millisecond
+			}
+			return 0
+		},
+	}
+	client := dialDelayedClockProbeClient(t, svc)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	estimate, err := client.ensureCoordinatedStartClockEstimate(ctx)
+	if err != nil {
+		t.Fatalf("ensureCoordinatedStartClockEstimate failed after transient RTT spike: %v", err)
+	}
+	if estimate.uncertainty > coordinatedStartClockEstimateMaxUncertainty {
+		t.Fatalf("estimate.uncertainty = %s, want <= %s", estimate.uncertainty, coordinatedStartClockEstimateMaxUncertainty)
+	}
+	if got := svc.exchanges.Load(); got != 2 {
+		t.Fatalf("heartbeat exchanges = %d, want 2", got)
+	}
+}
+
+func TestEnsureCoordinatedStartClockEstimateFailsClosedWhenAllSamplesExceedUncertainty(t *testing.T) {
+	svc := &delayedHeartbeatControlServer{
+		Service: NewService("generator-clock-failclosed", 10),
+		delayFn: func(int32) time.Duration {
+			return 530 * time.Millisecond
+		},
+	}
+	client := dialDelayedClockProbeClient(t, svc)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := client.ensureCoordinatedStartClockEstimate(ctx)
+	if err == nil || !strings.Contains(err.Error(), "exceeds 250ms uncertainty") {
+		t.Fatalf("ensureCoordinatedStartClockEstimate err = %v, want uncertainty rejection", err)
+	}
+	if got := svc.exchanges.Load(); got != maxCoordinatedStartClockProbeSamples {
+		t.Fatalf("heartbeat exchanges = %d, want %d", got, maxCoordinatedStartClockProbeSamples)
 	}
 }

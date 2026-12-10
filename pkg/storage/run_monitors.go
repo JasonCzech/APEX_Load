@@ -38,7 +38,13 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
 		if err != nil || !held {
 			return false, err
@@ -47,7 +53,10 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 	if _, err = lockProjectForOwnedMutation(tx, test.ProjectID); err != nil {
 		return false, err
 	}
-	if err = s.saveTestWithExecutor(tx, test); err != nil {
+	if err = s.saveTestForExecutionSlotWithExecutor(tx, test, expectedSlot); err != nil {
+		if errors.Is(err, errExecutionLeaseNotHeld) {
+			return false, nil
+		}
 		return false, err
 	}
 	if (test.Status == "RUNNING" || test.Status == "PAUSED") && test.StartedAt != nil {
@@ -518,7 +527,11 @@ func startRunMonitorsTx(tx *storeTx, project, run, scenario string, started, exp
 			}
 			configuration = managementConfigurationKey(job.Source, scope, identity)
 		}
-		if _, err = tx.Exec(`INSERT INTO run_monitor_jobs (id, project_id, test_id, collector_id, state, next_sequence, expires_at, payload, source_id, management_config_key) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`, job.ID, project, run, job.Source.CollectorID, job.State, job.ExpiresAt, string(body), job.Source.ID, nullableString(configuration)); err != nil {
+		values, err := runMonitorJobPayloadValues(string(body))
+		if err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(`INSERT INTO run_monitor_jobs (id, project_id, test_id, collector_id, state, next_sequence, expires_at, source_id, management_config_key, `+runMonitorJobPayloadColumns+`) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`, joinArgs([]any{job.ID, project, run, job.Source.CollectorID, job.State, job.ExpiresAt, job.Source.ID, nullableString(configuration)}, values)...); err != nil {
 			return nil, err
 		}
 	}

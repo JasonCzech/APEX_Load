@@ -275,7 +275,7 @@ func lifecycleAuth2Properties() map[string]map[lifecycleProperty][]lifecycleProo
 				e2eProof(scenario, "scenario prerequisite saves retain archive siblings and later editor changes"),
 			},
 			lifecycleNavigation: {vitestProof(hub, "keeps a saved project draft when later unsaved edits are discarded")},
-			lifecycleDelayed:    {vitestProof(hub, "does not attach a late data-pool result to a replacement draft")},
+			lifecycleDelayed:    {vitestProof(hub, "drops an in-flight validation result after the draft changes")},
 			lifecyclePayload:    {vitestProof(hub, "creates a scenario from the typed form payload")},
 			lifecycleReopen: {
 				e2eProof(scenario, "scenario rename and reopen retain Results, WebSocket, named shape and group timing intent"),

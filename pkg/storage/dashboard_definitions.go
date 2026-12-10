@@ -405,16 +405,18 @@ func (s *SQLiteStore) DeleteDashboardDefinitionIfRevision(id, projectID string, 
 		return false, err
 	}
 	defer tx.Rollback()
+	// Its saved revisions go with it, before the definition they reference
+	// (the cascade would remove them too). A revision mismatch below rolls
+	// this back.
+	if _, err := tx.Exec(`DELETE FROM dashboard_definition_revisions WHERE definition_id = ?`, id); err != nil {
+		return false, err
+	}
 	result, err := tx.Exec(`DELETE FROM dashboard_definitions WHERE id = ? AND project_id = ? AND revision = ?`, id, normalizeProjectID(projectID), expected)
 	if err != nil {
 		return false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return false, err
-	}
-	// Its saved revisions go with it.
-	if _, err := tx.Exec(`DELETE FROM dashboard_definition_revisions WHERE definition_id = ?`, id); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

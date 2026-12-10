@@ -13,6 +13,7 @@ kept for planning or audit context only.
 | [HELP_CENTER.md](HELP_CENTER.md#build-and-run-your-first-test) | Current | In-app help: first test, capabilities, support, changes, and troubleshooting |
 | [README.md](../README.md) | Current | Project overview, quick start, 21 `apexctl` commands, and canonical runtime environment variables |
 | [APPLICATION_USER_GUIDE.md](APPLICATION_USER_GUIDE.md) | Current | End-user guide to the dashboard application |
+| [REPORT_BUILDER_GUIDE.md](REPORT_BUILDER_GUIDE.md) | Current | Run report builder: captured vs server-rendered blocks, drafts, project templates, HTML/PDF/Word/PowerPoint exports, `apexctl report`, run-end generation, limits and permissions |
 | [Browser intelligence workflows](guides/BROWSER_INTELLIGENCE_WORKFLOWS.md) | Current | Consolidated browser document/resource/interaction evidence, HAR downloads/exports, findings, scores, journeys, heatmaps, CLI and MCP |
 | [HTTP/3 and QUIC](guides/HTTP3_AND_QUIC.md) | Preview | Version policies, QUIC settings, import mapping, results, operator enablement, egress and UDP buffers |
 | [Telemetry budget policy receipts](guides/TELEMETRY_POLICY_RECEIPTS.md) | Current | Immutable run budgets, multi-segment transitions, digest verification, live/archive inspection and diagnostic limits |
@@ -43,6 +44,7 @@ kept for planning or audit context only.
 | [deployments/k8s/eks/README.md](../deployments/k8s/eks/README.md) | Production AWS EKS overlay and AWS Terraform (`EKS`, `ECS Fargate`, `RDS`, `ElastiCache`, `S3`, `EFS`, `KMS`) |
 | [deployments/azure/appservice/README.md](../deployments/azure/appservice/README.md) | Azure App Service `launcher.js` supervisor, single-port constraints, and static/reverse generator topology |
 | [deployments/docker/README.md](../deployments/docker/README.md) | Local multi-service Docker Compose stack (`controller`, `generator`, `prometheus`, optional `java-vuser`) |
+| [deployments/docker/ha-lab/README.md](../deployments/docker/ha-lab/README.md) | Disposable Docker HA lab for leadership and failover audits: three controllers, four generators, fault-injection proxies, and how it differs from AKS |
 | [AUTH_RBAC_OPERATIONS_RUNBOOK.md](AUTH_RBAC_OPERATIONS_RUNBOOK.md) | Auth/RBAC operations, production break-glass recovery, service accounts, and audit evidence |
 | [ENTRA_SIGN_IN_SPEC.md](ENTRA_SIGN_IN_SPEC.md) | Microsoft Entra sign-in, directory grants, session revocation, and optional Graph synchronization |
 | [CICD_INTEGRATION.md](CICD_INTEGRATION.md) | CI/CD performance gates, GitHub Enterprise integration, and pipeline examples (see also [.github/actions/apexload-run/README.md](../.github/actions/apexload-run/README.md)) |

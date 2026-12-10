@@ -247,9 +247,9 @@ describe('caller-supplied transport options', () => {
 
   it.each(['getTestArchiveTransactions', 'getTestArchiveAnalysis'] as const)('%s forwards population and visible archive filters', async method => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ transactions: [], total: 0 }))
-    await api.tests[method]('run', { population: 'transaction', action: 'Shared', region: 'east', network_profile: 'mobile', source_transaction: 'Checkout', hierarchy: 'group', phase: 'action', has_detail: false })
+    await api.tests[method]('run', { population: 'transaction', action: 'Shared', from: '2026-05-12T20:01:00.250Z', to: '2026-05-12T20:02:00.750Z', time_from: '2026-05-12T20:01:10Z', time_to: '2026-05-12T20:01:50Z', region: 'east', network_profile: 'mobile', source_transaction: 'Checkout', hierarchy: 'group', phase: 'action', has_detail: false })
     const url = new URL(String(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]), 'http://localhost')
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ population: 'transaction', action: 'Shared', region: 'east', network_profile: 'mobile', source_transaction: 'Checkout', hierarchy: 'group', phase: 'action', has_detail: 'false' })
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ population: 'transaction', action: 'Shared', from: '2026-05-12T20:01:00.250Z', to: '2026-05-12T20:02:00.750Z', time_from: '2026-05-12T20:01:10Z', time_to: '2026-05-12T20:01:50Z', region: 'east', network_profile: 'mobile', source_transaction: 'Checkout', hierarchy: 'group', phase: 'action', has_detail: 'false' })
   })
 
   it('applies a caller deadline as a hard timeout', async () => {

@@ -201,6 +201,17 @@ func TestExecutionLeadershipCallbackPanicsDoNotCrashOrWedgeAdmission(t *testing.
 			}
 			time.Sleep(time.Millisecond)
 		}
+		// A panicking recovery does not contend again before the recovery
+		// cooldown (HA-14, R-04): a tick now stays a follower, one after the
+		// cooldown retries recovery.
+		l.tick()
+		if l.IsLeader() {
+			t.Fatal("re-acquired inside the recovery cooldown after a recovery panic")
+		}
+		later := time.Now().Add(executionRecoveryCooldown + time.Second)
+		l.mu.Lock()
+		l.now = func() time.Time { return later }
+		l.mu.Unlock()
 		l.tick()
 		select {
 		case <-recovered:

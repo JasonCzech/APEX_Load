@@ -64,13 +64,16 @@ import (
 //     schedule locks the scenario first, but no schedule row exists yet for
 //     DeleteProject to hold.
 //
-// TODO(WP3.1 follow-up, pre-existing on main, not caused by this lock):
-// updating a schedule (bindScenarioScheduleParent locks the scenario before
-// the schedule row) crosses DeleteProject (3 before 4-5); so do a
-// reservation reject (UpdateCapacityReservationApprovalState),
-// CreateTestAndBindCapacityReservation* and BindCapacityReservationToTest
-// (reservation before the project row); and a schedule created while
-// DeleteProject runs makes the delete fail with 23503.
+// Schedule saves and updates (bindScenarioScheduleParent), reservation
+// approval decisions (UpdateCapacityReservationApprovalState) and the
+// reservation binds (CreateTestAndBindCapacityReservation*,
+// BindCapacityReservationToTest*) key-share the project first too
+// (TestPostgresRunWritersDoNotDeadlockProjectDelete,
+// TestPostgresStressEntryPointsWithProjectDeleteNoDeadlock).
+//
+// TODO(WP3.1 follow-up, pre-existing on main, not caused by this lock): a
+// schedule created while DeleteProject runs makes the delete fail with
+// 23503.
 
 // A write that begins after the delete committed notes the scenario as
 // absent and, for most writers, goes on as a write naming any absent
@@ -259,6 +262,59 @@ func withScenarioUseLocks(executor testSaveExecutor, scenarioIDs []string, write
 		return tx.Commit()
 	}
 	return write(executor)
+}
+
+// inPostgresWriteTxResult is inPostgresWriteTx for a write that returns a
+// value. The schedule, occurrence and plan-approval writers use it so their
+// binds run in a transaction, where keyShareOwningProjectFirst takes the
+// project's key share before the INSERT's other keys (PostgreSQL checks a
+// row's foreign keys in constraint order, and plan_id or approval_id sorts
+// before project_id): an autocommit INSERT would key-share the plan and
+// then wait for a project that project delete holds while it waits to
+// delete that plan.
+func inPostgresWriteTxResult[T any](executor testSaveExecutor, write func(testSaveExecutor) (T, error)) (T, error) {
+	var result T
+	err := inPostgresWriteTx(executor, func(e testSaveExecutor) error {
+		var err error
+		result, err = write(e)
+		return err
+	})
+	return result, err
+}
+
+// withProjectAndScenarioUseLocks is withScenarioUseLocks for a write of a
+// project-owned row: on PostgreSQL it first key-shares the owning project
+// (keyShareOwningProjectFirst), in the same transaction, so the write never
+// holds a scenario or parent row that project delete is waiting for while it
+// waits for the project.
+func withProjectAndScenarioUseLocks(executor testSaveExecutor, projectID string, scenarioIDs []string, write func(testSaveExecutor) error) error {
+	return withProjectAndScenarioUseLocksThen(executor, projectID, scenarioIDs, nil, write)
+}
+
+// withProjectAndScenarioUseLocksThen runs before (when not nil) after the
+// project's key share and before the scenario use locks, in the same
+// transaction: the place for locks DeleteProject takes before the scenarios.
+func withProjectAndScenarioUseLocksThen(executor testSaveExecutor, projectID string, scenarioIDs []string, before, write func(testSaveExecutor) error) error {
+	if db, ok := executor.(*storeDB); ok && db.dialect == storeDialectPostgres {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if err := withProjectAndScenarioUseLocksThen(tx, projectID, scenarioIDs, before, write); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		return tx.Commit()
+	}
+	if err := keyShareOwningProjectFirst(executor, projectID); err != nil {
+		return err
+	}
+	if before != nil {
+		if err := before(executor); err != nil {
+			return err
+		}
+	}
+	return withScenarioUseLocks(executor, scenarioIDs, write)
 }
 
 // lockScenarioUsesIn takes the scenario use locks when executor is a

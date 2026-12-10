@@ -13,6 +13,11 @@ const noop = () => {}
 const action = (patch: Partial<ScriptActionDefinition> = {}): ScriptActionDefinition => ({ name: 'Read', type: 'GET', target: '/read', ...patch })
 const select = () => container.querySelector<HTMLSelectElement>('select[aria-invalid]')!
 const change = (value: string) => act(() => { select().value = value; select().dispatchEvent(new Event('change', { bubbles: true })) })
+const helpButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="About request HTTP version"]')!
+const openHelpText = () => {
+  act(() => { helpButton().click() })
+  return document.body.querySelector('[role="tooltip"]')?.textContent ?? ''
+}
 
 beforeEach(() => { container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
 afterEach(() => { act(() => root.unmount()); container.remove() })
@@ -65,7 +70,11 @@ describe('request HTTP version fields', () => {
     expect(region.querySelector('label')?.textContent).toBe('Request HTTP version')
     expect(select().value).toBe('inherit')
     expect(select().selectedOptions[0].textContent).toContain('HTTP/2 required (no fallback)')
-    expect(region.textContent).toContain('Authored policy: Inherit script setting')
+    expect(region.querySelector('.http-captured-pill')).toBeNull()
+    expect(region.textContent).not.toContain('Captured versions are observations from the source')
+    const tip = openHelpText()
+    expect(tip).toContain('Authored policy: Inherit script setting')
+    expect(tip).toContain('Captured versions are observations from the source')
   })
 
   it('offers the policy for a legacy request with a supported explicit method', () => {
@@ -106,8 +115,10 @@ describe('request HTTP version fields', () => {
     }
     act(() => root.render(<Harness />))
     expect(select().value).toBe('1.1')
-    expect(container.textContent).toContain('Captured request HTTP versionHTTP/2')
-    expect(container.textContent).toContain('Captured response HTTP versionHTTP/1.1')
+    expect(container.querySelector('.http-captured-pill')?.textContent).toBe('Captured: HTTP/2 / HTTP/1.1')
+    const initialTip = openHelpText()
+    expect(initialTip).toContain('Captured request HTTP versionHTTP/2')
+    expect(initialTip).toContain('Captured response HTTP versionHTTP/1.1')
     change('inherit')
     expect(select().value).toBe('inherit')
     expect(select().getAttribute('aria-invalid')).toBe('false')
@@ -116,21 +127,24 @@ describe('request HTTP version fields', () => {
     expect(saved.vendor_extension).toEqual({ keep: true })
     expect(saved.body_encoding).toBe('base64')
     expect(saved.metadata).toEqual(input.metadata)
-    expect(container.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required (no fallback))')
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required (no fallback))')
     change('auto')
     expect(JSON.parse(container.querySelector('output')!.textContent!).http_version).toBe('auto')
-    expect(container.textContent).toContain('Authored policy: Auto-negotiate')
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Authored policy: Auto-negotiate')
   })
 
   it('qualifies bounded recorder versions as separate proxy-leg observations', () => {
     renderEditor(action({ metadata: { http_version_capture: { version: 1, request_state: 'available', response_state: 'available', proxy: true, provenance: 'proxy_legs', request_version: '2', response_version: '1.1' } } }), 'http', '2')
-    expect(container.textContent).toContain('Captured request HTTP version (client to proxy)HTTP/2')
-    expect(container.textContent).toContain('Captured response HTTP version (proxy to origin)HTTP/1.1')
-    expect(container.textContent).toContain('observations describe different connections')
-    expect(container.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required')
+    expect(container.querySelector('.http-captured-pill')?.textContent).toBe('Captured: HTTP/2 / HTTP/1.1')
+    const proxyTip = openHelpText()
+    expect(proxyTip).toContain('Captured request HTTP version (client to proxy)HTTP/2')
+    expect(proxyTip).toContain('Captured response HTTP version (proxy to origin)HTTP/1.1')
+    expect(proxyTip).toContain('observations describe different connections')
+    expect(proxyTip).toContain('Authored policy: Inherit script setting (HTTP/2 required')
     renderEditor(action({ metadata: { http_version_capture: { version: 1, request_state: 'unsupported', response_state: 'malformed', proxy: false, provenance: 'request' } } }), 'http')
-    expect(container.textContent).toContain('Unsupported captured HTTP version (source value not retained)')
-    expect(container.textContent).toContain('Malformed captured HTTP version (source value not retained)')
+    const malformedTip = document.body.querySelector('[role="tooltip"]')?.textContent || openHelpText()
+    expect(malformedTip).toContain('Unsupported captured HTTP version (source value not retained)')
+    expect(malformedTip).toContain('Malformed captured HTTP version (source value not retained)')
   })
 
   it('labels alias defaults and global overrides accurately without exposing an unrecognized observation', () => {
@@ -138,6 +152,9 @@ describe('request HTTP version fields', () => {
     expect(select().selectedOptions[0].textContent).toContain('HTTP/1.1 required')
     expect(container.textContent).toContain('Unrecognized captured version')
     expect(container.textContent).not.toContain('untrusted-observation')
+    const aliasTip = openHelpText()
+    expect(aliasTip).toContain('Unrecognized captured version')
+    expect(aliasTip).not.toContain('untrusted-observation')
     renderEditor(action(), 'http/2', '1.1')
     expect(select().selectedOptions[0].textContent).toContain('HTTP/1.1 required')
     renderEditor(action(), 'http/2', '')

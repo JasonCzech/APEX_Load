@@ -440,7 +440,7 @@ Useful scenario endpoints:
 - `POST /api/v1/scenarios/validate-load-model` — Validate a load model
 - `POST /api/v1/scenarios/size-from-goal` — Size a scenario from a goal
 - `GET /api/v1/scenarios/load-models/templates` — Load-model templates
-- `PUT /api/v1/scenarios/{id}/data-pools` — Bind data pools
+- `PUT /api/v1/scenarios/{id}/data-pools` — Retired: answers `410` with code `scenario_data_bindings_retired` (`GET` answers an empty list)
 - `POST /api/v1/scenarios/{id}/schedules` — Create a schedule
 - `GET /api/v1/scenarios/{id}/runtime-settings/report` — Effective runtime-settings report
 - `GET`/`POST /api/v1/projects/{id}/scenario-drafts` — List or save scenario-builder drafts:
@@ -473,6 +473,63 @@ naming the row, and rolls back the whole import: nothing in the bundle is stored
 `POST /api/v1/tests` replaces the scenario's row at that place for the run. The
 [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) covers the path
 grammar, the implicit paths, layer order and credential rules.
+
+#### Metric SLAs
+
+Metric SLAs are pass/fail limits on route latency and monitored metrics, judged once
+when a run ends (the user guide's [Metric SLAs](APPLICATION_USER_GUIDE.md#building-a-scenario)
+section has the model). The API carries them in three places:
+
+- **System defaults** — `metric_slas.defaults` in `GET`/`PUT /api/v1/system/settings`.
+  A `PUT` that omits `metric_slas` keeps the stored defaults; `"metric_slas": {}`
+  clears them. A default has no `source_id`, an entry sent with an empty `id` is given
+  one, and a write that changes the `family`, `metric` or `unit` of a stored id is
+  refused. Up to 64 defaults.
+- **Scenario and run layer** — `goal_config.metric_slas` on scenario and test create
+  and update: `overrides` (keyed by a default's id; each may set `disabled`,
+  `threshold`, `comparator`, `severity`) and `additional` (the scenario's own SLAs, up
+  to 64 each). An override id that matches no default is kept and ignored. A scenario
+  save is refused when it introduces an additional `id` that a system default already
+  uses; an id stored before the default existed is set aside instead, as it is on a
+  test or CI run. An additional SLA with a `source_id` needs that source bound to the run, and an enabled
+  additional `monitor` SLA needs run monitoring on for the project; the run is refused
+  otherwise. `goal_config.monitor_rules` is unchanged and its rules are reported as
+  provider-pinned metric SLAs.
+- **CI runs** — `goals.metric_slas` on `POST /api/v1/ci/runs`, the same object; see
+  [CI/CD Integration](CICD_INTEGRATION.md#metric-slas).
+
+An SLA is `{id, name?, family, metric, unit, source_id?, pack?, dimensions?, statistic,
+comparator, threshold, severity, min_coverage_pct?, start_offset_seconds?,
+end_offset_seconds?, enabled}`. `family` is `network_latency` (metrics `latency_ms`,
+`probe_total_ms`, `dns_ms`, `connect_ms`, `tls_ms`, `ttfb_ms`, `jitter_ms` in `ms`, and
+`probe_success_pct` in `percent`; for an HTTP or HTTPS target `latency_ms` is the TCP
+connect time and `probe_total_ms` the whole probe) or `monitor` (any metric a monitor reports; `unit`
+may be empty when the collector reports none). `statistic` is `avg`, `min` or `max`;
+`comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`; `severity` is `fail` or
+`warning`. `dimensions` filters series: a series matches when it carries every pair.
+`id` is required on an additional SLA (1 to 64 characters of `a-z`, `0-9`, `_` or `-`)
+and `enabled` must be sent as `true`: omitted, the SLA is stored but not applied. A
+`network_latency` SLA cannot carry `source_id` or `pack`. `min_coverage_pct` is 0 to
+100 (omitted or 0 means 95). `start_offset_seconds` and `end_offset_seconds` both count
+from the start of load and bound the judged window; the end offset must be greater
+than the start offset, and without it the window runs to the end of the run.
+
+Two read routes serve editors that cannot read system settings (project Viewer and
+up, service-account scope `read`):
+
+- `GET /api/v1/projects/{id}/metric-slas` — `defaults`, `settings_revision`, `catalog`
+  (`route_latency` metrics and collector `packs`, each `dynamic` or with its fixed
+  `metrics`), `monitoring_enabled`, the project's `sources` with the metrics each
+  declares, and `limits`.
+- `GET /api/v1/scenarios/{id}/metric-slas` — the scenario's resolved set: each entry
+  has the `sla` with its `provenance` (`system_default`, `scenario_override` or
+  `scenario`), an `applicability` (`applies`, `not_applicable`, `not_evaluated`,
+  `blocks_start` or `unknown`), `matching_source_ids` and a `message`; plus
+  `orphaned_overrides` and `shadowed_additional` (added SLAs set aside because a
+  default uses their id).
+
+A run's set is frozen when it starts and stored in its archive manifest; later edits
+to settings or the scenario do not change a started or finished run.
 
 #### IP Spoofing (Source-IP Pool)
 
@@ -527,7 +584,7 @@ Control endpoints:
 - `DELETE /api/v1/tests/{id}` — Delete a run record.
 - `GET /api/v1/tests/{id}/metrics` — Current metrics snapshot.
 - `GET /api/v1/tests/{id}/errors/evidence` — Live error evidence for a running test. Query params: `signature` (required — error pattern key), `action` (optional filter), `limit` (1–100, default 20). Response: `{test_id, signature, evidence:[]}` where each item carries `id`, `signature`, `action`, `group`, `timestamp`, `duration_ms`, `status`, `status_code`, `error_message`, and optional `snapshot`.
-- `GET /api/v1/tests/{id}/sla-status` — SLA gate status for a run.
+- `GET /api/v1/tests/{id}/sla-status` — SLA gate status for a run (includes `transaction_response_time_sla_results` with per-transaction thresholds, `required_met_pct`, provenance sources, and `not_observed` status for explicitly configured zero-sample transactions). For [metric SLAs](#metric-slas) it adds `metric_slas` (the run's set: frozen once the run has started, `metric_slas_frozen: true`; before that a preview from current settings) and `metric_sla_results` (each with `status` `pass`, `fail`, `warning`, `not_evaluated` or `not_applicable`, the worst `observed` value, series counts and up to 20 `series`). While a run is active the results are provisional and come with `metric_sla_provisional` (`evaluated_through`, the earliest point up to which every contributing source has been read, which never moves backwards while one controller keeps evaluating the run (a restart or another replica may answer with an earlier value); `evidence_from`, the oldest retained interval row, with `partial_window: true` when the store has trimmed the run's oldest rows so route latency results no longer reach the start of the run; `complete: false` when a refresh was cut short, a source is still being read, or some evidence (including the run's monitor list) could not be read, in which case the affected SLAs are `not_evaluated`; and `computed_at`). A provider source with more points than the provisional budget (or holding far more points than the budget in any metric, or out of time on three consecutive refreshes) is set aside: its SLAs stay `not_evaluated` until the run ends while `complete` stays `true`. Route latency SLAs held while probe spacing is still being learned are also `not_evaluated` with `complete` still `true`. Provisional results never set `sla_breached`, and `apexctl status` labels them provisional. Once the run ends the results are the final ones from the archive. While a finished run's archive is being finalized the endpoint answers `503` with `code: "sla_status_pending"` and `Retry-After`; a finished run whose acceptance evidence is incomplete reports `sla_incomplete: true`.
 - `POST /api/v1/tests/{id}/comparison-baseline/pin` — Pin a run as its release comparison baseline.
 - `DELETE /api/v1/tests/{id}/comparison-baseline/pin` — Remove the pinned comparison baseline.
 
@@ -547,7 +604,7 @@ Use the global WebSocket for dashboard-style updates:
 ws://<controller-host>:8080/api/v1/ws
 ```
 
-Messages are JSON and include a `type` field such as `metrics_update`, `test_created`, `test_started`, `test_complete`, `test_failed`, `test_paused`, `test_resumed`, `script_shakeout_started`, `script_shakeout_passed`, `script_shakeout_failed`, `vusers_ramp_started`, `vusers_changed`, `duration_changed`, `latency_update`, and `goal_target_changed`.
+Messages are JSON and include a `type` field such as `metrics_update`, `test_created`, `test_started`, `test_complete`, `test_failed`, `test_aborted` (with `aborted_by`: `user`, `controller_shutdown`, `controller_failover` or `controller`), `test_paused`, `test_resumed`, `script_shakeout_started`, `script_shakeout_passed`, `script_shakeout_failed`, `vusers_ramp_started`, `vusers_changed`, `duration_changed`, `latency_update`, and `goal_target_changed`.
 
 `goal_target_changed` fires whenever `PATCH /api/v1/tests/{id}/goal-targets` succeeds and carries `test_id`, `group`, `target_tps`, `target_average_tps`, and `goal_targets` (a map of group name → `{target_tps, updated_at}`).
 
@@ -569,6 +626,13 @@ match what the target received, read `metric_populations` (`action` for requests
 `transaction` for business transactions, `unknown` for older events that recorded
 neither) or the `by_request` and `by_transaction` maps; the dashboard's report pages
 read these.
+
+The archive report JSON also carries `metric_sla_results` (metric SLA results, with a
+run's older monitoring criteria projected as provider-pinned rows marked
+`legacy: true`) and `metric_sla_rollup` (`total`, `passed`, `failed`, `warned`,
+`not_evaluated`, `not_applicable`). The report CSV has the same rows in its SLA
+section, and the `analysis_zip` bundle adds `metric_sla.csv`: one row per SLA and one
+per judged series. `monitor_rule_results` stays as it was for existing consumers.
 
 Percentiles say how they were computed in `percentile_quality`. The archive report's
 `overview`, `metric_populations` and `by_*` rows, its SLA compliance rows and the
@@ -632,13 +696,25 @@ The assisted-authoring surface is policy-gated and defaults to the deterministic
 
 ### 11. Manage Data Pools And Secrets
 
-Data pools are project-scoped reusable row sets. They can be bound to scenarios and overridden per execution-plan entry. Per-group parameter overrides (`parameter_overrides`) can be set on scenarios (`groups[].parameter_overrides: {param: patch}`), execution-plan entries (`entries[].parameter_overrides: {group: {param: patch}}`), and run creation requests (`groups[].parameter_overrides: {param: patch}`), and effective inputs can be previewed with `POST /api/v1/scenarios/effective-inputs` or inspected on a run via `GET /api/v1/tests/{id}/inputs`. On `POST /api/v1/scenarios/effective-inputs`, `run.data_pools` (and `plan_entry.data_pools`) overlays base bindings by alias for preview convenience; by contrast, on `POST /api/v1/tests`, a non-nil `data_pools` array (including `[]`) supplies the complete binding list replacing the scenario's bindings (omit or pass `null` to inherit scenario bindings). The default `access_mode: read_only` snapshots rows into the run without mutating the durable data pool. Explicit `access_mode: live` enables [run-scoped tables](LIVE_DATA_TABLES_RUNTIME.md), or a [project table reference](PROJECT_LIVE_TABLES.md) with shared lifetime across admitted runs. The legacy `read_write` and `consume` access modes remain rejected; use the explicit live-table contract for runtime coordination. Application and project secrets back the `{{secret.name}}` template namespace and expose metadata/status without returning secret values. For an application, use `/api/v1/applications/{id}/secrets` to list or create, `/secrets/status` to resolve effective status, `/secrets/{name}/usage` to inspect assigned script consumers, and `PUT /secrets/{name}` to rotate. Application values override project values for managed runs targeting that application; see the generated [API reference](#/swagger) for request and response contracts.
+Data pools are project-scoped reusable row sets. A script links the data it reads (a data pool or a live table); a scenario holds no data bindings, and a scenario create, update or load-model validation that sends a non-empty `data_pools` is refused with `400` and code `scenario_data_bindings_retired`. An execution-plan entry or a run can still bind a data name for its own runs. Per-group parameter overrides (`parameter_overrides`) can be set on scenarios (`groups[].parameter_overrides: {param: patch}`), execution-plan entries (`entries[].parameter_overrides: {group: {param: patch}}`), and run creation requests (`groups[].parameter_overrides: {param: patch}`), and effective inputs can be previewed with `POST /api/v1/scenarios/effective-inputs` or inspected on a run via `GET /api/v1/tests/{id}/inputs`. On `POST /api/v1/scenarios/effective-inputs`, top-level `data_pools` is refused when non-empty (`400`, `scenario_data_bindings_retired`); `plan_entry.data_pools` and `run.data_pools` replace the data a script supplies under the same data name. On `POST /api/v1/tests`, `data_pools` is the run's own binding list; each binding replaces the data a script supplies under its data name. The default `access_mode: read_only` snapshots rows into the run without mutating the durable data pool. Explicit `access_mode: live` enables [run-scoped tables](LIVE_DATA_TABLES_RUNTIME.md), or a [project table reference](PROJECT_LIVE_TABLES.md) with shared lifetime across admitted runs. The legacy `read_write` and `consume` access modes remain rejected; use the explicit live-table contract for runtime coordination. Application and project secrets back the `{{secret.name}}` template namespace and expose metadata/status without returning secret values. For an application, use `/api/v1/applications/{id}/secrets` to list or create, `/secrets/status` to resolve effective status, `/secrets/{name}/usage` to inspect assigned script consumers, and `PUT /secrets/{name}` to rotate. Application values override project values for managed runs targeting that application; see the generated [API reference](#/swagger) for request and response contracts.
 
 Row `status` is free text; rows whose status is `consumed`, `used`, `disabled`, `inactive`, or `exhausted` are excluded from run snapshots, exports with `?status=active`, and load-model row counts — every other status (including blank) executes. Archiving a data pool (`archived_at`) blocks new bindings, imports, and run creation until it is restored; on `PUT /api/v1/data-pools/{id}` an omitted `archived_at` leaves the archive state unchanged, an explicit `null` restores, and a timestamp archives. `PUT` requests must echo the previously read `updated_at` (data pools) or `version` (rows) as an optimistic-concurrency token; a mismatch returns `409`.
 
+`GET /api/v1/data-pools/{id}` and `GET /api/v1/data-pools/{id}/rows` page rows with `limit` (at most 100) and `offset`, or with `cursor` for a stable keyset sweep. They also search and sort on the server:
+
+- `search` keeps rows that have a value containing the text, ignoring letter case. Keys and row status are not searched. It is trimmed and holds at most 200 characters.
+- `sort` names a column; `order` is `asc` (the default) or `desc`. Numbers sort by value, then text by its lower-case form, and blank or missing values come last in both directions. Rows with equal values keep their stored order. A column the data pool lists, or that any row carries, can be sorted; another answers `400`.
+- `total` is how many rows match, `unfiltered_total` the data pool's row count, and `has_more` is `offset + count < total`.
+- A sorted read pages up to row 10,000: a page that reaches past it is cut short there (the answer's `limit` says so), and an `offset` of 10,000 or more answers `400`, so narrow the search.
+- Send the `revision` of the first page back as `revision` on later pages. If the rows changed in between, the answer is `409`: reload from offset 0. This works for plain offset pages too. A page read while the rows kept changing comes back with an empty `revision`, which fences nothing: read it again before using it as a precondition (for example `if_rows_revision` on delete).
+- `search`, `sort`, `order` and `revision` cannot be combined with `cursor` (`400`).
+- A search or sort reads the whole data pool, so the controller runs two at a time; a request that waits more than 10 seconds for its turn gets `503` with `Retry-After: 1`.
+
 - `GET /api/v1/data-pools` — List data pools
 - `POST /api/v1/data-pools` — Create a data pool
+- `GET /api/v1/data-pools/{id}` — Get a data pool with a page of its rows (search, sort and paging as above)
 - `PUT /api/v1/data-pools/{id}` — Update or archive a data pool
+- `GET /api/v1/data-pools/{id}/rows` — List a page of rows (search, sort and paging as above)
 - `POST /api/v1/data-pools/{id}/rows/import` — Import rows (MCP `full` toolset: `data_pool_rows_import`, with optional `dry_run` preview)
 - `GET /api/v1/data-pools/{id}/rows/export` — Export rows (MCP `full` toolset: `data_pool_rows_export`)
 - `POST /api/v1/scenarios/effective-inputs` — Preview effective data bindings and parameters for a scenario, execution-plan entry, or run draft
@@ -666,7 +742,7 @@ Execution plans group ordered scenario entries with per-entry runtime/data-pool 
 - holds a credential in `java_vuser.additional_vm_parameters`, which neither a typed value nor a reference can carry;
 - names an unknown `override_fields` path or `browser.har_artifact_dir`.
 
-`run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
+`run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover. Recovery closes only a run that an earlier controller or leader term left unfinished; a run the current leader is still creating is never treated as interrupted.
 
 - `POST /api/v1/execution-plans` — Create a plan
 - `PUT /api/v1/execution-plans/{id}` — Update a plan
@@ -683,7 +759,7 @@ Capacity reservations protect a project/time window and can optionally target a 
 
 Controller-backed GitHub Actions runs require project policy plus either the GitHub OIDC exchange or an approved `ci_runner` service account. Use an `Idempotency-Key` on create so retries recover the same accepted attempt.
 
-- `POST /api/v1/ci/runs` — Create a CI run
+- `POST /api/v1/ci/runs` — Create a CI run (`goals.metric_slas` adds metric SLA overrides and SLAs for the run; the response carries `metric_sla_results`)
 - `GET /api/v1/ci/runs/{id}` — Read a CI run
 - `POST /api/v1/ci/runs/{id}/abort` — Abort a CI run
 

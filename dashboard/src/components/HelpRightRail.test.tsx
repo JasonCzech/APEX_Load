@@ -9,6 +9,7 @@ import {
   getRelatedAppLinks,
   HELP_RIGHT_RAIL_COLLAPSED_KEY,
   HELP_RIGHT_RAIL_TAB_KEY,
+  useHelpRightRailState,
 } from './helpRightRailModel'
 import { formatHelpBuildTime } from './helpRouteKey'
 
@@ -182,6 +183,7 @@ describe('HelpRightRail', () => {
 
   it('role-gates Related in APEX Load links, carries workspace scope, and persists tab choices', async () => {
     const onCopyLink = vi.fn()
+    expect(getRelatedAppLinks('orientation', false, '#/docs?projectId=p1').map(l => l.href)).toContain('#/repository?projectId=p1')
     expect(getRelatedAppLinks('imports', false, '#/docs?projectId=p1&applicationId=app1').map(l => l.href)).toEqual([
       '#/scripts?mode=import&projectId=p1&applicationId=app1',
     ])
@@ -328,5 +330,81 @@ describe('HelpRightRail', () => {
     const downloadBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Download OpenAPI spec')!
     await act(async () => { downloadBtn.click() })
     expect(onDownloadOpenApi).toHaveBeenCalledTimes(1)
+  })
+
+  it('tracks (width > 1320px) via matchMedia with innerWidth > 1320 fallback and removes listeners on unmount', async () => {
+    function HookProbe() {
+      const { isDesktopWide } = useHelpRightRailState()
+      return <div data-testid="help-wide-probe">{String(isDesktopWide)}</div>
+    }
+
+    const originalMatchMediaDesc = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+    const originalWidth = window.innerWidth
+    const queries: string[] = []
+    let wideMatches = false
+    const listeners = new Set<() => void>()
+    const addSpy = vi.fn()
+    const removeSpy = vi.fn()
+
+    try {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: (query: string) => {
+          queries.push(query)
+          return {
+            media: query,
+            get matches() { return wideMatches },
+            onchange: null,
+            addEventListener: (_type: string, cb: () => void) => {
+              addSpy(query)
+              listeners.add(cb)
+            },
+            removeEventListener: (_type: string, cb: () => void) => {
+              removeSpy(query)
+              listeners.delete(cb)
+            },
+            dispatchEvent: () => true,
+          }
+        },
+      })
+
+      await act(async () => {
+        root.render(<HookProbe />)
+      })
+      expect(queries).toContain('(width > 1320px)')
+      expect(container.querySelector('[data-testid="help-wide-probe"]')?.textContent).toBe('false')
+
+      wideMatches = true
+      await act(async () => {
+        listeners.forEach(cb => cb())
+      })
+      expect(container.querySelector('[data-testid="help-wide-probe"]')?.textContent).toBe('true')
+
+      await act(async () => {
+        root.unmount()
+      })
+      expect(addSpy).toHaveBeenCalledWith('(width > 1320px)')
+      expect(removeSpy).toHaveBeenCalledWith('(width > 1320px)')
+
+      // Fallback when matchMedia is unavailable uses window.innerWidth > 1320.
+      delete (window as { matchMedia?: unknown }).matchMedia
+      root = createRoot(container)
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1320 })
+      await act(async () => {
+        root.render(<HookProbe />)
+      })
+      expect(container.querySelector('[data-testid="help-wide-probe"]')?.textContent).toBe('false')
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1321 })
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(container.querySelector('[data-testid="help-wide-probe"]')?.textContent).toBe('true')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      if (originalMatchMediaDesc) Object.defineProperty(window, 'matchMedia', originalMatchMediaDesc)
+      else delete (window as { matchMedia?: unknown }).matchMedia
+    }
   })
 })

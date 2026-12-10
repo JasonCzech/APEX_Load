@@ -32,6 +32,9 @@ var (
 	ErrScenarioDraftNotFound = errors.New("scenario draft not found")
 	// ErrScenarioDraftProjectNotFound is a draft saved to a project that does not exist.
 	ErrScenarioDraftProjectNotFound = errors.New("project not found")
+	// ErrScenarioDraftScenarioProject is a draft naming a scenario of
+	// another project.
+	ErrScenarioDraftScenarioProject = errors.New("scenario_id must name a scenario in this project")
 )
 
 // CreateScenarioDraft saves a new draft at revision 1. The project row is
@@ -72,7 +75,7 @@ func (s *SQLiteStore) CreateScenarioDraft(draft *ScenarioDraft) error {
 	if err := use.lock(); err != nil {
 		return err
 	}
-	if err := requireDraftScenarioTx(tx, draft.ScenarioID); err != nil {
+	if err := requireDraftScenarioTx(tx, draft.ScenarioID, draft.ProjectID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO scenario_drafts (id, project_id, scenario_id, name, document_json, revision, created_by, updated_by, created_at, updated_at)
@@ -105,6 +108,13 @@ func (s *SQLiteStore) UpdateScenarioDraftIfRevision(draft *ScenarioDraft, expect
 	err := inPostgresWriteTx(s.db, func(executor testSaveExecutor) error {
 		if tx, ok := executor.(*storeTx); ok {
 			if err := keyShareScenariosTx(tx, scenarioID); err != nil {
+				return err
+			}
+		}
+		if scenarioID != "" {
+			// A scenario that is gone is decided below, from the UPDATE's
+			// own result; one of another project is refused here.
+			if _, err := checkDraftScenarioProject(executor, scenarioID, draft.ProjectID); err != nil {
 				return err
 			}
 		}
@@ -144,19 +154,38 @@ func (s *SQLiteStore) UpdateScenarioDraftIfRevision(draft *ScenarioDraft, expect
 // the write's own transaction was deleted meanwhile: the save is refused
 // with ErrScenarioDeletedConcurrently (409), not stored naming a deleted
 // scenario.
-func requireDraftScenarioTx(tx testSaveExecutor, scenarioID string) error {
+//
+// The scenario must also be in the draft's project (scenarios.project_id,
+// WP4.2): ErrScenarioDraftScenarioProject otherwise.
+func requireDraftScenarioTx(tx testSaveExecutor, scenarioID, projectID string) error {
 	scenarioID = strings.TrimSpace(scenarioID)
 	if scenarioID == "" {
 		return nil
 	}
-	var exists bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM scenarios WHERE id = ?)`, scenarioID).Scan(&exists); err != nil {
+	exists, err := checkDraftScenarioProject(tx, scenarioID, projectID)
+	if err != nil {
 		return err
 	}
 	if !exists {
 		return fmt.Errorf("%w: %s", ErrScenarioDeletedConcurrently, scenarioID)
 	}
 	return nil
+}
+
+// checkDraftScenarioProject reports whether the scenario a draft names
+// exists, and refuses one stored in another project than the draft's.
+func checkDraftScenarioProject(executor testSaveExecutor, scenarioID, projectID string) (bool, error) {
+	var owner string
+	if err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, scenarioID).Scan(&owner); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if owner, projectID = normalizeProjectID(owner), normalizeProjectID(projectID); owner != projectID {
+		return true, fmt.Errorf("%w: scenario %q belongs to project %q, not the draft's project %q", ErrScenarioDraftScenarioProject, scenarioID, owner, projectID)
+	}
+	return true, nil
 }
 
 const scenarioDraftColumns = `id, project_id, COALESCE(scenario_id, ''), name, %s, revision, COALESCE(created_by, ''), COALESCE(updated_by, ''), created_at, updated_at`

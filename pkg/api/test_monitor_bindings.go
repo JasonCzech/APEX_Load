@@ -3,9 +3,56 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"github.com/jasonczech/apexload/pkg/storage"
+	"fmt"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
+
+// effectiveScenarioMetricSLAs are a layer's enabled SLAs that will be in
+// force: those shadowed by a system default with the same id are dropped,
+// exactly as ResolveMetricSLAs drops them.
+func effectiveScenarioMetricSLAs(goals *GoalConfig, defaults []analysis.MetricSLA) []analysis.MetricSLA {
+	if goals == nil || goals.MetricSLAs == nil {
+		return nil
+	}
+	var out []analysis.MetricSLA
+	for _, sla := range analysis.ResolveMetricSLAs(defaults, goals.MetricSLAs).SLAs {
+		if sla.Provenance == analysis.MetricSLAProvenanceScenario {
+			out = append(out, sla.MetricSLA)
+		}
+	}
+	return out
+}
+
+// validateMetricSLAPinnedSources requires every scenario metric SLA that pins
+// a monitor source to name a source attached to the run.
+func validateMetricSLAPinnedSources(b *storage.MonitorBindings, goals *GoalConfig, defaults []analysis.MetricSLA) error {
+	attached := map[string]bool{}
+	if b != nil {
+		for _, source := range b.Sources {
+			attached[source.SourceID] = true
+		}
+	}
+	for _, sla := range effectiveScenarioMetricSLAs(goals, defaults) {
+		if sla.SourceID != "" && !attached[sla.SourceID] {
+			return fmt.Errorf("metric SLA %q pins monitor source %q, which is not attached to this run", sla.ID, sla.SourceID)
+		}
+	}
+	return nil
+}
+
+// hasEnabledMonitorMetricSLA reports whether the scenario adds a metric SLA
+// on monitor data (route latency SLAs need no monitoring).
+func hasEnabledMonitorMetricSLA(goals *GoalConfig, defaults []analysis.MetricSLA) bool {
+	for _, sla := range effectiveScenarioMetricSLAs(goals, defaults) {
+		if sla.Family == analysis.MetricSLAFamilyMonitor {
+			return true
+		}
+	}
+	return false
+}
 
 func cloneMonitorBindings(b *storage.MonitorBindings) *storage.MonitorBindings {
 	if b == nil {
@@ -15,13 +62,28 @@ func cloneMonitorBindings(b *storage.MonitorBindings) *storage.MonitorBindings {
 	out.Sources = append([]storage.MonitorBinding{}, b.Sources...)
 	return &out
 }
-func (tr *TestRunner) validateTestMonitorBindings(project string, b *storage.MonitorBindings, goals *GoalConfig) error {
+
+// validateTestMonitorBindings checks a test's bindings and goal rules.
+// metricSLADefaults are the system defaults the caller read safely (under
+// tr.mu, from a private build snapshot, or as a GetSystemSettings copy); they
+// decide which scenario SLAs are shadowed.
+func (tr *TestRunner) validateTestMonitorBindings(project string, b *storage.MonitorBindings, goals *GoalConfig, metricSLADefaults []analysis.MetricSLA) error {
 	if goals != nil {
 		if len(goals.MonitorRules) > 128 {
 			return errors.New("at most 128 monitoring rules are allowed")
 		}
 		for _, r := range goals.MonitorRules {
 			if err := r.Validate(); err != nil {
+				return err
+			}
+		}
+		if err := goals.MetricSLAs.Validate(); err != nil {
+			return fmt.Errorf("invalid goal_config.metric_slas: %w", err)
+		}
+		// Bindings omitted from the request are resolved from the scenario at
+		// preparation, which re-checks pinned sources against them.
+		if b != nil {
+			if err := validateMetricSLAPinnedSources(b, goals, metricSLADefaults); err != nil {
 				return err
 			}
 		}

@@ -43,7 +43,7 @@ for (const width of [1024, 1280, 1440]) {
     await expect(page.getByRole('tab', { name: /Alerts/ })).toHaveAttribute('aria-selected', 'true')
     await page.locator('.monitoring-main').getByRole('link', { name: 'Notification routes', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Notification routes', exact: true })).toBeVisible()
-    await page.getByRole('link', { name: 'Return to originating workflow', exact: true }).click()
+    await page.getByRole('link', { name: 'Return to Monitoring', exact: true }).click()
     await expect(page.getByRole('tab', { name: /Alerts/ })).toHaveAttribute('aria-selected', 'true')
     await page.goto(`/#/access?setting=redaction&${scopeQuery(workspace)}`)
     await page.getByText('Validate rules and preview redaction', { exact: true }).click()
@@ -532,4 +532,236 @@ test('settings right companion rail provides contextual help, configured list se
   await narrowRestore.click()
   await expect(rail).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('system administrator views live controller instances in Settings', async ({ page }) => {
+  const workspace = await createWorkspace(page.context().request)
+  await page.goto(`/#/settings?setting=controllers&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('heading', { name: 'Controllers', exact: true })).toBeVisible()
+  const region = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(region).toBeVisible()
+  await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
+  await region.getByRole('button', { name: 'Refresh controllers', exact: true }).click()
+  await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
+
+  await expect(page.getByRole('heading', { name: 'Controller autoscaling & capacity thresholds', exact: true })).toBeVisible()
+  await expect(region.getByText('Multi-controller scale-out is disabled')).toBeVisible()
+  await expect(region.getByLabel('Max slots', { exact: true })).toBeDisabled()
+})
+
+test('system administrator inspects multi-controller load telemetry, confirms drain, and saves scaling settings', async ({ page }) => {
+  const workspace = await createWorkspace(page.context().request)
+  const scaleState = {
+    desired_slots: 3,
+    desired_replicas: 4,
+    held_desired_replicas: 0,
+    standbys: 1,
+    max_slots: 4,
+    draining_slots: [2],
+    manual_drain_slots: [] as number[],
+    retired_slots: [],
+  }
+  await page.route('**/api/v1/system/controllers', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        generated_at: '2026-12-08T12:00:00Z',
+        scale_out_enabled: true,
+        autoscaling_enabled: true,
+        scale_state: scaleState,
+        controllers: [
+          {
+            id: 'ctrl-primary-0',
+            internal_addr: '10.0.0.10:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: 0,
+            state: 'accepting',
+            wrapping_key_status: 'healthy',
+            load_score: 0.42,
+            load_components: {
+              cpu: 0.12,
+              heap: 0.25,
+              db_pool_wait: 0.18,
+              fanout_lag: 0.04,
+              websocket_clients: 0.10,
+              metric_streams: 0.30,
+              sessions: 0.42,
+            },
+            started_at: '2026-12-08T11:00:00Z',
+            heartbeat_at: '2026-12-08T11:59:58Z',
+            expires_at: '2026-12-08T12:00:18Z',
+          },
+          {
+            id: 'ctrl-worker-1',
+            internal_addr: '10.0.0.11:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: 1,
+            state: 'accepting',
+            wrapping_key_status: 'healthy',
+            load_score: 0.20,
+            load_components: {
+              cpu: 0.08,
+              heap: 0.20,
+              db_pool_wait: 0.05,
+              fanout_lag: 0.01,
+              websocket_clients: 0.06,
+              metric_streams: 0.15,
+              sessions: 0.20,
+            },
+            started_at: '2026-12-08T11:01:00Z',
+            heartbeat_at: '2026-12-08T11:59:59Z',
+            expires_at: '2026-12-08T12:00:19Z',
+          },
+          {
+            id: 'ctrl-worker-2',
+            internal_addr: '10.0.0.12:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: 2,
+            state: 'draining',
+            wrapping_key_status: 'healthy',
+            load_score: 0.15,
+            started_at: '2026-12-08T11:02:00Z',
+            heartbeat_at: '2026-12-08T11:59:59Z',
+            expires_at: '2026-12-08T12:00:19Z',
+          },
+          {
+            id: 'ctrl-standby-0',
+            internal_addr: '10.0.0.13:8080',
+            build_version: '2.5.0',
+            build_commit: 'abcdef1',
+            execution_slot: null,
+            state: 'standby',
+            wrapping_key_status: 'healthy',
+            load_score: 0.02,
+            started_at: '2026-12-08T11:03:00Z',
+            heartbeat_at: '2026-12-08T11:59:59Z',
+            expires_at: '2026-12-08T12:00:19Z',
+          },
+        ],
+      }),
+    })
+  })
+  await page.route('**/api/v1/system/controllers/slots/1/drain', async route => {
+    scaleState.manual_drain_slots = [1]
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(scaleState) })
+  })
+  await page.goto(`/#/settings?setting=controllers&${scopeQuery(workspace)}`)
+  const region = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(region.getByText('ctrl-primary-0')).toBeVisible()
+  await expect(region.getByText('ctrl-worker-1')).toBeVisible()
+  await expect(region.getByText('ctrl-worker-2')).toBeVisible()
+  await expect(region.getByText('ctrl-standby-0')).toBeVisible()
+  await expect(region.getByText(/CPU: 12%/)).toBeVisible()
+  await expect(region.getByText(/Memory: 25%/)).toBeVisible()
+  await expect(region.getByText(/DB pool: 18%/)).toBeVisible()
+  await expect(region.getByText(/Fan-out lag: 4%/)).toBeVisible()
+  await expect(region.getByText(/Hosted sessions: 42%/)).toBeVisible()
+
+  await region.getByRole('button', { name: 'Drain slot 1', exact: true }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Drain slot 1', exact: true }).click()
+  await expect(region.getByRole('button', { name: 'Resume slot 1', exact: true }).first()).toBeVisible()
+
+  await expect(region.getByLabel('Max slots', { exact: true })).toBeEnabled()
+  await region.getByLabel('Max slots', { exact: true }).fill('4')
+  await region.getByLabel('Standbys', { exact: true }).fill('1')
+  await region.getByRole('button', { name: 'Save scaling settings', exact: true }).click()
+  await expect(region.getByText('Controller scaling policy saved.')).toBeVisible()
+
+  await page.reload()
+  const reloadedRegion = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(reloadedRegion.getByLabel('Max slots', { exact: true })).toHaveValue('4')
+  await expect(reloadedRegion.getByLabel('Standbys', { exact: true })).toHaveValue('1')
+
+  // Reset overrides so other specs keep clean default settings.
+  await reloadedRegion.getByLabel('Max slots', { exact: true }).fill('')
+  await reloadedRegion.getByLabel('Standbys', { exact: true }).fill('')
+  await reloadedRegion.getByRole('button', { name: 'Save scaling settings', exact: true }).click()
+  await expect(reloadedRegion.getByText('Controller scaling policy saved.')).toBeVisible()
+})
+
+test.describe('Settings › Metric SLAs', () => {
+  // A default applies to every run on the controller, so whatever this test stores is removed again
+  // (also after a failure), by a section-only PUT: the server keeps every section a PUT omits.
+  const OWN_METRIC = 'jitter_ms'
+  const removeOwnDefaults = async (request: import('@playwright/test').APIRequestContext) => {
+    const current = await request.get('/api/v1/system/settings')
+    if (!current.ok()) throw new Error(`system settings could not be read to remove the test's metric SLA default: HTTP ${current.status()}`)
+    const defaults = ((await current.json()) as { metric_slas?: { defaults?: Array<{ metric?: string }> } }).metric_slas?.defaults ?? []
+    const kept = defaults.filter(entry => entry.metric !== OWN_METRIC)
+    if (kept.length === defaults.length) return
+    const etag = current.headers()['etag']
+    const cleared = await request.put('/api/v1/system/settings', { headers: etag ? { 'If-Match': etag } : undefined, data: { metric_slas: { defaults: kept } } })
+    // A default left behind would be frozen into every later run on this controller.
+    if (!cleared.ok()) throw new Error(`the test's metric SLA default could not be removed: HTTP ${cleared.status()}`)
+  }
+  test.beforeEach(async ({ page }) => { await removeOwnDefaults(page.context().request) })
+  test.afterEach(async ({ page }) => { await removeOwnDefaults(page.context().request) })
+
+  test('a system default is added, saved with the shared Save, kept after reload, and paired with Alert & stop policies', async ({ page }) => {
+    const workspace = await createWorkspace(page.context().request)
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await page.goto(`/#/settings?setting=thresholds&${scopeQuery(workspace)}`)
+    await page.reload()
+    const nav = page.getByRole('navigation', { name: 'Settings sections' })
+
+    // "sla" finds both the live alert policies and the pass/fail limits.
+    await page.getByRole('searchbox', { name: 'Find settings' }).fill('sla')
+    await expect(nav.getByRole('button', { name: 'Alert & stop policies', exact: true })).toBeVisible()
+    await expect(nav.getByRole('button', { name: 'Metric SLAs', exact: true })).toBeVisible()
+    await page.getByRole('searchbox', { name: 'Find settings' }).fill('')
+
+    // The two panels say what each is for and link to each other.
+    await expect(page.getByText('These never decide a run\'s pass or fail verdict.', { exact: false })).toBeVisible()
+    await page.getByRole('button', { name: 'Set pass/fail limits in Metric SLAs', exact: true }).click()
+    await expect(page).toHaveURL(/setting=metric-slas/)
+    await expect(page.getByRole('heading', { name: 'Metric SLAs', exact: true })).toBeVisible()
+    const panel = page.locator('#settings-section-metric-slas')
+    await expect(panel.getByText('They never alert or stop a run.', { exact: false })).toBeVisible()
+
+    // Add a default: the row opens, and its one-line summary follows the fields.
+    await panel.getByRole('button', { name: 'Add metric SLA', exact: true }).click()
+    const row = panel.locator('details.metric-sla-row').last()
+    const position = await panel.locator('details.metric-sla-row').count()
+    const name = `Metric SLA ${position}`
+    await row.getByLabel(`${name} metric`, { exact: true }).selectOption(OWN_METRIC)
+    await row.getByLabel(`${name} statistic`, { exact: true }).selectOption('max')
+    await row.getByLabel(`${name} limit (ms)`, { exact: true }).fill('7')
+    await row.getByLabel(`${name} on breach`, { exact: true }).selectOption('warning')
+    await expect(row.locator('.metric-sla-row-sentence')).toHaveText('Maximum route jitter at most 7 ms')
+    await expect(row.locator('.metric-sla-chip').first()).toHaveText('Warning only')
+
+    // A blank limit blocks the shared Save with a message on the row.
+    await row.getByLabel(`${name} limit (ms)`, { exact: true }).fill('')
+    await row.getByLabel(`${name} limit (ms)`, { exact: true }).blur()
+    await expect(panel.getByRole('alert').filter({ hasText: `${name}: enter a limit.` })).toBeVisible()
+    await row.getByLabel(`${name} limit (ms)`, { exact: true }).fill('7')
+
+    // The panel has no Save of its own: the page's shared Save persists it.
+    await expect(panel.getByRole('button', { name: /^Save/ })).toHaveCount(0)
+    await page.getByRole('button', { name: /Save pending/ }).click()
+    await expect(page.getByRole('button', { name: /Save pending/ })).toBeHidden()
+    const stored = await (await page.context().request.get('/api/v1/system/settings')).json() as { metric_slas: { defaults: Array<{ id: string; metric: string; statistic: string; threshold: number; severity: string }> } }
+    const saved = stored.metric_slas.defaults.find(entry => entry.metric === OWN_METRIC)
+    expect(saved, 'the default must be stored').toMatchObject({ statistic: 'max', threshold: 7, severity: 'warning' })
+    expect(saved?.id, 'the server mints an id for a new default').toMatch(/^sla-[0-9a-f]+$/)
+
+    // After a reload it is still there, collapsed, and what it judges is locked.
+    await page.reload()
+    const reloaded = page.locator('#settings-section-metric-slas details.metric-sla-row').filter({ hasText: 'Maximum route jitter at most 7 ms' })
+    await expect(reloaded).toHaveCount(1)
+    await reloaded.locator(':scope > summary').click()
+    await expect(reloaded.getByText('To judge a different metric, add a new SLA and remove this one.', { exact: true })).toBeVisible()
+    await expect(reloaded.getByRole('combobox', { name: /family$/ })).toHaveCount(0)
+
+    // The link back to the live alert policies works too.
+    await page.locator('#settings-section-metric-slas').getByRole('button', { name: 'Alert & stop policies', exact: true }).click()
+    await expect(page).toHaveURL(/setting=thresholds/)
+    await expect(page.getByRole('heading', { name: 'Alert & stop policies', exact: true })).toBeVisible()
+  })
 })

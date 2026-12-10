@@ -34,6 +34,7 @@ const groupEditorTabSources = Object.values(import.meta.glob<string>([
   '../runtimeTabs/ThinkTimeOverrideTab.tsx',
   '../runtimeTabs/RunLogicPacingOverrideTabs.tsx',
   '../runtimeTabs/ErrorsLoggingOverrideTab.tsx',
+  '../runtimeTabs/TransactionSlaOverrideTab.tsx',
   '../runtimeTabs/HttpTransportOverrideTab.tsx',
   '../runtimeTabs/BrowserEmulationOverrideTab.tsx',
 ], { query: '?raw', import: 'default', eager: true }))
@@ -157,7 +158,7 @@ describe('runtime settings labels come from the generated config catalog', () =>
 
   it('names every scenario group editor field with the catalog label of the path it edits', () => {
     // The group editor's own fields and those of the tabs split out of it.
-    expect(groupEditorTabSources).toHaveLength(6)
+    expect(groupEditorTabSources).toHaveLength(7)
     const calls = Array.from(groupEditorSources.matchAll(/\b(?:field|renderField)\('([^']+)', ([^,]+?)(?:, '([a-z]+)')?\)?, /g))
     // The HTTP fields the shared spec control renders take the same catalog label.
     expect(httpSoapSpecControlSource).toContain('const label = editorRuntimeFieldLabel(spec.path)')

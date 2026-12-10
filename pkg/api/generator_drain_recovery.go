@@ -19,7 +19,7 @@ func (s *Server) reloadGeneratorDrainStatesOnLeadershipAcquire() error {
 	}
 	ctx, cancel := s.leadership.operationContext(context.Background())
 	defer cancel()
-	states, err := readGeneratorDrainStates(ctx, s.store)
+	states, err := readGeneratorDrainStatesForKey(ctx, s.store, s.activeGeneratorDrainStatesKey())
 	if err != nil {
 		return err
 	}
@@ -65,15 +65,19 @@ func (s *Server) reloadGeneratorDrainStatesOnLeadershipAcquire() error {
 }
 
 func readGeneratorDrainStates(ctx context.Context, store settingsPersistence) (map[string]string, error) {
+	return readGeneratorDrainStatesForKey(ctx, store, generatorDrainStatesStoreKey)
+}
+
+func readGeneratorDrainStatesForKey(ctx context.Context, store settingsPersistence, key string) (map[string]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	var raw string
 	var err error
 	if contextual, ok := store.(contextualSettingsPersistence); ok {
-		raw, err = contextual.GetSettingContext(ctx, generatorDrainStatesStoreKey)
+		raw, err = contextual.GetSettingContext(ctx, key)
 	} else {
-		raw, err = store.GetSetting(generatorDrainStatesStoreKey)
+		raw, err = store.GetSetting(key)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load generator drain states: %w", err)

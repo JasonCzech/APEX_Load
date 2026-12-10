@@ -1,12 +1,47 @@
+.link-data-pool-dialog .ux-modal-body,
+.link-data-pool-form,
 .link-data-pool-dialog .editor-dialog-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 0.75rem;
+}
+
+.link-data-pool-dialog .ux-modal-body > *,
+.link-data-pool-form > *,
+.link-data-pool-dialog .editor-dialog-body > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.link-data-pool-dialog :is(.editor-dialog-body, .ux-modal-body) label:not(.link-data-pool-option) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.link-data-pool-dialog :is(.editor-dialog-body, .ux-modal-body) :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.link-data-pool-dialog :is(.editor-dialog-body, .ux-modal-body) select {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .link-data-pool-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   gap: 0.25rem;
   max-height: 16rem;
+  overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -16,10 +51,17 @@
 .link-data-pool-option {
   display: flex;
   align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
   gap: 0.5rem;
   padding: 0.375rem 0.5rem;
   border-radius: 4px;
   cursor: pointer;
+}
+
+.link-data-pool-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .link-data-pool-option.is-selected {
@@ -90,4 +132,18 @@
 
 .linked-dataset-refusals ul {
   padding-left: 1.25rem;
+}
+
+.link-live-table-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.link-live-table-scope legend {
+  width: 100%;
+  padding: 0 0 4px;
 }

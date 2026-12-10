@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -103,14 +105,43 @@ func generatorDiscoveryInterval() time.Duration {
 // generatorDiscovery periodically re-resolves dns:// generator entries and
 // pushes the merged fleet into the distributed execution backend.
 type generatorDiscovery struct {
-	static   []string
-	specs    []generatorDiscoverySpec
-	resolver generatorHostResolver
-	backend  *distributedExecutionBackend
-	interval time.Duration
+	static     []string
+	specs      []generatorDiscoverySpec
+	disallowed map[string]struct{}
+	resolver   generatorHostResolver
+	backend    *distributedExecutionBackend
+	interval   time.Duration
+	shouldRun  func() bool
+	wake       chan struct{}
 
-	mu          sync.Mutex
-	lastApplied string
+	mu             sync.Mutex
+	generation     uint64
+	configuredOnce bool
+	lastApplied    string
+	lastComplete   bool
+	lastResolved   int
+	// slot is the execution slot the discovery is configured for (-1: none).
+	slot int
+	// retained is the fleet this process last resolved for a slot, kept
+	// across a term loss (clearForStandby) so that re-acquiring the same slot
+	// during a DNS outage starts from the last-known fleet instead of the
+	// static entries alone.
+	retained *retainedDiscoveryFleet
+	// exclusionComplete is whether the current exclusion set (disallowed)
+	// came from a partition whose other-slot names all resolved; the
+	// retained fleet is reused only then.
+	exclusionComplete bool
+}
+
+// generatorDiscoveryRetainTTL bounds how old a retained last-known fleet may
+// be when it is reused (review LOW-3). A variable so tests can shorten it.
+var generatorDiscoveryRetainTTL = 10 * time.Minute
+
+type retainedDiscoveryFleet struct {
+	slot     int
+	specs    []generatorDiscoverySpec
+	resolved []string
+	at       time.Time
 }
 
 func newGeneratorDiscovery(static []string, specs []generatorDiscoverySpec, backend *distributedExecutionBackend) *generatorDiscovery {
@@ -120,32 +151,235 @@ func newGeneratorDiscovery(static []string, specs []generatorDiscoverySpec, back
 		resolver: net.DefaultResolver,
 		backend:  backend,
 		interval: generatorDiscoveryInterval(),
+		wake:     make(chan struct{}, 1),
+		slot:     -1,
 	}
+}
+
+// setSlot records the execution slot the next configuration is for and
+// whether its exclusion set is complete (every other-slot name resolved).
+func (d *generatorDiscovery) setSlot(slot int, exclusionComplete bool) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.slot = slot
+	d.exclusionComplete = exclusionComplete
+	d.mu.Unlock()
+}
+
+func (d *generatorDiscovery) trigger() {
+	if d == nil || d.wake == nil {
+		return
+	}
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *generatorDiscovery) isConfiguredOnce() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.configuredOnce
+}
+
+func (d *generatorDiscovery) invalidateApplied() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.generation++
+	d.configuredOnce = false
+	d.lastApplied = ""
+	d.lastComplete = false
+	d.lastResolved = 0
+	d.mu.Unlock()
+}
+
+func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generatorDiscoverySpec, disallowed map[string]struct{}) bool {
+	if d == nil {
+		return false
+	}
+	clonedDisallowed := make(map[string]struct{}, len(disallowed))
+	for k := range disallowed {
+		clonedDisallowed[k] = struct{}{}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.configuredOnce && slices.Equal(d.static, static) && slices.Equal(d.specs, specs) && maps.Equal(d.disallowed, clonedDisallowed) {
+		return false
+	}
+	sameSpecsWithRemoteKnowledge := d.configuredOnce && len(specs) > 0 && slices.Equal(d.specs, specs)
+	var preservedResolved []string
+	if sameSpecsWithRemoteKnowledge && d.lastApplied != "" {
+		oldStaticSet := make(map[string]struct{}, len(d.static))
+		for _, s := range d.static {
+			if addr := strings.TrimSpace(strings.SplitN(s, "|", 2)[0]); addr != "" {
+				oldStaticSet[canonicalGeneratorTargetKey(addr)] = struct{}{}
+			}
+		}
+		for _, line := range strings.Split(d.lastApplied, "\n") {
+			if line == "" {
+				continue
+			}
+			addr := strings.TrimSpace(strings.SplitN(line, "|", 2)[0])
+			if addr == "" {
+				continue
+			}
+			key := canonicalGeneratorTargetKey(addr)
+			if _, wasOldStatic := oldStaticSet[key]; wasOldStatic {
+				continue
+			}
+			if _, blocked := clonedDisallowed[key]; blocked {
+				continue
+			}
+			preservedResolved = append(preservedResolved, line)
+		}
+	}
+	d.generation++
+	d.configuredOnce = true
+	d.static = append([]string(nil), static...)
+	d.specs = append([]generatorDiscoverySpec(nil), specs...)
+	d.disallowed = clonedDisallowed
+	d.lastComplete = false
+	d.lastResolved = 0
+	if sameSpecsWithRemoteKnowledge {
+		merged := make([]string, 0, len(static)+len(preservedResolved))
+		seen := make(map[string]struct{})
+		appendTarget := func(entry string) {
+			addr := strings.TrimSpace(strings.SplitN(entry, "|", 2)[0])
+			if addr == "" {
+				return
+			}
+			key := canonicalGeneratorTargetKey(addr)
+			if _, blocked := clonedDisallowed[key]; blocked {
+				return
+			}
+			if _, dup := seen[key]; dup {
+				return
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, entry)
+		}
+		for _, entry := range static {
+			appendTarget(entry)
+		}
+		for _, entry := range preservedResolved {
+			appendTarget(entry)
+		}
+		d.lastApplied = strings.Join(merged, "\n")
+		d.lastResolved = len(merged)
+		if d.backend != nil {
+			d.backend.SetTargets(merged)
+		}
+	} else {
+		d.lastApplied = ""
+	}
+	return true
+}
+
+func (d *generatorDiscovery) clearForStandby() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.slot >= 0 && len(d.specs) > 0 && d.lastApplied != "" {
+		staticKeys := make(map[string]struct{}, len(d.static))
+		for _, entry := range d.static {
+			if addr := strings.TrimSpace(strings.SplitN(entry, "|", 2)[0]); addr != "" {
+				staticKeys[canonicalGeneratorTargetKey(addr)] = struct{}{}
+			}
+		}
+		var resolved []string
+		for _, line := range strings.Split(d.lastApplied, "\n") {
+			addr := strings.TrimSpace(strings.SplitN(line, "|", 2)[0])
+			if addr == "" {
+				continue
+			}
+			if _, static := staticKeys[canonicalGeneratorTargetKey(addr)]; static {
+				continue
+			}
+			resolved = append(resolved, line)
+		}
+		d.retained = &retainedDiscoveryFleet{slot: d.slot, specs: append([]generatorDiscoverySpec(nil), d.specs...), resolved: resolved, at: time.Now()}
+	}
+	d.exclusionComplete = false
+	d.generation++
+	d.configuredOnce = false
+	d.static = nil
+	d.specs = nil
+	d.disallowed = nil
+	d.lastApplied = ""
+	d.lastComplete = false
+	d.lastResolved = 0
+	if d.backend != nil {
+		d.backend.SetTargets(nil)
+	}
+}
+
+func (d *generatorDiscovery) scaledToZeroReadinessAllowed() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.static) == 0 && len(d.specs) > 0 && d.lastComplete && d.lastResolved == 0
+}
+
+func (d *generatorDiscovery) hasDiscoverySpecs() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.specs) > 0
 }
 
 // resolveTargets resolves every dns:// spec and merges the results with the
 // static entries, deduplicated by address with static entries first. The
 // second return value reports whether every lookup succeeded.
 func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool) {
-	targets := make([]string, 0, len(d.static))
+	targets, complete, _ := d.resolveTargetsWithGeneration(ctx)
+	return targets, complete
+}
+
+func (d *generatorDiscovery) resolveTargetsWithGeneration(ctx context.Context) ([]string, bool, uint64) {
+	d.mu.Lock()
+	gen := d.generation
+	staticCopy := append([]string(nil), d.static...)
+	specsCopy := append([]generatorDiscoverySpec(nil), d.specs...)
+	disallowedCopy := d.disallowed
+	d.mu.Unlock()
+
+	targets := make([]string, 0, len(staticCopy))
 	seen := make(map[string]struct{})
 	appendTarget := func(entry string) {
 		address := strings.TrimSpace(strings.SplitN(entry, "|", 2)[0])
 		if address == "" {
 			return
 		}
-		if _, dup := seen[address]; dup {
+		key := canonicalGeneratorTargetKey(address)
+		if _, blocked := disallowedCopy[key]; blocked {
+			slog.Warn("ignoring generator discovery target assigned to another controller slot", "target", address)
 			return
 		}
-		seen[address] = struct{}{}
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
 		targets = append(targets, entry)
 	}
-	for _, entry := range d.static {
+	for _, entry := range staticCopy {
 		appendTarget(entry)
 	}
 
 	complete := true
-	for _, spec := range d.specs {
+	for _, spec := range specsCopy {
 		lookupCtx, cancel := context.WithTimeout(ctx, generatorDiscoveryResolveTimeout)
 		addrs, err := d.resolver.LookupHost(lookupCtx, spec.Host)
 		cancel()
@@ -159,21 +393,60 @@ func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool
 			appendTarget(net.JoinHostPort(addr, spec.Port) + spec.MetaSuffix)
 		}
 	}
-	return targets, complete
+	return targets, complete, gen
 }
 
 // runOnce performs a single discovery pass. Incomplete rounds (any lookup
 // failure) never shrink an already-applied fleet — transient DNS errors must
 // not drop generators mid-run.
 func (d *generatorDiscovery) runOnce(ctx context.Context) {
-	targets, complete := d.resolveTargets(ctx)
+	if d.shouldRun != nil && !d.shouldRun() {
+		return
+	}
+	targets, complete, gen := d.resolveTargetsWithGeneration(ctx)
 	applied := strings.Join(targets, "\n")
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if gen != d.generation || (d.shouldRun != nil && !d.shouldRun()) {
+		return
+	}
 	if !complete && d.lastApplied != "" {
 		return
 	}
+	if !complete && d.retained != nil && (time.Since(d.retained.at) > generatorDiscoveryRetainTTL || !d.exclusionComplete) {
+		// Too old to trust, or this partition's exclusions may miss another
+		// slot's generators: start from the static entries instead.
+		slog.Warn("generator discovery lookup failed after re-acquiring the slot; not reusing the last-known fleet",
+			"slot", d.slot, "retained_age", time.Since(d.retained.at).Round(time.Second), "exclusion_complete", d.exclusionComplete)
+		d.retained = nil
+	}
+	if !complete && d.retained != nil && d.retained.slot == d.slot && slices.Equal(d.retained.specs, d.specs) {
+		// Same process, same slot, same dns:// specs, and DNS is failing: keep
+		// the fleet last resolved for this slot (still filtered by this
+		// partition's exclusions) rather than shrinking to the static entries.
+		seen := make(map[string]struct{}, len(targets))
+		for _, entry := range targets {
+			seen[canonicalGeneratorTargetKey(strings.TrimSpace(strings.SplitN(entry, "|", 2)[0]))] = struct{}{}
+		}
+		for _, line := range d.retained.resolved {
+			key := canonicalGeneratorTargetKey(strings.TrimSpace(strings.SplitN(line, "|", 2)[0]))
+			if _, blocked := d.disallowed[key]; blocked {
+				continue
+			}
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			targets = append(targets, line)
+		}
+		applied = strings.Join(targets, "\n")
+		slog.Warn("generator discovery lookup failed after re-acquiring the slot; keeping the last-known fleet", "slot", d.slot, "targets", len(targets))
+	} else if complete {
+		d.retained = nil
+	}
+	d.lastComplete = complete
+	d.lastResolved = len(targets)
 	if applied == d.lastApplied {
 		return
 	}
@@ -191,6 +464,8 @@ func (d *generatorDiscovery) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			d.runOnce(ctx)
+		case <-d.wake:
 			d.runOnce(ctx)
 		}
 	}

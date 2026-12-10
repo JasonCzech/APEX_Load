@@ -1,12 +1,12 @@
-import ExportableChart from "./ExportableChart"
-import TabList from './ux/TabList'
-import DialogLayer from './ux/DialogLayer'
-import { handleTabKey } from './tabKeyboard'
-import { forwardRef, lazy, Suspense, type CSSProperties, type MouseEventHandler, useMemo, useRef, useState } from 'react'
+import ExportableChart from './ExportableChart'
+import FieldHelpTip from './ux/FieldHelpTip'
+import PopoverLayer from './ux/PopoverLayer'
+import SegmentedControl, { type SegmentedOption } from './ux/SegmentedControl'
+import { useAnchoredPopover } from './ux/useAnchoredPopover'
+import { forwardRef, lazy, Suspense, type CSSProperties, type MouseEventHandler, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import LazyLoadBoundary from './LazyLoadBoundary'
 
 import type { MetricsHistoryPoint } from '../types'
-import { useModalDialog } from '../hooks/useModalDialog'
 import {
   LOAD_IMPACT_METRICS,
   buildLoadImpactModel,
@@ -24,10 +24,18 @@ import {
   type LoadImpactSortState,
 } from './loadImpactHeatmapUtils'
 import './LoadImpactHeatmap.css'
+import type { LoadImpactActiveBinSelection } from './LoadImpactDistributionChart'
 import LoadingState from './ux/LoadingState'
 import { formatDateTime } from '../utils/dateTime'
 
 const LoadImpact3DHeatmap = lazy(() => import('./LoadImpact3DHeatmap'))
+const LoadImpactDistributionChart = lazy(() => import('./LoadImpactDistributionChart'))
+
+export interface LoadImpactCellInspection {
+  cellKey: string
+  cell: LoadImpactCell
+  points: LoadImpactCell['points']
+}
 
 interface Props {
   points: MetricsHistoryPoint[]
@@ -40,21 +48,38 @@ interface Props {
   variant?: 'standalone' | 'graph-card'
   className?: string
   dataChartId?: string
+  onCellInspect?: (detail: LoadImpactCellInspection | null) => void
   onContextMenu?: MouseEventHandler<HTMLElement>
   onMouseEnter?: MouseEventHandler<HTMLElement>
   onMouseLeave?: MouseEventHandler<HTMLElement>
+}
+
+const VIEW_MODE_OPTIONS: readonly SegmentedOption<'2d' | '3d'>[] = [
+  { value: '2d', label: '2D' },
+  { value: '3d', label: '3D' },
+]
+
+function resolveSvgThemeColors() {
+  if (typeof document === 'undefined' || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return { accent: '#8b5cf6', border: '#cbd5e1' }
+  }
+  const style = window.getComputedStyle(document.documentElement)
+  return {
+    accent: style.getPropertyValue('--accent').trim() || '#8b5cf6',
+    border: style.getPropertyValue('--border').trim() || '#cbd5e1',
+  }
 }
 
 function formatPointTimestamp(point: MetricsHistoryPoint) {
   if (typeof point.timestampMs === 'number') {
     return formatDateTime(point.timestampMs, { seconds: true })
   }
-  return point.time || 'n/a'
+  return point.time || '—'
 }
 
 function relatedValue(point: MetricsHistoryPoint, key: keyof MetricsHistoryPoint, unit?: string) {
   const value = point[key]
-  return typeof value === 'number' && Number.isFinite(value) ? formatLoadImpactValue(value, unit) : 'n/a'
+  return typeof value === 'number' && Number.isFinite(value) ? formatLoadImpactValue(value, unit) : '—'
 }
 
 function metricSampleCount(row: LoadImpactRow) {
@@ -63,6 +88,10 @@ function metricSampleCount(row: LoadImpactRow) {
 
 function telemetryIntervalCount(count: number) {
   return `${count} telemetry interval${count === 1 ? '' : 's'}`
+}
+
+function filteredDetailPointsCountText(shown: number, total: number) {
+  return `${shown} of ${telemetryIntervalCount(total)}`
 }
 
 function loadPointDescriptor(bucket: LoadImpactBucket) {
@@ -86,7 +115,7 @@ function detailColumns(cell: LoadImpactCell) {
 const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeatmap({
   points,
   runId,
-  title = 'Load Impact',
+  title = 'Load impact',
   subtitle = 'Performance and resource behavior grouped by active VUser load.',
   loading = false,
   error = '',
@@ -94,20 +123,31 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
   variant = 'standalone',
   className = '',
   dataChartId,
+  onCellInspect,
   onContextMenu,
   onMouseEnter,
   onMouseLeave,
 }, ref) {
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null)
+  const [activeBin, setActiveBin] = useState<LoadImpactActiveBinSelection | null>(null)
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d')
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const {
+    open: configOpen,
+    position: configPosition,
+    toggle: toggleConfig,
+    close: closeConfig,
+    containerRef: configContainerRef,
+    triggerRef: configTriggerRef,
+    panelRef: configPanelRef,
+  } = useAnchoredPopover<HTMLButtonElement>({ align: 'end' })
+  const configCloseRef = useRef<HTMLButtonElement | null>(null)
+  const configPanelId = useId()
+  const configTitleId = useId()
   const [selectedMetricIds, setSelectedMetricIds] = useState<string[] | null>(null)
   const [selectedBucketIds, setSelectedBucketIds] = useState<string[] | null>(null)
   const [sortState, setSortState] = useState<LoadImpactSortState | null>(null)
   const [detailSortState, setDetailSortState] = useState<LoadImpactSortState | null>(null)
   const [highlightedAxis, setHighlightedAxis] = useState<{ metricId: string; bucketId: string } | null>(null)
-  const drawerRef = useRef<HTMLElement | null>(null)
-  const drawerCloseButtonRef = useRef<HTMLButtonElement | null>(null)
   const model = useMemo(() => buildLoadImpactModel(points), [points])
   const availableMetricIds = useMemo(() => model.rows.map(row => row.metric.id), [model.rows])
   const availableBucketIds = useMemo(() => model.buckets.map(bucket => bucket.id), [model.buckets])
@@ -121,33 +161,99 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     () => sortLoadImpactRows(displayModel.rows, sortState),
     [displayModel.rows, sortState],
   )
-  const selectedCell = useMemo(() => {
+  const selectedSelection = useMemo(() => {
     if (!selectedCellKey) return null
     for (const row of displayModel.rows) {
       const cell = row.cells.find(candidate => loadImpactCellKey(candidate) === selectedCellKey)
-      if (cell) return cell
+      if (cell) return { row, cell }
     }
     return null
   }, [displayModel.rows, selectedCellKey])
+  const selectedCell = selectedSelection?.cell ?? null
+  const selectedRow = selectedSelection?.row ?? null
+  const populatedRowCells = useMemo(
+    () => (selectedRow ? selectedRow.cells.filter(candidate => candidate.sampleCount > 0) : []),
+    [selectedRow],
+  )
+  const selectedRowCellIndex = useMemo(() => {
+    if (!selectedCell) return -1
+    const key = loadImpactCellKey(selectedCell)
+    return populatedRowCells.findIndex(candidate => loadImpactCellKey(candidate) === key)
+  }, [populatedRowCells, selectedCell])
   const selectedDetailColumns = useMemo(() => selectedCell ? detailColumns(selectedCell) : [], [selectedCell])
+  const detailSourcePoints = useMemo(() => {
+    if (!selectedCell) return []
+    return activeBin ? activeBin.points : selectedCell.points
+  }, [selectedCell, activeBin])
   const sortedDetailPoints = useMemo(
-    () => selectedCell ? sortLoadImpactDetailPoints(selectedCell.points, detailSortState) : [],
-    [selectedCell, detailSortState],
+    () => selectedCell ? sortLoadImpactDetailPoints(detailSourcePoints, detailSortState) : [],
+    [selectedCell, detailSourcePoints, detailSortState],
   )
   const availableMetricIdSet = useMemo(() => new Set(availableMetricIds), [availableMetricIds])
   const unavailableMetricCount = LOAD_IMPACT_METRICS.filter(metric => !availableMetricIdSet.has(metric.id)).length
+  const configDisabled = loading || model.rows.length === 0 || model.buckets.length === 0
 
-  useModalDialog({
-    dialogRef: drawerRef,
-    enabled: drawerOpen,
-    initialFocusRef: drawerCloseButtonRef,
-    onClose: () => setDrawerOpen(false),
-  })
+  useEffect(() => {
+    if (configDisabled && configOpen) {
+      closeConfig(false)
+    }
+  }, [closeConfig, configDisabled, configOpen])
+
+  useEffect(() => {
+    if (!configOpen) return
+    const timer = window.setTimeout(() => {
+      configCloseRef.current?.focus()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [configOpen])
+
+  const wasInspectingRef = useRef(false)
+
+  useEffect(() => {
+    setActiveBin(null)
+  }, [selectedCellKey])
+
+  useEffect(() => {
+    if (selectedCell && selectedCell.sampleCount > 0) {
+      wasInspectingRef.current = true
+      return
+    }
+    setActiveBin(null)
+    if (selectedCellKey !== null) {
+      setSelectedCellKey(null)
+    }
+    if (wasInspectingRef.current) {
+      wasInspectingRef.current = false
+      onCellInspect?.(null)
+    }
+  }, [selectedCell, selectedCellKey, onCellInspect])
+
+  const selectCellKey = useCallback((nextKey: string | null) => {
+    setActiveBin(null)
+    if (!nextKey) {
+      setSelectedCellKey(null)
+      wasInspectingRef.current = false
+      onCellInspect?.(null)
+      return
+    }
+    for (const row of displayModel.rows) {
+      const cell = row.cells.find(candidate => loadImpactCellKey(candidate) === nextKey)
+      if (cell && cell.sampleCount > 0) {
+        setSelectedCellKey(nextKey)
+        wasInspectingRef.current = true
+        onCellInspect?.({ cellKey: nextKey, cell, points: cell.points })
+        return
+      }
+    }
+    setSelectedCellKey(null)
+    wasInspectingRef.current = false
+    onCellInspect?.(null)
+  }, [displayModel.rows, onCellInspect])
 
   const resetConfiguration = () => {
     setSelectedMetricIds(null)
     setSelectedBucketIds(null)
-    setSelectedCellKey(null)
+    selectCellKey(null)
   }
 
   const selectAllConfiguration = () => {
@@ -158,12 +264,12 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
   const clearConfiguration = () => {
     setSelectedMetricIds([])
     setSelectedBucketIds([])
-    setSelectedCellKey(null)
+    selectCellKey(null)
   }
 
   const useOperatorMetrics = () => {
     setSelectedMetricIds(availableMetricIds.filter(id => OPERATOR_METRIC_IDS.includes(id)))
-    setSelectedCellKey(null)
+    selectCellKey(null)
   }
 
   const toggleSort = (key: string) => {
@@ -183,8 +289,8 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     return sortState.direction === 'asc' ? '↑' : '↓'
   }
 
-  const ariaSort = (key: string): 'ascending' | 'descending' | 'none' => {
-    if (sortState?.key !== key) return 'none'
+  const ariaSort = (key: string): 'ascending' | 'descending' | undefined => {
+    if (sortState?.key !== key) return undefined
     return sortState.direction === 'asc' ? 'ascending' : 'descending'
   }
 
@@ -193,8 +299,8 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     return detailSortState.direction === 'asc' ? '↑' : '↓'
   }
 
-  const detailAriaSort = (key: LoadImpactDetailSortKey): 'ascending' | 'descending' | 'none' => {
-    if (detailSortState?.key !== key) return 'none'
+  const detailAriaSort = (key: LoadImpactDetailSortKey): 'ascending' | 'descending' | undefined => {
+    if (detailSortState?.key !== key) return undefined
     return detailSortState.direction === 'asc' ? 'ascending' : 'descending'
   }
 
@@ -205,7 +311,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
         ? current.filter(id => id !== metricId)
         : [...current, metricId]
     })
-    setSelectedCellKey(null)
+    selectCellKey(null)
   }
 
   const toggleBucket = (bucketId: string) => {
@@ -215,7 +321,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
         ? current.filter(id => id !== bucketId)
         : [...current, bucketId]
     })
-    setSelectedCellKey(null)
+    selectCellKey(null)
   }
 
   const highlightCellAxis = (cell: LoadImpactCell) => {
@@ -268,6 +374,8 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     className,
   ].filter(Boolean).join(' ')
 
+  const svgColors = sortedRows.length > 0 ? resolveSvgThemeColors() : { accent: '#8b5cf6', border: '#cbd5e1' }
+
   return (
     <section
       ref={ref}
@@ -279,42 +387,42 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
       onMouseLeave={onMouseLeave}
     >
       <div className="load-impact-header">
-        <div>
-          <h3 className="chart-title">{title}</h3>
-          <p className="load-impact-copy">{subtitle}</p>
+        <div className="load-impact-heading">
+          <div className="field-label-with-help">
+            <h3 className="chart-title">{title}</h3>
+            <FieldHelpTip label={`About ${title.toLowerCase()}`} title="How to read load impact">
+              <p>Each metric uses its own observed range. Color and 3D height compare load points within that metric; they do not indicate an SLA breach or compare units.</p>
+              <p>Cells show averages of telemetry intervals. Resource metrics describe the load generators.</p>
+            </FieldHelpTip>
+          </div>
+          {subtitle && <p className="load-impact-copy">{subtitle}</p>}
         </div>
         <div className="load-impact-header-actions">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setDrawerOpen(true)}
-            disabled={loading || model.rows.length === 0 || model.buckets.length === 0}
-            aria-expanded={drawerOpen}
-          >
-            Configure Map
-          </button>
-          {!loading && model.rows.length > 0 && model.buckets.length > 0 && (
-            <TabList className="load-impact-view-toggle" role="tablist" aria-label="Load Impact view mode" onKeyDown={handleTabKey}>
+          <div className="load-impact-controls-row">
+            {!loading && model.rows.length > 0 && model.buckets.length > 0 && (
+              <SegmentedControl
+                ariaLabel="Load impact view mode"
+                className="load-impact-view-toggle"
+                value={viewMode}
+                options={VIEW_MODE_OPTIONS}
+                onChange={setViewMode}
+              />
+            )}
+            <div ref={element => { configContainerRef.current = element }} className="load-impact-config-anchor">
               <button
+                ref={configTriggerRef}
                 type="button"
-                role="tab"
-                aria-selected={viewMode === '2d'}
-                className={`btn-chip ${viewMode === '2d' ? 'active' : ''}`}
-                onClick={() => setViewMode('2d')} tabIndex={(viewMode === '2d') ? 0 : -1}
+                className="btn btn-secondary btn-sm"
+                onClick={toggleConfig}
+                disabled={configDisabled}
+                aria-expanded={configOpen}
+                aria-haspopup="dialog"
+                aria-controls={configOpen ? configPanelId : undefined}
               >
-                2D
+                Configure map
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === '3d'}
-                className={`btn-chip ${viewMode === '3d' ? 'active' : ''}`}
-                onClick={() => setViewMode('3d')} tabIndex={(viewMode === '3d') ? 0 : -1}
-              >
-                3D
-              </button>
-            </TabList>
-          )}
+            </div>
+          </div>
           <div className="load-impact-badges">
             {loading && <span className="archive-chip">Loading</span>}
             {!loading && model.pointCount > 0 && <span className="archive-chip">{telemetryIntervalCount(model.pointCount)}</span>}
@@ -339,7 +447,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
       ]}>
         <svg width={200 + displayModel.buckets.length * 100} height={Math.max(60, sortedRows.length * 30 + 40)} viewBox={`0 0 ${200 + displayModel.buckets.length * 100} ${Math.max(60, sortedRows.length * 30 + 40)}`} style={{ display: 'none' }} aria-hidden="true">
           {displayModel.buckets.map((bucket, index) => <text key={bucket.id} x={200 + index * 100} y={20} fontSize={10}>{bucket.label}</text>)}
-          {sortedRows.map((row, index) => <g key={row.metric.id}><text x={4} y={index * 30 + 60} fontSize={12}>{`${row.metric.label} (${row.metric.unit || (row.metric.id === 'tps' ? '/s' : 'unit unverified')})`}</text>{row.cells.map((cell, column) => <g key={cell.bucket.id}><rect x={200 + column * 100} y={index * 30 + 40} width={94} height={26} fill={cell.sampleCount ? '#568ad1' : '#e0e0e0'} opacity={cell.sampleCount ? 0.2 + cell.intensity * 0.8 : 1} /><text x={205 + column * 100} y={index * 30 + 58} fontSize={11}>{cell.average === undefined ? 'Missing' : cell.average.toFixed(2)}</text><title>{formatLoadImpactCellTitle(cell)}</title></g>)}</g>)}
+          {sortedRows.map((row, index) => <g key={row.metric.id}><text x={4} y={index * 30 + 60} fontSize={12}>{`${row.metric.label} (${row.metric.unit || (row.metric.id === 'tps' ? '/s' : 'unit unverified')})`}</text>{row.cells.map((cell, column) => <g key={cell.bucket.id}><rect x={200 + column * 100} y={index * 30 + 40} width={94} height={26} fill={cell.sampleCount ? svgColors.accent : svgColors.border} opacity={cell.sampleCount ? 0.2 + cell.intensity * 0.8 : 1} /><text x={205 + column * 100} y={index * 30 + 58} fontSize={11}>{cell.average === undefined ? 'Missing' : cell.average.toFixed(2)}</text><title>{formatLoadImpactCellTitle(cell)}</title></g>)}</g>)}
         </svg>
       </ExportableChart>}
       {error && <p className="scenario-script-status error">{error}</p>}
@@ -354,7 +462,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
         </div>
       ) : displayModel.rows.length === 0 || displayModel.buckets.length === 0 ? (
         <div className="load-impact-state">
-          No heatmap cells selected. Open Configure Map to add metrics and VUser load points.
+          No heatmap cells selected. Open Configure map to add metrics and VUser load points.
         </div>
       ) : (
         <>
@@ -365,9 +473,9 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
               <span className="load-impact-scale-swatch high" aria-hidden="true" />
               <span>Higher relative value</span>
             </div>
-            <p>Each metric uses its own observed range. Color and 3D height compare load points within that metric; they do not indicate an SLA breach or compare units.</p>
-            <p>Cells show averages of telemetry intervals. Resource metrics describe the load generators.</p>
-            {displayModel.buckets.length === 1 && <p className="load-impact-context-callout">One observed load level: load sensitivity cannot be assessed from this run.</p>}
+            {displayModel.buckets.length === 1 && (
+              <p className="load-impact-context-callout">One observed load level: load sensitivity cannot be assessed from this run.</p>
+            )}
           </div>
           {viewMode === '3d' ? (
             <LazyLoadBoundary title="The 3D heatmap could not be loaded." className="load-impact-state lazy-load-error">
@@ -375,7 +483,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                 <LoadImpact3DHeatmap
                   model={displayModel}
                   selectedCellKey={selectedCellKey}
-                  onSelectedCellKeyChange={setSelectedCellKey}
+                  onSelectedCellKeyChange={selectCellKey}
                 />
               </Suspense>
             </LazyLoadBoundary>
@@ -388,7 +496,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                 </colgroup>
                 <thead>
                   <tr>
-            <th scope="col" aria-label="Sort by metric" aria-sort={ariaSort(METRIC_SORT_KEY)}>
+            <th scope="col" aria-sort={ariaSort(METRIC_SORT_KEY)}>
                       <button
                         type="button"
                         className="load-impact-sort-header"
@@ -402,7 +510,6 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                       const columnHighlighted = highlightedAxis?.bucketId === bucket.id
                       return (
               <th
-                          aria-label={`Sort by ${bucket.label}`}
                           key={bucket.id}
                           scope="col"
                           aria-sort={ariaSort(`bucket:${bucket.id}`)}
@@ -461,8 +568,11 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                                 className={`load-impact-cell${selected ? ' selected' : ''}${isConstant ? ' load-impact-cell-constant' : ''}`}
                                 disabled={cell.sampleCount === 0}
                                 title={title}
-                                aria-label={`${cell.metric.label} at ${cell.bucket.label}: ${title}`}
-                                onClick={() => setSelectedCellKey(loadImpactCellKey(cell))}
+                                aria-pressed={cell.sampleCount > 0 ? selected : undefined}
+                                aria-label={cell.sampleCount === 0
+                                  ? `${cell.metric.label} at ${cell.bucket.label}: no samples`
+                                  : `${cell.metric.label} at ${title.replace(`${cell.bucket.label} | ${cell.metric.label} `, `${cell.bucket.label}: `)}`}
+                                onClick={() => selectCellKey(selected ? null : loadImpactCellKey(cell))}
                                 onFocus={() => highlightCellAxis(cell)}
                                 onBlur={clearHighlightedAxis}
                                 style={{
@@ -483,7 +593,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
             </div>
           )}
 
-          {selectedCell && selectedCell.sampleCount > 0 && (
+          {selectedCell && selectedCell.sampleCount > 0 && selectedRow && (
             <div className="load-impact-detail">
               <div className="load-impact-detail-header">
                 <div>
@@ -492,8 +602,74 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                     Mean interval {selectedCell.metric.label} {formatLoadImpactValue(selectedCell.average, selectedCell.metric.unit)} · Min {formatLoadImpactValue(selectedCell.min, selectedCell.metric.unit)} · Max {formatLoadImpactValue(selectedCell.max, selectedCell.metric.unit)}
                   </p>
                 </div>
-                <span className="archive-chip">{telemetryIntervalCount(selectedCell.sampleCount)}</span>
+                <div className="load-impact-detail-actions">
+                  {populatedRowCells.length > 1 && (
+                    <div className="load-impact-detail-step-group" role="group" aria-label="Step across VUser loads">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label="Previous load"
+                        disabled={selectedRowCellIndex <= 0}
+                        onClick={() => {
+                          const prev = populatedRowCells[selectedRowCellIndex - 1]
+                          if (prev) selectCellKey(loadImpactCellKey(prev))
+                        }}
+                      >
+                        ← Previous load
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label="Next load"
+                        disabled={selectedRowCellIndex < 0 || selectedRowCellIndex >= populatedRowCells.length - 1}
+                        onClick={() => {
+                          const next = populatedRowCells[selectedRowCellIndex + 1]
+                          if (next) selectCellKey(loadImpactCellKey(next))
+                        }}
+                      >
+                        Next load →
+                      </button>
+                    </div>
+                  )}
+                  <span className="archive-chip">{telemetryIntervalCount(selectedCell.sampleCount)}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label="Close cell detail"
+                    onClick={() => selectCellKey(null)}
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
+              <LazyLoadBoundary title="The cell distribution graph could not be loaded." className="load-impact-state lazy-load-error">
+                <Suspense fallback={<LoadingState what="distribution graph" className="load-impact-state" />}>
+                  <LoadImpactDistributionChart
+                    cell={selectedCell}
+                    row={selectedRow}
+                    runId={runId}
+                    activeBinIndex={activeBin?.index ?? null}
+                    onActiveBinChange={setActiveBin}
+                  />
+                </Suspense>
+              </LazyLoadBoundary>
+              {activeBin && (
+                <div className="load-impact-bin-filter-banner" role="status">
+                  <span>
+                    Showing {filteredDetailPointsCountText(sortedDetailPoints.length, selectedCell.sampleCount)} in{' '}
+                    <strong>
+                      {formatLoadImpactValue(activeBin.x0, selectedCell.metric.unit)} – {formatLoadImpactValue(activeBin.x1, selectedCell.metric.unit)}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setActiveBin(null)}
+                  >
+                    Clear bin filter
+                  </button>
+                </div>
+              )}
               <div className="load-impact-detail-table-wrap">
                 <table className="load-impact-detail-table" data-table-pagination="off">
                   <colgroup>
@@ -519,7 +695,6 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                             type="button"
                             className="load-impact-detail-sort-header"
                             onClick={() => toggleDetailSort(key)}
-                            aria-label={`Sort by ${label}`}
                           >
                             <span>{label}</span>
                             <span className="load-impact-sort-icon" aria-hidden="true">{detailSortIndicator(key)}</span>
@@ -549,21 +724,31 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
         </>
       )}
 
-      {drawerOpen && (
-        <DialogLayer><div className="load-impact-graph-drawer-layer">
-          <button
-            type="button"
-            className="load-impact-graph-backdrop"
-            aria-label="Close heatmap configuration"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <aside ref={drawerRef} className="load-impact-graph-drawer" role="dialog" aria-modal="true" aria-label="Load impact heatmap configuration">
-            <div className="load-impact-graph-drawer-header">
-              <div>
-                <h3>Heatmap Configuration</h3>
-                <p>Choose which metrics and VUser load points are displayed in this heatmap.</p>
+      {configOpen && (
+        <PopoverLayer anchor={configTriggerRef.current}>
+          <div
+            ref={configPanelRef}
+            id={configPanelId}
+            role="dialog"
+            aria-labelledby={configTitleId}
+            tabIndex={-1}
+            className="load-impact-config-popover"
+            style={configPosition || undefined}
+          >
+            <div className="load-impact-config-popover-header">
+              <div className="load-impact-config-popover-heading">
+                <h3 id={configTitleId}>Heatmap configuration</h3>
+                <p>Choose metrics and VUser load points.</p>
               </div>
-              <button ref={drawerCloseButtonRef} type="button" className="btn btn-secondary btn-sm" onClick={() => setDrawerOpen(false)}>Close</button>
+              <button
+                ref={configCloseRef}
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="Close"
+                onClick={() => closeConfig(true)}
+              >
+                Close
+              </button>
             </div>
             <div className="load-impact-graph-drawer-actions">
               <button type="button" className="btn btn-secondary btn-sm" onClick={resetConfiguration}>
@@ -583,11 +768,11 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
               <p className="load-impact-graph-drawer-note">
                 Showing {displayModel.rows.length} of {model.rows.length} metrics across {displayModel.buckets.length} of {model.buckets.length} VUser load points.
               </p>
-              <span className="results-compare-label">Performance Metrics</span>
+              <span className="results-compare-label">Performance metrics</span>
               {model.rows.filter(row => row.metric.category === 'performance').map(renderMetricOption)}
-              <span className="results-compare-label">Resource Metrics</span>
+              <span className="results-compare-label">Resource metrics</span>
               {model.rows.filter(row => row.metric.category === 'resource').map(renderMetricOption)}
-              <span className="results-compare-label">VUser Load Points</span>
+              <span className="results-compare-label">VUser load points</span>
               {model.buckets.map(renderBucketOption)}
               {unavailableMetricCount > 0 && (
                 <p className="load-impact-graph-drawer-note">
@@ -595,8 +780,8 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                 </p>
               )}
             </div>
-          </aside>
-        </div></DialogLayer>
+          </div>
+        </PopoverLayer>
       )}
     </section>
   )

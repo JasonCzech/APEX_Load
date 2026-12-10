@@ -56,6 +56,8 @@ interface DocumentOptions {
   // Structural comparison inputs so typing avoids eager full-document serialization.
   currentScript?: ScriptDefinition
   baselineScript?: ScriptDefinition | null
+  // Synchronous reader for same-tick actions executed before React re-renders.
+  readLive?: () => [jsonDirty: boolean, currentScript: ScriptDefinition, savedDocumentKey: string]
 }
 
 // NavigationOptions guard leaving the editor while it holds unsaved work.
@@ -232,11 +234,25 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
   // ---- Unsaved work -------------------------------------------------------
   const initialRetainedDraft = documentOptions?.initialRetainedDraft
   const [initialSaveRequired, setInitialSaveRequired] = useState(initiallyDirty || Boolean(initialRetainedDraft))
+  const initialSaveRequiredRef = useRef(initialSaveRequired)
+  initialSaveRequiredRef.current = initialSaveRequired
+  const retainedDraftSavedRef = useRef(false)
+  const prevRetainedDraftRef = useRef(initialRetainedDraft)
+  if (prevRetainedDraftRef.current !== initialRetainedDraft) {
+    prevRetainedDraftRef.current = initialRetainedDraft
+    if (initialRetainedDraft) {
+      retainedDraftSavedRef.current = false
+      initialSaveRequiredRef.current = true
+    }
+  }
   const initialSaveSourceRef = useRef({ script: initialScript, initiallyDirty })
   useEffect(() => {
     const previous = initialSaveSourceRef.current
     if (previous.script !== initialScript || (!previous.initiallyDirty && initiallyDirty)) {
-      setInitialSaveRequired(initiallyDirty || Boolean(initialRetainedDraft))
+      const nextRequired = initiallyDirty || Boolean(initialRetainedDraft)
+      initialSaveRequiredRef.current = nextRequired
+      if (nextRequired) retainedDraftSavedRef.current = false
+      setInitialSaveRequired(nextRequired)
     }
     initialSaveSourceRef.current = { script: initialScript, initiallyDirty }
   }, [initialScript, initiallyDirty, initialRetainedDraft])
@@ -257,14 +273,30 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
     return docFormatted !== docSavedKey
   }, [docBaselineScript, docCurrentScript, docFormatted, docSavedKey, hasDocumentOptions])
   const hasDocumentChanges = hasDocumentOptions && (
-    Boolean(initialRetainedDraft)
+    (Boolean(initialRetainedDraft) && !retainedDraftSavedRef.current)
     || documentOptions!.jsonDirty
     || documentOptions!.pendingEditCount > 0
     || hasStructuredDocumentChanges
   )
   const dirty = Boolean(documentOptions) && (initialSaveRequired || hasDocumentChanges)
+  const documentOptionsRef = useRef(documentOptions)
+  documentOptionsRef.current = documentOptions
+  const isDirtyLive = useCallback((candidateScript?: ScriptDefinition): boolean => {
+    const opts = documentOptionsRef.current
+    if (!opts) return false
+    if (initialSaveRequiredRef.current || (Boolean(prevRetainedDraftRef.current) && !retainedDraftSavedRef.current)) return true
+    const live = opts.readLive?.()
+    if ((live ? live[0] : opts.jsonDirty) || (baselineOptionsRef.current ? baselineOptionsRef.current.hasPendingEdits() : opts.pendingEditCount > 0)) return true
+    const target = candidateScript ?? (live ? live[1] : opts.currentScript)
+    const savedKey = live ? live[2] : opts.savedDocumentKey
+    return target !== undefined ? formatScriptJsonCached(target) !== savedKey : opts.formattedDocument !== savedKey
+  }, [])
   // markSaved records that the editor's document was saved to the library.
-  const markSaved = useCallback(() => setInitialSaveRequired(false), [])
+  const markSaved = useCallback(() => {
+    retainedDraftSavedRef.current = true
+    initialSaveRequiredRef.current = false
+    setInitialSaveRequired(false)
+  }, [])
 
   // ---- Validation binding -------------------------------------------------
   const contentRevision = ownsBaseline ? authoringBaseline?.projection.content_revision ?? '' : givenRevision
@@ -289,13 +321,16 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
   const contextRef = useRef(context)
   contextRef.current = context
   const readCurrentBinding = useCallback((): ValidationBinding | null => {
+    if (lazyDocumentKeyRef.current) {
+      const liveKey = lazyDocumentKeyRef.current()
+      return liveKey === null
+        ? null
+        : { fingerprint: draftFingerprint(liveKey), contentRevision: contentRevisionRef.current, context: contextRef.current }
+    }
     if (currentBindingRef.current !== null) return currentBindingRef.current
-    const key = documentKeyValueRef.current !== null
-      ? documentKeyValueRef.current
-      : (lazyDocumentKeyRef.current ? lazyDocumentKeyRef.current() : null)
-    return key === null
+    return documentKeyValueRef.current === null
       ? null
-      : { fingerprint: draftFingerprint(key), contentRevision: contentRevisionRef.current, context: contextRef.current }
+      : { fingerprint: draftFingerprint(documentKeyValueRef.current), contentRevision: contentRevisionRef.current, context: contextRef.current }
   }, [])
   const latestRequestRef = useRef(0)
   // The controller context the current result was validated under, and the
@@ -348,7 +383,7 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
     return {
       requestId: latestRequestRef.current,
       stored,
-      sent: { fingerprint: draft.fingerprint, contentRevision: current?.contentRevision ?? '', context: current?.context ?? '' },
+      sent: { fingerprint: draft.fingerprint, contentRevision: contentRevisionRef.current, context: contextRef.current },
       issuedAgainst: current,
     }
   }, [readCurrentBinding])
@@ -510,6 +545,7 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
     blockForReconciliation,
     dirty,
     hasDocumentChanges,
+    isDirtyLive,
     markSaved,
     close,
     returnToSource,

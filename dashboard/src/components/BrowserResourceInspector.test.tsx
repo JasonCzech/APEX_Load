@@ -23,31 +23,50 @@ describe('retained browser resource inspector', () => {
       expect(node.querySelectorAll('tbody tr')).toHaveLength(1)
     } finally { await act(async () => root.unmount()) }
   })
-  it('paginates with the exact cursor then retries the first page without carrying transport state into filters', async () => {
-    const node = document.createElement('div'); const root = createRoot(node); const loader = vi.fn(async () => resourcePageFixture()) as BrowserResourcePageLoader
+  it('accumulates cursor pages on scroll then reloads cleanly without carrying transport state into filters', async () => {
+    const node = document.createElement('div'); const root = createRoot(node)
+    const loader = vi.fn(async (_id, _project, query) => {
+      if (!query.cursor) return resourcePageFixture()
+      const next = resourcePageFixture()
+      next.items = [{ ...structuredClone(next.items[0]), locator: { transaction_ordinal: 1, resource_ordinal: 2, branch: 'network_entries' }, url: '/resource-one' }]
+      delete next.next_cursor
+      return next
+    }) as BrowserResourcePageLoader
     try {
       await act(async () => root.render(<BrowserResourceInspector {...props} loadPage={loader} />))
-      await act(async () => button(node, 'Next resource page').click())
-      expect(vi.mocked(loader).mock.calls[1][2].cursor).toBe(`payload.${'A'.repeat(43)}`); expect(node.textContent).toContain('Page 2:')
-      await act(async () => button(node, 'First page / retry').click()); expect(vi.mocked(loader).mock.calls[2][2]).not.toHaveProperty('cursor'); expect(node.textContent).toContain('Page 1:')
-      await act(async () => button(node, 'First page / retry').click()); expect(loader).toHaveBeenCalledTimes(4)
+      expect(node.textContent).toContain('Showing 1 retained observations.')
+      expect(button(node, 'Next resource page')).toBeUndefined()
+      expect(node.querySelector('table[data-table-pagination="off"]')).not.toBeNull()
+      const scrollWrap = node.querySelector<HTMLElement>('.browser-resource-table-scroll')!
+      Object.defineProperty(scrollWrap, 'clientHeight', { value: 400, configurable: true })
+      Object.defineProperty(scrollWrap, 'scrollHeight', { value: 900, configurable: true })
+      Object.defineProperty(scrollWrap, 'scrollTop', { value: 450, configurable: true })
+      await act(async () => { scrollWrap.dispatchEvent(new Event('scroll', { bubbles: true })) })
+      expect(vi.mocked(loader).mock.calls[1][2].cursor).toBe(`payload.${'A'.repeat(43)}`)
+      expect(node.textContent).toContain('Showing 2 retained observations.')
+      expect(node.querySelectorAll('tbody tr')).toHaveLength(2)
+      await act(async () => button(node, 'Reload resources').click())
+      expect(vi.mocked(loader).mock.calls[2][2]).not.toHaveProperty('cursor')
+      expect(node.textContent).toContain('Showing 1 retained observations.')
+      await act(async () => button(node, 'Reload resources').click()); expect(loader).toHaveBeenCalledTimes(4)
       await act(async () => node.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
       expect(vi.mocked(loader).mock.calls[4][2]).toEqual({ limit: 50, sort_by: 'capture_order', sort_dir: 'asc' })
     } finally { await act(async () => root.unmount()) }
   })
-  it('names selectable controls independently of option text and applies draft page size only on submit', async () => {
+  it('names selectable controls independently of option text and applies draft sort only on submit', async () => {
     const node = document.createElement('div'); const root = createRoot(node); const loader = vi.fn(async () => resourcePageFixture()) as BrowserResourcePageLoader
     try {
       await act(async () => root.render(<BrowserResourceInspector {...props} loadPage={loader} />))
-      for (const name of ['Failure classification', 'Sort retained observations', 'Sort direction', 'Resources per page', 'Native request state']) {
+      for (const name of ['Failure classification', 'Sort retained observations', 'Sort direction', 'Native request state']) {
         expect(node.querySelector(`select[aria-label="${name}"]`)).not.toBeNull()
       }
-      const size = node.querySelector<HTMLSelectElement>('select[aria-label="Resources per page"]')!
-      expect(size.value).toBe('50')
-      await act(async () => { size.value = '25'; size.dispatchEvent(new Event('change', { bubbles: true })) })
+      expect(node.querySelector('select[aria-label="Resources per page"]')).toBeNull()
+      const sort = node.querySelector<HTMLSelectElement>('select[aria-label="Sort retained observations"]')!
+      expect(sort.value).toBe('capture_order')
+      await act(async () => { sort.value = 'duration_ms'; sort.dispatchEvent(new Event('change', { bubbles: true })) })
       expect(loader).toHaveBeenCalledOnce()
       await act(async () => node.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-      expect(vi.mocked(loader).mock.calls[1][2]).toEqual({ limit: 25, sort_by: 'capture_order', sort_dir: 'asc' })
+      expect(vi.mocked(loader).mock.calls[1][2]).toEqual({ limit: 50, sort_by: 'duration_ms', sort_dir: 'asc' })
     } finally { await act(async () => root.unmount()) }
   })
   it('shows explicit unavailable, filter-zero and legacy integrity without a healthy zero verdict', async () => {
@@ -67,7 +86,7 @@ describe('retained browser resource inspector', () => {
       await act(async () => root.render(<BrowserResourceInspector {...props} loadPage={loader} />)); expect(node.textContent).toContain('run-one')
       await act(async () => root.render(<BrowserResourceInspector {...props} testID="run-two" loadPage={loader} />)); expect(node.textContent).not.toContain('run-one'); expect(node.textContent).toContain('run-two')
       const malformed: BrowserResourcePageLoader = async () => ({ ...resourcePageFixture(), test_id: 'secret-foreign-run' })
-      await act(async () => root.render(<BrowserResourceInspector {...props} loadPage={malformed} />)); expect(node.textContent).toContain('Unable to load'); expect(node.textContent).not.toContain('secret-foreign-run'); expect(button(node, 'Next resource page').disabled).toBe(true)
+      await act(async () => root.render(<BrowserResourceInspector {...props} loadPage={malformed} />)); expect(node.textContent).toContain('Unable to load'); expect(node.textContent).not.toContain('secret-foreign-run'); expect(node.querySelector('[aria-label="Retained archive resources table"]')).toBeNull(); expect(button(node, 'Next resource page')).toBeUndefined()
     } finally { await act(async () => root.unmount()) }
   })
   it('drills from a request into its document and draws that document waterfall', async () => {
@@ -140,6 +159,32 @@ describe('retained browser resource inspector', () => {
       expect(calls[calls.length - 1][2]).toMatchObject({ document_id: documentID })
       expect(calls[calls.length - 1][2]).not.toHaveProperty('request_id')
       expect(calls[calls.length - 1][2]).not.toHaveProperty('redirect_chain_id')
+    } finally { await act(async () => root.unmount()) }
+  })
+  it('keeps filter controls editable and exposes Clear filters when a filter query rejects', async () => {
+    const node = document.createElement('div'); const root = createRoot(node)
+    const loader = vi.fn(async (_id, _project, query) => {
+      if (query.origin === 'https://bad.test/path') throw new Error('origin must be an exact origin')
+      return resourcePageFixture()
+    }) as BrowserResourcePageLoader
+    const setInput = (label: string, value: string) => {
+      const input = Array.from(node.querySelectorAll('label')).find(element => element.textContent?.startsWith(label))!.querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    try {
+      await act(async () => root.render(<BrowserResourceInspector {...props} loadPage={loader} />))
+      expect(button(node, 'Clear filters')).toBeUndefined()
+      await act(async () => { setInput('Exact origin', 'https://bad.test/path') })
+      await act(async () => { node.querySelector('form[aria-label="Archive resource filters"]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+      expect(node.querySelector('.browser-resource-alert')?.textContent).toContain('Unable to load')
+      expect(node.querySelector('form[aria-label="Archive resource filters"]')).not.toBeNull()
+      expect(button(node, 'Clear filters')).toBeDefined()
+      await act(async () => button(node, 'Clear filters').click())
+      expect(node.querySelector('.browser-resource-alert')).toBeNull()
+      expect(node.querySelector('[aria-label="Retained archive resources table"]')).not.toBeNull()
+      expect(vi.mocked(loader).mock.calls[2][2]).toEqual({ limit: 50, sort_by: 'capture_order', sort_dir: 'asc' })
     } finally { await act(async () => root.unmount()) }
   })
 })

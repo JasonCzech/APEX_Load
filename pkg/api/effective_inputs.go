@@ -49,25 +49,33 @@ const (
 	// A binding's data pool has no value in any active row for a column the
 	// script reads.
 	effectiveInputsIssueBindingEmptyCol = "binding_empty_column"
-	effectiveInputsSeverityError        = "error"
-	effectiveInputsSeverityWarning      = "warning"
-	parameterPatchLayerScenario         = "scenario"
-	parameterPatchLayerPlanEntry        = "plan_entry"
-	parameterPatchLayerRun              = "run"
+	// Two scripts of a run declare one live table name differently, or one
+	// declares a name another holds as its own dataset.
+	effectiveInputsIssueScriptLiveConflict = "script_live_table_conflict"
+	// A script's live table declaration has no data pool or project live table
+	// chosen.
+	effectiveInputsIssueScriptLiveUnresolved = "script_live_table_unresolved"
+	effectiveInputsSeverityError             = "error"
+	effectiveInputsSeverityWarning           = "warning"
+	// parameterPatchLayerScript labels a binding a script's own live table
+	// declaration supplies; it is the lowest data layer.
+	parameterPatchLayerScript    = "script"
+	parameterPatchLayerScenario  = "scenario"
+	parameterPatchLayerPlanEntry = "plan_entry"
+	parameterPatchLayerRun       = "run"
 )
 
 // EffectiveInputsRequest evaluates merged data needs, parameter overrides, and
 // actionable input issues across scenario, execution plan entry, and run layers
-// without saving anything. Unlike POST /api/v1/tests (where a non-nil data_pools
-// array replaces scenario bindings wholesale), plan_entry.data_pools and
-// run.data_pools overlay base bindings by alias for preview convenience.
+// without saving anything. plan_entry.data_pools and run.data_pools replace,
+// by data name, what the scripts supply; scenario-level bindings are retired.
 type EffectiveInputsRequest struct {
 	ProjectID  string                        `json:"project_id,omitempty"`
 	ScenarioID string                        `json:"scenario_id,omitempty"`
 	Groups     []EffectiveInputsGroupRequest `json:"groups,omitempty"`
-	// DataPools overrides base bindings wholesale when scenario_id is set
-	// (including [] to evaluate with no base bindings), or supplies draft base
-	// bindings when evaluating without scenario_id.
+	// DataPools is retired: scenario-level bindings are refused when
+	// non-empty (put bindings under plan_entry or run, or link the data in
+	// the script). An empty list is accepted.
 	DataPools []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// PlanEntry overlays base bindings and parameter overrides for previewing an
 	// execution plan entry (plan_entry.data_pools overlays by alias).
@@ -133,8 +141,53 @@ type EffectiveDataNeed struct {
 	ReadsEachIteration   bool     `json:"reads_each_iteration,omitempty"`
 	UsesTableSteps       bool     `json:"uses_table_steps,omitempty"`
 	// ReplacedSourceType is the DSL type of the script dataset a binding
-	// replaces ("data_pool" for a link), so a view can say what it overrides.
+	// replaces ("data_pool" for a link, "live_table" for a declaration), so a
+	// view can say what it overrides.
 	ReplacedSourceType string `json:"replaced_source_type,omitempty"`
+	// LiveTable summarizes a live table need at any layer.
+	LiveTable *EffectiveLiveTableSummary `json:"live_table,omitempty"`
+}
+
+// EffectiveLiveTableSummary describes the live table behind a data need.
+type EffectiveLiveTableSummary struct {
+	Scope          string `json:"scope"`
+	Profile        string `json:"profile,omitempty"`
+	SeedPolicy     string `json:"seed_policy,omitempty"`
+	EndMode        string `json:"end_mode,omitempty"`
+	Durability     string `json:"durability,omitempty"`
+	OutputPoolName string `json:"output_pool_name,omitempty"`
+	EmptyPolicy    string `json:"empty_policy,omitempty"`
+	// DeclaredInGroups names the groups whose scripts declare this live table.
+	DeclaredInGroups []string `json:"declared_in_groups,omitempty"`
+}
+
+func effectiveLiveTableSummary(binding storage.ScenarioDataPoolBinding) *EffectiveLiveTableSummary {
+	summary := &EffectiveLiveTableSummary{Scope: canonicalLiveTableScope(binding.Scope)}
+	if options := binding.LiveOptions; options != nil {
+		summary.Profile = options.Profile
+		summary.SeedPolicy = options.SeedPolicy
+		summary.EndMode = options.EndMode
+		summary.Durability = options.Durability
+		summary.OutputPoolName = options.OutputPoolName
+		summary.EmptyPolicy = options.EmptyPolicy
+	}
+	return summary
+}
+
+// annotateDeclaredLiveTables names, on each live table need, the groups whose
+// scripts declare it.
+func annotateDeclaredLiveTables(groups []EffectiveInputsGroup, declaredIn map[string][]string) {
+	for gi := range groups {
+		for ni := range groups[gi].Data {
+			need := &groups[gi].Data[ni]
+			if need.LiveTable == nil {
+				continue
+			}
+			if names := declaredIn[strings.ToLower(strings.TrimSpace(need.Alias))]; len(names) > 0 {
+				need.LiveTable.DeclaredInGroups = append([]string(nil), names...)
+			}
+		}
+	}
 }
 
 // EffectiveParameter describes the baseline script definition (when present),
@@ -210,7 +263,9 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 
 	var scenario *StoredScenario
 	projectID := ""
+	tr.refreshScriptsForHARead(true)
 	if scenarioID := strings.TrimSpace(req.ScenarioID); scenarioID != "" {
+		tr.refreshScenariosForHARead(true)
 		loaded, ok := tr.GetScenario(scenarioID)
 		if !ok || loaded == nil {
 			return nil, &effectiveInputsNotFoundError{message: fmt.Sprintf("scenario %q not found", scenarioID)}
@@ -310,12 +365,56 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 	allIssues = append(allIssues, collectUnmatchedLayerGroupIssues(planEntryOverrides, byNormName, groupNames, "plan_entry")...)
 	allIssues = append(allIssues, collectUnmatchedLayerGroupIssues(runOverrides, byNormName, groupNames, "run")...)
 
+	scriptLiveGroups := make([]scriptLiveTableGroup, 0, len(resolvedGroups))
+	for index, rg := range resolvedGroups {
+		scriptLiveGroups = append(scriptLiveGroups, scriptLiveTableGroup{Index: index, GroupName: rg.name, ScriptName: rg.scriptName, Script: rg.script})
+	}
+	scriptLiveBindings, declaredLive, liveConflicts, liveErr := deriveScriptLiveTableBindings(scriptLiveGroups)
+	if liveErr != nil {
+		allIssues = append(allIssues, EffectiveInputsIssue{Severity: effectiveInputsSeverityError, Code: effectiveInputsIssueInvalid, Layer: parameterPatchLayerScript, Message: liveErr.Error()})
+	}
+	overriddenByHigherLayer := map[string]bool{}
+	for _, layer := range [][]storage.ScenarioDataPoolBinding{scenarioBindings, layerBindings(req.PlanEntry), layerBindings(req.Run)} {
+		for _, binding := range layer {
+			overriddenByHigherLayer[strings.ToLower(strings.TrimSpace(binding.Alias))] = true
+		}
+	}
+	for _, conflict := range liveConflicts {
+		if overriddenByHigherLayer[strings.ToLower(conflict.Alias)] {
+			continue
+		}
+		code := effectiveInputsIssueScriptLiveConflict
+		if conflict.Kind == scriptLiveTableConflictUnresolved {
+			code = effectiveInputsIssueScriptLiveUnresolved
+		}
+		allIssues = append(allIssues, EffectiveInputsIssue{Severity: effectiveInputsSeverityError, Code: code, Alias: conflict.Alias, Layer: parameterPatchLayerScript, Message: conflict.Message})
+	}
+	declaredLiveIn := map[string][]string{}
+	for index, rg := range resolvedGroups {
+		for _, declaration := range declaredLive[index] {
+			key := strings.ToLower(strings.TrimSpace(declaration.Source.Name))
+			declaredLiveIn[key] = append(declaredLiveIn[key], rg.name)
+		}
+	}
+
 	layeredBindings, bindingIssues := collectLayeredDataBindings(
+		bindingLayerInput{layer: parameterPatchLayerScript, bindings: scriptLiveBindings},
 		bindingLayerInput{layer: parameterPatchLayerScenario, bindings: scenarioBindings},
 		bindingLayerInput{layer: parameterPatchLayerPlanEntry, bindings: layerBindings(req.PlanEntry)},
 		bindingLayerInput{layer: parameterPatchLayerRun, bindings: layerBindings(req.Run)},
 	)
 	allIssues = append(allIssues, bindingIssues...)
+	// A higher layer's binding that is exactly what the scripts declare is
+	// the script's own, as test creation records it.
+	scriptLiveByAlias := map[string]storage.ScenarioDataPoolBinding{}
+	for _, binding := range scriptLiveBindings {
+		scriptLiveByAlias[strings.ToLower(binding.Alias)] = binding
+	}
+	for i := range layeredBindings {
+		if declaredBinding, ok := scriptLiveByAlias[strings.ToLower(strings.TrimSpace(layeredBindings[i].binding.Alias))]; ok && layeredBindings[i].layer != parameterPatchLayerScript && sameLiveTableBinding(layeredBindings[i].binding, declaredBinding) {
+			layeredBindings[i].layer = parameterPatchLayerScript
+		}
+	}
 
 	// Each data pool is read once for the whole request.
 	shapes := newDataPoolShapeCache(poolStore)
@@ -347,6 +446,7 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 		allIssues = append(allIssues, res.Issues...)
 	}
 
+	annotateDeclaredLiveTables(outGroups, declaredLiveIn)
 	return &EffectiveInputsResponse{
 		Editable:    true,
 		Fingerprint: fingerprintEffectiveInputs(outGroups, allIssues),
@@ -386,14 +486,12 @@ func (tr *TestRunner) GetTestEffectiveInputs(id string, poolStore dataPoolPersis
 	testID := test.ID
 	status := test.Status
 	projectID := normalizeProjectID(test.ProjectID)
-	scenarioID := strings.TrimSpace(test.ScenarioID)
 	editableVal := testGroupSettingsEditableStatus(status)
 	var frozenInputs *RunInputsSnapshot
 	if !editableVal && test.initialArchiveProvenance != nil && test.initialArchiveProvenance.Inputs != nil {
 		frozenInputs = cloneRunInputsSnapshot(test.initialArchiveProvenance.Inputs)
 	}
 	dataPools := cloneScenarioDataPoolBindings(test.DataPools)
-	scenarioDataPools := cloneScenarioDataPoolBindings(test.scenarioDataPools)
 	groups := cloneTestGroupInputSnapshotsLocked(test.Groups)
 	if locked {
 		tr.mu.RUnlock()
@@ -417,18 +515,10 @@ func (tr *TestRunner) GetTestEffectiveInputs(id string, poolStore dataPoolPersis
 		return nil, errTestInputsUnavailable
 	}
 
-	scenarioBindings := scenarioDataPools
-	if len(scenarioBindings) == 0 && scenarioID != "" {
-		if scenario, ok := tr.GetScenario(scenarioID); ok && scenario != nil && normalizeProjectID(scenario.ProjectID) == projectID {
-			scenarioBindings = scenario.DataPools
-		}
-	}
-
 	resGroups, issues, usedLibraryErr := tr.evaluateManagedTestGroupsInputs(
 		projectID,
 		groups,
 		dataPools,
-		scenarioBindings,
 		poolStore,
 		editableVal,
 	)
@@ -533,13 +623,9 @@ func resolveScenarioDraftForEffectiveInputs(req EffectiveInputsRequest, scenario
 			}
 		}
 	}
-	var bindings []storage.ScenarioDataPoolBinding
-	if req.DataPools != nil {
-		bindings = req.DataPools
-	} else if scenario != nil {
-		bindings = scenario.DataPools
-	}
-	return groups, bindings
+	// Scenario data bindings are retired: the base layer has none (a
+	// non-empty top-level data_pools is refused by the handler).
+	return groups, nil
 }
 
 func layerBindings(layer *EffectiveInputsLayer) []storage.ScenarioDataPoolBinding {
@@ -833,9 +919,11 @@ func evaluateBindingDataNeeds(
 			m.cols = cols
 			m.known = known
 			if !known {
-				if sharedSrc, hasShared := sharedByLower[lower]; hasShared && len(sharedSrc.Columns) > 0 {
-					m.cols = append([]string(nil), sharedSrc.Columns...)
-					m.known = true
+				if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
+					if sharedCols := scriptDataSourceColumns(sharedSrc); len(sharedCols) > 0 {
+						m.cols = sharedCols
+						m.known = true
+					}
 				}
 			}
 			return m
@@ -889,9 +977,11 @@ func evaluateBindingDataNeeds(
 			if len(m.cols) > 0 {
 				cols = m.cols
 				known = true
-			} else if sharedSrc, hasShared := sharedByLower[lower]; hasShared && len(sharedSrc.Columns) > 0 {
-				cols = append([]string(nil), sharedSrc.Columns...)
-				known = true
+			} else if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
+				if sharedCols := scriptDataSourceColumns(sharedSrc); len(sharedCols) > 0 {
+					cols = sharedCols
+					known = true
+				}
 			}
 		} else if len(m.cols) > 0 {
 			seen := make(map[string]bool, len(m.cols)+len(cols))
@@ -914,6 +1004,13 @@ func evaluateBindingDataNeeds(
 			columns = append(columns, ref.ParameterColumns...)
 		}
 		for _, param := range parameters {
+			if len(param.Values) > 0 {
+				continue
+			}
+			canonicalType := dsl.CanonicalParameterType(param.Type)
+			if canonicalType != "" && canonicalType != "file" && canonicalType != "list" {
+				continue
+			}
 			if strings.ToLower(strings.TrimSpace(param.DataSource)) != lower {
 				continue
 			}
@@ -1055,8 +1152,11 @@ func evaluateBindingDataNeeds(
 	}
 
 	for _, param := range parameters {
+		if len(param.Values) > 0 {
+			continue
+		}
 		canonicalType := dsl.CanonicalParameterType(param.Type)
-		if canonicalType != "file" && canonicalType != "list" {
+		if canonicalType != "" && canonicalType != "file" && canonicalType != "list" {
 			continue
 		}
 		ds := strings.TrimSpace(param.DataSource)
@@ -1070,6 +1170,10 @@ func evaluateBindingDataNeeds(
 		}
 		alias := strings.TrimSpace(m.lb.binding.Alias)
 		if m.lb.binding.AccessMode == "live" {
+			displayType := canonicalType
+			if displayType == "" {
+				displayType = "list"
+			}
 			issues = append(issues, EffectiveInputsIssue{
 				Severity:  effectiveInputsSeverityError,
 				Code:      effectiveInputsIssueLiveParam,
@@ -1079,7 +1183,7 @@ func evaluateBindingDataNeeds(
 				Layer:     m.lb.layer,
 				Message: fmt.Sprintf(
 					"parameter %q reads %q as a %s parameter, but the data binding %q is a live table; bind a read-only data pool or read the table with {{data.%s.<column>}}",
-					param.Name, param.DataSource, canonicalType, alias, alias,
+					param.Name, param.DataSource, displayType, alias, alias,
 				),
 			})
 			continue
@@ -1295,6 +1399,15 @@ func evaluateBindingDataNeeds(
 				need.ReplacedSourceType = strings.ToLower(strings.TrimSpace(replacedType))
 			}
 			need.Layer = m.lb.layer
+			if m.lb.layer == parameterPatchLayerScript {
+				// The script's own declaration supplies the name; it replaces
+				// nothing.
+				need.ReplacesScriptSource = false
+				need.ReplacedSourceType = ""
+			}
+			if b.AccessMode == "live" {
+				need.LiveTable = effectiveLiveTableSummary(b)
+			}
 			need.PoolID = b.PoolID
 			need.PoolName = m.poolName
 			need.ProjectTableID = b.ProjectTableID
@@ -1304,6 +1417,20 @@ func evaluateBindingDataNeeds(
 			if !m.projectInvalid {
 				need.AvailableColumns = append([]string(nil), m.cols...)
 			}
+		} else if hasDS && ds.IsLiveTableLink() {
+			// A declaration with no binding: its data pool or project live
+			// table is not chosen (reported with the derivation's issues).
+			need.Alias = ds.Name
+			need.Source = "live_table"
+			need.Layer = parameterPatchLayerScript
+			declaration := storage.ScenarioDataPoolBinding{Scope: "", AccessMode: "live"}
+			if ds.ReferencesProjectLiveTable() {
+				need.Source = "project_table"
+				declaration.Scope = dsl.LiveTableScopeProject
+			}
+			need.LiveTable = effectiveLiveTableSummary(declaration)
+			need.PoolName = strings.TrimSpace(ds.PoolName)
+			need.AvailableColumns = append([]string(nil), ds.Columns...)
 		} else if hasDS && ds.IsDataPoolLink() {
 			need.Alias = ds.Name
 			need.Source = "data_pool"
@@ -1395,6 +1522,32 @@ func resolveDataPoolBindingColumnsFromPool(pool *storage.SharedDataPool, binding
 }
 
 func scriptDataSourceColumns(ds dsl.DataSource) []string {
+	isInlineDelimited := !ds.IsControllerSupplied() &&
+		!strings.EqualFold(strings.TrimSpace(ds.Type), "jsonl") &&
+		!strings.EqualFold(strings.TrimSpace(ds.Type), "file") &&
+		!strings.EqualFold(strings.TrimSpace(ds.Encoding), "base64") &&
+		strings.TrimSpace(ds.InlineData) != ""
+	if ds.FirstRowHeader && isInlineDelimited {
+		reader := csv.NewReader(strings.NewReader(ds.InlineData))
+		delimiter := dsl.ResolveDataSourceDelimiter(ds, ds.InlineData)
+		reader.Comma = delimiter
+		reader.LazyQuotes = true
+		reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
+		record, err := reader.Read()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil
+		}
+		out := make([]string, 0, len(record))
+		for i, cell := range record {
+			if i == 0 {
+				cell = strings.TrimPrefix(cell, "\ufeff")
+			}
+			if trimmed := strings.TrimSpace(cell); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	}
 	if len(ds.Columns) > 0 {
 		out := make([]string, 0, len(ds.Columns))
 		for _, col := range ds.Columns {
@@ -1404,30 +1557,7 @@ func scriptDataSourceColumns(ds dsl.DataSource) []string {
 		}
 		return out
 	}
-	if !ds.FirstRowHeader || strings.TrimSpace(ds.InlineData) == "" ||
-		strings.EqualFold(strings.TrimSpace(ds.Type), "file") ||
-		strings.EqualFold(strings.TrimSpace(ds.Encoding), "base64") {
-		return nil
-	}
-	reader := csv.NewReader(strings.NewReader(ds.InlineData))
-	delimiter := dsl.ResolveDataSourceDelimiter(ds, ds.InlineData)
-	reader.Comma = delimiter
-	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
-	record, err := reader.Read()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil
-	}
-	out := make([]string, 0, len(record))
-	for i, cell := range record {
-		if i == 0 {
-			cell = strings.TrimPrefix(cell, "\ufeff")
-		}
-		if trimmed := strings.TrimSpace(cell); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	return nil
 }
 
 func buildEffectiveParameters(
@@ -1506,11 +1636,20 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 	projectID string,
 	groups []TestGroup,
 	dataPools []storage.ScenarioDataPoolBinding,
-	scenarioBindings []storage.ScenarioDataPoolBinding,
 	poolStore dataPoolPersistence,
 	editable bool,
 ) ([]EffectiveInputsGroup, []EffectiveInputsIssue, error) {
-	layeredBindings := layeredBindingsForTest(dataPools, scenarioBindings)
+	declaredLiveIn := map[string][]string{}
+	for _, group := range groups {
+		for _, use := range group.DeclaredLiveTables {
+			if use.Overridden {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(use.Alias))
+			declaredLiveIn[key] = append(declaredLiveIn[key], group.Name)
+		}
+	}
+	layeredBindings := layeredBindingsForTest(dataPools, declaredLiveIn)
 	shapes := newDataPoolShapeCache(poolStore)
 	outGroups := make([]EffectiveInputsGroup, 0, len(groups))
 	var issues []EffectiveInputsIssue
@@ -1596,29 +1735,22 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 			Parameters:    projectedParams,
 		})
 	}
+	annotateDeclaredLiveTables(outGroups, declaredLiveIn)
 	return outGroups, issues, nil
 }
 
-func layeredBindingsForTest(dataPools, scenarioBindings []storage.ScenarioDataPoolBinding) []layeredDataBinding {
+// layeredBindingsForTest labels a stored run's bindings: one a script
+// declared (and nothing overrode) is the script's; the rest are the run's.
+// Scenario data bindings are retired, so none is the scenario's.
+func layeredBindingsForTest(dataPools []storage.ScenarioDataPoolBinding, declaredLiveIn map[string][]string) []layeredDataBinding {
 	if len(dataPools) == 0 {
 		return nil
-	}
-	scenarioByAlias := make(map[string]storage.ScenarioDataPoolBinding, len(scenarioBindings))
-	for _, sb := range scenarioBindings {
-		if key := strings.ToLower(strings.TrimSpace(sb.Alias)); key != "" {
-			scenarioByAlias[key] = sb
-		}
 	}
 	out := make([]layeredDataBinding, 0, len(dataPools))
 	for _, b := range dataPools {
 		layer := parameterPatchLayerRun
-		if sb, ok := scenarioByAlias[strings.ToLower(strings.TrimSpace(b.Alias))]; ok &&
-			sb.PoolID == b.PoolID &&
-			sb.Scope == b.Scope &&
-			sb.ProjectTableID == b.ProjectTableID &&
-			sb.AccessMode == b.AccessMode &&
-			sb.SelectionStrategy == b.SelectionStrategy {
-			layer = parameterPatchLayerScenario
+		if len(declaredLiveIn[strings.ToLower(strings.TrimSpace(b.Alias))]) > 0 && b.AccessMode == "live" {
+			layer = parameterPatchLayerScript
 		}
 		out = append(out, layeredDataBinding{layer: layer, binding: b})
 	}
@@ -1638,6 +1770,7 @@ func cloneTestGroupInputSnapshotsLocked(groups []TestGroup) []TestGroup {
 		copyGroup.ReplacedScriptSources = append([]string(nil), g.ReplacedScriptSources...)
 		copyGroup.ReplacedScriptSourceTypes = maps.Clone(g.ReplacedScriptSourceTypes)
 		copyGroup.LinkedDataPools = cloneLinkedDataPoolUses(g.LinkedDataPools)
+		copyGroup.DeclaredLiveTables = append([]DeclaredLiveTableUse(nil), g.DeclaredLiveTables...)
 		copyGroup.sharedDataSources = cloneDataSources(g.sharedDataSources)
 		if g.script != nil {
 			s := *g.script
@@ -1665,7 +1798,6 @@ func (tr *TestRunner) boundRunInputsSnapshotFromTest(test *ManagedTest) *RunInpu
 		test.ScenarioID,
 		test.Groups,
 		test.DataPools,
-		test.scenarioDataPools,
 	)
 }
 
@@ -1674,29 +1806,19 @@ func (tr *TestRunner) boundRunInputsSnapshotFromParts(
 	scenarioID string,
 	groups []TestGroup,
 	dataPools []storage.ScenarioDataPoolBinding,
-	scenarioDataPools []storage.ScenarioDataPoolBinding,
 ) *RunInputsSnapshot {
 	if len(groups) == 0 || anyGroupScriptMissing(groups) {
 		return nil
 	}
 	normalizedProjectID := normalizeProjectID(projectID)
 	var poolStore dataPoolPersistence
-	scenarioBindings := cloneScenarioDataPoolBindings(scenarioDataPools)
 	if tr != nil {
 		poolStore = tr.dataPoolStore
-		if len(scenarioBindings) == 0 {
-			if id := strings.TrimSpace(scenarioID); id != "" {
-				if sc, ok := tr.GetScenario(id); ok && sc != nil && normalizeProjectID(sc.ProjectID) == normalizedProjectID {
-					scenarioBindings = sc.DataPools
-				}
-			}
-		}
 	}
 	evalGroups, _, err := tr.evaluateManagedTestGroupsInputs(
 		normalizedProjectID,
 		groups,
 		dataPools,
-		scenarioBindings,
 		poolStore,
 		false,
 	)
@@ -1730,7 +1852,6 @@ func runInputsSnapshotFromSnapshot(test *ManagedTest) *RunInputsSnapshot {
 		normalizeProjectID(test.ProjectID),
 		test.Groups,
 		test.DataPools,
-		test.scenarioDataPools,
 		nil,
 		false,
 	)
@@ -1752,7 +1873,6 @@ func runInputsSnapshotFromTestRecord(record *storage.TestRecord, groups []TestGr
 		normalizeProjectID(record.ProjectID),
 		groups,
 		cloneScenarioDataPoolBindings(record.DataPools),
-		nil,
 		nil,
 		false,
 	)

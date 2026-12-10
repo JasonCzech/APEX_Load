@@ -19,20 +19,22 @@ export default function BrowserEvidenceWithheldTable({ rows }: BrowserEvidenceWi
       <p className="scenario-script-status">
         Screenshots and raw HAR cannot be scrubbed, so a run that uses secrets keeps neither for its browser sessions.
       </p>
-      <table className="data-table">
-        <thead>
-          <tr><th>Evidence</th><th>Code</th><th className="num">Sessions</th></tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <tr key={row.code}>
-              <td>{browserEvidenceWarningText(row.code) || row.message || row.code}</td>
-              <td className="cell-mono">{row.code}</td>
-              <td className="num">{row.sessions}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-viewport-wrap">
+        <table className="data-table" data-table-pagination="off">
+          <thead>
+            <tr><th>Evidence</th><th>Code</th><th className="num">Sessions</th></tr>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={row.code}>
+                <td>{browserEvidenceWarningText(row.code) || row.message || row.code}</td>
+                <td className="cell-mono">{row.code}</td>
+                <td className="num">{row.sessions}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

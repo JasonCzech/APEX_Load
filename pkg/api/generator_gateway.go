@@ -92,7 +92,10 @@ func (s *Server) allowReverseGatewayAttempt(w http.ResponseWriter, r *http.Reque
 	if limit <= 0 {
 		return true
 	}
-	allowed, remaining, err := s.cache.AllowRateLimit(r.Context(), key, limit, time.Minute)
+	// A reverse generator must reconnect while Redis/Valkey is down (HA-09):
+	// losing it fails its runs. This budget bounds churn, not guessing, so
+	// this controller meters it alone until the shared cache returns.
+	allowed, remaining, err := s.allowSharedOrLocalRateLimit(r.Context(), "generator_gateway", key, limit, time.Minute)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator gateway rate limit is unavailable")
 		return false
@@ -107,6 +110,11 @@ func (s *Server) allowReverseGatewayAttempt(w http.ResponseWriter, r *http.Reque
 }
 
 // OpenAPI-Responses: 429
+func (s *Server) handleGeneratorGatewaySlotConnect(w http.ResponseWriter, r *http.Request) {
+	s.handleGeneratorGatewayConnect(w, r)
+}
+
+// OpenAPI-Responses: 429
 func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Request) {
 	if s.executionTargetStore == nil || s.reverseGenerators == nil {
 		writeError(w, http.StatusServiceUnavailable, "reverse generator gateway is not configured")
@@ -118,8 +126,32 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	// permanent rejection, and this one clears once routing reaches the leader.
 	// Adoption needs this transport before public mutation admission opens.
 	if !s.runner.holdsExecutionLeadership() {
-		writeError(w, http.StatusServiceUnavailable, errNotExecutionLeader.Error())
+		writeNotExecutionLeader(w, "", nil)
 		return
+	}
+	ownSlot := s.runner.runnerExecutionSlot()
+	// legacyAtWorker: a generator without APEXLOAD_EXECUTION_SLOT dialed the
+	// legacy (slot 0) path and reached a worker. After it authenticates it is
+	// told its target's slot with the same machine-readable 409 a wrong-slot
+	// dial gets, so the connector can re-dial the slot path without slot 0
+	// being alive to tell it (SO-71). Before authentication it learns nothing.
+	legacyAtWorker := false
+	if slotParam := strings.TrimSpace(r.PathValue("slot")); slotParam != "" {
+		wantSlot, slotErr := strconv.Atoi(slotParam)
+		if slotErr != nil || wantSlot < 0 {
+			writeError(w, http.StatusBadRequest, "invalid generator gateway execution slot")
+			return
+		}
+		if ownSlot != wantSlot {
+			writeNotExecutionLeader(w, "", nil)
+			return
+		}
+	} else if ownSlot != 0 {
+		if !s.scaleOutEnabled {
+			writeNotExecutionLeader(w, "", nil)
+			return
+		}
+		legacyAtWorker = true
 	}
 	if productionMode() && !reverseGatewayRequestSecure(r, s.startupAuthSettings) {
 		writeError(w, http.StatusUpgradeRequired, "reverse generator connections require HTTPS in production")
@@ -160,6 +192,18 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusUnauthorized, "generator enrollment was rejected")
 		return
 	}
+	if target.ExecutionSlot != ownSlot {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot","execution_slot":%d}`+"\n", targetID, target.ExecutionSlot, ownSlot, target.ExecutionSlot)))
+		return
+	}
+	if legacyAtWorker {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d; connect through the slot path","code":"wrong_execution_slot","execution_slot":%d}`+"\n", targetID, target.ExecutionSlot, target.ExecutionSlot)))
+		return
+	}
 	intentBound, validIntent, err := s.validateGeneratorCapacityEnrollment(targetID, generatorID, r.Header.Get(generatorGatewayLaunchHeader))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
@@ -173,19 +217,41 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	}
 	poolID, err := s.dynamicPoolForExecutionTarget(targetID)
 	if errors.Is(err, errAmbiguousFleetPoolOwnership) {
-		writeError(w, http.StatusConflict, "generator enrollment target has ambiguous fleet-pool ownership")
+		// A machine-readable code: the connector logs an error and keeps
+		// retrying at its maximum backoff until an administrator fixes the
+		// pools (unlike a wrong-slot redirect, also a 409, which it follows).
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"generator enrollment target has ambiguous fleet-pool ownership","code":"ambiguous_fleet_pool_ownership"}` + "\n"))
 		return
 	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
 		return
 	}
-	owners, ok := s.store.(storage.ReverseGeneratorIdentityStore)
-	if !ok {
+	if poolID != "" {
+		if pool, poolErr := s.store.GetFleetPool(poolID); poolErr == nil && pool != nil && pool.ExecutionSlot != ownSlot {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"fleet pool %s for execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot","execution_slot":%d}`+"\n", poolID, targetID, pool.ExecutionSlot, ownSlot, pool.ExecutionSlot)))
+			return
+		}
+	}
+	var owned bool
+	if atomicOwners, ok := s.store.(interface {
+		ClaimReverseGeneratorIdentityIfTargetExists(executionTargetID, generatorID string) (bool, error)
+	}); ok {
+		owned, err = atomicOwners.ClaimReverseGeneratorIdentityIfTargetExists(targetID, generatorID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusUnauthorized, "generator enrollment was rejected")
+			return
+		}
+	} else if owners, ok := s.store.(storage.ReverseGeneratorIdentityStore); ok {
+		owned, err = owners.ClaimReverseGeneratorIdentity(targetID, generatorID)
+	} else {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
 		return
 	}
-	owned, err := owners.ClaimReverseGeneratorIdentity(targetID, generatorID)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
 		return
@@ -194,7 +260,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusUnauthorized, "generator enrollment was rejected")
 		return
 	}
-	ws, err := generatorGatewayUpgrader.Upgrade(w, r, nil)
+	ws, err := generatorGatewayUpgrader.Upgrade(w, r, peerUpgradeResponseHeaders(w))
 	if err != nil {
 		return
 	}
@@ -207,7 +273,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		}
 	}
 	// Finish durable admission before replacing a previous live transport.
-	generation, err := s.registerReverseGenerator(targetID, generatorID, conn)
+	generation, err := s.registerReverseGeneratorForSlot(ownSlot, targetID, generatorID, conn)
 	if err != nil {
 		_ = conn.Close()
 		return
@@ -231,8 +297,27 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 // one lifecycle transition. Admission and durable writes happen before this
 // lock; waiting for the connection to close happens after it is released.
 func (s *Server) registerReverseGenerator(targetID, generatorID string, conn net.Conn) (uint64, error) {
+	return s.registerReverseGeneratorImpl(false, 0, targetID, generatorID, conn)
+}
+
+func (s *Server) registerReverseGeneratorForSlot(expectedSlot int, targetID, generatorID string, conn net.Conn) (uint64, error) {
+	return s.registerReverseGeneratorImpl(true, expectedSlot, targetID, generatorID, conn)
+}
+
+func (s *Server) registerReverseGeneratorImpl(checkSlot bool, expectedSlot int, targetID, generatorID string, conn net.Conn) (uint64, error) {
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
+	if checkSlot && (s.runner == nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != expectedSlot) {
+		return 0, errNotExecutionLeader
+	}
+	if checkSlot && s.scaleOutEnabled && targetID != "" && s.store != nil {
+		if targetStore, ok := s.store.(storage.ExecutionTargetStore); ok && targetStore != nil {
+			et, err := targetStore.GetExecutionTarget(targetID)
+			if err != nil || et == nil || strings.EqualFold(strings.TrimSpace(et.Status), "disabled") || et.ExecutionSlot != expectedSlot {
+				return 0, errNotExecutionLeader
+			}
+		}
+	}
 	generation, err := s.reverseGenerators.Register(generatorID, conn)
 	if err != nil {
 		return 0, err
@@ -251,6 +336,10 @@ func (s *Server) registerReverseGenerator(targetID, generatorID string, conn net
 func (s *Server) removeDisconnectedReverseGenerator(targetID, generatorID string) bool {
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
+	return s.removeDisconnectedReverseGeneratorLocked(targetID, generatorID)
+}
+
+func (s *Server) removeDisconnectedReverseGeneratorLocked(targetID, generatorID string) bool {
 	// The grace timer's earlier observation can already be stale. Recheck
 	// while excluding publication of a newly enrolled replacement session.
 	if s.reverseGenerators.Connected(generatorID) {
@@ -366,6 +455,19 @@ func (s *Server) reverseTargetSessionIDs(targetID string) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+func (s *Server) dropReverseTargetsForExecutionTarget(targetID string) {
+	trimmed := strings.TrimSpace(targetID)
+	if s == nil || s.reverseGenerators == nil || trimmed == "" {
+		return
+	}
+	s.reverseLifecycleMu.Lock()
+	defer s.reverseLifecycleMu.Unlock()
+	for _, generatorID := range s.reverseTargetSessionIDs(trimmed) {
+		s.reverseGenerators.Disconnect(generatorID, 0)
+		s.removeDisconnectedReverseGeneratorLocked(trimmed, generatorID)
+	}
 }
 
 func (s *Server) validateBurstGeneratorEnrollment(targetID, generatorID, launchNonce string) bool {

@@ -1,0 +1,55 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "terminal": [
+   "ABORTED",
+   "FAILED"
+  ]
+ },
+ "expect_as_recorded": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T17:40:59.652+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "C1",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T17:39:05.085+00:00",
+ "t0": 1795801171.666389,
+ "test_id": "50c9c245-c439-415d-8491-43d815d0fed2",
+ "title": "Leader SIGTERM mid-run (graceful handoff)",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "f7ce422392783435"
+}

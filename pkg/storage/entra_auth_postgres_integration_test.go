@@ -77,7 +77,7 @@ func waitEntraPostgresLock(t *testing.T, ctx context.Context, store *SQLiteStore
 	for {
 		var waiting bool
 		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
-			WHERE application_name = ? AND wait_event_type = 'Lock')`, name).Scan(&waiting); err != nil {
+			WHERE `+postgresOwnSessionCondition("application_name", "?")+` AND wait_event_type = 'Lock')`, name).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {

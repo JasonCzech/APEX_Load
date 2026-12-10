@@ -241,7 +241,7 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
         </div>}
         {currentSource && section && !resolvedArticle && <p role="status">That section is not available in this build. Choose a section from On this page.</p>}
         {currentError ? (
-          <div role="alert"><p>{currentError}</p><button type="button" onClick={() => window.location.reload()}>Reload to retry</button></div>
+          <div role="alert"><p>{currentError}</p><button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>Reload to retry</button></div>
         ) : currentSource === undefined ? (
           <p role="status">Loading article…</p>
         ) : (

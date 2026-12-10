@@ -189,7 +189,7 @@ func TestRestartAtBaselineReportsTrackingDrift(t *testing.T) {
 	warnings := captureWarnings(t)
 	store = reopenBaselineStore(t, path, store)
 	logged := warnings()
-	for _, want := range []string{"trigger " + trigger + " is missing", "1 scripts rows have no content revision"} {
+	for _, want := range []string{"missing trigger scripts " + trigger, "1 scripts rows have no content revision"} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("restart did not report %q; logged:\n%s", want, logged)
 		}

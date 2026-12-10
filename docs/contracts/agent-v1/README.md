@@ -107,16 +107,38 @@ Each finding has a `kind`, a `severity` (`blocker`, `major`, `minor`, `info`) an
 
 | Kind | Source |
 | --- | --- |
-| `sla_breach` | transaction SLA rules, per-transaction p95 and error-rate limits, response-time SLAs |
+| `sla_breach` | transaction SLA rules, per-transaction p95 and error-rate limits, response-time SLAs, metric SLAs |
 | `regression` | a saved baseline comparison's regressed metrics |
 | `error_group` | recurring error patterns (one per signature) |
-| `evidence_gap` | archive completeness findings |
+| `evidence_gap` | archive completeness findings; a fail-severity metric SLA the run could not judge |
 | `validity` | measurement validity and telemetry validity findings |
 | `throughput_gap` | throughput goal attainment |
 | `environment` | host network, HTTP/3 preflight and protocol-mix findings |
 | `anomaly` | advisory statistical anomalies |
 | `rca_hypothesis` | the presented root-cause hypotheses, ranked |
 | `auto_stop` | the automatic stop rule that ended the run |
+
+### Metric SLAs
+
+A metric SLA (a limit on route latency or a monitored metric, judged when the run
+ends) reports through the same kinds, with `sources: ["metric_sla"]` and its id in
+`rule_id`:
+
+- A breached SLA is an `sla_breach`: `blocker` when its severity is `fail`, `minor`
+  when it is `warning`. The title is templated from the SLA ("Metric SLA breached:
+  Average route latency at most 100 ms; observed 131 ms (1 of 4 series); worst series
+  …"), with user-written names reduced as in every templated title; `metric` carries
+  the observed value and the threshold.
+- A fail-severity SLA the run could not judge is an `evidence_gap` at `major`
+  severity. It is what makes the verdict `inconclusive` (CI outcome
+  `monitoring_incomplete`). The controller's explanation is in `untrusted`, because
+  it can quote metric and source names.
+- A warning-severity SLA that was not judged, and a system default that did not apply
+  to the run, produce no finding.
+
+The finding id is built from the SLA's id (for a provider-pinned rule, from its
+series, comparator and position), so the same SLA has the same finding id in every
+run. `evidence` points at the run's `sla-status`.
 
 ### Ids
 
@@ -160,6 +182,7 @@ In Markdown, lines that a CI runner would read as workflow commands (starting wi
   - `duration`: the transaction's observed p95 in milliseconds for the p95 test. This is a documented APEX mapping: CTRF's duration is a test's own runtime, which a load test has no analogue of.
 - **Rule tests** (suite `sla_rules`): one per transaction SLA rule result, named after the threshold it judged, `SLA rule <group>/<transaction> (<population>, <protocol>, <iterations>) <metric> <comparator> <threshold>`; the group and each qualifier appear only when the rule sets them. `pass` is `passed`, `fail` is `failed`, a warning-level breach is `other`, and an unevaluated rule is `skipped`.
 - **Response-time tests** (suite `sla_response_time`): one per response-time SLA, `SLA <transaction> within <threshold> for >= <required> of requests`, `passed` or `failed` from its result, `skipped` when it was not evaluated.
+- **Metric SLA tests** (suite `metric_sla`): one per metric SLA that applied to the run, `Metric SLA <statistic> <metric> <comparison> <limit> (<id>)`. `pass` is `passed`, `fail` is `failed`, a warning-level breach is `other`, a fail-severity SLA that was not evaluated is `other`, and a warning-severity one is `skipped`. A system default that did not apply is left out. `extra` carries `sla_id`, `metric`, `unit`, `threshold`, `observed`, the series counts, `sla_status` and `origin`.
 - Every check is judged on the run's raw values; the numbers shown are rounded as in the brief. Response-time test names include the group when the SLA names one.
 - A breached check's `extra.apexload.finding_id` names its finding in the brief.
 - **Verdict test:** one `APEX Load verdict` test, `failed` when the brief is blocking.
@@ -178,6 +201,7 @@ A notification webhook with format `cloudevents` posts each event in CloudEvents
 | `threshold_alert` | `com.apexload.threshold.alert.v1` |
 | `rca_analysis_completed` | `com.apexload.rca.completed.v1` |
 | `run_validity` | `com.apexload.run.validity.v1` |
+| `test_aborted` | `com.apexload.test.aborted.v1` (`data.event.conditions` holds `aborted_by=<origin>`) |
 | anything else | `com.apexload.<type with dots>.v1` |
 
 - **Envelope:** `source` is `/apexload/projects/<project>` and `subject` is `tests/<test id>`.

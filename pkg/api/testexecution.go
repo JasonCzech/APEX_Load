@@ -19,6 +19,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -133,6 +134,16 @@ func (tr *TestRunner) StartTest(id string) error {
 }
 
 func (tr *TestRunner) StartTestWithOptions(id string, opts StartTestOptions) error {
+	// Refuse before any admission work while no generator accepts this term,
+	// so the test stays startable instead of being recorded FAILED (HA-20).
+	// On a scale-out Primary, startTestViaPrimaryPlacement checks local
+	// generator availability only when slot 0 itself is chosen so a Primary
+	// without local generators can still route runs to healthy Worker slots.
+	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 || opts.PreparationID != "" || opts.prepareOnly {
+		if err := tr.startGeneratorAvailabilityErrorFor(id); err != nil {
+			return err
+		}
+	}
 	if opts.PreparationID != "" {
 		return tr.consumePreparation(id, opts)
 	}
@@ -228,6 +239,9 @@ func (tr *TestRunner) startTestWithOptionsAndExpectedTerm(id string, opts StartT
 		}
 		expectedTerm = &capturedTerm
 	}
+	if tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && opts.PreparationID == "" && !opts.prepareOnly {
+		return tr.startTestViaPrimaryPlacement(id, opts, expectedTerm)
+	}
 	return tr.startTestWithOptionsAndExpectedTermCore(id, opts, expectedTerm)
 }
 
@@ -278,6 +292,12 @@ func (tr *TestRunner) prepareTestForExecutionWithOptionsAndExpectedTerm(id strin
 	}()
 	tr.mu.Lock()
 	id = tr.resolveRefKeyLocked(id)
+	if test := tr.tests[id]; test != nil {
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			tr.mu.Unlock()
+			return nil, err
+		}
+	}
 	if err := validateExpectedStartRecoveryIdentityLocked(tr.tests[id], opts); err != nil {
 		tr.mu.Unlock()
 		return nil, err
@@ -367,8 +387,9 @@ func (tr *TestRunner) prepareTestForExecutionWithOptionsAndExpectedTerm(id strin
 	}
 	if shakeoutTest == nil {
 		tr.mu.RLock()
-		queuedByShakeoutAdmission := tr.tests[id] != nil && tr.tests[id].Status == "PENDING" && !pendingBeforeShakeoutAdmission
+		isPending := tr.tests[id] != nil && tr.tests[id].Status == "PENDING"
 		tr.mu.RUnlock()
+		queuedByShakeoutAdmission := isPending && (!pendingBeforeShakeoutAdmission || tr.scriptShakeoutRequiredForStart(id, opts))
 		if queuedByShakeoutAdmission {
 			return nil, nil
 		}
@@ -599,6 +620,7 @@ func (tr *TestRunner) loadRuntimeLaunchEvidence(id string, now time.Time, update
 type startSecretRequirementError struct {
 	message   string
 	retryable bool
+	missing   bool
 	cause     error
 }
 
@@ -619,6 +641,11 @@ func (e *startSecretRequirementError) Unwrap() error {
 func retryableStartSecretRequirement(err error) bool {
 	var requirementErr *startSecretRequirementError
 	return errors.As(err, &requirementErr) && requirementErr.retryable
+}
+
+func transientStartSecretRequirement(err error) bool {
+	var requirementErr *startSecretRequirementError
+	return errors.As(err, &requirementErr) && requirementErr.retryable && !requirementErr.missing
 }
 
 // validateStartSecretRequirements keeps saved scripts independently
@@ -716,6 +743,7 @@ func (tr *TestRunner) validateStartSecretRequirements(id string) error {
 				return &startSecretRequirementError{
 					message:   fmt.Sprintf("group %q: %v", groupName, engine.MissingSecretsError(group.Script, "configure the following secret(s) before starting the test: ", missing)),
 					retryable: true,
+					missing:   true,
 				}
 			}
 			resolved = required
@@ -783,10 +811,7 @@ func optionalSecretNames(referenced, required []string) []string {
 
 func (tr *TestRunner) validateExpectedStartTerm(expectedTerm *executionLeaseTerm) error {
 	if expectedTerm != nil {
-		if !tr.executionLeaseTermCurrent(*expectedTerm) {
-			return errNotExecutionLeader
-		}
-		return nil
+		return tr.requireExecutionLeaseTermCurrent(*expectedTerm)
 	}
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
@@ -820,6 +845,7 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 	previousPendingReason := test.PendingReason
 	previousQueuePosition := test.QueuePosition
 	previousError := test.Error
+	previousStartAuthorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 	previousStatusForCAS := strings.ToUpper(strings.TrimSpace(previousStatus))
 	now := time.Now()
 	test.Status = "PENDING"
@@ -827,6 +853,12 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		test.PendingSince = &now
 	}
 	test.PendingReason = reason
+	persistedPendingReason := ""
+	if pendingPromotionReasonMustRemainVisible(reason) {
+		persistedPendingReason = strings.TrimSpace(reason)
+	}
+	pendingReasonStorageChanged := storedStartAuthorizationPendingReason(previousStartAuthorization) != persistedPendingReason
+	setQueuedStartAuthorizationPendingReason(test, persistedPendingReason)
 	test.QueuePosition = 0
 	test.Error = ""
 	rollback := func() {
@@ -835,12 +867,12 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		test.PendingReason = previousPendingReason
 		test.QueuePosition = previousQueuePosition
 		test.Error = previousError
+		test.StartAuthorization = cloneQueuedStartAuthorization(previousStartAuthorization)
 	}
-	if previousStatusForCAS == "PENDING" {
-		// pending_reason and queue position are process-local projections today;
-		// pending_since is already durable. Do not issue another durable lifecycle
-		// CAS with the revision captured by the original QUEUED->PENDING decision,
-		// which would retry forever after unrelated admission content advances.
+	ps := managedTestEffectivePlacementState(test)
+	if previousStatusForCAS == "PENDING" && (!pendingReasonStorageChanged || (ps != "" && ps != "unbound" && ps != "bound_idle")) {
+		// Unchanged visible pending reasons (and non-idle placements) keep the
+		// fast process-local update without an extra storage write.
 		tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
 		return nil
 	}
@@ -852,6 +884,12 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			rollback()
 			return errors.New("test persistence does not support identity-fenced pending transitions")
 		}
+		expectedAdmissionRevision := test.expectedStartAdmissionRevision
+		if previousStatusForCAS == "PENDING" {
+			// When updating pending_reason inside an already-PENDING row, do
+			// not fence against a historical QUEUED->PENDING admission revision.
+			expectedAdmissionRevision = 0
+		}
 		transition := storage.TestPendingTransition{
 			ID:                             test.ID,
 			RefKey:                         test.RefKey,
@@ -862,10 +900,10 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			StartAuthorization:             startAuthorizationForStorage(test.StartAuthorization),
 			StartedBySubject:               test.StartedBySubject,
 			StartedByDisplayName:           test.StartedByDisplayName,
-			ExpectedStartAdmissionRevision: test.expectedStartAdmissionRevision,
+			ExpectedStartAdmissionRevision: expectedAdmissionRevision,
 		}
 		if tr.durableExecutionFence {
-			transition.ExecutionLeaseName = executionLeaseName
+			transition.ExecutionLeaseName = tr.executionLeaseName()
 			transition.ExecutionLeaseOwnerID = test.executionFence
 			transition.ExecutionLeaseGeneration = test.executionGeneration
 		}
@@ -935,6 +973,16 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			tr.evictMissingManagedTestIdentityLocked(test.ID, test)
 			tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
 			return fmt.Errorf("%w: test %s disappeared before pending transition", errStoredTestMissing, test.ID)
+		case storage.TestStatusTransitionFenced:
+			if previousStatusForCAS == "PENDING" && !tr.durableExecutionFence && !tr.scaleOutEnabled {
+				break
+			}
+			rollback()
+			if claimed {
+				releasePassiveExecutionFenceLocked(test)
+			}
+			tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
+			return errStartAdmissionEvidenceStale
 		default:
 			rollback()
 			if claimed {
@@ -945,6 +993,7 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		}
 	}
 	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
+	test.grantStateSeq = tr.grantStateSeq.Add(1)
 	tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
 	return nil
 }
@@ -958,7 +1007,8 @@ func (tr *TestRunner) claimPassiveExecutionFenceLocked(test *ManagedTest, expect
 	if tr == nil || test == nil {
 		return false, nil
 	}
-	if test.passiveOperationToken != "" || (tr.durableExecutionFence && test.executionFence != "") {
+	reclaimingWorker := tr.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test)
+	if test.passiveOperationToken != "" || test.inFlightGrantToken != "" || (tr.durableExecutionFence && test.executionFence != "" && !reclaimingWorker) {
 		return false, errStartAdmissionEvidenceStale
 	}
 	test.passiveOperationToken = uuid.NewString()
@@ -1007,8 +1057,10 @@ func (tr *TestRunner) markTestInitializingLockedWithExpectedTerm(test *ManagedTe
 		return err
 	}
 	test.Status = "INITIALIZING"
+	test.priorPendingSince = cloneTimePtr(test.PendingSince)
 	test.PendingSince = nil
 	test.PendingReason = ""
+	setQueuedStartAuthorizationPendingReason(test, "")
 	test.QueuePosition = 0
 	test.Error = ""
 	test.executionBackend = tr.execution
@@ -1156,8 +1208,14 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 	tr.mu.RUnlock()
 	if applicationID != "" && tr.applicationStore != nil {
 		application, err := tr.applicationStore.GetApplication(applicationID)
-		if err != nil || application == nil || normalizeProjectID(application.ProjectID) != projectID {
-			return scriptShakeoutInputFingerprint{}, fmt.Errorf("selected application is unavailable for script shakeout")
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return scriptShakeoutInputFingerprint{}, fmt.Errorf("%w: selected application is unavailable for script shakeout", errRunPolicyConfiguration)
+			}
+			return scriptShakeoutInputFingerprint{}, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load selected application for script shakeout: %w", err))
+		}
+		if application == nil || normalizeProjectID(application.ProjectID) != projectID {
+			return scriptShakeoutInputFingerprint{}, fmt.Errorf("%w: selected application is unavailable for script shakeout", errRunPolicyConfiguration)
 		}
 	}
 
@@ -1495,7 +1553,7 @@ func clearScriptShakeoutPass(test *ManagedTest) {
 	if test.StartAuthorization != nil {
 		authorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 		authorization.ScriptShakeoutPass = nil
-		if authorization.CapacityShortfall == nil && authorization.ScriptShakeout == nil {
+		if isEmptyQueuedStartAuthorization(authorization) {
 			test.StartAuthorization = nil
 		} else {
 			test.StartAuthorization = authorization
@@ -1513,7 +1571,8 @@ func clearScriptShakeoutAuthorizations(test *ManagedTest) {
 		authorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 		authorization.ScriptShakeout = nil
 		authorization.ScriptShakeoutPass = nil
-		if authorization.CapacityShortfall == nil {
+		authorization.LastGrantOutcome = nil
+		if isEmptyQueuedStartAuthorization(authorization) {
 			test.StartAuthorization = nil
 		} else {
 			test.StartAuthorization = authorization
@@ -1556,7 +1615,7 @@ func applyRequestedStartAuthorizations(test *ManagedTest, opts StartTestOptions,
 			ReviewEvidenceSHA256:  sha256String(strings.TrimSpace(test.Error)),
 		}
 	}
-	if authorization.CapacityShortfall == nil && authorization.ScriptShakeout == nil && authorization.ScriptShakeoutPass == nil {
+	if isEmptyQueuedStartAuthorization(authorization) {
 		return
 	}
 	test.StartAuthorization = authorization
@@ -1631,7 +1690,7 @@ func (tr *TestRunner) evaluateStartGatesLockedWithEvidence(id string, test *Mana
 	// cannot both claim the same advertised JVM process slots. Re-run this at
 	// StartTest because generator occupancy may have changed since preflight.
 	if !opts.SkipLaunchWindowPreflight {
-		if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, "", evidence.launchWindow); err != nil {
+		if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, opts.excludeScheduleID, evidence.launchWindow); err != nil {
 			return false, err
 		}
 	}
@@ -1870,6 +1929,8 @@ func retireCommittedStagedStartLocked(test *ManagedTest, durableStatus string) {
 	test.executionBackend = nil
 	test.Status = durableStatus
 	test.passiveOperationToken = ""
+	test.pendingGrantAcceptance = nil
+	test.pendingInlineShakeoutLaunch = nil
 	test.executionFence = ""
 	test.executionGeneration = 0
 }
@@ -1890,14 +1951,14 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 		return true, fmt.Errorf("unsupported durable start status %q", durableStatus)
 	}
 	snapshot := newManagedTestStartPersistenceSnapshot(test)
+	snapshot.globalMaxConcurrentTests = tr.settings.General.MaxConcurrentTests
 	policySelections := cloneRunAnalysisPolicySelections(test.AnalysisPolicySelections)
 	var (
-		freshAdmission     *RunArchiveProvenance
-		startProjectID     string
-		startScenarioID    string
-		startInputsGroups  []TestGroup
-		startDataPools     []storage.ScenarioDataPoolBinding
-		startScenarioPools []storage.ScenarioDataPoolBinding
+		freshAdmission    *RunArchiveProvenance
+		startProjectID    string
+		startScenarioID   string
+		startInputsGroups []TestGroup
+		startDataPools    []storage.ScenarioDataPoolBinding
 	)
 	if durableStatus == "INITIALIZING" {
 		fresh := test.initialArchiveProvenance == nil
@@ -1915,7 +1976,6 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 			startScenarioID = test.ScenarioID
 			startInputsGroups = cloneTestGroupInputSnapshotsLocked(test.Groups)
 			startDataPools = cloneScenarioDataPoolBindings(test.DataPools)
-			startScenarioPools = cloneScenarioDataPoolBindings(test.scenarioDataPools)
 		}
 	}
 	operationToken := test.passiveOperationToken
@@ -1935,7 +1995,6 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 			startScenarioID,
 			startInputsGroups,
 			startDataPools,
-			startScenarioPools,
 		))
 		snapshot.record.InitialProvenance = initialProvenanceForStorage(freshAdmission)
 		// Policy pins need a store read, so they are resolved here, outside the
@@ -2023,7 +2082,11 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 	if tr.durableExecutionFence {
 		test.durableExecutionGeneration = snapshot.record.ExecutionGeneration
 	}
+	test.reservedVUsers = snapshot.record.ReservedVUsers
 	test.Status = durableStatus
+	if test.durableExecutionGeneration > 0 && !isTerminalTestStatus(test.Status) {
+		test.grantStateSeq = tr.grantStateSeq.Add(1)
+	}
 	return true, nil
 }
 
@@ -2156,9 +2219,12 @@ func (tr *TestRunner) beginScriptShakeoutWithEvidenceLocked(id string, opts Star
 	test.shakeoutAdmissionReservation = opts.shakeoutAdmissionReservation
 	test.PendingSince = nil
 	test.PendingReason = ""
+	setQueuedStartAuthorizationPendingReason(test, "")
 	test.QueuePosition = 0
 	test.Error = ""
 	if owned, err := tr.persistManagedTestStartOutsideLockLocked(test, "SHAKEOUT"); err != nil {
+		var quotaErr *storage.TestQuotaExceededError
+		isQuotaExceeded := owned && errors.As(err, &quotaErr)
 		if owned {
 			clearScriptShakeoutContextLocked(test)
 			test.executionFence = previousExecutionFence
@@ -2174,6 +2240,22 @@ func (tr *TestRunner) beginScriptShakeoutWithEvidenceLocked(id string, opts Star
 			if actorChanged {
 				restoreTestStartedByActor(test, actorSnapshot)
 			}
+		}
+		if isQuotaExceeded {
+			if opts.prepareOnly {
+				return nil, fmt.Errorf("%w: %s", errPreparationCapacityUnavailable, quotaErr.Reason)
+			}
+			authorizationSnapshot := cloneQueuedStartAuthorization(test.StartAuthorization)
+			actorSnapshot2, actorChanged2 := applyTestStartedByActor(test, opts.actor)
+			applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+			if pendingErr := tr.markTestPendingLockedWithExpectedTerm(test, quotaErr.Reason, expectedTerm); pendingErr != nil {
+				test.StartAuthorization = authorizationSnapshot
+				if actorChanged2 {
+					restoreTestStartedByActor(test, actorSnapshot2)
+				}
+				return nil, pendingErr
+			}
+			return nil, nil
 		}
 		return nil, fmt.Errorf("persist script shakeout state: %w", err)
 	}
@@ -2264,9 +2346,36 @@ func (tr *TestRunner) markScriptShakeoutVerificationPendingWithExpectedTerm(
 	expectedTerm *executionLeaseTerm,
 	verificationErr error,
 	enqueueRecovery bool,
+	releaseSlotPlacement ...bool,
+) error {
+	return tr.markScriptShakeoutVerificationPendingWithOutcome(
+		id, report, fingerprint, passStatus, pendingSince, pendingReason, expectedTerm, verificationErr, enqueueRecovery, nil, releaseSlotPlacement...,
+	)
+}
+
+func (tr *TestRunner) markScriptShakeoutVerificationPendingWithOutcome(
+	id string,
+	report ScriptShakeoutReport,
+	fingerprint scriptShakeoutInputFingerprint,
+	passStatus string,
+	pendingSince *time.Time,
+	pendingReason string,
+	expectedTerm *executionLeaseTerm,
+	verificationErr error,
+	enqueueRecovery bool,
+	lastGrantOutcome *LastGrantOutcomeSnapshot,
+	releaseSlotPlacement ...bool,
 ) error {
 	if verificationErr == nil {
 		verificationErr = errors.New("post-action executable input evidence is unavailable")
+	}
+	releaseSlot := len(releaseSlotPlacement) > 0 && releaseSlotPlacement[0]
+	var outcomeSnap *LastGrantOutcomeSnapshot
+	if lastGrantOutcome != nil {
+		copied := *lastGrantOutcome
+		copied.BlockingConflicts = append([]LaunchConflict(nil), lastGrantOutcome.BlockingConflicts...)
+		copied.CapacityAdvisory = cloneCapacityAdvisory(lastGrantOutcome.CapacityAdvisory)
+		outcomeSnap = &copied
 	}
 	outcome := pendingScriptShakeoutOutcome{
 		Report:                cloneScriptShakeoutReport(report),
@@ -2274,6 +2383,8 @@ func (tr *TestRunner) markScriptShakeoutVerificationPendingWithExpectedTerm(
 		PassStatus:            passStatus,
 		PendingSince:          cloneTimePtr(pendingSince),
 		PendingReason:         pendingReason,
+		LastGrantOutcome:      outcomeSnap,
+		ReleaseSlotPlacement:  releaseSlot,
 		VerificationPending:   true,
 	}
 	var recoveryIdentity queuedStartRecoveryIdentity
@@ -2478,6 +2589,19 @@ func (tr *TestRunner) resumePendingScriptShakeoutOutcomeForIdentity(id string, e
 	outcome.VerificationPending = false
 	if report.Passed {
 		outcome.ExecutableFingerprint = currentFingerprint
+		outcome.ReleaseSlotPlacement = outcome.ReleaseSlotPlacement && currentFingerprint.ReusableAfterRestart
+	} else {
+		outcome.ReleaseSlotPlacement = false
+		if outcome.LastGrantOutcome != nil && strings.TrimSpace(outcome.LastGrantOutcome.GrantID) != "" {
+			outcome.LastGrantOutcome = &LastGrantOutcomeSnapshot{
+				GrantID:           strings.TrimSpace(outcome.LastGrantOutcome.GrantID),
+				OutcomeStatus:     "SHAKEOUT_REVIEW",
+				ErrorCode:         "script_shakeout_failed",
+				ErrorMessage:      formatScriptShakeoutEvidence(report),
+				OverrideAvailable: true,
+				CancelAvailable:   true,
+			}
+		}
 	}
 	return tr.persistPendingScriptShakeoutOutcomeLocked(test)
 }
@@ -2516,6 +2640,12 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		}
 		test.PendingSince = cloneTimePtr(outcome.PendingSince)
 		test.PendingReason = outcome.PendingReason
+		persistedPending := ""
+		if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") && pendingPromotionReasonMustRemainVisible(outcome.PendingReason) {
+			persistedPending = strings.TrimSpace(outcome.PendingReason)
+		}
+		setQueuedStartAuthorizationPendingReason(test, persistedPending)
+		setQueuedStartAuthorizationLastGrantOutcome(test, outcome.LastGrantOutcome)
 		test.QueuePosition = 0
 		test.Error = ""
 		applyScriptShakeoutPass(test, outcome.ExecutableFingerprint, outcome.Report, outcome.ExecutionTerm)
@@ -2523,22 +2653,25 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		test.Status = "SHAKEOUT_REVIEW"
 		test.PendingSince = nil
 		test.PendingReason = ""
+		setQueuedStartAuthorizationPendingReason(test, "")
+		setQueuedStartAuthorizationLastGrantOutcome(test, outcome.LastGrantOutcome)
 		test.QueuePosition = 0
 		test.Error = formatScriptShakeoutEvidence(outcome.Report)
 	}
 	durableRecord := buildManagedTestRecord(test)
 	durableTransition := storage.TestShakeoutTransition{
-		ID:                 durableRecord.ID,
-		RefKey:             durableRecord.RefKey,
-		ProjectID:          durableRecord.ProjectID,
-		StartTime:          durableRecord.StartTime,
-		Status:             durableRecord.Status,
-		PendingSince:       cloneTimePtr(durableRecord.PendingSince),
-		Error:              durableRecord.Error,
-		StartAuthorization: durableRecord.StartAuthorization,
+		ID:                   durableRecord.ID,
+		RefKey:               durableRecord.RefKey,
+		ProjectID:            durableRecord.ProjectID,
+		StartTime:            durableRecord.StartTime,
+		Status:               durableRecord.Status,
+		PendingSince:         cloneTimePtr(durableRecord.PendingSince),
+		Error:                durableRecord.Error,
+		StartAuthorization:   durableRecord.StartAuthorization,
+		ReleaseSlotPlacement: outcome.Report.Passed && outcome.ReleaseSlotPlacement,
 	}
 	if tr.durableExecutionFence {
-		durableTransition.ExecutionLeaseName = executionLeaseName
+		durableTransition.ExecutionLeaseName = tr.executionLeaseName()
 		durableTransition.ExecutionLeaseOwnerID = executionFence
 		durableTransition.ExecutionLeaseGeneration = executionGeneration
 	}
@@ -2579,6 +2712,7 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			test.passiveOperationToken = ""
 			clearScriptShakeoutContextLocked(test)
 			if strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") ||
+				strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") ||
 				strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW") {
 				// reloadStoredTests adopted the durable result while preserving
 				// process-private runtime fields. The retained pointer is now stale
@@ -2593,6 +2727,21 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			}
 		}
 		tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
+		if persistErr == nil && !outcome.Report.Passed && tr.tests[test.ID] == test &&
+			strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW") &&
+			(!tr.durableExecutionFence || tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
+				ownerID: executionFence, generation: executionGeneration,
+			})) {
+			releasePassiveExecutionFenceLocked(test)
+			report := cloneScriptShakeoutReport(outcome.Report)
+			return &ScriptShakeoutGateError{TestID: test.ID, Report: &report}
+		}
+		termChanged := tr.durableExecutionFence && !tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
+			ownerID: executionFence, generation: executionGeneration,
+		})
+		if persistErr != nil && !termChanged && !shakeoutOutcomePersistRetryable(persistErr) {
+			return persistErr
+		}
 		return errors.Join(errStartAdmissionEvidenceStale, persistErr)
 	}
 
@@ -2602,17 +2751,23 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		// private outcome to exclude another operation and prevent a replay.
 		test.passiveOperationToken = ""
 		clearScriptShakeoutContextLocked(test)
-		if tr.durableExecutionFence && !tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
+		termChanged := tr.durableExecutionFence && !tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
 			ownerID: executionFence, generation: executionGeneration,
-		}) {
+		})
+		if termChanged {
 			test.executionFence = ""
 			test.executionGeneration = 0
 		}
 		tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
+		if !termChanged && !shakeoutOutcomePersistRetryable(persistErr) {
+			return fmt.Errorf("persist completed script shakeout outcome: %w", persistErr)
+		}
 		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("persist completed script shakeout outcome: %w", persistErr))
 	}
 
 	report := cloneScriptShakeoutReport(outcome.Report)
+	prevStatusBeforeOutcome := test.Status
+	prevOwnerSlot := effectiveOwnerSlotForPlacement(test.placementState, prevStatusBeforeOutcome, test.executionSlot)
 	test.Status = desiredStatus
 	test.PendingSince = desiredPendingSince
 	test.PendingReason = desiredPendingReason
@@ -2621,15 +2776,43 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 	test.StartAuthorization = desiredStartAuthorization
 	test.validatedScriptShakeoutPass = desiredValidatedPass
 	test.validatedScriptShakeoutTerm = desiredValidatedTerm
+	releaseSlot := outcome.Report.Passed && outcome.ReleaseSlotPlacement &&
+		(strings.EqualFold(strings.TrimSpace(desiredStatus), "QUEUED") || strings.EqualFold(strings.TrimSpace(desiredStatus), "PENDING"))
+	if releaseSlot {
+		test.executionSlot = 0
+		test.durableExecutionGeneration = 0
+		test.intendedSlot = 0
+		test.placementState = "unbound"
+	} else if test.durableExecutionGeneration > 0 || test.executionSlot >= 1 {
+		test.placementState = "bound_idle"
+	} else {
+		test.placementState = "unbound"
+	}
+	test.grantSlot = 0
+	test.grantOwnerID = ""
+	test.grantGeneration = 0
+	test.grantID = ""
+	test.reservedVUsers = 0
+	test.grantStateSeq = tr.grantStateSeq.Add(1)
+	ownerSlotChanged := managedTestEffectiveOwnerSlot(test) != prevOwnerSlot
 	test.pendingScriptShakeoutOutcome = nil
 	clearScriptShakeoutContextLocked(test)
 	releasePassiveExecutionFenceLocked(test)
 	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
 	if report.Passed {
 		tr.broadcastEvent("script_shakeout_passed", cloneManagedTestLifecycleEvent(test))
+	} else {
+		tr.broadcastEvent("script_shakeout_failed", cloneManagedTestLifecycleEvent(test))
+	}
+	if ownerSlotChanged && tr.fanoutStateChanged != nil {
+		hook := tr.fanoutStateChanged
+		tr.mu.Unlock()
+		hook()
+		tr.mu.Lock()
+	}
+	if report.Passed {
 		return nil
 	}
-	tr.broadcastEvent("script_shakeout_failed", cloneManagedTestLifecycleEvent(test))
 	return &ScriptShakeoutGateError{TestID: test.ID, Report: &report}
 }
 
@@ -2663,16 +2846,7 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 	if !testexec.IsStartableTestStatus(test.Status) {
 		return nil, testexec.StartableTestStatusError(test.Status)
 	}
-	archiveScripts := []string{}
-	for _, group := range test.Groups {
-		archiveScripts = append(archiveScripts, group.ScriptID)
-	}
-	archiveScripts = append(archiveScripts, storage.ExecutionSourceScriptIDs(test.MaterializationKey)...)
-	// Only a scenario the run chose stops it when archived.
-	archiveScenario := ""
-	if storage.ScenarioChosenByRun(test.ScenarioID, test.ScenarioAutoAssigned) {
-		archiveScenario = test.ScenarioID
-	}
+	archiveScenario, archiveScripts := archivedExecutionInputs(test)
 	if err := tr.checkArchivedExecution(archiveScenario, archiveScripts); err != nil {
 		return nil, err
 	}
@@ -2728,6 +2902,8 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 		}
 	}
 	if owned, err := tr.persistManagedTestStartOutsideLockLocked(test, "INITIALIZING"); err != nil {
+		var quotaErr *storage.TestQuotaExceededError
+		isQuotaExceeded := owned && errors.As(err, &quotaErr)
 		if owned {
 			if test.cancel != nil {
 				test.cancel()
@@ -2749,6 +2925,22 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 				restoreTestStartedByActor(test, actorSnapshot)
 			}
 		}
+		if isQuotaExceeded {
+			if opts.prepareOnly {
+				return nil, fmt.Errorf("%w: %s", errPreparationCapacityUnavailable, quotaErr.Reason)
+			}
+			authorizationSnapshot := cloneQueuedStartAuthorization(test.StartAuthorization)
+			actorSnapshot2, actorChanged2 := applyTestStartedByActor(test, opts.actor)
+			applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+			if pendingErr := tr.markTestPendingLockedWithExpectedTerm(test, quotaErr.Reason, expectedTerm); pendingErr != nil {
+				test.StartAuthorization = authorizationSnapshot
+				if actorChanged2 {
+					restoreTestStartedByActor(test, actorSnapshot2)
+				}
+				return nil, pendingErr
+			}
+			return nil, nil
+		}
 		return nil, fmt.Errorf("persist initializing test state: %w", err)
 	}
 	if previousCancel != nil {
@@ -2762,29 +2954,74 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 func (tr *TestRunner) ReconcilePendingTests() {
 	// Only the execution leader reconciles. On a non-leader replica (HA) this is
 	// a no-op; the eventual leader runs it via reloadAndReconcile on acquisition.
-	if !tr.isExecutionLeader() {
+	if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
 		return
 	}
-	// Rebuild sequential plan mappings before pending promotion. Otherwise a
-	// recovered plan-owned test could run to completion without its terminal hook
-	// knowing which durable sequence to advance.
-	leaseTerm, termErr := tr.captureExecutionLeaseTerm()
-	if termErr != nil {
-		slog.Error("failed to capture execution leadership term for plan recovery", "error", termErr)
+	tr.reconcilePendingMu.Lock()
+	if tr.reconcilePendingActive {
+		tr.reconcilePendingDirty = true
+		tr.reconcilePendingMu.Unlock()
 		return
 	}
-	if err := tr.recoverSequentialExecutionPlanRunsWithTerm(leaseTerm); err != nil {
-		slog.Error("failed to recover sequential execution-plan runs", "error", err)
-		tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+	tr.reconcilePendingActive = true
+	tr.reconcilePendingMu.Unlock()
+
+	active := true
+	defer func() {
+		if active {
+			tr.reconcilePendingMu.Lock()
+			tr.reconcilePendingActive = false
+			tr.reconcilePendingDirty = false
+			tr.reconcilePendingMu.Unlock()
+		}
+	}()
+
+	pass := 0
+	for {
+		if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
+			return
+		}
+		pass++
+		if hook := tr.reconcilePendingPassHook; hook != nil {
+			hook(pass)
+		}
+		// Rebuild sequential plan mappings before pending promotion. Otherwise a
+		// recovered plan-owned test could run to completion without its terminal hook
+		// knowing which durable sequence to advance.
+		leaseTerm, termErr := tr.captureExecutionLeaseTerm()
+		if termErr != nil {
+			slog.Error("failed to capture execution leadership term for plan recovery", "error", termErr)
+			return
+		}
+		if err := tr.recoverSequentialExecutionPlanRunsWithTerm(leaseTerm); err != nil {
+			slog.Error("failed to recover sequential execution-plan runs", "error", err)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			if !executionPlanOnlyDeferredStarts(err) {
+				return
+			}
+		}
+		tr.promotePendingTests()
+		tr.refreshPendingQueueMetadata()
+
+		tr.reconcilePendingMu.Lock()
+		if tr.reconcilePendingDirty {
+			tr.reconcilePendingDirty = false
+			tr.reconcilePendingMu.Unlock()
+			continue
+		}
+		tr.reconcilePendingActive = false
+		active = false
+		tr.reconcilePendingMu.Unlock()
 		return
 	}
-	tr.promotePendingTests()
-	tr.refreshPendingQueueMetadata()
 }
 
 func (tr *TestRunner) reconcilePendingTestsDuringAcquire() error {
 	if !tr.holdsExecutionLeadership() {
 		return errNotExecutionLeader
+	}
+	if tr.runnerExecutionSlot() != 0 {
+		return nil
 	}
 	if err := tr.recoverSequentialExecutionPlanRuns(); err != nil {
 		return err
@@ -2809,7 +3046,12 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	if !tr.holdsExecutionLeadership() {
 		return errNotExecutionLeader
 	}
-	_, generation := tr.leadership.executionLeaseTerm()
+	// The slot and generation of the term being recovered, captured up front
+	// in one snapshot:
+	// a term lost midway must neither run slot 0's global steps nor record
+	// its adoption under another slot (SO-61). A runner that holds no slot
+	// gets noExecutionSlot here, which matches no step.
+	slot, _, _, generation := tr.leadership.executionLeaseSlotAndTermWithName()
 	// Adopt orphaned runs before anything else. Their generators keep them alive
 	// only through the orphan grace, and the epoch keeper waits for adoption
 	// (awaitRunAdoptionReconcile); a slow full reload or an unrelated recovery
@@ -2827,15 +3069,17 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		if err := tr.adoptOrphanedRuns(); err != nil {
 			return fmt.Errorf("adopt orphaned runs: %w", err)
 		}
-		tr.markRunAdoptionDone(generation)
+		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
-	if err := tr.repairCapacityReservationBindings(); err != nil {
-		return fmt.Errorf("repair capacity timeslot bindings: %w", err)
+	if slot == 0 {
+		if err := tr.repairCapacityReservationBindings(); err != nil {
+			return fmt.Errorf("repair capacity timeslot bindings: %w", err)
+		}
+		if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
+			return fmt.Errorf("recover runtime credential provisioning: %w", err)
+		}
+		tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
 	}
-	if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
-		return fmt.Errorf("recover runtime credential provisioning: %w", err)
-	}
-	tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
 	if err := tr.reloadStoredScripts(); err != nil {
 		return fmt.Errorf("reload scripts: %w", err)
 	}
@@ -2846,18 +3090,65 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		if err := tr.adoptOrphanedRuns(); err != nil {
 			return fmt.Errorf("adopt orphaned runs: %w", err)
 		}
-		tr.markRunAdoptionDone(generation)
+		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
-	if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
-		return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
-	}
-	if err := tr.recoverQueuedCIRuns(); err != nil {
-		return fmt.Errorf("recover queued CI runs: %w", err)
+	if slot == 0 {
+		if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
+			return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
+		}
+		if err := tr.recoverQueuedCIRuns(); err != nil {
+			return fmt.Errorf("recover queued CI runs: %w", err)
+		}
 	}
 	if err := tr.reloadStoredScenarios(); err != nil {
 		return fmt.Errorf("reload scenarios: %w", err)
 	}
+	tr.backfillPrimaryRefKeys()
+	if slot == 0 {
+		tr.reconcileStaleMaterializedScheduleOccurrences()
+	}
 	return tr.reconcilePendingTestsDuringAcquire()
+}
+
+func (tr *TestRunner) reconcileStaleMaterializedScheduleOccurrences() {
+	if tr == nil || tr.scenarioStore == nil {
+		return
+	}
+	term, err := tr.captureExecutionLeaseTerm()
+	if err != nil {
+		return
+	}
+	occStore, ok := tr.scenarioStore.(scenarioScheduleOccurrenceByTestStore)
+	if !ok || occStore == nil {
+		return
+	}
+	tr.mu.RLock()
+	candidates := make([]string, 0)
+	for id, test := range tr.tests {
+		if test == nil || strings.TrimSpace(test.ScenarioID) == "" {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(test.Status)) {
+		case "PENDING", "FAILED", "ABORTED", "SHAKEOUT_REVIEW":
+			candidates = append(candidates, id)
+		case "QUEUED":
+			if ps := managedTestEffectivePlacementState(test); ps == "unbound" || ps == "bound_idle" {
+				candidates = append(candidates, id)
+			}
+		}
+	}
+	tr.mu.RUnlock()
+	for _, id := range candidates {
+		occ, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(id)
+		if occErr != nil || occ == nil || occ.TestID != id {
+			continue
+		}
+		occStatus := strings.ToLower(strings.TrimSpace(occ.Status))
+		occReason := strings.ToLower(strings.TrimSpace(occ.ReasonCode))
+		if occStatus == "materialized" && (occReason == "started" || occReason == "recovered") {
+			tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(id, nil, term)
+		}
+	}
 }
 
 // resolveBackend returns the test's execution backend, falling back to the
@@ -2916,10 +3207,10 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActor(ctx context.Context
 }
 
 func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorMode(ctx context.Context, id string, requireLeadership bool, abortReason string, actor testCreationActor, forceAbort bool) error {
-	return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, false)
+	return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, false, false)
 }
 
-func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx context.Context, id string, requireLeadership bool, abortReason string, actor testCreationActor, forceAbort bool, retryAttempt bool) error {
+func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx context.Context, id string, requireLeadership bool, abortReason string, actor testCreationActor, forceAbort bool, retryAttempt bool, primaryFallbackRetried bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -2933,12 +3224,39 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	if err != nil {
 		return err
 	}
-	defer unlockControl()
+	releaseControlOnce := sync.OnceFunc(unlockControl)
+	defer releaseControlOnce()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if requireLeadership && !tr.isExecutionLeader() {
 		return errNotExecutionLeader
+	}
+	if requireLeadership {
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.peerCommandCaller != nil {
+			if relayed, relayErr := tr.tryRelayRemoteStopFromPrimary(ctx, id, abortReason, actor, forceAbort); relayed {
+				return relayErr
+			}
+		}
+		if tr.runnerExecutionSlot() == 0 {
+			resolved := tr.refreshForeignSlotProjectionIfNeeded(id)
+			tr.mu.RLock()
+			cur := tr.tests[tr.resolveRefKeyLocked(resolved)]
+			primaryTerminalFallback := cur != nil &&
+				isTerminalTestStatus(cur.Status) &&
+				cur.passiveOperationToken == "" &&
+				cur.inFlightGrantToken == "" &&
+				!cur.remoteFinalizing &&
+				!interruptedDistributedRunLocked(cur) &&
+				!interruptedEvacuationAwaitingProofLocked(cur)
+			tr.mu.RUnlock()
+			if primaryTerminalFallback {
+				return nil
+			}
+		}
+		if err := tr.checkTestExecutionSlot(id); err != nil {
+			return err
+		}
 	}
 	// If an earlier ambiguous Stop already owns the one retry worker, record this
 	// request before dispatch. Force is monotonic, and the version prevents an
@@ -2953,8 +3271,14 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		tr.mu.Unlock()
 		return fmt.Errorf("test not found: %s", id)
 	}
-	if test.passiveOperationToken != "" {
-		// A pending/start/shakeout transition is persisting this passive row with
+	if requireLeadership {
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			tr.mu.Unlock()
+			return err
+		}
+	}
+	if test.passiveOperationToken != "" || test.inFlightGrantToken != "" {
+		// A pending/start/shakeout/grant transition is persisting this passive row with
 		// tr.mu released. Its storage operation owns an identity/status CAS; a
 		// concurrent Stop must not mutate the local projection or race a second
 		// durable lifecycle write. The caller may retry after the short operation
@@ -2969,6 +3293,35 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		tr.mu.Unlock()
 		return nil
 	}
+	if test.executionCtx == nil {
+		// Phase A deferred this run and its interrupted hold is still being
+		// written (runAdoptionHoldRetry): the stop writes that hold now, as a
+		// stopping run, or asks the caller to retry.
+		if handled, held, err := tr.stopRunWithPendingHoldLocked(test, abortReason, actor); handled {
+			tr.mu.Unlock()
+			if held {
+				tr.notifyInterruptedRunHeld()
+			}
+			return err
+		}
+		// The same for a run under its evacuation journal, whose deferral
+		// is an interrupted evacuation hold: written now with the stop's
+		// actor (its reason kept), or the caller retries.
+		if handled, err := tr.stopRunWithPendingEvacuationHoldLocked(test, actor); handled {
+			tr.mu.Unlock()
+			return err
+		}
+	}
+	if interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
+		// Already held as interrupted: its outcome is decided by the
+		// settle loop or an attestation, which only its generators' proof
+		// or an administrator can give. A repeated stop, abort or CI abort
+		// answers idempotently: no backend call, no teardown fence, and its
+		// reason is kept; only who stopped it is recorded.
+		err := tr.recordHeldRunStopActorLocked(test, actor, requireLeadership)
+		tr.mu.Unlock()
+		return err
+	}
 	status := test.Status
 	control := testexec.ControlStop
 	controlResult := "stopped"
@@ -2980,6 +3333,8 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		tr.mu.Unlock()
 		return fmt.Errorf("test is %s and cannot be %s", status, controlResult)
 	}
+	previousExecutionFence := test.executionFence
+	previousExecutionGeneration := test.executionGeneration
 	if requireLeadership {
 		if err := tr.claimTestExecutionFence(test); err != nil {
 			tr.mu.Unlock()
@@ -2992,6 +3347,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		return nil
 	}
 	previousError := test.Error
+	previousAbortOrigin := test.abortOrigin
 	actorSnapshot, actorChanged := applyTestStoppedByActor(test, actor)
 	if abortReason != "" {
 		test.Error = "ci abort reason: " + abortReason
@@ -3020,6 +3376,12 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		previousQueuePosition := test.QueuePosition
 		previousEndedAt := cloneTimePtr(test.EndedAt)
 		previousScheduledStartAt := cloneTimePtr(test.ScheduledStartAt)
+		previousPlacementState := test.placementState
+		previousGrantSlot := test.grantSlot
+		previousGrantOwnerID := test.grantOwnerID
+		previousGrantGeneration := test.grantGeneration
+		previousGrantID := test.grantID
+		previousReservedVUsers := test.reservedVUsers
 		test.Status = "ABORTED"
 		test.PendingSince = nil
 		test.PendingReason = ""
@@ -3029,6 +3391,8 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		if test.Error == "" {
 			test.Error = "test cancelled before start"
 		}
+		wasInitializing := strings.EqualFold(strings.TrimSpace(status), "INITIALIZING")
+		ownerSlotChanged := tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, status, wasInitializing)
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
 			test.PendingSince = previousPendingSince
@@ -3037,12 +3401,55 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			test.EndedAt = previousEndedAt
 			test.ScheduledStartAt = previousScheduledStartAt
 			test.Error = previousError
+			test.placementState = previousPlacementState
+			test.grantSlot = previousGrantSlot
+			test.grantOwnerID = previousGrantOwnerID
+			test.grantGeneration = previousGrantGeneration
+			test.grantID = previousGrantID
+			test.reservedVUsers = previousReservedVUsers
+			test.executionFence = previousExecutionFence
+			test.executionGeneration = previousExecutionGeneration
 			if actorChanged {
 				restoreTestStoppedByActor(test, actorSnapshot)
 			}
 			tr.mu.Unlock()
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.peerCommandCaller != nil {
+				if relayed, relayErr := tr.tryRelayRemoteStopFromPrimary(ctx, id, abortReason, actor, forceAbort); relayed {
+					return relayErr
+				}
+				tr.mu.RLock()
+				refreshed := tr.tests[id]
+				terminalConverged := refreshed != nil &&
+					isTerminalTestStatus(refreshed.Status) &&
+					refreshed.passiveOperationToken == "" &&
+					refreshed.inFlightGrantToken == "" &&
+					!refreshed.remoteFinalizing &&
+					!interruptedDistributedRunLocked(refreshed) &&
+					!interruptedEvacuationAwaitingProofLocked(refreshed)
+				revertedToPrimaryPreExec := !primaryFallbackRetried &&
+					(errors.Is(err, errNotExecutionLeader) ||
+						isStoredTestTransitionCancelled(err) ||
+						previousPlacementState == "granted" ||
+						previousPlacementState == "in_window" ||
+						previousGrantSlot >= 1) &&
+					refreshed != nil &&
+					managedTestEffectiveOwnerSlot(refreshed) == 0 &&
+					(isPreExecutionTestStatus(refreshed.Status) ||
+						strings.EqualFold(strings.TrimSpace(refreshed.Status), "RESERVED") ||
+						strings.EqualFold(strings.TrimSpace(refreshed.Status), "SCHEDULED"))
+				tr.mu.RUnlock()
+				if terminalConverged {
+					return nil
+				}
+				if revertedToPrimaryPreExec {
+					releaseControlOnce()
+					return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, retryAttempt, true)
+				}
+			}
 			return fmt.Errorf("persist aborted test state: %w", err)
 		}
+		tr.noteTestAbortOriginLocked(test, actor)
+		test.abortNotified = true
 		tr.cancelAllVUserScaleRampsLocked(test)
 		if test.cancel != nil {
 			test.cancel()
@@ -3056,6 +3463,11 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		eventSnapshot := cloneManagedTestFieldsLocked(test)
 		compactTerminalManagedTestLocked(test)
 		tr.mu.Unlock()
+		if wasInitializing {
+			tr.closeTerminalArchivePlacementWindowIfResolved(test.ID)
+		} else if ownerSlotChanged {
+			tr.notifyFanoutStateChanged()
+		}
 		if err := tr.syncScenarioScheduleLifecycleForTest(test.ID); err != nil {
 			slog.Warn("aborted test transition could not refresh scenario occurrence cache", "test_id", test.ID, "error", err)
 		}
@@ -3064,7 +3476,11 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			tr.enqueueCapacityReservationReleaseRetry(test.ID, slotID)
 		}
 		tr.broadcastEvent("test_aborted", eventSnapshot)
-		if advanceErr := tr.advanceExecutionPlanForTest(test, "ABORTED"); advanceErr != nil {
+		tr.promotePendingTests()
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+			tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
+		}
+		if advanceErr := tr.advanceExecutionPlanForTest(eventSnapshot, "ABORTED"); advanceErr != nil {
 			return errors.Join(releaseErr, fmt.Errorf("persist aborted execution-plan transition: %w", advanceErr))
 		}
 		return releaseErr
@@ -3081,6 +3497,9 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			tr.mu.Unlock()
 			return fmt.Errorf("persist stopping test state: %w", err)
 		}
+		// Who stopped it, for the test_aborted notification the run sends
+		// when it ends ABORTED (a shutdown's stop has no actor).
+		tr.noteTestAbortOriginLocked(test, actor)
 		tr.cancelAllVUserScaleRampsLocked(test)
 	default:
 		// The shared status policy above makes this unreachable. Retain a guarded
@@ -3166,11 +3585,14 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 				if test.Status == "STOPPING" {
 					test.Status = status
 					test.Error = previousError
+					stopAbortOrigin := test.abortOrigin
+					test.abortOrigin = previousAbortOrigin
 					if actorChanged {
 						restoreTestStoppedByActor(test, actorSnapshot)
 					}
 					if persistErr := tr.saveManagedTestRecord(test); persistErr != nil {
 						test.Status = "STOPPING"
+						test.abortOrigin = stopAbortOrigin
 						if actorChanged {
 							test.StoppedBySubject = strings.TrimSpace(actor.Subject)
 							test.StoppedByDisplayName = strings.TrimSpace(actor.DisplayName)
@@ -3192,11 +3614,14 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			if test.Status == "STOPPING" {
 				test.Status = status
 				test.Error = previousError
+				stopAbortOrigin := test.abortOrigin
+				test.abortOrigin = previousAbortOrigin
 				if actorChanged {
 					restoreTestStoppedByActor(test, actorSnapshot)
 				}
 				if persistErr := tr.saveManagedTestRecord(test); persistErr != nil {
 					test.Status = "STOPPING"
+					test.abortOrigin = stopAbortOrigin
 					if actorChanged {
 						test.StoppedBySubject = strings.TrimSpace(actor.Subject)
 						test.StoppedByDisplayName = strings.TrimSpace(actor.DisplayName)
@@ -3241,12 +3666,17 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 const stopTeardownRetryTimeout = 5 * time.Second
 
 type stopTeardownRetryIntent struct {
-	force   bool
-	version uint64
+	force      bool
+	version    uint64
+	leaseTerms []executionLeaseTerm
 }
 
 func (tr *TestRunner) enqueueStopTeardownRetry(testID string, forceAbort bool) {
 	if tr == nil || strings.TrimSpace(testID) == "" {
+		return
+	}
+	leaseTerms, ok := tr.optionalCurrentLeaseTerms()
+	if !ok {
 		return
 	}
 	retryKey := "stop-teardown:" + testID
@@ -3257,6 +3687,7 @@ func (tr *TestRunner) enqueueStopTeardownRetry(testID string, forceAbort bool) {
 	intent := tr.stopTeardownRetries[testID]
 	intent.force = intent.force || forceAbort
 	intent.version++
+	intent.leaseTerms = leaseTerms
 	tr.stopTeardownRetries[testID] = intent
 	if tr.terminalRetrying == nil {
 		tr.terminalRetrying = make(map[string]struct{})
@@ -3279,6 +3710,7 @@ func (tr *TestRunner) upgradeExistingStopTeardownRetryIntent(testID string, forc
 	if tr == nil || strings.TrimSpace(testID) == "" {
 		return forceAbort
 	}
+	leaseTerms, hasTerms := tr.optionalCurrentLeaseTerms()
 	tr.terminalRetryMu.Lock()
 	defer tr.terminalRetryMu.Unlock()
 	intent, exists := tr.stopTeardownRetries[testID]
@@ -3287,14 +3719,25 @@ func (tr *TestRunner) upgradeExistingStopTeardownRetryIntent(testID string, forc
 	}
 	intent.force = intent.force || forceAbort
 	intent.version++
+	if hasTerms {
+		intent.leaseTerms = leaseTerms
+	}
 	tr.stopTeardownRetries[testID] = intent
 	return intent.force
 }
 
 func (tr *TestRunner) runStopTeardownRetryWorker(testID, retryKey string) {
+	tr.terminalRetryMu.Lock()
+	initialIntent, hasInitial := tr.stopTeardownRetries[testID]
+	tr.terminalRetryMu.Unlock()
+	if !hasInitial {
+		tr.endTerminalRetry(retryKey)
+		return
+	}
+	leaseTerms := initialIntent.leaseTerms
 	delay := executionPlanRetryInitialDelay
-	for tr.executionPlanRetryAllowed() {
-		if !tr.waitExecutionPlanRetry(delay) {
+	for tr.executionSlotRetryAllowed(leaseTerms...) {
+		if !tr.waitExecutionSlotRetry(delay, leaseTerms...) {
 			break
 		}
 
@@ -3305,14 +3748,19 @@ func (tr *TestRunner) runStopTeardownRetryWorker(testID, retryKey string) {
 			tr.terminalRetryMu.Unlock()
 			return
 		}
+		leaseTerms = intent.leaseTerms
 		tr.terminalRetryMu.Unlock()
+		if !tr.executionSlotRetryAllowed(leaseTerms...) {
+			break
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), stopTeardownRetryTimeout)
-		err := tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, testID, true, "", testCreationActor{}, intent.force, true)
+		err := tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, testID, true, "", testCreationActor{}, intent.force, true, false)
 		cancel()
 		tr.terminalRetryMu.Lock()
 		latest, stillPending := tr.stopTeardownRetries[testID]
 		if stillPending && latest.version != intent.version {
+			leaseTerms = latest.leaseTerms
 			tr.terminalRetryMu.Unlock()
 			// A request arrived while this call was in flight. Its stronger mode
 			// must run even when the stale attempt succeeded or failed with an error
@@ -3395,11 +3843,35 @@ func stopTeardownRequiresExternalFence(err error) bool {
 	return true
 }
 
+// recordHeldRunStopActorLocked records who stopped a run that is already held
+// as interrupted, unless someone already did, in a fenced write. The caller
+// holds tr.mu.
+func (tr *TestRunner) recordHeldRunStopActorLocked(test *ManagedTest, actor testCreationActor, requireLeadership bool) error {
+	snapshot, changed := applyTestStoppedByActor(test, actor)
+	if !changed {
+		return nil
+	}
+	if requireLeadership {
+		if err := tr.claimTestExecutionFence(test); err != nil {
+			restoreTestStoppedByActor(test, snapshot)
+			return err
+		}
+	}
+	if err := tr.saveManagedTestRecord(test); err != nil {
+		restoreTestStoppedByActor(test, snapshot)
+		// The hold and its outcome are untouched: the caller retries.
+		return fmt.Errorf("%w: persist stopped-by actor: %w", errRunAdoptionHoldStopRetry, err)
+	}
+	return nil
+}
+
 func (tr *TestRunner) recordStopTeardownExternalFenceRequired(testID string) error {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	test := tr.tests[testID]
-	if test == nil || test.Status != "STOPPING" {
+	if test == nil || test.Status != "STOPPING" || interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
+		// A held run's reason carries its decided outcome; the hold already
+		// says its generators must be proven stopped.
 		return nil
 	}
 	previous := test.Error
@@ -3470,6 +3942,9 @@ func (tr *TestRunner) ScaleVUsers(id string, groupName string, targetVUsers int)
 }
 
 func (tr *TestRunner) ScaleVUsersWithOptions(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
 	if err := tr.rejectIterationControl(id); err != nil {
 		return err
 	}
@@ -3479,10 +3954,23 @@ func (tr *TestRunner) ScaleVUsersWithOptions(id string, groupName string, target
 	if opts.RampDuration <= 0 {
 		return tr.scaleVUsersNow(id, groupName, targetVUsers, true)
 	}
-	return tr.scheduleVUserScaleRamp(id, groupName, targetVUsers, opts.RampDuration)
+	return tr.scheduleVUserScaleRampWithQuota(id, groupName, targetVUsers, opts.RampDuration, opts.inheritedQuota)
+}
+
+func (tr *TestRunner) scaleVUsersForRuntimeAdjustment(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
+	if opts.RampDuration <= 0 {
+		return tr.scaleVUsersNowWithOptions(id, groupName, targetVUsers, true, nil, opts)
+	}
+	return tr.scheduleVUserScaleRampWithOptions(id, groupName, targetVUsers, opts)
 }
 
 func (tr *TestRunner) UpdateGoalTargetTPS(id string, groupName string, targetTPS float64) (*GoalTargetUpdate, error) {
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
 	return tr.updateGoalTargetTPS(id, groupName, targetTPS, false)
 }
 
@@ -3536,6 +4024,10 @@ func (tr *TestRunner) updateGoalTargetTPS(id string, groupName string, targetTPS
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("group not found: %s", groupName)
 	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.Unlock()
+		return nil, err
+	}
 
 	targets := currentGoalTargetStatuses(test, now)
 	if targets == nil {
@@ -3570,19 +4062,44 @@ func (tr *TestRunner) updateGoalTargetTPS(id string, groupName string, targetTPS
 	}
 	test.GoalTargets = cloneGoalTargetStatusMap(targets)
 	test.GoalConfig.TargetAverageTPS = &totalTargetTPS
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.GoalConfig = previousGoalConfig
-		test.GoalTargets = previousGoalTargets
+	test.goalUpdateSeq++
+	updateSeq := test.goalUpdateSeq
+	if tr.testStore != nil {
+		record, err := tr.buildManagedTestRecordForSave(test)
+		if err != nil {
+			test.GoalConfig = previousGoalConfig
+			test.GoalTargets = previousGoalTargets
+			tr.mu.Unlock()
+			return nil, fmt.Errorf("persist goal target adjustment: %w", err)
+		}
+		executionFence := test.executionFence
 		tr.mu.Unlock()
-		return nil, fmt.Errorf("persist goal target adjustment: %w", err)
+		persistErr := tr.trackDurableWrite(func() error {
+			return tr.saveManagedTestRecordSnapshot(record, executionFence)
+		})
+		tr.mu.Lock()
+		current := tr.tests[id]
+		if persistErr != nil {
+			if current == test && test.goalUpdateSeq == updateSeq {
+				test.GoalConfig = previousGoalConfig
+				test.GoalTargets = previousGoalTargets
+			}
+			tr.mu.Unlock()
+			return nil, fmt.Errorf("persist goal target adjustment: %w", persistErr)
+		}
+		if current != nil {
+			test = current
+		}
 	}
-	if test.goalControl != nil {
-		test.goalControl.lastScaleAt = nil
-	}
-	if test.LiveMetrics != nil {
-		updated := cloneLiveMetrics(test.LiveMetrics)
-		applyRuntimeGoalTargetsToLiveMetrics(test, updated)
-		replaceLiveMetricsLocked(test, updated)
+	if test.goalUpdateSeq == updateSeq {
+		if test.goalControl != nil {
+			test.goalControl.lastScaleAt = nil
+		}
+		if test.LiveMetrics != nil {
+			updated := cloneLiveMetrics(test.LiveMetrics)
+			applyRuntimeGoalTargetsToLiveMetrics(test, updated)
+			replaceLiveMetricsLocked(test, updated)
+		}
 	}
 	projectID := normalizeProjectID(test.ProjectID)
 	testName := test.Name
@@ -3618,11 +4135,46 @@ func (tr *TestRunner) updateGoalTargetTPS(id string, groupName string, targetTPS
 }
 
 func (tr *TestRunner) scheduleVUserScaleRamp(id string, groupName string, targetVUsers int, rampDuration time.Duration) error {
-	_, err := tr.startVUserScaleRamp(context.Background(), id, groupName, targetVUsers, rampDuration)
+	return tr.scheduleVUserScaleRampWithQuota(id, groupName, targetVUsers, rampDuration, nil)
+}
+
+func (tr *TestRunner) scheduleVUserScaleRampWithQuota(id string, groupName string, targetVUsers int, rampDuration time.Duration, inheritedQuota *runtimeQuotaAdjustment) error {
+	return tr.scheduleVUserScaleRampWithOptions(id, groupName, targetVUsers, ScaleVUsersOptions{
+		RampDuration:   rampDuration,
+		inheritedQuota: inheritedQuota,
+	})
+}
+
+func (tr *TestRunner) scheduleVUserScaleRampWithOptions(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.scheduleVUserScaleRampLockedScaleQuotaWithOptions(id, groupName, targetVUsers, opts)
+}
+
+func (tr *TestRunner) scheduleVUserScaleRampLockedScaleQuota(id string, groupName string, targetVUsers int, rampDuration time.Duration, inheritedQuota *runtimeQuotaAdjustment) error {
+	return tr.scheduleVUserScaleRampLockedScaleQuotaWithOptions(id, groupName, targetVUsers, ScaleVUsersOptions{
+		RampDuration:   rampDuration,
+		inheritedQuota: inheritedQuota,
+	})
+}
+
+func (tr *TestRunner) scheduleVUserScaleRampLockedScaleQuotaWithOptions(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
+	_, err := tr.startVUserScaleRampLockedScaleQuotaWithOptions(context.Background(), id, groupName, targetVUsers, opts)
 	return err
 }
 
 func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, groupName string, targetVUsers int, rampDuration time.Duration) (*vuserScaleRamp, error) {
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.startVUserScaleRampLockedScaleQuotaWithOptions(parent, id, groupName, targetVUsers, ScaleVUsersOptions{RampDuration: rampDuration})
+}
+
+func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent context.Context, id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) (*vuserScaleRamp, error) {
+	rampDuration := opts.RampDuration
+	var inherited runtimeQuotaAdjustment
+	if opts.inheritedQuota != nil {
+		inherited = *opts.inheritedQuota
+	}
 	if targetVUsers < 0 {
 		return nil, fmt.Errorf("target vusers must be non-negative")
 	}
@@ -3635,6 +4187,9 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 	tr.mu.RLock()
 	resolvedID := tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
+	if err := tr.checkTestExecutionSlot(resolvedID); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	evidence, err := tr.loadRuntimeLaunchEvidence(resolvedID, now, nil)
 	if err != nil {
@@ -3652,6 +4207,10 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("test not found: %s", id)
 	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.Unlock()
+		return nil, err
+	}
 	if test.remoteFinalizing {
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("test is finalizing and cannot be scaled")
@@ -3666,19 +4225,128 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("group not found: %s", groupName)
 	}
-	// A gradual ramp does not reserve an unchecked target up-front: every step
-	// goes through reserveVUserScaleLocked below. Validate the final requested
-	// target here as well so an impossible ramp is rejected synchronously rather
-	// than being accepted and failing minutes later. Concurrent capacity changes
-	// are still caught by the per-step recheck.
-	if _, err := tr.vuserScaleProposalWithEvidenceLocked(test, groupName, targetVUsers, now, evidence); err != nil {
+	if currentVUsers == targetVUsers {
+		prevAdj, hasPrev := tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
+		floor := activeAndRampFloorVUsersLocked(test)
+		needShrink := floor < test.reservedVUsers
+		tr.mu.Unlock()
+		if hasPrev && opts.rampQuotaSink != nil {
+			*opts.rampQuotaSink = mergeRuntimeQuotaAdjustments(*opts.rampQuotaSink, prevAdj)
+		}
+		if needShrink && !opts.deferQuotaRelease {
+			adjs := []runtimeQuotaAdjustment{inherited}
+			if hasPrev {
+				adjs = append(adjs, prevAdj)
+			}
+			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
+			// Floor is computed under lockTestScaleQuota; clear any stale raiseSeq so
+			// another group's intervening scale-up does not block this shrink.
+			merged.raiseSeq = 0
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(merged, floor, false)
+		}
+		return nil, nil
+	}
+	// Validate and reserve the ramp's target ceiling under scaleQuotaMu, releasing
+	// any unreached headroom when finishVUserScaleRamp or a replacement cancels it.
+	proposal, err := tr.buildVUserScaleProposalLocked(test, groupName, targetVUsers, now, evidence)
+	if err != nil {
 		tr.mu.Unlock()
 		return nil, err
 	}
-	tr.cancelVUserScaleRampLocked(test, groupName)
-	if currentVUsers == targetVUsers {
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := test.reservedVUsers
+	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
+	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
+	var quotaAdj runtimeQuotaAdjustment
+	if !needQuotaReserve {
+		if _, err := tr.validateVUserScaleProposalLocked(test, proposal, now, evidence); err != nil {
+			tr.mu.Unlock()
+			return nil, err
+		}
+	} else {
 		tr.mu.Unlock()
+		quotaCtx := parent
+		if quotaCtx == nil {
+			quotaCtx = context.Background()
+		}
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(quotaCtx, id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
+		if quotaErr != nil {
+			return nil, quotaErr
+		}
+		tr.mu.Lock()
+		if !tr.isExecutionLeader() {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
+			return nil, errNotExecutionLeader
+		}
+		test, ok = tr.tests[id]
+		if !ok {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
+			return nil, fmt.Errorf("test not found: %s", id)
+		}
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			return nil, err
+		}
+		if test.remoteFinalizing || test.Status != "RUNNING" {
+			floor := activeAndRampFloorVUsersLocked(test)
+			status := test.Status
+			finalizing := test.remoteFinalizing
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			if finalizing {
+				return nil, fmt.Errorf("test is finalizing and cannot be scaled")
+			}
+			return nil, fmt.Errorf("test is %s, must be RUNNING to scale", status)
+		}
+		currentVUsers, found = testGroupVUsers(test, groupName)
+		if !found {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			return nil, fmt.Errorf("group not found: %s", groupName)
+		}
+		if _, err := tr.vuserScaleProposalWithEvidenceLocked(test, groupName, targetVUsers, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			return nil, err
+		}
+	}
+	prevAdj, hasPrev := tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
+	if hasPrev && opts.rampQuotaSink != nil {
+		*opts.rampQuotaSink = mergeRuntimeQuotaAdjustments(*opts.rampQuotaSink, prevAdj)
+	}
+	if currentVUsers == targetVUsers {
+		floor := activeAndRampFloorVUsersLocked(test)
+		needShrink := floor < test.reservedVUsers
+		tr.mu.Unlock()
+		if needShrink && !opts.deferQuotaRelease {
+			adjs := []runtimeQuotaAdjustment{quotaAdj, inherited}
+			if hasPrev {
+				adjs = append(adjs, prevAdj)
+			}
+			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
+			// Floor is computed under lockTestScaleQuota; clear any stale raiseSeq so
+			// another group's intervening scale-up does not block this shrink.
+			merged.raiseSeq = 0
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(merged, floor, false)
+		}
 		return nil, nil
+	}
+
+	effectiveAdj := mergeRuntimeQuotaAdjustments(quotaAdj, inherited)
+	if hasPrev {
+		effectiveAdj = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
+	}
+	if (targetVUsers < currentVUsers || opts.deferQuotaRelease) && !effectiveAdj.applied {
+		effectiveAdj = tr.newShrinkQuotaAdjustmentLocked(test, id, 0, tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1, 0)
 	}
 
 	startedAt := time.Now()
@@ -3692,9 +4360,10 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 	}
 	ctx, cancel := context.WithCancel(parent)
 	ramp := &vuserScaleRamp{
-		cancel: cancel,
-		status: rampStatus,
-		done:   make(chan error, 1),
+		cancel:   cancel,
+		status:   rampStatus,
+		done:     make(chan error, 1),
+		quotaAdj: effectiveAdj,
 	}
 	if test.vuserScaleRamps == nil {
 		test.vuserScaleRamps = make(map[string]*vuserScaleRamp)
@@ -3704,8 +4373,16 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 	}
 	test.vuserScaleRamps[groupName] = ramp
 	test.VUserRamps[groupName] = rampStatus
+	newFloor := activeAndRampFloorVUsersLocked(test)
+	curReserved := test.reservedVUsers
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
+	if hasPrev && newFloor < curReserved && !opts.deferQuotaRelease {
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(
+			tr.newShrinkQuotaAdjustment(id, newFloor, effectiveAdj.usedPrimaryRPC, effectiveAdj.executionGeneration),
+			newFloor, false,
+		)
+	}
 
 	tr.hub.BroadcastJSON(map[string]any{
 		"type":                  "vusers_ramp_started",
@@ -3750,6 +4427,7 @@ func (tr *TestRunner) runVUserScaleRamp(ctx context.Context, ramp *vuserScaleRam
 		}
 
 		for {
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
 			err := tr.scaleVUsersNowWithAdmissionGuard(id, groupName, nextTarget, false, func(current *ManagedTest) error {
 				// Cancellation may arrive while this step waits for another group
 				// control or admission read. Check ownership at the commit boundary,
@@ -3762,6 +4440,7 @@ func (tr *TestRunner) runVUserScaleRamp(ctx context.Context, ramp *vuserScaleRam
 				}
 				return nil
 			})
+			unlockRuntimeAdj()
 			if err == nil {
 				break
 			}
@@ -4015,7 +4694,7 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 		// first hold/ramp duration while no load is running.
 		tr.mu.RLock()
 		currentTest := tr.tests[testID]
-		currentVUsers, found := testGroupVUsers(currentTest, groupName)
+		_, found := testGroupVUsers(currentTest, groupName)
 		distributed := false
 		if currentTest != nil {
 			_, distributed = tr.resolveBackend(currentTest).(initialRampReadinessProbeExecutionBackend)
@@ -4026,7 +4705,16 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 		}
 		if distributed && found {
 			for {
-				err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, currentVUsers, false, ownsRun)
+				unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+				tr.mu.RLock()
+				probeTarget, probeFound := testGroupVUsers(tr.tests[testID], groupName)
+				tr.mu.RUnlock()
+				if !probeFound {
+					unlockRuntimeAdj()
+					break
+				}
+				err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, probeTarget, false, ownsRun)
+				unlockRuntimeAdj()
 				if err == nil {
 					break
 				}
@@ -4091,7 +4779,9 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 			if !tr.waitTestRunning(ctx, testID) {
 				return
 			}
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 			ramp, err := tr.startVUserScaleRamp(ctx, testID, groupName, stage.TargetVUsers, duration)
+			unlockRuntimeAdj()
 			if err != nil {
 				slog.Warn("stage schedule scale failed", "test_id", testID, "group", groupName, "stage", index, "target_vusers", stage.TargetVUsers, "error", err)
 				return
@@ -4155,7 +4845,10 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 		if !tr.waitTestRunning(ctx, testID) {
 			return
 		}
-		if err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, 0, false, ownsRun); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, 0, false, ownsRun)
+		unlockRuntimeAdj()
+		if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 			slog.Warn("closed VUser group stop failed", "test_id", testID, "group", groupName, "error", err)
 		}
 	}
@@ -4270,10 +4963,12 @@ func (tr *TestRunner) applyStageHoldTarget(ctx context.Context, testID string, g
 		return nil
 	}
 	for {
+		unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 		tr.mu.Lock()
 		currentTest := tr.tests[testID]
 		if currentTest == nil {
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return fmt.Errorf("test not found: %s", testID)
 		}
 		if owner == nil {
@@ -4281,24 +4976,29 @@ func (tr *TestRunner) applyStageHoldTarget(ctx context.Context, testID string, g
 		}
 		if err := stillOwner(currentTest); err != nil {
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return err
 		}
 		if !runtimeGroupAcceptsStagesLocked(currentTest, groupName) {
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return context.Canceled
 		}
 		currentVUsers, found := testGroupVUsers(currentTest, groupName)
 		if found && currentVUsers == targetVUsers {
 			tr.cancelVUserScaleRampLocked(currentTest, groupName)
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return nil
 		}
 		tr.mu.Unlock()
 		if !found {
+			unlockRuntimeAdj()
 			return fmt.Errorf("group not found: %s", groupName)
 		}
 
 		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, targetVUsers, true, stillOwner)
+		unlockRuntimeAdj()
 		if err == nil {
 			return nil
 		}
@@ -4341,15 +5041,27 @@ func runtimeGroupAcceptsStagesLocked(test *ManagedTest, groupName string) bool {
 type vuserScaleAdmissionGuard func(current *ManagedTest) error
 
 func (tr *TestRunner) scaleVUsersNow(id string, groupName string, targetVUsers int, cancelExistingRamp bool) error {
-	return tr.scaleVUsersNowWithAdmissionGuard(id, groupName, targetVUsers, cancelExistingRamp, nil)
+	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, nil, ScaleVUsersOptions{})
 }
 
-// scaleVUsersNowWithAdmissionGuard lets an autonomous controller bind its
-// decision to the exact managed run state that produced it. The guard executes
-// under tr.mu after the per-group/topology control gate is acquired and
+func (tr *TestRunner) scaleVUsersNowWithOptions(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard, opts ScaleVUsersOptions) error {
+	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, guard, opts)
+}
+
+func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard) error {
+	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, guard, ScaleVUsersOptions{})
+}
+
+// scaleVUsersNowWithAdmissionGuardInternal lets an autonomous controller
+// bind its decision to the exact managed run state that produced it. The guard
+// executes under tr.mu after the per-group/topology control gate is acquired and
 // immediately before the durable VUser reservation, so a replacement run or a
 // newer topology/metrics publication cannot inherit a stale decision.
-func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard) error {
+// Quota locking (scaleQuotaMu) is acquired inside lockDistributedGroupControl
+// and scoped around reservation/ceiling mutation so lock order remains strictly
+// remoteControlGates -> scaleQuotaMu -> tr.mu and distinct groups of the same run
+// can dispatch generator scale RPCs concurrently.
+func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard, opts ScaleVUsersOptions) error {
 	tr.mu.RLock()
 	resolvedID := tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -4358,34 +5070,108 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	if err := tr.checkTestExecutionSlot(resolvedID); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	evidence, err := tr.loadRuntimeLaunchEvidence(resolvedID, now, nil)
 	if err != nil {
 		return err
 	}
 
+	var quotaAdj runtimeQuotaAdjustment
+	unlockScaleQuota := tr.lockTestScaleQuota(resolvedID)
+	quotaLocked := true
+	releaseQuotaLock := func() {
+		if quotaLocked && unlockScaleQuota != nil {
+			quotaLocked = false
+			unlockScaleQuota()
+		}
+	}
+	defer releaseQuotaLock()
+
 	tr.mu.Lock()
 	id = tr.resolveRefKeyLocked(id)
+	if err := tr.requireTestExecutionSlotLocked(tr.tests[id]); err != nil {
+		tr.mu.Unlock()
+		return err
+	}
 	if guard != nil {
 		if err := guard(tr.tests[id]); err != nil {
 			tr.mu.Unlock()
 			return err
 		}
 	}
-	reservation, err := tr.reserveVUserScaleLockedWithEvidence(id, groupName, targetVUsers, now, evidence)
+	preTest := tr.tests[id]
+	proposal, err := tr.buildVUserScaleProposalLocked(preTest, groupName, targetVUsers, now, evidence)
 	if err != nil {
 		tr.mu.Unlock()
 		return err
 	}
-	test := reservation.test
-	if cancelExistingRamp {
-		tr.cancelVUserScaleRampLocked(test, groupName)
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := preTest.reservedVUsers
+	previousWindowEnd := cloneTimePtr(preTest.CapacityWindowEndAt)
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
+	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(preTest, proposal, now)) ||
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
+	if needQuotaReserve {
+		tr.mu.Unlock()
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
+		if quotaErr != nil {
+			return quotaErr
+		}
+		tr.mu.Lock()
+		id = tr.resolveRefKeyLocked(id)
+		if err := tr.requireTestExecutionSlotLocked(tr.tests[id]); err != nil {
+			floor := activeAndRampFloorVUsersLocked(tr.tests[id])
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			return err
+		}
+		if guard != nil {
+			if err := guard(tr.tests[id]); err != nil {
+				floor := activeAndRampFloorVUsersLocked(tr.tests[id])
+				tr.mu.Unlock()
+				tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+				return err
+			}
+		}
 	}
+	reservation, err := tr.reserveVUserScaleLockedWithEvidence(id, groupName, targetVUsers, now, evidence)
+	if err != nil {
+		floor := activeAndRampFloorVUsersLocked(tr.tests[id])
+		tr.mu.Unlock()
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+		return err
+	}
+	test := reservation.test
+	var (
+		prevRampAdj    runtimeQuotaAdjustment
+		hasPrevRampAdj bool
+	)
+	if cancelExistingRamp {
+		prevRampAdj, hasPrevRampAdj = tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
+	}
+	if hasPrevRampAdj && opts.rampQuotaSink != nil {
+		*opts.rampQuotaSink = mergeRuntimeQuotaAdjustments(*opts.rampQuotaSink, prevRampAdj)
+	}
+	rollbackAdj := quotaAdj
+	if hasPrevRampAdj {
+		rollbackAdj = mergeRuntimeQuotaAdjustments(prevRampAdj, quotaAdj)
+	}
+	floorAfter := activeAndRampFloorVUsersLocked(test)
+	curReserved := test.reservedVUsers
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	totalVUsers := test.TotalVUsers
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
+	if hasPrevRampAdj && floorAfter < curReserved && !opts.deferQuotaRelease {
+		prevRampAdj.raiseSeq = 0
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(prevRampAdj, floorAfter, false)
+	}
+	releaseQuotaLock()
 
 	var scaleErr error
 	if multiEngine == nil {
@@ -4417,6 +5203,24 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 			controlErr := errors.Join(scaleErr, fmt.Errorf("rollback VUser scale reservation: %w", rollbackErr))
 			return tr.failClosedUncertainVUserScale(reservation, backend, controlErr)
 		}
+		if rollbackAdj.applied {
+			if opts.deferQuotaRelease && opts.rampQuotaSink != nil && quotaAdj.applied {
+				*opts.rampQuotaSink = mergeRuntimeQuotaAdjustments(*opts.rampQuotaSink, quotaAdj)
+			}
+			if !opts.deferQuotaRelease {
+				unlockRelQuota := tr.lockTestScaleQuota(id)
+				tr.mu.RLock()
+				floor := activeAndRampFloorVUsersLocked(tr.tests[id])
+				tr.mu.RUnlock()
+				releaseAdj := rollbackAdj
+				if hasPrevRampAdj && releaseAdj.previousReserved > floor {
+					releaseAdj.previousReserved = floor
+				}
+				releaseAdj.raiseSeq = 0
+				tr.releaseRuntimeQuotaAdjustmentBestEffort(releaseAdj, floor, false)
+				unlockRelQuota()
+			}
+		}
 		return scaleErr
 	}
 	tr.mu.Lock()
@@ -4429,6 +5233,25 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 		// back accounting after an applied scale merely because leadership was
 		// lost while the backend acknowledged it.
 		return errNotExecutionLeader
+	}
+	if !opts.deferQuotaRelease {
+		unlockShrinkQuota := tr.lockTestScaleQuota(id)
+		tr.mu.RLock()
+		curShrinkTest := tr.tests[id]
+		needShrink := curShrinkTest != nil && !isTerminalTestStatus(curShrinkTest.Status)
+		shrinkFloor := 0
+		if needShrink {
+			shrinkFloor = activeAndRampFloorVUsersLocked(curShrinkTest)
+			needShrink = shrinkFloor < curShrinkTest.reservedVUsers
+		}
+		tr.mu.RUnlock()
+		if needShrink {
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(
+				tr.newShrinkQuotaAdjustment(id, shrinkFloor, tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1, 0),
+				shrinkFloor, false,
+			)
+		}
+		unlockShrinkQuota()
 	}
 	if multiEngine == nil {
 		// A distributed goal group's cap is split by each generator's share
@@ -4471,11 +5294,12 @@ func (tr *TestRunner) failClosedUncertainVUserScale(reservation *vuserScaleReser
 	tr.refreshCapacityAdvisoryLocked(test)
 	test.Status = "STOPPING"
 	test.Error = "remote VUser state is uncertain: " + controlErr.Error()
-	persistErr := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) })
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	tr.cancelAllVUserScaleRampsLocked(test)
 	cancel := test.cancel
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
+	persistErr := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) })
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	var stopErr error
@@ -4513,7 +5337,7 @@ type vuserScaleReservation struct {
 	oldAdvisory *CapacityAdvisory
 }
 
-func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, groupName string, targetVUsers int, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
+func (tr *TestRunner) buildVUserScaleProposalLocked(test *ManagedTest, groupName string, targetVUsers int, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
 	if test == nil {
 		return nil, fmt.Errorf("test is required")
 	}
@@ -4570,17 +5394,14 @@ func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, gr
 	proposal.TotalVUsers = capacityVUsersForGroups(proposal.Groups)
 	tr.refreshCapacityAdvisoryLocked(&proposal)
 	projectQuota, quotaOK := evidence.projectQuota.quotaFor(&proposal)
-	if !quotaOK {
+	bypassMirror := tr.workerBypassesMirrorQuotaLocked(test, &proposal, now)
+	if !bypassMirror && !quotaOK {
 		return nil, fmt.Errorf("project quota evidence changed while VUser scale admission was evaluated; retry")
 	}
-	if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
-		return nil, err
-	}
-	if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(&proposal, test.ID, now, evidence); blocked {
-		return nil, fmt.Errorf("VUser scale admission blocked: %s", reason)
-	}
-	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		return nil, err
+	if quotaOK {
+		if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
+			return nil, err
+		}
 	}
 	// Persisted tests created by the normal API always carry an advisory. Some
 	// legacy/restored records (and lightweight backend adapters) predate it; do
@@ -4590,10 +5411,37 @@ func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, gr
 			return nil, err
 		}
 	}
-	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
+	return &proposal, nil
+}
+
+func (tr *TestRunner) validateVUserScaleProposalLocked(test, proposal *ManagedTest, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
+	if proposal == nil {
+		return nil, fmt.Errorf("test is required")
+	}
+	if tr.workerBypassesMirrorQuotaLocked(test, proposal, now) {
+		if blocked, reason := tr.evaluateLocalPodPlacementBlockLocked(proposal); blocked {
+			return nil, fmt.Errorf("VUser scale admission blocked: %s", reason)
+		}
+		return proposal, nil
+	}
+	if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(proposal, test.ID, now, evidence); blocked {
+		return nil, fmt.Errorf("VUser scale admission blocked: %s", reason)
+	}
+	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
 		return nil, err
 	}
-	return &proposal, nil
+	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+		return nil, err
+	}
+	return proposal, nil
+}
+
+func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, groupName string, targetVUsers int, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
+	proposal, err := tr.buildVUserScaleProposalLocked(test, groupName, targetVUsers, now, evidence)
+	if err != nil {
+		return nil, err
+	}
+	return tr.validateVUserScaleProposalLocked(test, proposal, now, evidence)
 }
 
 func capacityVUsersForGroups(groups []TestGroup) int {
@@ -4719,6 +5567,15 @@ func (tr *TestRunner) runtimeAdjustmentWindowErrorWithEvidenceLocked(test *Manag
 	return fmt.Errorf("runtime adjustment conflicts with launch window: %s", conflicts[0].Message)
 }
 
+func (tr *TestRunner) cancelVUserScaleRampTakeQuotaLocked(test *ManagedTest, groupName string) (runtimeQuotaAdjustment, bool) {
+	if test == nil || test.vuserScaleRamps == nil {
+		return runtimeQuotaAdjustment{}, false
+	}
+	adj, hasAdj := test.vuserScaleRamps[groupName].takeQuotaAdj()
+	tr.cancelVUserScaleRampLocked(test, groupName)
+	return adj, hasAdj
+}
+
 func (tr *TestRunner) cancelVUserScaleRampLocked(test *ManagedTest, groupName string) {
 	if test == nil || test.vuserScaleRamps == nil {
 		return
@@ -4751,24 +5608,41 @@ func (tr *TestRunner) cancelAllVUserScaleRampsLocked(test *ManagedTest) {
 }
 
 func (tr *TestRunner) finishVUserScaleRamp(id string, groupName string, ramp *vuserScaleRamp) {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
+	unlockQuota := tr.lockTestScaleQuota(id)
+	defer unlockQuota()
 
+	tr.mu.Lock()
 	test, ok := tr.tests[id]
-	if !ok || test.vuserScaleRamps == nil {
-		return
-	}
-	if test.vuserScaleRamps[groupName] == ramp {
-		delete(test.vuserScaleRamps, groupName)
-		if test.VUserRamps != nil {
-			delete(test.VUserRamps, groupName)
-			if len(test.VUserRamps) == 0 {
-				test.VUserRamps = nil
+	if ok && test.vuserScaleRamps != nil {
+		if test.vuserScaleRamps[groupName] == ramp {
+			delete(test.vuserScaleRamps, groupName)
+			if test.VUserRamps != nil {
+				delete(test.VUserRamps, groupName)
+				if len(test.VUserRamps) == 0 {
+					test.VUserRamps = nil
+				}
 			}
 		}
+		if len(test.vuserScaleRamps) == 0 {
+			test.vuserScaleRamps = nil
+		}
 	}
-	if len(test.vuserScaleRamps) == 0 {
-		test.vuserScaleRamps = nil
+	adj, hasAdj := ramp.takeQuotaAdj()
+	needShrink := false
+	floor := 0
+	if hasAdj && ok && test != nil && !isTerminalTestStatus(test.Status) {
+		floor = activeAndRampFloorVUsersLocked(test)
+		needShrink = floor < test.reservedVUsers
+		if needShrink && adj.previousReserved > floor {
+			adj.previousReserved = floor
+		}
+		// Recompute shrink against the live sequence so another group's ramp
+		// increase does not reject this ramp's completion release.
+		adj.raiseSeq = 0
+	}
+	tr.mu.Unlock()
+	if needShrink {
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(adj, floor, false)
 	}
 }
 
@@ -4854,31 +5728,64 @@ func (tr *TestRunner) applyResume(test *ManagedTest, multiEngine *engine.MultiGr
 	return pausable.ResumeTest(tr, test)
 }
 
-// rollbackDurationReservationLocked restores the controller's pre-adjustment
-// duration after a remote adjustment was rejected or compensated. The caller
-// holds tr.mu. A different duration means another authoritative transition has
+// rollbackDurationReservation restores the controller's pre-adjustment
+// duration after a remote adjustment was rejected or compensated, persisting
+// off tr.mu. A different duration means another authoritative transition has
 // already superseded this request and must not be overwritten.
-func (tr *TestRunner) rollbackDurationReservationLocked(test *ManagedTest, appliedDuration, oldDuration time.Duration, oldDurationStr string, oldAdvisory *CapacityAdvisory) error {
+func (tr *TestRunner) rollbackDurationReservation(test *ManagedTest, appliedDuration, oldDuration time.Duration, oldDurationStr string, oldAdvisory *CapacityAdvisory, oldWindowEnd *time.Time, quotaAdj runtimeQuotaAdjustment) error {
+	if test == nil {
+		return nil
+	}
+	tr.mu.Lock()
+	if tr.tests[test.ID] != test {
+		tr.mu.Unlock()
+		return nil
+	}
 	test.durationAdjustmentPrevious = 0
 	if test.Duration != appliedDuration {
+		tr.mu.Unlock()
 		return nil
 	}
 	currentDuration := test.Duration
 	currentDurationStr := test.DurationStr
 	currentAdvisory := cloneCapacityAdvisory(test.CapacityAdvisory)
+	currentWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
 	test.Duration = oldDuration
 	test.DurationStr = oldDurationStr
 	test.CapacityAdvisory = cloneCapacityAdvisory(oldAdvisory)
-	if err := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) }); err != nil {
-		test.Duration = currentDuration
-		test.DurationStr = currentDurationStr
-		test.CapacityAdvisory = currentAdvisory
+	test.CapacityWindowEndAt = cloneTimePtr(oldWindowEnd)
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	floorVUsers := activeAndRampFloorVUsersLocked(test)
+	tr.mu.Unlock()
+
+	if err := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) }); err != nil {
+		tr.mu.Lock()
+		if tr.tests[test.ID] == test && test.Duration == oldDuration {
+			test.Duration = currentDuration
+			test.DurationStr = currentDurationStr
+			test.CapacityAdvisory = currentAdvisory
+			test.CapacityWindowEndAt = currentWindowEnd
+		}
+		tr.mu.Unlock()
 		return err
+	}
+	if quotaAdj.applied {
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floorVUsers, true)
 	}
 	return nil
 }
 
 func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error {
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
+	return tr.adjustDurationInternal(id, newDuration)
+}
+
+func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duration) error {
 	if err := tr.rejectIterationControl(id); err != nil {
 		return err
 	}
@@ -4895,8 +5802,13 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	defer unlockControl()
 	unlockTopology := tr.lockDistributedTopologyReadControl(id)
 	defer unlockTopology()
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
+	}
+	if err := tr.checkTestExecutionSlot(id); err != nil {
+		return err
 	}
 
 	if newDuration <= 0 {
@@ -4911,56 +5823,117 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 		return err
 	}
 
+	buildProposalLocked := func(test *ManagedTest) (*ManagedTest, error) {
+		if test.remoteFinalizing {
+			return nil, fmt.Errorf("test is finalizing and cannot adjust duration")
+		}
+		if test.Status != "RUNNING" {
+			return nil, fmt.Errorf("test is %s, must be RUNNING to adjust duration", test.Status)
+		}
+		if err := tr.distributedActivationErrorLocked(test); err != nil {
+			return nil, err
+		}
+		proposal := *test
+		proposal.Groups = append([]TestGroup(nil), test.Groups...)
+		proposal.Duration = newDuration
+		proposal.DurationStr = newDuration.String()
+		tr.refreshCapacityAdvisoryLocked(&proposal)
+		projectQuota, quotaOK := evidence.projectQuota.quotaFor(&proposal)
+		bypassMirror := tr.workerBypassesMirrorQuotaLocked(test, &proposal, now)
+		if !bypassMirror && !quotaOK {
+			return nil, fmt.Errorf("project quota evidence changed while duration admission was evaluated; retry")
+		}
+		if quotaOK {
+			if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
+				return nil, err
+			}
+		}
+		if test.CapacityAdvisory != nil {
+			if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+				return nil, err
+			}
+		}
+		return &proposal, nil
+	}
+
+	var quotaAdj runtimeQuotaAdjustment
 	tr.mu.Lock()
 	test, ok := tr.tests[id]
 	if !ok {
 		tr.mu.Unlock()
 		return fmt.Errorf("test not found: %s", id)
 	}
-	status := test.Status
-	finalizing := test.remoteFinalizing
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.Unlock()
+		return err
+	}
 	oldDuration := test.Duration
 	oldDurationStr := test.DurationStr
 	oldAdvisory := cloneCapacityAdvisory(test.CapacityAdvisory)
-	if finalizing {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is finalizing and cannot adjust duration")
-	}
-	if status != "RUNNING" {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is %s, must be RUNNING to adjust duration", status)
-	}
-	if err := tr.distributedActivationErrorLocked(test); err != nil {
+	proposal, err := buildProposalLocked(test)
+	if err != nil {
 		tr.mu.Unlock()
 		return err
 	}
-	proposal := *test
-	proposal.Groups = append([]TestGroup(nil), test.Groups...)
-	proposal.Duration = newDuration
-	proposal.DurationStr = newDuration.String()
-	tr.refreshCapacityAdvisoryLocked(&proposal)
-	projectQuota, quotaOK := evidence.projectQuota.quotaFor(&proposal)
-	if !quotaOK {
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := test.reservedVUsers
+	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	windowExtended := targetWindowEnd != nil && ((previousWindowEnd == nil && newDuration > oldDuration) || (previousWindowEnd != nil && targetWindowEnd.After(*previousWindowEnd)))
+	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
+	if needQuotaReserve {
 		tr.mu.Unlock()
-		return fmt.Errorf("project quota evidence changed while duration admission was evaluated; retry")
-	}
-	if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
-		tr.mu.Unlock()
-		return err
-	}
-	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		tr.mu.Unlock()
-		return err
-	}
-	if test.CapacityAdvisory != nil {
-		if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
+		if quotaErr != nil {
+			return quotaErr
+		}
+		tr.mu.Lock()
+		if !tr.isExecutionLeader() {
 			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
+			return errNotExecutionLeader
+		}
+		test, ok = tr.tests[id]
+		if !ok {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
+			return fmt.Errorf("test not found: %s", id)
+		}
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			return err
+		}
+		oldDuration = test.Duration
+		oldDurationStr = test.DurationStr
+		oldAdvisory = cloneCapacityAdvisory(test.CapacityAdvisory)
+		proposal, err = buildProposalLocked(test)
+		if err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			test.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return err
 		}
 	}
-	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		tr.mu.Unlock()
-		return err
+	if !tr.workerBypassesMirrorQuotaLocked(test, proposal, now) {
+		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			test.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			return err
+		}
+		if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			test.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			return err
+		}
 	}
 	test.Duration = newDuration
 	test.DurationStr = newDuration.String()
@@ -4970,17 +5943,25 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	} else {
 		test.CapacityAdvisory = nil
 	}
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.Duration = oldDuration
-		test.DurationStr = oldDurationStr
-		test.CapacityAdvisory = oldAdvisory
-		tr.mu.Unlock()
-		return fmt.Errorf("persist duration reservation: %w", err)
-	}
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	floorAfter := activeAndRampFloorVUsersLocked(test)
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
+	if err := tr.persistPreparedManagedTestRecordSave(recordSnap); err != nil {
+		tr.mu.Lock()
+		if cur := tr.tests[id]; cur == test && cur.Duration == newDuration {
+			cur.Duration = oldDuration
+			cur.DurationStr = oldDurationStr
+			cur.CapacityAdvisory = oldAdvisory
+			cur.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
+			cur.durationAdjustmentPrevious = 0
+		}
+		tr.mu.Unlock()
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floorAfter, true)
+		return fmt.Errorf("persist duration reservation: %w", err)
+	}
 	if err := tr.applyDurationAdjustment(test, multiEngine, backend, newDuration); err != nil {
 		var uncertain *distributedDurationUncertainError
 		if errors.As(err, &uncertain) {
@@ -4993,10 +5974,7 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 			}
 			return tr.failClosedUncertainDurationAdjustment(test, backend, reserveDuration, err)
 		}
-		tr.mu.Lock()
-		rollbackErr := tr.rollbackDurationReservationLocked(test, newDuration, oldDuration, oldDurationStr, oldAdvisory)
-		tr.mu.Unlock()
-		if rollbackErr != nil {
+		if rollbackErr := tr.rollbackDurationReservation(test, newDuration, oldDuration, oldDurationStr, oldAdvisory, previousWindowEnd, quotaAdj); rollbackErr != nil {
 			controlErr := errors.Join(err, fmt.Errorf("rollback duration reservation: %w", rollbackErr))
 			reserveDuration := max(oldDuration, newDuration)
 			return tr.failClosedUncertainDurationAdjustment(test, backend, reserveDuration, controlErr)
@@ -5011,7 +5989,7 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	tr.mu.Lock()
 	lostLeadership := !tr.isExecutionLeader()
 	currentStatus := test.Status
-	finalizing = test.remoteFinalizing
+	finalizing := test.remoteFinalizing
 	if !lostLeadership && currentStatus == "RUNNING" && !finalizing {
 		test.durationAdjustmentPrevious = 0
 		tr.mu.Unlock()
@@ -5048,10 +6026,7 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 			// leader must not rewrite it after its remote compensation succeeds.
 			return stateErr
 		}
-		tr.mu.Lock()
-		rollbackErr := tr.rollbackDurationReservationLocked(test, newDuration, oldDuration, oldDurationStr, oldAdvisory)
-		tr.mu.Unlock()
-		if rollbackErr != nil {
+		if rollbackErr := tr.rollbackDurationReservation(test, newDuration, oldDuration, oldDurationStr, oldAdvisory, previousWindowEnd, quotaAdj); rollbackErr != nil {
 			return errors.Join(stateErr, fmt.Errorf("rollback duration reservation: %w", rollbackErr))
 		}
 		return stateErr
@@ -5080,11 +6055,12 @@ func (tr *TestRunner) failClosedUncertainDurationAdjustment(test *ManagedTest, b
 	tr.refreshCapacityAdvisoryLocked(test)
 	test.Status = "STOPPING"
 	test.Error = "remote duration state is uncertain: " + controlErr.Error()
-	persistErr := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) })
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	tr.cancelAllVUserScaleRampsLocked(test)
 	cancel := test.cancel
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
+	persistErr := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) })
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	var stopErr error
@@ -5116,6 +6092,7 @@ func (tr *TestRunner) PauseTest(id string) error {
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -5135,6 +6112,10 @@ func (tr *TestRunner) PauseTest(id string) error {
 	if !ok {
 		tr.mu.RUnlock()
 		return fmt.Errorf("test not found: %s", id)
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.RUnlock()
+		return err
 	}
 	status := test.Status
 	finalizing := test.remoteFinalizing
@@ -5198,10 +6179,15 @@ func (tr *TestRunner) PauseTest(id string) error {
 	test.Status = "PAUSED"
 	test.PausedAt = &pausedAt
 	test.earlyStopBreachStartedAt = nil
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.Status = "RUNNING"
-		test.PausedAt = nil
-		test.earlyStopBreachStartedAt = previousEarlyStopBreachStartedAt
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	tr.mu.Unlock()
+	if err := tr.persistPreparedManagedTestRecordSave(recordSnap); err != nil {
+		tr.mu.Lock()
+		if cur := tr.tests[id]; cur == test && cur.Status == "PAUSED" {
+			cur.Status = "RUNNING"
+			cur.PausedAt = nil
+			cur.earlyStopBreachStartedAt = previousEarlyStopBreachStartedAt
+		}
 		tr.mu.Unlock()
 		if rollbackErr := tr.applyResume(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("persist paused test state: %w", err), fmt.Errorf("resume backend after persistence failure: %w", rollbackErr))
@@ -5209,6 +6195,7 @@ func (tr *TestRunner) PauseTest(id string) error {
 		}
 		return fmt.Errorf("persist paused test state: %w", err)
 	}
+	tr.mu.Lock()
 	if test.LiveMetrics != nil {
 		updated := cloneLiveMetrics(test.LiveMetrics)
 		updated.ActiveVUsers = 0
@@ -5231,6 +6218,12 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -5241,8 +6234,13 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	defer unlockControl()
 	unlockTopology := tr.lockDistributedTopologyReadControl(id)
 	defer unlockTopology()
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
+	}
+	if err := tr.checkTestExecutionSlot(id); err != nil {
+		return err
 	}
 	now := time.Now().UTC()
 	evidence, err := tr.loadRuntimeLaunchEvidence(id, now, func(test *ManagedTest) {
@@ -5267,65 +6265,127 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		return err
 	}
 
+	buildResumeProposalLocked := func(test *ManagedTest) (*ManagedTest, time.Duration, error) {
+		if test.remoteFinalizing {
+			return nil, 0, fmt.Errorf("test is finalizing and cannot be resumed")
+		}
+		if !testexec.AllowsLifecycleControl(test.Status, testexec.ControlResume) {
+			return nil, 0, fmt.Errorf("test is %s, must be PAUSED to resume", test.Status)
+		}
+		if err := tr.distributedActivationErrorLocked(test); err != nil {
+			return nil, 0, err
+		}
+		pausedAt := now
+		if test.PausedAt != nil && !test.PausedAt.IsZero() {
+			pausedAt = test.PausedAt.UTC()
+		}
+		if test.StartedAt != nil && pausedAt.Before(test.StartedAt.UTC()) {
+			pausedAt = test.StartedAt.UTC()
+		}
+		pauseDelta := now.Sub(pausedAt)
+		if pauseDelta < 0 {
+			pauseDelta = 0
+		}
+		proposal := *test
+		proposal.Groups = append([]TestGroup(nil), test.Groups...)
+		proposal.Status = "RUNNING"
+		proposal.CumulativePause += pauseDelta
+		proposal.PausedAt = nil
+		tr.refreshCapacityAdvisoryLocked(&proposal)
+		if test.CapacityAdvisory != nil {
+			if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+				return nil, 0, err
+			}
+		}
+		return &proposal, pauseDelta, nil
+	}
+
+	var quotaAdj runtimeQuotaAdjustment
 	tr.mu.Lock()
 	test, ok := tr.tests[id]
 	if !ok {
 		tr.mu.Unlock()
 		return fmt.Errorf("test not found: %s", id)
 	}
-	status := test.Status
-	finalizing := test.remoteFinalizing
-	if finalizing {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is finalizing and cannot be resumed")
-	}
-	if !testexec.AllowsLifecycleControl(status, testexec.ControlResume) {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is %s, must be PAUSED to resume", status)
-	}
-	if err := tr.distributedActivationErrorLocked(test); err != nil {
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
 		tr.mu.Unlock()
 		return err
 	}
-	pausedAt := now
-	if test.PausedAt != nil && !test.PausedAt.IsZero() {
-		pausedAt = test.PausedAt.UTC()
-	}
-	if test.StartedAt != nil && pausedAt.Before(test.StartedAt.UTC()) {
-		pausedAt = test.StartedAt.UTC()
-	}
-	pauseDelta := now.Sub(pausedAt)
-	if pauseDelta < 0 {
-		pauseDelta = 0
-	}
-	proposal := *test
-	proposal.Groups = append([]TestGroup(nil), test.Groups...)
-	proposal.Status = "RUNNING"
-	proposal.CumulativePause += pauseDelta
-	proposal.PausedAt = nil
-	tr.refreshCapacityAdvisoryLocked(&proposal)
-	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
+	proposal, pauseDelta, err := buildResumeProposalLocked(test)
+	if err != nil {
 		tr.mu.Unlock()
 		return err
 	}
-	if test.CapacityAdvisory != nil {
-		if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := test.reservedVUsers
+	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	windowExtended := targetWindowEnd != nil && (previousWindowEnd == nil || targetWindowEnd.After(*previousWindowEnd))
+	needQuotaReserve := pauseDelta > 0 && ((tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended)))
+	if needQuotaReserve {
+		tr.mu.Unlock()
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
+		if quotaErr != nil {
+			return quotaErr
+		}
+		tr.mu.Lock()
+		if !tr.isExecutionLeader() {
 			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, windowExtended)
+			return errNotExecutionLeader
+		}
+		test, ok = tr.tests[id]
+		if !ok {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, windowExtended)
+			return fmt.Errorf("test not found: %s", id)
+		}
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+			return err
+		}
+		proposal, pauseDelta, err = buildResumeProposalLocked(test)
+		if err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 			return err
 		}
 	}
-	if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(&proposal, test.ID, now, evidence); blocked {
-		tr.mu.Unlock()
-		return fmt.Errorf("resume admission blocked: %s", reason)
-	}
-	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		tr.mu.Unlock()
-		return err
+	if !tr.workerBypassesMirrorQuotaLocked(test, proposal, now) {
+		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+			return err
+		}
+		if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(proposal, test.ID, now, evidence); blocked {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+			return fmt.Errorf("resume admission blocked: %s", reason)
+		}
+		if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+			return err
+		}
 	}
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	tr.mu.Unlock()
 	if err := tr.applyResume(test, multiEngine, backend); err != nil {
+		if quotaAdj.applied {
+			tr.mu.RLock()
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.RUnlock()
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+		}
 		var uncertain *distributedPauseUncertainError
 		if errors.As(err, &uncertain) {
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, err)
@@ -5335,7 +6395,11 @@ func (tr *TestRunner) ResumeTest(id string) error {
 
 	tr.mu.Lock()
 	if !tr.isExecutionLeader() {
+		floor := activeAndRampFloorVUsersLocked(test)
 		tr.mu.Unlock()
+		if quotaAdj.applied {
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+		}
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(errNotExecutionLeader, fmt.Errorf("pause backend after leadership loss: %w", rollbackErr))
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, controlErr)
@@ -5345,7 +6409,11 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	if test.Status != "PAUSED" || test.remoteFinalizing {
 		currentStatus := test.Status
 		finalizing := test.remoteFinalizing
+		floor := activeAndRampFloorVUsersLocked(test)
 		tr.mu.Unlock()
+		if quotaAdj.applied {
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+		}
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("test changed while resume was being applied"), fmt.Errorf("pause backend: %w", rollbackErr))
 			if currentStatus == "RUNNING" || currentStatus == "PAUSED" {
@@ -5365,18 +6433,27 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	test.PausedAt = nil
 	test.CumulativePause = proposal.CumulativePause
 	refreshRuntimeGroupEffectiveEndsLocked(test, calendarTestStart(test))
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.Status = "PAUSED"
-		test.PausedAt = previousPausedAt
-		test.CumulativePause = previousCumulativePause
-		test.Groups = previousGroups
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	floorAfter := activeAndRampFloorVUsersLocked(test)
+	tr.mu.Unlock()
+
+	if err := tr.persistPreparedManagedTestRecordSave(recordSnap); err != nil {
+		tr.mu.Lock()
+		if cur := tr.tests[id]; cur == test && cur.Status == "RUNNING" {
+			cur.Status = "PAUSED"
+			cur.PausedAt = previousPausedAt
+			cur.CumulativePause = previousCumulativePause
+			cur.Groups = previousGroups
+		}
 		tr.mu.Unlock()
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floorAfter, true)
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("persist resumed test state: %w", err), fmt.Errorf("pause backend after persistence failure: %w", rollbackErr))
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, controlErr)
 		}
 		return fmt.Errorf("persist resumed test state: %w", err)
 	}
+	tr.mu.Lock()
 	// Goal-control timestamps are wall-clock instants. Shift them by the
 	// completed pause so breach windows and scale cooldowns advance only on the
 	// run's active clock; otherwise the first post-resume sample can stop or
@@ -5415,12 +6492,13 @@ func (tr *TestRunner) failClosedUncertainPauseControl(test *ManagedTest, expecte
 	}
 	test.Status = "STOPPING"
 	test.Error = "pause/resume state is uncertain: " + controlErr.Error()
-	persistErr := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) })
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	tr.cancelAllVUserScaleRampsLocked(test)
 	cancel := test.cancel
 	multiEngine := test.multiEngine
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
+	persistErr := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) })
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	var stopErr error
@@ -5826,11 +6904,176 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 	if err != nil {
 		return
 	}
-	tr.mu.RLock()
+	tr.mu.Lock()
 	current := tr.tests[test.ID]
+	var pendingGrant *executeStartGrantRequest
+	if current == test && test.pendingRemoteGrant != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
+		pendingGrant = test.pendingRemoteGrant
+		test.pendingRemoteGrant = nil
+	}
+	if pendingGrant != nil {
+		tr.mu.Unlock()
+		if !tr.executionLeaseTermCurrent(leaseTerm) {
+			unlockLifecycle()
+			return
+		}
+		unlockLifecycle()
+		excludedSlots := map[int]bool{}
+		slotZeroState := func() (bool, error) {
+			tr.mu.RLock()
+			cur := tr.tests[test.ID]
+			localPodBlocked := cur != nil
+			if localPodBlocked {
+				localPodBlocked, _ = tr.evaluateLocalPodPlacementBlockLocked(cur)
+			}
+			tr.mu.RUnlock()
+			return localPodBlocked, tr.startGeneratorAvailabilityErrorFor(test.ID)
+		}
+		slotZeroBlocked := func() bool {
+			localPodBlocked, gateErr := slotZeroState()
+			return localPodBlocked || gateErr != nil
+		}
+		if slotZeroBlocked() {
+			excludedSlots[0] = true
+		}
+		var (
+			dispatchErr         error
+			transitionedPending bool
+		)
+		sourceScheduleID := strings.TrimSpace(pendingGrant.ExcludeScheduleID)
+		if sourceScheduleID == "" {
+			sourceScheduleID, _ = tr.scenarioScheduleIDForTest(test.ID)
+		}
+		fallbackOpts := StartTestOptions{
+			SkipLaunchWindowPreflight:   pendingGrant.SkipLaunchWindowPreflight,
+			OverrideCapacityShortfall:   pendingGrant.OverrideCapacityShortfall,
+			OverrideScriptShakeoutError: pendingGrant.OverrideScriptShakeoutError,
+			excludeScheduleID:           sourceScheduleID,
+			actor:                       pendingGrant.Actor,
+		}
+		pinnedSlot, pinErr := tr.resolveTestSlotConstraint(test.ID)
+		canLeaveZero := pinErr != nil || canLeavePrimarySlotZero(pinnedSlot, tr.effectiveScaleOutMaxSlots())
+		for {
+			retryOther, err := tr.dispatchRemoteStartGrantWithFallback(context.Background(), pendingGrant, leaseTerm, func(refusedSlot int) bool {
+				excludedSlots[refusedSlot] = true
+				localZeroBlocked, gateZeroErr := slotZeroState()
+				if !excludedSlots[0] && (localZeroBlocked || gateZeroErr != nil) {
+					excludedSlots[0] = true
+				}
+				retrySel, retryErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, (gateZeroErr != nil && !localZeroBlocked) || !canLeaveZero)
+				return retryErr == nil && retrySel.Candidate != nil
+			})
+			if !retryOther {
+				dispatchErr = err
+				break
+			}
+			pendingGrant = nil
+			var nextGrant *executeStartGrantRequest
+			dispatchedSlotZero := false
+			for {
+				localZeroBlocked, gateZeroErr := slotZeroState()
+				if !excludedSlots[0] && (localZeroBlocked || gateZeroErr != nil) {
+					excludedSlots[0] = true
+				}
+				altSel, altErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, (gateZeroErr != nil && !localZeroBlocked) || !canLeaveZero)
+				if altErr != nil {
+					dispatchErr = altErr
+					break
+				}
+				if altSel.Candidate == nil {
+					if localZeroBlocked && gateZeroErr == nil {
+						if canLeavePrimarySlotZero(altSel.PinnedSlot, tr.effectiveScaleOutMaxSlots()) {
+							if altSel.ControllerCapacityWait || altSel.AllCandidatesInBackoff {
+								intended := altSel.IntendedSlot
+								if intended < 1 {
+									intended = 1
+								}
+								if markErr := tr.markTestWaitingForControllerCapacity(test.ID, intended, &leaseTerm); markErr != nil {
+									dispatchErr = markErr
+								} else {
+									transitionedPending = true
+									if altSel.AllCandidatesInGeneratorBackoff {
+										tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+									}
+								}
+								break
+							}
+						} else {
+							dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, fallbackOpts, &leaseTerm)
+							dispatchedSlotZero = true
+							break
+						}
+					}
+					dispatchErr = errNoUsableGenerator
+					break
+				}
+				if altSel.Candidate.Slot == 0 {
+					if slotZeroBlocked() {
+						excludedSlots[0] = true
+						continue
+					}
+					dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, fallbackOpts, &leaseTerm)
+					dispatchedSlotZero = true
+					break
+				}
+				candidateGrant, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), test.ID, *altSel.Candidate, fallbackOpts, leaseTerm)
+				if grantErr != nil || candidateGrant == nil {
+					dispatchErr = grantErr
+					if grantErr == nil && candidateGrant == nil {
+						transitionedPending = true
+					}
+					break
+				}
+				nextGrant = candidateGrant
+				break
+			}
+			if nextGrant == nil || dispatchedSlotZero {
+				break
+			}
+			pendingGrant = nextGrant
+		}
+		if dispatchErr != nil {
+			if isRetryableScheduledRemoteRefusal(dispatchErr) {
+				tr.mu.Lock()
+				latest := tr.tests[test.ID]
+				if latest == test && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
+					ps := managedTestEffectivePlacementState(latest)
+					if ps == "unbound" || ps == "bound_idle" {
+						if pErr := tr.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason(latest.ID, dispatchErr.Error()), &leaseTerm); pErr == nil {
+							transitionedPending = true
+						}
+					}
+				}
+				tr.mu.Unlock()
+			} else {
+				var gateErr *ScriptShakeoutGateError
+				if !errors.As(dispatchErr, &gateErr) && !errors.Is(dispatchErr, errNotExecutionLeader) {
+					tr.mu.Lock()
+					expectedFailStatus := ""
+					if latest := tr.tests[test.ID]; latest != nil && latest == test {
+						switch strings.ToUpper(strings.TrimSpace(latest.Status)) {
+						case "QUEUED":
+							expectedFailStatus = "QUEUED"
+						case "PENDING":
+							expectedFailStatus = "PENDING"
+						}
+					}
+					if expectedFailStatus != "" {
+						_, _ = tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, time.Now().UTC(), "remote worker refused scheduled start: "+dispatchErr.Error(), expectedFailStatus, &leaseTerm)
+					}
+					tr.mu.Unlock()
+				}
+			}
+		}
+		tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(test.ID, dispatchErr, leaseTerm)
+		if transitionedPending {
+			tr.ReconcilePendingTests()
+		}
+		return
+	}
 	startable := current == test && test.executionGeneration == leaseTerm.generation &&
 		test.executionCtx != nil && test.executionCtx.Err() == nil
-	tr.mu.RUnlock()
+	tr.mu.Unlock()
 	if !startable || !tr.executionLeaseTermCurrent(leaseTerm) {
 		unlockLifecycle()
 		return
@@ -5986,7 +7229,9 @@ func applyGoalControllerUpdateWithScaler(tr *TestRunner, test *ManagedTest, live
 		if preferProvidedScaler && scaleVUsers != nil {
 			err = scaleVUsers(group.Name, target)
 		} else if managed {
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(test.ID)
 			err = tr.scaleVUsersNow(test.ID, group.Name, target, false)
+			unlockRuntimeAdj()
 		} else if scaleVUsers != nil {
 			err = scaleVUsers(group.Name, target)
 		} else {
@@ -6223,18 +7468,59 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 		tr.mu.Unlock()
 		return nil
 	}
-	if err := tr.persistStoredTestStatus(test.ID, test.executionFence, "FAILED", &now, message); err != nil {
-		tr.mu.Unlock()
+	if err := tr.persistStoredTerminalTestStatus(test, "FAILED", &now, message); err != nil {
 		if isStoredTestTransitionCancelled(err) {
-			// A successor deleted the durable row while this stale startup path was
-			// finishing. Do not recreate local terminal side effects or retry it.
+			// A successor deleted or fenced the durable row while this stale startup
+			// path was finishing. Clear process-local claims and either evict the deleted
+			// tombstone or converge from the durable store.
+			if test.cancel != nil {
+				test.cancel()
+			}
+			test.cancel = nil
+			test.executionCtx = nil
+			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
+			if errors.Is(err, errStoredTestMissing) {
+				tr.evictMissingManagedTestIdentityLocked(test.ID, test)
+				tr.mu.Unlock()
+				return nil
+			}
+			testID := test.ID
+			tr.mu.Unlock()
+			tr.refreshTestProjectionFromStore(testID)
 			return nil
 		}
+		shouldRetry := durableBackgroundRetryable(err)
+		var retryTerms []executionLeaseTerm
+		if shouldRetry && tr.durableExecutionFence && test.executionFence != "" && test.executionGeneration > 0 {
+			retryTerms = []executionLeaseTerm{{
+				ownerID:    test.executionFence,
+				generation: test.executionGeneration,
+			}}
+		}
+		if !shouldRetry {
+			if test.cancel != nil {
+				test.cancel()
+			}
+			test.cancel = nil
+			test.executionCtx = nil
+			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
+		}
+		tr.mu.Unlock()
 		retryErr := fmt.Errorf("persist pre-run test failure: %w", err)
 		slog.Error("failed to persist pre-run test failure; terminal side effects deferred", "test_id", test.ID, "error", retryErr)
-		tr.enqueueTerminalRetry(test.ID, "FAILED before run", func() error {
-			return tr.failTestBeforeRun(test, message)
-		})
+		if shouldRetry {
+			tr.enqueuePreRunFailureRetryForTerms(test, message, retryTerms)
+		}
 		return retryErr
 	}
 	test.Status = "FAILED"
@@ -6245,18 +7531,23 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	test.EndedAt = &now
 	test.cancel = nil
 	test.executionCtx = nil
+	tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, "INITIALIZING", true)
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()
+	tr.closeTerminalArchivePlacementWindowIfResolved(eventSnapshot.ID)
 	tr.finishLiveTables(test, "FAILED")
-	releaseErr := tr.releaseCapacityReservationForTerminalStatus(test.ID, "FAILED")
-	if releaseErr != nil && test.TimeslotID != nil {
-		tr.enqueueCapacityReservationReleaseRetry(test.ID, strings.TrimSpace(*test.TimeslotID))
+	releaseErr := tr.releaseCapacityReservationForTerminalStatus(eventSnapshot.ID, "FAILED")
+	if releaseErr != nil && eventSnapshot.TimeslotID != nil {
+		tr.enqueueCapacityReservationReleaseRetry(eventSnapshot.ID, strings.TrimSpace(*eventSnapshot.TimeslotID))
 	}
 	tr.broadcastEvent("test_failed", eventSnapshot)
 	tr.promotePendingTests()
-	if err := tr.advanceExecutionPlanForTest(test, "FAILED"); err != nil {
-		slog.Error("failed to durably advance execution plan after pre-run failure", "test_id", test.ID, "error", err)
+	if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+		tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
+	}
+	if err := tr.advanceExecutionPlanForTest(eventSnapshot, "FAILED"); err != nil {
+		slog.Error("failed to durably advance execution plan after pre-run failure", "test_id", eventSnapshot.ID, "error", err)
 		return errors.Join(releaseErr, err)
 	}
 	return releaseErr
@@ -6299,6 +7590,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	if test != nil {
 		tr.finishLiveTables(test, finalStatus)
 	}
+	keepWindowForArchive := archiveRecord == nil && test != nil && tr.hasOpenInitialArchiveWindow(test.ID)
 	tr.mu.Lock()
 	if test == nil || tr.tests[test.ID] != test {
 		tr.mu.Unlock()
@@ -6315,23 +7607,53 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		tr.recordLocalArchiveFailure(test)
 		return nil
 	}
-	if err := tr.persistStoredTestStatus(test.ID, test.executionFence, finalStatus, &endTime, finalError); err != nil {
+	if err := tr.persistStoredTerminalTestStatus(test, finalStatus, &endTime, finalError); err != nil {
 		if isStoredTestTransitionCancelled(err) {
 			// Deletion is a durable tombstone. Treat it as cancellation of this stale
-			// completion, not as a successful terminal commit. Drop only this
-			// process-local claim before reload convergence; the row identity is still
-			// protected by tr.mu and the caller's exact ManagedTest pointer check above.
+			// completion, not as a successful terminal commit. Drop this process-local
+			// claim and either evict the deleted tombstone or refresh from the durable store.
 			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
+			if errors.Is(err, errStoredTestMissing) {
+				tr.evictMissingManagedTestIdentityLocked(test.ID, test)
+				tr.mu.Unlock()
+				return nil
+			}
+			testID := test.ID
 			tr.mu.Unlock()
+			tr.refreshTestProjectionFromStore(testID)
 			return nil
+		}
+		shouldRetry := durableBackgroundRetryable(err)
+		var retryTerms []executionLeaseTerm
+		if shouldRetry && tr.durableExecutionFence && test.executionFence != "" && test.executionGeneration > 0 {
+			retryTerms = []executionLeaseTerm{{
+				ownerID:    test.executionFence,
+				generation: test.executionGeneration,
+			}}
+		}
+		if !shouldRetry {
+			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
 		}
 		tr.mu.Unlock()
 		retryErr := fmt.Errorf("persist terminal test state: %w", err)
 		slog.Error("failed to persist terminal test state; terminal side effects deferred", "test_id", test.ID, "status", finalStatus, "error", retryErr)
-		tr.enqueueTestCompletionRetry(test, finalStatus, endTime, finalError, archiveRecord)
+		if shouldRetry {
+			tr.enqueueTestCompletionRetryWithPendingPromotionForTerms(test, finalStatus, endTime, finalError, archiveRecord, promotePending, retryTerms)
+		}
 		return retryErr
 	}
 	tr.cancelAllVUserScaleRampsLocked(test)
+	prevStatus := test.Status
 	test.Status = finalStatus
 	test.PendingSince = nil
 	test.PendingReason = ""
@@ -6340,6 +7662,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	test.EndedAt = &endTime
 	test.cancel = nil
 	test.executionCtx = nil
+	ownerSlotChanged := tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, prevStatus, keepWindowForArchive)
 	releasePassiveOperationTokenLocked(test)
 	clearDistributedRunSecretSnapshotsLocked(test)
 	// A local run's archive is published before the run is terminal in
@@ -6355,9 +7678,18 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		}
 	}
 	terminalSnapshot := buildRunLiveStateSnapshotLocked(test, endTime)
+	if finalStatus == "ABORTED" {
+		test.abortNotified = true
+	}
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()
+	if ownerSlotChanged {
+		tr.notifyFanoutStateChanged()
+	}
+	if keepWindowForArchive {
+		tr.closeTerminalArchivePlacementWindowIfResolved(test.ID)
+	}
 	if announceArchive {
 		tr.notifyArchiveAttached(test.ID)
 	}
@@ -6368,18 +7700,21 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		}
 	}
 	tr.cacheRunSnapshot(terminalSnapshot)
-	releaseErr := tr.releaseCapacityReservationForTerminalStatus(test.ID, finalStatus)
-	if releaseErr != nil && test.TimeslotID != nil {
-		tr.enqueueCapacityReservationReleaseRetry(test.ID, strings.TrimSpace(*test.TimeslotID))
+	releaseErr := tr.releaseCapacityReservationForTerminalStatus(eventSnapshot.ID, finalStatus)
+	if releaseErr != nil && eventSnapshot.TimeslotID != nil {
+		tr.enqueueCapacityReservationReleaseRetry(eventSnapshot.ID, strings.TrimSpace(*eventSnapshot.TimeslotID))
 	}
-	tr.captureUsageSnapshotForTerminalRun(test.ID, test.ProjectID)
+	tr.captureUsageSnapshotForTerminalRun(eventSnapshot.ID, eventSnapshot.ProjectID)
 	if finalStatus == "FAILED" {
 		tr.broadcastEvent("test_failed", eventSnapshot)
 		if promotePending {
 			tr.promotePendingTests()
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+				tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
+			}
 		}
-		if err := tr.advanceExecutionPlanForTest(test, finalStatus); err != nil {
-			slog.Error("failed to durably advance execution plan after terminal test failure", "test_id", test.ID, "error", err)
+		if err := tr.advanceExecutionPlanForTest(eventSnapshot, finalStatus); err != nil {
+			slog.Error("failed to durably advance execution plan after terminal test failure", "test_id", eventSnapshot.ID, "error", err)
 			return errors.Join(releaseErr, err)
 		}
 		return releaseErr
@@ -6391,9 +7726,12 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	}
 	if promotePending {
 		tr.promotePendingTests()
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+			tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
+		}
 	}
-	if err := tr.advanceExecutionPlanForTest(test, finalStatus); err != nil {
-		slog.Error("failed to durably advance execution plan after terminal test completion", "test_id", test.ID, "error", err)
+	if err := tr.advanceExecutionPlanForTest(eventSnapshot, finalStatus); err != nil {
+		slog.Error("failed to durably advance execution plan after terminal test completion", "test_id", eventSnapshot.ID, "error", err)
 		return errors.Join(releaseErr, err)
 	}
 	return releaseErr
@@ -6402,7 +7740,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 func (tr *TestRunner) promotePendingTests() {
 	// Promotion starts work, so it is leader-only. Non-leaders never promote;
 	// the leader drives the shared queue.
-	if !tr.isExecutionLeader() {
+	if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
 		return
 	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
@@ -6422,8 +7760,164 @@ const (
 	pendingPromotionRetryMaxBackoff     = time.Second
 )
 
+func archivedExecutionInputs(test *ManagedTest) (string, []string) {
+	if test == nil {
+		return "", nil
+	}
+	archiveScripts := make([]string, 0, len(test.Groups)+2)
+	for _, group := range test.Groups {
+		archiveScripts = append(archiveScripts, group.ScriptID)
+	}
+	archiveScripts = append(archiveScripts, storage.ExecutionSourceScriptIDs(test.MaterializationKey)...)
+	archiveScenario := ""
+	if storage.ScenarioChosenByRun(test.ScenarioID, test.ScenarioAutoAssigned) {
+		archiveScenario = test.ScenarioID
+	}
+	return archiveScenario, archiveScripts
+}
+
+func (tr *TestRunner) checkManagedTestArchivedExecutionByID(id string) error {
+	if tr == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	test := tr.tests[resolvedID]
+	if test == nil {
+		tr.mu.RUnlock()
+		return nil
+	}
+	archiveScenario, archiveScripts := archivedExecutionInputs(test)
+	tr.mu.RUnlock()
+	return tr.checkArchivedExecution(archiveScenario, archiveScripts)
+}
+
+func canLeavePrimarySlotZero(pinnedSlot *int, maxSlots int) bool {
+	return (pinnedSlot == nil || *pinnedSlot != 0) && maxSlots > 1
+}
+
+func storedStartAuthorizationPendingReason(auth *QueuedStartAuthorization) string {
+	if auth == nil {
+		return ""
+	}
+	return strings.TrimSpace(auth.PendingReason)
+}
+
+func setQueuedStartAuthorizationPendingReason(test *ManagedTest, reason string) {
+	if test == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(reason)
+	if trimmed == "" {
+		if test.StartAuthorization == nil {
+			return
+		}
+		test.StartAuthorization.PendingReason = ""
+		if isEmptyQueuedStartAuthorization(test.StartAuthorization) {
+			test.StartAuthorization = nil
+		}
+		return
+	}
+	if test.StartAuthorization == nil {
+		test.StartAuthorization = &QueuedStartAuthorization{}
+	}
+	test.StartAuthorization.PendingReason = trimmed
+}
+
+func setQueuedStartAuthorizationLastGrantOutcome(test *ManagedTest, snap *LastGrantOutcomeSnapshot) {
+	if test == nil {
+		return
+	}
+	if snap == nil || strings.TrimSpace(snap.GrantID) == "" {
+		if test.StartAuthorization == nil {
+			return
+		}
+		test.StartAuthorization.LastGrantOutcome = nil
+		if isEmptyQueuedStartAuthorization(test.StartAuthorization) {
+			test.StartAuthorization = nil
+		}
+		return
+	}
+	if test.StartAuthorization == nil {
+		test.StartAuthorization = &QueuedStartAuthorization{}
+	}
+	copied := *snap
+	copied.GrantID = strings.TrimSpace(copied.GrantID)
+	copied.BlockingConflicts = append([]LaunchConflict(nil), snap.BlockingConflicts...)
+	copied.CapacityAdvisory = cloneCapacityAdvisory(snap.CapacityAdvisory)
+	test.StartAuthorization.LastGrantOutcome = &copied
+}
+
+func pendingReasonsRequireSequentialShakeoutManualReview(rec *storage.TestRecord, localPendingReason, localAuthPendingReason string) (bool, string) {
+	if reason := strings.TrimSpace(localPendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+		return true, reason
+	}
+	if reason := strings.TrimSpace(localAuthPendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+		return true, reason
+	}
+	if rec != nil {
+		if auth := decodeStoredStartAuthorization(rec.StartAuthorization); auth != nil {
+			if reason := strings.TrimSpace(auth.PendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+				return true, reason
+			}
+		}
+	}
+	return false, ""
+}
+
+func pendingTestRequiresSequentialShakeoutManualReview(rec *storage.TestRecord, localTest *ManagedTest) (bool, string) {
+	var localPendingReason, localAuthPendingReason string
+	if localTest != nil {
+		localPendingReason = localTest.PendingReason
+		if localTest.StartAuthorization != nil {
+			localAuthPendingReason = localTest.StartAuthorization.PendingReason
+		}
+	}
+	return pendingReasonsRequireSequentialShakeoutManualReview(rec, localPendingReason, localAuthPendingReason)
+}
+
+func managedTestRequiresSequentialShakeoutManualReview(test *ManagedTest) (bool, string) {
+	return pendingTestRequiresSequentialShakeoutManualReview(nil, test)
+}
+
+func (tr *TestRunner) advanceActiveSequentialPlanShakeoutReview(testID, detail string, leaseTerm executionLeaseTerm) error {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return nil
+	}
+	var matKey string
+	tr.seqMu.Lock()
+	runID := tr.seqPlanByTest[testID]
+	st := tr.seqPlanRuns[runID]
+	matched := st != nil && st.status == "running" && st.leaseTerm == leaseTerm &&
+		st.cursor >= 0 && st.cursor < len(st.statuses) && st.statuses[st.cursor].TestID == testID
+	if matched {
+		matKey = strings.TrimSpace(st.statuses[st.cursor].MaterializationKey)
+	}
+	tr.seqMu.Unlock()
+	if !matched {
+		return nil
+	}
+	resolvedDetail := firstNonEmpty(strings.TrimSpace(detail), "script shakeout evidence failed; full load test has not started")
+	if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, resolvedDetail, leaseTerm, matKey); failErr != nil {
+		if !errors.Is(failErr, errNotExecutionLeader) && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+			tr.enqueueTermFencedRetry("seq-shakeout-review:"+testID, "advance sequential execution plan after shakeout review", func() error {
+				return tr.advanceActiveSequentialPlanShakeoutReview(testID, resolvedDetail, leaseTerm)
+			})
+		}
+		return failErr
+	}
+	tr.mu.RLock()
+	errText := resolvedDetail
+	if live := tr.tests[testID]; live != nil && strings.TrimSpace(live.Error) != "" {
+		errText = live.Error
+	}
+	tr.mu.RUnlock()
+	test := &ManagedTest{ID: testID, Status: "FAILED", Error: errText}
+	return tr.advanceExecutionPlanForTestWithTerm(test, "FAILED", leaseTerm)
+}
+
 func (tr *TestRunner) enqueuePendingPromotionRetryWithTerm(term executionLeaseTerm) {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -6458,16 +7952,16 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 			return
 		case <-timer.C:
 		}
-		if !tr.executionLeaseTermCurrent(term) {
+		if tr.executionLeaseTermEnded(term) {
 			return
 		}
 		tr.mu.RLock()
 		shuttingDown := tr.shuttingDown
 		hasPending := false
 		for _, test := range tr.tests {
-			if test != nil && (strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") ||
+			if test != nil && ((strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") && managedTestEffectivePlacementState(test) != "granted") ||
 				(strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") && test.pendingScriptShakeoutOutcome != nil &&
-					test.pendingScriptShakeoutOutcome.PassStatus == "PENDING")) {
+					(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || test.pendingScriptShakeoutOutcome.PassStatus == "QUEUED" || !test.pendingScriptShakeoutOutcome.Report.Passed))) {
 				hasPending = true
 				break
 			}
@@ -6484,6 +7978,13 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 			return
 		}
 		backoff = min(backoff*2, pendingPromotionRetryMaxBackoff)
+		if rem, ok := tr.earliestSlotGeneratorWaitBackoffRemaining(time.Now().UTC()); ok && rem > backoff {
+			wait := rem + 10*time.Millisecond
+			if wait > generatorWaitBackoffDuration+10*time.Millisecond {
+				wait = generatorWaitBackoffDuration + 10*time.Millisecond
+			}
+			backoff = wait
+		}
 	}
 }
 
@@ -6503,6 +8004,8 @@ func (tr *TestRunner) finishPendingPromotionRetry(term executionLeaseTerm) {
 // same process reacquires a newer generation.
 func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) error {
 	deferredPending := make(map[string]struct{})
+	skippedOutcomes := make(map[string]struct{})
+	deferredRetryable := false
 	for {
 		if !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
 			return errNotExecutionLeader
@@ -6512,10 +8015,15 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		// more queue work; never execute the one-shot actions a second time.
 		tr.mu.RLock()
 		pendingOutcomeID := ""
+		pendingOutcomePassStatus := ""
 		for id, test := range tr.tests {
+			if _, skipped := skippedOutcomes[id]; skipped {
+				continue
+			}
 			if test != nil && test.Status == "SHAKEOUT" && test.pendingScriptShakeoutOutcome != nil &&
-				test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" {
+				(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || test.pendingScriptShakeoutOutcome.PassStatus == "QUEUED" || !test.pendingScriptShakeoutOutcome.Report.Passed) {
 				pendingOutcomeID = id
+				pendingOutcomePassStatus = strings.ToUpper(strings.TrimSpace(test.pendingScriptShakeoutOutcome.PassStatus))
 				break
 			}
 		}
@@ -6524,10 +8032,43 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if err := tr.resumePendingScriptShakeoutOutcome(pendingOutcomeID, &leaseTerm); err != nil {
 				var gateErr *ScriptShakeoutGateError
 				if !errors.As(err, &gateErr) {
+					if !shakeoutOutcomePersistRetryable(err) && !errors.Is(err, errNotExecutionLeader) {
+						tr.clearNonRunningShakeoutOutcomeOnError(pendingOutcomeID)
+					}
+					if pendingOutcomePassStatus == "QUEUED" && !errors.Is(err, errNotExecutionLeader) {
+						skippedOutcomes[pendingOutcomeID] = struct{}{}
+						if shakeoutOutcomePersistRetryable(err) || errors.Is(err, errStartAdmissionEvidenceStale) {
+							deferredRetryable = true
+						}
+						continue
+					}
 					return err
+				}
+				evidence := err.Error()
+				tr.mu.RLock()
+				pCur := tr.tests[pendingOutcomeID]
+				tr.mu.RUnlock()
+				if gateErr.Report != nil {
+					evidence = formatScriptShakeoutEvidence(*gateErr.Report)
+					if pCur != nil {
+						tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pCur, map[string]any{"report": *gateErr.Report})
+					}
+				}
+				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingOutcomeID, evidence, leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed after resumed pending shakeout", "test_id", pendingOutcomeID, "error", advErr)
 				}
 			}
 			continue
+		}
+		// Promotion is an automatic start: while no generator accepts the term,
+		// keep the queue as it is and retry (HA-20) instead of admitting runs
+		// that placement can only fail. Finishing a retained shakeout outcome
+		// above admits nothing, and must not wait: its SHAKEOUT row would block
+		// the term rotation that reopens this gate.
+		if !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 {
+			if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
+				return errors.Join(errStartAdmissionEvidenceStale, gateErr)
+			}
 		}
 		tr.mu.RLock()
 		selectionState := tr.pendingQueueMetadataStateLocked()
@@ -6553,8 +8094,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		if removedMissingTest {
 			continue
 		}
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			return err
 		}
 		tr.mu.Lock()
 		if tr.shuttingDown {
@@ -6573,7 +8114,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		if pending == nil {
 			awaitingSecretRepair := tr.pendingSecretRepairAwaitedLocked()
 			tr.mu.Unlock()
-			if awaitingSecretRepair {
+			if awaitingSecretRepair || deferredRetryable {
 				return errStartAdmissionEvidenceStale
 			}
 			return nil
@@ -6588,6 +8129,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failCIRunBeforeExecutionDuringPromotion(pendingID, message); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		// The original start attempt can enter PENDING at the quota gate before
@@ -6603,7 +8145,306 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
+		}
+		if archiveErr := tr.checkManagedTestArchivedExecutionByID(pendingID); archiveErr != nil {
+			if errors.Is(archiveErr, storage.ErrObjectArchived) {
+				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+archiveErr.Error(), leaseTerm); terminalErr != nil {
+					return terminalErr
+				}
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
+			return archiveErr
+		}
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
+			var excludedSlots map[int]bool
+		retrySlotSelection:
+			selection, selErr := tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots)
+			if selErr != nil {
+				if errors.Is(selErr, errSlotPlacementConflict) {
+					if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, selErr.Error(), leaseTerm); terminalErr != nil {
+						return terminalErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				return selErr
+			}
+			if selection.AllCandidatesInBackoff {
+				deferredPending[pendingID] = struct{}{}
+				if selection.AllCandidatesInGeneratorBackoff {
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				}
+				continue
+			}
+			if selection.ControllerCapacityWait || selection.Candidate == nil {
+				leaveSlotZero := canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots())
+				waitReason := "waiting for controller capacity"
+				intended := selection.IntendedSlot
+				if !leaveSlotZero {
+					waitReason = "waiting for peak pod capacity: primary slot 0 at capacity"
+					if selection.PinnedSlot != nil && *selection.PinnedSlot == 0 {
+						intended = 0
+					}
+				}
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, waitReason, leaseTerm); deferErr != nil {
+					return deferErr
+				}
+				tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, intended, leaseTerm)
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
+			if selection.Candidate.Slot == 0 {
+				localPodBlocked := false
+				localPodReason := ""
+				tr.mu.RLock()
+				if cur := tr.tests[pendingID]; cur != nil {
+					localPodBlocked, localPodReason = tr.evaluateLocalPodPlacementBlockLocked(cur)
+				}
+				tr.mu.RUnlock()
+				gateErr := tr.startGeneratorAvailabilityErrorFor(pendingID)
+				if gateErr != nil || localPodBlocked {
+					var (
+						altSel slotSelectionResult
+						altErr error
+					)
+					if excludedSlots == nil || !excludedSlots[0] {
+						if excludedSlots == nil {
+							excludedSlots = make(map[int]bool)
+						}
+						excludedSlots[0] = true
+						suppressDemand := (gateErr != nil && !localPodBlocked) || !canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots())
+						altSel, altErr = tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots, suppressDemand)
+						if altErr != nil {
+							if errors.Is(altErr, errSlotPlacementConflict) {
+								if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, altErr.Error(), leaseTerm); terminalErr != nil {
+									return terminalErr
+								}
+								deferredPending[pendingID] = struct{}{}
+								continue
+							}
+							return altErr
+						}
+						if altSel.Candidate != nil {
+							goto retrySlotSelection
+						}
+					}
+					deferredPending[pendingID] = struct{}{}
+					if gateErr != nil {
+						tr.setSlotGeneratorWaitBackoff(0)
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						continue
+					}
+					leaveSlotZero := canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots())
+					reason := firstNonEmpty(strings.TrimSpace(localPodReason), "waiting for peak pod capacity")
+					if leaveSlotZero {
+						reason = "waiting for controller capacity"
+						if trimmed := strings.TrimSpace(localPodReason); trimmed != "" {
+							reason = "waiting for controller capacity: " + trimmed
+						}
+					}
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, reason, leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					intended := altSel.IntendedSlot
+					if leaveSlotZero && intended < 1 {
+						intended = 1
+					}
+					if leaveSlotZero && (altSel.ControllerCapacityWait || intended >= 1) {
+						tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, intended, leaseTerm)
+					}
+					if altSel.AllCandidatesInGeneratorBackoff {
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					}
+					continue
+				}
+			} else {
+				if _, err := tr.validateScriptShakeoutPassForStart(pendingID, StartTestOptions{}, &leaseTerm); err != nil {
+					var gateErr *ScriptShakeoutGateError
+					if errors.As(err, &gateErr) || retryableStartSecretRequirement(err) {
+						messagePrefix := pendingScriptShakeoutManualReviewReasonPrefix
+						if retryableStartSecretRequirement(err) {
+							messagePrefix = pendingRetryableShakeoutEvidenceReasonPrefix
+						}
+						message := messagePrefix + " " + err.Error()
+						if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+							return deferErr
+						}
+						if errors.As(err, &gateErr) {
+							if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingID, err.Error(), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+								slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during pending shakeout validation", "test_id", pendingID, "error", advErr)
+							}
+						}
+						deferredPending[pendingID] = struct{}{}
+						continue
+					}
+					if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, storage.ErrObjectArchived) {
+						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
+							return terminalErr
+						}
+						deferredPending[pendingID] = struct{}{}
+						continue
+					}
+					return err
+				}
+				sourceScheduleID, sourceScheduleErr := tr.scenarioScheduleIDForTest(pendingID)
+				if sourceScheduleErr != nil {
+					if errors.Is(sourceScheduleErr, storage.ErrScenarioScheduleOccurrenceCorrelationAmbiguous) {
+						message := "pending test has ambiguous scenario occurrence correlation: " + sourceScheduleErr.Error()
+						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
+							return terminalErr
+						}
+						deferredPending[pendingID] = struct{}{}
+						continue
+					}
+					return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("resolve pending test source schedule: %w", sourceScheduleErr))
+				}
+				grantReq, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), pendingID, *selection.Candidate, StartTestOptions{excludeScheduleID: sourceScheduleID}, leaseTerm)
+				if grantErr != nil {
+					var grantUnavailable *remoteGrantAdmissionUnavailableError
+					if errors.As(grantErr, &grantUnavailable) {
+						deferredPending[pendingID] = struct{}{}
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						continue
+					}
+					if errors.Is(grantErr, errStoredTestMissing) || errors.Is(grantErr, errStoredTestTransitionFenced) {
+						deferredPending[pendingID] = struct{}{}
+						continue
+					}
+					if errors.Is(grantErr, storage.ErrTestStartIdentityChanged) || errors.Is(grantErr, sql.ErrNoRows) {
+						_ = tr.refreshTestCapacityBindingFromStore(pendingID)
+						deferredPending[pendingID] = struct{}{}
+						continue
+					}
+					if errors.Is(grantErr, errNotExecutionLeader) || errors.Is(grantErr, errStartAdmissionEvidenceStale) {
+						return grantErr
+					}
+					if isTerminalPendingRemotePromotionError(grantErr) {
+						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion gate failed: "+grantErr.Error(), leaseTerm); terminalErr != nil {
+							return terminalErr
+						}
+						deferredPending[pendingID] = struct{}{}
+						continue
+					}
+					if retryableStartSecretRequirement(grantErr) {
+						message := pendingSecretRequirementsReasonPrefix + " " + grantErr.Error()
+						if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+							return deferErr
+						}
+						deferredPending[pendingID] = struct{}{}
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						continue
+					}
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, grantErr.Error()), leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				if grantReq == nil {
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				grantReq.FromPromotion = true
+				retryOther, verdictErr := tr.dispatchRemoteStartGrantWithFallback(context.Background(), grantReq, leaseTerm, func(refusedSlot int) bool {
+					if excludedSlots == nil {
+						excludedSlots = make(map[int]bool)
+					}
+					excludedSlots[refusedSlot] = true
+					retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots)
+					return retryErr == nil && retrySel.Candidate != nil
+				})
+				if retryOther {
+					goto retrySlotSelection
+				}
+				if verdictErr == nil {
+					tr.mu.RLock()
+					cur := tr.tests[pendingID]
+					stillPending := cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING")
+					pendingReason := ""
+					if cur != nil {
+						pendingReason = strings.TrimSpace(cur.PendingReason)
+					}
+					tr.mu.RUnlock()
+					if stillPending {
+						deferredPending[pendingID] = struct{}{}
+						lowerReason := strings.ToLower(pendingReason)
+						if lowerReason != "waiting for controller capacity" &&
+							!strings.HasPrefix(lowerReason, "waiting for controller capacity:") &&
+							!strings.HasPrefix(lowerReason, "waiting for peak pod capacity:") {
+							deferredRetryable = true
+							tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						}
+					}
+					continue
+				}
+				if errors.Is(verdictErr, errNoUsableGenerator) {
+					tr.setSlotGeneratorWaitBackoff(selection.Candidate.Slot)
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, verdictErr.Error()), leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
+				var gateErr *ScriptShakeoutGateError
+				if errors.As(verdictErr, &gateErr) {
+					tr.mu.RLock()
+					pCur := tr.tests[pendingID]
+					tr.mu.RUnlock()
+					if pCur != nil {
+						tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pCur, map[string]any{"report": gateErr.Report})
+					}
+					message := pendingScriptShakeoutManualReviewReasonPrefix + " " + verdictErr.Error()
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingID, verdictErr.Error(), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+						slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during promotion", "test_id", pendingID, "error", advErr)
+					}
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				if startAdmissionTemporarilyUnavailable(verdictErr) {
+					deferredPending[pendingID] = struct{}{}
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
+				var capShortfall *CapacityShortfallError
+				if errors.As(verdictErr, &capShortfall) {
+					message := pendingCapacityAuthorizationReasonPrefix + " " + verdictErr.Error()
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				if isTerminalPendingRemotePromotionError(verdictErr) {
+					if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion gate failed: "+verdictErr.Error(), leaseTerm); terminalErr != nil {
+						return terminalErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, verdictErr.Error()), leaseTerm); deferErr != nil {
+					return deferErr
+				}
+				deferredPending[pendingID] = struct{}{}
+				if errors.Is(verdictErr, storage.ErrDeploymentLeaseActive) {
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				}
+				continue
+			}
 		}
 		if _, err := tr.validateScriptShakeoutPassForStart(pendingID, StartTestOptions{}, &leaseTerm); err != nil {
 			var gateErr *ScriptShakeoutGateError
@@ -6616,12 +8457,28 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
 					return deferErr
 				}
+				if errors.As(err, &gateErr) {
+					if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingID, err.Error(), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+						slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during pending shakeout validation", "test_id", pendingID, "error", advErr)
+					}
+				}
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
+			if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, storage.ErrObjectArchived) {
+				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
+					return terminalErr
+				}
 				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			return err
 		}
 		if err := tr.refreshTestCapacityBindingFromStore(pendingID); err != nil {
+			if errors.Is(err, errStoredTestMissing) || errors.Is(err, errStoredTestTransitionFenced) {
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
 			return err
 		}
 		shakeoutInputFingerprint := scriptShakeoutInputFingerprint{}
@@ -6642,6 +8499,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			shakeoutInputFingerprint = fingerprint
@@ -6657,6 +8515,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		pending = tr.tests[pendingID]
 		if pending == nil || pending.Status != "PENDING" {
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		shakeoutAlreadyPassed := pending.StartAuthorization != nil && scriptShakeoutPassAllows(pending.StartAuthorization.ScriptShakeoutPass) &&
@@ -6697,14 +8556,21 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			previousPendingReason := pending.PendingReason
 			previousQueuePosition := pending.QueuePosition
 			previousError := pending.Error
+			previousStartAuthorization := cloneQueuedStartAuthorization(pending.StartAuthorization)
 			pending.Status = "SHAKEOUT"
 			pending.PendingSince = nil
 			pending.PendingReason = ""
+			setQueuedStartAuthorizationPendingReason(pending, "")
 			pending.QueuePosition = 0
 			pending.Error = ""
 			pending.expectedProjectUpdatedAt = shakeoutEvidence.launchWindow.projectQuota.updatedAt
 			pending.expectedStartAdmissionRevision = shakeoutEvidence.startAdmissionRevision
+			// A new start attempt replaces an earlier quota-ledger refusal; the
+			// ledger sets it again below if it still refuses.
+			pending.promotionQuotaDeferralReason = ""
 			if owned, err := tr.persistManagedTestStartOutsideLockLocked(pending, "SHAKEOUT"); err != nil {
+				var quotaErr *storage.TestQuotaExceededError
+				isQuotaExceeded := owned && errors.As(err, &quotaErr)
 				if owned {
 					clearScriptShakeoutContextLocked(pending)
 					pending.executionFence = previousExecutionFence
@@ -6717,8 +8583,35 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					pending.PendingReason = previousPendingReason
 					pending.QueuePosition = previousQueuePosition
 					pending.Error = previousError
+					pending.StartAuthorization = previousStartAuthorization
+				}
+				if isQuotaExceeded {
+					if deferReason := pendingQuotaDeferralReason(quotaErr); deferReason != "" {
+						slog.Info("pending test promotion deferred by the quota ledger", "test_id", pending.ID, "reason", quotaErr.Reason)
+						pending.promotionQuotaDeferralReason = deferReason
+						if pending.PendingReason != deferReason {
+							if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
+								tr.mu.Unlock()
+								return pendingErr
+							}
+						}
+					}
+					tr.mu.Unlock()
+					deferredPending[pendingID] = struct{}{}
+					continue
 				}
 				tr.mu.Unlock()
+				if errors.Is(err, storage.ErrDeploymentLeaseActive) && tr.scaleOutEnabled {
+					// Without scale-out a deployment lease fails this promotion pass as
+					// before (logged below); the next queue event retries it.
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, err.Error()), leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
 				slog.Warn("pending test promotion could not persist shakeout", "test_id", pending.ID, "error", err)
 				return err
 			}
@@ -6771,6 +8664,10 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					}
 				}
 				tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pending, map[string]any{"report": report})
+				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pending.ID, formatScriptShakeoutEvidence(report), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during local shakeout promotion", "test_id", pending.ID, "error", advErr)
+				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 
@@ -6787,12 +8684,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failCIRunBeforeExecutionDuringPromotion(pendingID, message); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			tr.mu.Lock()
 			pending = tr.tests[pendingID]
 			if pending == nil || pending.Status != "PENDING" {
 				tr.mu.Unlock()
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 		}
@@ -6812,9 +8711,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if err := tr.refreshTestCapacityBindingFromStore(pendingID); err != nil {
+			if errors.Is(err, errStoredTestMissing) || errors.Is(err, errStoredTestTransitionFenced) {
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
 			return err
 		}
 		sourceScheduleID, sourceScheduleErr := tr.scenarioScheduleIDForTest(pendingID)
@@ -6824,6 +8728,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("resolve pending test source schedule: %w", sourceScheduleErr))
@@ -6841,21 +8746,24 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failCIRunBeforeExecutionDuringPromotion(pendingID, message); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			return err
 		}
 		tr.mu.Lock()
 		pending = tr.tests[pendingID]
 		if pending == nil || pending.Status != "PENDING" {
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		// A preparation request is still deciding this run; promotion would
 		// start it as an ordinary run that inherits the preparation.
 		if pending.preparationID != "" {
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
@@ -6884,6 +8792,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		tr.refreshCapacityAdvisoryLocked(pending)
@@ -6901,6 +8810,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		javaConflicts, placementConflicts, runtimeEvidenceErr := tr.startRuntimeGateConflictsLocked(pending, promotionEvidence)
@@ -6920,6 +8830,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if len(placementConflicts) > 0 {
@@ -6946,6 +8857,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 			}
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		now := promotionAt
@@ -6958,6 +8870,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion launch window is no longer valid: "+err.Error(), leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(pending, now, promotionEvidence.launchWindow); err != nil {
@@ -6965,6 +8878,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion capacity reservation is no longer valid: "+err.Error(), leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		previousStatus := pending.Status
@@ -6972,6 +8886,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		previousPendingReason := pending.PendingReason
 		previousQueuePosition := pending.QueuePosition
 		previousError := pending.Error
+		previousStartAuthorization := cloneQueuedStartAuthorization(pending.StartAuthorization)
 		previousExecutionCtx := pending.executionCtx
 		previousCancel := pending.cancel
 		previousBackend := pending.executionBackend
@@ -6985,13 +8900,19 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		pending.expectedProjectUpdatedAt = promotionEvidence.launchWindow.projectQuota.updatedAt
 		pending.expectedStartAdmissionRevision = promotionEvidence.startAdmissionRevision
 		if err := tr.markTestInitializingLockedWithExpectedTerm(pending, &leaseTerm); err != nil {
+			pending.StartAuthorization = previousStartAuthorization
 			pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 			pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			tr.mu.Unlock()
 			slog.Warn("pending test promotion lost execution leadership", "test_id", pending.ID, "error", err)
 			return err
 		}
+		// A new start attempt replaces an earlier quota-ledger refusal; the
+		// ledger sets it again below if it still refuses.
+		pending.promotionQuotaDeferralReason = ""
 		if owned, err := tr.persistManagedTestStartOutsideLockLocked(pending, "INITIALIZING"); err != nil {
+			var quotaErr *storage.TestQuotaExceededError
+			isQuotaExceeded := owned && errors.As(err, &quotaErr)
 			if owned {
 				if pending.cancel != nil {
 					pending.cancel()
@@ -7001,6 +8922,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				pending.PendingReason = previousPendingReason
 				pending.QueuePosition = previousQueuePosition
 				pending.Error = previousError
+				pending.StartAuthorization = previousStartAuthorization
 				pending.executionCtx = previousExecutionCtx
 				pending.cancel = previousCancel
 				pending.executionBackend = previousBackend
@@ -7010,19 +8932,47 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 				pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			}
+			if isQuotaExceeded {
+				if deferReason := pendingQuotaDeferralReason(quotaErr); deferReason != "" {
+					slog.Info("pending test promotion deferred by the quota ledger", "test_id", pending.ID, "reason", quotaErr.Reason)
+					pending.promotionQuotaDeferralReason = deferReason
+					if pending.PendingReason != deferReason {
+						if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
+							tr.mu.Unlock()
+							return pendingErr
+						}
+					}
+				}
+				tr.mu.Unlock()
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
 			tr.mu.Unlock()
-			if errors.Is(err, errRunPolicyConfiguration) {
-				// The project's policies refuse this run until they are fixed.
-				// Fail it visibly instead of leaving it at the head of the queue,
-				// where it would block every other project's queued runs.
+			if errors.Is(err, storage.ErrDeploymentLeaseActive) && tr.scaleOutEnabled {
+				// Without scale-out a deployment lease fails this promotion pass as
+				// before (logged below); the next queue event retries it.
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, err.Error()), leaseTerm); deferErr != nil {
+					return deferErr
+				}
+				deferredPending[pendingID] = struct{}{}
+				deferredRetryable = true
+				tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				continue
+			}
+			if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, storage.ErrObjectArchived) {
+				// The project's policies or archived object refuse this run until they
+				// are fixed. Fail it visibly instead of leaving it at the head of the
+				// queue, where it would block every other project's queued runs.
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			slog.Warn("pending test promotion could not persist initializing state", "test_id", pending.ID, "error", err)
 			return err
 		}
+		pendingStatus := pending.Status
 		if previousCancel != nil {
 			previousCancel()
 		}
@@ -7035,7 +8985,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			slog.Warn("pending test promotion could not refresh scenario occurrence cache", "test_id", pending.ID, "error", err)
 		}
 		tr.recordSystemTestAudit("test.pending.promote", "success", pending, map[string]any{
-			"status": pending.Status,
+			"status": pendingStatus,
 			"reason": "fair_share_capacity_available",
 		})
 		go tr.runTest(pending)
@@ -7096,6 +9046,33 @@ func (tr *TestRunner) pendingSecretRepairAwaitedLocked() bool {
 // the durable queue. Missing values and resolver outages can be repaired by an
 // operator/provider without rematerializing an immutable test snapshot; malformed
 // script references take the terminal path above instead.
+func isTerminalPendingRemotePromotionError(err error) bool {
+	if err == nil ||
+		isRetryableScheduledRemoteRefusal(err) ||
+		errors.Is(err, errSlotPlacementConflict) ||
+		errors.Is(err, errNotExecutionLeader) ||
+		errors.Is(err, errStartAdmissionEvidenceStale) {
+		return false
+	}
+	var (
+		windowErr    *LaunchWindowConflictError
+		browserErr   *BrowserDensityGateError
+		capErr       *CapacityShortfallError
+		shakeoutErr  *ScriptShakeoutGateError
+		placementErr *StartPlacementConflictError
+	)
+	if errors.As(err, &capErr) || errors.As(err, &shakeoutErr) || errors.As(err, &placementErr) {
+		return false
+	}
+	if errors.As(err, &windowErr) ||
+		errors.As(err, &browserErr) ||
+		errors.Is(err, errLaunchTimeslotInvalid) ||
+		errors.Is(err, errRecoverySpareRequiresPodReservations) {
+		return true
+	}
+	return !strings.Contains(strings.ToLower(err.Error()), "java_vuser_runner_required")
+}
+
 func (tr *TestRunner) deferPendingPromotionGateWithTerm(id, message string, leaseTerm executionLeaseTerm) error {
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader
@@ -7117,11 +9094,17 @@ func (tr *TestRunner) recordSystemTestAudit(action string, status string, test *
 	if tr == nil || tr.scenarioStore == nil || test == nil {
 		return
 	}
+	tr.mu.RLock()
+	snapshot := cloneManagedTestFieldsLocked(test)
+	tr.mu.RUnlock()
+	if snapshot == nil {
+		return
+	}
 	if lifecycleActivityAction(action) == "start" {
-		tr.recordTestStartActivity(test, testCreationActor{})
+		tr.recordTestStartActivity(snapshot, testCreationActor{})
 	}
 	if normalized := lifecycleActivityAction(action); normalized != "" && normalized != "start" {
-		tr.recordBackgroundActivity(&storage.ObjectActivityEvent{ID: uuid.NewString(), Action: normalized, Status: status, ActorType: "system", ActorSubject: "test-runner", ActorDisplayName: "Test Runner", InitiatedBy: test.CreatedBySubject, ProjectID: test.ProjectID, ResourceType: "test", ResourceID: test.ID, ResourceName: test.Name, CreatedAt: time.Now().UTC()})
+		tr.recordBackgroundActivity(&storage.ObjectActivityEvent{ID: uuid.NewString(), Action: normalized, Status: status, ActorType: "system", ActorSubject: "test-runner", ActorDisplayName: "Test Runner", InitiatedBy: snapshot.CreatedBySubject, ProjectID: snapshot.ProjectID, ResourceType: "test", ResourceID: snapshot.ID, ResourceName: snapshot.Name, CreatedAt: time.Now().UTC()})
 	}
 	if err := tr.scenarioStore.SaveAuditEvent(&storage.AuditEvent{
 		ID:               uuid.New().String(),
@@ -7129,14 +9112,14 @@ func (tr *TestRunner) recordSystemTestAudit(action string, status string, test *
 		ActorType:        "system",
 		ActorSubject:     "test-runner",
 		ActorDisplayName: "Test Runner",
-		ProjectID:        normalizeProjectID(test.ProjectID),
+		ProjectID:        normalizeProjectID(snapshot.ProjectID),
 		ResourceType:     "test",
-		ResourceID:       test.ID,
+		ResourceID:       snapshot.ID,
 		Status:           status,
 		Details:          details,
 		CreatedAt:        time.Now().UTC(),
 	}); err != nil {
-		slog.Warn("failed to persist system test audit event", "test_id", test.ID, "action", action, "error", err)
+		slog.Warn("failed to persist system test audit event", "test_id", snapshot.ID, "action", action, "error", err)
 	}
 }
 
@@ -7144,6 +9127,9 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 	pending := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
 		if test.Status == "PENDING" {
+			if managedTestEffectivePlacementState(test) == "granted" {
+				continue
+			}
 			if _, skip := excluded[test.ID]; skip {
 				continue
 			}
@@ -7154,6 +9140,9 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 		return nil
 	}
 	tr.sortPendingTestsForFairShareWithTimeslotsLocked(pending, now, activeSlots)
+	seenProjectHead := make(map[string]bool)
+	blockedProjectHead := make(map[string]bool)
+	globalActive := tr.countActiveTestsLocked()
 	for _, test := range pending {
 		if tr.projectDeletionErrorLocked(test.ProjectID) != nil {
 			continue
@@ -7163,11 +9152,30 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 		if recoverySpareSettingsError(test, tr.settings) != nil {
 			return test
 		}
+		projID := normalizeProjectID(test.ProjectID)
+		if blockedProjectHead[projID] {
+			continue
+		}
 		tr.refreshCapacityAdvisoryLocked(test)
 		projectQuota, quotaOK := projectQuotas[test].quotaFor(test)
 		blocked := !quotaOK
 		if quotaOK {
-			blocked, _ = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, "", now, activeSlots, reservationErr, projectQuota)
+			includeLocalPodPlacement := !(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0)
+			blocked, _ = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, "", now, activeSlots, reservationErr, projectQuota, includeLocalPodPlacement)
+		}
+		if !seenProjectHead[projID] {
+			seenProjectHead[projID] = true
+			if blocked && quotaOK {
+				needVUsers := managedTestCapacityVUsers(test)
+				feasible := (projectQuota.maxVUsers <= 0 || needVUsers <= projectQuota.maxVUsers) &&
+					(!projectQuota.hasPoolQuota || projectQuota.poolQuota.MaxVUsers <= 0 || needVUsers <= projectQuota.poolQuota.MaxVUsers)
+				if feasible && tr.countActiveTestsForProjectLocked(projID) > 0 {
+					blockedProjectHead[projID] = true
+				}
+				if feasible && globalActive > 0 && test.PendingSince != nil && now.Sub(*test.PendingSince) >= 10*time.Second {
+					return nil
+				}
+			}
 		}
 		if blocked {
 			continue
@@ -7178,18 +9186,42 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 }
 
 func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeoutReport, error) {
-	report := ScriptShakeoutReport{
-		Passed:    true,
-		StartedAt: time.Now().UTC(),
-		Results:   make([]ScriptShakeoutResult, 0, len(test.groupSpecs)),
-	}
+	startedAt := time.Now().UTC()
 	tr.mu.RLock()
 	operationCtx := test.executionCtx
+	testID := test.ID
+	testProjectID := test.ProjectID
+	groupSpecs := append([]engine.GroupConfig(nil), test.groupSpecs...)
+	resolvers := make([]engine.SecretResolver, len(groupSpecs))
+	for index, group := range groupSpecs {
+		projectID := ""
+		if group.Script != nil {
+			projectID = group.Script.ProjectID
+		}
+		if strings.TrimSpace(projectID) == "" {
+			projectID = testProjectID
+		}
+		resolver := tr.secretResolverForRunGroup(test, index, projectID)
+		if index < len(test.Groups) && len(test.Groups[index].runtimeSecretValues) > 0 {
+			copied := make(map[string]string, len(test.Groups[index].runtimeSecretValues))
+			for k, v := range test.Groups[index].runtimeSecretValues {
+				copied[k] = v
+			}
+			resolver = overlayRuntimeSecretResolver(copied, resolver)
+		}
+		resolvers[index] = resolver
+	}
 	tr.mu.RUnlock()
+
+	report := ScriptShakeoutReport{
+		Passed:    true,
+		StartedAt: startedAt,
+		Results:   make([]ScriptShakeoutResult, 0, len(groupSpecs)),
+	}
 	if operationCtx == nil {
 		operationCtx = context.Background()
 	}
-	for index, group := range test.groupSpecs {
+	for index, group := range groupSpecs {
 		if err := operationCtx.Err(); err != nil {
 			report.EndedAt = time.Now().UTC()
 			return report, err
@@ -7212,15 +9244,7 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 		shakeoutScript.Config.RunLogic.Iterations = 1
 
 		ctx, cancel := context.WithTimeout(operationCtx, 30*time.Second)
-		projectID := shakeoutScript.ProjectID
-		if strings.TrimSpace(projectID) == "" {
-			projectID = test.ProjectID
-		}
-		resolver := tr.secretResolverForRunGroup(test, index, projectID)
-		if index < len(test.Groups) {
-			resolver = overlayRuntimeSecretResolver(test.Groups[index].runtimeSecretValues, resolver)
-		}
-		warnings, err := engine.RunScriptShakeoutWithWarnings(ctx, group.Name, &shakeoutScript, test.ID, resolver)
+		warnings, err := engine.RunScriptShakeoutWithWarnings(ctx, group.Name, &shakeoutScript, testID, resolvers[index])
 		cancel()
 		result.Warnings = warnings
 		if operationErr := operationCtx.Err(); operationErr != nil {

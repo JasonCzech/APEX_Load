@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReportAnnotations, ReportFinding } from '../../types'
-import { appendReportFinding } from './rcaActions'
+import { ZERO_VERDICT_REVISION } from '../runReport/verdictRevision'
+import { appendReportFinding, REPORT_ARCHIVE_UNAVAILABLE_MESSAGE } from './rcaActions'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../../hooks/apiClient', () => ({ request: mocks.request }))
@@ -30,6 +31,43 @@ describe('appendReportFinding', () => {
     expect(last.expected_updated_at).toBe('2026-10-09T12:01:00Z')
   })
 
+  it('sends back the generated basis of each read, and none when the server gave none', async () => {
+    const basis = { title: 'a'.repeat(64), section_comments: { sla: 'b'.repeat(64) } }
+    const retryBasis = { executive_narrative: { population: 'action', digest: 'c'.repeat(64) } }
+    mocks.request
+      .mockResolvedValueOnce({ ...annotations([]), generated_basis: basis })
+      .mockRejectedValueOnce(conflict())
+      .mockResolvedValueOnce({ ...annotations([], '2026-10-09T12:01:00Z'), generated_basis: retryBasis })
+      .mockResolvedValueOnce(annotations([finding], '2026-10-09T12:02:00Z'))
+    await appendReportFinding('run-1', 'engineer', finding)
+    expect(JSON.parse(mocks.request.mock.calls[1][1].body).generated_basis).toEqual(basis)
+    expect(JSON.parse(mocks.request.mock.calls[3][1].body).generated_basis).toEqual(retryBasis)
+
+    mocks.request.mockReset()
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockResolvedValueOnce(annotations([finding]))
+    await appendReportFinding('run-1', 'engineer', finding)
+    expect(JSON.parse(mocks.request.mock.calls[1][1].body)).not.toHaveProperty('generated_basis')
+  })
+
+  it('says the finding was not added, with the server\'s reason, when the run\'s archive could not be read just now (503), without retrying', async () => {
+    const reason = 'the run\'s archived report could not be read to check the commentary against its generated text; nothing was saved, try again shortly. If the archive keeps failing, saves are no longer refused once 2 more failed attempts have been refused (counted by this controller): the commentary is then saved as sent, without this check, as for a run without an archive'
+    const unavailable = Object.assign(new Error(reason), { status: 503, code: 'report_archive_unavailable' })
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockRejectedValueOnce(unavailable)
+    await expect(appendReportFinding('run-1', 'engineer', finding)).rejects.toThrow(`The finding was not added: ${reason}.`)
+    expect(mocks.request).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls back to a fixed message for a 503 without the archive code', async () => {
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockRejectedValueOnce(Object.assign(new Error('Service Unavailable'), { status: 503 }))
+    await expect(appendReportFinding('run-1', 'engineer', finding)).rejects.toThrow(REPORT_ARCHIVE_UNAVAILABLE_MESSAGE)
+  })
+
   it('does not add the finding twice when a refused save had kept it', async () => {
     // The commentary was saved, then the verdict check refused the request.
     mocks.request
@@ -39,5 +77,24 @@ describe('appendReportFinding', () => {
     const saved = await appendReportFinding('run-1', 'engineer', finding)
     expect(saved.findings).toEqual([finding])
     expect(mocks.request).toHaveBeenCalledTimes(3)
+  })
+
+  it('expects the zero verdict revision when none was read, so a first sign-off saved meanwhile is not reverted', async () => {
+    const verdictConflict = Object.assign(new Error('the analyst verdict changed'), { status: 409, code: 'verdict_conflict' })
+    const signedOff = annotations([])
+    signedOff.annotations = { ...signedOff.annotations, verdict_override: 'Pass', verdict_explanation: 'signed off', verdict_updated_at: '2026-10-09T12:00:30Z' }
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockRejectedValueOnce(verdictConflict)
+      .mockResolvedValueOnce(signedOff)
+      .mockResolvedValueOnce(annotations([finding], '2026-10-09T12:01:00Z'))
+    await appendReportFinding('run-1', 'engineer', finding)
+    const first = JSON.parse(mocks.request.mock.calls[1][1].body)
+    expect(first.verdict_override).toBe('')
+    expect(first.expected_verdict_updated_at).toBe(ZERO_VERDICT_REVISION)
+    const retried = JSON.parse(mocks.request.mock.calls[3][1].body)
+    expect(retried.verdict_override).toBe('Pass')
+    expect(retried.verdict_explanation).toBe('signed off')
+    expect(retried.expected_verdict_updated_at).toBe('2026-10-09T12:00:30Z')
   })
 })

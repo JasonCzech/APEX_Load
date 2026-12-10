@@ -79,3 +79,26 @@ func TestResolveFromCgroupHonorsExplicitEnv(t *testing.T) {
 		t.Fatalf("settings = %#v, want no inferred limits when env is explicit", settings)
 	}
 }
+
+func TestEffectiveMemoryLimitBytes(t *testing.T) {
+	got := EffectiveMemoryLimitBytes()
+	if got < 0 {
+		t.Fatalf("EffectiveMemoryLimitBytes() = %d, want non-negative", got)
+	}
+}
+
+func TestCgroupV2MemoryLimitSentinelIgnored(t *testing.T) {
+	v2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(v2, "memory.max"), []byte("1073741824\n"), 0o600); err != nil {
+		t.Fatalf("write memory.max: %v", err)
+	}
+	if limit, ok := cgroupMemoryLimitAt(v2); !ok || limit != 1073741824 {
+		t.Fatalf("v2 bounded = (%d, %t), want (1073741824, true)", limit, ok)
+	}
+	if err := os.WriteFile(filepath.Join(v2, "memory.max"), []byte("9223372036854771712\n"), 0o600); err != nil {
+		t.Fatalf("write sentinel memory.max: %v", err)
+	}
+	if limit, ok := cgroupMemoryLimitAt(v2); ok {
+		t.Fatalf("v2 sentinel >= 1<<60 should return ok=false, got (%d, %t)", limit, ok)
+	}
+}

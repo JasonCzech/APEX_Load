@@ -75,6 +75,7 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "java classpath upload is not enabled")
 		return
 	}
+	clearArchiveWriteDeadline(w)
 
 	// Resolve the project without consuming the streamed body: r.FormValue would
 	// call ParseMultipartForm and consume the stream before r.MultipartReader can
@@ -193,6 +194,11 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if repErr := s.replicateJavaClasspathCapabilityFile(r.Context(), projectID, storedPath, ""); repErr != nil {
+		cleanup()
+		writeError(w, http.StatusInternalServerError, "failed to store uploaded jar")
+		return
+	}
 	storageRef := (&url.URL{Scheme: "file", Path: storedPath}).String()
 	writeJSON(w, http.StatusCreated, javaClasspathAssetUploadResponse{
 		ImportID:    safeImportAssetSegment(firstNonEmpty(r.PathValue("id"), "import")),

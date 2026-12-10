@@ -20,6 +20,7 @@ when upgrading from a tokenless release.
 | ephemeral-storage limits + bounded emptyDirs (no DiskPressure evictions) | deployment/statefulset |
 | PDBs for controller and generators | `pdb.yaml` |
 | Fail-closed production posture (`APEXLOAD_ENV=production`) | deployment/statefulset env |
+| Multi-controller HA (`../onprem-ha`) and horizontal scale-out (`../onprem-scaleout`) | `slot-controller-endpoints.yaml`, `slot-generators.yaml`, `peer-secret.example.yaml` |
 
 ## Deployment order
 
@@ -57,7 +58,12 @@ when upgrading from a tokenless release.
    apply that file. The HA overlay creates
    a selectorless leader-only Service and a generation-fenced EndpointSlice for
    CI mutations; authentication and read traffic remain available across all
-   ready replicas.
+   ready replicas. For fixed-size horizontal scale-out (`deployments/k8s/onprem-scaleout`),
+   the overlay defaults `APEXLOAD_CONTROLLER_MAX_SLOTS="2"` (matching 3 controller
+   replicas: slots 0 and 1 plus 1 warm standby) with `StatefulSet/apexload-generator-slot-1`
+   at `replicas: 2` (`slot-2`..`slot-7` ship pre-provisioned at `0` replicas so
+   increasing `APEXLOAD_CONTROLLER_MAX_SLOTS` and scaling higher slot StatefulSets
+   requires no manifest additions).
 8. **Optional autoscaling + Prometheus** — install the KEDA operator and
    kube-prometheus-stack, size KEDA `maxReplicaCount` for your nodes, then
    render `--overlay-dir deployments/k8s/onprem-autoscaling` to a new output

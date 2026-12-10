@@ -203,7 +203,21 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 			addFinding("oracle_db", findingSeverity, title, detail, []string{"oracle_db", "resource_samples.external_metrics", "summary_timeline"}, score)
 		}
 	}
-	if report.Overview.ThroughputMissedIntervals > 0 {
+	// The same order of preference as the report's findings: a goal run's own
+	// windows, then a paced run's stages, then the interval tally, which
+	// compares every interval with the full-load target.
+	if attainment := report.Overview.GoalAttainment; attainment != nil {
+		if off := attainment.OverWindows + attainment.UnderWindows; off > 0 {
+			addSignal("Load model", "off_goal", fmt.Sprintf("%d of %d window(s)", off, attainment.Windows), "warning", 55)
+			addFinding("load_model", "warning", "Throughput was off its goal", fmt.Sprintf("The goal averaged %.1f TPS and the run delivered %.1f TPS; %d of %d %d-second windows were more than %.0f%% off (%d over, %d under).",
+				attainment.TargetAverageTPS, attainment.AchievedAverageTPS, off, attainment.Windows, attainment.WindowSeconds, attainment.TolerancePct, attainment.OverWindows, attainment.UnderWindows), []string{"overview.goal_attainment", "summary_timeline"}, 55)
+		}
+	} else if stages := report.Overview.ThroughputAttainment; stages != nil {
+		if stages.MissedStages > 0 {
+			addSignal("Load model", "missed_target", fmt.Sprintf("%d of %d stage(s)", stages.MissedStages, len(stages.Stages)), "warning", 55)
+			addFinding("load_model", "warning", "Configured throughput target was missed", "Throughput was below its stage-scaled pace in "+throughputAttainmentMissedSummary(stages)+".", []string{"overview.throughput_attainment", "summary_timeline"}, 55)
+		}
+	} else if report.Overview.ThroughputMissedIntervals > 0 {
 		addSignal("Load model", "missed_target", fmt.Sprintf("%d interval(s)", report.Overview.ThroughputMissedIntervals), "warning", 55)
 		addFinding("load_model", "warning", "Configured throughput target was missed", fmt.Sprintf("The run missed configured throughput in %d archived interval(s); max throughput gap was %.1f%%.", report.Overview.ThroughputMissedIntervals, report.Overview.MaxThroughputGapPct), []string{"overview.throughput_missed_intervals", "summary_timeline"}, 55)
 	}
@@ -303,8 +317,7 @@ func archiveSLAState(manifest *RunArchiveManifest) string {
 	goals, _ := transactionResponseTimeSLAConfig(manifest)
 	configured := goalConfigHasArchiveIndependentSLA(goals) ||
 		len(transactionRulesFromManifest(manifest)) > 0 ||
-		len(effectiveTransactionResponseTimeSLAThresholds(manifest)) > 0 ||
-		len(manifest.TransactionResponseTimeSLAResults) > 0 ||
+		manifestHasTransactionResponseTimeSLACriteria(manifest) ||
 		len(manifest.SLADetails) > 0
 	if !configured {
 		if len(manifest.Provenance.Groups) == 0 && manifest.InitialProvenance == nil {

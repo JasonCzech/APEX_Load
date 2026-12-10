@@ -8,6 +8,7 @@ import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSe
 import { findInRuntimeGroups, openRuntimePanel, shownRuntimePanels, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type ScriptConfig } from '../types/scripts'
+import { applyEffectiveRuntimeSettingsToGroupsWithReport } from './runtimeSettingsApply'
 import { runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { buildEffectiveRuntimeSummary, effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -163,7 +164,7 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')?.getAttribute('aria-pressed')).toBe('true')
 
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')!)
-    expect(shownRuntimePanels(container)).toEqual(['error_handling', 'redaction_rules'])
+    expect(shownRuntimePanels(container)).toEqual(['error_handling', 'transaction_sla', 'redaction_rules'])
     // The group's script steps are unknown, so its WebSocket settings are offered too.
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-target_identity"]')!)
     expect(shownRuntimePanels(container)).toEqual(['target', 'env', 'websocket'])
@@ -1668,6 +1669,94 @@ describe('RuntimeSettingsGroupEditor environment variables, redaction rules and 
     mount({ group: { name: 'Orders', scriptId: 's2', protocol: 'kafka', scriptConfig: { base_url: '' } } })
     clickTab('Error handling')
     expect(container.querySelector('[data-testid="scenario-protocol-mix-overrides"]')).toBeNull()
+  })
+
+  it('edits, inherits, resets, and applies transaction SLAs in the Transaction SLAs panel', () => {
+    mount({
+      group: {
+        name: 'Checkout',
+        scriptId: 's1',
+        protocol: 'http',
+        emittingTransactionNames: ['Login', 'Browse'],
+        scriptConfig: {
+          base_url: 'https://api.test',
+          transaction_sla: {
+            default_threshold_ms: 2000,
+            transactions: {
+              Login: { threshold_ms: 500, required_met_pct: 99 },
+            },
+          },
+        },
+      },
+    })
+
+    click(container.querySelector('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')!)
+    const loginRow = container.querySelector<HTMLTableRowElement>('tr[data-sla-override-row="Login"]')!
+    expect(loginRow.textContent).toContain('Script value')
+    expect(loginRow.textContent).toContain('≤ 500 ms · 99%')
+
+    const targetInput = loginRow.querySelector<HTMLInputElement>('input[aria-label="Override target (s) for Login"]')!
+    act(() => {
+      targetInput.focus()
+      setInput(targetInput, '0.45')
+      targetInput.blur()
+    })
+    expect(payload()).toEqual({
+      transaction_sla: { transactions: { Login: { threshold_ms: 450 } } },
+      override_fields: ['transaction_sla.transactions.Login'],
+    })
+    expect(container.querySelector<HTMLTableRowElement>('tr[data-sla-override-row="Login"]')!.textContent).toContain('≤ 450 ms · 99%')
+    expect(container.querySelector<HTMLTableRowElement>('tr[data-sla-override-row="Login"]')!.textContent).toContain('Group override')
+
+    // Reset removes the path from override_fields and restores script value.
+    const resetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Reset Login SLA override"]')!
+    act(() => resetBtn.click())
+    expect(payload()?.override_fields ?? []).not.toContain('transaction_sla.transactions.Login')
+    expect(container.querySelector<HTMLTableRowElement>('tr[data-sla-override-row="Login"]')!.textContent).toContain('≤ 500 ms · 99%')
+
+    // Apply-to-groups carries merged transaction_sla forward accurately.
+    const sourceRow = runtimeDraftFromOverride({
+      override_fields: ['transaction_sla.transactions.Login'],
+      transaction_sla: { transactions: { Login: { threshold_ms: 450 } } },
+    })
+    const { groups: appliedGroups, report } = applyEffectiveRuntimeSettingsToGroupsWithReport(
+      [
+        { script_id: 's1', runtimeSettings: sourceRow },
+        { script_id: 's2', runtimeSettings: undefined },
+      ],
+      [
+        {
+          id: 's1',
+          name: 'Src',
+          protocol: 'http',
+          version: '1.0',
+          created_at: '',
+          script: {
+            version: '1.0',
+            name: 'Src',
+            protocol: 'http',
+            config: {
+              base_url: '',
+              transaction_sla: {
+                default_threshold_ms: 2000,
+                transactions: { Login: { threshold_ms: 500, required_met_pct: 99 } },
+              },
+            },
+            actions: [],
+          },
+        },
+        { id: 's2', name: 'Dst', protocol: 'http', version: '1.0', created_at: '', script: { version: '1.0', name: 'Dst', protocol: 'http', config: { base_url: '' }, actions: [] } },
+      ],
+      undefined,
+      undefined,
+      0,
+      [1],
+    )
+    expect(report.appliedTargets).toEqual([1])
+    expect(appliedGroups[1].runtimeSettings?.transaction_sla).toEqual({
+      default_threshold_ms: 2000,
+      transactions: { Login: { threshold_ms: 450, required_met_pct: 99 } },
+    })
   })
 })
 

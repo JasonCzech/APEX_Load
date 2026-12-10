@@ -1,10 +1,12 @@
 import { confirmAction } from './ux/confirmAction'
-import { type ReactNode, useState, useEffect, useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react'
+import LazyLoadBoundary from './LazyLoadBoundary'
+import { lazy, type ReactNode, Suspense, useState, useEffect, useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react'
 
 import { useRecordingApi } from '../hooks/useApi'
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import { hasDesktopApiCapability } from '../hooks/apiClient'
 import { getErrorMessage } from '../utils/errorUtils'
+import { formatSessionHostLostMessage, isSessionHostLostError } from '../utils/sessionErrors'
 import { downloadBlob } from '../utils/fileUtils'
 import { isDesktopSurface } from '../desktop/desktopBridge'
 import { saveApiResourceViaBridge, startDesktopBrowserDownload } from '../desktop/desktopFiles'
@@ -65,9 +67,11 @@ import { replayBlockedIssues, summarizeReplayBlockers, type ReplayBlockerGroup }
 import { summarizeRecordingIssues } from './recordingIssues'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
+import './recordingSharedControls.css'
 import './RecordingStudio.css'
 import { importWarningsText } from './importSaveWarnings'
-import RecordingHelpPopover, { type RecordingHelpFieldId } from './RecordingHelpPopover'
+
+const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
 const SECTIONS: { value: string; label: string }[] = [
   { value: 'init', label: 'Init' },
@@ -508,7 +512,6 @@ export interface BrowserRecorderControlPanelProps {
   recordingProfileId?: string
   /** The profile's HTTP script level, which preselects the level control. */
   recordingProfileHTTPScriptLevel?: 'url' | 'html'
-  onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
   onSelectedStepSummaryChange?: (summary: SelectedRecordingStepSummary | null) => void
   onStepSelected?: () => void
   onConversionOptionsChange?: (options: { alsoCreateHTTP: boolean; httpScriptLevel: 'url' | 'html' }) => void
@@ -546,7 +549,6 @@ export default function BrowserRecorderControlPanel({
   onOperationBusyChange,
   recordingProfileId,
   recordingProfileHTTPScriptLevel,
-  onSelectHelpField,
   onSelectedStepSummaryChange,
   onStepSelected,
   onConversionOptionsChange,
@@ -558,6 +560,7 @@ export default function BrowserRecorderControlPanel({
   const salesforceBatchSaveRef = useRef<RetainedBatchSaveOperation | null>(null)
   const [pendingBridgeBatchSave, setPendingBridgeBatchSave] = useState(false)
   const [pendingSalesforceBatchSave, setPendingSalesforceBatchSave] = useState(false)
+  const [secretsOpen, setSecretsOpen] = useState(false)
   const panelActiveRef = useRef(true)
   useEffect(() => {
     panelActiveRef.current = true
@@ -571,6 +574,7 @@ export default function BrowserRecorderControlPanel({
   const [loadedSession, setSession] = useState<BrowserRecorderSession | null>(null)
   const session = loadedSession?.id === sessionId ? loadedSession : null
   const [loadError, setLoadError] = useState('')
+  const [hostLost, setHostLost] = useState(false)
   const [scriptName, setScriptName] = useState('')
   const [preview, setPreview] = useState<RecorderImportResult | null>(null)
   const [handedOffLane, setHandedOffLane] = useState<'preview' | 'salesforce' | null>(null)
@@ -1311,6 +1315,19 @@ export default function BrowserRecorderControlPanel({
     }
   }
 
+  const reportRecordingError = (e: unknown, fallbackMessage?: string) => {
+    if (!isCurrentSession()) return
+    if (isSessionHostLostError(e)) {
+      setHostLost(true)
+      const msg = formatSessionHostLostMessage(e, 'browser_recording')
+      setLoadError(msg)
+      showFeedback(msg, 'error')
+      return
+    }
+    const msg = getErrorMessage(e, fallbackMessage || 'Recording request failed')
+    showFeedback(msg, 'error')
+  }
+
   const dismissFeedback = () => {
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current)
@@ -1359,6 +1376,11 @@ export default function BrowserRecorderControlPanel({
         setLoadError('')
       } catch (e: any) {
         if (sessionScopeRef.current.sessionId !== scope.sessionId || sessionScopeRef.current.recorderRequestScope !== scope.recorderRequestScope || sessionScopeRef.current.generation !== scope.generation) return
+        if (isSessionHostLostError(e)) {
+          setHostLost(true)
+          setLoadError(formatSessionHostLostMessage(e, 'browser_recording'))
+          return
+        }
         setLoadError(e.message || 'Failed to load browser recording session')
       }
     })()
@@ -1444,6 +1466,7 @@ export default function BrowserRecorderControlPanel({
     setSession(null)
     recordingFingerprintRef.current = ''
     setLoadError('')
+    setHostLost(false)
     setScriptName('')
     seededScriptNameSessionIdRef.current = null
     setPreviewBaseName('')
@@ -1595,7 +1618,7 @@ export default function BrowserRecorderControlPanel({
     salesforceDraft?.import_draft_expires_at,
   ])
 
-  const live = !!session && LIVE_STATUSES.has(session.status)
+  const live = !!session && LIVE_STATUSES.has(session.status) && !hostLost
   useEffect(() => {
     onSessionStateChange?.({
       sessionId,
@@ -1616,7 +1639,7 @@ export default function BrowserRecorderControlPanel({
   // A force-finish can cut the HAR short while the graceful stop is still
   // finishing it; the controller adopts that late HAR without a status change,
   // so keep checking for a bounded time after a forced finish without one.
-  const awaitingLateHAR = !!session && session.status === 'stopped' && session.stop_reason === 'forced' &&
+  const awaitingLateHAR = !hostLost && !!session && session.status === 'stopped' && session.stop_reason === 'forced' &&
     session.capture_har && !session.har_available && session.har_finalization?.reason === 'force_stopped'
   useEffect(() => {
     if (!awaitingLateHAR) return
@@ -1659,7 +1682,7 @@ export default function BrowserRecorderControlPanel({
         showFeedback(`Recording stopped — ${res.session.step_count} steps captured`)
       }
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1673,7 +1696,7 @@ export default function BrowserRecorderControlPanel({
       acceptRecordingSession(res.session)
       showFeedback(`Recording force-finished — ${res.session.step_count} captured steps preserved`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1692,7 +1715,7 @@ export default function BrowserRecorderControlPanel({
         ? 'Recording paused — interactions and think time are not captured'
         : 'Recording resumed')
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1704,7 +1727,7 @@ export default function BrowserRecorderControlPanel({
       if (!isCurrentSession()) return
       showFeedback('Recording browser brought to the front')
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     }
   }
 
@@ -1728,7 +1751,7 @@ export default function BrowserRecorderControlPanel({
       setNavigateAddress('')
       showFeedback(`Recording browser navigated to ${url}`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1742,7 +1765,7 @@ export default function BrowserRecorderControlPanel({
       showFeedback(`Transaction "${name}" started`)
       return true
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
       return false
     }
   }
@@ -1754,7 +1777,7 @@ export default function BrowserRecorderControlPanel({
       acceptRecordingSession(res.session)
       showFeedback(`Transaction "${res.marker.name || name}" ended`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     }
   }
 
@@ -1766,7 +1789,7 @@ export default function BrowserRecorderControlPanel({
       showFeedback('Note added — it will attach to the next recorded action')
       return true
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
       return false
     }
   }
@@ -1913,7 +1936,7 @@ export default function BrowserRecorderControlPanel({
       const actionCount = scripts.reduce((total, script) => total + (script.actions?.length || 0), 0)
       showFeedback(`Preview generated with ${actionCount} actions and ${suggestions} parameterization suggestions`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e, 'Failed to generate recording preview')
     } finally {
       if (conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null
@@ -2653,7 +2676,7 @@ export default function BrowserRecorderControlPanel({
       if (!isCurrentSession()) return
       acceptRecordingSession(res.session)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e, 'Failed to update recording step')
     } finally {
       if (lockConversion && conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null
@@ -4174,51 +4197,44 @@ export default function BrowserRecorderControlPanel({
   const reviewOptionsStrip = stopped ? (
     <div className="rec-review-options-group" aria-label="Browser conversion options">
       {session.har_available && (
-        <label className="rec-checkbox-row">
+        <label className="rec-checkbox-row" data-help-topic="also_create_http">
           <input type="checkbox" checked={alsoCreateHTTP} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setAlsoCreateHTTP(e.target.checked) }} />
           <span>Also create a protocol-level HTTP script from the recorded HAR</span>
         </label>
       )}
       {session.har_available && alsoCreateHTTP && (
-        <div className="rec-field-with-help">
-          <label className="rec-checkbox-row" htmlFor={httpScriptLevelId}>
-            <span>HTTP script level</span>
-            <select id={httpScriptLevelId} aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
-              <option value="url">URL-based: replay recorded requests</option>
-              <option value="html">HTML-based: follow links and submit forms on the page</option>
-            </select>
-          </label>
-          <RecordingHelpPopover fieldId="http_script_level" onSelectHelpField={onSelectHelpField} />
-        </div>
+        <label className="rec-checkbox-row" htmlFor={httpScriptLevelId} data-help-topic="http_script_level">
+          <span>HTTP script level</span>
+          <select className="rec-input" id={httpScriptLevelId} aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
+            <option value="url">URL-based: replay recorded requests</option>
+            <option value="html">HTML-based: follow links and submit forms on the page</option>
+          </select>
+        </label>
       )}
       {session.har_available && alsoCreateHTTP && (
-        <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
-          onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
+        <div data-help-topic="http_version_mode">
+          <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
+            onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
+        </div>
       )}
-      <div className="rec-field-with-help">
-        <label className="rec-checkbox-row">
-          <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
-          <span>Split into one script per transaction</span>
-        </label>
-        <RecordingHelpPopover fieldId="split_at_transactions" onSelectHelpField={onSelectHelpField} />
-      </div>
-      <label className="rec-checkbox-row">
+      <label className="rec-checkbox-row" data-help-topic="split_at_transactions">
+        <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
+        <span>Split into one script per transaction</span>
+      </label>
+      <label className="rec-checkbox-row" data-help-topic="parameterize_inputs">
         <input type="checkbox" checked={parameterizeInputs} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setParameterizeInputs(e.target.checked) }} />
         <span>Parameterize inputs</span>
       </label>
       {visibleVerifyOffered && (
-        <div className="rec-field-with-help">
-          <label className="rec-checkbox-row">
-            <input
-              type="checkbox"
-              checked={verifyVisibleBrowser}
-              disabled={busy}
-              onChange={event => setVerifyVisibleBrowser(event.target.checked)}
-            />
-            <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
-          </label>
-          <RecordingHelpPopover fieldId="verify_visible_browser" onSelectHelpField={onSelectHelpField} />
-        </div>
+        <label className="rec-checkbox-row" data-help-topic="verify_visible_browser">
+          <input
+            type="checkbox"
+            checked={verifyVisibleBrowser}
+            disabled={busy}
+            onChange={event => setVerifyVisibleBrowser(event.target.checked)}
+          />
+          <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
+        </label>
       )}
       {hasCurrentPreview && (
         <button
@@ -4389,6 +4405,13 @@ export default function BrowserRecorderControlPanel({
             <div className="rec-feedback" role="status">
               Project-secret values configured during this review remain in Project secrets independently of script saving.
               {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
+            </div>
+          )}
+          {session.project_id && (
+            <div className="settings-inline-actions" style={{ marginTop: 8 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSecretsOpen(true)}>
+                Open secrets
+              </button>
             </div>
           )}
         </div>
@@ -4866,6 +4889,13 @@ export default function BrowserRecorderControlPanel({
           onSaveWithoutApplying={handleSaveWithoutApplyingParam}
           onCancel={() => setUnappliedParamPrompt(null)}
         />
+      )}
+      {secretsOpen && session?.project_id && (
+        <LazyLoadBoundary dialog title="The shared assets dialog could not be loaded." onDismiss={() => setSecretsOpen(false)}>
+          <Suspense fallback={null}>
+            <SharedAssetsDialog projectId={session.project_id} section="secrets" onClose={() => setSecretsOpen(false)} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </div>
   )

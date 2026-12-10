@@ -96,6 +96,9 @@ function classifyWorkspace(route: ApiEndpointCatalogRoute) {
 
 function classifyScriptAuthoring(route: ApiEndpointCatalogRoute) {
   const { method, path } = route
+  if (path.includes('/debug/runs/') && (path.endsWith('/evidence') || path.endsWith('/export'))) {
+    return classification(['manage_scripts'])
+  }
   if (path.includes('/download') || path.includes('/export') || path.endsWith('/support-matrix') || path.includes('/runtime-settings/report')) {
     return classification(['view_scripts'])
   }

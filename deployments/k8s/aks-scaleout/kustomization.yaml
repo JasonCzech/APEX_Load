@@ -1,0 +1,214 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: apexload
+resources:
+  - ../aks-ha
+  - slot-controller-endpoints.yaml
+  - slot-generators.yaml
+  - slot-generator-pdbs.yaml
+  - slot-keda-scaledobjects.yaml
+  - internal-deny-service.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: apexload-controller
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: replace
+        path: /spec/strategy/rollingUpdate/maxSurge
+        value: 1
+      - op: replace
+        path: /spec/strategy/rollingUpdate/maxUnavailable
+        value: 1
+      - op: replace
+        path: /spec/template/spec/terminationGracePeriodSeconds
+        value: 90
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_SCALE_OUT
+          value: "true"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_MAX_SLOTS
+          value: "2"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_STANDBYS
+          value: "1"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
+          value: /var/run/secrets/apexload-peer/peer.key
+      # SO-67: the peer hop has its own port, which no Service exposes and
+      # the NetworkPolicy opens only to controller pods.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_ADDR
+          value: ":8090"
+      - op: add
+        path: /spec/template/spec/containers/0/ports/-
+        value:
+          name: peer
+          containerPort: 8090
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: controller-peer-key
+          mountPath: /var/run/secrets/apexload-peer
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: controller-peer-key
+          secret:
+            secretName: apexload-controller-peer
+            defaultMode: 288
+            items:
+              - key: peer.key
+                path: peer.key
+  - target:
+      kind: Ingress
+      name: apexload-controller
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/http/paths
+        value:
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-internal-deny
+                port:
+                  number: 80
+          - path: /api/v1/generator-gateway/slots/1
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-1
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/2
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-2
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/3
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-3
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/4
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-4
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/5
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-5
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/6
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-6
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/7
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-7
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-active
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller
+                port:
+                  name: http
+  - target:
+      kind: ConfigMap
+      name: apexload-data-platform
+    patch: |-
+      - op: replace
+        path: /data/APEXLOAD_GENERATORS
+        value: dns://apexload-generator-slot-{slot}.apexload.svc.cluster.local:9090
+  - target:
+      kind: Role
+      name: apexload-controller-active-endpoint
+    patch: |-
+      - op: replace
+        path: /rules/0/resourceNames
+        value:
+          - apexload-controller-active
+          - apexload-controller-slot-1
+          - apexload-controller-slot-2
+          - apexload-controller-slot-3
+          - apexload-controller-slot-4
+          - apexload-controller-slot-5
+          - apexload-controller-slot-6
+          - apexload-controller-slot-7
+  - target:
+      kind: NetworkPolicy
+      name: apexload-generator-ingress
+    patch: |-
+      - op: replace
+        path: /spec/podSelector/matchLabels
+        value:
+          app.kubernetes.io/component: generator
+  - target:
+      kind: NetworkPolicy
+      name: apexload-controller-ingress
+    patch: |-
+      - op: add
+        path: /spec/ingress/-
+        value:
+          from:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: apexload-controller
+                  app.kubernetes.io/component: controller
+          ports:
+            - protocol: TCP
+              port: 8080
+            - protocol: TCP
+              port: 8090
+  - target:
+      group: policy
+      version: v1
+      kind: PodDisruptionBudget
+      name: apexload-controller
+    patch: |-
+      - op: remove
+        path: /spec/minAvailable
+      - op: add
+        path: /spec/maxUnavailable
+        value: 1
+images:
+  - name: apexload-generator
+    newName: changeme.azurecr.io/apexload-generator
+    newTag: 0.1.0

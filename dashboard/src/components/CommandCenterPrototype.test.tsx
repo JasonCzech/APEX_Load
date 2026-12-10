@@ -619,8 +619,8 @@ describe('CommandCenterPrototype', () => {
     vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ top: 60 } as DOMRect)
     await scrollPage()
     expect(shelf.classList.contains('compact')).toBe(true)
-    // The essentials, each named: load, throughput in the page's unit, time and errors.
-    expect(Array.from(shelf.querySelectorAll('[role="group"][aria-label="Run summary"] strong')).map(label => label.textContent)).toEqual(['Load', expect.stringMatching(/^(Requests\/s|TPS)$/), 'Time', 'Errors'])
+    // The essentials, each named: load, throughput in the page's unit, P95, time and errors.
+    expect(Array.from(shelf.querySelectorAll('[role="group"][aria-label="Run summary"] strong')).map(label => label.textContent)).toEqual(['Load', expect.stringMatching(/^(Requests\/s|TPS)$/), 'P95', 'Time', 'Errors'])
     // Every control stays within reach; only the summary pills fold into one line.
     expect(Array.from(shelf.querySelectorAll('button')).map(button => button.textContent)).toEqual(expect.arrayContaining(['Pause', 'Stop', 'Abort', 'Run notes']))
     expect(shelf.querySelectorAll('[aria-label="Run summary"]')).toHaveLength(1)
@@ -1039,7 +1039,7 @@ describe('CommandCenterPrototype', () => {
 
     const initialTestPollCalls = testPollCalls
     expect(initialTestPollCalls).toBeGreaterThanOrEqual(1)
-    expect(container.textContent).not.toContain('Open Results Archive')
+    expect(container.textContent).not.toContain('Open results archive')
 
     archiveReady = true
     await act(async () => {
@@ -1050,7 +1050,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
 
     expect(testPollCalls).toBeGreaterThan(initialTestPollCalls)
-    expect(container.textContent).toContain('Open Results Archive')
+    expect(container.textContent).toContain('Open results archive')
 
     const completedTestPollCalls = testPollCalls
 
@@ -1118,7 +1118,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
 
     expect(testPollCalls).toBe(callsAtTimeout + 1)
-    expect(container.textContent).toContain('Open Results Archive')
+    expect(container.textContent).toContain('Open results archive')
     expect(container.textContent).not.toContain('Check again')
   })
 
@@ -1206,6 +1206,7 @@ describe('CommandCenterPrototype', () => {
     expect(tpsChart?.getAttribute('aria-label')).toContain('Transaction · Login')
     expect(tpsChart?.getAttribute('aria-label')).toContain('Transaction · Search')
 
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     const groupSelection = container.querySelector('[aria-label="Group selection"]')
     const smokeVisibility = groupSelection?.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')
     expect(smokeVisibility).not.toBeNull()
@@ -1329,6 +1330,7 @@ describe('CommandCenterPrototype', () => {
     const tpsChart = container.querySelector('[aria-label^="Transactions Per Second chart."]')
     expect(tpsChart?.getAttribute('aria-label')).toContain('Transaction · Login')
 
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     await click(container.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')!)
     await flush()
 
@@ -1469,6 +1471,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
     await click(buttonNamed('Graph Wall'))
     await flush()
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     await click(container.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')!)
     await flush()
     expect(scopedRequests).toBe(1)
@@ -1532,6 +1535,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
     await click(buttonNamed('Graph Wall'))
     await flush()
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     // Browse and checkout (first request), checkout alone, then browse and
     // checkout again (second request) while the first is still out.
     await click(visibility('smoke'))
@@ -1606,8 +1610,10 @@ describe('CommandCenterPrototype', () => {
     const sampleCount = () => Number(/ (\d+) samples\./.exec(container.querySelector('[aria-label^="Transactions Per Second chart."]')?.getAttribute('aria-label') ?? '')?.[1] ?? 0)
     expect(sampleCount()).toBe(400)
     // The display window runs to the 30-minute schedule, then All.
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Options'))
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Graph display window"]')?.max).toBe('31')
 
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     await click(container.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')!)
     await flush(10)
 
@@ -1617,28 +1623,32 @@ describe('CommandCenterPrototype', () => {
     expect(sampleCount()).toBe(400)
   })
 
-  it('defaults to operations and returns from analysis without changing the selected run', async () => {
-    await renderPrototype()
+  it('renders unified OPS View with exported load plan chart, syncs ?view=wall, and aliases legacy routeView="analysis"', async () => {
+    const onRouteViewChange = vi.fn()
+    const liveTest = buildLiveVuserTest()
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} onRouteViewChange={onRouteViewChange} />)
+    })
 
     expect(container.querySelector('[aria-label="Run operations"]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="Command Center analysis Ops view"]')).toBeNull()
+    expect(container.querySelector('[data-chart-definition="command-observed-load"]')).not.toBeNull()
+    expect(container.querySelector('.command-center-experience-switch')).toBeNull()
 
-    await click(buttonNamed('Open analysis'))
+    await click(buttonNamed('Graph Wall'))
 
-    expect(container.querySelector('[aria-label="Command Center analysis Ops view"]')).not.toBeNull()
-    expect(container.textContent).toContain('Target Transition')
-    expect(buttonNamed('OPS VIEW').getAttribute('aria-pressed')).toBe('true')
-
-    await click(buttonNamed('GRAPH WALL'))
-
+    expect(onRouteViewChange).toHaveBeenLastCalledWith('wall')
     expect(container.querySelector('[aria-label="Runtime graph wall"]')).not.toBeNull()
-    expect(buttonNamed('GRAPH WALL').getAttribute('aria-pressed')).toBe('true')
 
-    await click(buttonNamed('Back to operations'))
     await click(buttonNamed('OPS View'))
 
+    expect(onRouteViewChange).toHaveBeenLastCalledWith(undefined)
     expect(container.querySelector('[aria-label="Run operations"]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="Command Center analysis Ops view"]')).toBeNull()
+
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} routeView="analysis" onRouteViewChange={onRouteViewChange} />)
+    })
+
+    expect(container.querySelector('[aria-label="Run operations"]')).not.toBeNull()
   })
 
   it('switches between the OPS View and Graph Wall variants from the sidebar', async () => {
@@ -1668,7 +1678,7 @@ describe('CommandCenterPrototype', () => {
     expect(opsPrimaryColumn?.querySelector('[aria-label="Command center run tables"]')).not.toBeNull()
     expect(opsPrimaryColumn?.querySelector('.command-runtime-graphs')).toBeNull()
     expect(opsPrimaryColumn?.textContent).toContain('Groups')
-    expect(opsPrimaryColumn?.textContent).toContain('Error Details')
+    expect(opsPrimaryColumn?.textContent).toContain('Error details')
     expect(opsPrimaryColumn?.textContent).toContain('Infrastructure')
     expect(opsLoadModelRow?.querySelector('.command-group-panel')).toBe(opsCentralGroupPanel)
     expect(opsLoadModelPanel?.textContent).toContain('Load model')
@@ -1689,36 +1699,43 @@ describe('CommandCenterPrototype', () => {
 
     const graphSidebar = container.querySelector('.command-grafana-side')
     const graphSwitchPanel = graphSidebar?.querySelector('.command-view-switch-panel')
-    const graphSelectionPanel = graphSidebar?.querySelector('[aria-label="Group selection"]')
+    const rightRail = graphSidebar?.querySelector('[data-testid="command-center-right-rail"]')
+    expect(rightRail).not.toBeNull()
+    expect(graphSidebar?.querySelector('[aria-label="Graph cursor details"]')).not.toBeNull()
     const graphErrorPanel = graphSidebar?.querySelector('[aria-label="Error drill-down"]')
+    expect(graphErrorPanel).not.toBeNull()
+    await click(buttonWithin(rightRail!, 'Options'))
     const graphDisplayOptions = graphSidebar?.querySelector('[aria-label="Graph display options"]')
     const graphDisplayOptionsSlot = graphSidebar?.querySelector('.command-graph-options-slot')
+    expect(graphDisplayOptionsSlot).not.toBeNull()
     expect(graphDisplayOptions).not.toBeNull()
     expect(graphDisplayOptions?.textContent).toContain('Display Window')
     expect(graphDisplayOptions?.textContent).toContain('Reset Graphs')
-    expect(Array.from(graphSidebar?.children ?? []).indexOf(graphErrorPanel!)).toBeLessThan(Array.from(graphSidebar?.children ?? []).indexOf(graphDisplayOptionsSlot!))
+    await click(buttonWithin(rightRail!, 'Groups'))
+    const graphSelectionPanel = graphSidebar?.querySelector('[aria-label="Group selection"]')
+    expect(graphSelectionPanel).not.toBeNull()
     await click(buttonNamed('Configure Graphs'))
     let graphOptionsPanel = container.querySelector('.charts-config-drawer')
 
     expect(graphSwitchPanel).not.toBeNull()
     expect(graphSidebar?.querySelector('.command-group-panel')).toBeNull()
     expect(graphSelectionPanel).not.toBeNull()
-    expect(graphSelectionPanel?.textContent).toContain('Group Selection')
+    expect(graphSelectionPanel?.textContent).toContain('Group selection')
     expect(graphSelectionPanel?.textContent).toContain('3 / 3 groups visible')
     const selectedGroupButtons = graphSelectionPanel?.querySelectorAll('.command-group-select-toggle[data-state="selected"]')
     expect(selectedGroupButtons).toHaveLength(3)
     expect(Array.from(selectedGroupButtons ?? []).every(button => button.textContent?.includes('Selected'))).toBe(true)
     expect(selectedGroupButtons?.[0].querySelector('.command-group-select-status-dot')).not.toBeNull()
-    expect(Array.from(graphSidebar!.children).indexOf(graphSwitchPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(graphSelectionPanel!))
+    expect(Array.from(graphSidebar!.children).indexOf(graphSwitchPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(rightRail!))
     expect(graphOptionsPanel).not.toBeNull()
-    expect(graphOptionsPanel?.textContent).toContain('Graph Configuration')
+    expect(graphOptionsPanel?.textContent).toContain('Graph configuration')
     expect(graphOptionsPanel?.textContent).not.toContain('Display Window')
     expect(graphDisplayOptions?.textContent).toContain('Layout')
     expect(graphDisplayOptions?.textContent).toContain('2x2')
     expect(graphDisplayOptions?.textContent).toContain('3x3')
     expect(graphOptionsPanel?.textContent).not.toContain('Role View')
-    expect(graphDisplayOptions?.textContent).toContain('Display Time')
-    expect(graphDisplayOptions?.textContent).toContain('Time Units')
+    expect(graphDisplayOptions?.textContent).toContain('Display time')
+    expect(graphDisplayOptions?.textContent).toContain('Time units')
     expect(buttonWithin(graphDisplayOptions!, 'Milliseconds').getAttribute('aria-pressed')).toBe('true')
     expect(buttonWithin(graphDisplayOptions!, 'Seconds').getAttribute('aria-pressed')).toBe('false')
     await click(buttonWithin(graphDisplayOptions!, 'Seconds'))
@@ -1747,7 +1764,7 @@ describe('CommandCenterPrototype', () => {
     expect(underLoadDisplayPanel?.textContent).toContain('Graphs')
     expect(underLoadDisplayPanel?.textContent).toContain('Heatmap')
     expect(Array.from(graphSidebar!.children).indexOf(underLoadDisplayPanel!)).toBeGreaterThan(Array.from(graphSidebar!.children).indexOf(graphSwitchPanel!))
-    expect(Array.from(graphSidebar!.children).indexOf(underLoadDisplayPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(graphSelectionPanel!))
+    expect(Array.from(graphSidebar!.children).indexOf(underLoadDisplayPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(rightRail!))
     expect(buttonWithin(underLoadDisplayPanel!, 'Graphs').getAttribute('aria-pressed')).toBe('true')
     expect(runtimeGraphs?.textContent).toContain('ART Under Load')
     expect(runtimeGraphs?.textContent).toContain('TPS Under Load')
@@ -1793,15 +1810,17 @@ describe('CommandCenterPrototype', () => {
     expect(browseVisibility.getAttribute('data-state')).toBe('hidden')
     expect(browseVisibility.textContent).toContain('Hidden')
     expect(graphSelectionPanel?.textContent).toContain('2 / 3 groups visible')
+    expect(rightRail?.textContent).toContain('2/3')
+    await click(buttonWithin(rightRail!, 'Options'))
     expect(runtimeGraphs?.getAttribute('data-visible-groups')).not.toContain('browse')
     expect(runtimeGraphs?.getAttribute('data-visible-groups')).toContain('checkout')
     expect(runtimeGraphs?.getAttribute('data-load-impact-vuser-range')).not.toBe(initialLoadImpactRange)
 
     await click(buttonNamed('Configure Graphs'))
     graphOptionsPanel = container.querySelector('.charts-config-drawer')
-    await click(buttonWithin(graphDisplayOptions!, 'Relative Time'))
+    await click(buttonWithin(graphDisplayOptions!, 'Relative time'))
 
-    expect(buttonWithin(graphDisplayOptions!, 'Relative Time').getAttribute('aria-pressed')).toBe('true')
+    expect(buttonWithin(graphDisplayOptions!, 'Relative time').getAttribute('aria-pressed')).toBe('true')
 
     expect(buttonWithin(graphDisplayOptions!, '3x3').getAttribute('aria-pressed')).toBe('true')
     expect(runtimeGraphs?.querySelector('.chart-metrics-table')).toBeNull()
@@ -2380,7 +2399,7 @@ describe('CommandCenterPrototype', () => {
     // Each row says whose share of the transaction it is.
     expect([...tableWorkspace!.querySelectorAll('th')].map(header => header.textContent?.trim())).toEqual(expect.arrayContaining([expect.stringMatching(/^Group/)]))
 
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
 
     expect(tableWorkspace?.textContent).toContain('HTTP 401 token refresh race')
     expect(tableWorkspace?.textContent).toContain('Request body')
@@ -2551,7 +2570,7 @@ describe('CommandCenterPrototype', () => {
 
   it('activates error and evidence rows with Enter and Space', async () => {
     await renderPrototype()
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
 
     let errorRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.command-error-table tbody tr'))
     expect(errorRows.length).toBeGreaterThan(1)
@@ -2611,7 +2630,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={stableRun} history={[]} />)
     })
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     await flush()
 
     const errorRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.command-error-table tbody tr'))
@@ -2746,7 +2765,7 @@ describe('CommandCenterPrototype', () => {
     })
 
     const summaryMetrics = Array.from(container.querySelectorAll<HTMLElement>('.command-metric-pill'))
-    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / Target Load')
+    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / target load')
     expect(summaryMetrics[0].querySelector('strong')?.textContent).toBe('42 / 50 VU')
     const errorRateMetric = summaryMetrics
       .find(metric => metric.querySelector('span')?.textContent === 'Transaction error rate (run to date)')
@@ -2784,7 +2803,7 @@ describe('CommandCenterPrototype', () => {
 
     const groupLoad = container.querySelector('[aria-label="Group load and health"]')!
     const headers = Array.from(groupLoad.querySelectorAll('[role="columnheader"]')).map(header => header.textContent)
-    expect(headers).toEqual(['Group', 'Current VUsers', 'Target', 'Requests/s (last sample)', 'ART', 'Error rate (requests, run to date)'])
+    expect(headers).toEqual(['Group', 'Current VUsers', 'Target', 'Requests/s (last sample)', 'ART · P95', 'Error rate (requests, run to date)'])
     const inventory = Array.from(groupLoad.querySelectorAll('[role="row"]')).find(row => row.textContent?.includes('Inventory'))!
     const cells = inventory.querySelectorAll('[role="cell"]')
     expect(cells[3].textContent).toBe('30.0')
@@ -2792,14 +2811,18 @@ describe('CommandCenterPrototype', () => {
 
     const groupsTable = container.querySelector('[role="tabpanel"][aria-label="Groups"]')!
     expect(Array.from(groupsTable.querySelectorAll('th:not([hidden])')).map(header => header.textContent?.replace(/[▲▼·]$/, ''))).toEqual([
-      'Group', 'Current VUsers', 'Target VUsers', 'Requests/s (last sample)', 'Request error rate (run to date)', 'P95',
+      'Group', 'Current VUsers', 'Target VUsers', 'Requests/s (last sample)', 'Request error rate (run to date)', 'P95 (ms)',
     ])
     expect(groupsTable.textContent).toContain('attempts, failures and error rates are run to date')
     // Only the name column is fixed; the rest can be chosen one by one.
     const pickers = Array.from(groupsTable.querySelectorAll<HTMLInputElement>('.command-column-picker input'))
     expect(pickers.slice(0, 2).map(input => [input.parentElement?.textContent, input.disabled])).toEqual([['Group', true], ['Protocol', false]])
     await click(pickers[1])
-    expect(groupsTable.querySelector<HTMLTableCellElement>('th[aria-label="Protocol sort"]')?.hidden).toBe(false)
+    const protocolHeader = Array.from(groupsTable.querySelectorAll<HTMLTableCellElement>('th')).find(th => th.textContent?.includes('Protocol'))
+    expect(protocolHeader?.hidden).toBe(false)
+    expect(protocolHeader?.getAttribute('scope')).toBe('col')
+    expect(protocolHeader?.getAttribute('aria-sort')).toBeNull()
+    expect(protocolHeader?.getAttribute('aria-label')).toBeNull()
   })
 
   it('shows the highest cumulative group error rate only for multi-group runs', async () => {
@@ -2842,7 +2865,7 @@ describe('CommandCenterPrototype', () => {
     })
 
     const summaryMetrics = Array.from(container.querySelectorAll<HTMLElement>('.command-metric-pill'))
-    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / Target Load')
+    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / target load')
     expect(summaryMetrics[0].querySelector('strong')?.textContent).toBe('67 / 75 VU')
     const overall = summaryMetrics.find(metric => metric.querySelector('span')?.textContent === 'Transaction error rate (run to date)')
     const highest = summaryMetrics.find(metric => metric.querySelector('span')?.textContent === 'Highest transaction error rate (run to date)')
@@ -2875,9 +2898,10 @@ describe('CommandCenterPrototype', () => {
     await renderPrototype()
     const preset = container.querySelector<HTMLInputElement>('.command-column-preset input')!
     expect(container.querySelector('.command-scenario-table.essential-metrics')).not.toBeNull()
-    const p99 = Array.from(container.querySelectorAll<HTMLInputElement>('.command-column-picker input')).find(input => input.parentElement?.textContent === 'P99')!
+    const p99 = Array.from(container.querySelectorAll<HTMLInputElement>('.command-column-picker input')).find(input => input.parentElement?.textContent === 'P99 (ms)')!
     await click(p99)
-    expect(container.querySelector<HTMLTableCellElement>('th[aria-label="P99 sort"]')?.hidden).toBe(false)
+    const p99Header = Array.from(container.querySelectorAll<HTMLTableCellElement>('th')).find(th => th.textContent?.includes('P99 (ms)'))
+    expect(p99Header?.hidden).toBe(false)
     // Six default columns, the fixture's browser group's journeys, and P99.
     expect(container.querySelectorAll('thead th:not([hidden])').length).toBe(8)
     await click(preset)
@@ -2886,7 +2910,7 @@ describe('CommandCenterPrototype', () => {
     await click(buttonNamed('OPS View'))
     expect(inputByLabel('Filter command center table rows').value).toBe('Checkout')
     expect(container.querySelector<HTMLInputElement>('.command-column-preset input')?.checked).toBe(true)
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     expect(inputByLabel('Filter command center table rows').value).toBe('')
     await changeTextInput(inputByLabel('Filter command center table rows'), 'not-an-error')
     expect(container.textContent).toContain('No matching errors')
@@ -2901,7 +2925,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => root.render(<CommandCenterPrototype testId={run.id} initialTest={run} />))
     expect(container.querySelector('[aria-label="Capacity snapshot"]')?.textContent).toContain('Telemetry unavailable')
     expect(container.querySelector('[aria-label="Capacity snapshot"]')?.textContent).not.toContain('10 / 12')
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     expect(container.textContent).toContain('No errors recorded.')
     expect(container.querySelector('.command-evidence-panel')).toBeNull()
     const pending = { ...run, live_metrics: { ...run.live_metrics!, total_errors: 3 } }
@@ -2969,7 +2993,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => {
       root.render(<CommandCenterPrototype testId="run-a" initialTest={withEvidencePattern('run-a', 'Run A')} history={[]} />)
     })
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     await flush()
     expect(container.textContent).toContain('RUN A EVIDENCE')
     // The row is titled by its example, with the signature that groups it beneath.
@@ -3048,7 +3072,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={firstSnapshot} history={[]} />)
     })
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     await flush()
     expect(evidenceCalls).toBe(1)
     expect(container.textContent).toContain('EVIDENCE VERSION 1')
@@ -3198,7 +3222,7 @@ describe('CommandCenterPrototype', () => {
 
     expect(container.textContent).toContain('Historical run snapshot')
     expect(container.textContent).toContain('Live pause, stop, abort, and scaling controls are unavailable.')
-    expect(container.textContent).toContain('Open Results Archive')
+    expect(container.textContent).toContain('Open results archive')
     expect(container.textContent).not.toContain('Pause')
     expect(container.textContent).not.toContain('Stop')
     expect(container.textContent).not.toContain('Abort')
@@ -3207,7 +3231,7 @@ describe('CommandCenterPrototype', () => {
     expect(container.textContent).toContain('50 VUsers')
     expect(container.querySelector('[aria-label="Command center run tables"]')).not.toBeNull()
 
-    const archiveButton = buttonNamed('Open Results Archive')
+    const archiveButton = buttonNamed('Open results archive')
     expect(archiveButton.className).toContain('btn-primary')
 
     await click(archiveButton)
@@ -3289,7 +3313,7 @@ describe('CommandCenterPrototype', () => {
     expect(container.textContent).toContain('Historical run snapshot')
     expect(container.textContent).toContain('Historical results can be opened from the Results folder')
     expect(container.textContent).toContain('Open Results')
-    expect(container.textContent).not.toContain('Open Results Archive')
+    expect(container.textContent).not.toContain('Open results archive')
 
     await click(buttonNamed('Open Results'))
 
@@ -3604,6 +3628,58 @@ describe('CommandCenterPrototype', () => {
     expect(document.activeElement?.textContent).toContain('Runtime settings')
   })
 
+  it('positions the portaled group context menu with --dashboard-zoom, live zoom changes, and internal scroll retention', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(400)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(300)
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('command-group-context-menu')) {
+        return { left: 0, top: 0, right: 240, bottom: 140, width: 240, height: 140, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+      }
+      return { left: 20, top: 30, right: 120, bottom: 60, width: 100, height: 30, x: 20, y: 30, toJSON: () => ({}) } as DOMRect
+    })
+    try {
+      document.documentElement.style.setProperty('--dashboard-zoom', '2')
+      await act(async () => {
+        root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
+      })
+
+      const groupRow = container.querySelector('.command-group-row:not(.header)') as HTMLElement
+      await act(async () => {
+        groupRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 250 }))
+      })
+      await flush()
+
+      const menu = document.querySelector('.command-group-context-menu') as HTMLElement | null
+      expect(menu).not.toBeNull()
+      // placed = { left: 300 - 240 = 60, top: 250 - 140 = 110 }; divided by zoom 2 => 30, 55.
+      expect(menu?.style.left).toBe('30px')
+      expect(menu?.style.top).toBe('55px')
+
+      // Live zoom change to 0.5 recomputes unzoomed coordinates (60 / 0.5 = 120, 110 / 0.5 = 220).
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.5')
+        await new Promise(resolve => window.setTimeout(resolve, 0))
+      })
+      expect(menu?.style.left).toBe('120px')
+      expect(menu?.style.top).toBe('220px')
+
+      // Scrolling inside the menu itself keeps it open; external scroll dismisses it.
+      await act(async () => {
+        menu?.dispatchEvent(new Event('scroll', { bubbles: false }))
+      })
+      expect(document.querySelector('.command-group-context-menu')).not.toBeNull()
+
+      await act(async () => {
+        window.dispatchEvent(new Event('scroll'))
+      })
+      expect(document.querySelector('.command-group-context-menu')).toBeNull()
+    } finally {
+      rectSpy.mockRestore()
+      document.documentElement.style.removeProperty('--dashboard-zoom')
+    }
+  })
+
   it('opens the Inputs dialog from the group context menu', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = requestUrl(input)
@@ -3678,7 +3754,7 @@ describe('CommandCenterPrototype', () => {
   }
 
   function buttonNamed(name: string) {
-    const button = Array.from(container.querySelectorAll('button')).find(candidate => candidate.textContent?.includes(name))
+    const button = Array.from(container.querySelectorAll('button, a')).find(candidate => candidate.textContent?.includes(name))
     expect(button, `Expected button named ${name}`).toBeDefined()
     return button as HTMLButtonElement
   }
@@ -3847,4 +3923,407 @@ describe('CommandCenterPrototype', () => {
       success,
     }
   }
+
+  it('integrates the tabbed right rail across OPS View and Graph Wall, empty group scopes, and collapse restore', async () => {
+    const liveTest = buildLiveVuserTest()
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = requestUrl(input)
+      if (url.includes('/metrics')) {
+        return Promise.resolve(jsonResponse({
+          metrics: [
+            {
+              timestamp: '2026-06-08T13:09:50Z',
+              active_vusers: 38,
+              tps: 70,
+              avg_response_ms: 120,
+              error_pct: 0.4,
+              p50_ms: 75,
+              p90_ms: 190,
+              p95_ms: 240,
+              p99_ms: 380,
+            },
+            {
+              timestamp: '2026-06-08T13:10:00Z',
+              active_vusers: 42,
+              tps: 75.4,
+              avg_response_ms: 134,
+              error_pct: 0.5,
+              p50_ms: 82,
+              p90_ms: 210,
+              p95_ms: 260,
+              p99_ms: 410,
+            },
+          ],
+        }))
+      }
+      return Promise.resolve(jsonResponse({}))
+    })
+
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} history={[]} />)
+    })
+    await flush()
+
+    // OPS View defaults to Details tab and offers Details + Help.
+    const opsRail = container.querySelector('[data-testid="command-center-right-rail"]')!
+    expect(opsRail).not.toBeNull()
+    expect(Array.from(opsRail.querySelectorAll('[role="tab"]')).map(el => el.textContent?.trim())).toEqual(['Details', 'Help'])
+    expect(opsRail.querySelector('[aria-label="Error drill-down"]')).not.toBeNull()
+    expect(opsRail.querySelector('[aria-label="Capacity snapshot"]')).not.toBeNull()
+
+    // Switch to Graph Wall while on default Details tab: all four tabs appear and Details is active.
+    await click(buttonNamed('Graph Wall'))
+    await flush()
+
+    const graphRail = container.querySelector('[data-testid="command-center-right-rail"]')!
+    const graphTabs = Array.from(graphRail.querySelectorAll('[role="tab"]')).map(el => el.textContent?.trim())
+    expect(graphTabs[0]).toBe('Details')
+    expect(graphTabs[1]).toContain('Groups')
+    expect(graphTabs[2]).toBe('Options')
+    expect(graphTabs[3]).toBe('Help')
+
+    // Details displays Graph cursor details and suppresses floating chart tooltip overlays.
+    expect(graphRail.querySelector('[aria-label="Graph cursor details"]')).not.toBeNull()
+    expect(graphRail.textContent).toContain('Live latest')
+    expect(container.textContent).toContain('Shown on graphs when Details is not open.')
+    expect(container.querySelectorAll('.bounded-chart-tooltip')).toHaveLength(0)
+
+    // Unchecking the sole group leaves Options, Details empty message, and graph tabs accessible.
+    await click(buttonWithin(graphRail, 'Groups'))
+    await click(buttonByAriaLabel('Live Checkout graph visibility'))
+    expect(graphRail.textContent).toContain('0/1')
+    expect(container.querySelector('[role="tablist"][aria-label="Graph groups"]')).not.toBeNull()
+    await click(buttonWithin(graphRail, 'Options'))
+    expect(graphRail.textContent).toContain('Display Window')
+    await click(buttonWithin(graphRail, 'Details'))
+    expect(graphRail.textContent).toContain('Awaiting metrics for the selected groups or time window.')
+    await click(buttonWithin(graphRail, 'Groups'))
+    await click(buttonByAriaLabel('Live Checkout graph visibility'))
+    await click(buttonWithin(graphRail, 'Details'))
+
+    // Switching to Help unmounts the cursor details readout and shows contextual Help.
+    await click(buttonWithin(graphRail, 'Help'))
+    expect(graphRail.querySelector('[aria-label="Graph cursor details"]')).toBeNull()
+    const graphHelpPanel = graphRail.querySelector('[data-testid="command-center-panel-help"]')
+    expect(graphHelpPanel).not.toBeNull()
+    expect(graphHelpPanel?.textContent?.length).toBeGreaterThan(20)
+
+    // Back to Details, then collapse the rail -> collapsed view bar surfaces OPS View / Graph Wall toggle.
+    await click(buttonWithin(graphRail, 'Details'))
+    expect(graphRail.querySelector('[aria-label="Graph cursor details"]')).not.toBeNull()
+    const collapseBtn = container.querySelector<HTMLButtonElement>('[aria-label="Collapse live run sidebar"]')!
+    expect(collapseBtn).not.toBeNull()
+    await click(collapseBtn)
+
+    expect(container.querySelector('[data-testid="command-center-right-rail"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Graph cursor details"]')).toBeNull()
+    const collapsedBar = container.querySelector('.command-collapsed-view-bar')
+    expect(collapsedBar).not.toBeNull()
+    await click(buttonWithin(collapsedBar!, 'OPS View'))
+    expect(container.querySelector('.command-runtime-graphs')).toBeNull()
+
+    // Expand rail again and verify OPS View Help tab also renders contextual content.
+    const expandBtn = container.querySelector<HTMLButtonElement>('[aria-label="Expand live run sidebar"]')!
+    expect(expandBtn).not.toBeNull()
+    await click(expandBtn)
+    const reopenedOpsRail = container.querySelector('[data-testid="command-center-right-rail"]')!
+    expect(reopenedOpsRail).not.toBeNull()
+    await click(buttonWithin(reopenedOpsRail, 'Help'))
+    const opsHelpPanel = reopenedOpsRail.querySelector('[data-testid="command-center-panel-help"]')
+    expect(opsHelpPanel).not.toBeNull()
+    expect(opsHelpPanel?.textContent?.length).toBeGreaterThan(20)
+  })
+
+  it('handles start capacity shortfall, shakeout review gates, infra network units, script/scenario links, and sort announcements', async () => {
+    const startFetchCalls: Array<{ body?: string }> = []
+    const queuedTest = {
+      ...buildLiveVuserTest(),
+      id: 'queued-conflict-run',
+      status: 'QUEUED' as const,
+      scenario_id: 'scen-99',
+      project_id: 'proj-99',
+      live_metrics: {
+        ...buildLiveVuserTest().live_metrics!,
+        generator_resources: {
+          'gen-1': {
+            timestamp: '2026-06-08T13:10:00Z',
+            generator_id: 'gen-1',
+            target: 'http://target',
+            region: 'eastus',
+            active_vusers: 25,
+            tps: 10,
+            error_pct: 0,
+            p95_ms: 40,
+            p99_ms: 80,
+            saturation_state: 'clear',
+            resources: { cpu_process_pct: 22, cpu_free_pct: 78, mem_process_mb: 512, mem_free_mb: 1024, disk_read_kbps: 1, disk_write_kbps: 1, tcp_retransmits_per_sec: 1.5, disk_io_time_pct: 5, gc_pause_ms: 4 } as NonNullable<NonNullable<TestSummary['live_metrics']>['resources']>,
+          },
+          'gen-2': {
+            timestamp: '2026-06-08T13:10:00Z',
+            generator_id: 'gen-2',
+            target: 'http://target',
+            region: 'westus',
+            active_vusers: 25,
+            tps: 10,
+            error_pct: 0,
+            p95_ms: 42,
+            p99_ms: 82,
+            saturation_state: 'clear',
+            resources: { cpu_process_pct: 30, cpu_free_pct: 70, mem_process_mb: 512, mem_free_mb: 1024, container_cpu_usage_pct: 30, container_memory_usage_pct: 55, net_sent_kbps: 100, net_recv_kbps: 50, disk_read_kbps: 1, disk_write_kbps: 1, disk_io_time_pct: 6, gc_pause_ms: 5 },
+          },
+        },
+        latency: {
+          targets: [{ timestamp: '2026-06-08T13:10:00Z', name: 'api', endpoint: 'http://target', ip: '10.0.0.1', latency_ms: 12, jitter_ms: 2, probe_total_ms: 18, last_success: true, dns_ms: 1, connect_ms: 4, ttfb_ms: 10 }],
+        },
+      },
+    }
+    let attempt = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(requestUrl(input), 'http://localhost')
+      if (url.pathname === `/api/v1/tests/${queuedTest.id}/start`) {
+        startFetchCalls.push({ body: typeof init?.body === 'string' ? init.body : undefined })
+        attempt += 1
+        if (attempt === 1) {
+          return new Response(JSON.stringify({ code: 'capacity_shortfall', error: 'Short on workers', capacity_advisory: { total_vusers: 200 } }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        }
+        if (attempt === 2) {
+          return new Response(JSON.stringify({ code: 'script_shakeout_failed', error: 'Shakeout returned 503', script_shakeout: { summary: 'Shakeout returned 503' } }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        }
+        if (attempt === 3) {
+          return new Response(JSON.stringify({ code: 'capacity_shortfall', error: 'Capacity dropped after shakeout', capacity_advisory: { total_vusers: 200 } }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        }
+        return jsonResponse({ test: { ...queuedTest, status: 'INITIALIZING' } })
+      }
+      return jsonResponse({})
+    })
+
+    const onEditScript = vi.fn()
+    const onOpenScenario = vi.fn()
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={queuedTest.id}
+          initialTest={queuedTest}
+          onEditScript={onEditScript}
+          onOpenScenario={onOpenScenario}
+        />,
+      )
+    })
+
+    await click(buttonNamed('Scenario'))
+    expect(onOpenScenario).toHaveBeenCalledWith('scen-99', 'proj-99')
+
+    await click(buttonNamed('Start run'))
+    await click(buttonWithin(container.querySelector('[role="dialog"]')!, 'Start run'))
+    await flush()
+    expect(container.textContent).toContain('Projected capacity shortfall')
+    expect(container.textContent).toContain('200 projected VUsers')
+    await click(buttonNamed('Start anyway'))
+    await flush()
+    expect(JSON.parse(startFetchCalls[1].body || '{}')).toEqual({ override_capacity_shortfall: true })
+    expect(container.textContent).toContain('Shakeout review required')
+    await click(buttonNamed('Dismiss'))
+    expect(container.textContent).not.toContain('Shakeout review required')
+    await click(buttonNamed('Continue full load'))
+    await flush()
+    expect(JSON.parse(startFetchCalls[2].body || '{}')).toEqual({ override_script_shakeout_failure: true })
+    expect(container.textContent).toContain('Projected capacity shortfall')
+    await click(buttonNamed('Start anyway'))
+    await flush()
+    expect(JSON.parse(startFetchCalls[3].body || '{}')).toEqual({
+      override_capacity_shortfall: true,
+      override_script_shakeout_failure: true,
+    })
+
+    // Verify Group Load ART · P95 header & Open script menuitem + Infrastructure units
+    const runningCopy = { ...queuedTest, status: 'RUNNING' as const }
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={runningCopy.id}
+          initialTest={runningCopy}
+          onEditScript={onEditScript}
+          onOpenScenario={onOpenScenario}
+        />,
+      )
+    })
+    await click(container.querySelector<HTMLButtonElement>('button[aria-label="Live Checkout group actions"]')!)
+    await click(buttonWithin(document.body, 'Open script'))
+    expect(onEditScript).toHaveBeenCalledWith(runningCopy.groups[0].script_id, 'proj-99')
+
+    await click(tabNamed('Infrastructure'))
+    const infraPanel = container.querySelector('[role="tabpanel"][aria-label="Infrastructure details"]')!
+    expect(container.querySelector('.command-table-surface [role="status"]')).toBeTruthy()
+    expect(infraPanel.textContent).toContain('1.5 retrans/s')
+    expect(infraPanel.textContent).toContain('150.0 kbps')
+    expect(infraPanel.textContent).toContain('12.0 ms')
+    const routeRow = Array.from(infraPanel.querySelectorAll('tbody tr')).find(row => row.textContent?.includes('Route'))!
+    expect(routeRow.querySelectorAll('td')[4].textContent).toBe('—')
+    expect(routeRow.querySelectorAll('td')[7].textContent).toBe('—')
+    expect(routeRow.querySelectorAll('td')[8].textContent).toBe('—')
+
+    // Sorting announces human-readable label in a pre-mounted status live region
+    const generatorHeaderBtn = Array.from(infraPanel.querySelectorAll<HTMLButtonElement>('thead th button')).find(btn => btn.textContent?.includes('Generator'))!
+    await click(generatorHeaderBtn)
+    expect(container.querySelector('.command-table-surface [role="status"]')?.textContent).toContain('Sorted infrastructure by Generator, ascending.')
+  })
+
+  it('scopes Graph Wall SLA policies, fleet counts, and SLA rows when hiding groups', async () => {
+    const slaData: MetricsHistoryPoint[] = [
+      {
+        time: '10:00:00',
+        timestampMs: 1_000,
+        vusers: 10,
+        tps: 8,
+        avgMs: 90,
+        p50: 80,
+        p90: 110,
+        p99: 150,
+        errorPct: 0,
+        slaEligible: 10,
+        slaMissed: 2,
+        slaMissPct: 20,
+        Checkout_vusers: 5,
+        Checkout_tps: 4,
+        Checkout_avgMs: 80,
+        Checkout_transactions: 5,
+        Checkout_errors: 0,
+        [transactionChartSeriesKey('Buy', 'tps')]: 4,
+        [transactionChartSeriesKey('Buy', 'slaEligible')]: 5,
+        [transactionChartSeriesKey('Buy', 'slaMissed')]: 1,
+        [transactionChartSeriesKey('Buy', 'slaMissPct')]: 20,
+      },
+    ]
+
+    const [scopedPoint] = selectedGroupLoadImpactData(slaData, [
+      {
+        key: '0:NoSlaGroup',
+        name: 'NoSlaGroup',
+        protocol: 'http',
+        role: 'load',
+        current: 5,
+        target: 5,
+        targetVusers: 5,
+        targetMode: 'vusers',
+        tps: 4,
+        rate: 4,
+        art: 80,
+        p95: 80,
+        errorPct: 0,
+        p99: 90,
+        attempts: 5,
+        errors: 0,
+        color: '#888888',
+      },
+    ])
+    expect(scopedPoint.slaEligible).toBeUndefined()
+    expect(scopedPoint.slaMissed).toBeUndefined()
+    expect(scopedPoint.slaMissPct).toBeUndefined()
+    expect((scopedPoint as Record<string, unknown>)[transactionChartSeriesKey('Buy', 'slaMissPct')]).toBeUndefined()
+
+    const scopedTest: TestSummary = {
+      id: 'cc-sla-group-scope',
+      name: 'CC SLA Group Scope',
+      status: 'RUNNING',
+      duration: '5m',
+      total_vusers: 10,
+      groups: [
+        {
+          name: 'SlaGroup',
+          protocol: 'http',
+          script_id: 's1',
+          script_name: 'S1',
+          vusers: 5,
+          resolved_transaction_sla: {
+            default_required_met_pct: 95,
+            transactions: { Buy: { name: 'Buy', threshold_ms: 100, required_met_pct: 95, threshold_source: 'script' } },
+          },
+        },
+        {
+          name: 'PlainGroup',
+          protocol: 'http',
+          script_id: 's2',
+          script_name: 'S2',
+          vusers: 5,
+          resolved_transaction_sla: null,
+        },
+      ],
+      live_metrics: {
+        timestamp: '2026-06-08T13:10:00Z',
+        active_vusers: 10,
+        tps: 8,
+        avg_response_ms: 90,
+        error_pct: 0,
+        total_transactions: 10,
+        total_errors: 0,
+        p50_ms: 80,
+        p90_ms: 110,
+        p95_ms: 120,
+        p99_ms: 150,
+        sla_eligible: 10,
+        sla_missed: 2,
+        transaction_response_time_sla: [
+          {
+            group: 'SlaGroup',
+            transaction: 'Buy',
+            threshold_ms: 100,
+            threshold_source: 'script',
+            total_count: 10,
+            eligible_success_count: 10,
+            excluded_error_count: 0,
+            missed_count: 2,
+            missed_pct: 20,
+            met_pct: 80,
+            required_met_pct: 95,
+            status: 'fail',
+          },
+        ],
+        groups: {
+          SlaGroup: { name: 'SlaGroup', vusers: 5, tps: 4, transactions: 5, errors: 0, avg_response_ms: 90, p50_ms: 80, p90_ms: 110, p95_ms: 120, p99_ms: 150 },
+          PlainGroup: { name: 'PlainGroup', vusers: 5, tps: 4, transactions: 5, errors: 0, avg_response_ms: 40, p50_ms: 35, p90_ms: 45, p95_ms: 50, p99_ms: 60 },
+        },
+        transactions: {
+          Buy: { name: 'Buy', count: 5, errors: 0, avg_ms: 90, p50_ms: 80, p90_ms: 110, p99_ms: 150, tps: 4, sla_eligible: 5, sla_missed: 1 },
+        },
+      },
+      created_at: '2026-06-08T13:09:00Z',
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
+
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={scopedTest.id}
+          initialTest={scopedTest}
+        />,
+      )
+    })
+    await act(async () => {})
+
+    const clickEl = async (el: Element) => {
+      await act(async () => {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    }
+    const wallBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Graph Wall')!
+    await clickEl(wallBtn)
+    const optionsTab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Options'))!
+    await clickEl(optionsTab)
+    const threeByThree = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '3x3')!
+    await clickEl(threeByThree)
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).not.toBeNull()
+
+    const groupsTab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.startsWith('Groups'))!
+    await clickEl(groupsTab)
+
+    // Hide SlaGroup so only PlainGroup remains -> sla_misses chart must disappear.
+    const hideSlaGroup = container.querySelector<HTMLButtonElement>('button[aria-label="SlaGroup graph visibility"]')!
+    await clickEl(hideSlaGroup)
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).toBeNull()
+
+    // Also hide PlainGroup -> zero visible groups must still hide sla_misses (not fall back to all groups).
+    const hidePlainGroup = container.querySelector<HTMLButtonElement>('button[aria-label="PlainGroup graph visibility"]')!
+    await clickEl(hidePlainGroup)
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).toBeNull()
+  })
 })

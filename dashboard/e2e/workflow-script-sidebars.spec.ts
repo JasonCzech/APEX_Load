@@ -3,7 +3,7 @@ import { type AddressInfo } from 'node:net'
 import { test, expect, idOf, json, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
-test('script sidebars preserve selection, source scope, body editing and Debug options across narrow layouts', async ({ page }) => {
+test('script sidebars preserve selection, source scope, body editing and Debug options across narrow layouts', async ({ page }, testInfo) => {
   test.setTimeout(120_000)
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
   const request = page.context().request
@@ -20,7 +20,6 @@ test('script sidebars preserve selection, source scope, body editing and Debug o
   const outline = page.getByRole('navigation', { name: 'Script outline', exact: true })
   await outline.getByRole('treeitem', { name: /Create order/ }).click()
   await expect(page.getByRole('tablist', { name: 'Action property sections' })).toBeVisible()
-  await page.getByRole('button', { name: 'Edit request body in center' }).click()
   const body = page.getByRole('region', { name: 'Request body editor' })
   await body.getByRole('textbox', { name: 'Request body' }).fill('{"customer":"{{param.customer}}","edited":true}')
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
@@ -48,13 +47,30 @@ test('script sidebars preserve selection, source scope, body editing and Debug o
   const stored = await json(await request.get(`/api/v1/scripts/${id}`))
   expect((stored.script as { actions: { body: string }[] }).actions[0].body).toContain('"edited":true')
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
-  await page.getByRole('button', { name: 'Debug options (0)', exact: true }).click()
+  const debugOptionsBtn = page.getByRole('button', { name: 'Debug options (0)', exact: true })
+  const readinessBtn = page.getByRole('button', { name: 'Checks & readiness', exact: true })
+  await debugOptionsBtn.click()
   const options = page.getByRole('region', { name: 'Debug options' })
+  await page.screenshot({ path: testInfo.outputPath('debug-options-compact.png') })
+  await options.locator('[data-testid="debug-section-session-overrides"] > summary').click()
+  await expect(options.getByRole('region', { name: 'Session overrides' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('debug-options-expanded.png') })
+  await options.locator('[data-testid="debug-section-session-overrides"] > summary').click()
   await options.getByRole('combobox', { name: 'Log level' }).selectOption('debug')
   await options.getByRole('checkbox', { name: 'Step through (start paused)' }).check()
   await expect(page.getByRole('button', { name: 'Debug options (2)', exact: true })).toBeVisible()
   await options.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Debug options (2)', exact: true })).toBeFocused()
+  await readinessBtn.click()
+  const readiness = page.getByRole('region', { name: 'Checks & readiness', exact: true })
+  await expect(readiness).toBeVisible()
+  const readinessBox = (await readiness.boundingBox())!
+  const optionsBtnBox = (await page.getByRole('button', { name: 'Debug options (2)', exact: true }).boundingBox())!
+  expect(readinessBox.x).toBeGreaterThan(optionsBtnBox.x)
+  await readiness.locator('details').filter({ hasText: 'Evidence required for approval' }).locator('summary').click()
+  await expect(readiness.locator('.utility-checklist-item').filter({ hasText: 'Debug evidence' }).locator('button')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('checks-and-readiness.png') })
+  await readiness.getByRole('button', { name: 'Done', exact: true }).click()
   for (const width of [900, 700]) {
     await page.setViewportSize({ width, height: 1000 })
     const panes = page.getByRole('group', { name: 'Debug panes' })
@@ -78,12 +94,24 @@ test('script sidebars preserve selection, source scope, body editing and Debug o
     await expect(panes.getByRole('button', { name: 'Editor', exact: true })).toHaveAttribute('aria-pressed', 'true')
   }
   await page.getByRole('button', { name: 'Debug options (2)', exact: true }).click()
+  await options.locator('[data-testid="debug-section-session-variables"] > summary').click()
   await options.getByRole('button', { name: 'Edit session variables as JSON' }).click()
   await options.getByRole('textbox', { name: 'Session variables (JSON)' }).fill('[]')
   await expect(options.getByRole('textbox', { name: 'Session variables (JSON)' })).toHaveAttribute('aria-invalid', 'true')
   await options.getByRole('button', { name: 'Reset all debug options' }).click()
   await expect(page.getByRole('button', { name: 'Debug options (0)', exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 360, height: 740 })
+  await expect(options.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
+  const narrowPopoverBox = await options.boundingBox()
+  expect(narrowPopoverBox!.x).toBeGreaterThanOrEqual(8)
+  expect(narrowPopoverBox!.x + narrowPopoverBox!.width).toBeLessThanOrEqual(352)
+  await page.setViewportSize({ width: 700, height: 1000 })
   await options.getByRole('button', { name: 'Done', exact: true }).click()
+  await readinessBtn.click()
+  await expect(readinessBtn).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
+  await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
+  await expect(readinessBtn).toHaveAttribute('aria-expanded', 'false')
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
   await page.getByRole('group', { name: 'Author panes' }).getByRole('button', { name: 'Outline', exact: true }).click()
   await expect(outline).toBeVisible()
@@ -699,11 +727,11 @@ test('Companion Help | Agent persists across Author non-runtime tabs into Debug 
     await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
     await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
 
-    // Author Data and parameters keeps the right rail expanded with Parameters | Help | Agent.
+    // Author Data and parameters keeps the right rail expanded with Help | Agent (parameter selection lives in the center pane).
     await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
     const authorSidebar = page.locator('#script-details-panel')
     await expect(authorSidebar).toBeVisible()
-    await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toBeVisible()
+    await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toHaveCount(0)
     await expect(authorSidebar.getByRole('tab', { name: 'Help', exact: true })).toBeVisible()
     await expect(authorSidebar.getByRole('tab', { name: 'Agent', exact: true })).toBeVisible()
 
@@ -715,8 +743,11 @@ test('Companion Help | Agent persists across Author non-runtime tabs into Debug 
     await page.locator('.action-editor-panel [data-author-field="target"]').click()
     await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText(/target/i)
 
-    // Switch to DSL -> Full Script JSON -> click visible "error_handling" section and scrolled "base_url" field inside real CodeMirror -> Help explains each via /api/v1/dsl/help-catalog.
+    // Switch to DSL -> Context (Parameters sub-tab) -> Full Script JSON -> click visible "error_handling" section and scrolled "base_url" field inside real CodeMirror -> Help explains each via /api/v1/dsl/help-catalog.
     await page.getByRole('tab', { name: 'DSL', exact: true }).click()
+    await expect(authorSidebar.getByRole('tab', { name: 'Context', exact: true })).toBeVisible()
+    await authorSidebar.getByRole('tab', { name: 'Context', exact: true }).click()
+    await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Full Script JSON', exact: true }).click()
     await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
     await page.locator('.script-code-editor .cm-content').getByText('"error_handling"', { exact: true }).first().click()

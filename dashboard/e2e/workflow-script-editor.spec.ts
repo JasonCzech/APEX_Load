@@ -79,6 +79,12 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   const editorWidth = await page.locator('.script-editor').evaluate(el => el.getBoundingClientRect().width)
   expect(editorWidth).toBeGreaterThan(700)
   expect(editorWidth).toBeLessThanOrEqual(1100)
+  const outlineBorder = await page.locator('#script-outline-panel').evaluate(el => {
+    const s = getComputedStyle(el)
+    return { right: s.borderRightWidth, bottom: parseFloat(s.borderBottomWidth) }
+  })
+  expect(outlineBorder.right).toBe('0px')
+  expect(outlineBorder.bottom).toBeGreaterThan(0)
   await authorHandle.focus()
   await page.keyboard.press('Home')
   await expect.poll(async () => (await authorPanel.boundingBox())?.width ?? 0).toBeLessThan(230)
@@ -107,6 +113,48 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   await expect.poll(async () => (await authorPanel.boundingBox())?.width ?? 0).toBeLessThan(230)
   await page.keyboard.press('ArrowLeft')
   await expect.poll(async () => (await authorPanel.boundingBox())?.width ?? 0).toBeGreaterThan(235)
+
+  // Compact landscape (900x750): collapsed outline lies flat at top without clipping while collapsed right rail stays vertical on the right.
+  await page.setViewportSize({ width: 900, height: 750 })
+  const outlineRestore = page.locator('.actions-sidebar-restore')
+  await expect(outlineRestore).toBeVisible()
+  await expect.poll(async () => {
+    const [sidebarBox, btnBox, mode] = await Promise.all([
+      page.locator('#script-outline-panel').boundingBox(),
+      outlineRestore.boundingBox(),
+      outlineRestore.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(sidebarBox && btnBox && btnBox.width > btnBox.height && btnBox.height >= 30 && sidebarBox.height >= btnBox.height - 1 && mode === 'horizontal-tb')
+  }).toBe(true)
+  await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  const rightRestore = page.locator('.utility-sidebar-restore')
+  await expect(rightRestore).toBeVisible()
+  await expect.poll(async () => {
+    const [codeBox, restoreBox, mode] = await Promise.all([
+      page.locator('.author-code-center').boundingBox(),
+      rightRestore.boundingBox(),
+      rightRestore.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(codeBox && restoreBox && codeBox.x + codeBox.width <= restoreBox.x + 2 && restoreBox.height > restoreBox.width && mode === 'vertical-rl')
+  }).toBe(true)
+  await rightRestore.click()
+  await expect(authorPanel).toBeVisible()
+  await page.setViewportSize({ width: 900, height: 580 })
+  await expect(authorPanel).toHaveCSS('max-height', 'none')
+  await expect(page.locator('.author-code-center')).toHaveCSS('max-height', 'none')
+
+  // Phone portrait (390x844, <= 700px container): collapsing Context returns to Editor instead of leaving a tall empty slot.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const authorPanes = page.getByRole('group', { name: 'Author panes' })
+  await expect(authorPanes).toBeVisible()
+  await authorPanes.getByRole('button', { name: 'Context', exact: true }).click()
+  await expect(authorPanel).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  await expect(authorPanes.getByRole('button', { name: 'Editor', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.author-code-center')).toBeVisible()
+  await expect(authorPanel).toBeHidden()
+  await authorPanes.getByRole('button', { name: 'Context', exact: true }).click()
+  await expect(authorPanel).toBeVisible()
 
   await page.setViewportSize({ width: 1920, height: 1000 })
 
@@ -137,9 +185,26 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   await expect(page.getByRole('button', { name: 'Expand debug detail panel' })).toBeFocused()
   await expect(debugDetail).toBeVisible()
   await expect.poll(async () => (await debugDetail.boundingBox())?.width ?? 0).toBeLessThanOrEqual(48)
+  const debugRestoreWide = page.locator('.debugger-detail-restore')
+  await expect(debugRestoreWide).toBeVisible()
+  await expect.poll(async () => {
+    const [box, mode] = await Promise.all([
+      debugRestoreWide.boundingBox(),
+      debugRestoreWide.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(box && box.height > box.width && mode === 'vertical-rl')
+  }).toBe(true)
   await page.getByRole('button', { name: 'Expand debug detail panel' }).click()
   await expect(page.getByRole('button', { name: 'Collapse debug detail panel' })).toBeFocused()
   await expect.poll(async () => (await debugDetail.boundingBox())?.width ?? 0).toBeGreaterThan(220)
+
+  // Moving from a collapsed wide viewport to compact landscape (<= 1100px container) and picking Inspector opens Debug detail cleanly.
+  await page.getByRole('button', { name: 'Collapse debug detail panel' }).click()
+  await page.setViewportSize({ width: 900, height: 750 })
+  await page.getByRole('group', { name: 'Debug panes' }).getByRole('button', { name: 'Inspector', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Expand debug detail panel' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Collapse debug detail panel' })).toBeVisible()
+  await expect.poll(async () => (await debugDetail.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(200)
 
   // At intermediate widths the debugger presents full-width panes rather than
   // stacking overlapping grid tracks. Each pane and the dock remain reachable.
@@ -172,6 +237,14 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   await dock.scrollIntoViewIfNeeded()
   await expect(dock).toBeInViewport()
   expect(await debugShell.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible')
+
+  // Phone portrait (390x844, <= 700px container): wrapped collapsed bottom dock grows rather than clipping at 38px.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(debugShell).toHaveClass(/debug-dock-collapsed/)
+  await expect.poll(async () => {
+    const metrics = await dock.evaluate(el => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
+    return metrics.scrollHeight <= metrics.clientHeight + 1
+  }).toBe(true)
 })
 
 test('operator edits the failed nested browser assertion and reruns without losing source fields', async ({ page }, testInfo) => {
@@ -528,7 +601,7 @@ test('library secret rebind retains exact revision authority and requires review
     await expect(row).toHaveCount(1)
     await row.getByRole('button', { name: 'View 1 missing secret detail for Library rebind fixture', exact: true }).click()
     const dialog = page.locator('.script-secret-bindings-dialog')
-    await expect(dialog).toHaveAccessibleName('Secret Bindings · Library rebind fixture')
+    await expect(dialog).toHaveAccessibleName('Secret bindings · Library rebind fixture')
     const reuse = dialog.getByLabel('Use existing application or project secret', { exact: true })
     await reuse.selectOption('EXISTING_REFERENCE')
     const rejected = mutation(page, 'PUT', `/api/v1/scripts/${id}`)
@@ -720,15 +793,144 @@ test('leave prompt after an unsaved promote names the data pool, and an undo off
   await expect.poll(async () => (await pools()).some(pool => pool.id === created.id)).toBe(false)
 })
 
-test('a promoted data pool that a scenario binds is not offered for deletion after an undo', async ({ page }) => {
+test('a promoted data pool that another script links is not offered for deletion after an undo', async ({ page }) => {
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
-  const { request, workspace, scriptId, created } = await promoteUsers(page, 'Bound users')
-  // Someone binds the new data pool in a scenario before the undo.
-  await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Uses bound users', duration: '1m', groups: [{ name: 'Load', script_id: scriptId, vusers: 1 }], data_pools: [{ pool_id: created.id, alias: 'users', access_mode: 'read_only', selection_strategy: 'sequential' }] } }))
+  const { request, workspace, created } = await promoteUsers(page, 'Bound users')
+  // Another script links the new data pool before the undo.
+  await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: { name: 'Uses bound users', version: '1.0.0', protocol: 'http', config: { base_url: 'http://127.0.0.1:1' },
+      data_sources: [{ name: 'users', type: 'data_pool', pool_id: created.id }],
+      actions: [{ name: 'get', type: 'request', method: 'GET', target: '/u/{{data.users.name}}' }] },
+  } }))
   await page.getByRole('button', { name: 'Undo structural edit', exact: true }).click()
   const offer = page.getByRole('region', { name: 'Data pools created while editing' })
   await expect(offer).toContainText('It is not offered for deletion. Something uses it now: a scenario binds it, or a script links it.')
   await expect(offer.getByRole('button', { name: 'Delete data pool', exact: true })).toHaveCount(0)
   await offer.getByRole('button', { name: 'Keep it', exact: true }).click()
   await expect(offer).toBeHidden()
+})
+
+test('combining script data files of different row counts keeps longer columns intact and resolves per-column row counts', async ({ page }, testInfo) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = idOf(await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: {
+      name: 'Combine unequal data files',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'http://127.0.0.1:1' },
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nalice\nbob\ncarol\ndave' },
+        { name: 'regions', type: 'dat', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'region\nUS\nCA' },
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential', update: 'each_iteration' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' },
+      ],
+      actions: [{ name: 'Lookup', type: 'request', method: 'GET', target: '/users?u={{param.username}}&r={{param.region}}' }],
+    },
+  } })))
+
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+
+  await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+  await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Datasets/ }).click()
+
+  const mergeButton = page.getByRole('button', { name: 'Merge compatible sources', exact: true })
+  await expect(mergeButton).toBeEnabled()
+  await mergeButton.click()
+
+  const dataset = page.getByRole('region', { name: 'Dataset merged_parameters' })
+  await expect(dataset).toContainText('2–4 rows · 2 columns')
+  await expect(dataset.getByRole('textbox', { name: 'Row 4, username for merged_parameters' })).toHaveValue('dave')
+  await expect(dataset.getByRole('textbox', { name: 'Row 2, region for merged_parameters' })).toHaveValue('CA')
+  const row3Region = dataset.getByRole('textbox', { name: 'Row 3, region for merged_parameters' })
+  await expect(row3Region).toHaveValue('')
+  await expect(row3Region).toHaveAttribute('placeholder', '—')
+  await page.screenshot({ path: testInfo.outputPath('combine-jagged-data-files.png'), fullPage: true })
+
+  const saved = mutation(page, 'PUT', `/api/v1/scripts/${scriptId}`)
+  await page.getByRole('button', { name: 'Save script', exact: true }).click()
+  expect((await saved).ok()).toBe(true)
+
+  const stored = (await json(await request.get(`/api/v1/scripts/${scriptId}`))) as { script: ScriptDefinition }
+  expect(stored.script.data_sources).toEqual([
+    expect.objectContaining({
+      name: 'merged_parameters',
+      inline_data: 'username,region\nalice,US\nbob,CA\ncarol,\ndave,',
+      column_row_counts: { username: 4, region: 2 },
+    }),
+  ])
+
+  // Engine value preview resolves iteration 3 using each column's own row count:
+  // username -> row 3 ("carol"), region -> wraps after row 2 back to row 1 ("US").
+  await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Parameters/ }).click()
+  const paramNav = page.getByRole('navigation', { name: 'Parameter selection' })
+  await paramNav.getByRole('button', { name: /region/i }).click()
+  const preview = page.getByRole('region', { name: 'Parameter value preview' })
+  await preview.getByLabel('Preview iteration').fill('3')
+  await preview.getByRole('button', { name: 'Preview value', exact: true }).click()
+  await preview.getByRole('button', { name: 'Reveal value', exact: true }).click()
+  await expect(preview.locator('output')).toHaveText('US')
+
+  await paramNav.getByRole('button', { name: /username/i }).click()
+  await preview.getByLabel('Preview iteration').fill('3')
+  await preview.getByRole('button', { name: 'Preview value', exact: true }).click()
+  await preview.getByRole('button', { name: 'Reveal value', exact: true }).click()
+  await expect(preview.locator('output')).toHaveText('carol')
+})
+
+test('a dataSource link opens Data and parameters on that dataset and leaves the address clean', async ({ page }) => {
+  const localAuth = process.env.APEXLOAD_E2E_PROFILE === 'local-auth'
+  if (localAuth) await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = idOf(await json(await request.post('/api/v1/scripts', { data: { project_id: workspace.projectId, script: {
+    name: 'Deep-linked data', version: '1.0', protocol: 'http', config: { base_url: 'http://127.0.0.1:1' },
+    parameters: [
+      { name: 'account_id', type: 'file', data_source: 'accounts', column: 'id', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' },
+      { name: 'customer_email', type: 'file', data_source: 'customers', column: 'email', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' },
+    ],
+    data_sources: [
+      { name: 'accounts', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\nA-1\n' },
+      { name: 'customers', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\n' },
+    ],
+    actions: [{ name: 'Open', type: 'request', method: 'GET', target: '/c/{{account_id}}/{{customer_email}}' }],
+  } } })))
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  // Local-auth login loads the project list before this API-seeded workspace exists, so that
+  // profile first reloads a plain address; the editor would strip a link's params before a reload.
+  if (localAuth) {
+    await page.goto(`/#/scripts?mode=list&${scopeQuery(workspace)}`)
+    await page.reload()
+  }
+  const open = async (query: string) => {
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${query}&${scopeQuery(workspace)}`)
+  }
+  await open('dataSource=customers')
+  await expect(page.getByRole('tab', { name: 'Data and parameters', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Dataset customers' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.location.hash)).not.toContain('dataSource')
+
+  // A parameter link selects that parameter, not the first one.
+  await open('parameter=customer_email')
+  await expect(page.getByRole('navigation', { name: 'Parameter selection' }).locator('button[aria-current="true"]')).toContainText('customer_email')
+  await expect(page.getByRole('combobox', { name: 'Data source for customer_email' })).toHaveValue('customers')
+  await expect.poll(() => page.evaluate(() => window.location.hash)).not.toContain('parameter=')
+
+  // The author moves on; the same link followed again inside the app applies again, and
+  // dropping its target adds no history entry (Back leaves the link).
+  await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /account_id/ }).click()
+  await expect(page.getByRole('navigation', { name: 'Parameter selection' }).locator('button[aria-current="true"]')).toContainText('account_id')
+  const before = await page.evaluate(() => window.history.length)
+  await page.evaluate(hash => { window.location.hash = hash }, `#/scripts?mode=edit&scriptId=${scriptId}&parameter=customer_email&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('navigation', { name: 'Parameter selection' }).locator('button[aria-current="true"]')).toContainText('customer_email')
+  await expect.poll(() => page.evaluate(() => window.location.hash)).not.toContain('parameter=')
+  expect(await page.evaluate(() => window.history.length)).toBe(before + 1)
 })

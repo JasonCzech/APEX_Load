@@ -151,7 +151,7 @@ func admitScenarioSourcesTx(tx *storeTx, admission *ScenarioSourceAdmission, poo
 			return ErrScenarioSourceAdmissionUnavailable
 		}
 		var owner string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM shared_data_pools WHERE id=?`, pool.PoolID).Scan(&owner); err != nil || normalizeProjectID(owner) != admission.ProjectID {
+		if err := tx.QueryRow(`SELECT project_id FROM shared_data_pools WHERE id=?`, pool.PoolID).Scan(&owner); err != nil || normalizeProjectID(owner) != admission.ProjectID {
 			return ErrScenarioSourceAdmissionUnavailable
 		}
 	}
@@ -192,7 +192,7 @@ func (s *SQLiteStore) GetScenarioSourceAuthoringSnapshot(groups []ScenarioScript
 	// Discover the owning project, then recheck every owner under project/source
 	// locks. The initial discovery read is never mutation authority by itself.
 	var owner string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM scripts WHERE id=?`, ids[0]).Scan(&owner); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM scripts WHERE id=?`, ids[0]).Scan(&owner); err != nil {
 		return nil, ErrScenarioSourceAdmissionUnavailable
 	}
 	owner = normalizeProjectID(owner)

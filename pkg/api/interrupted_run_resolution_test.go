@@ -208,7 +208,9 @@ func TestInterruptedUncertainEvacuationDropsItsResolveInstruction(t *testing.T) 
 		t.Fatal(err)
 	}
 	record := storedStatus(t, store, "interrupted-evacuation")
-	if record.Status != "STOPPING" || record.Error != cause+"; "+interruptedDistributedStopReason {
+	// The hold records the outcome it decides (FAILED) in pending-proof form,
+	// so every finalizer ends the run the same way (review round 2, L4).
+	if record.Status != "STOPPING" || record.Error != adoptedRunPendingFailedProofPrefix+cause+"; "+interruptedDistributedStopReason {
 		t.Fatalf("reconciled evacuation row = %s %q", record.Status, record.Error)
 	}
 	if pending := runner.resolveInterruptedDistributedRuns(context.Background(), generation, nil); pending != 0 {

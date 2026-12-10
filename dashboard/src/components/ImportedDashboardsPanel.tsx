@@ -511,7 +511,7 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, on
       <div className="settings-subsection">
         <div className="settings-manager-summary">
           <div>
-            <span className="setting-label">Imported Dashboards</span>
+            <span className="setting-label">Imported dashboards</span>
             <span className="setting-desc">Import a Grafana dashboard JSON; its panels render as graph cards in the Command Center during a run and in run results.</span>
           </div>
           <strong>{dashboards.length} imported</strong>

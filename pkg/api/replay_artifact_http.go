@@ -8,7 +8,7 @@ import "net/http"
 func (s *Server) bindBrowserReplayReadProject(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := authorizedProjectFromRequest(r); !ok {
-			project, status, message := resolveBrowserReplaySessionProjectID(s.browserReplay, s.replayArtifacts)(r)
+			project, status, message := resolveBrowserReplaySessionProjectIDWithStore(s.browserReplay, s.replayArtifacts, s.store)(r)
 			if status != 0 {
 				writeError(w, status, message)
 				return

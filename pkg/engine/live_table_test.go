@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
@@ -786,5 +788,94 @@ func TestLiveTableActionAliasIsCaseInsensitive(t *testing.T) {
 	}
 	if err := vu.executeLiveTableAction(context.Background(), dsl.Action{Name: "push", Type: "live_table", Params: map[string]any{"alias": "ORDERS", "operation": "push", "values": map[string]string{"id": "ord-2"}}}); err != nil {
 		t.Fatalf("case-insensitive action executeLiveTableAction failed: %v", err)
+	}
+}
+
+// A seed's strategy acquires a row before each iteration, so a replay of a
+// script that only reads {{data.work.id}} sees the first row.
+func TestSandboxSeedStrategyFillsDataReferences(t *testing.T) {
+	script := &dsl.Script{Name: "sandbox", Protocol: "http", Actions: []dsl.Action{{Name: "note", Type: "think", Params: map[string]any{"duration": "1ms"}}}}
+	seed := []LiveTableSandboxSeed{{Alias: "work", Columns: []string{"id"}, Strategy: "next", Rows: []livetable.Row{{Values: map[string]string{"id": "first"}}, {Values: map[string]string{"id": "second"}}}}}
+	if err := ValidateLiveTableSandboxSeeds(script, seed); err != nil {
+		t.Fatal(err)
+	}
+	client, bindings, _, err := NewLiveTableSandbox(seed)
+	if err != nil || client == nil {
+		t.Fatalf("sandbox: %v", err)
+	}
+	if len(bindings) != 1 || bindings[0].Strategy != "next" {
+		t.Fatalf("bindings = %+v", bindings)
+	}
+	if _, _, _, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{Alias: "work", Columns: []string{"id"}, Strategy: "lease", Profile: livetable.ProfileVTS}}); err == nil {
+		t.Fatal("a lease strategy on a shared-columns seed must be refused")
+	}
+	if _, _, _, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{Alias: "work", Columns: []string{"id"}, Strategy: "next", EmptyPolicy: "wait"}}); err == nil {
+		t.Fatal("a wait policy without a wait must be refused")
+	}
+}
+
+func TestSandboxSeedWithoutStrategyUnchanged(t *testing.T) {
+	_, bindings, _, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{Alias: "work", Columns: []string{"id"}}})
+	if err != nil || bindings[0].Strategy != "none" || bindings[0].EmptyPolicy != "" {
+		t.Fatalf("bindings = %+v, err %v", bindings, err)
+	}
+}
+
+func TestSandboxSeedStrategyResolvesDataReferenceInReplay(t *testing.T) {
+	var seen string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.URL.Query().Get("id")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	script := &dsl.Script{Name: "sandbox", Protocol: "http", Config: dsl.ScriptConfig{BaseURL: server.URL},
+		Actions: []dsl.Action{{Name: "read", Type: "request", Method: "GET", Target: "/?id={{data.work.id}}"}}}
+	seed := []LiveTableSandboxSeed{{Alias: "work", Columns: []string{"id"}, Strategy: "next", Rows: []livetable.Row{{Values: map[string]string{"id": "first"}}}}}
+	if _, err := ReplayScript(context.Background(), script, ReplayOptions{LiveTableSeeds: seed}); err != nil {
+		t.Fatal(err)
+	}
+	if seen != "first" {
+		t.Fatalf("the replayed request read id=%q, want the first seeded row", seen)
+	}
+}
+
+// A value pinned in Debug wins over the row the seed's strategy acquires.
+func TestReplayPinnedDataWinsOverAcquiredRow(t *testing.T) {
+	var seen string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.URL.Query().Get("id")
+	}))
+	defer server.Close()
+	script := &dsl.Script{Name: "sandbox", Protocol: "http", Config: dsl.ScriptConfig{BaseURL: server.URL},
+		Actions: []dsl.Action{{Name: "read", Type: "request", Method: "GET", Target: "/?id={{data.work.id}}"}}}
+	seed := []LiveTableSandboxSeed{{Alias: "work", Columns: []string{"id"}, Strategy: "next", Rows: []livetable.Row{{Values: map[string]string{"id": "first"}}}}}
+	if _, err := ReplayScript(context.Background(), script, ReplayOptions{LiveTableSeeds: seed, Variables: map[string]string{"data.work.id": "pinned"}}); err != nil {
+		t.Fatal(err)
+	}
+	if seen != "pinned" {
+		t.Fatalf("the request read id=%q, want the pinned value", seen)
+	}
+}
+
+// A failed iteration releases its lease, as a load run does, so the next
+// iteration leases the same row again.
+func TestReplayReleasesLeaseOfFailedIteration(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Query().Get("id"))
+		if len(seen) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+	script := &dsl.Script{Name: "sandbox", Protocol: "http", Config: dsl.ScriptConfig{BaseURL: server.URL},
+		Actions: []dsl.Action{{Name: "work", Type: "request", Method: "GET", Target: "/?id={{data.work.id}}", Assertions: []dsl.Assertion{{Type: "status_code", Expected: 200}}}}}
+	continueOnError := true
+	seed := []LiveTableSandboxSeed{{Alias: "work", Columns: []string{"id"}, Strategy: "lease", Rows: []livetable.Row{{Values: map[string]string{"id": "one"}}, {Values: map[string]string{"id": "two"}}}}}
+	if _, err := ReplayScript(context.Background(), script, ReplayOptions{LiveTableSeeds: seed, Iterations: 2, ContinueOnError: &continueOnError}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(seen, ",") != "one,one" {
+		t.Fatalf("iterations read %v; a failed iteration must release its row", seen)
 	}
 }

@@ -1,0 +1,24 @@
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson }}
+{{- if and .Values.ingress.enabled $scaleOut.enabled }}
+{{- $className := lower (trim (default "" .Values.ingress.className)) }}
+{{- if ne $className "alb" }}
+# Selectorless Service (no Endpoints) used to reject /internal/* requests on
+# NGINX and AKS Web Application Routing Ingresses without snippet annotations.
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-internal-deny
+  namespace: {{ include "apexload.namespace" . }}
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: ingress-deny
+{{ include "apexload.labels" . | indent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: 80
+{{- end }}
+{{- end }}

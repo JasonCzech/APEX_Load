@@ -41,6 +41,7 @@ const apiMock = {
   getSystemSettings: vi.fn(),
   getHealth: vi.fn(),
   getSystemInventory: vi.fn(),
+  getControllerInstances: vi.fn(),
   getUsageAccounting: vi.fn(),
   listUsageAccountingSnapshots: vi.fn(),
   captureUsageAccountingSnapshot: vi.fn(),
@@ -149,7 +150,33 @@ const clustersApiMock = {
 }
 
 vi.mock('./DatabaseBrowserPage', () => ({
-  default: ({ canManage, initialTable }: { canManage: boolean; initialTable?: string }) => <p data-testid="database-browser">browser canManage={String(canManage)} table={initialTable}</p>,
+  default: ({
+    canManage,
+    initialTable,
+    onDetailSlotChange,
+    onDetailOpen,
+  }: {
+    canManage: boolean
+    initialTable?: string
+    onDetailSlotChange?: (slot: unknown) => void
+    onDetailOpen?: () => void
+  }) => (
+    <>
+      <p data-testid="database-browser">browser canManage={String(canManage)} table={initialTable}</p>
+      {onDetailOpen && (
+        <button
+          type="button"
+          data-testid="database-open-row-detail"
+          onClick={() => {
+            onDetailSlotChange?.(<div data-testid="mock-database-detail">Row details: sample row</div>)
+            onDetailOpen()
+          }}
+        >
+          Inspect mock row
+        </button>
+      )}
+    </>
+  ),
 }))
 
 vi.mock('../hooks/useApi', () => ({
@@ -867,6 +894,56 @@ describe('SettingsPage', () => {
     const search = container.querySelector('#settings-task-navigation input[type="search"]') as HTMLInputElement
     await setFieldValue(search, 'database')
     expect(navEntries()).not.toContain('Database browser')
+  })
+
+  it('opens the Controllers view for system admins and hides it from everyone else', async () => {
+    apiMock.getControllerInstances.mockResolvedValue({
+      generated_at: '2026-12-03T18:00:00Z',
+      controllers: [{
+        id: 'ctrl-1',
+        internal_addr: '127.0.0.1:8080',
+        build_version: 'dev',
+        build_commit: 'abc1234',
+        execution_slot: 0,
+        state: 'accepting',
+        wrapping_key_status: 'healthy',
+        load_score: 0.1,
+        started_at: '2026-12-03T17:00:00Z',
+        heartbeat_at: '2026-12-03T18:00:00Z',
+        expires_at: '2026-12-03T18:00:20Z',
+      }],
+    })
+    const navEntries = () => [...container.querySelectorAll('#settings-task-navigation button')].map(item => item.textContent?.trim())
+    // SettingsPage lazy-loads ControllersPage. Load the module first so the
+    // microtask flushes below don't race its transform on a busy machine.
+    await import('./ControllersPage')
+    await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="controllers" />))
+    for (let attempt = 0; attempt < 20 && !container.textContent?.includes('ctrl-1'); attempt++) {
+      await flushPromises()
+    }
+    expect(container.textContent).toContain('ctrl-1')
+    expect(navEntries()).toContain('Controllers')
+    expect(container.textContent).not.toContain('Return to Fleet monitoring')
+    expect(container.textContent).toContain('Editable (system admin)')
+    act(() => root.unmount())
+
+    apiMock.getControllerInstances.mockClear()
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true, authenticated: true, project_id: 'project-1',
+      resources: [{ id: 'system_configuration', name: 'System Configuration', description: '', operations: [
+        { id: 'view_system', label: 'View settings and inventory', allowed: true, grant_source: 'global' },
+        { id: 'manage_system', label: 'Update system settings', allowed: false },
+      ] }],
+    })
+    root = createRoot(container)
+    await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="controllers" />))
+    await flushPromises()
+    expect(apiMock.getControllerInstances).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Only system administrators can view live controller instances.')
+    expect(navEntries()).not.toContain('Controllers')
+    const search = container.querySelector('#settings-task-navigation input[type="search"]') as HTMLInputElement
+    await setFieldValue(search, 'controller')
+    expect(navEntries()).not.toContain('Controllers')
   })
 
   it('edits and deletes a project from the catalog with confirmation', async () => {
@@ -3379,10 +3456,15 @@ describe('SettingsPage', () => {
     expect(rows()).toBe(20)
     expect(Array.from(auditPanel?.querySelectorAll('button') || []).map(button => button.textContent)).not.toContain('Next audit page')
 
-    const loadOlder = Array.from(auditPanel?.querySelectorAll('.access-table-wrap .access-load-older button') || []).find(button => button.textContent === 'Load older events')
-    expect(loadOlder).toBeDefined()
+    const scrollWrap = auditPanel?.querySelector('.access-table-wrap') as HTMLDivElement | null
+    expect(scrollWrap).toBeTruthy()
+    expect(auditPanel?.querySelector('.access-load-older')?.textContent).toBe('Showing 20 matching events · scroll for older')
+    if (!scrollWrap) return
+    Object.defineProperty(scrollWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollWrap, 'clientHeight', { configurable: true, value: 200 })
+    scrollWrap.scrollTop = 900
     await act(async () => {
-      loadOlder?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      scrollWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     await flushPromises()
 
@@ -3719,6 +3801,58 @@ describe('SettingsPage', () => {
       notifications: {
         webhooks: [expect.objectContaining({
           events: ['test_created', 'test_failed'],
+        })],
+      },
+    }))
+  })
+
+  it('lets a webhook subscribe to aborted runs (HA-18)', async () => {
+    apiMock.updateSystemSettings.mockImplementation(async (settings) => settings)
+    const baseline = await apiMock.getSystemSettings()
+    apiMock.getSystemSettings.mockResolvedValue({
+      ...baseline,
+      notifications: {
+        webhooks: [{
+          name: 'Run outcomes',
+          enabled: true,
+          url: 'https://hooks.slack.test/services/T000/B000/abc123',
+          format: 'slack' as const,
+          events: ['test_complete', 'test_failed'],
+          api_token: '',
+          entity_selector: '',
+        }],
+      },
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await selectTopLevelSettingsTab('Integrations')
+    const integrationsSection = container.querySelector('#settings-section-integrations')
+    if (!integrationsSection) throw new Error('integrations section missing')
+    await selectSettingsSubnav(integrationsSection, 'Notifications')
+    const webhookCard = integrationsSection.querySelector('.settings-notification-webhook-card')
+    const abortedCheckbox = webhookCard?.querySelector<HTMLInputElement>('input[data-testid="notification-webhook-0-event-test_aborted"]')
+    if (!abortedCheckbox) throw new Error('test_aborted is not a selectable event')
+    expect(abortedCheckbox.closest('label')?.textContent).toContain('Test Aborted')
+    expect(abortedCheckbox.checked).toBe(false)
+    expect(abortedCheckbox.disabled).toBe(false)
+
+    await act(async () => {
+      abortedCheckbox.click()
+    })
+    const saveButton = findButton('Save pending settings')
+    if (!saveButton) throw new Error('save button missing')
+    await act(async () => {
+      saveButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(apiMock.updateSystemSettings).toHaveBeenCalledWith(expect.objectContaining({
+      notifications: {
+        webhooks: [expect.objectContaining({
+          events: expect.arrayContaining(['test_complete', 'test_failed', 'test_aborted']),
         })],
       },
     }))
@@ -9392,6 +9526,32 @@ describe('SettingsPage', () => {
     expect(libraryPanel.textContent).not.toContain('System administrator permission is required')
     const newRemoteBtn = Array.from(libraryPanel.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'New Remote') as HTMLButtonElement | undefined
     expect(newRemoteBtn?.disabled).toBe(false)
+  })
+
+  it('expands a collapsed Settings right rail and opens Details when DatabaseBrowserPage opens a row detail', async () => {
+    window.localStorage.setItem('apexload.settings.rightRailCollapsed', 'true')
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="database" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const layout = container.querySelector('.settings-tabbed-layout')!
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(true)
+    expect(container.querySelector('[data-testid="settings-right-rail"]')).toBeNull()
+
+    const openBtn = container.querySelector<HTMLButtonElement>('[data-testid="database-open-row-detail"]')!
+    await act(async () => { openBtn.click() })
+    await flushPromises()
+
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(false)
+    expect(window.localStorage.getItem('apexload.settings.rightRailCollapsed')).toBe('false')
+    const rail = container.querySelector('[data-testid="settings-right-rail"]')!
+    expect(rail).toBeTruthy()
+    expect(rail.querySelector('[data-testid="settings-panel-details"]')?.textContent).toContain('Row details: sample row')
   })
 })
 

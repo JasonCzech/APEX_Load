@@ -32,8 +32,8 @@ class MockWebSocket {
   }
 }
 
-function Harness({ projectId, bridge, onOpen, onMessage }: { projectId?: string; bridge?: any; onOpen?: () => void; onMessage?: (message: any) => void }) {
-  const { connected, connectionState } = useWebSocket({ projectId, bridge, onOpen, onMessage })
+function Harness({ projectId, debugSessionId, enabled = true, bridge, onOpen, onMessage }: { projectId?: string; debugSessionId?: string; enabled?: boolean; bridge?: any; onOpen?: () => void; onMessage?: (message: any) => void }) {
+  const { connected, connectionState } = useWebSocket({ projectId, debugSessionId, enabled, bridge, onOpen, onMessage })
 
   return (
     <div
@@ -378,5 +378,31 @@ describe('useWebSocket', () => {
       currentSocket?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'test_update', test_id: 'new-test' }) }))
     })
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ test_id: 'new-test' }))
+  })
+
+  it('connects immediately to the per-session debug event stream when enabled and opens zero sockets when disabled', async () => {
+    const onMessage = vi.fn()
+    await act(async () => {
+      root.render(<Harness debugSessionId={undefined} enabled={false} projectId="project-1" onMessage={onMessage} />)
+    })
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(MockWebSocket.instances).toHaveLength(0)
+
+    await act(async () => {
+      root.render(<Harness debugSessionId="dbg-sess/42" enabled projectId="project-1" onMessage={onMessage} />)
+    })
+    expect(MockWebSocket.instances).toHaveLength(1)
+    expect(MockWebSocket.instances[0]?.url).toContain('/api/v1/script-debug/sessions/dbg-sess%2F42/events')
+    expect(MockWebSocket.instances[0]?.url).not.toContain('/api/v1/ws')
+    expect(MockWebSocket.instances[0]?.url).not.toContain('project_id=')
+
+    await act(async () => {
+      MockWebSocket.instances[0]?.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'script_debug_event', debug_session_id: 'dbg-sess/42', project_id: 'project-1' }),
+      }))
+    })
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'script_debug_event', debug_session_id: 'dbg-sess/42' }))
   })
 })

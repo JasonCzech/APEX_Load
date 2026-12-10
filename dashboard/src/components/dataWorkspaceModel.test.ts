@@ -77,7 +77,7 @@ describe('dataWorkspaceModel', () => {
     expect(nav.parameters[2].subtitle).toBe('0 refs')
     expect(nav.datasets[0].badge).toBe('Unreviewed raw changes')
     expect(nav.datasets[1].badge).toBeUndefined()
-    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
+    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not supplied')
     expect(nav.shared.find(item => item.alias === 'orders')?.subtitle).toBe('Read each iteration · 1 col')
     expect(nav.shared.find(item => item.alias === 'work')?.badge).toBeUndefined()
     expect(nav.shared.find(item => item.alias === 'work')?.subtitle).toBe('Live table · pop')
@@ -91,6 +91,24 @@ describe('dataWorkspaceModel', () => {
     }
     const nav = buildDataWorkspaceNav({ script, sharedUsage: [], unreviewedRawDatasets: new Set(), unboundAliases: new Set() })
     expect(nav.datasets[0].subtitle).toBe('1,204 rows · 1 col')
+
+    const jaggedScript: ScriptDefinition = {
+      ...baseScript,
+      parameters: [
+        { name: 'user', type: 'file', data_source: 'merged_parameters', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'merged_parameters', column: 'region' },
+      ],
+      data_sources: [{
+        name: 'merged_parameters',
+        type: 'csv',
+        strategy: 'sequential',
+        first_row_header: true,
+        inline_data: 'username,region\nu1,US\nu2,CA\nu3,\nu4,',
+        column_row_counts: { username: 4, region: 2 },
+      }],
+    }
+    const jaggedNav = buildDataWorkspaceNav({ script: jaggedScript, sharedUsage: [], unreviewedRawDatasets: new Set(), unboundAliases: new Set() })
+    expect(jaggedNav.datasets[0].subtitle).toBe('2–4 rows · 2 cols · 2 parameters')
   })
 
   it('includes reference count on parameters and binding mismatch + also-a-dataset badges case-insensitively', () => {
@@ -107,7 +125,6 @@ describe('dataWorkspaceModel', () => {
       script: withRefs,
       sharedUsage: shared,
       unboundAliases: new Set(['ORDERS']),
-      mismatchAliases: new Set(['USERS', 'work']),
     })
 
     expect(nav.parameters[0].typeChip).toBe('FILE')
@@ -116,10 +133,10 @@ describe('dataWorkspaceModel', () => {
     expect(nav.parameters[2].subtitle).toBe('2 refs · 1 action')
 
     const usersNav = nav.shared.find(item => item.alias === 'users')
-    expect(usersNav?.badges).toEqual(['Binding mismatch', 'Also a dataset in this script'])
-    expect(usersNav?.badgeTone).toBe('warning')
-    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
-    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBe('Binding mismatch')
+    expect(usersNav?.badges).toEqual(['Also a dataset in this script'])
+    expect(usersNav?.badgeTone).toBe('info')
+    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not supplied')
+    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBeUndefined()
   })
 
   it('filters sections case-insensitively across labels, subtitles, and badges', () => {
@@ -130,7 +147,7 @@ describe('dataWorkspaceModel', () => {
       unboundAliases: new Set(['orders']),
     })
 
-    const filtered = filterDataWorkspaceNav(nav, 'not bound')
+    const filtered = filterDataWorkspaceNav(nav, 'not supplied')
     expect(filtered.parameters).toHaveLength(0)
     expect(filtered.datasets).toHaveLength(0)
     expect(filtered.shared.map(item => item.alias)).toEqual(['orders'])
@@ -217,5 +234,38 @@ describe('dataWorkspaceModel', () => {
     const usage = scriptDataUsage(linkedScript)
     expect(forEachSourceOptions(linkedScript, usage)[0].columns).toEqual(['id', 'old'])
     expect(forEachSourceOptions(linkedScript, usage, { customers: { columns: ['id', 'newcol'], poolName: 'Customer accounts' } })[0].columns).toEqual(['id', 'newcol'])
+  })
+
+  it('ignores residual data_source on values-overridden file and list parameters in nav badges and mapped counts', () => {
+    const overriddenScript: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice\nbob' },
+      ],
+      parameters: [
+        { name: 'backed_user', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'overridden_file', type: 'file', values: ['override_a'], data_source: 'missing_ds', column: '' },
+        { name: 'overridden_list', type: 'list', values: ['override_b'], data_source: 'users', column: 'username' },
+      ],
+    }
+    const nav = buildDataWorkspaceNav({ script: overriddenScript, sharedUsage: [] })
+    expect(nav.parameters.find(item => item.label === 'overridden_file')?.badge).toBeUndefined()
+    expect(nav.parameters.find(item => item.label === 'overridden_list')?.subtitle).not.toContain('users')
+    expect(nav.datasets[0].subtitle).toContain('1 parameter')
+  })
+})
+
+describe('live table datasets', () => {
+  it('lists a declared live table as a dataset, not as data supplied at run time', () => {
+    const script = {
+      name: 'S', version: '1', protocol: 'http',
+      actions: [{ name: 'take', type: 'live_table', params: { alias: 'work', operation: 'pop' } }],
+      data_sources: [{ name: 'work', type: 'live_table', strategy: '', first_row_header: false, pool_id: 'p1', pool_name: 'Jobs', live_table: {} }],
+    } as unknown as ScriptDefinition
+    const usage = scriptDataUsage(script)
+    expect(sharedDataUsage(usage)).toEqual([])
+    const nav = buildDataWorkspaceNav({ script, sharedUsage: sharedDataUsage(usage) })
+    expect(nav.datasets[0].subtitle).toBe('Live table for each run, seeded from Jobs')
+    expect(nav.shared).toEqual([])
   })
 })

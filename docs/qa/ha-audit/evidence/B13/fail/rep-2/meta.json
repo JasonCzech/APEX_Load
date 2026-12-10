@@ -1,0 +1,56 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [
+  "83252306-59f3-4ba7-b238-fb12a6d4101d",
+  "35dcd3b3-6e61-44d8-bde5-70490a59107a"
+ ],
+ "finished_utc": "2026-11-27T16:42:44.868+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 9,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 2,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "extra_runs": {
+   "35dcd3b3-6e61-44d8-bde5-70490a59107a": "FAILED",
+   "83252306-59f3-4ba7-b238-fb12a6d4101d": "FAILED"
+  }
+ },
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "B13",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T16:38:55.933+00:00",
+ "t0": 1795797551.37579,
+ "test_id": "3074290d-73ed-4810-9a3f-3d8a8b25e2d6",
+ "title": "Leader SIGKILL with three concurrent runs",
+ "tooling_commit": "3e7ff14eb",
+ "tooling_dirty": true
+}

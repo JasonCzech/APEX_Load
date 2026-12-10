@@ -57,27 +57,30 @@ export const DEBUG_SESSION_PRECEDENCE = 'Debug options win over session override
 
 export const DEBUG_PACING_SKIPPED_LABEL = 'Skipped in single-VUser debug replay'
 
+export const DEBUG_MULTI_VUSER_PACING_LABEL = 'Script pacing applies in multi-VUser debug runs'
+
 function canonical(path: string): string {
   return normalizeRuntimeOverrideFieldPath(path) ?? path
 }
 
-/** Whether a session override may carry `path` (Debug options and skipped sections never). */
-export function isDebugSessionOverridablePath(path: string): boolean {
+/** Whether a session override may carry `path` (Debug options and skipped sections never, unless multi-VUser enables pacing). */
+export function isDebugSessionOverridablePath(path: string, multiVUser = false): boolean {
   const normalized = canonical(path)
   if (Object.prototype.hasOwnProperty.call(DEBUG_OPTION_OWNED_PATHS, normalized)) return false
   // A listed ancestor of an owned path (a whole `think_time`, `error_handling` or
   // `run_logic` section) would set it too.
   if (Object.keys(DEBUG_OPTION_OWNED_PATHS).some(owned => owned.startsWith(`${normalized}.`))) return false
+  if (multiVUser) return true
   return !DEBUG_SKIPPED_SECTIONS.some(section => normalized === section || normalized.startsWith(`${section}.`))
 }
 
 /** The paths the session overrides, in edit order. */
-export function sessionOverridePaths(draft?: DebugSessionOverrideDraft): string[] {
-  return runtimeOverrideFieldPaths(draft).filter(isDebugSessionOverridablePath)
+export function sessionOverridePaths(draft?: DebugSessionOverrideDraft, multiVUser = false): string[] {
+  return runtimeOverrideFieldPaths(draft).filter(path => isDebugSessionOverridablePath(path, multiVUser))
 }
 
-export function sessionOverrideCount(draft?: DebugSessionOverrideDraft): number {
-  return sessionOverridePaths(draft).length
+export function sessionOverrideCount(draft?: DebugSessionOverrideDraft, multiVUser = false): number {
+  return sessionOverridePaths(draft, multiVUser).length
 }
 
 function normalizeDraft(draft: DebugSessionOverrideDraft): DebugSessionOverrideDraft | undefined {
@@ -85,8 +88,8 @@ function normalizeDraft(draft: DebugSessionOverrideDraft): DebugSessionOverrideD
 }
 
 /** Overrides one path for this session; a path a Debug option owns is refused. */
-export function setSessionOverride(draft: DebugSessionOverrideDraft | undefined, path: string, value: unknown): DebugSessionOverrideDraft | undefined {
-  if (!isDebugSessionOverridablePath(path)) return draft
+export function setSessionOverride(draft: DebugSessionOverrideDraft | undefined, path: string, value: unknown, multiVUser = false): DebugSessionOverrideDraft | undefined {
+  if (!isDebugSessionOverridablePath(path, multiVUser)) return draft
   return normalizeDraft(setOverrideField(draft, path, value))
 }
 
@@ -96,19 +99,24 @@ export function resetSessionOverride(draft: DebugSessionOverrideDraft | undefine
   return normalizeDraft(resetOverrideField(draft, path))
 }
 
-/** The value the session sets at `path`, or undefined when it inherits. */
-export function sessionOverrideValue(draft: DebugSessionOverrideDraft | undefined, path: string): unknown {
-  return isDebugSessionOverridablePath(path) ? overrideFieldValue(draft, path) : undefined
+/** Returns true when a session override draft explicitly sets or lists any `pacing.*` field. */
+export function hasPacingSessionOverride(draft?: DebugSessionOverrideDraft): boolean {
+  return Boolean(draft && (draft.pacing || runtimeOverrideFieldPaths(draft).some(path => path === 'pacing' || path.startsWith('pacing.'))))
 }
 
-export function isSessionOverridden(draft: DebugSessionOverrideDraft | undefined, path: string): boolean {
+/** The value the session sets at `path`, or undefined when it inherits. */
+export function sessionOverrideValue(draft: DebugSessionOverrideDraft | undefined, path: string, multiVUser = false): unknown {
+  return isDebugSessionOverridablePath(path, multiVUser) ? overrideFieldValue(draft, path) : undefined
+}
+
+export function isSessionOverridden(draft: DebugSessionOverrideDraft | undefined, path: string, multiVUser = false): boolean {
   const normalized = canonical(path)
-  return sessionOverridePaths(draft).some(field => field === normalized || normalized.startsWith(`${field}.`))
+  return sessionOverridePaths(draft, multiVUser).some(field => field === normalized || normalized.startsWith(`${field}.`))
 }
 
 /** Each overridden path keyed to 'session_override', for the canonical group rail. */
-export function sessionOverrideProvenance(draft?: DebugSessionOverrideDraft): Record<string, RuntimeValueProvenance> {
-  return Object.fromEntries(sessionOverridePaths(draft).map(path => [path, 'session_override' as const]))
+export function sessionOverrideProvenance(draft?: DebugSessionOverrideDraft, multiVUser = false): Record<string, RuntimeValueProvenance> {
+  return Object.fromEntries(sessionOverridePaths(draft, multiVUser).map(path => [path, 'session_override' as const]))
 }
 
 export interface DebugValueLayers {
@@ -144,13 +152,13 @@ export function browserEmulationUserAgent(config?: ScriptConfig): { value: strin
 }
 
 /** One path resolved session override → script → engine default, with where it came from. */
-export function effectiveDebugValue(path: string, layers: DebugValueLayers): { value: unknown; provenance: RuntimeValueProvenance } {
+export function effectiveDebugValue(path: string, layers: DebugValueLayers, multiVUser = false): { value: unknown; provenance: RuntimeValueProvenance } {
   if (canonical(path) === 'http.user_agent') {
     const emulated = browserEmulationUserAgent(layers.script)
     if (emulated) return { value: emulated.value, provenance: 'script' }
   }
-  const session = layers.session && sessionOverridePaths(layers.session).length > 0 ? layers.session : undefined
-  const resolved = effectiveRuntimeValue(path, { group: isDebugSessionOverridablePath(path) ? session : undefined, script: layers.script, engine: layers.engine })
+  const session = layers.session && sessionOverridePaths(layers.session, multiVUser).length > 0 ? layers.session : undefined
+  const resolved = effectiveRuntimeValue(path, { group: isDebugSessionOverridablePath(path, multiVUser) ? session : undefined, script: layers.script, engine: layers.engine })
   return { value: resolved.value, provenance: resolved.provenance === 'group_override' ? 'session_override' : resolved.provenance }
 }
 
@@ -163,8 +171,8 @@ export function inheritedDebugValue(path: string, layers: DebugValueLayers): { v
  * The wire row (override_fields listed) the session sends as runtime_overrides,
  * or undefined when it overrides nothing. Owned and skipped paths are dropped.
  */
-export function sessionRuntimeOverrides(draft?: DebugSessionOverrideDraft): PartialRuntimeSettingsOverride | undefined {
-  const paths = sessionOverridePaths(draft)
+export function sessionRuntimeOverrides(draft?: DebugSessionOverrideDraft, multiVUser = false): PartialRuntimeSettingsOverride | undefined {
+  const paths = sessionOverridePaths(draft, multiVUser)
   if (paths.length === 0) return undefined
   const clean = paths.reduce<DebugSessionOverrideDraft | undefined>((next, path) => setOverrideField(next, path, overrideFieldValue(draft, path)), undefined)
   return partialRuntimeOverrideFromDraft(clean)
@@ -203,6 +211,7 @@ export interface StoredSessionRequestContext {
   capture?: DebugCapture
   networkTrace: boolean
   overrides?: DebugSessionOverrideDraft
+  multiVUser?: boolean
 }
 
 type SessionRequestBody<T> = Omit<T, 'script' | 'runtime_overrides'> & {
@@ -236,14 +245,14 @@ export function storedSessionRequestBody<T extends { script?: ScriptDefinition }
   const rest = copy as Omit<T, 'script' | 'runtime_overrides'>
   const baselineRevision = context.baselineRevision?.trim()
   if (storedSessionSendsScriptBody(context) || !baselineRevision) {
-    const runtimeOverrides = sessionRuntimeOverrides(context.overrides)
+    const runtimeOverrides = sessionRuntimeOverrides(context.overrides, Boolean(context.multiVUser))
     return { ...rest, ...(body ? { script: body } : {}), ...(runtimeOverrides ? { runtime_overrides: runtimeOverrides } : {}) }
   }
   let merged: DebugSessionOverrideDraft | undefined
   for (const [path, value] of captureOverrideEntries(context.script, context.capture, context.networkTrace)) {
     merged = setOverrideField(merged, path, value)
   }
-  for (const path of sessionOverridePaths(context.overrides)) {
+  for (const path of sessionOverridePaths(context.overrides, Boolean(context.multiVUser))) {
     merged = setOverrideField(merged, path, overrideFieldValue(context.overrides, path))
   }
   const runtimeOverrides = merged && runtimeOverrideFieldPaths(merged).length > 0 ? partialRuntimeOverrideFromDraft(merged) : undefined
@@ -254,8 +263,8 @@ export function storedSessionRequestBody<T extends { script?: ScriptDefinition }
  * The body for a draft (unsaved, no script id) debug-session start: the draft plus the session overrides.
  * Native browser replay uses it on both routes, since its stored route always runs the editor's copy.
  */
-export function draftSessionRequestBody<T extends { script: ScriptDefinition }>(payload: T, overrides?: DebugSessionOverrideDraft): T & { runtime_overrides?: PartialRuntimeSettingsOverride } {
-  const runtimeOverrides = sessionRuntimeOverrides(overrides)
+export function draftSessionRequestBody<T extends { script: ScriptDefinition }>(payload: T, overrides?: DebugSessionOverrideDraft, multiVUser = false): T & { runtime_overrides?: PartialRuntimeSettingsOverride } {
+  const runtimeOverrides = sessionRuntimeOverrides(overrides, multiVUser)
   const next = { ...payload } as T & { runtime_overrides?: PartialRuntimeSettingsOverride }
   delete next.runtime_overrides
   if (runtimeOverrides) next.runtime_overrides = runtimeOverrides
@@ -352,11 +361,11 @@ export function scriptDefaultHeaderValue(config: ScriptConfig | undefined, name:
  * ScriptConfig (env, Java Env, redaction rules) cannot be promoted and are
  * returned in `skipped`.
  */
-export function promoteSessionOverrides(config: ScriptConfig, draft?: DebugSessionOverrideDraft): { config: ScriptConfig; promoted: string[]; skipped: string[] } {
+export function promoteSessionOverrides(config: ScriptConfig, draft?: DebugSessionOverrideDraft, multiVUser = false): { config: ScriptConfig; promoted: string[]; skipped: string[] } {
   const next = structuredClone(config) as unknown as Record<string, unknown>
   const promoted: string[] = []
   const skipped: string[] = []
-  for (const path of sessionOverridePaths(draft)) {
+  for (const path of sessionOverridePaths(draft, multiVUser)) {
     const wire = runtimeOverridePathWireSegments(path)
     if (!wire || wire[0] === 'env' || wire[0] === 'java_vuser' || wire[0] === 'redaction_rules') {
       skipped.push(path)

@@ -231,12 +231,16 @@ func (tr *TestRunner) recoverInterruptedRunEvacuation(test *ManagedTest) error {
 	if tr == nil || test == nil {
 		return nil
 	}
+	slot := tr.runnerExecutionSlot()
+	if test.executionSlot != slot {
+		return nil
+	}
 	b, ok := tr.execution.(*distributedExecutionBackend)
 	if !ok {
 		return errors.New("distributed generator backend is unavailable for evacuation recovery")
 	}
 	tr.mu.RLock()
-	current := tr.tests[test.ID] == test && (test.Status == "STOPPING" || test.Status == "FAILED")
+	current := tr.tests[test.ID] == test && test.executionSlot == slot && (test.Status == "STOPPING" || test.Status == "FAILED")
 	raw := test.continuityCheckpoint
 	provenTerminal := interruptedEvacuationHasDurableFenceProof(test)
 	tr.mu.RUnlock()
@@ -443,10 +447,11 @@ func (tr *TestRunner) reconcileFencedInterruptedEvacuationArchive(b *distributed
 }
 
 func (tr *TestRunner) resumeInterruptedRunEvacuations() {
+	slot := tr.runnerExecutionSlot()
 	tr.mu.RLock()
 	tests := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if (test.Status == "STOPPING" || test.Status == "FAILED") && interruptedRunEvacuation(test.continuityCheckpoint) {
+		if test != nil && test.executionSlot == slot && (test.Status == "FAILED" || managedTestEffectivePlacementState(test) == "in_window") && (test.Status == "STOPPING" || test.Status == "FAILED") && interruptedRunEvacuation(test.continuityCheckpoint) {
 			tests = append(tests, test)
 		}
 	}

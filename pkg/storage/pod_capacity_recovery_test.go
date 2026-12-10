@@ -19,13 +19,15 @@ func checkPodCapacityRecoveryPlacementIsFrozen(t *testing.T, s *SQLiteStore) {
 	for index, mode := range []string{"activation", "drop proof", "namespace", "workload", "pod", "pod name", "node", "sources"} {
 		t.Run(mode, func(t *testing.T) {
 			name := fmt.Sprintf("recovery-proof-%d", index)
-			ok, lease, err := s.TryAcquireSchedulerLeaseTerm(name, "controller", time.Now(), time.Minute)
+			const leaseName = ExecutionLeaseName
+			ok, lease, err := s.TryAcquireSchedulerLeaseTerm(leaseName, "controller", time.Now(), time.Minute)
 			if !ok || err != nil {
 				t.Fatal(err)
 			}
+			defer func() { _ = s.ReleaseSchedulerLease(leaseName, "controller") }()
 			budget := protocol.CapacityVector{CPUCores: 4, MemoryMB: 1000, NetworkMbps: 100, VUsers: 100}
 			claim := PodCapacityReservation{ReservationID: "attempt", Revision: 1, Target: name + "-spare", TestID: name, Incarnation: name + "-incarnation", Generation: lease.Generation, State: "pending", ModelVersion: protocol.CapacityReservationModel, Budget: budget, Demand: budget, Dedicated: true, RecoveryPlacement: &PodCapacityRecoveryPlacement{Namespace: "test", WorkloadUID: "workload", PodUID: "pod", PodName: "generator-2", NodeName: "worker2", ReplacementSources: []string{"source"}}}
-			if err := s.ReservePodCapacity([]PodCapacityReservation{claim}, name, "controller", lease.Generation); err != nil {
+			if err := s.ReservePodCapacity([]PodCapacityReservation{claim}, leaseName, "controller", lease.Generation); err != nil {
 				t.Fatal(err)
 			}
 			before, err := s.ListPodCapacityReservations()
@@ -54,7 +56,7 @@ func checkPodCapacityRecoveryPlacementIsFrozen(t *testing.T, s *SQLiteStore) {
 			case "sources":
 				proof.ReplacementSources = []string{"other"}
 			}
-			err = s.ReservePodCapacityIfUnchanged([]PodCapacityReservation{next}, []PodCapacityReservation{claim}, name, "controller", lease.Generation)
+			err = s.ReservePodCapacityIfUnchanged([]PodCapacityReservation{next}, []PodCapacityReservation{claim}, leaseName, "controller", lease.Generation)
 			if (err == nil) != (mode == "activation") {
 				t.Fatalf("replacement err=%v", err)
 			}

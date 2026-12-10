@@ -9,6 +9,7 @@ import {
   KeyboardShortcutContext,
   SEQUENCE_TIMEOUT_MS,
   formatShortcutDisplay,
+  isShortcutDisabled,
   matchingShortcutsForEvent,
   noopUnregister,
   parseShortcutSequence,
@@ -98,7 +99,7 @@ function ShortcutHelpDialog({ shortcuts, onClose }: { shortcuts: RegisteredKeybo
     <div className="keyboard-shortcut-backdrop" {...dialogBackdropProps(onClose)}>
       <div ref={dialogRef} className="keyboard-shortcut-dialog" role="dialog" aria-modal="true" aria-labelledby="keyboard-shortcut-title">
         <div className="keyboard-shortcut-header"><div><h2 id="keyboard-shortcut-title">Keyboard Shortcuts</h2><p>Power controls for navigating APEX Load without leaving the keyboard.</p></div><button type="button" className="keyboard-shortcut-close" onClick={onClose} aria-label="Close keyboard shortcuts">Close</button></div>
-        <div className="keyboard-shortcut-groups">{grouped.map(([group, entries]) => <section key={group} className="keyboard-shortcut-group" aria-label={`${group} shortcuts`}><h3>{group}</h3><dl>{entries.map(shortcut => <div key={`${shortcut.id}-${formatShortcutDisplay(shortcut.keys)}`} className={shortcut.disabled ? 'disabled' : ''}><dt>{shortcut.label}</dt><dd><kbd>{formatShortcutDisplay(shortcut.keys)}</kbd></dd></div>)}</dl></section>)}</div>
+        <div className="keyboard-shortcut-groups">{grouped.map(([group, entries]) => <section key={group} className="keyboard-shortcut-group" aria-label={`${group} shortcuts`}><h3>{group}</h3><dl>{entries.map(shortcut => <div key={`${shortcut.id}-${formatShortcutDisplay(shortcut.keys)}`} className={isShortcutDisabled(shortcut) ? 'disabled' : ''}><dt>{shortcut.label}</dt><dd><kbd>{formatShortcutDisplay(shortcut.keys)}</kbd></dd></div>)}</dl></section>)}</div>
       </div>
     </div>
   )
@@ -106,10 +107,12 @@ function ShortcutHelpDialog({ shortcuts, onClose }: { shortcuts: RegisteredKeybo
 
 function groupShortcuts(shortcuts: RegisteredKeyboardShortcut[]): Array<[string, RegisteredKeyboardShortcut[]]> {
   const groups = new Map<string, RegisteredKeyboardShortcut[]>()
-  for (const shortcut of shortcuts) groups.set(shortcut.group || 'Current Page', [...(groups.get(shortcut.group || 'Current Page') || []), shortcut])
-  return Array.from(groups.entries()).sort(([left], [right]) => {
-    const leftIndex = GROUP_ORDER.indexOf(left); const rightIndex = GROUP_ORDER.indexOf(right)
-    if (leftIndex >= 0 || rightIndex >= 0) return (leftIndex >= 0 ? leftIndex : GROUP_ORDER.length) - (rightIndex >= 0 ? rightIndex : GROUP_ORDER.length)
-    return left.localeCompare(right)
-  }).map(([group, entries]) => [group, entries.sort(sortShortcuts)])
+  for (const shortcut of shortcuts) {
+    const group = shortcut.group || 'Current Page'
+    groups.set(group, [...(groups.get(group) || []), shortcut])
+  }
+  const rank = (name: string) => (GROUP_ORDER.indexOf(name) + 1) || (GROUP_ORDER.length + 1)
+  return Array.from(groups.entries())
+    .sort(([left], [right]) => (rank(left) - rank(right)) || left.localeCompare(right))
+    .map(([group, entries]) => [group, entries.sort(sortShortcuts)])
 }

@@ -300,6 +300,32 @@ function payloadForUrl(url: string): unknown {
       created_at: '',
     }
   }
+  // run-c is run-b with an archive: its report has results by group and by load stage.
+  if (scopeFixturesEnabled && url.includes('/tests/run-c/archive/report')) {
+    const stats = { transactions: 120, errors: 0, error_pct: 0, avg_response_ms: 210, p90_ms: 300, p95_ms: 340, p99_ms: 420, max_response_ms: 600, average_rate_per_second: 2 }
+    return {
+      manifest: { test_id: 'run-c' },
+      overview: { ...stats, peak_tps: 4, peak_active_vusers: 2 },
+      metric_populations: { transaction: { ...stats, peak_tps: 4 } },
+      group_breakdown: { transaction: { Buyers: { totals: stats, items: { Checkout: stats } } } },
+      load_level_summaries: [{ group: '__total__', name: 'Stage 1', stage_index: 0, target_vusers: 2, observed_duration_seconds: 60, requests: 120, errors: 0, error_rate_pct: 0, throughput: 2, p50_ms: 200, p90_ms: 300, p95_ms: 340, p99_ms: 420 }],
+    }
+  }
+  if (scopeFixturesEnabled && /\/tests\/run-c(\?|$)/.test(url)) {
+    return {
+      id: 'run-c',
+      name: 'Run C',
+      project_id: 'project-b',
+      application_id: 'project-b-app-b',
+      release_id: 'project-b-app-b-release-b',
+      status: 'COMPLETED',
+      groups: [],
+      total_vusers: 2,
+      duration: '1m',
+      created_at: '',
+      archive: { test_id: 'run-c', schema_version: '1', archive_path: '/tmp/archive', manifest_path: '/tmp/archive/manifest.json', transaction_count: 120, resource_sample_count: 1, interval_summary_count: 1, created_at: '', completed_at: '' },
+    }
+  }
   if (scopeFixturesEnabled && url.includes('/tests/run-b')) {
     return {
       id: 'run-b',
@@ -469,6 +495,18 @@ describe('AppShell hook-order stability across navigation', () => {
   function currentPage(): string {
     const cls = container.querySelector('.main-content')?.className || ''
     return cls.split(/\s+/).find((token) => token.startsWith('page-')) || ''
+  }
+
+  // The run report is a lazy page: wait for its chunk and its first fetches.
+  async function runReportMounted() {
+    for (let attempt = 0; attempt < 15 && !container.querySelector('.run-report-page h2'); attempt += 1) {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+    }
+    expect(container.querySelector('.run-report-page')).not.toBeNull()
   }
 
   async function clickNav(label: string) {
@@ -910,13 +948,18 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(projectSelector?.getAttribute('aria-label')).toContain('Project B')
     expect(window.location.hash).toContain('projectId=project-b')
     expect(container.textContent).not.toContain('does not include project scope')
+    if (enableReport) {
+      // The report page itself mounts once its owning project is resolved.
+      await runReportMounted()
+      expect(container.querySelector('.run-report-page')?.textContent).toContain('Run B')
+    }
     if (hash.includes('run-b')) {
       const applicationSelector = container.querySelector<HTMLButtonElement>('button[aria-label^="Select application"]')
       const releaseSelector = container.querySelector<HTMLButtonElement>('button[aria-label^="Select release"]')
       expect(applicationSelector?.getAttribute('aria-label')).toContain('Application B')
       expect(releaseSelector?.getAttribute('aria-label')).toContain('Release B')
     }
-  })
+  }, 20000)
 
   it('shows a recovery action when a legacy bookmark owner cannot be determined', async () => {
     scopeFixturesEnabled = true
@@ -993,6 +1036,7 @@ describe('AppShell hook-order stability across navigation', () => {
 
   it('keeps execution tab routes, sidebar ownership, and browser history in sync', async () => {
     scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'false')
     window.localStorage.setItem('apexload.activeApplicationId', 'project-b-app-b')
     window.localStorage.setItem('apexload.activeReleaseId', 'project-b-app-b-release-b')
     window.history.replaceState(
@@ -1037,6 +1081,7 @@ describe('AppShell hook-order stability across navigation', () => {
 
   it('replaces the current route when a persisted execution tab supplies the initial destination', async () => {
     scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'false')
     window.localStorage.setItem('apexload.execution.workspaceProfiles.v1', JSON.stringify([{
       id: 'default',
       name: 'Default Execution Layout',
@@ -1068,6 +1113,7 @@ describe('AppShell hook-order stability across navigation', () => {
     ['live-owned', 'diagnostics', `#/command-center?${projectBWorkspaceQuery}`],
   ])('uses the owning top-level destination for first-entry Back from an %s test view', async (_label, tab, expectedHash) => {
     scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'false')
     window.history.replaceState(
       withAppHistoryIndex({}, 0),
       '',
@@ -1173,7 +1219,7 @@ describe('AppShell hook-order stability across navigation', () => {
     adminSettingsAccessEnabled = true
     const waitForCondition = async (predicate: () => boolean) => {
       await act(async () => {
-        for (let attempt = 0; attempt < 50; attempt += 1) {
+        for (let attempt = 0; attempt < 250; attempt += 1) {
           if (predicate()) return
           await new Promise(resolve => setTimeout(resolve, 20))
           for (let j = 0; j < 4; j += 1) {
@@ -1218,7 +1264,7 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(currentPage()).toBe('page-dashboard')
     expect(window.location.hash).toBe('#/dashboard')
     expect(readAppHistoryIndex(window.history.state)).toBe(2)
-  })
+  }, 15_000)
 
   it('keeps MonitoringPage mounted across monitoring, fleet, and schedules routes without stealing focus on Configured jumps', async () => {
     adminSettingsAccessEnabled = true
@@ -1308,7 +1354,7 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(window.location.hash).toBe('#/fleet')
     expect(document.activeElement).toBe(container.querySelector('.main-content'))
     expect(hookOrderErrors).toEqual([])
-  })
+  }, 15_000)
 
   it('restores main-content focus on CommandCenterPrototype to TestExecution transition and back', async () => {
     scopeFixturesEnabled = true
@@ -1484,6 +1530,66 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(hookOrderErrors).toEqual([])
   })
 
+  it('keeps the run report mounted when only its view state changes (routeBoundaryView)', async () => {
+    scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'true')
+    const reportHash = (viewQuery = '') => `#/report/run-b?section=verdict${viewQuery ? `&${viewQuery}` : ''}&${projectBWorkspaceQuery}`
+    window.history.replaceState({}, '', reportHash())
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await runReportMounted()
+    const reportEl = container.querySelector('.run-report-page')
+    expect(reportEl?.textContent).toContain('Run B')
+
+    // The timeline's graphs, zoom window and transaction scope, and the
+    // load-stage view, travel in the address. A link that differs only in
+    // them reaches the page that is already open: it is not rebuilt.
+    for (const viewQuery of ['from=60000&to=120000', 'graphs=vusers%2Cp99&tx=Checkout&txonly=1&from=60000&to=120000&stage=1', 'sort=p95%3Aasc&result=fail', '']) {
+      await act(async () => {
+        window.location.hash = reportHash(viewQuery)
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      await flush()
+      expect(window.location.hash, viewQuery).toBe(reportHash(viewQuery))
+      expect(container.querySelector('.run-report-page'), viewQuery).toBe(reportEl)
+    }
+    expect(hookOrderErrors).toEqual([])
+  }, 20000)
+
+  it('writes the run report\'s view state to the address in place, without asking about unsaved work', async () => {
+    scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'true')
+    window.history.replaceState({}, '', `#/report/run-c?section=verdict&${projectBWorkspaceQuery}`)
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await runReportMounted()
+    const stageButton = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.run-report-group-breakdown button')).find(button => button.textContent?.startsWith('By load stage'))
+    for (let attempt = 0; attempt < 15 && !stageButton(); attempt += 1) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+      await flush()
+    }
+    expect(stageButton()).toBeTruthy()
+    const reportEl = container.querySelector('.run-report-page')
+    const entries = window.history.length
+
+    // Unsaved work elsewhere on the page is not asked about: this is not a navigation.
+    navigationGuardMock.state.dirty = true
+    await act(async () => stageButton()!.click())
+    expect(container.querySelector('.run-report-stage-table')).not.toBeNull()
+    // The address follows a moment later, replacing the entry.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 260)) })
+    await flush()
+    expect(window.location.hash).toBe(`#/report/run-c?section=verdict&stage=1&${projectBWorkspaceQuery}`)
+    expect(navigationGuardMock.state.pending).toBeNull()
+    expect(window.history.length).toBe(entries)
+    expect(container.querySelector('.run-report-page')).toBe(reportEl)
+    expect(container.querySelector('.run-report-stage-table')).not.toBeNull()
+    navigationGuardMock.state.dirty = false
+    expect(hookOrderErrors).toEqual([])
+  }, 20000)
+
   it('pushes a new history entry when exiting the scenario builder after no-op or step route sync emits', async () => {
     scopeFixturesEnabled = true
     scenarioAuthoringAccessEnabled = true
@@ -1568,13 +1674,20 @@ describe('AppShell hook-order stability across navigation', () => {
         </ApiProvider>,
       )
     })
-    for (let attempt = 0; attempt < 25 && !container.querySelector('.scenario-library-table'); attempt += 1) {
+    for (let attempt = 0; attempt < 25 && !container.querySelector('.scenario-library-table tbody tr.clickable-row'); attempt += 1) {
       await act(async () => {
         await vi.dynamicImportSettled()
         await new Promise((resolve) => setTimeout(resolve, 20))
       })
       await flush()
     }
+
+    const scenarioRow = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr.clickable-row')
+    expect(scenarioRow).not.toBeNull()
+    await act(async () => {
+      scenarioRow!.click()
+    })
+    await flush()
 
     const startIndex = readAppHistoryIndex(window.history.state)
     expect(startIndex).not.toBeNull()

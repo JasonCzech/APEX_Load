@@ -48,6 +48,12 @@ type schemaQueryPlanCase struct {
 	// postgresScans says why PostgreSQL cannot use the index for the
 	// statement as written; the row is asserted on SQLite only.
 	postgresScans string
+	// postgresSubplanSorts says why a PostgreSQL plan may sort inside a
+	// SubPlan or InitPlan; noSort then holds for the rest of the plan.
+	postgresSubplanSorts string
+	// sqliteSorts says why SQLite may sort where PostgreSQL reads the order
+	// from the index.
+	sqliteSorts string
 }
 
 func runSchemaQueryPlans(t *testing.T, f *scaleFixture) {
@@ -74,7 +80,11 @@ func runSchemaQueryPlans(t *testing.T, f *scaleFixture) {
 			} else {
 				assertQueryUsesIndex(t, f.store, tc.query, tc.args, tc.index)
 			}
-			if tc.noSort && !(postgres && tc.postgresSorts != "") {
+			switch {
+			case !tc.noSort, postgres && tc.postgresSorts != "", !postgres && tc.sqliteSorts != "":
+			case postgres && tc.postgresSubplanSorts != "":
+				assertQueryAvoidsSortOutsideSubplans(t, f.store, tc.query, tc.args)
+			default:
 				assertQueryAvoidsSort(t, f.store, tc.query, tc.args)
 			}
 		})
@@ -118,6 +128,33 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 	activeStatuses := []any{"QUEUED", "PENDING", "INITIALIZING", "STARTING", "RUNNING", "PAUSED", "STOPPING", "SHAKEOUT"}
 	statusPlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(activeStatuses)), ", ")
 	windowStart := f.seed.Epoch.Add(-729 * 24 * time.Hour)
+	// Keyset cursors part way down each history, as a reader paging it holds.
+	auditCursor := scalarString(t, f, `SELECT id FROM audit_events WHERE project_id = ? ORDER BY `+f.store.db.dialect.newestFirst("")+` LIMIT 1 OFFSET 50`, project)
+	activityCursor := scalarString(t, f, `SELECT id FROM object_activity_events WHERE project_id = ? ORDER BY `+f.store.db.dialect.newestFirst("")+` LIMIT 1 OFFSET 50`, project)
+	listQuery := func(query string, args []any, found bool, err error) (string, []any) {
+		t.Helper()
+		if err != nil || !found {
+			t.Fatalf("list query: found %t, %v", found, err)
+		}
+		return query, args
+	}
+	auditList := func(filter AuditEventFilter) string {
+		query, _ := listQuery(f.store.auditEventsListQuery(filter))
+		return query
+	}
+	auditArgs := func(filter AuditEventFilter) []any {
+		_, args := listQuery(f.store.auditEventsListQuery(filter))
+		return args
+	}
+	activityList := func(filter ObjectActivityFilter) string {
+		query, _ := listQuery(f.store.objectActivityListQuery(filter))
+		return query
+	}
+	activityArgs := func(filter ObjectActivityFilter) []any {
+		_, args := listQuery(f.store.objectActivityListQuery(filter))
+		return args
+	}
+	retentionCandidates, retentionStatusArgs := intervalRowRetentionCandidatesQuery()
 	return []schemaQueryPlanCase{
 		// tests. Each statement is the one the named method builds.
 		{name: "ListTests(project)", query: testSelectColumns() + ` FROM tests WHERE project_id = ? ORDER BY start_time DESC`, args: []any{project}, index: "idx_tests_project_id_start_time_id", noSort: true,
@@ -125,13 +162,14 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		{name: "DeleteProject: tests of the project", query: `DELETE FROM tests WHERE project_id = ?`, args: []any{project}, index: "idx_tests_project_id_start_time_id"},
 		{name: "DeleteProject: interval rows of the project's runs", query: `DELETE FROM test_interval_summaries WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, args: []any{project}, index: "idx_tests_project_id_start_time_id"},
 		{name: "ListTestsByStatus", query: testSelectColumns() + ` FROM tests WHERE status IN (` + statusPlaceholders + `) ORDER BY start_time DESC`, args: activeStatuses, index: "idx_tests_status_start_time"},
+		// Interval-row retention (WP5.7): neither list reads the pruned runs.
+		{name: "ListIntervalRowRetentionCandidates", query: retentionCandidates, args: joinArgs(retentionStatusArgs, []any{f.seed.Epoch, 1000}), index: "idx_tests_status_end_time_id"},
+		{name: "ListPrunedRunsWithIntervalRows", query: prunedRunsWithIntervalRowsQuery, args: []any{1000}, index: "idx_tests_interval_rows_pruned_at_id", noSort: true},
 		{name: "DeleteScenario run count", query: `SELECT COUNT(*) FROM tests WHERE scenario_id = ?`, args: []any{scenario}, index: "idx_tests_scenario_id"},
 		{name: "DeleteFolder run count", query: `SELECT COUNT(*) FROM tests WHERE folder_id = ?`, args: []any{"folder-plan"}, index: "idx_tests_folder_id"},
 		// The run terms of the reference counts in sqlite_projects.go, as written.
-		{name: "DeleteApplication run count", query: `SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)`, args: []any{application, application}, index: "idx_tests_application_id",
-			postgresScans: "the OR with an IN (subquery) term becomes a hashed SubPlan filter, which no index or BitmapOr can serve; the indexes serve the foreign-key checks and this count only on SQLite until the statement is rewritten"},
-		{name: "DeleteApplication run count: release branch", query: `SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)`, args: []any{application, application}, index: "idx_tests_release_id",
-			postgresScans: "the OR with an IN (subquery) term becomes a hashed SubPlan filter, which no index or BitmapOr can serve; the indexes serve the foreign-key checks and this count only on SQLite until the statement is rewritten"},
+		{name: "DeleteApplication run count", query: applicationRunCountQuery, args: []any{application}, index: "idx_tests_application_id"},
+		{name: "DeleteApplication run count: release branch", query: applicationReleaseRunCountQuery, args: []any{application}, index: "idx_tests_release_id"},
 		{name: "ArchiveRelease and DeleteRelease run count", query: `SELECT COUNT(*) FROM tests WHERE release_id IN (SELECT id FROM releases WHERE project_id = ? AND COALESCE(NULLIF(group_id, ''), id) = ?)`, args: []any{project, release}, index: "idx_tests_release_id"},
 		// WP2.3 ref-key lookups.
 		{name: "GetTestContext by ref key", query: getTestByIDOrRefKeyQuery, args: []any{run.RefKey, run.RefKey}, index: "idx_tests_ref_key"},
@@ -141,13 +179,32 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		{name: "GetScenarioAuthoringSnapshotByRefKey", query: scenarioAuthoringByRefKeyQuery, args: []any{scenarioRef}, index: "idx_scenarios_ref_key"},
 		// scripts and the library.
 		{name: "ListScriptAuthoringSnapshots(project)", query: `SELECT ` + scriptSelectColumns(f.store.db.dialect) + ` FROM scripts WHERE project_id = ? ORDER BY created_at DESC, id`, args: []any{project}, index: "idx_scripts_project_id_created_at_id", noSort: true,
-			postgresSorts: "a project holds about ten scripts at M and forty at L: PostgreSQL reads them through the index and sorts them in memory, which costs less than an ordered index scan"},
+			postgresSorts: "a project holds about ten scripts at M and forty at L: PostgreSQL reads them through the index and sorts them in memory, which costs less than an ordered index scan",
+			// WP5.6: idx_scripts_project_id_import_source also leads on
+			// project_id and is the smaller index, so a plan that sorts may read it.
+			postgresIndexes: []string{"idx_scripts_project_id_created_at_id", "idx_scripts_project_id_import_source"}},
 		{name: "DeleteFolder script count", query: `SELECT COUNT(*) FROM scripts WHERE folder_id = ?`, args: []any{"folder-plan"}, index: "idx_scripts_folder_id"},
 		{name: "scenarios using a script", query: `SELECT DISTINCT scenario_id FROM scenario_scripts WHERE script_id = ?`, args: []any{script}, index: "idx_scenario_scripts_script_id"},
 		// Tables seedIndexWavePlanTables fills.
 		{name: "ListScenarioSchedules", query: `SELECT id, created_at FROM scenario_schedules WHERE scenario_id = ? ORDER BY created_at ASC`, args: []any{scenario}, index: "idx_scenario_schedules_scenario_id_created_at", noSort: true},
 		{name: "VisitBaselineComparisons", query: `SELECT id, payload, created_at FROM baseline_comparison_snapshots WHERE project_id = ? AND test_id = ? ORDER BY created_at DESC LIMIT ?`, args: []any{run.ProjectID, run.ID, 20}, index: "idx_baseline_comparison_snapshots_test_id_created_at", noSort: true},
-		{name: "DeleteAuditEventsBefore: object activity", query: `DELETE FROM object_activity_events WHERE created_at < ?`, args: []any{windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore bound: object activity", query: auditRetentionBoundQuery(f.store.db.dialect, objectActivityTable), args: []any{windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore: object activity", query: auditRetentionDeleteStatement(f.store.db.dialect, objectActivityTable, 2, false), args: []any{windowStart, windowStart, windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore tie: object activity", query: auditRetentionDeleteStatement(f.store.db.dialect, objectActivityTable, 2, true), args: []any{windowStart, windowStart, windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore bound: audit events", query: auditRetentionBoundQuery(f.store.db.dialect, auditEventsTable), args: []any{windowStart}, index: "idx_audit_events_created"},
+		{name: "DeleteAuditEventsBefore: audit events", query: auditRetentionDeleteStatement(f.store.db.dialect, auditEventsTable, 2, false), args: []any{windowStart, windowStart, windowStart}, index: "idx_audit_events_created"},
+		{name: "DeleteAuditEventsBefore tie: audit events", query: auditRetentionDeleteStatement(f.store.db.dialect, auditEventsTable, 2, true), args: []any{windowStart, windowStart, windowStart}, index: "idx_audit_events_created"},
+		{name: "ListAuditEvents", query: auditList(AuditEventFilter{Limit: 51}), args: auditArgs(AuditEventFilter{Limit: 51}), index: "idx_audit_events_created", noSort: true},
+		{name: "ListAuditEvents after cursor", query: auditList(AuditEventFilter{Limit: 51, AfterID: auditCursor}), args: auditArgs(AuditEventFilter{Limit: 51, AfterID: auditCursor}), index: "idx_audit_events_created", noSort: true},
+		{name: "ListAuditEvents(project) after cursor", query: auditList(AuditEventFilter{Limit: 51, ProjectID: project, AfterID: auditCursor}), args: auditArgs(AuditEventFilter{Limit: 51, ProjectID: project, AfterID: auditCursor}), index: "idx_audit_events_project_created", noSort: true,
+			postgresSorts: "a filtered read uses its filter index, which ends at created_at: PostgreSQL sorts only rows that tie on created_at (Incremental Sort) and still starts at the cursor; giving every filter index insert_seq is for the deferred audit index diet to decide"},
+		{name: "ListObjectActivity(project)", query: activityList(ObjectActivityFilter{ProjectID: project, Limit: 51}), args: activityArgs(ObjectActivityFilter{ProjectID: project, Limit: 51}), index: "idx_object_activity_scope_time", noSort: true,
+			postgresIndexes: []string{"idx_object_activity_scope_time", "idx_object_activity_events_created_at"},
+			postgresSorts:   "the fixture deals activity rows to its fifty projects in turn, so a project's newest page lies among the table's newest few thousand rows: PostgreSQL costs a backward scan of the created_at index plus a sort of created_at ties a little under the backward scan of idx_object_activity_scope_time, which it reads after a cursor (next case)",
+			sqliteSorts:     "idx_object_activity_scope_time keeps id between created_at and the rowid, so SQLite sorts rows that tie on created_at (LAST TERM OF ORDER BY) after seeking the project"},
+		{name: "ListObjectActivity(project) after cursor", query: activityList(ObjectActivityFilter{ProjectID: project, Limit: 51, AfterID: activityCursor}), args: activityArgs(ObjectActivityFilter{ProjectID: project, Limit: 51, AfterID: activityCursor}), index: "idx_object_activity_scope_time", noSort: true,
+			postgresSubplanSorts: "the deleted flag is a LIMIT 1 lookup per returned row over one object's history, through idx_object_activity_resource_time",
+			sqliteSorts:          "idx_object_activity_scope_time keeps id between created_at and the rowid, so SQLite sorts rows that tie on created_at (LAST TERM OF ORDER BY) after seeking the cursor"},
 		{name: "DataPoolRowsRevision", query: `SELECT id, COALESCE(status, ''), COALESCE(version, 1), data_json FROM shared_data_pool_rows WHERE pool_id = ? ORDER BY id ASC`, args: []any{indexWavePlanPoolID(0)}, index: "idx_shared_data_pool_rows_pool_id_id", noSort: true,
 			postgresIndexes: []string{"idx_shared_data_pool_rows_pool_id_id", "idx_shared_data_pool_rows_pool_created_id"},
 			postgresSorts:   "with 400 rows per pool PostgreSQL reads them through either pool_id index and sorts in memory; the (pool_id, id) order pays off for SQLite and for pools of many thousands of rows"},
@@ -157,6 +214,14 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		{name: "ListGitHubWebhookDeliveries", query: `SELECT delivery_id, received_at FROM github_webhook_deliveries ORDER BY received_at DESC LIMIT ?`, args: []any{50}, index: "idx_github_webhook_deliveries_received_at", noSort: true},
 		{name: "ListUsageAccountingSnapshots", query: `SELECT id, project_id, generated_at, payload_json, created_at FROM usage_accounting_snapshots ORDER BY generated_at DESC, created_at DESC LIMIT ? OFFSET ?`, args: []any{100, 0}, index: "idx_usage_accounting_snapshots_generated_at_created_at", noSort: true},
 		{name: "ListCapacityReservationsByTimeRange", query: capacityReservationSelect + ` WHERE start_at < ? AND end_at > ? ORDER BY start_at ASC`, args: []any{windowStart.Add(24 * time.Hour), windowStart}, index: "idx_capacity_reservations_start_at_end_at", noSort: true},
+		// WP5.6 promoted fields: the three rewritten reads, and the monitor
+		// source check on the existing source_id column.
+		{name: "ListProjectDataPoolScriptLinks", query: projectDataPoolScriptLinksQuery(f.store.db.dialect), args: []any{project}, index: "idx_script_data_pool_links_project_id"},
+		{name: "DeleteDataPool linking scripts", query: scriptsLinkingDataPoolQuery, args: []any{indexWavePlanPoolID(1)}, index: "idx_script_data_pool_links_pool_id"},
+		{name: "ListImportedScriptIdentities", query: importedScriptIdentitiesQuery(f.store.db.dialect), args: []any{project, "jmeter"}, index: "idx_scripts_project_id_import_source"},
+		{name: "PollDynatraceCancellationJobs", query: dynatraceCancellationJobsQuery, args: dynatraceCancellationJobsArgs(f.seed.Epoch, 100), index: "idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id", noSort: true,
+			postgresSorts: "about 200 of 20,000 jobs at M are Dynatrace jobs holding a cursor: PostgreSQL reads them through the index with a bitmap scan and sorts them in memory, cheaper than an ordered index scan"},
+		{name: "monitorResourceInUseTx source", query: monitorSourceJobInUseQuery, args: joinArgs([]any{project, indexWavePlanMonitorSourceID(1)}, monitorJobLiveArgs), index: "idx_monitor_jobs_source"},
 		// Tables the fixture leaves empty: SQLite only.
 		{name: "deleteRCAForTestTx critiques", query: `DELETE FROM rca_critiques WHERE test_id = ?`, args: []any{run.ID}, index: "idx_rca_critiques_test_id", sqliteOnly: true},
 		{name: "ListProjectLiveTableMaintenance attachment probe", query: `SELECT 1 FROM project_live_table_attachments a WHERE a.table_id = ? AND a.state = 'detached'`, args: []any{"table-plan"}, index: "idx_project_live_table_attachments_table_id", sqliteOnly: true},
@@ -167,6 +232,59 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 }
 
 func indexWavePlanPoolID(n int) string { return fmt.Sprintf("plan-pool-%03d", n) }
+
+func indexWavePlanMonitorSourceID(n int) string { return fmt.Sprintf("plan-source-%03d", n) }
+
+// seedPromotedFieldPlanTables (WP5.6) gives the promoted fields their
+// volume: about half the fixture's scripts name an import source, link rows
+// spread over the scripts and the plan pools, and monitor jobs spread over
+// packs, sources and expiry times with a cursor on one in a hundred.
+func seedPromotedFieldPlanTables(t *testing.T, f *scaleFixture, rowsPerTable int, runs []string, at func(int) time.Time) {
+	t.Helper()
+	type scriptRef struct{ id, project string }
+	var scripts []scriptRef
+	rows, err := f.store.db.Query(`SELECT id, project_id FROM scripts ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var ref scriptRef
+		if err := rows.Scan(&ref.id, &ref.project); err != nil {
+			t.Fatal(err)
+		}
+		scripts = append(scripts, ref)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	for n, script := range scripts {
+		source := []any{"jmeter", "har", nil, nil}[n%4]
+		if _, err := f.store.db.Exec(`UPDATE scripts SET import_source = ? WHERE id = ?`, source, script.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var seeded [][]any
+	for n := range rowsPerTable {
+		script := scripts[n%len(scripts)]
+		seeded = append(seeded, []any{script.id, n / len(scripts), script.project, indexWavePlanPoolID(n % 50), "dataset"})
+	}
+	planBulkInsert(t, f, "script_data_pool_links", []string{"script_id", "ordinal", "project_id", "pool_id", "alias"}, seeded)
+
+	packs := []string{"prometheus", "elastic", "appdynamics", "dynatrace"}
+	states := []string{"collecting", "reconciling", "stopped", "incomplete"}
+	seeded = nil
+	for n := range rowsPerTable {
+		run := runs[n%len(runs)]
+		seeded = append(seeded, []any{fmt.Sprintf("plan-job-%06d", n), DefaultProjectID, run, "", states[n%len(states)], at(n), "{}",
+			indexWavePlanMonitorSourceID(n % 200), packs[n%len(packs)], n%100 == 3, false})
+	}
+	planBulkInsert(t, f, "run_monitor_jobs", []string{"id", "project_id", "test_id", "collector_id", "state", "expires_at", "payload", "source_id", "pack", "has_provider_cursor", "retired_continuations_pending"}, seeded)
+	// The project of each job is its run's, as startRunMonitorsTx writes it.
+	if _, err := f.store.db.Exec(`UPDATE run_monitor_jobs SET project_id = (SELECT project_id FROM tests WHERE tests.id = run_monitor_jobs.test_id) WHERE id LIKE 'plan-job-%'`); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // planBulkInsert writes rows into table in multi-row INSERTs.
 func planBulkInsert(t *testing.T, f *scaleFixture, table string, columns []string, rows [][]any) {
@@ -242,7 +360,7 @@ func seedIndexWavePlanTables(t *testing.T, f *scaleFixture) {
 	seeded = nil
 	for n, run := range runs {
 		for k := range 2 {
-			seeded = append(seeded, []any{fmt.Sprintf("plan-bcs-%06d-%d", n, k), "unused", run, "{}", at(2*n + k)})
+			seeded = append(seeded, []any{fmt.Sprintf("plan-bcs-%06d-%d", n, k), DefaultProjectID, run, "{}", at(2*n + k)})
 		}
 	}
 	planBulkInsert(t, f, "baseline_comparison_snapshots", []string{"id", "project_id", "test_id", "payload", "created_at"}, seeded)
@@ -302,5 +420,34 @@ func seedIndexWavePlanTables(t *testing.T, f *scaleFixture) {
 			seeded = append(seeded, table.row(n))
 		}
 		planBulkInsert(t, f, table.name, table.columns, seeded)
+	}
+	seedPromotedFieldPlanTables(t, f, rowsPerTable, runs, at)
+	seedIntervalRowRetentionPlanState(t, f)
+}
+
+// seedIntervalRowRetentionPlanState gives the runs the state interval-row
+// retention leaves on a long-lived install: all but the newest tenth of the
+// finished runs pruned and their deletion finished, and a few stamped runs
+// whose deletion a stopped pass left open.
+func seedIntervalRowRetentionPlanState(t *testing.T, f *scaleFixture) {
+	t.Helper()
+	var finished int
+	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM tests WHERE end_time IS NOT NULL`).Scan(&finished); err != nil {
+		t.Fatal(err)
+	}
+	pruned := finished * 9 / 10
+	// Every finished run has its complete archive, pruned or not, so a plan
+	// that drove from run_archives would read the whole pruned history.
+	if _, err := f.store.db.Exec(`INSERT INTO run_archives (test_id, archive_path, manifest_path, interval_summary_count, created_at, completed_at)
+		SELECT id, '/archive/' || id, '/archive/' || id || '/manifest.json', 1, end_time, end_time FROM tests WHERE end_time IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`UPDATE tests SET interval_rows_pruned_at = end_time, interval_rows_deleted_at = end_time
+		WHERE id IN (SELECT id FROM tests WHERE end_time IS NOT NULL ORDER BY end_time, id LIMIT ?)`, pruned); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`UPDATE tests SET interval_rows_deleted_at = NULL
+		WHERE id IN (SELECT id FROM tests WHERE interval_rows_deleted_at IS NOT NULL ORDER BY end_time DESC, id LIMIT 3)`); err != nil {
+		t.Fatal(err)
 	}
 }

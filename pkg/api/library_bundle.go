@@ -120,7 +120,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 	}
 	s.runner.mu.RUnlock()
 	scripts, scenarios = s.runner.filterPublishedLibraryAssets(scripts, scenarios, projectID, nil)
-	s.runner.refreshTestsForHARead()
+	s.runner.refreshTestsForHAReadMode(kind == "" || kind == "result")
 	s.runner.refreshReadMetadataForTestList()
 
 	selected, total := func() ([]libraryCatalogCandidate, int) {
@@ -154,7 +154,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 			}
 			retain(libraryCatalogCandidate{item: LibraryCatalogItem{
 				Kind: "script", ID: script.ID, Name: script.Name, ProjectID: script.ProjectID,
-				Protocol: script.Protocol, Version: script.Version, SourceInstanceID: s.controllerID,
+				Protocol: script.Protocol, Version: script.Version, SourceInstanceID: s.librarySourceInstanceID(),
 				SourceItemID: script.ID, UpdatedAt: script.CreatedAt,
 			}, script: script})
 		}
@@ -164,7 +164,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 			}
 			retain(libraryCatalogCandidate{item: LibraryCatalogItem{
 				Kind: "scenario", ID: scenario.ID, Name: scenario.Name, ProjectID: scenario.ProjectID,
-				SourceInstanceID: s.controllerID, SourceItemID: scenario.ID, UpdatedAt: scenario.UpdatedAt,
+				SourceInstanceID: s.librarySourceInstanceID(), SourceItemID: scenario.ID, UpdatedAt: scenario.UpdatedAt,
 			}, scenario: scenario})
 		}
 		if kind == "" || kind == "result" {
@@ -179,7 +179,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 				retain(libraryCatalogCandidate{item: LibraryCatalogItem{
 					Kind: "result", ID: test.ID, Name: test.Name, ProjectID: test.ProjectID,
 					ApplicationID: test.ApplicationID, ReleaseID: test.ReleaseID, ReleaseName: releaseRef.Name, Status: test.Status,
-					SourceInstanceID: s.controllerID, SourceItemID: test.ID,
+					SourceInstanceID: s.librarySourceInstanceID(), SourceItemID: test.ID,
 					ExecutionRunDate: managedTestExecutionRunDate(test), UpdatedAt: managedTestCompletedAt(test),
 					HasArchive: test.Archive != nil,
 				}, result: test})
@@ -264,7 +264,7 @@ func (s *Server) buildLibraryBundle(kind string, id string, projectID string, in
 		}
 		added[key] = struct{}{}
 		if item.SourceInstanceID == "" {
-			item.SourceInstanceID = s.controllerID
+			item.SourceInstanceID = s.librarySourceInstanceID()
 		}
 		bundle.Items = append(bundle.Items, item)
 		return nil
@@ -414,7 +414,7 @@ func (s *Server) libraryScriptBundleItem(id string) (LibraryBundleItem, error) {
 	script := withoutImportLinkWrite(stored.Script)
 	return LibraryBundleItem{
 		Kind:               "script",
-		SourceInstanceID:   s.controllerID,
+		SourceInstanceID:   s.librarySourceInstanceID(),
 		SourceItemID:       stored.ID,
 		ProjectID:          stored.ProjectID,
 		Name:               disclosureSafeScriptName(stored.Name, stored.Script),
@@ -445,7 +445,7 @@ func (s *Server) libraryScenarioBundleItem(id string) (LibraryBundleItem, error)
 	req := portableScenarioRequestFromStored(maskStoredScenarioPortable(scenario))
 	return LibraryBundleItem{
 		Kind:             "scenario",
-		SourceInstanceID: s.controllerID,
+		SourceInstanceID: s.librarySourceInstanceID(),
 		SourceItemID:     scenario.ID,
 		ProjectID:        scenario.ProjectID,
 		Name:             scenario.Name,
@@ -493,7 +493,7 @@ func (s *Server) libraryResultBundleItem(id string) (LibraryBundleItem, error) {
 	}
 	return LibraryBundleItem{
 		Kind:               "result",
-		SourceInstanceID:   s.controllerID,
+		SourceInstanceID:   s.librarySourceInstanceID(),
 		SourceItemID:       test.ID,
 		ProjectID:          test.ProjectID,
 		Name:               test.Name,
@@ -660,6 +660,9 @@ func (s *Server) importLibraryBundleWithArchive(req LibraryImportRequest, remote
 				plannedLocalID, _ = deterministicLibraryImportID(remoteID, projectID, item)
 			}
 			intendedRequest := cloneScenarioRequestForLibrary(item.Scenario.Request)
+			// The import drops scenario data bindings (retired); the recovery
+			// hash covers the request as it is stored.
+			stripLibraryScenarioDataBindings(&intendedRequest)
 			for index := range intendedRequest.Groups {
 				if mapped := idMap[intendedRequest.Groups[index].ScriptID]; mapped != "" {
 					intendedRequest.Groups[index].ScriptID = mapped
@@ -1165,6 +1168,12 @@ func (s *Server) importLibraryScenarioReporting(item LibraryBundleItem, projectI
 		action = "updated"
 	}
 	req := completeLibraryScenarioSnapshot(item.Scenario.Request)
+	// Scenario data bindings are retired. The declared content hash was
+	// verified over the request as carried, above; the stored scenario has
+	// none, and a script links its own data instead.
+	if dropped := stripLibraryScenarioDataBindings(&req); len(dropped) > 0 {
+		*warnings = append(*warnings, fmt.Sprintf("scenario %q: dropped %d scenario data binding(s) (%s); link the data in the script instead", strings.TrimSpace(req.Name), len(dropped), strings.Join(dropped, ", ")))
+	}
 	// The listed-env rule holds on import as on every other write: the
 	// item is refused, naming the row, rather than stored to blank
 	// {{env.KEY}} at run time.
@@ -1842,7 +1851,6 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 		JointEvidence:               scenario.JointEvidence,
 		TelemetryAcceptancePolicyID: scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
-		DataPools:                   scenario.DataPools,
 		unreadableRuntimeSettings:   scenario.unreadableRuntimeSettings,
 	}
 	shapeID := strings.TrimSpace(scenario.WorkloadShapeID)
@@ -1891,4 +1899,24 @@ func scenarioDependencies(scenario *StoredScenario, s *Server) []LibraryDependen
 		deps = append(deps, dep)
 	}
 	return deps
+}
+
+// stripLibraryScenarioDataBindings removes a bundle scenario's data bindings
+// (retired at the scenario layer) and returns their data names, in order.
+// The claim intent and the import strip identically, so crash recovery
+// compares the same request.
+func stripLibraryScenarioDataBindings(req *CreateScenarioRequest) []string {
+	if req == nil || len(req.DataPools) == 0 {
+		return nil
+	}
+	dropped := make([]string, 0, len(req.DataPools))
+	for _, binding := range req.DataPools {
+		name := strings.TrimSpace(binding.Alias)
+		if name == "" {
+			name = strings.TrimSpace(binding.PoolID)
+		}
+		dropped = append(dropped, name)
+	}
+	req.DataPools = nil
+	return dropped
 }

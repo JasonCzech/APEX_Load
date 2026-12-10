@@ -1,4 +1,4 @@
-//go:build multiproject_integration
+//go:build multiproject_integration || multirun_audit
 
 package multiproject
 

@@ -212,6 +212,13 @@ func (s *blockedEvacuationInterventionStore) UpdateTestStatusIfActiveAndLeaseHel
 	return s.SQLiteStore.UpdateTestStatusIfActiveAndLeaseHeld(id, status, ended, reason, lease, owner)
 }
 
+func (s *blockedEvacuationInterventionStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status string, ended *time.Time, reason, summary, lease, owner string) (storage.TestStatusTransitionResult, error) {
+	if s.blocked.Load() {
+		return "", errors.New("injected intervention persistence failure")
+	}
+	return s.SQLiteStore.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status, ended, reason, summary, lease, owner)
+}
+
 func TestSameLeaderEvacuationInterventionRequiresDurableOwnedState(t *testing.T) {
 	for _, mode := range []string{"persistence failure", "expired lease", "stale runtime", "already terminal", "success", "bounded diagnostic"} {
 		t.Run(mode, func(t *testing.T) {

@@ -104,7 +104,7 @@ export async function createWorkspaceUI(page: Page, request: APIRequestContext, 
 
   // Release creation in the sidebar changes active scope. The repository tabs
   // below then prove that the same hierarchy is visible on the S2 route.
-  const expandSidebar = page.getByRole('button', { name: 'Expand sidebar', exact: true })
+  const expandSidebar = page.getByRole('button', { name: 'Keep visible', exact: true })
   if (await expandSidebar.isVisible()) await expandSidebar.click()
   await page.getByRole('button', { name: /^Workspace context\./ }).click()
   await page.getByRole('button', { name: /Select release\. Current release:/ }).click()
@@ -257,7 +257,7 @@ export async function login(page: Page, username = 'admin') {
 }
 /** Open the account card using the sidebar control or the compact-rail avatar. */
 export async function showAccountCard(page: Page) {
-  const expand = page.getByRole('button', { name: 'Expand sidebar', exact: true })
+  const expand = page.getByRole('button', { name: 'Keep visible', exact: true })
   if (await expand.isVisible()) {
     await expand.click()
     return
@@ -384,8 +384,8 @@ export async function showLibraryFilters(page: Page) {
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
 }
 
-/** Opens a scenario for editing from its library row, where Edit sits in the More menu. */
+/** Opens a scenario for editing from its library row via the companion Details inspector. */
 export async function editScenarioFromRow(row: Locator, name: string) {
-  await row.getByRole('button', { name: /^More actions for/ }).click()
-  await row.getByRole('button', { name: `Edit ${name}`, exact: true }).click()
+  await row.locator('.workspace-row-primary').click()
+  await row.page().getByTestId('scenario-library-right-rail').getByRole('button', { name: `Edit ${name}`, exact: true }).click()
 }

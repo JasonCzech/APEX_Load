@@ -689,6 +689,20 @@ describe('ScriptContextualHelpPanel', () => {
       )
     })
     expect(container.textContent).toContain('Debug run summary')
+
+    await act(async () => {
+      root.render(
+        <ScriptContextualHelpPanel
+          surface="debug-replay"
+          debugActiveSubTab="saved-runs"
+          script={sampleScript}
+          replayEvent={null}
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    expect(container.textContent).toContain('Saved debug runs')
+    expect(container.textContent).toContain('90 days')
   })
 
   it('prevents cross-scope keyword collisions, reads array/action-local values accurately, and avoids params fallback hijacking', () => {

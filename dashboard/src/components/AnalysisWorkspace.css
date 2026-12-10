@@ -6,6 +6,9 @@
 :where(.analysis-workspace) p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
 .analysis-workspace p[role="alert"], .analysis-workspace .form-error { color: var(--danger-text); }
 .analysis-workspace h3 { margin: 0 0 8px; color: var(--text-secondary); font-size: 13px; font-weight: 700; }
+.analysis-workspace .field-label-with-help > h3 { margin: 0; }
+.analysis-workspace .analysis-field-with-help { display: inline-flex; align-items: flex-end; gap: 6px; min-width: 0; }
+.analysis-workspace .analysis-field-with-help > .ux-field-help-wrap { height: 32px; }
 /* A nested panel's own heading (collection ownership) reads as a card subheading too. */
 .analysis-workspace section > h4 { margin: 0; color: var(--text-secondary); font-size: 13px; font-weight: 700; }
 .analysis-columns { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 4fr); gap: 20px; }
@@ -25,10 +28,12 @@
 .analysis-workspace legend { padding: 0 6px; color: var(--text-secondary); font-size: 13px; font-weight: 700; }
 .analysis-workspace label { display: flex; gap: 6px; flex-direction: column; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
 .analysis-workspace label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; color: var(--text-primary); font-weight: 400; }
-.analysis-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) { min-height: 32px; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-card); color: var(--text-primary); font: inherit; font-size: 13px; font-weight: 400; }
+.analysis-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) { min-height: 32px; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-card); color: var(--text-primary); font: inherit; font-size: 13px; font-weight: 400; }
 .analysis-workspace input[type="file"] { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
-.analysis-workspace input[type="file"]::file-selector-button { margin-right: 8px; padding: 5px 12px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
+.analysis-workspace input[type="file"]::file-selector-button { margin-right: 8px; padding: 5px 12px; border: 1px solid var(--accent-border); border-radius: var(--radius-control); background: var(--accent-soft); color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
 :where(.analysis-workspace) small { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.run-monitor-source-scroll { max-block-size: 280px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 4px; }
+.run-monitor-source-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 6px; }
 .run-monitor-source-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .run-monitor-source-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .analysis-measure { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; width: 100%; padding-top: 8px; border-top: 1px solid var(--border-subtle, var(--border)); }
@@ -38,7 +43,7 @@
 .analysis-table th { position: sticky; top: 0; background: var(--bg-secondary); color: var(--text-secondary); }
 .analysis-table small { display: block; font-weight: normal; }
 .analysis-chart { min-width: 0; margin: 6px 0; }
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .analysis-columns { grid-template-columns: minmax(0, 1fr); }
   .analysis-columns > aside { padding-right: 0; padding-bottom: 12px; border-right: 0; border-bottom: 1px solid var(--border-subtle, var(--border)); }
 }

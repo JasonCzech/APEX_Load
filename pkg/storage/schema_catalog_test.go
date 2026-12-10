@@ -60,8 +60,8 @@ func assertSchemaCatalogFacts(t *testing.T, catalog *SchemaCatalog) {
 	// Expression index: expression keys are empty, column keys keep their names.
 	tests := catalog.Table("tests")
 	if index := tests.Index("idx_tests_browser_baseline_inventory_v2"); index == nil || !index.Expression ||
-		!slices.Equal(index.Columns, []string{"", "", "", "status", "id"}) || len(index.Expressions) != 5 ||
-		!strings.Contains(index.Expressions[0], "project_id") || !strings.Contains(index.Expressions[2], "scenario_id") ||
+		!slices.Equal(index.Columns, []string{"project_id", "", "", "status", "id"}) || len(index.Expressions) != 5 ||
+		index.Expressions[0] != "" || !strings.Contains(index.Expressions[2], "scenario_id") ||
 		index.Expressions[3] != "" {
 		t.Errorf("idx_tests_browser_baseline_inventory_v2 = %+v", index)
 	}
@@ -82,13 +82,18 @@ func assertSchemaCatalogFacts(t *testing.T, catalog *SchemaCatalog) {
 		t.Errorf("dynatrace_connections UNIQUE(project_id, name) not read: %+v", catalog.Table("dynatrace_connections").Indexes)
 	}
 
-	// A table without a primary key, and a foreign key with no delete action.
+	// A table without a primary key, whose run key cascades (WP4.6), and a
+	// foreign key with no delete action.
 	history := catalog.Table("test_history")
 	if history == nil || len(history.PrimaryKey) != 0 {
 		t.Fatalf("test_history = %+v, want no primary key", history)
 	}
-	if len(history.ForeignKeys) != 1 || history.ForeignKeys[0].OnDelete != "NO ACTION" || history.ForeignKeys[0].ParentTable != "tests" {
+	if len(history.ForeignKeys) != 1 || history.ForeignKeys[0].OnDelete != "CASCADE" || history.ForeignKeys[0].ParentTable != "tests" {
 		t.Errorf("test_history foreign keys = %+v", history.ForeignKeys)
+	}
+	if policies := catalog.Table("domain_feature_policies"); policies == nil || len(policies.ForeignKeys) != 1 ||
+		policies.ForeignKeys[0].OnDelete != "NO ACTION" || policies.ForeignKeys[0].ParentTable != "domains" {
+		t.Errorf("domain_feature_policies foreign keys = %+v", policies)
 	}
 	if c := history.Column("test_id"); c == nil || !c.Nullable {
 		t.Errorf("test_history.test_id = %+v, want nullable", c)

@@ -88,8 +88,16 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     expect(defaultsBtn.getAttribute('aria-pressed')).toBe('true')
     expect(host.querySelector('.page-loading')).toBeNull()
     expect(workspace.querySelector('div.center-document-runtime')).toBeTruthy()
+    expect(workspace.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Script runtime settings')
     expect(workspace.querySelectorAll('section[aria-label="Runtime settings"]')).toHaveLength(0)
     expect(workspace.textContent).toContain('Script configuration')
+    // Author-scoped search finds script-only fields such as run_logic.iterations.
+    const searchInput = workspace.querySelector<HTMLInputElement>('input[type="search"].runtime-canonical-group-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'Iterations')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(workspace.querySelector('[data-testid="runtime-settings-canonical-group-run_logic_pacing"]')).toBeTruthy()
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-edit-author"]')?.click()
@@ -106,6 +114,7 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     const resetBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
       button => button.textContent?.trim() === 'Reset session overrides',
     )!
+    expect(Array.from(host.querySelectorAll<HTMLButtonElement>('button')).some(button => button.textContent?.trim() === 'Clear session overrides')).toBe(false)
     await act(async () => {
       resetBtn.click()
     })
@@ -113,9 +122,10 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     expect(currentOptions.runtimeOverrides).toBeUndefined()
   })
 
-  it('tracks catalog fields, header add controls, and clears selection on non-catalog or debugger-only inputs', async () => {
+  it('tracks catalog fields, header add controls, Change debug options trigger, and clears selection on non-catalog inputs', async () => {
     const onSelectField = vi.fn()
     const onActiveGroupChange = vi.fn()
+    const onOpenDebugOptions = vi.fn()
     const script = sampleScript()
 
     await act(async () => {
@@ -130,6 +140,7 @@ describe('DebugRuntimeSettingsWorkspace', () => {
           activeHTTPTransportTab="request_defaults"
           onSelectSection={vi.fn()}
           onSelectHTTPTransportTab={vi.fn()}
+          onOpenDebugOptions={onOpenDebugOptions}
           onEditInAuthor={vi.fn()}
           onSelectField={onSelectField}
           onActiveGroupChange={onActiveGroupChange}
@@ -142,17 +153,19 @@ describe('DebugRuntimeSettingsWorkspace', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
     })
 
-    const ignoreCheckbox = host.querySelector<HTMLInputElement>('[data-catalog-path="config.think_time.ignore"] input')!
+    const baseUrlInput = host.querySelector<HTMLInputElement>('[data-override-path="base_url"] input')!
     await act(async () => {
-      ignoreCheckbox.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      baseUrlInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
-    expect(onSelectField).toHaveBeenLastCalledWith('config.think_time.ignore')
+    expect(onSelectField).toHaveBeenLastCalledWith('config.base_url')
 
-    // Debugger-only log level select has no catalog path and clears any stale selection.
-    const logLevelSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Debug session log level"]')!
+    // Change debug options trigger opens the Debug options popover and clears stale catalog selection.
+    const changeOptionsBtn = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-change-options"]')!
     await act(async () => {
-      logLevelSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      changeOptionsBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      changeOptionsBtn.click()
     })
+    expect(onOpenDebugOptions).toHaveBeenCalledTimes(1)
     expect(onSelectField).toHaveBeenLastCalledWith(null)
 
     // Switch to Protocol behavior & session group to exercise the Header name input.
@@ -167,15 +180,121 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     })
     expect(onSelectField).toHaveBeenLastCalledWith('config.http.default_headers')
 
-    // A non-catalog data-override-path clears any previously selected field.
-    const synthNonCatalog = document.createElement('div')
-    synthNonCatalog.setAttribute('data-override-path', 'soap.ws_security.timestamp')
-    const synthInput = document.createElement('input')
-    synthNonCatalog.appendChild(synthInput)
-    host.querySelector('.debug-runtime-workspace')!.appendChild(synthNonCatalog)
+    // Switch to Script defaults (read-only) and verify root-level protocol/version do not get a 'config.' prefix.
+    const defaultsBtn = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-view-defaults"]')!
+    await act(async () => { defaultsBtn.click() })
     await act(async () => {
-      synthInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const versionControl = host.querySelector<HTMLElement>('[data-catalog-path="version"] input, [data-catalog-path="version"] select')!
+    expect(versionControl).toBeTruthy()
+    await act(async () => {
+      versionControl.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(onSelectField).toHaveBeenLastCalledWith('version')
+
+    // Switch back to Session overrides & effective on a real SOAP script and verify focusing WS-Security timestamp clears selection to null.
+    const effectiveBtn = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-view-effective"]')!
+    await act(async () => { effectiveBtn.click() })
+    await act(async () => {
+      root.render(
+        <DebugRuntimeSettingsWorkspace
+          script={{ ...sampleScript(), protocol: 'soap' }}
+          replayOptions={DEFAULT_REPLAY_OPTIONS}
+          onChangeReplayOptions={vi.fn()}
+          disabled={false}
+          storedUnmodified
+          activeHTTPTransportTab="request_defaults"
+          activeSection="script_config"
+          onSelectHTTPTransportTab={vi.fn()}
+          onSelectSection={vi.fn()}
+          onEditInAuthor={vi.fn()}
+          onOpenDebugOptions={onOpenDebugOptions}
+          onSelectField={onSelectField}
+          onActiveGroupChange={onActiveGroupChange}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const securityTab = host.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!
+    await act(async () => { securityTab.click() })
+    const wsTimestampControl = host.querySelector<HTMLElement>('[data-override-path="soap.ws_security.timestamp"] select, [data-override-path="soap.ws_security.timestamp"] input')!
+    expect(wsTimestampControl).toBeTruthy()
+    onSelectField.mockClear()
+    await act(async () => {
+      wsTimestampControl.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
     expect(onSelectField).toHaveBeenLastCalledWith(null)
+  })
+
+  it('includes opted-in multi-VUser pacing overrides in effective counts with a Multi-VUser only chip while in single-VUser view', async () => {
+    const { setSessionOverride } = await import('./debugSessionOverrides')
+    const options: ReplayOptionsState = {
+      ...DEFAULT_REPLAY_OPTIONS,
+      ignoreThinkTime: false,
+      runtimeOverrides: setSessionOverride(undefined, 'pacing.delay_ms', 500, true),
+    }
+
+    await act(async () => {
+      root.render(
+        <DebugRuntimeSettingsWorkspace
+          script={sampleScript()}
+          replayOptions={options}
+          onChangeReplayOptions={vi.fn()}
+          disabled={false}
+          storedUnmodified
+          activeSection="script_config"
+          activeHTTPTransportTab="timeouts"
+          onSelectSection={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onEditInAuthor={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    const workspace = host.querySelector('[data-testid="debug-runtime-workspace"]')!
+    expect(workspace.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent).toBe('1 VUser · sequential step replay')
+    expect(workspace.querySelector('[data-testid="debug-runtime-view-effective"]')?.textContent).toContain('Session overrides & effective (1)')
+    const row = workspace.querySelector('[data-testid="effective-override-row-pacing.delay_ms"]')!
+    expect(row.textContent).toContain('Session override')
+    expect(row.textContent).toContain('Multi-VUser only')
+    const resetBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+      button => button.textContent?.trim() === 'Reset session overrides',
+    )!
+    expect(resetBtn.disabled).toBe(false)
+
+    // Switching to a protocol without multi-VUser debug support ignores pacing overrides consistently.
+    await act(async () => {
+      root.render(
+        <DebugRuntimeSettingsWorkspace
+          script={{ ...sampleScript(), protocol: 'browser' }}
+          replayOptions={options}
+          onChangeReplayOptions={vi.fn()}
+          disabled={false}
+          storedUnmodified
+          activeSection="script_config"
+          activeHTTPTransportTab="timeouts"
+          onSelectSection={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onEditInAuthor={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(workspace.querySelector('[data-testid="debug-runtime-view-effective"]')?.textContent?.trim()).toBe('Session overrides & effective')
+    expect(workspace.textContent).toContain('0 active session overrides')
   })
 })

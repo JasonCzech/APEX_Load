@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useRoomToPaneBottom } from '../useRoomToPaneBottom'
+import { isScrolledNearBottom } from './useInfiniteScrollTrigger'
 import EmptyState from './EmptyState'
 import {
   gridView,
@@ -64,6 +65,8 @@ interface DataRowGridProps {
   sortable?: boolean
   /** Virtualizes body rows when filtered/sorted row count exceeds this threshold. */
   virtualizeAbove?: number
+  /** Omit the redundant unfiltered row count badge when a parent header already shows row totals. */
+  hideUnfilteredRowCount?: boolean
   /** Scrolls the matching row index (0-based in `rows`) into view when `token` changes. */
   scrollRequest?: { row: number; token: number } | null
   /** Optional UI label overrides for search, filter, column headers and cells. */
@@ -98,6 +101,21 @@ interface DataRowGridProps {
   /** Offered on columns no row sets, to take a column out of the table. */
   onRemoveColumn?: (name: string) => Promise<boolean | void> | boolean | void
   rowActions?: (row: DataGridRow, rowNumber: number) => ReactNode
+  /** Incremented by positional-row callers to discard cached cell drafts after external row shifts/resets. */
+  resetToken?: number
+  /** Returns false when the grid is unmounting due to an external dataset replacement/shift that must not commit stale cell drafts. */
+  shouldCommitOnUnmount?: () => boolean
+  /** Optional cell drafts (`rowId\u0000column` -> value) preserved across a parent remount or dataset shift. */
+  initialDrafts?: Record<string, string>
+  /** Called when the scroll container nears the bottom or fits within its viewport. */
+  onScrollNearBottom?: () => void
+  /**
+   * Server-driven sort: with `onSortChange` the header shows the sort control
+   * and aria-sort from `sort`, a click reports the next sort (none → ascending
+   * → descending → none), and the grid does not reorder rows itself.
+   */
+  sort?: GridSort | null
+  onSortChange?: (next: GridSort | null) => void
 }
 
 const draftKey = (rowId: string, column: string) => `${rowId}\u0000${column}`
@@ -117,12 +135,13 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 export default function DataRowGrid({
   label, columns, rows, firstRowNumber = 1, detailsLabel = 'Row details', disabled = false, emptyMessage, markEmpty = false,
   maxColumns, onCellCommit, onAddRows, onAddColumn, onRemoveColumn, rowActions,
-  virtualizeAbove, scrollRequest, searchable = false, sortable = false, labels,
+  virtualizeAbove, hideUnfilteredRowCount = false, scrollRequest, searchable = false, sortable = false, labels,
   onPasteCells, parsePaste, onRenameColumn, maskedColumns,
-  columnLabels, highlightedColumns, columnActions, onCellDraftChange, noRowsMessage, fillPane = false,
+  columnLabels, highlightedColumns, columnActions, onCellDraftChange, noRowsMessage, fillPane = false, resetToken, shouldCommitOnUnmount, initialDrafts, onScrollNearBottom,
+  sort: controlledSort, onSortChange,
 }: DataRowGridProps) {
   const tableId = useId()
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => (initialDrafts ? { ...initialDrafts } : {}))
   const [failed, setFailed] = useState<Record<string, true>>({})
   const [newRow, setNewRow] = useState<Record<string, string>>({})
   const [showDetails, setShowDetails] = useState(false)
@@ -135,6 +154,7 @@ export default function DataRowGrid({
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const [busy, setBusy] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
   const columnInputRef = useRef<HTMLInputElement | null>(null)
   // Opening the add-column form moves focus into it.
@@ -155,12 +175,25 @@ export default function DataRowGrid({
   }, [columns, rows])
   const scrollRef = useRef<HTMLDivElement>(null)
   useRoomToPaneBottom(scrollRef, fillPane)
+  const onScrollNearBottomRef = useRef(onScrollNearBottom)
+  onScrollNearBottomRef.current = onScrollNearBottom
+  const hasScrollNearBottom = Boolean(onScrollNearBottom)
+  useEffect(() => {
+    if (!hasScrollNearBottom) return
+    const el = scrollRef.current
+    if (!el) return
+    if (el.clientHeight > 0 && el.scrollHeight > 0 && el.scrollHeight <= el.clientHeight) {
+      onScrollNearBottomRef.current?.()
+    }
+  }, [rows.length, columns.length, hasScrollNearBottom])
   const failedRef = useRef(failed)
   failedRef.current = failed
   const onCellCommitRef = useRef(onCellCommit)
   onCellCommitRef.current = onCellCommit
   const onCellDraftChangeRef = useRef(onCellDraftChange)
   onCellDraftChangeRef.current = onCellDraftChange
+  const shouldCommitOnUnmountRef = useRef(shouldCommitOnUnmount)
+  shouldCommitOnUnmountRef.current = shouldCommitOnUnmount
   const [query, setQuery] = useState('')
   const [filterColumn, setFilterColumn] = useState('')
   const [sort, setSort] = useState<GridSort | null>(null)
@@ -171,6 +204,76 @@ export default function DataRowGrid({
   const headerCommittingRef = useRef(new Set<string>())
   const headerCancelRef = useRef<string | null>(null)
   const lastScrollTokenRef = useRef<number | null>(null)
+  const lastResetTokenRef = useRef(resetToken)
+  const prevRowsRef = useRef(rows)
+  const unmountedRef = useRef(false)
+  const unmountShouldCommitRef = useRef(true)
+  useEffect(() => {
+    if (resetToken === undefined || lastResetTokenRef.current === resetToken) return
+    lastResetTokenRef.current = resetToken
+    draftsRef.current = {}
+    failedRef.current = {}
+    headerDraftsRef.current = {}
+    headerCancelRef.current = null
+    recommit.current.clear()
+    setDrafts({})
+    setFailed({})
+    setHeaderDrafts({})
+    setHeaderFailed(null)
+    setNewRow({})
+    setNotice('')
+    setFailure(null)
+  }, [resetToken])
+  useEffect(() => {
+    const prevRows = prevRowsRef.current
+    prevRowsRef.current = rows
+    const keys = Object.keys(draftsRef.current)
+    if (keys.length === 0) return
+    let draftsChanged = false
+    let failedChanged = false
+    const clearedKeys = new Set<string>()
+    const prunedCells: Array<{ row: DataGridRow; column: string }> = []
+    const nextDrafts = { ...draftsRef.current }
+    const nextFailed = { ...failedRef.current }
+    for (const key of keys) {
+      if (committing.current.has(key)) continue
+      const sep = key.indexOf('\u0000')
+      if (sep < 0) continue
+      const rowId = key.slice(0, sep)
+      const column = key.slice(sep + 1)
+      const row = rows.find(candidate => candidate.id === rowId)
+      const prevRow = prevRows.find(candidate => candidate.id === rowId)
+      const columnRemoved = !columns.includes(column)
+      const isPresent = Boolean(row && Object.prototype.hasOwnProperty.call(row.values, column))
+      const wasPresent = Boolean(prevRow && Object.prototype.hasOwnProperty.call(prevRow.values, column))
+      const cellRemovedFromRow = !row || (wasPresent && !isPresent)
+      const matchesStored = Boolean(row && isPresent && row.values[column] === nextDrafts[key])
+      if (columnRemoved || cellRemovedFromRow || matchesStored) {
+        delete nextDrafts[key]
+        draftsChanged = true
+        clearedKeys.add(key)
+        prunedCells.push({ row: row ?? { id: rowId, values: {} }, column })
+        if (nextFailed[key]) {
+          delete nextFailed[key]
+          failedChanged = true
+        }
+      }
+    }
+    if (draftsChanged) {
+      draftsRef.current = nextDrafts
+      setDrafts(nextDrafts)
+    }
+    if (failedChanged) {
+      failedRef.current = nextFailed
+      setFailed(nextFailed)
+    }
+    if (clearedKeys.size > 0) {
+      setFailure(current => (current && clearedKeys.has(current.key) ? null : current))
+    }
+    for (const item of prunedCells) {
+      onCellDraftChangeRef.current?.(item.row, item.column, null)
+    }
+  }, [columns, rows])
 
   const rawColumnName = (column: string) =>
     columnLabels && Object.prototype.hasOwnProperty.call(columnLabels, column) ? columnLabels[column] : column
@@ -182,7 +285,13 @@ export default function DataRowGrid({
   }
 
   const effectiveColumn = columns.includes(filterColumn) ? filterColumn : ''
-  const effectiveSort = sortable && sort && columns.includes(sort.column) ? sort : null
+  const sortControlled = Boolean(onSortChange)
+  // A controlled sort is the server's: rows arrive already in order.
+  const effectiveSort = !sortControlled && sortable && sort && columns.includes(sort.column) ? sort : null
+  const headerSort = sortControlled
+    ? (controlledSort && columns.includes(controlledSort.column) ? controlledSort : null)
+    : effectiveSort
+  const showSortControls = sortable || sortControlled
   const view = useMemo(
     () => gridView(rows, columns, searchable ? query : '', effectiveColumn, effectiveSort),
     [rows, columns, searchable, query, effectiveColumn, effectiveSort],
@@ -232,6 +341,12 @@ export default function DataRowGrid({
     const next = { ...draftsRef.current, [key]: value }
     draftsRef.current = next
     setDrafts(current => ({ ...current, [key]: value }))
+    if (failedRef.current[key]) {
+      const nextFailed = without(failedRef.current, key)
+      failedRef.current = nextFailed
+      setFailed(nextFailed)
+      setFailure(current => (current?.key === key ? null : current))
+    }
     if (row && column !== undefined) {
       const hasStored = Object.prototype.hasOwnProperty.call(row.values, column)
       onCellDraftChangeRef.current?.(row, column, hasStored && value === row.values[column] ? null : value)
@@ -275,8 +390,13 @@ export default function DataRowGrid({
     const labelText = columnLabel(column)
     const unchanged = Object.prototype.hasOwnProperty.call(row.values, column) && row.values[column] === value
     if (unchanged && !force) {
-      setDrafts(current => without(current, key))
-      setFailed(current => without(current, key))
+      const nextDrafts = without(draftsRef.current, key)
+      const nextFailed = without(failedRef.current, key)
+      draftsRef.current = nextDrafts
+      failedRef.current = nextFailed
+      setDrafts(nextDrafts)
+      setFailed(nextFailed)
+      setFailure(current => current?.key === key ? null : current)
       onCellDraftChangeRef.current?.(row, column, null)
       return
     }
@@ -290,13 +410,43 @@ export default function DataRowGrid({
     } finally {
       committing.current.delete(key)
     }
+    if (unmountedRef.current) {
+      const hasNewerDraft = key in draftsRef.current && draftsRef.current[key] !== value
+      recommit.current.delete(key)
+      if (hasNewerDraft && !failedRef.current[key] && unmountShouldCommitRef.current && onCellCommitRef.current) {
+        const latestRow = rowsRef.current.find(candidate => candidate.id === rowId) ?? row
+        let settledSync = false
+        let syncResult: unknown
+        try {
+          syncResult = onCellCommitRef.current(latestRow, column, draftsRef.current[key])
+          settledSync = !(syncResult && typeof (syncResult as PromiseLike<unknown>).then === 'function')
+        } catch {
+          settledSync = true
+        }
+        if (!settledSync) {
+          void Promise.resolve(syncResult)
+            .catch(() => {})
+            .finally(() => {
+              onCellDraftChangeRef.current?.(row, column, null)
+            })
+          return
+        }
+      }
+      onCellDraftChangeRef.current?.(row, column, null)
+      return
+    }
     if (outcome !== false && typeof outcome !== 'string') {
+      if (draftsRef.current[key] === value) {
+        draftsRef.current = without(draftsRef.current, key)
+      }
+      failedRef.current = without(failedRef.current, key)
       setDrafts(current => current[key] === value ? without(current, key) : current)
       setFailed(current => without(current, key))
       setFailure(current => current?.key === key ? null : current)
-      if (draftsRef.current[key] === value) onCellDraftChangeRef.current?.(row, column, null)
+      if (!Object.prototype.hasOwnProperty.call(draftsRef.current, key)) onCellDraftChangeRef.current?.(row, column, null)
       announce(`Saved ${labelText} in row ${rowNumber}.`)
     } else if (key in draftsRef.current) {
+      failedRef.current = { ...failedRef.current, [key]: true }
       setFailed(current => ({ ...current, [key]: true }))
       setFailure({ key, message: `${labelText} in row ${rowNumber} was not saved. ${typeof outcome === 'string' ? `${outcome} ` : ''}Press Enter in the cell to try again, or Escape to undo the change.` })
     }
@@ -342,27 +492,75 @@ export default function DataRowGrid({
     }
   }, [firstRowNumber, rows.length, scrollRequest, virtualized, rowVirtualizer])
 
-  useEffect(() => () => {
-    if (!onCellDraftChangeRef.current) return
-    for (const key of Object.keys(draftsRef.current)) {
-      if (failedRef.current[key]) continue
-      const sep = key.indexOf('\u0000')
-      if (sep < 0) continue
-      const rowId = key.slice(0, sep)
-      const column = key.slice(sep + 1)
-      const row = rowsRef.current.find(candidate => candidate.id === rowId)
-      const nextValue = draftsRef.current[key]
-      if (row && onCellCommitRef.current) {
+  useEffect(() => {
+    const rootNode = rootRef.current
+    const wasConnectedAtMount = Boolean(rootNode?.isConnected)
+    const committingCells = committing.current
+    unmountedRef.current = false
+    if (onCellDraftChangeRef.current) {
+      for (const key of Object.keys(draftsRef.current)) {
+        const sep = key.indexOf('\u0000')
+        if (sep < 0) continue
+        const rowId = key.slice(0, sep)
+        const column = key.slice(sep + 1)
+        const row = rowsRef.current.find(candidate => candidate.id === rowId) ?? { id: rowId, values: {} }
         const hasStored = Object.prototype.hasOwnProperty.call(row.values, column)
-        if (!hasStored || row.values[column] !== nextValue) {
-          void Promise.resolve(onCellCommitRef.current(row, column, nextValue)).catch(() => {})
+        const seededValue = draftsRef.current[key]
+        if (!hasStored || row.values[column] !== seededValue) {
+          onCellDraftChangeRef.current(row, column, seededValue)
         }
       }
-      if (row) onCellDraftChangeRef.current(row, column, null)
+    }
+    return () => {
+      // React StrictMode double-invokes passive effect cleanup while the DOM node remains connected.
+      if (wasConnectedAtMount && rootNode?.isConnected) return
+      unmountedRef.current = true
+      if (!onCellDraftChangeRef.current) return
+      const canCommit = !shouldCommitOnUnmountRef.current || shouldCommitOnUnmountRef.current()
+      unmountShouldCommitRef.current = canCommit
+      for (const key of Object.keys(draftsRef.current)) {
+        if (committingCells.has(key)) continue
+        const sep = key.indexOf('\u0000')
+        if (sep < 0) continue
+        const rowId = key.slice(0, sep)
+        const column = key.slice(sep + 1)
+        const row = rowsRef.current.find(candidate => candidate.id === rowId)
+        const targetRow = row ?? { id: rowId, values: {} }
+        if (!failedRef.current[key] && canCommit && row && onCellCommitRef.current) {
+          const hasStored = Object.prototype.hasOwnProperty.call(row.values, column)
+          const nextValue = draftsRef.current[key]
+          if (!hasStored || row.values[column] !== nextValue) {
+            let settledSync = false
+            let syncResult: unknown
+            try {
+              syncResult = onCellCommitRef.current(row, column, nextValue)
+              settledSync = !(syncResult && typeof (syncResult as PromiseLike<unknown>).then === 'function')
+            } catch {
+              settledSync = true
+            }
+            if (!settledSync) {
+              void Promise.resolve(syncResult)
+                .catch(() => {})
+                .finally(() => {
+                  onCellDraftChangeRef.current?.(targetRow, column, null)
+                })
+              continue
+            }
+          }
+        }
+        onCellDraftChangeRef.current(targetRow, column, null)
+      }
     }
   }, [])
 
   const cycleSort = (column: string) => {
+    if (sortControlled) {
+      const current = headerSort
+      onSortChange?.(!current || current.column !== column
+        ? { column, direction: 'asc' }
+        : current.direction === 'asc' ? { column, direction: 'desc' } : null)
+      return
+    }
     setSort(current => {
       if (!current || current.column !== column) return { column, direction: 'asc' }
       if (current.direction === 'asc') return { column, direction: 'desc' }
@@ -401,6 +599,7 @@ export default function DataRowGrid({
     } finally {
       headerCommittingRef.current.delete(column)
     }
+    if (unmountedRef.current) return
     if (outcome !== false && typeof outcome !== 'string') {
       if (headerDraftsRef.current[column] === rawDraft) {
         const cleared = without(headerDraftsRef.current, column)
@@ -551,18 +750,21 @@ export default function DataRowGrid({
       }
       const nextDrafts = { ...draftsRef.current }
       const nextFailed = { ...failedRef.current }
-      let clearFailure = false
+      const pastedKeys = new Set<string>()
       for (const change of plan.changes) {
         const key = draftKey(change.row.id, change.column)
         delete nextDrafts[key]
         delete nextFailed[key]
-        if (failure?.key === key) clearFailure = true
+        pastedKeys.add(key)
         onCellDraftChangeRef.current?.(change.row, change.column, null)
       }
       draftsRef.current = nextDrafts
+      failedRef.current = nextFailed
       setDrafts(nextDrafts)
       setFailed(nextFailed)
-      if (clearFailure) setFailure(null)
+      if (pastedKeys.size > 0) {
+        setFailure(current => (current && pastedKeys.has(current.key) ? null : current))
+      }
       const pastedCells = plan.changes.length + plan.added.reduce((sum, addedRow) => sum + Object.keys(addedRow).length, 0)
       announce(`Pasted ${pastedCells} ${pastedCells === 1 ? 'cell' : 'cells'}.`)
     } catch (err) {
@@ -577,8 +779,13 @@ export default function DataRowGrid({
     if (event.key === 'Escape' && row) {
       const column = columns[columnIndex]
       const key = draftKey(row.id, column)
-      setDrafts(current => without(current, key))
-      setFailed(current => without(current, key))
+      recommit.current.delete(key)
+      const nextDrafts = without(draftsRef.current, key)
+      const nextFailed = without(failedRef.current, key)
+      draftsRef.current = nextDrafts
+      failedRef.current = nextFailed
+      setDrafts(nextDrafts)
+      setFailed(nextFailed)
       setFailure(current => current?.key === key ? null : current)
       onCellDraftChangeRef.current?.(row, column, null)
       return
@@ -596,9 +803,9 @@ export default function DataRowGrid({
   }
 
   const columnCount = 1 + columns.length + (visibleDetails ? 1 : 0) + (showActions ? 1 : 0)
-  const hasHeadControls = Boolean(onRenameColumn || sortable || columnActions)
+  const hasHeadControls = Boolean(onRenameColumn || showSortControls || columnActions)
 
-  return <div className="data-grid">
+  return <div ref={rootRef} className="data-grid">
     {(hasDetails || onAddColumn || (onRemoveColumn && unusedColumns.length > 0)) && <div className="data-grid-toolbar">
       {hasDetails && <label className="data-grid-toggle">
         <input type="checkbox" checked={showDetails} onChange={event => setShowDetails(event.target.checked)} />
@@ -653,16 +860,29 @@ export default function DataRowGrid({
           ))}
         </select>
       </label>
-      <span className="data-grid-search-count">
-        {query.trim() ? `${view.length}/${rows.length} rows` : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`}
-      </span>
+      {(query.trim() || !hideUnfilteredRowCount) && (
+        <span className="data-grid-search-count">
+          {query.trim() ? `${view.length}/${rows.length} rows` : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`}
+        </span>
+      )}
       {query.trim() && (
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => setQuery('')}>
           Clear search
         </button>
       )}
     </div>}
-    {columns.length === 0 && rows.length === 0 ? <div className="data-grid-empty">{noRowsMessage ?? emptyMessage ?? 'No rows yet.'}</div> : <div ref={scrollRef} tabIndex={0} role="region" aria-label={label} className={`data-grid-scroll${fillPane ? ' data-grid-scroll-fill' : ''}`}>
+    {columns.length === 0 && rows.length === 0 ? <div className="data-grid-empty">{noRowsMessage ?? emptyMessage ?? 'No rows yet.'}</div> : <div
+      ref={scrollRef}
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+      className={`data-grid-scroll${fillPane ? ' data-grid-scroll-fill' : ''}`}
+      onScroll={onScrollNearBottom ? event => {
+        if (isScrolledNearBottom(event.currentTarget, 120)) {
+          onScrollNearBottom()
+        }
+      } : undefined}
+    >
       <table
         ref={tableRef}
         className="data-grid-table"
@@ -676,7 +896,7 @@ export default function DataRowGrid({
             {columns.map((column, colIndex) => {
               const labelText = columnLabel(column, colIndex)
               const rawName = rawColumnName(column)
-              const sortDir = effectiveSort?.column === column ? effectiveSort.direction : null
+              const sortDir = headerSort?.column === column ? headerSort.direction : null
               const sortLabel = sortDir === 'asc'
                 ? `Sort ${labelText} descending`
                 : sortDir === 'desc'
@@ -687,7 +907,7 @@ export default function DataRowGrid({
                 scope="col"
                 key={column}
                 title={hasHeadControls ? undefined : labelText}
-                aria-sort={sortable ? (sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none') : undefined}
+                aria-sort={showSortControls ? (sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none') : undefined}
                 className={thClass}
               >
                 {!hasHeadControls ? labelText : <div className="data-grid-head">
@@ -725,8 +945,8 @@ export default function DataRowGrid({
                       }
                     }}
                   /> : <span className="data-grid-head-label" title={labelText}>{labelText}</span>}
-                  {(sortable || columnActions) && <div className="data-grid-head-actions">
-                    {sortable && <button
+                  {(showSortControls || columnActions) && <div className="data-grid-head-actions">
+                    {showSortControls && <button
                       type="button"
                       className={`btn-icon data-grid-sort${sortDir ? ' active' : ''}`}
                       aria-label={sortLabel}
@@ -813,7 +1033,10 @@ export default function DataRowGrid({
                       stageCell(key, next, row, column)
                     }}
                     onPaste={event => void onCellPaste(event, position, columnIndex)}
-                    onBlur={() => void commitCell(row.id, column)}
+                    onBlur={event => {
+                      if (!event.currentTarget.isConnected || failedRef.current[key]) return
+                      void commitCell(row.id, column)
+                    }}
                     onKeyDown={event => onCellKeyDown(event, position, columnIndex, row)}
                   />
                   {markEmpty && !present && !(key in drafts) && <button type="button" className="data-grid-set-empty" disabled={disabled} aria-label={`Set ${labelText} empty, row ${number}`} onClick={() => { stageCell(key, '', row, column); focusCell(position, columnIndex); void commitCell(row.id, column) }}>Set empty</button>}

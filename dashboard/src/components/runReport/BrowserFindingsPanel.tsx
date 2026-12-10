@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
 import { getErrorMessage } from '../../utils/errorUtils'
 import {
-  BROWSER_FINDINGS_POLL_MS, browserCohortLabel, browserFindingBaselineLabel, browserFindingReasonText, browserFindingsApi, browserScoreUnscoredText, formatBrowserMetric,
-  type BrowserFinding, type RunBrowserFindings,
+  BROWSER_FINDINGS_POLL_MS, browserFindingBaselineLabel, browserFindingReasonText, browserFindingsApi, browserFindingTitle, browserFindingsStatusText, browserScoreUnscoredText, formatBrowserMetric,
+  sortBrowserFindings, type RunBrowserFindings,
 } from './browserFindingsModel'
-
-const stateOrder: Record<string, number> = { active: 0, unscored: 1, suppressed: 2 }
-
-function findingTitle(finding: BrowserFinding): string {
-  if (finding.metric) return `${finding.metric.toUpperCase()} · ${browserCohortLabel(finding.cohort)}`
-  return finding.rule_id === 'collection.absent' ? 'Document evidence absent' : 'Document evidence incomplete'
-}
 
 // BrowserFindingsPanel shows a run's server-side browser findings and
 // qualified score, and lets an editor evaluate the run on demand. With
@@ -77,21 +71,13 @@ export default function BrowserFindingsPanel({ testId, projectId, canEvaluate, b
     }
   }, [projectId, testId])
 
-  const findings = [...(result?.findings || [])].sort((a, b) => (stateOrder[a.state] ?? 3) - (stateOrder[b.state] ?? 3) || a.summary.localeCompare(b.summary))
+  const findings = sortBrowserFindings(result?.findings)
   return <section className="run-report-panel browser-findings" aria-label="Browser findings" data-provisional={isProvisional ? 'true' : undefined}>
     <h2>Browser findings</h2>
     {loading && !state && <p role="status">Loading browser findings…</p>}
     {!loading && error && <p role="alert" className="run-report-error">{error}</p>}
     {isProvisional && <p role="note" className="run-report-provisional-notice">Provisional live browser findings (non-verdict) — evaluated from active run evidence; baseline comparison is not evaluated live and will be replaced by the finalized archive verdict.{isLiveTruncated ? ' Live browser evidence reached its in-memory bound (live_truncated); the finalized archive evaluation will read the full retained archive.' : ''}</p>}
-    {state && !result && <p>{state.status === 'pending'
-      ? 'A browser evaluation is queued or running.'
-      : state.status === 'failed'
-        ? `The browser evaluation failed: ${state.failure || 'no reason recorded'}.`
-        : browserPolicyPinned === false
-          ? 'This run has no browser evaluation. It pinned no browser policy, so the run report cannot evaluate it. An evaluation under a named policy revision (API or apexctl) is read from that evaluation and does not appear here.'
-          : isProvisional
-            ? 'Provisional live browser findings are enabled for this active run; findings will appear once the run pins a browser policy and reports page observations.'
-            : `This run has no browser evaluation. A run that pins a browser policy and captures page timings and Web Vitals (Runtime settings › Errors, logging & diagnostics) is queued for evaluation when its archive is finalized${evaluable ? '; evaluate it here if none was queued' : ''}.`}</p>}
+    {state && !result && <p>{browserFindingsStatusText(state, { browserPolicyPinned, provisional: isProvisional, evaluable })}</p>}
     {evaluable && !loading && !isProvisional && <button type="button" className="btn btn-secondary" onClick={() => void evaluate()} disabled={queueing || state?.status === 'pending'}>Evaluate with the pinned policy</button>}
     {result && <>
       <p>
@@ -116,15 +102,20 @@ export default function BrowserFindingsPanel({ testId, projectId, canEvaluate, b
         const baselineText = finding.category === 'collection_health' ? '' : browserFindingBaselineLabel(finding.baseline)
         const baseline = finding.baseline
         return <li key={finding.id} data-state={finding.state} data-category={finding.category} data-baseline-status={baseline?.status || ''}>
-          <strong>{findingTitle(finding)}</strong> — {finding.state === 'active' ? (finding.severity || 'active').replace(/_/g, ' ') : `${finding.state}: ${browserFindingReasonText(finding.reason)}`}
+          <strong>{browserFindingTitle(finding)}</strong> — {finding.state === 'active' ? (finding.severity || 'active').replace(/_/g, ' ') : `${finding.state}: ${browserFindingReasonText(finding.reason)}`}
           {finding.category === 'collection_health' ? ' (collection health)' : ''}. {finding.summary}
           {finding.evidence.documents?.length ? <> Worst documents: {onInspectDocument
             ? finding.evidence.documents.map((document, index) => <span key={document.document_id}>{index > 0 ? ', ' : ''}{formatBrowserMetric(finding.metric, document.value)}{' '}
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => onInspectDocument(document.document_id)} aria-label={`Inspect the resources of document …${document.document_id.slice(-8)}`}>(document …{document.document_id.slice(-8)})</button></span>)
             : finding.evidence.documents.map(document => `${formatBrowserMetric(finding.metric, document.value)} (document …${document.document_id.slice(-8)})`).join(', ')}.</> : null}
           {baselineText ? <>{' '}<span className="browser-finding-baseline">{baselineText}
-            {baseline?.baseline_run_id ? <>{' '}<a href={`#/report/${encodeURIComponent(baseline.baseline_run_id)}?section=browser`}>Baseline run {baseline.baseline_run_id}</a>{baseline.baseline_archive_sha256 ? ` (archive …${baseline.baseline_archive_sha256.slice(-8)})` : ''}</> : null}
-            {baseline?.analysis_id ? <>{' '}· <a href={`#/report/${encodeURIComponent(testId)}?section=diagnostics`}>RCA {baseline.analysis_id}</a></> : null}
+            {(() => {
+              const scope = workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))
+              return <>
+                {baseline?.baseline_run_id ? <>{' '}<a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: baseline.baseline_run_id, section: 'browser' }, scope))}>Baseline run {baseline.baseline_run_id}</a>{baseline.baseline_archive_sha256 ? ` (archive …${baseline.baseline_archive_sha256.slice(-8)})` : ''}</> : null}
+                {baseline?.analysis_id ? <>{' '}· <a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'time', analysis: baseline.analysis_id }, scope))}>RCA {baseline.analysis_id}</a></> : null}
+              </>
+            })()}
             {baseline?.selection_receipt_sha256 ? <>{' '}· selection receipt …{baseline.selection_receipt_sha256.slice(-8)}</> : null}
             {baseline?.rejected_candidates?.length ? <>{' '}· rejected: {baseline.rejected_candidates.map(candidate => `${candidate.test_id} (${(candidate.reasons || []).map(reason => reason.replace(/_/g, ' ')).join(', ')})${candidate.digest ? ` […${candidate.digest.slice(-8)}]` : ''}`).join('; ')}</> : null}
             {baseline?.policy_pins?.length ? <>{' '}· pins: {baseline.policy_pins.map(pin => `${pin.kind}:${pin.id}@${pin.revision}`).join(', ')}</> : null}

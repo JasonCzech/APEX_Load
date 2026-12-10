@@ -1,0 +1,313 @@
+.run-report-panel {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-sm);
+}
+
+.telemetry-acceptance-card h3,
+.telemetry-policy-card h3,
+.telemetry-policy-segments-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.telemetry-policy-embedded {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.telemetry-policy-lead {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.telemetry-policy-group + .telemetry-policy-group {
+  margin-top: 14px;
+}
+
+.telemetry-policy-group-title {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: var(--label-case, uppercase);
+}
+
+.telemetry-policy-meta-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.telemetry-policy-digest-cell {
+  grid-column: 1 / -1;
+}
+
+.telemetry-policy-digest code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.telemetry-policy-budgets-grid {
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+}
+
+.telemetry-budget-cell dd {
+  font-weight: 700;
+}
+
+.telemetry-budget-disabled dd {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.telemetry-policy-disclaimer {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.run-report-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.run-report-muted {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.run-report-table-wrap {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.run-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.run-report-table th,
+.run-report-table td {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.run-report-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+.run-report-table tbody th {
+  position: static;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.run-report-table tr.selected,
+.run-report-table tbody tr:hover {
+  background: var(--subtle-fill);
+}
+
+.run-report-table-sort {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Tier 1: top-level section disclosure cards */
+.run-report-disclosure,
+.run-report-area-content > details {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Tier 2: nested disclosures inside panels or workspaces */
+.run-report-subdisclosure,
+.run-execution-group-details,
+:where(.run-report-panel details:not(.run-report-disclosure, .run-report-subdisclosure, .run-execution-group-details, .chart-inline-options, .run-report-timeline-range-details, .effective-runtime-group)) {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+}
+
+.run-execution-group-details {
+  margin-top: 10px;
+  padding: 10px 14px;
+}
+
+:is(.run-report-disclosure, .run-report-subdisclosure) > summary,
+.run-execution-group-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+:is(.run-report-disclosure, .run-report-subdisclosure) > summary::-webkit-details-marker,
+.run-execution-group-summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-report-disclosure > summary {
+  padding: 11px 14px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.run-report-subdisclosure > summary {
+  padding: 2px 0;
+  font-size: 13px;
+}
+
+:is(.run-report-disclosure, .run-report-subdisclosure) > summary::before,
+.run-execution-group-summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-right: 2px solid var(--text-secondary);
+  border-bottom: 2px solid var(--text-secondary);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+  margin-right: 2px;
+}
+
+:is(.run-report-disclosure, .run-report-subdisclosure)[open] > summary::before,
+.run-execution-group-details[open] > .run-execution-group-summary::before {
+  transform: rotate(45deg);
+}
+
+.rr-disclosure-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rr-disclosure-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rr-disclosure-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rr-disclosure-pill.muted {
+  color: var(--text-muted);
+}
+
+.rr-disclosure-pill.success {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
+.rr-disclosure-pill.warning {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.rr-disclosure-pill.danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.run-report-disclosure[open] > summary {
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0;
+}
+
+.run-report-subdisclosure[open] > summary {
+  margin-bottom: 8px;
+}
+
+.run-report-area-content > details:not(.run-report-disclosure)[open] > summary,
+.run-report-panel > details:not(.run-report-disclosure)[open] > summary {
+  margin-bottom: 8px;
+}
+
+.rr-disclosure-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.run-report-area-content > details:not(.run-report-disclosure) {
+  padding: 10px 14px;
+}
+
+:where(.run-annotations-panel, .messaging-diagnostics-panel):not(.run-report-disclosure) {
+  padding: 12px 14px;
+}
+
+.messaging-diagnostics-series + .messaging-diagnostics-series {
+  margin-top: 12px;
+}
+
+.messaging-diagnostics-series h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.run-report-table td.messaging-checkpoint-outcomes {
+  white-space: normal;
+  min-width: 220px;
+}

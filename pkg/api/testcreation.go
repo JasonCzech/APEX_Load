@@ -306,6 +306,7 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 			Initialization:                  group.Initialization,
 			Assignment:                      cloneGeneratorAssignmentSettings(group.Assignment),
 			TransactionResponseTimeSLAMs:    cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			ResolvedTransactionSLA:          cloneViaJSON(group.ResolvedTransactionSLA),
 			rampUpDur:                       group.rampUpDur,
 			stageDriven:                     group.stageDriven,
 			initialVUsers:                   group.initialVUsers,
@@ -366,6 +367,14 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		ExecutionPlanApproval:        cloneRunArchiveExecutionPlanApprovalSnapshot(test.ExecutionPlanApproval),
 		ExecutionPlan:                cloneTestExecutionPlanLink(test.ExecutionPlan),
 		ScenarioMode:                 test.ScenarioMode,
+		executionSlot:                test.executionSlot,
+		placementState:               managedTestEffectivePlacementState(test),
+		intendedSlot:                 test.intendedSlot,
+		grantSlot:                    test.grantSlot,
+		grantOwnerID:                 test.grantOwnerID,
+		grantGeneration:              test.grantGeneration,
+		grantID:                      test.grantID,
+		reservedVUsers:               test.reservedVUsers,
 	}
 }
 
@@ -378,6 +387,10 @@ type managedTestBuildFence struct {
 }
 
 func managedTestBuildSettingsFingerprint(settings SystemSettings) [sha256.Size]byte {
+	// Metric SLA defaults are read during a build only for advisory checks
+	// (which scenario SLAs are shadowed); preparation re-checks them against
+	// the live defaults, so editing them must not invalidate a build.
+	settings.MetricSLAs = MetricSLASettings{}
 	encoded, _ := json.Marshal(settings) // SystemSettings contains only JSON-supported configuration fields.
 	return sha256.Sum256(encoded)
 }
@@ -796,6 +809,12 @@ func (tr *TestRunner) managedTestBuildSnapshotLocked(req CreateTestRequest) (*Te
 // from buildManagedTestLocked off the live runner mutex, then fences the result
 // with the captured content revision before a caller consumes or installs it.
 func (tr *TestRunner) buildManagedTestFromSnapshot(req CreateTestRequest, id, status string) (*ManagedTest, *TestRunner, managedTestBuildFence, error) {
+	// Ensure HA/scale-out controllers observe scripts and scenarios committed on
+	// sibling replicas before snapshotting in-memory catalogs for compilation.
+	if tr.leadership != nil {
+		tr.refreshScenariosForHARead(true)
+		tr.refreshScriptsForHARead(true)
+	}
 	tr.mu.RLock()
 	snapshot, req, revision := tr.managedTestBuildSnapshotLocked(req)
 	tr.mu.RUnlock()
@@ -853,6 +872,9 @@ func (tr *TestRunner) CreateTest(req CreateTestRequest) (*ManagedTest, error) {
 // immediately; plan materialization passes false and publishes only after its
 // run entry (including the generated test ID) commits.
 func (tr *TestRunner) createTest(req CreateTestRequest, broadcast bool) (*ManagedTest, error) {
+	if tr != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, err
@@ -960,10 +982,13 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 		return nil, err
 	}
 	defer unlockControl()
-	// Tests must be created on the execution leader so the in-memory queue stays
-	// coherent with the replica that will actually run them.
+	// Tests must be created on primary slot 0 so queue, quota, and ID/secret
+	// provisioning stay coherent.
 	if !tr.isExecutionLeader() || !tr.executionLeaseTermCurrent(leaseTerm) {
 		return nil, errNotExecutionLeader
+	}
+	if tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
 	}
 	executionFence := leaseTerm.ownerID
 	if tr.durableExecutionFence && !leaseTerm.valid() {
@@ -1140,26 +1165,37 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 		slog.Warn("runtime credential provisioning journal cleanup deferred", "test_id", test.ID, "error", err)
 		tr.scheduleRuntimeOverrideSecretAttempt(runtimeSecretAttempt.ID, runtimeSecretAttempt.LeaseExpiresAt)
 	}
-	// The atomic create has committed. A lease loss from this point forward must
-	// not hide the newly allocated identity from an ordinary caller: return the
-	// exact committed snapshot, but leave installation/reconciliation to the new
-	// leader so this stale replica cannot resurrect state deleted by its successor.
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	// The atomic create has committed. Only an ended lease term skips local
+	// cache installation so a transient lease-read failure while local leadership
+	// still holds cannot hide the committed test from sequential/parallel plans.
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		return cloneManagedTestForReadLocked(test), nil
 	}
 
 	tr.mu.Lock()
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		tr.mu.Unlock()
 		return cloneManagedTestForReadLocked(test), nil
 	}
 	if existing := tr.tests[id]; existing != nil {
-		if materializationKey == "" || !sameManagedTestMaterialization(existing, id, materializationKey, req.ProjectID) {
+		sameCommitted := false
+		if materializationKey != "" {
+			sameCommitted = sameManagedTestMaterialization(existing, id, materializationKey, req.ProjectID)
+		} else {
+			sameCommitted = sameCommittedManagedTestWithoutMaterialization(existing, test)
+		}
+		if !sameCommitted {
 			tr.mu.Unlock()
 			return nil, fmt.Errorf("%w: test %s", errTestIdentityCollision, id)
 		}
+		tr.indexRefKeyLocked(existing.RefKey, existing.ID)
+		if materializationKey == "" && broadcast && !test.creationAdopted {
+			tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(existing))
+		}
 		adopted := cloneManagedTestForReadLocked(existing)
-		adopted.creationAdopted = true
+		if materializationKey != "" || test.creationAdopted {
+			adopted.creationAdopted = true
+		}
 		tr.mu.Unlock()
 		return adopted, nil
 	}
@@ -1226,6 +1262,20 @@ func sameManagedTestMaterialization(existing *ManagedTest, id, materializationKe
 	}
 	projectID = strings.TrimSpace(projectID)
 	return projectID == "" || normalizeProjectID(existing.ProjectID) == normalizeProjectID(projectID)
+}
+
+func sameCommittedManagedTestWithoutMaterialization(existing, committed *ManagedTest) bool {
+	if existing == nil || committed == nil || strings.TrimSpace(existing.ID) == "" || strings.TrimSpace(existing.ID) != strings.TrimSpace(committed.ID) {
+		return false
+	}
+	if strings.TrimSpace(existing.MaterializationKey) != "" || strings.TrimSpace(committed.MaterializationKey) != "" {
+		return false
+	}
+	if normalizeProjectID(existing.ProjectID) != normalizeProjectID(committed.ProjectID) {
+		return false
+	}
+	refKey := strings.TrimSpace(committed.RefKey)
+	return refKey != "" && strings.TrimSpace(existing.RefKey) == refKey
 }
 
 func ceilToNextQuarterHour(value time.Time) time.Time {
@@ -1399,7 +1449,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	scenarioProjectID := ""
-	var scenarioDataPools []storage.ScenarioDataPoolBinding
 	if revisionSource != nil {
 		// The queued run is a complete execution snapshot. Do not depend on a fresh
 		// in-memory scenario-cache entry while revising it; supported scenario
@@ -1413,12 +1462,8 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		if req.ScenarioID != "" {
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
 		}
-		scenarioDataPools = cloneScenarioDataPoolBindings(revisionSource.scenarioDataPools)
-		if len(scenarioDataPools) == 0 && req.ScenarioID != "" {
-			if sc, ok := tr.scenarios[req.ScenarioID]; ok && sc != nil {
-				scenarioDataPools = cloneScenarioDataPoolBindings(sc.DataPools)
-			}
-		}
+		// Scenario data bindings are retired: a run's bindings come from its
+		// scripts, its plan entry and its own request, never the scenario.
 		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
 		if req.runtimeSecretReconcileErr != nil {
 			return nil, req.runtimeSecretReconcileErr
@@ -1433,7 +1478,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			return nil, err
 		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
-		scenarioDataPools = cloneScenarioDataPoolBindings(scenario.DataPools)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
 		if req.runtimeSecretReconcileErr != nil {
 			return nil, req.runtimeSecretReconcileErr
@@ -1480,7 +1524,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	// validation, pool lookup, or group compilation. This keeps direct and plan
 	// requests on the same binding contract as scenario authoring and ensures the
 	// revision comparison below sees canonical defaults and whitespace.
-	allowLegacyDataPoolModes := req.allowLegacyDataPoolModes || (!dataPoolsExplicit && (req.ScenarioID != "" || revisionSource != nil))
+	allowLegacyDataPoolModes := req.allowLegacyDataPoolModes || (!dataPoolsExplicit && revisionSource != nil)
 	var normalizedDataPools []storage.ScenarioDataPoolBinding
 	if allowLegacyDataPoolModes {
 		normalizedDataPools, err = normalizeLegacyDataPoolBindingIntent(req.DataPools)
@@ -1502,7 +1546,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	req.DataPools = normalizedDataPools
 
 	// Pool-aware assignment: expand a fleet-pool selection into its member targets.
-	resolvedAssignment, err := tr.resolvePoolAssignmentLocked(req.Assignment)
+	resolvedAssignment, err := tr.resolvePoolAssignmentForProjectLocked(req.ProjectID, req.Assignment)
 	if err != nil {
 		return nil, err
 	}
@@ -1531,6 +1575,17 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err := validateTrafficProfile(req.TrafficProfile, groups, req.Duration, scenarioMode, req.GoalConfig); err != nil {
 		return nil, err
 	}
+	// The live tables the groups' scripts declare join the run's bindings
+	// before any binding check, so they meet the same policy, continuation,
+	// project and capacity rules as an explicit binding.
+	if err := tr.mergeScriptDeclaredLiveTablesLocked(&req, groups, revisionSource); err != nil {
+		return nil, err
+	}
+	if hasProjectLiveTables(req.DataPools) && req.Assignment != nil && strings.TrimSpace(req.Assignment.PoolID) != "" && tr.fleetStore != nil {
+		if pool, poolErr := tr.fleetStore.GetFleetPool(strings.TrimSpace(req.Assignment.PoolID)); poolErr == nil && pool != nil && pool.ExecutionSlot != 0 {
+			return nil, fmt.Errorf("%w: project-scoped live tables require a primary-slot (slot 0) fleet pool", errSlotPlacementConflict)
+		}
+	}
 	for index := range groups {
 		normalizedOverrides, err := normalizeParameterOverrides(fmt.Sprintf("group[%d]", index), groups[index].ParameterOverrides)
 		if err != nil {
@@ -1556,9 +1611,16 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if revisionSource != nil && normalizeProjectID(revisionSource.ProjectID) != projectID {
 		return nil, fmt.Errorf("revision source test and referenced test resources must belong to one project")
 	}
-	if err := tr.validateTestMonitorBindings(projectID, requestMonitorBindings(req.MonitorBindings), req.GoalConfig); err != nil {
+	// tr is a private build snapshot here (its settings were cloned under
+	// the live runner's tr.mu), so reading its settings field is safe.
+	if err := tr.validateTestMonitorBindings(projectID, requestMonitorBindings(req.MonitorBindings), req.GoalConfig, tr.settings.MetricSLAs.Defaults); err != nil {
 		return nil, err
 	}
+	// No default-id collision check here: the goal config may be inherited
+	// from a scenario or revision saved before a colliding default existed,
+	// and a system default never blocks a start. Collisions are rejected
+	// where a layer is authored (scenario save, CI request) and otherwise
+	// resolved as shadowed SLAs.
 	elkCapture, err := tr.resolveELKCaptureForTest(projectID, req.ELKCapture)
 	if err != nil {
 		return nil, err
@@ -1688,9 +1750,16 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 
 	// A revision's links read the rows its source copied, in new groups too.
 	linkResolver.seedFromRevisionSource(revisionSource)
+	var scenarioSLABlanket *float64
+	if req.GoalConfig != nil {
+		scenarioSLABlanket = cloneFloat64Ptr(req.GoalConfig.TransactionResponseTimeSLAMs)
+	}
 	for index := range groups {
 		if !groups[index].deferDataPoolLinks {
 			groups[index].dataPoolLinks = linkResolver
+		}
+		if groups[index].scenarioTransactionResponseTimeSLAMs == nil && scenarioSLABlanket != nil {
+			groups[index].scenarioTransactionResponseTimeSLAMs = cloneFloat64Ptr(scenarioSLABlanket)
 		}
 	}
 	testGroups, engineGroups, totalVUsers, err := tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, req.RuntimeSettings, sharedDataSources, scenarioMode, revisionSource, revisionDataPoolsChanged, projectQuota)
@@ -1795,7 +1864,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		ProjectID:                    projectID,
 		FolderID:                     req.FolderID,
 		DataPools:                    cloneScenarioDataPoolBindings(req.DataPools),
-		scenarioDataPools:            scenarioDataPools,
 		Groups:                       testGroups,
 		Assignment:                   cloneGeneratorAssignmentSettings(req.Assignment),
 		CapacityAdvisory:             tr.estimateCapacityAdvisoryForAssignment(projectID, testGroups, capacityVUsers, dur, req.ResourceBaseline, effectiveRuntimeSettings, req.Assignment),
@@ -1826,6 +1894,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		CreatedBySubject:             creationActor.Subject,
 		CreatedByDisplayName:         creationActor.DisplayName,
 		ScheduledStartAt:             cloneTimePtr(req.ScheduledStartAt),
+		placementState:               "unbound",
 		groupSpecs:                   engineGroups,
 		pinnedSecrets:                &runPinnedSecretState{},
 	}
@@ -1866,15 +1935,114 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 
 func applyTransactionResponseTimeSLAThresholds(goals *GoalConfig, groups []TestGroup, specs []engine.GroupConfig) {
 	var defaultMs float64
+	var goalBlanket *float64
 	if goals != nil && goals.TransactionResponseTimeSLAMs != nil {
 		defaultMs = *goals.TransactionResponseTimeSLAMs
+		goalBlanket = cloneFloat64Ptr(goals.TransactionResponseTimeSLAMs)
 	}
 	for index := range specs {
+		if index < len(groups) {
+			if groups[index].ResolvedTransactionSLA == nil && (groups[index].TransactionResponseTimeSLAMs != nil || goalBlanket != nil) {
+				var scriptSLA *dsl.TransactionSLAConfig
+				var rootSLA *dsl.TransactionSLAConfig
+				var rootFields []string
+				var groupSLA *dsl.TransactionSLAConfig
+				var groupFields []string
+				if groups[index].script != nil {
+					scriptSLA = groups[index].script.Config.TransactionSLA
+				}
+				if groups[index].RuntimeSettings != nil {
+					groupSLA = groups[index].RuntimeSettings.TransactionSLA
+					groupFields = groups[index].RuntimeSettings.OverrideFields
+				}
+				policy := dsl.ResolveTransactionSLAPolicy(
+					scriptSLA,
+					dsl.TransactionSLALayer{Config: rootSLA, OverrideFields: rootFields},
+					dsl.TransactionSLALayer{Config: groupSLA, OverrideFields: groupFields},
+					goalBlanket,
+					groups[index].TransactionResponseTimeSLAMs,
+				)
+				if policy.ToScriptConfig() != nil {
+					groups[index].ResolvedTransactionSLA = &policy
+				}
+			}
+			if groups[index].ResolvedTransactionSLA != nil {
+				if groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+					specs[index].TransactionResponseTimeSLAMs = *groups[index].ResolvedTransactionSLA.DefaultThresholdMs
+				} else {
+					specs[index].TransactionResponseTimeSLAMs = 0
+				}
+				continue
+			}
+		}
 		specs[index].TransactionResponseTimeSLAMs = defaultMs
 		if index < len(groups) && groups[index].TransactionResponseTimeSLAMs != nil {
 			specs[index].TransactionResponseTimeSLAMs = *groups[index].TransactionResponseTimeSLAMs
 		}
 	}
+}
+
+func resolveAndFoldGroupTransactionSLA(
+	authored *dsl.TransactionSLAConfig,
+	rootCfg *dsl.TransactionSLAConfig,
+	rootFields []string,
+	groupCfg *dsl.TransactionSLAConfig,
+	groupFields []string,
+	scenarioBlanketMs *float64,
+	groupBlanketMs *float64,
+	script *dsl.Script,
+	runtimeAlreadyApplied bool,
+) (*dsl.ResolvedTransactionSLAPolicy, error) {
+	resolved := dsl.ResolveTransactionSLAPolicy(
+		authored,
+		dsl.TransactionSLALayer{Config: rootCfg, OverrideFields: rootFields},
+		dsl.TransactionSLALayer{Config: groupCfg, OverrideFields: groupFields},
+		scenarioBlanketMs,
+		groupBlanketMs,
+	)
+	if script != nil && len(resolved.Transactions) > 0 {
+		emitting := dsl.EmittingTransactionNameSet(script)
+		if len(emitting) > 0 {
+			reconciled := make(map[string]dsl.ResolvedTransactionSLAEntry, len(resolved.Transactions))
+			for k, entry := range resolved.Transactions {
+				lower := strings.ToLower(strings.TrimSpace(k))
+				if canonical, ok := emitting[lower]; ok && canonical != "" {
+					if _, existsInAuthored := authoredMapKeyCaseInsensitive(authored, k); !existsInAuthored {
+						entry.Name = canonical
+						reconciled[canonical] = entry
+						continue
+					}
+				}
+				reconciled[k] = entry
+			}
+			resolved.Transactions = reconciled
+		}
+	}
+	folded := resolved.ToScriptConfig()
+	if folded != nil {
+		if issues := dsl.ValidateTransactionSLAConfigIssues(folded); len(issues) > 0 {
+			return nil, fmt.Errorf("%s", strings.Join(issues, "; "))
+		}
+	}
+	if script != nil && (!runtimeAlreadyApplied || !reflect.DeepEqual(script.Config.TransactionSLA, folded)) {
+		script.Config.TransactionSLA = folded
+	}
+	if folded == nil {
+		return nil, nil
+	}
+	return &resolved, nil
+}
+
+func authoredMapKeyCaseInsensitive(cfg *dsl.TransactionSLAConfig, key string) (string, bool) {
+	if cfg == nil {
+		return "", false
+	}
+	for k := range cfg.Transactions {
+		if strings.EqualFold(strings.TrimSpace(k), strings.TrimSpace(key)) {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 const (
@@ -2313,11 +2481,8 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		if req.Assignment == nil {
 			req.Assignment = cloneGeneratorAssignmentSettings(scenario.Assignment)
 		}
-		if req.DataPools == nil {
-			req.DataPools = cloneScenarioDataPoolBindings(scenario.DataPools)
-		} else if req.dataPoolOverridesByAlias {
-			req.DataPools = overlayDataPoolBindingsByAlias(scenario.DataPools, req.DataPools)
-		}
+		// A scenario supplies no data bindings: an omitted list means none,
+		// and a plan entry's list is used as given.
 		// Every entry point that runs a scenario (a direct run, a schedule, a
 		// plan entry) captures the scenario's joint evidence unless the
 		// request names another projection.
@@ -2731,6 +2896,9 @@ func validateScenarioRequestWithRevisionSource(req CreateTestRequest, revisionSo
 		}
 		if err := validateEarlyStopConfig(req.GoalConfig.EarlyStop); err != nil {
 			return "", err
+		}
+		if err := req.GoalConfig.MetricSLAs.Validate(); err != nil {
+			return "", fmt.Errorf("invalid goal_config.metric_slas: %w", err)
 		}
 		if err := validateWorkloadShapeConfig(req.GoalConfig.WorkloadShapeConfig, scenarioMode, req.Groups, req.GoalConfig.TargetAverageTPS); err != nil {
 			return "", err
@@ -3403,6 +3571,12 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 	}
 	if !runtimeAlreadyApplied {
+		// The controller supplies a declared live table (test creation turned
+		// the declaration into a run binding), so the compiled script never
+		// carries it; the base snapshot above keeps it for revisions.
+		var declared []dsl.DataSource
+		scriptCopy.DataSources, declared = stripDeclaredLiveTables(scriptCopy.DataSources)
+		testGroup.DeclaredLiveTables = declaredLiveTableUses(group.declaredLiveTables, declared)
 		if len(sharedDataSources) > 0 || len(group.dataBindings) > 0 {
 			kept, replaced, err := replaceBoundScriptDataSources(scriptCopy.DataSources, group.dataBindings, sharedDataSources)
 			if err != nil {
@@ -3411,6 +3585,17 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			testGroup.ReplacedScriptSourceTypes = replacedDataSourceTypes(scriptCopy.DataSources, replaced)
 			scriptCopy.DataSources = append(kept, sharedDataSources...)
 			testGroup.ReplacedScriptSources = replaced
+		}
+		for _, use := range testGroup.DeclaredLiveTables {
+			if !use.Overridden || slices.ContainsFunc(testGroup.ReplacedScriptSources, func(name string) bool { return strings.EqualFold(name, use.Alias) }) {
+				continue
+			}
+			// An execution plan entry or run binding supplied this name instead.
+			testGroup.ReplacedScriptSources = append(testGroup.ReplacedScriptSources, use.Alias)
+			if testGroup.ReplacedScriptSourceTypes == nil {
+				testGroup.ReplacedScriptSourceTypes = map[string]string{}
+			}
+			testGroup.ReplacedScriptSourceTypes[strings.ToLower(use.Alias)] = dsl.DataSourceTypeLiveTable
 		}
 		// Links a binding did not replace take their data pool's rows. This
 		// runs after the replacement, so an overriding binding wins. A
@@ -3439,6 +3624,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
 		testGroup.ReplacedScriptSourceTypes = maps.Clone(revisionGroup.ReplacedScriptSourceTypes)
 		testGroup.LinkedDataPools = cloneLinkedDataPoolUses(revisionGroup.LinkedDataPools)
+		// The merge's marks for this revision win over the source's, by data
+		// name. A group without a base script is merged only from its carried,
+		// non-overridden uses, so the source's overridden uses are kept.
+		testGroup.DeclaredLiveTables = mergeDeclaredLiveTableMarks(revisionGroup.DeclaredLiveTables, group.declaredLiveTables)
 	}
 	overridesApplied := false
 	if !runtimeAlreadyApplied && !group.deferParameterOverrides {
@@ -3515,6 +3704,27 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	for secretName, secretValue := range groupRuntimeSecretValues {
 		runtimeSecretValues[secretName] = secretValue
 	}
+	var rootTransactionSLA *dsl.TransactionSLAConfig
+	var rootTransactionSLAFields []string
+	if runtimeSettings != nil {
+		rootTransactionSLA = cloneViaJSON(runtimeSettings.TransactionSLA)
+		rootTransactionSLAFields = append([]string(nil), runtimeSettings.OverrideFields...)
+	}
+	var groupTransactionSLA *dsl.TransactionSLAConfig
+	var groupTransactionSLAFields []string
+	if group.RuntimeSettings != nil {
+		groupTransactionSLA = cloneViaJSON(group.RuntimeSettings.TransactionSLA)
+		groupTransactionSLAFields = append([]string(nil), group.RuntimeSettings.OverrideFields...)
+	}
+	var authoredTransactionSLA *dsl.TransactionSLAConfig
+	if runtimeAlreadyApplied && scriptRuntime != nil && scriptRuntime.Config != nil {
+		authoredTransactionSLA = cloneViaJSON(scriptRuntime.Config.TransactionSLA)
+	} else if runtimeAlreadyApplied && revisionGroup != nil && revisionGroup.baseScript != nil {
+		authoredTransactionSLA = cloneViaJSON(revisionGroup.baseScript.Config.TransactionSLA)
+	} else {
+		authoredTransactionSLA = cloneViaJSON(scriptCopy.Config.TransactionSLA)
+	}
+
 	if executionRuntimeSettings != nil && !runtimeAlreadyApplied {
 		if err := applyRuntimeOverrides(&scriptCopy, executionRuntimeSettings); err != nil {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: apply runtime overrides: %w", index, err)
@@ -3531,14 +3741,40 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 				)
 			}
 		}
-		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
+		if issues := dsl.ValidateTransactionSLAOverrideIssues(scriptCopy.Config.TransactionSLA); len(issues) > 0 {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+		}
+	}
+	if issues := dsl.ValidateTransactionSLAOverrideIssues(dsl.FilterTransactionSLAConfigByOverrideFields(rootTransactionSLA, rootTransactionSLAFields)); len(issues) > 0 {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+	}
+	if issues := dsl.ValidateTransactionSLAOverrideIssues(dsl.FilterTransactionSLAConfigByOverrideFields(groupTransactionSLA, groupTransactionSLAFields)); len(issues) > 0 {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+	}
+	if resolvedPolicy, err := resolveAndFoldGroupTransactionSLA(
+		authoredTransactionSLA,
+		rootTransactionSLA,
+		rootTransactionSLAFields,
+		groupTransactionSLA,
+		groupTransactionSLAFields,
+		group.scenarioTransactionResponseTimeSLAMs,
+		group.TransactionResponseTimeSLAMs,
+		&scriptCopy,
+		runtimeAlreadyApplied,
+	); err != nil {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+	} else {
+		testGroup.ResolvedTransactionSLA = resolvedPolicy
+	}
+	if executionRuntimeSettings != nil && !runtimeAlreadyApplied {
+		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
+			return TestGroup{}, engine.GroupConfig{}, runOverrideDataSourceHint(fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; ")))
 		}
 	}
 	if mergedByInputs && executionRuntimeSettings == nil {
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
 			if introduced := introducedValidationIssues(validateStoredExecutionScript(script.Script), issues); len(introduced) > 0 {
-				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; "))
+				return TestGroup{}, engine.GroupConfig{}, runOverrideDataSourceHint(fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; ")))
 			}
 		}
 	}
@@ -4040,7 +4276,16 @@ func cloneDataSources(sources []dsl.DataSource) []dsl.DataSource {
 		return nil
 	}
 	out := make([]dsl.DataSource, len(sources))
-	copy(out, sources)
+	for i, source := range sources {
+		source.Columns = slices.Clone(source.Columns)
+		source.ColumnRowCounts = maps.Clone(source.ColumnRowCounts)
+		source.Fields = maps.Clone(source.Fields)
+		if source.LiveTable != nil {
+			link := *source.LiveTable
+			source.LiveTable = &link
+		}
+		out[i] = source
+	}
 	return out
 }
 
@@ -4453,30 +4698,4 @@ func (tr *TestRunner) resolveEffectiveRedactionRules(projectID string, explicit 
 	}
 	merged = append(merged, cloneRedactionRules(project.Settings.RedactionRules)...)
 	return merged, nil
-}
-
-// overlayDataPoolBindingsByAlias applies overrides to a scenario's bindings: an
-// override replaces the binding with the same alias (case-insensitive), the
-// scenario's other bindings stay in their order, and an override for an alias
-// the scenario lacks is added after them.
-func overlayDataPoolBindingsByAlias(base, overrides []storage.ScenarioDataPoolBinding) []storage.ScenarioDataPoolBinding {
-	out := cloneScenarioDataPoolBindings(base)
-	positions := make(map[string]int, len(out)+len(overrides))
-	for index, binding := range out {
-		if key := strings.ToLower(strings.TrimSpace(binding.Alias)); key != "" {
-			positions[key] = index
-		}
-	}
-	for _, override := range overrides {
-		key := strings.ToLower(strings.TrimSpace(override.Alias))
-		if index, ok := positions[key]; ok && key != "" {
-			out[index] = override
-			continue
-		}
-		out = append(out, override)
-		if key != "" {
-			positions[key] = len(out) - 1
-		}
-	}
-	return out
 }

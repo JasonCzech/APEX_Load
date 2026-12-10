@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"sort"
@@ -110,6 +111,9 @@ func (s *Server) requireCloudStore(w http.ResponseWriter) (storage.CloudConnecti
 }
 
 func (s *Server) handleCreateCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	store, ok := s.requireCloudStore(w)
 	if !ok {
 		return
@@ -134,7 +138,23 @@ func (s *Server) handleCreateCloudConnection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := store.CreateCloudConnection(connection); err != nil {
+	if fencedStore, ok := store.(interface {
+		CreateCloudConnectionIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection) (bool, error)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
+			return
+		}
+		held, createErr := fencedStore.CreateCloudConnectionIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection)
+		if createErr != nil {
+			writeComputeConnectionError(w, createErr)
+			return
+		}
+		if !held {
+			writeScaleOutFencedMutationNotHeld(w)
+			return
+		}
+	} else if err := store.CreateCloudConnection(connection); err != nil {
 		writeComputeConnectionError(w, err)
 		return
 	}
@@ -167,6 +187,9 @@ func (s *Server) handleGetCloudConnection(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	store, ok := s.requireCloudStore(w)
 	if !ok {
 		return
@@ -193,9 +216,28 @@ func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	updated, err := store.UpdateCloudConnectionIfUnchanged(connection, req.UpdatedAt)
-	if err != nil {
-		writeComputeConnectionError(w, err)
+	var (
+		updated bool
+		updErr  error
+	)
+	if fencedStore, ok := store.(interface {
+		UpdateCloudConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection, time.Time) (bool, bool, error)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
+			return
+		}
+		var held bool
+		held, updated, updErr = fencedStore.UpdateCloudConnectionIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection, req.UpdatedAt)
+		if updErr == nil && !held {
+			writeScaleOutFencedMutationNotHeld(w)
+			return
+		}
+	} else {
+		updated, updErr = store.UpdateCloudConnectionIfUnchanged(connection, req.UpdatedAt)
+	}
+	if updErr != nil {
+		writeComputeConnectionError(w, updErr)
 		return
 	}
 	if !updated {
@@ -206,16 +248,43 @@ func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	store, ok := s.requireCloudStore(w)
 	if !ok {
 		return
 	}
-	deleted, err := store.DeleteCloudConnectionIfUnreferenced(r.PathValue("id"))
+	id := r.PathValue("id")
+	var (
+		deleted bool
+		err     error
+	)
+	if fencedStore, ok := store.(interface {
+		DeleteCloudConnectionIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
+			return
+		}
+		var held bool
+		held, deleted, err = fencedStore.DeleteCloudConnectionIfUnreferencedIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+		if err == nil && !held {
+			writeScaleOutFencedMutationNotHeld(w)
+			return
+		}
+	} else {
+		deleted, err = store.DeleteCloudConnectionIfUnreferenced(id)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "cloud connection not found")
 		return
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to delete cloud connection")
 		return
 	}
@@ -343,6 +412,7 @@ type ExecutionTargetRequest struct {
 	StandingOwner            string                                     `json:"standing_owner"`
 	BurstOwner               string                                     `json:"burst_owner"`
 	ArchiveMode              string                                     `json:"archive_mode"`
+	ExecutionSlot            *int                                       `json:"execution_slot,omitempty"`
 	EnrollmentToken          *string                                    `json:"enrollment_token,omitempty"`
 	EnrollmentTokenExpiresAt *time.Time                                 `json:"enrollment_token_expires_at,omitempty"`
 	AzureContainerApps       *storage.AzureContainerAppsTargetSpec      `json:"azure_container_apps,omitempty"`
@@ -371,7 +441,32 @@ func (s *Server) requireExecutionTargetStore(w http.ResponseWriter) (storage.Exe
 	return s.executionTargetStore, true
 }
 
+func (s *Server) validateExecutionTargetSlotRequest(reqSlot *int) error {
+	if reqSlot == nil {
+		return nil
+	}
+	if *reqSlot < 0 {
+		return errors.New("execution_slot must be non-negative")
+	}
+	if *reqSlot > 0 {
+		if !s.scaleOutEnabled {
+			return errors.New("worker execution_slot requires controller scale-out mode")
+		}
+		maxSlots := s.effectiveMaxSlots()
+		if maxSlots < 1 {
+			maxSlots = 1
+		}
+		if *reqSlot >= maxSlots {
+			return fmt.Errorf("execution_slot %d exceeds configured controller slot limit (%d)", *reqSlot, maxSlots)
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	store, ok := s.requireExecutionTargetStore(w)
 	if !ok {
 		return
@@ -379,6 +474,10 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	var req ExecutionTargetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid execution target payload")
+		return
+	}
+	if err := s.validateExecutionTargetSlotRequest(req.ExecutionSlot); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	targetID, err := executionTargetIDForCreate(req.ID)
@@ -406,9 +505,43 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := store.CreateExecutionTarget(target); err != nil {
-		writeComputeConnectionError(w, err)
+	s.slotTopologyMu.Lock()
+	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
 		return
+	}
+	if fencedStore, ok := store.(interface {
+		CreateExecutionTargetIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget) (bool, error)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
+			s.slotTopologyMu.Unlock()
+			return
+		}
+		held, createErr := fencedStore.CreateExecutionTargetIfLeaseHeld(r.Context(), term.ownerID, term.generation, target)
+		s.slotTopologyMu.Unlock()
+		if createErr != nil {
+			writeComputeConnectionError(w, createErr)
+			return
+		}
+		if !held {
+			writeScaleOutFencedMutationNotHeld(w)
+			return
+		}
+	} else {
+		createErr := store.CreateExecutionTarget(target)
+		s.slotTopologyMu.Unlock()
+		if createErr != nil {
+			writeComputeConnectionError(w, createErr)
+			return
+		}
+	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after execution target creation", "target_id", target.ID, "error", err)
+	}
+	if target.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), target.ExecutionSlot)
 	}
 	writeJSON(w, http.StatusCreated, target)
 }
@@ -452,6 +585,9 @@ func (s *Server) handleGetExecutionTarget(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	store, ok := s.requireExecutionTargetStore(w)
 	if !ok {
 		return
@@ -460,9 +596,15 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	oldSlot := target.ExecutionSlot
+	oldMode := target.ConnectivityMode
 	var req ExecutionTargetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid execution target payload")
+		return
+	}
+	if err := s.validateExecutionTargetSlotRequest(req.ExecutionSlot); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if req.UpdatedAt.IsZero() {
@@ -470,6 +612,16 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	applyExecutionTargetRequest(target, req)
+	if target.ExecutionSlot != oldSlot {
+		if pools, listErr := store.ListFleetPoolsForExecutionTarget(target.ID); listErr == nil {
+			for _, pool := range pools {
+				if pool != nil && pool.ExecutionSlot != target.ExecutionSlot {
+					writeError(w, http.StatusConflict, fmt.Sprintf("execution target %q is bound to fleet pool %q on slot %d; rebind the fleet pool instead", target.Name, pool.Name, pool.ExecutionSlot))
+					return
+				}
+			}
+		}
+	}
 	if req.EnrollmentToken != nil {
 		expiresAt := time.Time{}
 		if req.EnrollmentTokenExpiresAt != nil {
@@ -488,40 +640,133 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	updated, err := store.UpdateExecutionTargetIfUnchanged(target, req.UpdatedAt)
-	if err != nil {
-		writeComputeConnectionError(w, err)
+	s.slotTopologyMu.Lock()
+	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+		s.slotTopologyMu.Unlock()
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	var (
+		updated bool
+		updErr  error
+	)
+	if fencedStore, ok := store.(interface {
+		UpdateExecutionTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget, time.Time) (bool, bool, error)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		if oldSlot != target.ExecutionSlot && target.ExecutionSlot == 0 && s.leadership != nil {
+			var notHeld bool
+			notHeld, updated, updErr = runScaleOutFastForwardedPrimaryMutation(r.Context(), s, func(ownerID string, generation uint64) (bool, bool, error) {
+				return fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), ownerID, generation, target, req.UpdatedAt)
+			})
+			s.slotTopologyMu.Unlock()
+			if notHeld {
+				writeScaleOutFencedMutationNotHeld(w)
+				return
+			}
+		} else {
+			term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+			if !termOK {
+				s.slotTopologyMu.Unlock()
+				return
+			}
+			var held bool
+			held, updated, updErr = fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, target, req.UpdatedAt)
+			s.slotTopologyMu.Unlock()
+			if updErr == nil && !held {
+				writeScaleOutFencedMutationNotHeld(w)
+				return
+			}
+		}
+	} else {
+		updated, updErr = store.UpdateExecutionTargetIfUnchanged(target, req.UpdatedAt)
+		s.slotTopologyMu.Unlock()
+	}
+	if updErr != nil {
+		writeComputeConnectionError(w, updErr)
 		return
 	}
 	if !updated {
 		writeError(w, http.StatusConflict, "execution target changed since it was loaded; reload and retry")
 		return
 	}
+	if oldSlot != target.ExecutionSlot {
+		s.dropTargetsFromOldSlotAfterRebind(r.Context(), "", oldSlot, target.ID, target.ExecutionSlot)
+	} else if (oldMode == storage.ConnectivityReverse && target.ConnectivityMode != storage.ConnectivityReverse) ||
+		(target.ConnectivityMode == storage.ConnectivityReverse && !executionTargetIsEnabled(target)) {
+		s.dropPoolTargetsOnSlot(r.Context(), target.ExecutionSlot, dropPoolTargetsRequest{ExecutionTargetID: target.ID}, target.ID, false)
+	} else if target.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), target.ExecutionSlot)
+	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after execution target update", "target_id", target.ID, "error", err)
+	}
 	writeJSON(w, http.StatusOK, target)
 }
 
 func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	store, ok := s.requireExecutionTargetStore(w)
 	if !ok {
 		return
 	}
-	deleted, err := store.DeleteExecutionTargetIfUnreferenced(r.PathValue("id"))
+	id := r.PathValue("id")
+	s.slotTopologyMu.Lock()
+	oldTarget, _ := store.GetExecutionTarget(id)
+	var (
+		deleted bool
+		err     error
+	)
+	if fencedStore, ok := store.(interface {
+		DeleteExecutionTargetIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
+			s.slotTopologyMu.Unlock()
+			return
+		}
+		var held bool
+		held, deleted, err = fencedStore.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+		s.slotTopologyMu.Unlock()
+		if err == nil && !held {
+			writeScaleOutFencedMutationNotHeld(w)
+			return
+		}
+	} else {
+		deleted, err = store.DeleteExecutionTargetIfUnreferenced(id)
+		s.slotTopologyMu.Unlock()
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "execution target not found")
 		return
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to delete execution target")
 		return
 	}
 	if !deleted {
-		pools, _ := store.ListFleetPoolsForExecutionTarget(r.PathValue("id"))
+		pools, _ := store.ListFleetPoolsForExecutionTarget(id)
 		names := make([]string, 0, len(pools))
 		for _, pool := range pools {
 			names = append(names, pool.Name)
 		}
-		writeError(w, http.StatusConflict, fmt.Sprintf("execution target is still referenced; bound fleet pools: %s", strings.Join(names, ", ")))
+		if len(names) > 0 {
+			writeError(w, http.StatusConflict, fmt.Sprintf("execution target is still referenced; bound fleet pools: %s", strings.Join(names, ", ")))
+			return
+		}
+		writeError(w, http.StatusConflict, "execution target is still referenced by active capacity or domain policy")
 		return
+	}
+	if oldTarget != nil && (oldTarget.ConnectivityMode == storage.ConnectivityReverse || oldTarget.ExecutionSlot >= 1) {
+		s.dropPoolTargetsOnSlot(r.Context(), oldTarget.ExecutionSlot, dropPoolTargetsRequest{ExecutionTargetID: id}, id, false)
+	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after execution target deletion", "target_id", id, "error", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -554,6 +799,9 @@ func applyExecutionTargetRequest(target *storage.ExecutionTarget, req ExecutionT
 	target.StandingOwner = strings.TrimSpace(req.StandingOwner)
 	target.BurstOwner = strings.TrimSpace(req.BurstOwner)
 	target.ArchiveMode = strings.TrimSpace(req.ArchiveMode)
+	if req.ExecutionSlot != nil {
+		target.ExecutionSlot = *req.ExecutionSlot
+	}
 	if req.EnrollmentToken != nil {
 		target.EnrollmentToken = strings.TrimSpace(*req.EnrollmentToken)
 	}
@@ -622,13 +870,45 @@ func (s *Server) handleGetExecutionTargetCapabilities(w http.ResponseWriter, r *
 }
 
 func (s *Server) handleTestExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !requireScaleOutPrimaryLeader(s, w) {
+		return
+	}
 	target, ok := s.loadExecutionTarget(w, r.PathValue("id"))
 	if !ok {
 		return
 	}
 	result := s.probeExecutionTarget(r.Context(), target)
 	if s.executionTargetStore != nil {
-		_ = s.executionTargetStore.UpdateExecutionTargetHealth(target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+		if fencedStore, ok := s.executionTargetStore.(interface {
+			UpdateExecutionTargetHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time, storage.TargetCapabilities) (bool, error)
+		}); ok && s.scaleOutPrimaryFencingEnabled() {
+			term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+			if !termOK {
+				return
+			}
+			held, healthErr := fencedStore.UpdateExecutionTargetHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+			if errors.Is(healthErr, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "execution target not found")
+				return
+			}
+			if healthErr != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update execution target health")
+				return
+			}
+			if !held {
+				writeScaleOutFencedMutationNotHeld(w)
+				return
+			}
+		} else {
+			if healthErr := s.executionTargetStore.UpdateExecutionTargetHealth(target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities); healthErr != nil {
+				if errors.Is(healthErr, sql.ErrNoRows) {
+					writeError(w, http.StatusNotFound, "execution target not found")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to update execution target health")
+				return
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -741,7 +1021,11 @@ func sidecarProbe(target *storage.ExecutionTarget) ClusterProbe {
 }
 
 func writeComputeConnectionError(w http.ResponseWriter, err error) {
-	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) {
+	if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
+	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) || errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive) || errors.Is(err, storage.ErrFleetPoolRebindPoolBusy) || errors.Is(err, storage.ErrCrossSlotGeneratorTargetOverlap) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

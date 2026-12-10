@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 func (s *Server) startProviderMonitoring() {
@@ -37,57 +38,73 @@ func (s *Server) startProviderMonitoring() {
 			if !s.runner.isExecutionLeader() {
 				continue
 			}
-			term, err := s.runner.captureExecutionLeaseTerm()
-			if err != nil {
-				continue
-			}
-			epoch := fmt.Sprintf("%s:%d", term.ownerID, term.generation)
-			if retiredEpoch != epoch {
-				if err := s.runner.retireAppDynamicsMonitoring(); err != nil {
-					slog.Warn("retired monitoring reconciliation failed", "error", err)
+			if s.isPrimaryExecutionLeader() {
+				term, err := s.runner.captureExecutionLeaseTerm()
+				if err != nil {
 					continue
 				}
-				retiredEpoch = epoch
-			}
-			s.resumePrometheusInspections(ctx)
-			s.resumeDynatraceOperations(ctx)
-			s.resumeElasticInspections(ctx)
-			if cancellations, ok := s.store.(dynatraceCancellationStore); ok {
-				abandoned, _ := cancellations.PollDynatraceCancellationJobs(time.Now().UTC(), 2)
-				for _, job := range abandoned {
-					mu.Lock()
-					ready := !busy[job.ID] && !time.Now().Before(next[job.ID])
-					if ready {
-						select {
-						case slots <- struct{}{}:
-							busy[job.ID] = true
-						default:
-							ready = false
-						}
-					}
-					mu.Unlock()
-					if !ready {
+				epoch := fmt.Sprintf("%s:%d", term.ownerID, term.generation)
+				if retiredEpoch != epoch {
+					if err := s.runner.retireAppDynamicsMonitoring(); err != nil {
+						slog.Warn("retired monitoring reconciliation failed", "error", err)
 						continue
 					}
-					work := job
-					if !s.launchBackground(func() {
-						defer func() {
+					retiredEpoch = epoch
+				}
+				s.resumePrometheusInspections(ctx)
+				s.resumeDynatraceOperations(ctx)
+				s.resumeElasticInspections(ctx)
+				if cancellations, ok := s.store.(dynatraceCancellationStore); ok {
+					abandoned, _ := cancellations.PollDynatraceCancellationJobs(time.Now().UTC(), 2)
+					for _, job := range abandoned {
+						mu.Lock()
+						ready := !busy[job.ID] && !time.Now().Before(next[job.ID])
+						if ready {
+							select {
+							case slots <- struct{}{}:
+								busy[job.ID] = true
+							default:
+								ready = false
+							}
+						}
+						mu.Unlock()
+						if !ready {
+							continue
+						}
+						work := job
+						if !s.launchBackground(func() {
+							defer func() {
+								<-slots
+								mu.Lock()
+								delete(busy, work.ID)
+								next[work.ID] = time.Now().Add(30 * time.Second)
+								mu.Unlock()
+							}()
+							s.cancelAbandonedDirectDynatrace(ctx, cancellations, work)
+						}) {
 							<-slots
 							mu.Lock()
-							delete(busy, work.ID)
-							next[work.ID] = time.Now().Add(30 * time.Second)
+							delete(busy, job.ID)
 							mu.Unlock()
-						}()
-						s.cancelAbandonedDirectDynatrace(ctx, cancellations, work)
-					}) {
-						<-slots
-						mu.Lock()
-						delete(busy, job.ID)
-						mu.Unlock()
+						}
 					}
 				}
 			}
-			jobs, err := store.PollDirectRunMonitorJobs(time.Now().UTC())
+			var (
+				jobs []storage.RunMonitorJob
+				err  error
+			)
+			if s.scaleOutEnabled {
+				slotStore, ok := s.store.(interface {
+					PollDirectRunMonitorJobsForSlot(time.Time, int) ([]storage.RunMonitorJob, error)
+				})
+				if !ok {
+					continue
+				}
+				jobs, err = slotStore.PollDirectRunMonitorJobsForSlot(time.Now().UTC(), s.runner.runnerExecutionSlot())
+			} else {
+				jobs, err = store.PollDirectRunMonitorJobs(time.Now().UTC())
+			}
 			if err != nil {
 				continue
 			}

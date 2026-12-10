@@ -29,6 +29,10 @@ func (s *Server) handleLibraryCapabilities(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleLibraryCatalog(w http.ResponseWriter, r *http.Request) {
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
 	kind := normalizeLibraryKind(r.URL.Query().Get("kind"))
 	if kind == "" && strings.TrimSpace(r.URL.Query().Get("kind")) != "" {
@@ -76,6 +80,11 @@ func parseLibraryCatalogPage(w http.ResponseWriter, r *http.Request) (limit int,
 }
 
 func (s *Server) handleLibraryExport(w http.ResponseWriter, r *http.Request) {
+	clearArchiveWriteDeadline(w)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	var req LibraryTransferRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -639,6 +648,10 @@ func (s *Server) handleLibraryRemoteCatalog(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	if s.runner != nil && len(catalog.Items) > 0 {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	for i := range catalog.Items {
 		// Synchronization links are owned by the local destination project. The
 		// remote project ID is only the outbound catalog scope and may differ.
@@ -898,6 +911,11 @@ func requireServiceAccountLibraryBundleScopesContext(ctx context.Context, bundle
 }
 
 func (s *Server) handleLibraryRemoteDiff(w http.ResponseWriter, r *http.Request) {
+	clearArchiveWriteDeadline(w)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	var req LibraryTransferRequest
 	if !decodeJSONBody(w, r, &req) {
 		return

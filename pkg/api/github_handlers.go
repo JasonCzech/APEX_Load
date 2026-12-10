@@ -361,6 +361,9 @@ type githubPushRequest struct {
 // concurrency via the stored blob sha) and drift can be detected.
 func (s *Server) handlePushScriptGitHub(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -606,6 +609,9 @@ func (s *Server) handlePushScriptGitHub(w http.ResponseWriter, r *http.Request) 
 // has no GitHub connection.
 func (s *Server) handleScriptGitHubStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")

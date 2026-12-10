@@ -22,7 +22,7 @@ func TestRunMonitorCollectorPageProtocol(t *testing.T) {
 	t.Setenv("APEXLOAD_MONITOR_SIGNING_SEED", base64.StdEncoding.EncodeToString(key.Seed()))
 	server, store := newTimeslotServer(t)
 	now := time.Now().UTC()
-	if err := store.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "page-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("page-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}); err != nil {
+	if err := store.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "page-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("page-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}); err != nil {
 		t.Fatal(err)
 	}
 	monitors := store.(storage.RunMonitorStore)

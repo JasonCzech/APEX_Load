@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
 )
 
 // Report verdict labels rendered in the report's headline verdict bar.
@@ -41,6 +43,17 @@ type ReportVerdict struct {
 	Conditional bool   `json:"conditional"`
 	Failed      bool   `json:"failed"`
 	Explanation string `json:"explanation"`
+	// Reasons names each failing criterion behind a Fail verdict, latency
+	// first, then error rate, then metric SLAs; Explanation is built from
+	// them.
+	Reasons []ReportVerdictReason `json:"reasons,omitempty"`
+	// Note flags a disagreement between this verdict and the end-of-run
+	// check.
+	Note string `json:"note,omitempty"`
+}
+
+func isScopedReport(report *RunArchiveReport) bool {
+	return report != nil && report.IntervalScope != nil
 }
 
 // deriveReportVerdict separates acceptance from execution and evidence coverage.
@@ -51,61 +64,64 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 			Explanation: "No archived run evidence was available to evaluate this test."}
 	}
 
-	rollup := buildSLARollup(buildSLAComplianceRowMap(report))
-	slaBreached := rollup.Failed > 0
-	var slaDetails []string
-	var panelConfigured, panelEvaluated, panelUnevaluated bool
-	if report.Manifest != nil {
-		slaBreached = slaBreached || report.Manifest.SLABreached
-		slaDetails = report.Manifest.SLADetails
-	}
-	if report.DashboardPanels != nil {
-		for _, dashboard := range report.DashboardPanels.Dashboards {
-			for _, panel := range dashboard.Panels {
-				panelConfigured = panelConfigured || panel.ThresholdConfigured || panel.ThresholdEvaluated
-				panelEvaluated = panelEvaluated || panel.ThresholdEvaluated
-				panelUnevaluated = panelUnevaluated || (panel.ThresholdConfigured && !panel.ThresholdEvaluated)
-				if !panel.ThresholdBreached {
-					continue
-				}
-				slaBreached = true
-				slaDetails = compactNonEmptyStrings(append(slaDetails, importedPanelBreachDetail(dashboard.Title, panel.Title, panel.ThresholdDetail))...)
-			}
-		}
-	}
+	scoped := isScopedReport(report)
+	sla := assessReportSLA(report)
+	rollup := sla.rollup
+	panelConfigured, panelEvaluated, panelUnevaluated := sla.panelConfigured, sla.panelEvaluated, sla.panelUnevaluated
 
-	if slaBreached {
-		explanation := "One or more SLA targets were breached during the run."
-		if len(slaDetails) > 0 {
-			explanation = "SLA breached: " + strings.Join(slaDetails, "; ") + "."
-		}
-		return ReportVerdict{Status: reportVerdictFail, Failed: true, Explanation: explanation}
+	if sla.breached {
+		return ReportVerdict{Status: reportVerdictFail, Failed: true, Explanation: sla.explanation(), Reasons: sla.reasons, Note: sla.note}
 	}
-	if report.Manifest != nil && monitoringAcceptanceIncomplete(report.Manifest) {
+	if !scoped && report.Manifest != nil && monitoringAcceptanceIncomplete(report.Manifest) {
 		return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Required monitoring evidence or configured monitoring criteria were incomplete."}
 	}
 
 	_, latencyConfigured, _, errorConfigured := reportGoalThresholds(report)
 	configured := latencyConfigured || errorConfigured || panelConfigured
 	evaluated := rollup.Evaluated > 0 || panelEvaluated
-	if report.Manifest != nil {
-		configured = configured || len(monitorRulesFromManifest(report.Manifest)) > 0 || hasReportAcceptanceCriteria(report.Manifest.Provenance.GoalConfig) || len(report.Manifest.TransactionRuleResults) > 0 || (report.Manifest.Provenance.GoalConfig == nil && report.Manifest.SLAEvaluated)
-		evaluated = evaluated || report.Manifest.SLAEvaluated
+	wholeRunOnlyCriteria := false
+	if scoped {
+		rtConfigured, rtEvaluated, _ := scopedTransactionRTSLAState(report.TransactionResponseTimeSLAResults)
+		configured = configured || rtConfigured
+		evaluated = evaluated || rtEvaluated
+		if report.Manifest != nil {
+			metricConfigured, _ := metricSLAVerdictState(report.Manifest)
+			var hasGoalOtherThanGlobal bool
+			if goals := report.Manifest.Provenance.GoalConfig; goals != nil {
+				remaining := *goals
+				remaining.P95LatencyMs, remaining.MaxErrorPct = nil, nil
+				hasGoalOtherThanGlobal = hasReportAcceptanceCriteria(&remaining)
+			}
+			wholeRunOnlyCriteria = len(monitorRulesFromManifest(report.Manifest)) > 0 ||
+				len(report.Manifest.TransactionRuleResults) > 0 ||
+				metricConfigured ||
+				hasGoalOtherThanGlobal
+		}
+	} else if report.Manifest != nil {
+		metricConfigured, metricEvaluated := metricSLAVerdictState(report.Manifest)
+		configured = configured || len(monitorRulesFromManifest(report.Manifest)) > 0 || hasReportAcceptanceCriteria(report.Manifest.Provenance.GoalConfig) || len(report.Manifest.TransactionRuleResults) > 0 || manifestHasTransactionResponseTimeSLACriteria(report.Manifest) || metricConfigured
+		evaluated = evaluated || report.Manifest.SLAEvaluated || metricEvaluated
 	}
 	if !configured {
+		if scoped && wholeRunOnlyCriteria {
+			return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Configured acceptance criteria apply to the whole run and cannot be evaluated on a filtered window."}
+		}
 		return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "No acceptance criteria were configured. Performance acceptance has not been assessed."}
 	}
 	if !evaluated {
 		return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Acceptance criteria were configured but not evaluated."}
 	}
 	concerns := reportConditionalConcerns(report)
+	if scoped && wholeRunOnlyCriteria {
+		concerns = append(concerns, "whole-run metric or transaction criteria are not re-evaluated on a filtered window")
+	}
 	if panelUnevaluated {
 		concerns = append(concerns, "a configured dashboard threshold was not evaluated")
 	}
 	if (latencyConfigured || errorConfigured) && rollup.NA > 0 {
 		concerns = append(concerns, "a configured transaction criterion has no samples")
 	}
-	if report.Manifest != nil {
+	if !scoped && report.Manifest != nil {
 		if goals := report.Manifest.Provenance.GoalConfig; goals != nil {
 			if len(goals.TransactionRules) > len(report.Manifest.TransactionRuleResults) {
 				concerns = append(concerns, "configured transaction rules have missing evaluations")
@@ -122,17 +138,21 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 				break
 			}
 		}
-		for _, result := range report.Manifest.TransactionResponseTimeSLAResults {
-			if result.Status == "not_evaluated" {
-				concerns = append(concerns, "a configured transaction response-time SLA was not evaluated")
-				break
-			}
+	}
+	rtResults := report.TransactionResponseTimeSLAResults
+	if !scoped && len(rtResults) == 0 && report.Manifest != nil {
+		rtResults = report.Manifest.TransactionResponseTimeSLAResults
+	}
+	for _, result := range rtResults {
+		if result.Status == "not_evaluated" {
+			concerns = append(concerns, "a configured transaction response-time SLA was not evaluated")
+			break
 		}
 	}
 	if report.Manifest == nil || report.Manifest.TerminationReason != "workload_completed" {
 		concerns = append(concerns, "intended workload completion is not confirmed")
 	}
-	if report.Manifest != nil && report.Manifest.Provenance.TotalVUsers > 0 && report.Overview.PeakActiveVUsers < int64(report.Manifest.Provenance.TotalVUsers) {
+	if !scoped && report.Manifest != nil && report.Manifest.Provenance.TotalVUsers > 0 && report.Overview.PeakActiveVUsers < int64(report.Manifest.Provenance.TotalVUsers) {
 		concerns = append(concerns, "the intended VUser load was not observed")
 	}
 	if report.Completeness.Status == "" {
@@ -152,6 +172,43 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 	}
 }
 
+// metricSLAVerdictState says whether any metric SLA applied to the run
+// (a result other than not applicable) and whether any was judged (pass,
+// fail or warning). A default that passed on its own makes the run assessed;
+// defaults that did not apply leave it not assessed.
+func metricSLAVerdictState(manifest *RunArchiveManifest) (configured, evaluated bool) {
+	for _, result := range manifest.MetricSLAResults {
+		// A warning SLA without evidence has no effect (spec 3.4), so it must
+		// not leave the report "configured but not evaluated" while CI passes.
+		if result.Status == analysis.MetricSLAStatusNotApplicable || result.Status == analysis.MetricSLAStatusNotEvaluated && result.SLA.Severity == analysis.MetricSLASeverityWarning {
+			continue
+		}
+		configured = true
+		switch result.Status {
+		case analysis.MetricSLAStatusPass, analysis.MetricSLAStatusFail, analysis.MetricSLAStatusWarning:
+			evaluated = true
+		}
+	}
+	return configured, evaluated
+}
+
+func manifestHasTransactionResponseTimeSLACriteria(manifest *RunArchiveManifest) bool {
+	if manifest == nil {
+		return false
+	}
+	for _, row := range manifest.TransactionResponseTimeSLAResults {
+		if row.ThresholdMs > 0 {
+			return true
+		}
+	}
+	for _, policy := range effectiveTransactionResponseTimeSLAPolicies(manifest) {
+		if policy.HasJudgedTarget() {
+			return true
+		}
+	}
+	return false
+}
+
 // Load bounds and stop switches control execution; they are not acceptance targets.
 func hasReportAcceptanceCriteria(config *GoalConfig) bool {
 	if config == nil {
@@ -160,6 +217,9 @@ func hasReportAcceptanceCriteria(config *GoalConfig) bool {
 	goals := *config
 	goals.MinVUsers, goals.MaxVUsers = nil, nil
 	goals.StopOnSLABreach, goals.StopOnMaxErrors = false, false
+	// Metric SLAs count through their frozen set and results, never through
+	// the raw goal field.
+	goals.MetricSLAs = nil
 	return hasGoalConfig(&goals)
 }
 
@@ -181,6 +241,10 @@ func reportConditionalConcerns(report *RunArchiveReport) []string {
 				off, reportCountNoun(attainment.Windows, fmt.Sprintf("%d-second window", attainment.WindowSeconds), fmt.Sprintf("%d-second windows", attainment.WindowSeconds)),
 				attainment.OverWindows, attainment.UnderWindows))
 		}
+	} else if stages := report.Overview.ThroughputAttainment; stages != nil {
+		if stages.MissedStages > 0 {
+			concerns = append(concerns, fmt.Sprintf("throughput was below its stage-scaled pace in %d of %s", stages.MissedStages, reportCountNoun(int64(len(stages.Stages)), "stage", "stages")))
+		}
 	} else if report.Overview.ThroughputMissedIntervals > 0 {
 		concerns = append(concerns, "throughput missed its target in "+reportCountNoun(report.Overview.ThroughputMissedIntervals, "interval", "intervals"))
 	}
@@ -200,15 +264,28 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 	}
 	findings := make([]ReportFinding, 0, reportMaxAutoFindings)
 
-	if report.Manifest != nil && report.Manifest.SLABreached {
+	// The SLA breach comes from the same assessment as the verdict, so it is
+	// raised whenever the verdict fails for an SLA reason, and listed first.
+	if sla := assessReportSLA(report); sla.breached {
 		observed := "One or more SLA targets were breached during the run."
-		if len(report.Manifest.SLADetails) > 0 {
-			observed = strings.Join(report.Manifest.SLADetails, "; ") + "."
+		evidence := ""
+		switch {
+		case len(sla.reasons) > 0:
+			observed = sla.explanation()
+			if len(sla.manifestDetails) > 0 {
+				evidence = "End-of-run check: " + strings.Join(sla.manifestDetails, "; ") + "."
+			}
+		case len(sla.manifestDetails) > 0 || len(sla.panelDetails) > 0:
+			observed = strings.Join(compactNonEmptyStrings(append(append([]string(nil), sla.manifestDetails...), sla.panelDetails...)...), "; ") + "."
+		}
+		if sla.note != "" {
+			evidence = strings.TrimSpace(evidence + " " + sla.note)
 		}
 		findings = append(findings, ReportFinding{
 			Title:    "SLA target breached",
 			Severity: "major",
 			Observed: observed,
+			Evidence: evidence,
 			Impact:   "Service-level objectives were not met; remediation is required before certification.",
 		})
 	}
@@ -257,6 +334,15 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 				Observed: fmt.Sprintf("The goal averaged %.1f TPS and the run delivered %.1f TPS. Within ±%.0f%% in %d of %d %d-second windows; over in %d, under in %d.",
 					attainment.TargetAverageTPS, attainment.AchievedAverageTPS, attainment.TolerancePct,
 					attainment.WithinWindows, attainment.Windows, attainment.WindowSeconds, attainment.OverWindows, attainment.UnderWindows),
+			})
+		}
+	} else if stages := report.Overview.ThroughputAttainment; stages != nil {
+		// Raised only when a stage missed the pace it could deliver.
+		if stages.MissedStages > 0 {
+			findings = append(findings, ReportFinding{
+				Title:    "Throughput below target",
+				Severity: "minor",
+				Observed: "Throughput was below its stage-scaled pace in " + throughputAttainmentMissedSummary(stages) + ".",
 			})
 		}
 	} else if report.Overview.ThroughputMissedIntervals > 0 {
@@ -353,10 +439,25 @@ type SLAComplianceRow struct {
 	HasSLA     bool    `json:"has_sla"`
 	ErrorPct   float64 `json:"error_pct"`
 	Result     string  `json:"result"`
-	ResultKind string  `json:"result_kind"` // "pass" | "warn" | "fail" | "na"
+	ResultKind string  `json:"result_kind"` // "pass" | "warn" | "fail" | "not_observed" | "no_sla"
+	// ResultStatus is the stable status key of Result in the SLA status
+	// vocabulary (reportSLAStatusVocabulary): the kind, or "fail_error_rate"
+	// when only the error-rate limit failed. Exports carry it beside Result.
+	ResultStatus string `json:"result_status,omitempty"`
+	// LimitPct is the p95 as a percentage of the latency SLA, when one was
+	// configured and the transaction was observed.
+	LimitPct *float64 `json:"limit_pct,omitempty"`
 	// PercentileQuality is the transaction row's: "approximate" when its
 	// percentiles came from the duration sketch.
 	PercentileQuality string `json:"percentile_quality,omitempty"`
+	// ResponseTimeSLA fields enrich the scorecard row with per-transaction
+	// response-time SLA compliance when configured, while keeping global p95 and
+	// error-rate Result/ResultKind evaluation unchanged.
+	ResponseTimeSLAMs              *float64 `json:"response_time_sla_ms,omitempty"`
+	ResponseTimeSLARequiredMetPct  *float64 `json:"response_time_sla_required_met_pct,omitempty"`
+	ResponseTimeSLAMetPct          *float64 `json:"response_time_sla_met_pct,omitempty"`
+	ResponseTimeSLAStatus          string   `json:"response_time_sla_status,omitempty"`
+	ResponseTimeSLAThresholdSource string   `json:"response_time_sla_threshold_source,omitempty"`
 }
 
 // RunArchiveSLARollup summarizes the per-action SLA rows for dashboard
@@ -380,6 +481,24 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 	}
 	slaMs, hasSLA, maxErrPct, hasErrLimit := reportGoalThresholds(report)
 
+	var rtResults []TransactionResponseTimeSLAResult
+	if len(report.TransactionResponseTimeSLAResults) > 0 {
+		rtResults = report.TransactionResponseTimeSLAResults
+	} else if report.Manifest != nil {
+		rtResults = report.Manifest.TransactionResponseTimeSLAResults
+	}
+	rtByTx := make(map[string]TransactionResponseTimeSLAResult, len(rtResults))
+	for _, res := range rtResults {
+		key := strings.ToLower(strings.TrimSpace(res.Transaction))
+		if key == "" {
+			continue
+		}
+		existing, ok := rtByTx[key]
+		if !ok || (res.Status == "fail" && existing.Status != "fail") || (existing.Status == "not_observed" && res.Status != "not_observed") {
+			rtByTx[key] = res
+		}
+	}
+
 	statsByName := report.ByAction
 	if report.MetricPopulations != nil {
 		statsByName = report.ByTransaction
@@ -399,9 +518,48 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 			SLAMs:    slaMs,
 			HasSLA:   hasSLA,
 		}
-		row.Result, row.ResultKind = evaluateSLARow(stats, hasSLA, slaMs, hasErrLimit, maxErrPct)
+		evaluation := evaluateSLARow(stats, hasSLA, slaMs, hasErrLimit, maxErrPct)
+		row.Result, row.ResultKind, row.ResultStatus, row.LimitPct = evaluation.Label, evaluation.Kind, evaluation.Status, evaluation.LimitPct
 		row.PercentileQuality = stats.PercentileQuality
+		if rt, ok := rtByTx[strings.ToLower(strings.TrimSpace(name))]; ok {
+			thr := rt.ThresholdMs
+			reqPct := rt.RequiredMetPct
+			row.ResponseTimeSLAMs = &thr
+			row.ResponseTimeSLARequiredMetPct = &reqPct
+			if rt.EligibleSuccessCount > 0 {
+				metPct := rt.MetPct
+				row.ResponseTimeSLAMetPct = &metPct
+			}
+			row.ResponseTimeSLAStatus = rt.Status
+			row.ResponseTimeSLAThresholdSource = rt.ThresholdSource
+		}
 		rows = append(rows, row)
+	}
+	seenTx := make(map[string]struct{}, len(statsByName))
+	for name := range statsByName {
+		if trimmed := strings.ToLower(strings.TrimSpace(name)); trimmed != "" {
+			seenTx[trimmed] = struct{}{}
+		}
+	}
+	for key, rt := range rtByTx {
+		if _, exists := seenTx[key]; exists || rt.Status != "not_observed" || strings.TrimSpace(rt.Transaction) == "" {
+			continue
+		}
+		thr := rt.ThresholdMs
+		reqPct := rt.RequiredMetPct
+		rows = append(rows, SLAComplianceRow{
+			Name:                           rt.Transaction,
+			Volume:                         0,
+			HasSLA:                         hasSLA,
+			SLAMs:                          slaMs,
+			Result:                         reportSLAStatusLabel(slaRowKindNotObserved, nil),
+			ResultKind:                     slaRowKindNotObserved,
+			ResultStatus:                   slaRowKindNotObserved,
+			ResponseTimeSLAMs:              &thr,
+			ResponseTimeSLARequiredMetPct:  &reqPct,
+			ResponseTimeSLAStatus:          rt.Status,
+			ResponseTimeSLAThresholdSource: rt.ThresholdSource,
+		})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Volume == rows[j].Volume {
@@ -468,11 +626,19 @@ func attachReportVerdictAndSLA(report *RunArchiveReport) {
 	report.Verdict = &verdict
 	report.GeneratedFindings = deriveReportFindings(report)
 	report.SLARows = buildSLAComplianceRowMap(report)
-	if report.Manifest != nil {
+	if report.Manifest != nil && !isScopedReport(report) {
 		report.TransactionResponseTimeSLAResults = append([]TransactionResponseTimeSLAResult(nil), report.Manifest.TransactionResponseTimeSLAResults...)
 	}
 	rollup := buildSLARollup(report.SLARows)
 	report.SLARollup = &rollup
+	if isScopedReport(report) {
+		report.MetricSLAResults = nil
+		report.MetricSLARollup = nil
+	} else {
+		report.MetricSLAResults = reportMetricSLAResults(report.Manifest)
+		metricRollup := buildMetricSLARollup(report.MetricSLAResults)
+		report.MetricSLARollup = &metricRollup
+	}
 }
 
 // reportGoalThresholds extracts the global p95 latency SLA and max error-rate
@@ -496,32 +662,98 @@ func reportGoalThresholds(report *RunArchiveReport) (slaMs float64, hasSLA bool,
 	return slaMs, hasSLA, maxErrPct, hasErrLimit
 }
 
-// evaluateSLARow returns the per-transaction result pill text and its kind. A
-// transaction fails on a p95 over the SLA or an error rate over the limit;
-// within 10% of the SLA p95 is flagged as a warning; otherwise it passes. With
-// no latency SLA configured the result is "—" unless the error limit is broken.
-func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, hasErrLimit bool, maxErrPct float64) (string, string) {
+// SLA row kinds: the closed set every SLA row, on the page and in every
+// export, is labelled from.
+const (
+	slaRowKindPass        = "pass"
+	slaRowKindWarn        = "warn"
+	slaRowKindFail        = "fail"
+	slaRowKindNotObserved = "not_observed"
+	slaRowKindNoSLA       = "no_sla"
+
+	slaRowLabelNotObserved = "Not observed"
+	slaRowLabelNoSLA       = "No SLA"
+
+	// slaRowNearLimitPct is the share of the latency SLA at or above which a
+	// passing row is flagged as near its limit.
+	slaRowNearLimitPct = 90
+)
+
+// slaRowEvaluation is one row's result: its kind, its stable status key, the
+// label every export prints for it (the vocabulary's, reportSLAStatusLabel),
+// and the p95 as a percentage of the latency SLA.
+type slaRowEvaluation struct {
+	Kind     string
+	Status   string
+	Label    string
+	LimitPct *float64
+}
+
+// slaRowEvaluated is the evaluation of a status, labelled from the
+// vocabulary.
+func slaRowEvaluated(status string, limitPct *float64) slaRowEvaluation {
+	return slaRowEvaluation{Kind: reportSLAStatusKind(status), Status: status, Label: reportSLAStatusLabel(status, limitPct), LimitPct: limitPct}
+}
+
+// evaluateSLARow judges one transaction. It fails on a p95 over the SLA or an
+// error rate over the limit; at or above 90% of the SLA it passes near its
+// limit; otherwise it passes. A row with no rule is "No SLA" and a row with a
+// rule but no samples is "Not observed".
+func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, hasErrLimit bool, maxErrPct float64) slaRowEvaluation {
+	if !hasSLA && !hasErrLimit {
+		return slaRowEvaluated(slaRowKindNoSLA, nil)
+	}
 	if stats.Transactions == 0 {
-		return "Not evaluated", "na"
+		return slaRowEvaluated(slaRowKindNotObserved, nil)
 	}
 	errorFail := hasErrLimit && stats.ErrorPct > maxErrPct
-	if !hasSLA {
-		if errorFail {
-			return "Fail — error rate", "fail"
+	// One percentage, computed once (P95 × 100 / limit, so 720 of 800 is
+	// exactly 90) and returned unrounded: the near-limit cutoff, the label's
+	// whole percentage and the page (which rounds the same number) all read
+	// it, so no figure is rounded twice.
+	var limitPct *float64
+	pct := 0.0
+	if hasSLA {
+		pct = stats.P95Ms * 100 / slaMs
+		if reportReasonFinite(pct) {
+			limitPct = &pct
 		}
-		if hasErrLimit {
-			return "Pass", "pass"
-		}
-		return "—", "na"
 	}
-	if stats.P95Ms > slaMs || errorFail {
-		return "Fail", "fail"
+	switch {
+	case hasSLA && stats.P95Ms > slaMs:
+		return slaRowEvaluated(slaRowKindFail, limitPct)
+	case errorFail:
+		return slaRowEvaluated(slaRowStatusFailErrorRate, limitPct)
+	case hasSLA && pct >= slaRowNearLimitPct:
+		return slaRowEvaluated(slaRowKindWarn, limitPct)
 	}
-	pct := stats.P95Ms / slaMs * 100
-	if pct >= 90 {
-		return fmt.Sprintf("Pass — %.0f%% of SLA", pct), "warn"
+	return slaRowEvaluated(slaRowKindPass, limitPct)
+}
+
+// slaRowResultStatus is a row's stable status key: the one it was evaluated
+// with, or for a row built before the key existed, its kind (an error-rate
+// failure told by its label).
+func slaRowResultStatus(row SLAComplianceRow) string {
+	if row.ResultStatus != "" {
+		return row.ResultStatus
 	}
-	return "Pass", "pass"
+	if row.ResultKind == slaRowKindFail && strings.Contains(strings.ToLower(row.Result), "error rate") {
+		return slaRowStatusFailErrorRate
+	}
+	if row.ResultKind == "" {
+		return slaRowKindNoSLA
+	}
+	return row.ResultKind
+}
+
+// legacySLAResultKind folds the two "not judged" kinds back into "na" for the
+// published contracts (agent brief, Power BI) that predate the split.
+func legacySLAResultKind(kind string) string {
+	switch kind {
+	case slaRowKindNotObserved, slaRowKindNoSLA:
+		return "na"
+	}
+	return kind
 }
 
 func reportExecutionLabel(reason string) string {

@@ -19,7 +19,7 @@ body .settings-tabbed-layout {
   align-items: start;
 }
 
-@media (min-width: 1101px) {
+@media (width > 1100px) {
   body .settings-tabbed-layout:not(.navigation-collapsed) {
     grid-template-columns: 264px minmax(0, 1fr);
   }
@@ -296,7 +296,7 @@ body .section-nav .access-attention-badge {
   font-weight: 700;
 }
 
-@media (max-width: 1100px) {
+@media (width <= 1100px) {
   body .section-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -315,6 +315,10 @@ body .related-links {
 }
 
 body .related-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  min-height: 24px;
   color: var(--accent-text);
   font-size: var(--font-size-base, 13px);
   font-weight: 700;
@@ -327,7 +331,13 @@ body .related-link:hover {
 }
 
 body .related-link::after {
-  content: ' \2192' / '';
+  content: '\2192' / '';
+  flex: none;
+}
+
+body .related-link.related-link-external::after {
+  content: '\2197' / '';
+  flex: none;
 }
 
 /* Help & documentation uses the same section list beside its reading pane. */
@@ -347,7 +357,7 @@ body .help-columns > .help-sidebar {
   overscroll-behavior-y: contain;
 }
 
-@media (max-width: 1100px) {
+@media (width <= 1100px) {
   body .help-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -454,11 +464,11 @@ body .help-columns > .help-sidebar {
     color: var(--accent-hover);
   }
 
-  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation):not(.is-open) {
+  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation, .shared-assets-navigation):not(.is-open) {
     display: none;
   }
 
-  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation).is-open:not([hidden]) {
+  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation, .shared-assets-navigation).is-open:not([hidden]) {
     position: static;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

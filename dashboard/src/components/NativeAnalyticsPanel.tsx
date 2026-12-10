@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 import ArchivedNativePanel from './ArchivedNativePanel'
 import NativeEvidencePanel from './NativeEvidencePanel'
 import './NativeAnalyticsPanel.css'
+import './RunReportDisclosures.css'
 import { Line, LineChart, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import type { MetricsHistoryPoint } from '../types'
 import { ANALYTICS_QUERY_VERSION, fetchDashboardDefinition, type DashboardDefinitionPanel, type DashboardDefinition } from '../hooks/api/useDashboardDefinitionsApi'
 import ExportableChart from './ExportableChart'
+import { chartTooltipContentStyle, chartTooltipLabelStyle } from './chartTooltipTheme'
 import { nativeByteMetrics, nativeJavaHTTPMetrics, nativeBrowserDocumentMetrics, nativeMetrics, nativePopulationMetrics, nativePanelRows } from './nativeAnalyticsModel'
 import { formatDateTime } from '../utils/dateTime'
 
@@ -19,7 +21,7 @@ export default function NativeAnalyticsPanel({ panel, history }: { panel: Dashbo
   if (panel.kind === 'stat') return <div><strong>{latest === undefined ? 'No current observation' : latest.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong><p>{metric.label} · {panel.query?.aggregation} per source interval</p></div>
   if (panel.kind !== 'line' && panel.kind !== 'table') return <p role="status">This panel visualization is unavailable.</p>
   return <ExportableChart allowSVG={panel.kind === 'line'} definitionId={panel.id} title={panel.title} description={`${metric.label}; retained run observations. Gaps remain missing and interval percentiles are not averaged.`} rows={rows} columns={[{ key: 'time', label: 'Time', value: row => row.time }, { key: 'value', label: metric.label, value: row => row.value ?? '' }]}>
-    {panel.kind === 'table' ? <table><thead><tr><th>Time</th><th>{metric.label}</th></tr></thead><tbody>{rows.slice(-100).map((row, index) => <tr key={index}><td>{row.time}</td><td>{row.value ?? 'Missing'}</td></tr>)}</tbody></table> : <ResponsiveContainer width="100%" height={240}><LineChart data={rows}><XAxis dataKey="time" /><YAxis /><Tooltip /><Line type="linear" name={metric.label} dataKey="value" stroke="var(--chart-5)" connectNulls={false} dot={false} isAnimationActive={false} /></LineChart></ResponsiveContainer>}
+    {panel.kind === 'table' ? <table><thead><tr><th>Time</th><th>{metric.label}</th></tr></thead><tbody>{rows.slice(-100).map((row, index) => <tr key={index}><td>{row.time}</td><td>{row.value ?? 'Missing'}</td></tr>)}</tbody></table> : <ResponsiveContainer width="100%" height={240}><LineChart data={rows}><XAxis dataKey="time" /><YAxis /><Tooltip contentStyle={chartTooltipContentStyle} labelStyle={chartTooltipLabelStyle} /><Line type="linear" name={metric.label} dataKey="value" stroke="var(--chart-5)" connectNulls={false} dot={false} isAnimationActive={false} /></LineChart></ResponsiveContainer>}
   </ExportableChart>
 }
 
@@ -58,7 +60,12 @@ export function NativePanelAuthoring({ onSave, properties = [], runId }: { runId
   const javaHTTP = population === 'java_http_action'
   const bytes = population === 'byte'
   const metricTable = javaHTTP ? nativeJavaHTTPMetrics : bytes ? nativeByteMetrics : browserDocuments ? nativeBrowserDocumentMetrics : population ? nativePopulationMetrics : nativeMetrics
-  return <details className="native-panel-authoring"><summary>Create project analytics panel</summary><form onSubmit={async event => {
+  return <details className="run-report-disclosure native-panel-authoring">
+    <summary>
+      <span className="rr-disclosure-title">Create project analytics panel</span>
+      <span className="rr-disclosure-meta"><span className="rr-disclosure-pill muted">Saved to project</span></span>
+    </summary>
+    <div className="rr-disclosure-body"><form onSubmit={async event => {
     event.preventDefault(); if (busy) return; setBusy(true); setError('')
     const abort = new AbortController(); previewAbort.current = abort
     try { const definition: Pick<DashboardDefinition, 'name' | 'tabs'> = { name: title.trim(), tabs: [{ id: 'analytics', title: 'Analytics', panels: [{ id: 'metric', title: title.trim(), kind, x: 0, y: 0, w: 24, h: 8, query: { query_version: browserDocuments && separateBrowserTuples && freezeInputs ? 4 : ANALYTICS_QUERY_VERSION, metric, aggregation, max_series: evidenceMode || browserDocuments && separateBrowserTuples ? maxSeries : 1, ...(browserDocuments && separateBrowserTuples ? { browser_tuple_mode: 'separate' as const } : {}), ...(evidenceMode ? { evidence_mode: evidenceMode as 'live' | 'archive', ...(evidenceMode === 'live' && merged ? { live_bucket_mode: 'merged' as const } : {}), dimensions: group ? [group] : [], ...(overlayType ? { overlay_selection: { ...(overlayType === 'dataset' ? { dataset_id: overlayId.trim() } : { source_id: overlayId.trim() }), metric: overlayMetric.trim(), aggregation: overlayAggregation, host: overlayType === 'monitor' ? overlayHost.trim() || undefined : undefined, max_lag_seconds: lag } } : {}) } : {}), ...(population ? { population: population as 'action' | 'transaction' | 'browser_document' | 'java_http_action' | 'byte', filters: { ...dimensionFilters, ...(action && !browserDocuments ? { action } : {}) }, start_seconds: start, end_seconds: end, bucket_seconds: bucket, comparison_run_id: evidenceMode ? undefined : baseline.trim() || undefined, ...(population === 'action' && property ? { property_name: property.split('=')[0], property_value: evidenceMode && group === 'property' ? undefined : property.slice(property.indexOf('=') + 1) } : {}) } : {}) } }] }] }; const prepared = await freezeBrowserPanelDefinition(runId, definition, abort.signal); abort.signal.throwIfAborted(); await onSave(prepared) } catch (reason) { if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : 'Unable to save panel') } finally { if (previewAbort.current === abort) previewAbort.current = null; setBusy(false) }
@@ -93,9 +100,11 @@ export function NativePanelAuthoring({ onSave, properties = [], runId }: { runId
     <label>Measurement<select aria-label="Measurement" value={aggregation} onChange={event => setAggregation(event.target.value)}>{(metricTable[metric] ?? Object.values(metricTable)[0]).aggregations.map(value => <option key={value} value={value}>{value === 'ratio_of_sums' ? 'Ratio of paired sums' : value}</option>)}</select></label>
     <label>Visualization<select aria-label="Visualization" value={kind} onChange={event => setKind(event.target.value)}><option value="line">Line</option><option value="stat">Latest value</option><option value="table">Table</option></select></label>
     <p>Run totals use the selected run time window; archive panels use their saved elapsed window. Saved panels are available to project viewers.</p>
-    <button type="submit" disabled={busy || !title.trim() || javaHTTP && !action.trim()}>{busy ? 'Saving…' : 'Save project panel'}</button>
+    <div className="native-panel-form-actions">
+      <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !title.trim() || javaHTTP && !action.trim()}>{busy ? 'Saving…' : 'Save project panel'}</button>
+    </div>
     {error && <p role="alert">{error}</p>}
-  </form></details>
+  </form></div></details>
 }
 
 export function NativeProjectPanels({ definitions, history, testId }: { definitions: DashboardDefinition[]; history: MetricsHistoryPoint[]; testId?: string }) {

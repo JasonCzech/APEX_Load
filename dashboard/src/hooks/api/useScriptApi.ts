@@ -25,6 +25,15 @@ import type {
   BrowserReplayStartRequest,
   BrowserReplayStartResponse,
   ScriptDebugBreakpoint,
+  ScriptDebugConcurrencyPreflightDraftBody,
+  ScriptDebugConcurrencyPreflightResponse,
+  ScriptDebugConcurrencyPreflightStoredBody,
+  ScriptDebugSavedRunDetailResponse,
+  ScriptDebugSavedRunEvidenceResponse,
+  ScriptDebugSavedRunListResponse,
+  ScriptDebugSavedRunMode,
+  ScriptDebugSavedRunSaveRequest,
+  ScriptDebugSavedRunSaveResponse,
   ScriptDebugSessionResponse,
   ScriptDebugStartRequest,
   ScriptDebugStartResponse,
@@ -161,12 +170,34 @@ type DataPoolDetailsResponse = {
   /** With runColumns: what a run reads of the data pool's columns. */
   run_columns?: DataPoolRunColumns
   count?: number
+  /** Rows the request matches: every row without a search. */
   total?: number
+  /** The data pool's row count, whatever the search. */
+  unfiltered_total?: number
   limit?: number
   offset?: number
   revision?: string
   has_more?: boolean
   next_cursor?: string
+}
+
+/**
+ * One page of a data pool's rows. Search and sort run on the server and use
+ * offset paging (they cannot be combined with a cursor); a sorted read pages
+ * up to row 10,000. Send back the first page's revision to have the server
+ * refuse a later page (409) when the rows changed in between; an empty
+ * revision fences nothing. An empty `cursor` is left out when search, sort
+ * or revision is set; a non-empty one is refused by the server (400).
+ */
+export type DataPoolRowsPageOptions = {
+  limit?: number
+  offset?: number
+  cursor?: string
+  runColumns?: boolean
+  search?: string
+  sort?: string
+  order?: 'asc' | 'desc'
+  revision?: string
 }
 
 export type DataPoolImportOptions = {
@@ -820,6 +851,24 @@ export function useScriptApi() {
     [],
   )
 
+  const preflightScriptDebugConcurrency = useCallback(
+    (id: string, payload: ScriptDebugConcurrencyPreflightStoredBody) =>
+      request<ScriptDebugConcurrencyPreflightResponse>(`/scripts/${id}/debug/concurrency/preflight`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [],
+  )
+
+  const preflightDraftScriptDebugConcurrency = useCallback(
+    (payload: ScriptDebugConcurrencyPreflightDraftBody) =>
+      request<ScriptDebugConcurrencyPreflightResponse>('/scripts/debug/concurrency/preflight', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [],
+  )
+
   const previewBrowserToHTTP = useCallback(
     (payload: BrowserToHTTPPreviewRequest) =>
       request<BrowserToHTTPPreviewResponse>('/scripts/browser-to-http/preview', { method: 'POST', body: JSON.stringify(payload) }),
@@ -847,7 +896,17 @@ export function useScriptApi() {
   )
 
   const getScriptDebugSession = useCallback(
-    (sessionId: string) => request<ScriptDebugSessionResponse>(`/replay/sessions/${sessionId}`),
+    (sessionId: string, params?: { events_after?: number; logs_after?: number }) => {
+      const query = new URLSearchParams()
+      if (typeof params?.events_after === 'number' && Number.isInteger(params.events_after) && params.events_after >= 0) {
+        query.set('events_after', String(params.events_after))
+      }
+      if (typeof params?.logs_after === 'number' && Number.isInteger(params.logs_after) && params.logs_after >= 0) {
+        query.set('logs_after', String(params.logs_after))
+      }
+      const qs = query.toString()
+      return request<ScriptDebugSessionResponse>(`/replay/sessions/${sessionId}${qs ? `?${qs}` : ''}`)
+    },
     [],
   )
 
@@ -897,7 +956,7 @@ export function useScriptApi() {
   )
 
   const exportScriptDebugSession = useCallback(
-    async (sessionId: string, format: 'json' | 'log' | 'har' = 'json') => {
+    async (sessionId: string, format: 'json' | 'log' | 'har' | 'csv' = 'json') => {
       const res = await apiFetch(`/replay/sessions/${sessionId}/export?format=${encodeURIComponent(format)}`)
       if (!res.ok) {
         const failure = await res.json().catch(() => null) as { error?: unknown } | null
@@ -905,6 +964,73 @@ export function useScriptApi() {
       }
       return format === 'log' ? res.text() : res.blob()
     },
+    [],
+  )
+
+  const saveScriptDebugSession = useCallback(
+    (sessionId: string, body: ScriptDebugSavedRunSaveRequest) =>
+      request<ScriptDebugSavedRunSaveResponse>(`/script-debug/sessions/${encodeURIComponent(sessionId)}/save`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    [],
+  )
+
+  const listScriptDebugRuns = useCallback(
+    (scriptId: string, options?: { mode?: ScriptDebugSavedRunMode; limit?: number }) => {
+      const params = new URLSearchParams()
+      if (options?.mode) {
+        params.set('mode', options.mode)
+      }
+      if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
+        params.set('limit', String(options.limit))
+      }
+      const query = params.toString()
+      return request<ScriptDebugSavedRunListResponse>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs${query ? `?${query}` : ''}`,
+      )
+    },
+    [],
+  )
+
+  const getScriptDebugRun = useCallback(
+    (scriptId: string, runId: string) =>
+      request<ScriptDebugSavedRunDetailResponse>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}`,
+      ),
+    [],
+  )
+
+  const getScriptDebugRunEvidence = useCallback(
+    (scriptId: string, runId: string) =>
+      request<ScriptDebugSavedRunEvidenceResponse>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}/evidence`,
+      ),
+    [],
+  )
+
+  const exportScriptDebugRun = useCallback(
+    async (scriptId: string, runId: string, format: 'json' | 'csv' = 'json'): Promise<{ blob: Blob; filename: string }> => {
+      const res = await apiFetch(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}/export?format=${encodeURIComponent(format)}`,
+      )
+      if (!res.ok) {
+        const failure = await res.json().catch(() => null) as { error?: unknown } | null
+        throw new Error(typeof failure?.error === 'string' ? failure.error : res.statusText || 'Failed to export saved debug run')
+      }
+      const fallback = `script-debug-run-${runId || 'run'}.${format}`
+      const filename = downloadFilenameFromDisposition(res.headers.get('Content-Disposition'), fallback) || fallback
+      return { blob: await res.blob(), filename }
+    },
+    [],
+  )
+
+  const deleteScriptDebugRun = useCallback(
+    (scriptId: string, runId: string) =>
+      request<void>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}`,
+        { method: 'DELETE' },
+      ),
     [],
   )
 
@@ -1760,13 +1886,26 @@ export function useScriptApi() {
     [],
   )
 
-  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string; runColumns?: boolean }) => {
+  const getDataPool = useCallback((id: string, page?: DataPoolRowsPageOptions) => {
     const query = new URLSearchParams()
     if (page?.limit !== undefined) query.set('limit', String(page.limit))
     if (page?.offset !== undefined) query.set('offset', String(page.offset))
+    const search = page?.search?.trim() ?? ''
+    const sort = page?.sort?.trim() ?? ''
+    const queries = search !== '' || sort !== '' || !!page?.revision
+    if (search) query.set('search', search)
+    if (sort) {
+      query.set('sort', sort)
+      if (page?.order) query.set('order', page.order)
+    }
+    if (page?.revision) query.set('revision', page.revision)
     // An explicitly empty cursor selects the first keyset page. Omitting the
     // field preserves the legacy bounded details request for other consumers.
-    if (page?.cursor !== undefined) query.set('cursor', page.cursor)
+    // The server refuses a cursor beside search, sort or revision, so an
+    // empty (first-page) cursor is left out when any of them is set. A real
+    // cursor is sent anyway: the server's 400 beats silently restarting at
+    // the first page.
+    if (page?.cursor !== undefined && (!queries || page.cursor !== '')) query.set('cursor', page.cursor)
     // Opt-in: the columns a run reads, from a bounded scan of every row.
     if (page?.runColumns) query.set('run_columns', 'true')
     const suffix = query.toString()
@@ -1829,15 +1968,6 @@ export function useScriptApi() {
 
   const listScenarioDataPools = useCallback((scenarioId: string) => request<ScenarioDataPoolResponse>(`/scenarios/${scenarioId}/data-pools`), [])
 
-  // Data-pool bindings have no revision of their own, so the write presents
-  // the baseline the caller's bindings were read with.
-  const updateScenarioDataPools = useCallback(
-    (scenarioId: string, dataPools: ScenarioDataPoolBinding[], baseline: ScenarioAuthoringBaseline) => {
-      const admitted = admitScenarioAuthoringBaseline(baseline?.projection, baseline?.etag ?? null, scenarioId)
-      return request<ScenarioDataPoolResponse>(`/scenarios/${encodeURIComponent(scenarioId)}/data-pools`, { method: 'PUT', headers: { 'If-Match': admitted.etag }, body: JSON.stringify({ data_pools: dataPools }) })
-    },
-    [],
-  )
 
   return useMemo(
     () => ({
@@ -1880,6 +2010,8 @@ export function useScriptApi() {
       startDraftBrowserReplaySession,
       startScriptDebugSession,
       startDraftScriptDebugSession,
+      preflightScriptDebugConcurrency,
+      preflightDraftScriptDebugConcurrency,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,
@@ -1893,6 +2025,12 @@ export function useScriptApi() {
       updateScriptDebugBreakpoints,
       updateScriptDebugOptions,
       exportScriptDebugSession,
+      saveScriptDebugSession,
+      listScriptDebugRuns,
+      getScriptDebugRun,
+      getScriptDebugRunEvidence,
+      exportScriptDebugRun,
+      deleteScriptDebugRun,
       exportScript,
       downloadScript,
       importEnterpriseArchive,
@@ -1970,7 +2108,6 @@ export function useScriptApi() {
       importDataPoolRows,
       exportDataPoolRows,
       listScenarioDataPools,
-      updateScenarioDataPools,
     }),
     [
       listScripts,
@@ -2012,6 +2149,8 @@ export function useScriptApi() {
       startDraftBrowserReplaySession,
       startScriptDebugSession,
       startDraftScriptDebugSession,
+      preflightScriptDebugConcurrency,
+      preflightDraftScriptDebugConcurrency,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,
@@ -2025,6 +2164,12 @@ export function useScriptApi() {
       updateScriptDebugBreakpoints,
       updateScriptDebugOptions,
       exportScriptDebugSession,
+      saveScriptDebugSession,
+      listScriptDebugRuns,
+      getScriptDebugRun,
+      getScriptDebugRunEvidence,
+      exportScriptDebugRun,
+      deleteScriptDebugRun,
       exportScript,
       downloadScript,
       importEnterpriseArchive,
@@ -2102,7 +2247,6 @@ export function useScriptApi() {
       importDataPoolRows,
       exportDataPoolRows,
       listScenarioDataPools,
-      updateScenarioDataPools,
     ],
   )
 }

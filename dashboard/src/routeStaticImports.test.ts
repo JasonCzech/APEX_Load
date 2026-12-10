@@ -120,6 +120,53 @@ describe('route static imports', () => {
     expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/runtime-settings/ScenarioOverrideFields.tsx')).toBeNull()
   })
 
+  it('keeps the live table link views out of the script editor chunk', () => {
+    for (const lazyOnly of ['LinkLiveTableDialog.tsx', 'LiveTableDatasetWorkspace.tsx', 'scriptLiveTableModel.ts']) {
+      expect(forbiddenLocalImportChain('/src/components/ScriptEditor.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+    }
+  })
+
+  it('keeps the run monitor timeline off the Test execution route', () => {
+    // The timeline loads with the Diagnostics tab (React.lazy in TestExecution). A static import
+    // of it, direct or through a module that re-exports it, would put it and its evidence panels
+    // back on the live run route, whatever name the bundler gives the resulting chunk.
+    expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/RunMonitorTimeline.tsx')).toBeNull()
+    // The same holds for the panels the timeline renders, imported on their own, and for the monitor
+    // source forms it was split from: none of them belongs on the live run route.
+    for (const lazyOnly of ['MonitorRunEvidence.tsx', 'DependencyEvidence.tsx', 'ElasticRunEvidence.tsx', 'RunManagementEvidence.tsx', 'MonitorTimelinePlot.tsx', 'RunMonitoring.tsx']) {
+      expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+    }
+  })
+
+  it('keeps the metric SLA table and its model off the Test execution route', () => {
+    // The live metric SLA table loads on use (React.lazy in TestExecution and the Command Center). The
+    // route itself only polls the status and draws chart limits from metricSlaChartLines, which must not
+    // pull in the table, the run report scoreboard it reuses, or the authoring model.
+    for (const lazyOnly of ['MetricSlaLiveStatus.tsx', 'runReport/MetricSlaScoreboard.tsx', 'metricSlaModel.ts']) {
+      expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+      expect(forbiddenLocalImportChain('/src/components/metricSlaChartLines.ts', `/src/components/${lazyOnly}`)).toBeNull()
+      expect(forbiddenLocalImportChain('/src/components/useMetricSlaLiveStatus.ts', `/src/components/${lazyOnly}`)).toBeNull()
+    }
+    expect(sources['/src/components/MetricSlaLiveStatus.tsx']).toBeTruthy()
+    expect(sources['/src/components/metricSlaChartLines.ts']).toBeTruthy()
+  })
+
+  it('loads the report builder only on request, and the composer is gone', () => {
+    // EX3.7: the builder (with its capture stage, registry and figure capture)
+    // is React.lazy in RunReportPage; a static import would put it in the page
+    // chunk, and from any shared module onto other routes. EX6.2 retired the
+    // composer: commentary is edited in the builder.
+    expect(sources['/src/components/ReportBuilder.tsx']).toBeTruthy()
+    for (const lazyOnly of ['ReportBuilder.tsx', 'runReport/blocks/registry.ts', 'runReport/blocks/captureFigure.ts', 'runReport/blocks/BlockStage.tsx']) {
+      for (const entry of ['/src/main.tsx', '/src/components/TestExecution.tsx', '/src/components/RunReportPage.tsx']) {
+        expect(forbiddenLocalImportChain(entry, `/src/components/${lazyOnly}`), `${entry} → ${lazyOnly}`).toBeNull()
+      }
+    }
+    // The commentary editor ships inside the builder chunk.
+    expect(forbiddenLocalImportChain('/src/components/RunReportPage.tsx', '/src/components/runReport/builder/useReportCommentary.ts')).toBeNull()
+    expect(sources['/src/components/ReportComposer.tsx']).toBeUndefined()
+  })
+
   it('keeps the virtual list off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/)).toBeNull()
   })

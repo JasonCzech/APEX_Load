@@ -4,10 +4,15 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
+
+// podCapacityAdoptionCallTimeout bounds one generator's capacity confirmation
+// during adoption. A healthy generator answers in milliseconds.
+const podCapacityAdoptionCallTimeout = 5 * time.Second
 
 // adoptPodCapacity confirms each live or standby claim under the new epoch
 // before changing durable ownership. Live assignments have already been adopted.
@@ -22,6 +27,14 @@ func (tr *TestRunner) adoptPodCapacity(ctx context.Context, testID string, adopt
 	rows, err := store.ListPodCapacityReservations()
 	if err != nil {
 		return err
+	}
+	return tr.adoptPodCapacityWithRows(ctx, testID, adopted, generation, owner, rows)
+}
+
+func (tr *TestRunner) adoptPodCapacityWithRows(ctx context.Context, testID string, adopted map[string]generatorClient, generation uint64, owner string, rows []storage.PodCapacityReservation) error {
+	store, ok := tr.testStore.(podCapacityStore)
+	if !ok {
+		return nil
 	}
 	var claims []storage.PodCapacityReservation
 	for _, row := range rows {
@@ -56,7 +69,11 @@ func (tr *TestRunner) adoptPodCapacity(ctx context.Context, testID string, adopt
 		}
 		request := podClaim(claim, false)
 		request.ExecutionGeneration = generation
-		ack, err := client.ReservePodCapacity(ctx, request)
+		// Each confirmation is bounded on its own: a generator that answered
+		// its claim and then hangs must not spend the time of the steps after.
+		callCtx, cancel := context.WithTimeout(ctx, podCapacityAdoptionCallTimeout)
+		ack, err := client.ReservePodCapacity(callCtx, request)
+		cancel()
 		if err != nil {
 			return fmt.Errorf("generator %s: %w", claim.Target, err)
 		}
@@ -65,7 +82,7 @@ func (tr *TestRunner) adoptPodCapacity(ctx context.Context, testID string, adopt
 		}
 	}
 	return tr.trackDurableWrite(func() error {
-		return adopter.AdoptPodCapacity(claims, executionLeaseName, owner, generation)
+		return adopter.AdoptPodCapacity(claims, tr.executionLeaseName(), owner, generation)
 	})
 }
 
@@ -77,14 +94,14 @@ func standbyCapacityReservation(claim storage.PodCapacityReservation) bool {
 // Add idle standbys to the same first-epoch batch as executable participants.
 // A separate epoch claim could otherwise fence another run whose adoption is
 // present in that batch. The caller keeps these transports out of run shards.
-func (tr *TestRunner) addStandbyCapacityAdoptionTargets(candidates []*runAdoptionCandidate, byTarget map[string][]generatorrpc.RunAdoption) error {
+func (tr *TestRunner) addStandbyCapacityAdoptionTargets(candidates []*runAdoptionCandidate, byTarget map[string][]generatorrpc.RunAdoption) ([]storage.PodCapacityReservation, error) {
 	store, ok := tr.testStore.(podCapacityStore)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	rows, err := store.ListPodCapacityReservations()
 	if err != nil {
-		return fmt.Errorf("read standby reservations before epoch claims: %w", err)
+		return nil, fmt.Errorf("read standby reservations before epoch claims: %w", err)
 	}
 	byTest := make(map[string]*runAdoptionCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -103,5 +120,5 @@ func (tr *TestRunner) addStandbyCapacityAdoptionTargets(candidates []*runAdoptio
 	for _, candidate := range candidates {
 		sort.Strings(candidate.standbyTargets)
 	}
-	return nil
+	return rows, nil
 }

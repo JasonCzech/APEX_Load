@@ -3,12 +3,53 @@ package storage
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
+
+// TestSQLiteForeignKeysOffIsRefused (audit 2026-11-25, the AUC proof
+// inverted): a database path whose pragmas turn foreign keys off is refused
+// before the store builds or reads anything, because run, project and
+// scenario deletes rely on cascading keys; on is still accepted.
+func TestSQLiteForeignKeysOffIsRefused(t *testing.T) {
+	for _, query := range []string{"?_pragma=foreign_keys(OFF)", "?_pragma=foreign_keys(0)", "?_pragma=foreign_keys(false)", "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(no)"} {
+		t.Run(query, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "fk.db")
+			store, err := NewSQLiteStore(path + query)
+			if err == nil {
+				store.Close()
+				t.Fatal("a path that turns foreign keys off was accepted")
+			}
+			if !errors.Is(err, ErrSQLiteForeignKeysOff) {
+				t.Fatalf("open = %v, want ErrSQLiteForeignKeysOff", err)
+			}
+			if _, statErr := os.Stat(path); statErr == nil {
+				var tables int
+				raw, openErr := sql.Open("sqlite", path)
+				if openErr != nil {
+					t.Fatal(openErr)
+				}
+				defer raw.Close()
+				if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'`).Scan(&tables); err != nil {
+					t.Fatal(err)
+				}
+				if tables != 0 {
+					t.Fatalf("the refused start built %d tables", tables)
+				}
+			}
+		})
+	}
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "fk-on.db") + "?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatalf("foreign_keys(ON) refused: %v", err)
+	}
+	store.Close()
+}
 
 func TestSQLiteStoreEnforcesDeclaredForeignKeys(t *testing.T) {
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
@@ -144,7 +185,7 @@ func TestDeleteProjectRemovesOwnedGraphAndGrants(t *testing.T) {
 		{`INSERT INTO applications (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"app-delete", project.ID, "App", now, now}},
 		{`INSERT INTO releases (id, application_id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, []any{"release-delete", "app-delete", project.ID, "Release", now, now}},
 		{`INSERT INTO scripts (id, name, protocol, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, []any{"script-delete", "Script", "http", project.ID, now, now}},
-		{`INSERT INTO scenarios (id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"scenario-delete", "Scenario", "1m", now, now}},
+		{`INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, []any{"scenario-delete", project.ID, "Scenario", "1m", now, now}},
 		{`INSERT INTO scenario_scripts (scenario_id, sort_order, script_id) VALUES (?, ?, ?)`, []any{"scenario-delete", 0, "script-delete"}},
 		{`INSERT INTO shared_data_pools (id, name, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"pool-delete", "Pool", project.ID, now, now}},
 		{`INSERT INTO shared_data_pool_rows (id, pool_id, data_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"row-delete", "pool-delete", `{}`, now, now}},
@@ -163,8 +204,10 @@ func TestDeleteProjectRemovesOwnedGraphAndGrants(t *testing.T) {
 		{`INSERT INTO external_result_imports (id, provider, name, project_id, archive_record_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, []any{"import-delete", "test", "Import", project.ID, string(externalArchiveJSON), now}},
 		{`INSERT INTO direct_import_receipts (id, project_id, source_profile, operation_key_hash, request_sha256, state, owner_token, script_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, []any{"receipt-delete", project.ID, "jmeter", "operation", "request", "complete", "", "[]", now, now}},
 		{`INSERT INTO powerbi_publishes (id, test_id, project_id, workspace_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{"powerbi-delete", "test-delete", project.ID, "workspace", "complete", now, now}},
-		{`INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`, []any{"report:annotations:test-delete:engineer", `{}`, now}},
-		{`INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`, []any{RunNotificationClaimPrefix("test-delete") + "telemetry_acceptance", `claimed`, now}},
+		{`INSERT INTO run_report_annotations (test_id, profile, payload_json) VALUES (?, ?, ?)`, []any{"test-delete", "engineer", `{}`}},
+		{`INSERT INTO run_report_verdicts (test_id, payload_json) VALUES (?, ?)`, []any{"test-delete", `{}`}},
+		{`INSERT INTO run_notification_claims (test_id, kind, claimed_at) VALUES (?, ?, ?)`, []any{"test-delete", "telemetry_acceptance", now}},
+		{`INSERT INTO rca_auto_admissions (test_id, project_id, incarnation, start_at, token, version) VALUES (?, ?, ?, ?, ?, ?)`, []any{"test-delete", project.ID, "", now, "token", 1}},
 		{`INSERT INTO usage_accounting_snapshots (id, project_id, generated_at, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`, []any{"usage-delete", project.ID, now, `{}`, now}},
 		{`INSERT INTO users (id, subject, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"user-delete", "subject-delete", 1, now, now}},
 		{`INSERT INTO user_role_bindings (id, user_id, scope_type, scope_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{"role-delete", "user-delete", "project", project.ID, "viewer", now, now}},
@@ -203,8 +246,10 @@ func TestDeleteProjectRemovesOwnedGraphAndGrants(t *testing.T) {
 		{`SELECT COUNT(*) FROM external_result_imports WHERE project_id = ?`, project.ID},
 		{`SELECT COUNT(*) FROM direct_import_receipts WHERE project_id = ?`, project.ID},
 		{`SELECT COUNT(*) FROM powerbi_publishes WHERE project_id = ?`, project.ID},
-		{`SELECT COUNT(*) FROM app_settings WHERE key = ?`, "report:annotations:test-delete:engineer"},
-		{`SELECT COUNT(*) FROM app_settings WHERE key = ?`, RunNotificationClaimPrefix("test-delete") + "telemetry_acceptance"},
+		{`SELECT COUNT(*) FROM run_report_annotations WHERE test_id = ?`, "test-delete"},
+		{`SELECT COUNT(*) FROM run_report_verdicts WHERE test_id = ?`, "test-delete"},
+		{`SELECT COUNT(*) FROM run_notification_claims WHERE test_id = ?`, "test-delete"},
+		{`SELECT COUNT(*) FROM rca_auto_admissions WHERE test_id = ?`, "test-delete"},
 		{`SELECT COUNT(*) FROM user_role_bindings WHERE scope_type = 'project' AND scope_id = ?`, project.ID},
 	}
 	for _, check := range checks {

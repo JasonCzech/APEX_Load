@@ -7,7 +7,7 @@ export default function JavaHTTPDiagnostics({ evidence, archived = false }: { ev
   if (!evidence) return null
   const entries = Object.entries(evidence.actions ?? {})
   const unavailable = evidence.version !== 1 || !!evidence.unavailable_reason || (!archived && entries.length > 128)
-  return <section className="tx-section server-telemetry-section" aria-label="Java HTTP representation diagnostics">
+  return <section className={`${archived ? 'java-http-diagnostics' : 'tx-section'} server-telemetry-section`} aria-label="Java HTTP representation diagnostics">
     <h3 className="chart-title">Java HTTP representation diagnostics</h3>
     <p>Byte counts describe opaque request and retained response representations. They exclude network framing, retries and delivery. JVM object footprint is unavailable in this execution mode.</p>
     {unavailable ? <p role="status">Diagnostics unavailable: this evidence could not be retained under the supported contract.</p> : <>

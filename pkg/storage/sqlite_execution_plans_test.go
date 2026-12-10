@@ -9,6 +9,7 @@ import (
 
 func TestExecutionPlanApprovalAtomicCAS(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "p", "project-a", "proj-a", "proj-b")
 	now := time.Now().UTC()
 	if err := store.SaveExecutionPlan(&ExecutionPlan{ID: "plan-1", ProjectID: "p", Name: "Plan", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -45,6 +46,7 @@ func TestExecutionPlanApprovalAtomicCAS(t *testing.T) {
 
 func TestExecutionPlanRunCreateIfAbsentHasSingleWinner(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "p", "project-a", "proj-a", "proj-b")
 	if err := store.SaveExecutionPlan(&ExecutionPlan{ID: "plan-a", ProjectID: "project-a", Name: "Plan A", RunMode: "parallel"}); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +98,7 @@ func TestExecutionPlanRunCreateIfAbsentHasSingleWinner(t *testing.T) {
 
 func TestExecutionPlanRunCompareAndSwapRejectsStaleSnapshot(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "p", "project-a", "proj-a", "proj-b")
 	if err := store.SaveExecutionPlan(&ExecutionPlan{ID: "plan-a", ProjectID: "project-a", Name: "Plan A", RunMode: "sequential"}); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +149,7 @@ func TestExecutionPlanRunCompareAndSwapRejectsStaleSnapshot(t *testing.T) {
 
 func TestExecutionPlanRoundTrip(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "p", "project-a", "proj-a", "proj-b")
 	disabled := false
 	plan := &ExecutionPlan{
 		ID:        "exec-plan-1",
@@ -196,6 +200,7 @@ func TestExecutionPlanRoundTrip(t *testing.T) {
 
 func TestExecutionPlanEntryDataPoolAndTimeslot(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "p", "project-a", "proj-a", "proj-b")
 	slot := "slot-x"
 	plan := &ExecutionPlan{
 		ID:        "exec-plan-dp",
@@ -234,6 +239,7 @@ func TestExecutionPlanEntryDataPoolAndTimeslot(t *testing.T) {
 
 func TestExecutionPlanRunRoundTrip(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "p", "project-a", "proj-a", "proj-b")
 	for _, plan := range []*ExecutionPlan{
 		{ID: "exec-plan-1", ProjectID: "proj-a", Name: "Plan 1", RunMode: "sequential"},
 		{ID: "other-plan", ProjectID: "proj-a", Name: "Other", RunMode: "sequential"},

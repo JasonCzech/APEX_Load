@@ -54,6 +54,79 @@ func TestPostgresRunArchiveCollectionDurability(t *testing.T) {
 	checkRunArchiveCollectionCache(t, store.SQLiteStore)
 	checkRunArchiveCollectionDurability(t, store.SQLiteStore)
 	checkRunArchiveCollectionPublicationPrecedence(t, store.SQLiteStore)
+	checkRunArchiveCollectionReplacedSources(t, store.SQLiteStore)
+	checkDeleteRunArchiveCollectionSource(t, store.SQLiteStore)
+	checkRetractRunArchiveCollectionSources(t, store.SQLiteStore)
+	checkRetractRestoresReplacedSources(t, store.SQLiteStore)
+	checkPostgresPrepareRunArchiveCollectionLocksTheIntent(t, store.SQLiteStore)
+}
+
+// PrepareRunArchiveCollection writes back the whole merged source map, so it
+// reads the intent under the row lock: a retraction committed by another
+// transaction while it waits is merged, not overwritten with the stale map.
+func checkPostgresPrepareRunArchiveCollectionLocksTheIntent(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	const lease, owner = "collection-prepare-lock", "prepare-owner"
+	if held, err := s.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
+		t.Fatalf("lease = %v, %v", held, err)
+	}
+	started := time.Now().UTC()
+	row := &TestRecord{ID: "collection-prepare-lock-run", ProjectID: DefaultProjectID, Name: "prepare lock", Status: "RUNNING", StartTime: started, StartedAt: &started, Groups: []any{}}
+	if err := s.SaveTest(row); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.GetTest(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{"a": strings.Repeat("a", 64), "candidate": strings.Repeat("c", 64)}
+	if _, ok, err := s.PrepareRunArchiveCollection(row.ID, row.ProjectID, stored.StartTime, sources, lease, owner); err != nil || !ok {
+		t.Fatalf("prepare = %v, %v", ok, err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var one int
+	if err := tx.QueryRow(`SELECT 1 FROM run_archive_collection_intents WHERE test_id = ? FOR UPDATE`, row.ID).Scan(&one); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, ok, err := s.PrepareRunArchiveCollection(row.ID, row.ProjectID, stored.StartTime, map[string]string{"d": strings.Repeat("d", 64)}, lease, owner)
+		if err == nil && !ok {
+			err = errors.New("prepare was fenced")
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("prepare did not wait for the intent row lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	// The retraction of the candidate commits while the prepare waits.
+	if _, err := tx.Exec(`UPDATE run_archive_collection_intents SET sources_json = ? WHERE test_id = ?`, `{"a":"`+strings.Repeat("a", 64)+`"}`, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("prepare never finished")
+	}
+	got, err := s.GetRunArchiveCollection(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := got.Sources["candidate"]; kept || got.Sources["a"] == "" || got.Sources["d"] == "" {
+		t.Fatalf("sources after a prepare that waited on a retraction = %v; want a and d, candidate still retracted", got.Sources)
+	}
 }
 
 // The completion transaction locks the lease before the run row. Waiting for a

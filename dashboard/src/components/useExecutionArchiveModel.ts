@@ -1,5 +1,5 @@
 import { defaultReportPopulation, reportPopulationActions, type MetricPopulation } from './runReport/reportPresentation'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useApi } from '../hooks/useApi'
 import {
@@ -15,8 +15,9 @@ import { isDesktopSurface } from '../desktop/desktopBridge'
 import { saveApiResourceViaBridge, startDesktopBrowserDownload } from '../desktop/desktopFiles'
 import { hasDesktopApiCapability } from '../hooks/apiClient'
 
-export const ARCHIVE_PAGE_SIZE_DEFAULT = 10
+export const ARCHIVE_PAGE_SIZE_DEFAULT = 50
 export const ARCHIVE_PAGE_SIZE_OPTIONS = [10, 25, 50] as const
+const MAX_ARCHIVE_SORT_WINDOW = 100_000
 
 export type ArchiveTransactionSortKey = 'time' | 'status' | 'duration' | 'bytes' | 'error'
 export type ArchiveTransactionSortDir = 'asc' | 'desc'
@@ -90,6 +91,8 @@ interface ExecutionArchiveModel {
   onArchiveTransactionFiltersReset: () => void
   archiveTransactionsLoading: boolean
   archiveTransactionsTotal: number
+  hasMoreArchiveTransactions: boolean
+  onLoadMoreTransactions: () => void
   archivePageStart: number
   archivePageEnd: number
   archiveTransactionsOffset: number
@@ -128,7 +131,23 @@ function parseTimeFilter(value: string): string | undefined {
   return parsed.toISOString()
 }
 
-export function useExecutionArchiveModel(test: TestSummary | null, includeReleaseTrend = true, comparisonBaselineId?: string, populationChoice?: MetricPopulation | null): ExecutionArchiveModel {
+export interface ExecutionArchiveScope {
+  actionNames?: readonly string[]
+  timeFrom?: string
+  timeTo?: string
+  vusersMin?: number
+  vusersMax?: number
+  vuserGroups?: readonly string[]
+  scopeGroupsPending?: boolean
+}
+
+export function useExecutionArchiveModel(
+  test: TestSummary | null,
+  includeReleaseTrend = true,
+  comparisonBaselineId?: string,
+  populationChoice?: MetricPopulation | null,
+  globalScope?: ExecutionArchiveScope,
+): ExecutionArchiveModel {
   const api = useApi()
   const [archiveReport, setArchiveReport] = useState<RunArchiveReport | null>(null)
   const [archiveAnalysis, setArchiveAnalysis] = useState<RunArchiveAnalysisResponse | null>(null)
@@ -142,6 +161,8 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
   const retryArchiveReport = useCallback(() => setReportAttempt(value => value + 1), [])
   const [archiveAnalysisError, setArchiveAnalysisError] = useState('')
   const [selectedArchiveAction, setSelectedArchiveAction] = useState('')
+  const [actionUserSelected, setActionUserSelected] = useState(false)
+  const actionUserSelectedRef = useRef(false)
   const [selectedArchiveSOAPOperation, setSelectedArchiveSOAPOperation] = useState('')
   const [selectedArchiveGroup, setSelectedArchiveGroup] = useState('')
   const [archiveErrorsOnly, setArchiveErrorsOnly] = useState(false)
@@ -158,58 +179,162 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     const stats = reportPopulationActions(archiveReport, archivePopulation)
     return Object.entries(stats || {}).sort((a, b) => b[1].transactions - a[1].transactions)
   }, [archiveReport, archivePopulation])
+  const hasArchive = Boolean(test?.archive)
+  const testID = test?.id || ''
+  const scopedActionNames = globalScope?.actionNames
+  const scopedTimeFrom = globalScope?.timeFrom
+  const scopedTimeTo = globalScope?.timeTo
+  const scopedVUsersMin = globalScope?.vusersMin
+  const scopedVUsersMax = globalScope?.vusersMax
+  const scopedVUserGroups = globalScope?.vuserGroups
+  const scopeGroupsPending = Boolean(globalScope?.scopeGroupsPending)
+  const scopedActionNamesKey = scopedActionNames?.join('\u0001') ?? ''
+  const scopedVUserGroupsKey = scopedVUserGroups?.join('\u0001') ?? ''
+  const globalScopeKey = `${testID}\u0000${scopedActionNamesKey}\u0000${scopedTimeFrom ?? ''}\u0000${scopedTimeTo ?? ''}\u0000${scopedVUsersMin ?? ''}\u0000${scopedVUsersMax ?? ''}\u0000${scopedVUserGroupsKey}`
+  const prevGlobalScopeRef = useRef(globalScopeKey)
+  const defaultActionKey = archiveReport ? `${testID}::${archivePopulation || ''}` : ''
+  const [appliedDefaultActionKey, setAppliedDefaultActionKey] = useState('')
+  const prevDefaultActionKeyRef = useRef('')
   useEffect(() => {
-    setSelectedArchiveAction(current => archiveActionEntries.some(([name]) => name === current) ? current : archiveActionEntries[0]?.[0] || '')
+    if (!defaultActionKey) {
+      prevDefaultActionKeyRef.current = ''
+      actionUserSelectedRef.current = false
+      setActionUserSelected(false)
+      setAppliedDefaultActionKey('')
+      setSelectedArchiveAction('')
+      return
+    }
+    const initializingKey = prevDefaultActionKeyRef.current !== defaultActionKey
+    prevDefaultActionKeyRef.current = defaultActionKey
+    setAppliedDefaultActionKey(defaultActionKey)
+    setSelectedArchiveAction(current => {
+      if (scopedActionNames && scopedActionNames.length > 0) {
+        return current && scopedActionNames.includes(current) && actionUserSelectedRef.current ? current : ''
+      }
+      if (initializingKey) {
+        if (current && archiveActionEntries.some(([name]) => name === current)) return current
+        return archiveActionEntries[0]?.[0] || ''
+      }
+      if (current === '' || archiveActionEntries.some(([name]) => name === current)) return current
+      return archiveActionEntries[0]?.[0] || ''
+    })
     setSelectedArchiveSOAPOperation('')
     setArchiveTransactionsOffset(0)
     setExpandedArchiveEvent(null)
-  }, [archiveActionEntries])
-
-  const hasArchive = Boolean(test?.archive)
-  const testID = test?.id || ''
+  }, [archiveActionEntries, defaultActionKey, scopedActionNames, scopedActionNamesKey])
+  const prevScopedActionNamesRef = useRef(scopedActionNamesKey)
+  useEffect(() => {
+    if (prevScopedActionNamesRef.current === scopedActionNamesKey) return
+    prevScopedActionNamesRef.current = scopedActionNamesKey
+    actionUserSelectedRef.current = false
+    setActionUserSelected(false)
+    if (scopedActionNames && scopedActionNames.length > 0) {
+      setSelectedArchiveAction('')
+    }
+  }, [scopedActionNames, scopedActionNamesKey])
   const testStatus = test?.status
   const archiveCompletedAt = test?.archive?.completed_at || ''
   const archiveAnalysisBaselineID = comparisonBaselineId ?? test?.comparison_baseline?.source_test_id ?? ''
-  const archiveTransactionQueryParams = useMemo(() => ({
-    action: selectedArchiveAction,
-    ...(archiveReport?.metric_populations && archivePopulation ? { population: archivePopulation } : {}),
-    soap_operation: selectedArchiveSOAPOperation || undefined,
-    group: selectedArchiveGroup || undefined,
+
+  // Reset per-run table filters whenever navigating directly between archived runs.
+  useEffect(() => {
+    actionUserSelectedRef.current = false
+    setActionUserSelected(false)
+    setSelectedArchiveAction('')
+    setSelectedArchiveSOAPOperation('')
+    setSelectedArchiveGroup('')
+    setArchiveErrorsOnly(false)
+    setArchiveTransactionSort(null)
+    setArchiveTransactionFilters(DEFAULT_ARCHIVE_TRANSACTION_FILTERS)
+    setCommittedArchiveTransactionFilters(DEFAULT_ARCHIVE_TRANSACTION_FILTERS)
+    setArchiveTransactionsOffset(0)
+    setExpandedArchiveEvent(null)
+  }, [testID])
+
+  // Reset transaction pagination when global report filters change so page N+1 never appends onto old rows.
+  useEffect(() => {
+    setArchiveTransactionsOffset(0)
+    setExpandedArchiveEvent(null)
+  }, [scopedActionNamesKey, scopedTimeFrom, scopedTimeTo, scopedVUsersMin, scopedVUsersMax, scopedVUserGroupsKey])
+  const archiveFilterQueryParams = useMemo(() => {
+    const manualTimeFrom = parseTimeFilter(committedArchiveTransactionFilters.timeFrom)
+    const manualTimeTo = parseTimeFilter(committedArchiveTransactionFilters.timeTo)
+    const effectiveAction =
+      scopedActionNames && scopedActionNames.length > 0
+        ? (actionUserSelected && selectedArchiveAction && scopedActionNames.includes(selectedArchiveAction) ? selectedArchiveAction : undefined)
+        : (selectedArchiveAction || undefined)
+    const effectiveActionExact =
+      !effectiveAction && scopedActionNames && scopedActionNames.length > 0
+        ? scopedActionNames
+        : undefined
+    return {
+      action: effectiveAction,
+      action_exact: effectiveActionExact,
+      ...(archiveReport?.metric_populations && archivePopulation ? { population: archivePopulation } : {}),
+      soap_operation: selectedArchiveSOAPOperation || undefined,
+      group: selectedArchiveGroup || undefined,
 	region: committedArchiveTransactionFilters.region.trim() || undefined,
 	network_profile: committedArchiveTransactionFilters.networkProfile.trim() || undefined,
 	source_transaction: committedArchiveTransactionFilters.sourceTransaction.trim() || undefined,
 	hierarchy: committedArchiveTransactionFilters.hierarchy.trim() || undefined,
 	phase: committedArchiveTransactionFilters.phase.trim() || undefined,
 	has_detail: committedArchiveTransactionFilters.detail === 'true' ? true : committedArchiveTransactionFilters.detail === 'false' ? false : undefined,
-    success: archiveErrorsOnly ? false : undefined,
-    time_from: parseTimeFilter(committedArchiveTransactionFilters.timeFrom),
-    time_to: parseTimeFilter(committedArchiveTransactionFilters.timeTo),
-    status: committedArchiveTransactionFilters.status.trim() || undefined,
-    min_duration_ms: parseNumberFilter(committedArchiveTransactionFilters.minDurationMs),
-    max_duration_ms: parseNumberFilter(committedArchiveTransactionFilters.maxDurationMs),
-    min_bytes: parseNumberFilter(committedArchiveTransactionFilters.minBytes),
-    max_bytes: parseNumberFilter(committedArchiveTransactionFilters.maxBytes),
-    error_contains: committedArchiveTransactionFilters.errorContains.trim() || undefined,
-    sort_by: archiveTransactionSort?.key,
-    sort_dir: archiveTransactionSort?.direction,
-    limit: archivePageSize,
-    offset: archiveTransactionsOffset,
-  }), [
+      success: archiveErrorsOnly ? false : undefined,
+      from: scopedTimeFrom || undefined,
+      to: scopedTimeTo || undefined,
+      time_from: manualTimeFrom || undefined,
+      time_to: manualTimeTo || undefined,
+      vusers_min: scopedVUsersMin,
+      vusers_max: scopedVUsersMax,
+      vuser_group: scopedVUserGroups && scopedVUserGroups.length > 0 ? scopedVUserGroups : undefined,
+      status: committedArchiveTransactionFilters.status.trim() || undefined,
+      min_duration_ms: parseNumberFilter(committedArchiveTransactionFilters.minDurationMs),
+      max_duration_ms: parseNumberFilter(committedArchiveTransactionFilters.maxDurationMs),
+      min_bytes: parseNumberFilter(committedArchiveTransactionFilters.minBytes),
+      max_bytes: parseNumberFilter(committedArchiveTransactionFilters.maxBytes),
+      error_contains: committedArchiveTransactionFilters.errorContains.trim() || undefined,
+      sort_by: archiveTransactionSort?.key,
+      sort_dir: archiveTransactionSort?.direction,
+    }
+  }, [
+    actionUserSelected,
     archiveReport?.metric_populations,
     archivePopulation,
     archiveErrorsOnly,
-    archivePageSize,
     committedArchiveTransactionFilters,
     archiveTransactionSort,
-    archiveTransactionsOffset,
+    scopedActionNames,
+    scopedTimeFrom,
+    scopedTimeTo,
+    scopedVUserGroups,
+    scopedVUsersMax,
+    scopedVUsersMin,
     selectedArchiveAction,
     selectedArchiveGroup,
     selectedArchiveSOAPOperation,
   ])
 
+  const archiveTransactionQueryParams = useMemo(() => ({
+    ...archiveFilterQueryParams,
+    limit: archivePageSize,
+    offset: archiveTransactionsOffset,
+  }), [archiveFilterQueryParams, archivePageSize, archiveTransactionsOffset])
+
+  const archiveAnalysisQueryParams = useMemo(() => ({
+    ...archiveFilterQueryParams,
+    limit: ARCHIVE_PAGE_SIZE_DEFAULT,
+    offset: 0,
+  }), [archiveFilterQueryParams])
+
+  const committedFiltersRef = useRef(committedArchiveTransactionFilters)
+  committedFiltersRef.current = committedArchiveTransactionFilters
+
   useEffect(() => {
+    if (archiveTransactionFilters === committedFiltersRef.current) return
     const timer = window.setTimeout(() => {
       setCommittedArchiveTransactionFilters(archiveTransactionFilters)
+      setArchiveTransactionsOffset(0)
+      setExpandedArchiveEvent(null)
     }, 300)
     return () => window.clearTimeout(timer)
   }, [archiveTransactionFilters])
@@ -225,6 +350,8 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
       setArchiveTransactionsLoading(false)
       setArchiveError('')
       setArchiveAnalysisError('')
+      actionUserSelectedRef.current = false
+      setActionUserSelected(false)
       setSelectedArchiveAction('')
       setSelectedArchiveSOAPOperation('')
       setSelectedArchiveGroup('')
@@ -270,28 +397,51 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
   }, [api, archiveCompletedAt, hasArchive, testID, testStatus, includeReleaseTrend, reportAttempt])
 
   useEffect(() => {
-    if (!hasArchive || !isTerminalStatus(testStatus) || !selectedArchiveAction) {
+    if (!hasArchive || !isTerminalStatus(testStatus) || !archiveReport || scopeGroupsPending || appliedDefaultActionKey !== defaultActionKey) {
       setArchiveTransactions([])
       setArchiveTransactionsTotal(0)
       setArchiveTransactionsLoading(false)
       return
+    }
+    if (prevGlobalScopeRef.current !== globalScopeKey) {
+      prevGlobalScopeRef.current = globalScopeKey
+      if (archiveTransactionsOffset > 0) {
+        return
+      }
     }
 
     let cancelled = false
 
     const loadArchiveTransactions = async () => {
       setArchiveTransactionsLoading(true)
-      setArchiveTransactions([])
-      setArchiveTransactionsTotal(0)
+      if (archiveTransactionsOffset === 0) {
+        setArchiveTransactions([])
+        setArchiveTransactionsTotal(0)
+      }
       try {
         const response = await api.getTestArchiveTransactions(testID, archiveTransactionQueryParams)
         if (cancelled) return
-        setArchiveTransactions(response.transactions || [])
+        const incoming = response.transactions || []
+        setArchiveTransactions(prev => {
+          if (archiveTransactionsOffset === 0) return incoming
+          const seenIds = new Set(prev.map(item => item.event_id).filter((id): id is string => Boolean(id)))
+          const merged = [...prev]
+          for (const item of incoming) {
+            if (item.event_id) {
+              if (seenIds.has(item.event_id)) continue
+              seenIds.add(item.event_id)
+            }
+            merged.push(item)
+          }
+          return merged
+        })
         setArchiveTransactionsTotal(response.total || 0)
       } catch (error: unknown) {
         if (cancelled) return
-        setArchiveTransactions([])
-        setArchiveTransactionsTotal(0)
+        if (archiveTransactionsOffset === 0) {
+          setArchiveTransactions([])
+          setArchiveTransactionsTotal(0)
+        }
         setArchiveError(getErrorMessage(error, 'Unable to load archive transactions'))
       } finally {
         if (!cancelled) {
@@ -305,10 +455,10 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     return () => {
       cancelled = true
     }
-  }, [api, archiveTransactionQueryParams, hasArchive, selectedArchiveAction, testID, testStatus])
+  }, [api, appliedDefaultActionKey, archiveReport, archiveTransactionQueryParams, archiveTransactionsOffset, defaultActionKey, globalScopeKey, hasArchive, scopeGroupsPending, testID, testStatus])
 
   useEffect(() => {
-    if (!hasArchive || !isTerminalStatus(testStatus) || !selectedArchiveAction) {
+    if (!hasArchive || !isTerminalStatus(testStatus) || !archiveReport || scopeGroupsPending || appliedDefaultActionKey !== defaultActionKey) {
       setArchiveAnalysis(null)
       setArchiveAnalysisLoading(false)
       setArchiveAnalysisError('')
@@ -324,7 +474,7 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
       setArchiveAnalysisError('')
       try {
         const response = await api.getTestArchiveAnalysis(testID, {
-          ...archiveTransactionQueryParams,
+          ...archiveAnalysisQueryParams,
           baseline_id: baselineID,
         })
         if (cancelled) return
@@ -333,7 +483,7 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
         if (cancelled) return
         if (baselineID) {
           try {
-            const response = await api.getTestArchiveAnalysis(testID, archiveTransactionQueryParams)
+            const response = await api.getTestArchiveAnalysis(testID, archiveAnalysisQueryParams)
             if (cancelled) return
             setArchiveAnalysis(response)
             setArchiveAnalysisError(`${getErrorMessage(error, 'Unable to load baseline archive analysis')} Showing current archive only.`)
@@ -358,7 +508,7 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     return () => {
       cancelled = true
     }
-  }, [api, archiveAnalysisBaselineID, archiveTransactionQueryParams, hasArchive, selectedArchiveAction, testID, testStatus])
+  }, [api, appliedDefaultActionKey, archiveAnalysisBaselineID, archiveAnalysisQueryParams, archiveReport, defaultActionKey, hasArchive, scopeGroupsPending, testID, testStatus])
 
   const archiveSOAPOperationEntries = useMemo(() => {
     if (!archiveReport) return []
@@ -367,11 +517,16 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
 
   const archiveGroups = useMemo(() => test?.groups?.map((group) => group.name) || [], [test?.groups])
 
-  const archivePageStart = archiveTransactionsTotal === 0 ? 0 : archiveTransactionsOffset + 1
-  const archivePageEnd = Math.min(archiveTransactionsOffset + archiveTransactions.length, archiveTransactionsTotal)
+  const archivePageStart = archiveTransactionsTotal === 0 || archiveTransactions.length === 0 ? 0 : 1
+  const archivePageEnd = Math.min(archiveTransactions.length, archiveTransactionsTotal)
+  const effectiveMax = archiveTransactionSort ? Math.min(archiveTransactionsTotal, MAX_ARCHIVE_SORT_WINDOW) : archiveTransactionsTotal
+  const hasMoreArchiveTransactions = archiveTransactions.length < effectiveMax
   const archiveTransactionFiltersActive = Object.values(archiveTransactionFilters).some(value => value.trim() !== '')
 
   const onSelectedArchiveActionChange = useCallback((value: string) => {
+    const explicit = value !== ''
+    actionUserSelectedRef.current = explicit
+    setActionUserSelected(explicit)
     setSelectedArchiveAction(value)
     setArchiveTransactionsOffset(0)
     setExpandedArchiveEvent(null)
@@ -411,8 +566,6 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
       ...current,
       [field]: value,
     }))
-    setArchiveTransactionsOffset(0)
-    setExpandedArchiveEvent(null)
   }, [])
 
   const onArchiveTransactionFiltersReset = useCallback(() => {
@@ -421,6 +574,11 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     setArchiveTransactionsOffset(0)
     setExpandedArchiveEvent(null)
   }, [])
+
+  const onLoadMoreTransactions = useCallback(() => {
+    if (!hasMoreArchiveTransactions || archiveTransactionsLoading) return
+    setArchiveTransactionsOffset(archiveTransactions.length)
+  }, [archiveTransactions.length, archiveTransactionsLoading, hasMoreArchiveTransactions])
 
   const onPageSizeChange = useCallback((size: number) => {
     setArchivePageSize(size)
@@ -522,6 +680,8 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     onArchiveTransactionFiltersReset,
     archiveTransactionsLoading,
     archiveTransactionsTotal,
+    hasMoreArchiveTransactions,
+    onLoadMoreTransactions,
     archivePageStart,
     archivePageEnd,
     archiveTransactionsOffset,

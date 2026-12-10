@@ -1,5 +1,18 @@
 import type { ScriptDefinition, ScriptDataSource, ScriptParameterDefinition } from '../types/scripts'
-import { hasHeaderRow, resolveInlineDataDelimiter } from './inlineDataCodec'
+import { datasetHasForEachConsumer } from './datasetPoolMoveModel'
+import {
+  dataSourceColumns,
+  effectiveColumnRowCount,
+  effectiveColumnRowCounts,
+  hasHeaderRow,
+  isDelimitedDataSource,
+  lookupExplicitColumnRowCount,
+  parseInlineRecords,
+  resolveInlineDataDelimiter,
+  trimGoSpace,
+  withInlineDataRows,
+} from './inlineDataCodec'
+import { tableStepNameProblem } from './linkedDatasetModel'
 import {
   EMPTY_DATA_SOURCE,
   EMPTY_PARAMETER,
@@ -8,9 +21,9 @@ import {
   stringifyInlineData,
 } from './scriptEditorUtils'
 import { applyParameterTypeDefaults } from './scriptParameterFormat'
-import { getCachedDslParameterCatalog, pruneParameterForType } from './dslParameterCatalog'
+import { getCachedDslParameterCatalog, parameterReadsDataset, pruneParameterForType } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
-import { normalizeParameterDataLookup } from './scriptEditorImportModel'
+import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
 
 type ScriptData = ScriptDefinition
 type DataSourceConfig = ScriptDataSource
@@ -26,15 +39,16 @@ export function getSameLineParameterOptions(
   idx: number | null,
 ): ParameterSameLineOption[] {
   if (idx === null) return []
+  const catalog = getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG
   const current = parameters[idx]
   const sourceName = normalizeParameterDataLookup(current?.data_source)
-  if (!current || !sourceName || (current.type !== 'file' && current.type !== 'list')) return []
+  if (!current || !sourceName || !parameterReadsDataset(current, catalog)) return []
   return parameters
     .map((parameter, index) => ({ parameter, index }))
     .filter(({ parameter, index }) =>
       index !== idx
       && Boolean(parameter.name?.trim())
-      && (parameter.type === 'file' || parameter.type === 'list')
+      && parameterReadsDataset(parameter, catalog)
       && normalizeParameterDataLookup(parameter.data_source) === sourceName,
     )
     .map(({ parameter }) => ({
@@ -117,22 +131,124 @@ export function dataSourceRowMatchesFilter(
   return values.some(value => (value || '').toLowerCase().includes(normalizedQuery))
 }
 
+export function getExactParameterDataColumnIndexes(
+  parameter: ParameterConfig,
+  columns: readonly string[],
+): number[] {
+  const trimmed = trimGoSpace(parameter.column || '')
+  if (!trimmed) return []
+  const exactIndex = columns.findIndex(column => trimGoSpace(column) === trimmed)
+  return exactIndex >= 0 ? [exactIndex] : []
+}
+
 export function getParameterDataColumnIndexes(parameter: ParameterConfig, columns: string[]): number[] {
+  const exactIndexes = getExactParameterDataColumnIndexes(parameter, columns)
+  if (exactIndexes.length > 0) return exactIndexes
+
   const configuredColumn = normalizeParameterDataLookup(parameter.column)
-  if (!configuredColumn) {
-    return columns.length === 1 ? [0] : []
-  }
+  if (!configuredColumn) return []
 
-  const exactColumnIndex = columns.findIndex(column => normalizeParameterDataLookup(column) === configuredColumn)
-  if (exactColumnIndex >= 0) return [exactColumnIndex]
-
-  return columns.length === 1 ? [0] : []
+  const foldedIndex = columns.findIndex(column => normalizeParameterDataLookup(column) === configuredColumn)
+  return foldedIndex >= 0 ? [foldedIndex] : []
 }
 
 export function stringifyFocusedParameterData(source: DataSourceConfig, parsed: { columns: string[]; rows: string[][] }, columnIndexes: number[]): string {
   const columns = columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`)
-  const rows = parsed.rows.map(row => columnIndexes.map(colIdx => row[colIdx] || ''))
+  const rowLimit = columnIndexes.length > 0
+    ? columnIndexes.reduce((max, colIdx) => Math.max(max, effectiveColumnRowCount(source, parsed, colIdx)), 0)
+    : parsed.rows.length
+  const rows = parsed.rows.slice(0, rowLimit).map(row => columnIndexes.map(colIdx => row[colIdx] || ''))
   return stringifyInlineData(source, columns, rows)
+}
+
+export function focusedRawWidthWarning(
+  source: DataSourceConfig,
+  columnCount: number,
+  rawValue: string,
+  parsedColumns?: readonly string[],
+  columnIndexes?: readonly number[],
+): string {
+  if (columnCount <= 0 || !rawValue) return ''
+  const records = parseInlineRecords(rawValue, resolveInlineDataDelimiter(source))
+  if (records.length === 0) return ''
+  for (let i = 0; i < records.length; i += 1) {
+    if (records[i].length > columnCount) {
+      return `Focused raw view edits ${columnCount} column${columnCount === 1 ? '' : 's'}, but line ${i + 1} has ${records[i].length} values. Quote values containing the delimiter or edit all columns in Datasets.`
+    }
+  }
+  if (hasHeaderRow(source) && records.length > 0 && parsedColumns && columnIndexes?.length) {
+    const editedIndexSet = new Set(columnIndexes)
+    const seen = new Set<string>()
+    parsedColumns.forEach((col, idx) => {
+      if (editedIndexSet.has(idx)) return
+      const normalized = normalizeParameterDataLookup(col)
+      if (normalized) seen.add(normalized)
+    })
+    for (let position = 0; position < columnIndexes.length; position += 1) {
+      const nextHeader = trimGoSpace(records[0]?.[position] ?? '')
+      if (!nextHeader) {
+        return 'Focused raw header cannot be blank.'
+      }
+      const normalized = normalizeParameterDataLookup(nextHeader)
+      if (seen.has(normalized)) {
+        return `Focused raw header "${nextHeader}" duplicates an existing column in this dataset.`
+      }
+      seen.add(normalized)
+    }
+  }
+  return ''
+}
+
+export function applyFocusedParameterDataEdit(
+  source: DataSourceConfig,
+  parsed: { columns: string[]; rows: string[][] },
+  columnIndexes: number[],
+  rawValue: string,
+): DataSourceConfig {
+  const resolvedDelimiter = resolveInlineDataDelimiter(source)
+  const pinnedDelimiter = resolvedDelimiter === '\t' ? 'tab' : resolvedDelimiter === ',' ? 'comma' : resolvedDelimiter
+  const viewSource: DataSourceConfig = {
+    ...source,
+    delimiter: pinnedDelimiter,
+    columns: !hasHeaderRow(source) ? columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`) : [],
+    column_row_counts: undefined,
+    inline_data: rawValue,
+  }
+  const rawRecords = parseInlineRecords(rawValue, resolvedDelimiter)
+  const focused = rawRecords.length === 0
+    ? { columns: columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`), rows: [] as string[][] }
+    : parseInlineData(viewSource)
+  const nextColumns = [...parsed.columns]
+  if (hasHeaderRow(source) && rawRecords.length > 0) {
+    columnIndexes.forEach((colIdx, position) => {
+      nextColumns[colIdx] = trimGoSpace(rawRecords[0]?.[position] ?? '')
+    })
+  }
+
+  const nextCounts = effectiveColumnRowCounts(source, parsed)
+  const positionByColumnIndex = new Map<number, number>()
+  columnIndexes.forEach((colIdx, position) => {
+    positionByColumnIndex.set(colIdx, position)
+    if (colIdx >= 0 && colIdx < nextCounts.length) {
+      nextCounts[colIdx] = focused.rows.length
+    }
+  })
+
+  const rowCount = nextCounts.reduce((max, count) => Math.max(max, count), 0)
+  const nextRows = Array.from({ length: rowCount }, (_, rowIdx) =>
+    nextColumns.map((_, colIdx) => {
+      const position = positionByColumnIndex.get(colIdx)
+      if (position !== undefined) {
+        return rowIdx < focused.rows.length ? (focused.rows[rowIdx]?.[position] || '') : ''
+      }
+      return rowIdx < (nextCounts[colIdx] ?? 0) ? (parsed.rows[rowIdx]?.[colIdx] || '') : ''
+    }),
+  )
+
+  return {
+    ...withInlineDataRows(source, nextColumns, nextRows, nextCounts),
+    columns: !hasHeaderRow(source) ? nextColumns : [],
+  }
 }
 
 export function mergeFocusedParameterData(
@@ -141,31 +257,7 @@ export function mergeFocusedParameterData(
   columnIndexes: number[],
   rawValue: string,
 ): string {
-  const viewSource: DataSourceConfig = {
-    ...source,
-    columns: !hasHeaderRow(source) ? columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`) : [],
-    inline_data: rawValue,
-  }
-  const focused = parseInlineData(viewSource)
-  const nextColumns = [...parsed.columns]
-  if (hasHeaderRow(source)) {
-    columnIndexes.forEach((colIdx, position) => {
-      const nextName = focused.columns[position]?.trim()
-      if (nextName) nextColumns[colIdx] = nextName
-    })
-  }
-
-  const rowCount = Math.max(parsed.rows.length, focused.rows.length)
-  const nextRows = Array.from({ length: rowCount }, (_, rowIdx) => {
-    const nextRow = [...(parsed.rows[rowIdx] || [])]
-    while (nextRow.length < nextColumns.length) nextRow.push('')
-    columnIndexes.forEach((colIdx, position) => {
-      nextRow[colIdx] = focused.rows[rowIdx]?.[position] || ''
-    })
-    return nextRow.slice(0, nextColumns.length)
-  })
-
-  return stringifyInlineData(source, nextColumns, nextRows)
+  return applyFocusedParameterDataEdit(source, parsed, columnIndexes, rawValue).inline_data || ''
 }
 
 interface ParameterSourceMergeCandidate {
@@ -173,6 +265,7 @@ interface ParameterSourceMergeCandidate {
   parameter: ParameterConfig
   parameterIndex: number
   parsed: { columns: string[]; rows: string[][] }
+  rowCount: number
   source: DataSourceConfig
   sourceIndex: number
   targetColumn: string
@@ -185,6 +278,7 @@ export interface ParameterSourceMergeSummary {
 }
 
 export interface ParameterSourceMergeResult extends ParameterSourceMergeSummary {
+  columnRowCounts?: Record<string, number>
   mergedSourceIndex: number
   mergedSourceName: string
   rowCount: number
@@ -192,12 +286,9 @@ export interface ParameterSourceMergeResult extends ParameterSourceMergeSummary 
 }
 
 function isParameterSourceMergeEligible(source?: DataSourceConfig | null): source is DataSourceConfig {
-  if (!source) return false
-  const type = (source.type || '').trim().toLowerCase()
-  // A link holds no rows of its own: merging it would make an empty CSV of a data pool's columns.
-  if (type === 'data_pool') return false
-  const path = (source.path || source.name || '').trim().toLowerCase()
-  return type === 'csv' || type === 'dat' || path.endsWith('.csv') || path.endsWith('.dat')
+  if (!source || !isDelimitedDataSource(source)) return false
+  if ((source.encoding || '').trim()) return false
+  return Boolean((source.inline_data || '').trim())
 }
 
 function uniqueParameterMergeColumnName(requested: string, used: Set<string>): string {
@@ -273,15 +364,17 @@ function collectParameterSourceMergeCandidates(script: ScriptData): ParameterSou
     if (key) sourceByName.set(key, { index, source })
   })
 
+  const catalog = getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG
   const usedColumns = new Set<string>()
   return (script.parameters || []).flatMap((parameter, parameterIndex) => {
-    if (parameter.type !== 'file' && parameter.type !== 'list') return []
+    if (!parameterReadsDataset(parameter, catalog)) return []
     const sourceMatch = sourceByName.get(normalizeParameterDataLookup(parameter.data_source))
     if (!sourceMatch || !isParameterSourceMergeEligible(sourceMatch.source)) return []
 
     const parsed = parseInlineData(sourceMatch.source)
-    const columnIndexes = getParameterDataColumnIndexes(parameter, parsed.columns)
+    const columnIndexes = getExactParameterDataColumnIndexes(parameter, parsed.columns)
     const columnIndex = columnIndexes[0] ?? null
+    const rowCount = columnIndex !== null ? effectiveColumnRowCount(sourceMatch.source, parsed, columnIndex) : 0
     const sourceColumnName = columnIndex !== null ? parsed.columns[columnIndex] : ''
     const targetColumn = uniqueParameterMergeColumnName(
       parameter.name || parameter.column || sourceColumnName || `parameter_${parameterIndex + 1}`,
@@ -293,6 +386,7 @@ function collectParameterSourceMergeCandidates(script: ScriptData): ParameterSou
       parameter,
       parameterIndex,
       parsed,
+      rowCount,
       source: sourceMatch.source,
       sourceIndex: sourceMatch.index,
       targetColumn,
@@ -310,8 +404,57 @@ export function summarizeParameterSourceMerge(script: ScriptData): ParameterSour
   }
 }
 
-const DATA_TEMPLATE_PREFIX = /\{\{\s*data\./i
+const DATA_TEMPLATE_PREFIX = /\{\{[\s\u0085]*(?:data|var)\./i
+const CEL_TOKEN = /\/\/[^\r\n]*|[bB]?(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')|[A-Za-z_]\w*|\S/g
+const utf8Decoder = new TextDecoder()
 const dataTemplateStringsCache = new WeakMap<object, readonly string[]>()
+
+function celExprReferencesSource(
+  expr: string,
+  matchesKey: (key: string) => boolean,
+): boolean {
+  if (!expr || !/\b(?:data|vars?)\b/.test(expr)) return false
+  if (expr.includes('"""') || expr.includes("'''") || /\b(?:[rR][bB]?|[bB][rR])['"]/.test(expr)) return true
+  const tokens: string[] = []
+  for (const [tok] of expr.matchAll(CEL_TOKEN)) {
+    if (tok === '"' || tok === '\'') return true
+    if (!tok.startsWith('//')) tokens.push(tok)
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]
+    if (tokens[i - 1] === '.' || (tok !== 'data' && tok !== 'var' && tok !== 'vars')) continue
+    if (tokens[i + 1] === '.') {
+      const member = tokens[i + 2] || ''
+      if (tokens[i + 3] === '(' || !/^[A-Za-z_]\w*$/.test(member) || matchesKey(member.toLowerCase())) return true
+    } else if (tokens[i + 1] === '[') {
+      const keyTok = tokens[i + 2] || ''
+      if (tokens[i + 3] !== ']' || !/^("(?:[^"\\])*"|'(?:[^'\\])*')$/.test(keyTok) || matchesKey(keyTok.slice(1, -1).toLowerCase())) {
+        return true
+      }
+    } else {
+      return true
+    }
+  }
+  return false
+}
+
+function actionConditionExprReferencesSource(
+  actions: ScriptData['actions'] | undefined,
+  matchesKey: (key: string) => boolean,
+): boolean {
+  return Boolean(actions?.some(action => {
+    const c = action.control as Record<string, unknown> | undefined
+    if (!c) return false
+    const hasExpr = (v: unknown) => typeof (v as { expr?: unknown } | undefined)?.expr === 'string' && celExprReferencesSource((v as { expr: string }).expr, matchesKey)
+    const cases = (c.cases as Array<{ condition?: unknown; steps?: ScriptData['actions'] }> | undefined) || []
+    const branches = (c.branches as Array<{ steps?: ScriptData['actions'] }> | undefined) || []
+    return hasExpr(c.condition)
+      || hasExpr((c.for_each as { condition?: unknown } | undefined)?.condition)
+      || cases.some(item => hasExpr(item?.condition) || actionConditionExprReferencesSource(item?.steps, matchesKey))
+      || branches.some(branch => actionConditionExprReferencesSource(branch?.steps, matchesKey))
+      || [c.steps, c.else, c.else_steps, c.default].some(list => actionConditionExprReferencesSource(list as ScriptData['actions'] | undefined, matchesKey))
+  }))
+}
 
 function collectDataTemplateStringsUncached(value: unknown, out: string[]): void {
   if (typeof value === 'string') {
@@ -329,6 +472,18 @@ function collectDataTemplateStringsUncached(value: unknown, out: string[]): void
     return
   }
   const record = value as Record<string, unknown>
+  if (typeof record.body === 'string' && typeof record.body_encoding === 'string' && trimGoSpace(record.body_encoding).toLowerCase() === 'base64') {
+    try {
+      const compact = record.body.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/')
+      if (compact) {
+        const binary = atob(compact.padEnd(Math.ceil(compact.length / 4) * 4, '='))
+        const decoded = utf8Decoder.decode(Uint8Array.from(binary, ch => ch.charCodeAt(0)))
+        if (DATA_TEMPLATE_PREFIX.test(decoded)) out.push(decoded)
+      }
+    } catch {
+      // Malformed base64 is not template-expanded by the engine.
+    }
+  }
   for (const key of Object.keys(record)) {
     if (DATA_TEMPLATE_PREFIX.test(key)) out.push(key)
     collectDataTemplateStringsUncached(record[key], out)
@@ -354,27 +509,33 @@ function parameterSourceMergeIsLossless(
   candidates: ReturnType<typeof collectParameterSourceMergeCandidates>,
 ): boolean {
   if (candidates.some(candidate => candidate.columnIndex === null)) return false
-  const rowCounts = new Set(candidates.map(candidate => candidate.parsed.rows.length))
-  if (rowCounts.size !== 1) return false
+  if (!candidates.some(candidate => candidate.rowCount > 0)) return false
   const sourceStrategies = new Set(candidates.map(candidate => (candidate.source.strategy || 'sequential').trim().toLowerCase()))
   if (sourceStrategies.size !== 1) return false
-  const candidatesBySource = new Map<number, typeof candidates>()
-  candidates.forEach(candidate => {
-    candidatesBySource.set(candidate.sourceIndex, [...(candidatesBySource.get(candidate.sourceIndex) || []), candidate])
-  })
   // The original sources are removed after the merge. Every source column must
   // therefore have a parameter mapping; otherwise the operation would silently
   // discard data even when no current action happens to reference that column.
-  for (const sourceCandidates of candidatesBySource.values()) {
-    const usedColumns = new Set(sourceCandidates.map(candidate => candidate.columnIndex))
-    if (usedColumns.size !== sourceCandidates[0].parsed.columns.length) return false
+  for (const candidate of candidates) {
+    const mapped = candidates.filter(other => other.sourceIndex === candidate.sourceIndex)
+    if (new Set(mapped.map(item => item.columnIndex)).size !== candidate.parsed.columns.length) return false
   }
-  const sourceNames = Array.from(new Set(candidates.map(candidate => candidate.source.name).filter(Boolean)))
+  const sourceNames = Array.from(new Set(candidates.map(candidate => trimGoSpace(candidate.source.name)).filter(Boolean)))
   if (sourceNames.length === 0) return true
-  const patterns = sourceNames.map(name => new RegExp(`\\{\\{\\s*data\\.${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.`, 'i'))
-  const hasMatch = (strings: readonly string[]) => strings.some(text => patterns.some(pattern => pattern.test(text)))
+  if (sourceNames.some(name => datasetHasForEachConsumer(script, name) || Boolean(tableStepNameProblem(script, name)))) return false
+  const sourceKeySet = new Set(sourceNames.flatMap(name => {
+    const lower = name.toLowerCase()
+    const prefix = lower.split('.')[0]
+    return [lower, prefix, trimGoSpace(prefix)].filter(Boolean)
+  }))
+  const sourceDotPrefixes = sourceNames.map(name => `${name.toLowerCase()}.`)
+  const matchesKey = (key: string) => sourceKeySet.has(key) || sourceDotPrefixes.some(prefix => key.startsWith(prefix))
+  if ([script.init, script.actions, script.teardown].some(list => actionConditionExprReferencesSource(list, matchesKey))) {
+    return false
+  }
+  const pattern = new RegExp(`\\{\\{[\\s\\u0085]*(?:data|var)\\.[\\s\\u0085]*(?:${sourceNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.`, 'i')
+  const hasMatch = (strings: readonly string[]) => strings.some(text => pattern.test(text))
   if (script.config && hasMatch(collectDataTemplateStrings(script.config))) return false
-  for (const list of [script.init, script.actions, script.teardown]) {
+  for (const list of [script.init, script.actions, script.teardown, script.parameters]) {
     if (!list) continue
     for (let i = 0; i < list.length; i++) {
       if (hasMatch(collectDataTemplateStrings(list[i]))) return false
@@ -395,24 +556,22 @@ export function buildMergedParameterSourceScript(script: ScriptData): ParameterS
     ...EMPTY_DATA_SOURCE,
     name: mergedSourceName,
     type: 'csv',
-    path: `${mergedSourceName}.csv`,
-    strategy: candidates[0].source.strategy || 'sequential',
+    path: '',
+    strategy: (candidates[0].source.strategy || 'sequential').trim().toLowerCase(),
     delimiter: 'comma',
     first_row_header: true,
     columns: [],
   }
   const columns = candidates.map(candidate => candidate.targetColumn)
-  const rowCount = candidates.reduce((max, candidate) => Math.max(max, candidate.parsed.rows.length), 0)
+  const countsByIndex = candidates.map(candidate => candidate.rowCount)
+  const rowCount = countsByIndex.reduce((max, count) => Math.max(max, count), 0)
   const rows = Array.from({ length: rowCount }, (_, rowIdx) =>
     candidates.map(candidate => {
-      if (candidate.columnIndex === null) return ''
+      if (candidate.columnIndex === null || rowIdx >= candidate.rowCount) return ''
       return candidate.parsed.rows[rowIdx]?.[candidate.columnIndex] || ''
     }),
   )
-  const mergedSource: DataSourceConfig = {
-    ...targetSourceShell,
-    inline_data: stringifyInlineData(targetSourceShell, columns, rows),
-  }
+  const mergedSource = withInlineDataRows(targetSourceShell, columns, rows, countsByIndex)
   const targetColumnByParameterIndex = new Map(candidates.map(candidate => [candidate.parameterIndex, candidate.targetColumn]))
   const nextParameters = parameters.map((parameter, index) => {
     const targetColumn = targetColumnByParameterIndex.get(index)
@@ -429,6 +588,7 @@ export function buildMergedParameterSourceScript(script: ScriptData): ParameterS
 
   return {
     canMerge: true,
+    columnRowCounts: mergedSource.column_row_counts,
     mergedSourceIndex,
     mergedSourceName,
     parameterCount: candidates.length,
@@ -507,4 +667,35 @@ export function autoParamsSourceName(sources: DataSourceConfig[] | undefined): s
   let suffix = 2
   while (!usable(`auto_params_${suffix}`)) suffix += 1
   return holds(`auto_params_${suffix}`)?.name || `auto_params_${suffix}`
+}
+
+export function parseFirstDataSourceValue(script: ScriptDefinition, parameter: ScriptParameterDefinition): string | undefined {
+  const sourceIdx = findDataSourceIndexByName(script.data_sources, parameter.data_source)
+  const source = sourceIdx !== null ? script.data_sources?.[sourceIdx] : undefined
+  if (!source || !source.inline_data || !isDelimitedDataSource(source) || source.encoding === 'base64' || source.inline_data.length > 1024 * 1024) return undefined
+  const columns = dataSourceColumns(source)
+  const colIndexes = getExactParameterDataColumnIndexes(parameter, columns)
+  if (colIndexes.length === 0) return undefined
+  const colIndex = colIndexes[0]
+  const explicitLimit = lookupExplicitColumnRowCount(source.column_row_counts, columns[colIndex] ?? '')
+  const exhaustion = (parameter.on_exhaustion || 'wrap').trim().toLowerCase()
+  const onEmpty = exhaustion === 'empty' ? '' : undefined
+  if (explicitLimit !== undefined && explicitLimit <= 0) return onEmpty
+  const startIdx = Math.max(0, (parameter.start_row ?? 1) - 1)
+  const headerOffset = hasHeaderRow(source) ? 1 : 0
+  const cap = explicitLimit ?? Infinity
+  const rows = parseInlineRecords(source.inline_data, resolveInlineDataDelimiter(source), Math.max(4, headerOffset + Math.min(cap, startIdx + 1) + 1))
+  if (!rows.length) return undefined
+  const dataRows = rows.slice(headerOffset)
+  const activeCount = Math.min(cap, dataRows.length)
+  if (activeCount <= 0) return onEmpty
+  let targetIdx = startIdx
+  if (targetIdx >= activeCount) {
+    if (exhaustion === 'wrap') targetIdx %= activeCount
+    else if (exhaustion === 'last') targetIdx = activeCount - 1
+    else if (exhaustion === 'empty') return ''
+    else return undefined
+  }
+  const raw = dataRows[targetIdx]?.[colIndex] ?? ''
+  return /\[REDACTED\]|\[MASKED\]|<redacted>/i.test(raw) ? '[REDACTED]' : raw.trim()
 }

@@ -6,9 +6,8 @@ import { REPORT_LENS_LABELS } from './reportLensLabels'
 import type { ReportLens } from '../../appRouting'
 import { formatDateTime } from '../../utils/dateTime'
 
-interface Props {
-  report: RunArchiveReport | null
-  annotations: ReportAnnotations | null
+interface EditProps {
+  readOnly?: false
   status: string
   explanation: string
   saving: boolean
@@ -17,6 +16,17 @@ interface Props {
   onExplanationChange: (explanation: string) => void
   onSaveOverride: (status: string, explanation: string) => Promise<boolean>
 }
+
+/** The reading surface's form: the saved assessment beside the computed verdict, nothing to edit. */
+interface ReadOnlyProps {
+  readOnly: true
+  /** The saved assessment is still loading: nothing is said about it yet. */
+  loading?: boolean
+  /** The saved assessment could not be loaded. */
+  unavailable?: boolean
+}
+
+type Props = { report: RunArchiveReport | null; annotations: ReportAnnotations | null } & (EditProps | ReadOnlyProps)
 
 function verdictProvenance(annotations: ReportAnnotations | null): string {
   const shared = 'One assessment per run: it appears in every report audience and export.'
@@ -34,9 +44,40 @@ function verdictTone(verdict: ReturnType<typeof effectiveReportVerdict>) {
   return 'pass'
 }
 
-export default function RunReportVerdictBanner({
-  report,
+function formatVerdictBadgeLabel(status: string): string {
+  return status === 'Conditional Pass' ? 'Conditional pass' : status
+}
+
+export default function RunReportVerdictBanner(props: Props) {
+  const { report, annotations } = props
+  const verdict = effectiveReportVerdict(report, annotations)
+  if (props.readOnly) {
+    const saved = annotations?.verdict_override
+    const rationale = annotations?.verdict_explanation?.trim()
+    return (
+      <section
+        className={`run-report-verdict run-report-verdict-${verdictTone(verdict)}`}
+        aria-label="Analyst assessment"
+        data-help-topic="verdict-override"
+      >
+        <p className="run-report-verdict-readonly">
+          Computed <span className="run-report-verdict-badge">{formatVerdictBadgeLabel(verdict.status)}</span>
+          {saved
+            ? <>{' · '}Analyst: <strong>{formatVerdictBadgeLabel(saved)}</strong>{rationale ? ` — ${rationale}` : ''}</>
+            : props.unavailable ? ' · Analyst assessment unavailable'
+              : props.loading || !annotations ? null
+                : ' · Analyst: no assessment recorded'}
+        </p>
+        {saved && <p className="run-report-muted run-report-override-provenance">{verdictProvenance(annotations)}</p>}
+      </section>
+    )
+  }
+  return <VerdictOverrideForm {...props} verdict={verdict} />
+}
+
+function VerdictOverrideForm({
   annotations,
+  verdict,
   status,
   explanation,
   saving,
@@ -44,8 +85,7 @@ export default function RunReportVerdictBanner({
   onStatusChange,
   onExplanationChange,
   onSaveOverride,
-}: Props) {
-  const verdict = effectiveReportVerdict(report, annotations)
+}: EditProps & { annotations: ReportAnnotations | null; verdict: ReturnType<typeof effectiveReportVerdict> }) {
   const [message, setMessage] = useState('')
   const controlsDisabled = saving || disabled
 
@@ -55,36 +95,44 @@ export default function RunReportVerdictBanner({
 
   const save = async () => {
     setMessage('')
-    // Only confirm "Saved" when the override actually persisted; the parent
-    // surfaces the failure message on error.
     if (await onSaveOverride(status, explanation)) {
       setMessage('Saved')
     }
   }
 
-  // Computed acceptance is already the Summary's headline, so it is named
-  // once here.
   return (
-    <section className={`run-report-verdict run-report-verdict-${verdictTone(verdict)}`} aria-label="Analyst assessment">
-      <h2>Analyst assessment</h2>
-      <p className="run-report-muted">Shared by every report audience.{' '}
-        Recorded beside the computed acceptance <span className="run-report-verdict-badge">{verdict.status}</span>, never instead of it.
-      </p>
-      <div className="run-report-override run-report-override-grid">
-        <label>
+    <section
+      className={`run-report-verdict run-report-verdict-${verdictTone(verdict)}`}
+      aria-label="Analyst assessment"
+      data-help-topic="verdict-override"
+    >
+      <div className="run-report-verdict-header-compact">
+        <h2>Analyst assessment</h2>
+        <p className="run-report-muted">
+          Shared across report audiences beside computed acceptance{' '}
+          <span className="run-report-verdict-badge">{formatVerdictBadgeLabel(verdict.status)}</span>.
+        </p>
+      </div>
+      <div className="run-report-override run-report-override-compact">
+        <label className="run-report-override-status-field">
           <span>Status</span>
           <select value={status} onChange={event => onStatusChange(event.currentTarget.value)} disabled={controlsDisabled}>
             <option value="">No analyst assessment</option>
             <option value="Pass">Pass</option>
-            <option value="Conditional Pass">Conditional Pass</option>
+            <option value="Conditional Pass">Conditional pass</option>
             <option value="Fail">Fail</option>
           </select>
         </label>
-        <label>
+        <label className="run-report-override-explanation-field">
           <span>Explanation</span>
-          <textarea value={explanation} onChange={event => onExplanationChange(event.currentTarget.value)} rows={3} disabled={controlsDisabled} />
+          <textarea
+            value={explanation}
+            onChange={event => onExplanationChange(event.currentTarget.value)}
+            rows={1}
+            placeholder="Optional engineering sign-off rationale"
+            disabled={controlsDisabled}
+          />
         </label>
-        <p className="run-report-muted run-report-override-provenance">{verdictProvenance(annotations)}</p>
         <div className="run-report-override-actions">
           <button className="btn btn-sm btn-primary" type="button" onClick={() => void save()} disabled={controlsDisabled}>
             {saving ? 'Saving…' : 'Save'}
@@ -93,6 +141,7 @@ export default function RunReportVerdictBanner({
           {message && <span role="status">{message}</span>}
         </div>
       </div>
+      <p className="run-report-muted run-report-override-provenance">{verdictProvenance(annotations)}</p>
     </section>
   )
 }

@@ -647,3 +647,43 @@ describe('run-evidence redaction copy on Import', () => {
   expect(effect).toContain('project secret-store values are always hidden')
  })
 })
+
+describe('replay snapshot source aliases', () => {
+ it('maps EnableSnapshotsInReplay to message_detail.mode without emitting a sample_rate mapping', () => {
+  const script: ScriptDefinition = {
+   ...makeScript('http', {
+    base_url: 'https://api.example.test',
+    results: { message_detail: { mode: 'errors', include_resources: true, max_items: 128, max_item_bytes: 1048576, max_total_bytes: 16777216 } },
+   } as ScriptDefinition['config']),
+   metadata: {
+    import: {
+     preserved: {
+      runtime_files: { 'default.cfg': { WEB: { EnableSnapshotsInReplay: '1', SaveSnapshotResources: '1' } } },
+      runtime_setting_dispositions: {
+       'default.cfg': {
+        WEB: {
+         EnableSnapshotsInReplay: { status: 'mapped', parity_id: 'runtime_replay_snapshots', fields: ['config.results.message_detail'] },
+         SaveSnapshotResources: { status: 'mapped', parity_id: 'runtime_snapshot_resources', fields: ['config.results.message_detail.include_resources'] },
+        },
+       },
+      },
+      runtime_settings_parity: [
+       { id: 'runtime_replay_snapshots', area: 'Diagnostics', concept: 'Replay snapshots', status: 'partial', fields: ['config.results.message_detail'] },
+       { id: 'runtime_snapshot_resources', area: 'Diagnostics', concept: 'Snapshot resources', status: 'partial', fields: ['config.results.message_detail.include_resources'] },
+      ],
+     },
+    },
+   },
+  } as ScriptDefinition
+
+  const rows = Object.values(runtimeSettingRows(script)).flat()
+  const modeRow = rows.find(r => r.path === 'config.results.message_detail.mode')
+  const sampleRateRow = rows.find(r => r.path === 'config.results.message_detail.sample_rate')
+  const includeResourcesRow = rows.find(r => r.path === 'config.results.message_detail.include_resources')
+
+  expect(modeRow?.imported).toContain('EnableSnapshotsInReplay: 1')
+  expect(includeResourcesRow?.imported).toContain('SaveSnapshotResources: 1')
+  expect(sampleRateRow?.imported ?? '').not.toContain('EnableSnapshotsInReplay')
+  expect(rows.some(r => r.path === 'config.results.message_detail.sample_rate' && r.id.startsWith('runtime_replay_snapshots:'))).toBe(false)
+ })
+})

@@ -26,7 +26,7 @@ Sources: [STATUS.md](STATUS.md) · [TEST_PROGRAM.md](TEST_PROGRAM.md) · [Tier-0
 | AKS cutover gates passed | 0 | 0 | 10 |
 | Tier-0 assertions GREEN | 0 | 12 | 12 |
 | Tier-0 assertions PARTIAL/MISSING | 12 | 0 | 0 |
-| Playwright spec files | 3 | 102 | assertion-driven |
+| Playwright spec files | 3 | 109 | assertion-driven |
 | Go statement coverage | 77.01% | 77.01% | ratchet |
 | Go coverage floor enforced | 0 | 0 | 1 |
 | Packages with no test file | 6 | 14 | 3 |
@@ -45,7 +45,7 @@ Sources: [STATUS.md](STATUS.md) · [TEST_PROGRAM.md](TEST_PROGRAM.md) · [Tier-0
 
 | GREEN | PARTIAL | MISSING | Total |
 |---:|---:|---:|---:|
-| 833 | 0 | 0 | 833 |
+| 861 | 0 | 0 | 861 |
 
 ## Last verified executions
 

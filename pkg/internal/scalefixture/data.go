@@ -183,7 +183,7 @@ func newScenario(namespace uint32, n int, env string, project projectDef, rng *r
 }
 
 func (s scenarioDef) values() []any {
-	return []any{s.id, s.refKey, s.name, "30m", "", "duration", false, false, s.createdAt, s.createdAt}
+	return []any{s.id, s.projectID, s.refKey, s.name, "30m", "", "duration", false, false, s.createdAt, s.createdAt}
 }
 
 func (s scenarioDef) scriptValues(lib *library) [][]any {

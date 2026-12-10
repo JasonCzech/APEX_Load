@@ -607,9 +607,21 @@ func resolveScenarioProjectID(r *http.Request, store storage.Store) (string, int
 	if store == nil {
 		return "", http.StatusServiceUnavailable, "scenario storage is not configured"
 	}
-	_, scripts, err := getPublishedImportScenario(store, r.PathValue("id"))
+	scenario, scripts, err := getPublishedImportScenario(store, r.PathValue("id"))
 	if err != nil {
 		return "", http.StatusNotFound, "scenario not found"
+	}
+	return storedScenarioProjectID(scenario, scripts, store)
+}
+
+// storedScenarioProjectID is a stored scenario's project: its
+// scenarios.project_id column (data-model remediation WP4.2), so a scenario
+// with no scripts keeps its project. Only a store that does not keep the
+// column (an in-memory test double) returns a scenario without one; its
+// scripts' project stands in then.
+func storedScenarioProjectID(scenario *storage.Scenario, scripts []storage.ScenarioScript, store storage.Store) (string, int, string) {
+	if scenario != nil && strings.TrimSpace(scenario.ProjectID) != "" {
+		return normalizeProjectID(scenario.ProjectID), 0, ""
 	}
 	return resolveProjectIDFromScenarioScripts(scripts, store)
 }
@@ -1135,7 +1147,8 @@ func resolveBrowserRecordingSessionProjectID(server *Server) requestProjectLooku
 		if manager == nil {
 			return "", http.StatusServiceUnavailable, "browser recorder is not configured"
 		}
-		session, ok := manager.Get(r.PathValue("id"))
+		sessionID := r.PathValue("id")
+		session, ok := manager.Get(sessionID)
 		if ok {
 			return normalizeProjectID(session.ProjectID), 0, ""
 		}
@@ -1144,9 +1157,16 @@ func resolveBrowserRecordingSessionProjectID(server *Server) requestProjectLooku
 		// project from the durable, receipt-bound scripts. Other recording
 		// controls still require the live capability and fail closed.
 		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/convert") {
+			if server.scaleOutEnabled {
+				if project, found, err := lookupDurableSessionProjectID(r.Context(), server.store, sessionID); err == nil && found {
+					return project, 0, ""
+				} else if err != nil {
+					return "", http.StatusServiceUnavailable, "browser recording session lookup is unavailable"
+				}
+			}
 			return "", http.StatusNotFound, "browser recording session not found"
 		}
-		recovery, err := server.loadDurableBrowserRecordingConversion(r.PathValue("id"))
+		recovery, err := server.loadDurableBrowserRecordingConversion(sessionID)
 		if err != nil {
 			if errors.Is(err, errBrowserRecordingSaveFinalizing) {
 				return "", http.StatusConflict, "the saved browser recording is still finalizing; retry conversion"
@@ -1154,6 +1174,13 @@ func resolveBrowserRecordingSessionProjectID(server *Server) requestProjectLooku
 			return "", http.StatusInternalServerError, "failed to resolve saved browser recording: " + err.Error()
 		}
 		if recovery == nil {
+			if server.scaleOutEnabled {
+				if project, found, lookupErr := lookupDurableSessionProjectID(r.Context(), server.store, sessionID); lookupErr == nil && found {
+					return project, 0, ""
+				} else if lookupErr != nil {
+					return "", http.StatusServiceUnavailable, "browser recording session lookup is unavailable"
+				}
+			}
 			return "", http.StatusNotFound, "browser recording session not found"
 		}
 		return recovery.ProjectID, 0, ""
@@ -1167,6 +1194,37 @@ type durableBrowserRecordingConversion struct {
 
 var errBrowserRecordingSaveFinalizing = errors.New("saved browser recording publication is still finalizing")
 
+// hasDurableBrowserRecordingSaveLocator checks read-only whether a durable or
+// staged save-conversion locator exists for recordingID without mutating claim
+// or library state before route authorization.
+func (s *Server) hasDurableBrowserRecordingSaveLocator(recordingID string) (bool, error) {
+	if s == nil || s.store == nil || strings.TrimSpace(recordingID) == "" {
+		return false, nil
+	}
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
+	if err != nil {
+		return false, err
+	}
+	raw, err := s.loadBrowserRecordingSaveLocator(locatorKey)
+	if err != nil {
+		return false, fmt.Errorf("load saved browser recording locator: %w", err)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return false, nil
+	}
+	locator, err := s.decodeBrowserRecordingSaveLocator(raw)
+	if err != nil {
+		return false, fmt.Errorf("saved browser recording locator is invalid: %w", err)
+	}
+	if locator.RecordingID != strings.TrimSpace(recordingID) {
+		return false, errors.New("saved browser recording locator belongs to a different recording")
+	}
+	if len(locator.ScriptIDs) == 0 || len(locator.ScriptIDs) > maxBridgedBrowserImportScripts+1 {
+		return false, errors.New("saved browser recording locator has an invalid script count")
+	}
+	return true, nil
+}
+
 // loadDurableBrowserRecordingConversion reads a keyed O(1) locator, then loads
 // exactly its bounded script IDs. This runs before project authorization, so a
 // bogus lost-session request must never scan/decode the project script library.
@@ -1174,11 +1232,11 @@ func (s *Server) loadDurableBrowserRecordingConversion(recordingID string) (*dur
 	if s == nil || s.store == nil || strings.TrimSpace(recordingID) == "" {
 		return nil, nil
 	}
-	locatorKey, err := s.browserRecordingSaveLocatorKey(recordingID)
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := s.store.GetSetting(locatorKey)
+	raw, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return nil, fmt.Errorf("load saved browser recording locator: %w", err)
 	}
@@ -1202,7 +1260,7 @@ func (s *Server) loadDurableBrowserRecordingConversion(recordingID string) (*dur
 			}
 			return nil, fmt.Errorf("recover staged browser recording: %w", err)
 		}
-		current, err := s.store.GetSetting(locatorKey)
+		current, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 		if err != nil {
 			return nil, fmt.Errorf("reload saved browser recording locator: %w", err)
 		}
@@ -1276,18 +1334,14 @@ func (s *Server) removeCompensatedBrowserRecordingSaveLocator(
 			return false, fmt.Errorf("inspect compensated script %q: %w", scriptID, err)
 		}
 	}
-	cas, ok := s.store.(settingsCompareAndSwapper)
-	if !ok {
-		return false, errors.New("durable browser recording locator requires atomic settings storage")
-	}
-	won, err := cas.CompareAndSwapSetting(locatorKey, raw, "")
+	won, err := s.swapBrowserRecordingSaveLocator(locatorKey, raw, "")
 	if err != nil {
 		return false, err
 	}
 	if won {
 		return true, nil
 	}
-	current, err := s.store.GetSetting(locatorKey)
+	current, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return false, err
 	}
@@ -1333,17 +1387,60 @@ func browserRecordingPreservedInt(preserved map[string]any, key string) int {
 	return -1
 }
 
+type replaySessionLeaseLookupStore interface {
+	LookupReplaySessionLeaseContext(ctx context.Context, sessionID string) (storage.ReplaySessionLeaseRoutingInfo, error)
+}
+
+func lookupDurableSessionProjectID(ctx context.Context, store storage.Store, sessionID string) (string, bool, error) {
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return "", false, nil
+	}
+	lookup, ok := store.(replaySessionLeaseLookupStore)
+	if !ok {
+		return "", false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	info, err := lookup.LookupReplaySessionLeaseContext(lookupCtx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Exists || info.Expired {
+		return "", false, nil
+	}
+	return normalizeProjectID(info.ProjectID), true, nil
+}
+
 func resolveBrowserReplaySessionProjectID(manager *BrowserReplayManager, retained ...*replayArtifactRuntime) requestProjectLookup {
+	var r *replayArtifactRuntime
+	if len(retained) > 0 {
+		r = retained[0]
+	}
+	return resolveBrowserReplaySessionProjectIDWithStore(manager, r, nil)
+}
+
+func resolveBrowserReplaySessionProjectIDWithStore(manager *BrowserReplayManager, retained *replayArtifactRuntime, store storage.Store) requestProjectLookup {
 	return func(r *http.Request) (string, int, string) {
+		sessionID := r.PathValue("session_id")
 		if manager != nil {
-			if project, ok := manager.LookupProjectID(r.PathValue("session_id")); ok {
+			if project, ok := manager.LookupProjectID(sessionID); ok {
 				return project, 0, ""
 			}
 		}
-		if len(retained) > 0 && retained[0] != nil {
+		if store != nil {
+			if project, found, err := lookupDurableSessionProjectID(r.Context(), store, sessionID); err != nil {
+				return "", http.StatusServiceUnavailable, "replay session authorization is unavailable"
+			} else if found {
+				return project, 0, ""
+			}
+		}
+		if retained != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 			defer cancel()
-			scope, err := retained[0].store.LookupReplayArtifactScope(ctx, r.PathValue("session_id"))
+			scope, err := retained.store.LookupReplayArtifactScope(ctx, sessionID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", http.StatusNotFound, "browser replay session not found"
 			}
@@ -1359,16 +1456,28 @@ func resolveBrowserReplaySessionProjectID(manager *BrowserReplayManager, retaine
 	}
 }
 
-func resolveScriptDebugSessionProjectID(manager *ScriptDebugManager) requestProjectLookup {
+func resolveScriptDebugSessionProjectID(manager *ScriptDebugManager, stores ...storage.Store) requestProjectLookup {
+	var store storage.Store
+	if len(stores) > 0 {
+		store = stores[0]
+	}
 	return func(r *http.Request) (string, int, string) {
 		if manager == nil {
 			return "", http.StatusServiceUnavailable, "script debugger is not configured"
 		}
-		projectID, ok := manager.LookupProjectID(r.PathValue("session_id"))
-		if !ok {
-			return "", http.StatusNotFound, "script debug session not found"
+		sessionID := r.PathValue("session_id")
+		projectID, ok := manager.LookupProjectID(sessionID)
+		if ok {
+			return projectID, 0, ""
 		}
-		return projectID, 0, ""
+		if store != nil {
+			if project, found, err := lookupDurableSessionProjectID(r.Context(), store, sessionID); err != nil {
+				return "", http.StatusServiceUnavailable, "script debug session authorization is unavailable"
+			} else if found {
+				return project, 0, ""
+			}
+		}
+		return "", http.StatusNotFound, "script debug session not found"
 	}
 }
 
@@ -1715,19 +1824,21 @@ func resolveAIAssistanceProjectID(r *http.Request, store storage.Store) (string,
 		}
 	case "scenario":
 		if targetID != "" {
-			_, scripts, err := getPublishedImportScenario(store, targetID)
+			scenario, scripts, err := getPublishedImportScenario(store, targetID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", http.StatusNotFound, "scenario not found"
 			}
 			if err != nil {
 				return "", http.StatusInternalServerError, "failed to load scenario"
 			}
-			// Scenario ownership is normally derived from its stored script
-			// references. A legacy/corrupt zero-group scenario has no persisted
-			// project field, so require a declared scope for RBAC and let the
-			// handler reconcile it against the in-memory StoredScenario owner.
-			if len(scripts) == 0 && strings.TrimSpace(req.ProjectID) == "" {
-				return "", http.StatusBadRequest, "project_id is required for a scenario without stored script references"
+			// The scenario's stored project (scenarios.project_id, WP4.2),
+			// which a scenario with no scripts keeps; its scripts must agree.
+			scenarioProjectID, status, message := storedScenarioProjectID(scenario, scripts, store)
+			if status != 0 {
+				return "", status, message
+			}
+			if !merge(scenarioProjectID) {
+				return "", http.StatusNotFound, "scenario not found"
 			}
 			for _, script := range scripts {
 				if status, msg := mergeScript(script.ScriptID); status != 0 {

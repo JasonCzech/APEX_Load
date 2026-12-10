@@ -1,6 +1,7 @@
 export const SETTINGS_SECTIONS = [
   { id: 'general', title: 'General' },
   { id: 'thresholds', title: 'Performance thresholds' },
+  { id: 'metric-slas', title: 'Metric SLAs' },
   { id: 'capacity', title: 'Capacity planning' },
   { id: 'domains', title: 'Domains' },
   { id: 'feature-access', title: 'Feature access' },
@@ -146,6 +147,14 @@ export function mergeSettingsOrder(order: SettingsSectionId[]) {
   const result = [...retained]
   SETTINGS_SECTION_IDS.forEach((id) => {
     if (result.includes(id)) return
+    if (id === 'metric-slas') {
+      // Sits with the alert policies it is paired with.
+      const thresholdsIndex = result.indexOf('thresholds')
+      if (thresholdsIndex !== -1) {
+        result.splice(thresholdsIndex + 1, 0, id)
+        return
+      }
+    }
     if (id === 'domains') {
       const applicationIndex = result.indexOf('applications')
       if (applicationIndex !== -1) {

@@ -129,17 +129,17 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
           </div>
           {isJmsScript && (
             <div className="parameter-empty-state" style={{ marginTop: 12 }}>
-              {formatScriptProtocolLabel(script.protocol)} scripts use publish, consume, and request/reply actions with message body, headers, properties, correlation IDs, and reply destinations in the action editor below.
+              {formatScriptProtocolLabel(script.protocol)} scripts use publish, consume, and request/reply actions in the Action editor.
             </div>
           )}
           {isBrowserScript && (
             <div className="parameter-empty-state" style={{ marginTop: 12 }}>
-              Browser scripts can use navigate, click, fill, select, wait, tap, long-press, swipe, and screenshot actions with device presets, touch controls, and client metrics in the action editor below.
+              Browser actions configure navigation, input, touch gestures, and waits in the Action editor.
             </div>
           )}
           {isSoapScript && (
             <div className="parameter-empty-state" style={{ marginTop: 12 }}>
-              SOAP scripts reuse the HTTP transport model and add SOAP envelope, namespace, WS-Security, SOAPAction, and fault-handling settings below.
+              SOAP scripts share the HTTP transport model; configure WS-Security under Security, proxy &amp; auth, and envelope/fault settings under Protocol behavior &amp; session.
             </div>
           )}
           {isJavaHttpScript && (

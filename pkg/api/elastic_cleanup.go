@@ -36,11 +36,28 @@ func (s *Server) startElasticCleanup(ctx context.Context) {
 				return
 			case <-ticker.C:
 			}
-			if !s.runner.isExecutionLeader() {
+			if s.runner == nil || !s.runner.isExecutionLeader() {
 				continue
 			}
-			s.resumeElasticInspectionCleanup(ctx)
-			jobs, next, err := store.ListElasticContinuationCleanupJobs("", "", after, 4)
+			if s.isPrimaryExecutionLeader() {
+				s.resumeElasticInspectionCleanup(ctx)
+			}
+			var (
+				jobs []storage.RunMonitorJob
+				next string
+				err  error
+			)
+			if s.scaleOutEnabled {
+				slotStore, ok := s.store.(interface {
+					ListElasticContinuationCleanupJobsForSlot(string, string, string, int, int) ([]storage.RunMonitorJob, string, error)
+				})
+				if !ok {
+					continue
+				}
+				jobs, next, err = slotStore.ListElasticContinuationCleanupJobsForSlot("", "", after, 4, s.runner.runnerExecutionSlot())
+			} else {
+				jobs, next, err = store.ListElasticContinuationCleanupJobs("", "", after, 4)
+			}
 			if err != nil {
 				continue
 			}
@@ -81,7 +98,7 @@ func (s *Server) closeDirectElasticContinuation(parent context.Context, store el
 	if clear && (err == nil || alreadyGone || expired) && s.runner.executionLeaseTermCurrent(term) {
 		name, owner, generation := "", "", uint64(0)
 		if term.ownerID != "" {
-			name, owner, generation = executionLeaseName, term.ownerID, term.generation
+			name, owner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 		}
 		_, _ = store.ClearElasticContinuation(job.ProjectID, job.ID, job.ElasticContinuation, name, owner, generation)
 	}
@@ -89,18 +106,37 @@ func (s *Server) closeDirectElasticContinuation(parent context.Context, store el
 
 // Shutdown closes current direct handles after workers drain. The cursor stays
 // durable so recovery can restart and deduplicate the same fixed window.
-func (s *Server) closeElasticOnShutdown(ctx context.Context) {
+//
+// slot is the slot this instance held when shutdown began (noExecutionSlot
+// for none): leadership is released before this runs.
+func (s *Server) closeElasticOnShutdown(ctx context.Context, slot int) {
 	store, ok := s.store.(elasticCleanupStore)
 	if !ok || s.runner == nil {
 		return
 	}
-	if inspections, ok := s.store.(storage.ElasticInspectionStore); ok {
-		ops, _ := inspections.ListElasticInspectionCleanup("", "", 100)
-		for _, op := range ops {
-			s.closeDirectElasticInspectionCleanup(ctx, inspections, op)
+	if !s.scaleOutEnabled || slot == 0 {
+		if inspections, ok := s.store.(storage.ElasticInspectionStore); ok {
+			ops, _ := inspections.ListElasticInspectionCleanup("", "", 100)
+			for _, op := range ops {
+				s.closeDirectElasticInspectionCleanup(ctx, inspections, op)
+			}
 		}
 	}
-	if provider, ok := s.store.(providerMonitorStore); ok {
+	if s.scaleOutEnabled {
+		if slotProvider, ok := s.store.(interface {
+			PollDirectRunMonitorJobsForSlot(time.Time, int) ([]storage.RunMonitorJob, error)
+		}); ok {
+			var jobs []storage.RunMonitorJob
+			if slot >= 0 {
+				jobs, _ = slotProvider.PollDirectRunMonitorJobsForSlot(time.Now().UTC(), slot)
+			}
+			for _, job := range jobs {
+				if job.Source.Pack == "elastic" {
+					s.closeDirectElasticContinuation(ctx, store, job, false)
+				}
+			}
+		}
+	} else if provider, ok := s.store.(providerMonitorStore); ok {
 		jobs, _ := provider.PollDirectRunMonitorJobs(time.Now().UTC())
 		for _, job := range jobs {
 			if job.Source.Pack == "elastic" {
@@ -110,7 +146,22 @@ func (s *Server) closeElasticOnShutdown(ctx context.Context) {
 	}
 	after := ""
 	for ctx.Err() == nil {
-		jobs, next, err := store.ListElasticContinuationCleanupJobs("", "", after, 32)
+		var (
+			jobs []storage.RunMonitorJob
+			next string
+			err  error
+		)
+		if s.scaleOutEnabled {
+			slotStore, ok := s.store.(interface {
+				ListElasticContinuationCleanupJobsForSlot(string, string, string, int, int) ([]storage.RunMonitorJob, string, error)
+			})
+			if !ok {
+				return
+			}
+			jobs, next, err = slotStore.ListElasticContinuationCleanupJobsForSlot("", "", after, 32, s.runner.runnerExecutionSlot())
+		} else {
+			jobs, next, err = store.ListElasticContinuationCleanupJobs("", "", after, 32)
+		}
 		if err != nil {
 			return
 		}

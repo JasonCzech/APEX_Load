@@ -2,6 +2,7 @@ import TooltipButton from './components/ux/TooltipButton'
 import TopbarActionButton from './components/TopbarActionButton'
 import { takeMonitoringTabFocus } from './components/monitoringWorkspaceModel';
 import { contextualHelpHash } from './contextualHelp';
+import { preserveWorkspaceScopeHref } from './workspaceScopeHref';
 import { scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, scriptsRouteForAuthoringState, terminalRunReportView, type ScenarioAuthoringRouteState, type ScriptsBuilderCategory, type ScriptsBuilderWorkflow, type ScriptsRecordMethod } from './appRouting';
 import PageHeader from './components/ux/PageHeader'
 import { settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from "./components/settingsNavigation";
@@ -66,6 +67,7 @@ import {
 } from "./appRouting";
 import type { CommandCenterRouteView } from "./appRouting";
 import { appendBoundedMetricsHistory } from "./appMetricsHistory";
+import { resolveScenarioDraftOwner } from "./appProjectScope";
 import { mapExecutionMetricToHistoryPoint } from "./components/testExecutionMetricsModel";
 import AuthGate from "./components/AuthGate";
 import { clearPoolSessionNotes } from "./components/poolSessionOwner";
@@ -81,6 +83,7 @@ import { useDevView } from "./hooks/useDevView";
 import { useSystemApi } from "./hooks/api/useSystemApi";
 import { useRepositoryApi } from "./hooks/api/useRepositoryApi";
 import { useLibraryApi } from "./hooks/api/useLibraryApi";
+import { useProjectApi } from "./hooks/api/useProjectApi";
 import { useScriptApi } from "./hooks/api/useScriptApi";
 import { useTestApi } from "./hooks/api/useTestApi";
 import { useSharedTestList } from "./hooks/useSharedTestList";
@@ -93,6 +96,7 @@ import { useNavigationGuardRunner } from "./hooks/NavigationGuardProvider";
 import { NavigationGuardProvider } from "./hooks/NavigationGuardRoot";
 import { isEffectiveOperationAllowed } from "./utils/authAccessUtils";
 import { isRunReportEnabled } from "./utils/featureFlags";
+import { isCompletedTestStatus } from "./utils/testStatusUtils";
 import {
   readStoredString,
   removeStoredItem,
@@ -129,7 +133,6 @@ import {
   type RecentItem,
 } from "./desktop/desktopRecents";
 import DeploymentBanner from "./components/DeploymentBanner";
-import ClientDownloadsMenu from "./components/ClientDownloadsMenu";
 import ThemeToggle from "./components/ThemeToggle";
 import {
   pageTitleForScriptSubView,
@@ -197,6 +200,7 @@ const TestExecution = lazy(() => import("./components/TestExecution"));
 const RunReportPage = lazy(() => import("./components/RunReportPage"));
 import ActivityWarning from "./components/ActivityWarning";
 const DesktopStatusMenu = lazy(() => import("./components/DesktopStatusMenu"));
+const ClientDownloadsMenu = lazy(() => import("./components/ClientDownloadsMenu"));
 import LoadingState from "./components/ux/LoadingState";
 import { isLegacyApplicationId, isLegacyReleaseId } from "./utils/legacyPlacement";
 const ActivityPage = lazy(() => import("./components/ActivityPage"));
@@ -310,12 +314,36 @@ function monitorCategoryForView(view: AppView): MonitorCategoryId {
   return "overview";
 }
 
-function viewForMonitorCategory(categoryId: MonitorCategoryId): AppView {
+function viewForMonitorCategory(categoryId: MonitorCategoryId, returnTo?: string): AppView {
   if (categoryId === "fleet") return { page: "fleet" };
   if (categoryId === "schedules") return { page: "schedules" };
   if (categoryId === "telemetry" || categoryId === "alerts")
-    return { page: "monitoring", category: categoryId };
-  return { page: "monitoring" };
+    return { page: "monitoring", category: categoryId, ...(returnTo ? { returnTo } : {}) };
+  return { page: "monitoring", ...(returnTo ? { returnTo } : {}) };
+}
+
+function projectScope(projectID?: string) {
+  return projectID ? { projectId: projectID } : {};
+}
+
+const DETAILS_ORIGIN_STORAGE_KEY = "apexload.commandCenterDetailsRun";
+
+function readDetailsOriginRunId(): string {
+  try {
+    return typeof window === "undefined" ? "" : window.sessionStorage.getItem(DETAILS_ORIGIN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeDetailsOriginRunId(testId?: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (testId) window.sessionStorage.setItem(DETAILS_ORIGIN_STORAGE_KEY, testId);
+    else window.sessionStorage.removeItem(DETAILS_ORIGIN_STORAGE_KEY);
+  } catch {
+    // sessionStorage can be unavailable in restricted contexts.
+  }
 }
 
 function syncHelpHashForPage(page: AppView["page"]) {
@@ -347,7 +375,7 @@ function AppShell({
   );
   // Keep the cockpit mounted during a same-run details visit so staged load,
   // filters, and graph choices survive the return. Release it on other routes.
-  const [detailsOrigin, setDetailsOrigin] = useState<{ testId: string; projectId?: string; routeKey: string } | null>(null);
+  const [detailsOrigin, setDetailsOrigin] = useState<{ testId: string; projectId?: string; routeKey: string; focusTarget?: "live-tables" } | null>(null);
   const retainedCommandCenter = view.page === "test" && detailsOrigin?.testId === view.testId
     && detailsOrigin.projectId === view.projectId;
   const commandCenterTestId = view.page === "command-center" ? view.testId : retainedCommandCenter ? detailsOrigin.testId : undefined;
@@ -355,7 +383,8 @@ function AppShell({
     && (!view.testId || view.testId === detailsOrigin.testId) && view.projectId === detailsOrigin.projectId;
   useEffect(() => {
     if (!returningCommandCenter && !retainedCommandCenter) setDetailsOrigin(null);
-  }, [returningCommandCenter, retainedCommandCenter]);
+    if (view.page !== "test") writeDetailsOriginRunId();
+  }, [returningCommandCenter, retainedCommandCenter, view.page]);
   const viewRef = useRef(view);
   const renderedViewRef = useRef(view);
   renderedViewRef.current = view;
@@ -368,6 +397,7 @@ function AppShell({
   const popstateHashToIgnore = useRef<string | null>(null);
   const replaceRouteOnNextViewSync = useRef(false);
   const replaceRouteTargetHash = useRef<string | null>(null);
+  const lastResultsQueryRef = useRef("");
   const syncedViewRef = useRef(view);
   const pendingScenarioBatchViewRef = useRef<AppView | null>(null);
   const scenarioPushPendingInBatchRef = useRef(false);
@@ -513,6 +543,7 @@ function AppShell({
   const [featurePolicySignal, setFeaturePolicySignal] = useState(0);
   const testApi = useTestApi();
   const scriptApi = useScriptApi();
+  const projectApi = useProjectApi();
   const runReportEnabled = useMemo(() => isRunReportEnabled(), []);
   const activeTopbarContribution = useActiveTopbarContribution();
   const { hasDirtyGuard, runGuarded } = useNavigationGuardRunner();
@@ -1296,13 +1327,13 @@ function AppShell({
   const canViewUserActivity = canAccessOp("view_user_activity");
   const canUseAccessWorkspace =
     canManageServiceAccounts || canManageUserBindings || canViewUserActivity;
-  const canManageRepositoryProjects = hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_projects");
-  const canManageRepositoryReleases = hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_releases");
+  const canManageRepositoryProjects = !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_projects");
+  const canManageRepositoryReleases = !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_releases");
   const canManageApplications =
-    effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_applications");
+    !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_applications");
   const canCreateReleases =
-    effectiveAccessReady && (canManageApplications || canManageRepositoryReleases);
-  const canManageRepository = hasEffectiveOp(visibleEffectiveAccessResources, "manage_application_repository");
+    !isDevUserPreview && effectiveAccessReady && (canManageApplications || canManageRepositoryReleases);
+  const canManageRepository = !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(visibleEffectiveAccessResources, "manage_application_repository");
   const canManageSystem = canAccessOp("manage_system");
   const canManageProjects =
     effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_projects");
@@ -1622,14 +1653,33 @@ function AppShell({
       message?: string;
     } | null>(null);
 
+  const verifiedInPageScopedAssetKeyRef = useRef("");
+  const draftProjectIdsKey = useMemo(
+    () => (projectsLoading ? "" : projects.map((project) => project.id).join("\u0000")),
+    [projects, projectsLoading],
+  );
+  const unscopedDraftProjectIds = useMemo(
+    () =>
+      unscopedRouteAssetKind === "scenario-draft" && draftProjectIdsKey
+        ? draftProjectIdsKey.split("\u0000")
+        : [],
+    [draftProjectIdsKey, unscopedRouteAssetKind],
+  );
+  const unscopedDraftProjectsLoading =
+    unscopedRouteAssetKind === "scenario-draft" ? projectsLoading : false;
+
   useEffect(() => {
     if (!unscopedRouteAssetKind || !unscopedRouteAssetID) {
       setUnscopedRouteScopeResolution(null);
       return;
     }
+    if (unscopedDraftProjectsLoading) {
+      return;
+    }
 
     const key = `${unscopedRouteAssetKind}:${unscopedRouteAssetID}`;
     let cancelled = false;
+    const abortController = new AbortController();
     setUnscopedRouteScopeResolution({ key, status: "resolving" });
 
     const ownerRequest =
@@ -1637,7 +1687,14 @@ function AppShell({
         ? scriptApi.getScript(unscopedRouteAssetID)
         : unscopedRouteAssetKind === "scenario"
           ? scriptApi.getScenario(unscopedRouteAssetID)
-          : testApi.getTest(unscopedRouteAssetID);
+          : unscopedRouteAssetKind === "scenario-draft"
+            ? resolveScenarioDraftOwner(
+                projectApi.getScenarioDraft,
+                unscopedRouteAssetID,
+                unscopedDraftProjectIds,
+                { signal: abortController.signal },
+              )
+            : testApi.getTest(unscopedRouteAssetID);
 
     void ownerRequest
       .then((asset) => {
@@ -1666,7 +1723,7 @@ function AppShell({
         });
       })
       .catch((error: unknown) => {
-        if (cancelled) return;
+        if (cancelled || abortController.signal.aborted) return;
         const detail =
           error instanceof Error && error.message
             ? ` ${error.message}`
@@ -1680,10 +1737,14 @@ function AppShell({
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [
+    projectApi,
     scriptApi,
     testApi,
+    unscopedDraftProjectIds,
+    unscopedDraftProjectsLoading,
     unscopedRouteAssetID,
     unscopedRouteAssetKind,
   ]);
@@ -1709,7 +1770,15 @@ function AppShell({
     scopedRouteAsset && requestedRouteProjectID
       ? `${scopedRouteAsset.kind}:${scopedRouteAsset.id}:${requestedRouteProjectID}`
       : "";
-  const verifiedInPageScopedAssetKeyRef = useRef("");
+  const scopedDraftProjectIds = useMemo(
+    () =>
+      scopedRouteAssetKind === "scenario-draft" && draftProjectIdsKey
+        ? draftProjectIdsKey.split("\u0000")
+        : [],
+    [draftProjectIdsKey, scopedRouteAssetKind],
+  );
+  const scopedDraftProjectsLoading =
+    scopedRouteAssetKind === "scenario-draft" ? projectsLoading : false;
   const [scopedRouteScopeResolution, setScopedRouteScopeResolution] =
     useState<{
       key: string;
@@ -1733,13 +1802,25 @@ function AppShell({
       setScopedRouteScopeResolution({ key, status: "resolved" });
       return;
     }
+    if (scopedDraftProjectsLoading) {
+      setScopedRouteScopeResolution({ key, status: "resolving" });
+      return;
+    }
     verifiedInPageScopedAssetKeyRef.current = "";
     let cancelled = false;
+    const abortController = new AbortController();
     setScopedRouteScopeResolution({ key, status: "resolving" });
     const ownerRequest =
       scopedRouteAssetKind === "script"
         ? scriptApi.getScript(scopedRouteAssetID)
-        : scriptApi.getScenario(scopedRouteAssetID);
+        : scopedRouteAssetKind === "scenario-draft"
+          ? resolveScenarioDraftOwner(
+              projectApi.getScenarioDraft,
+              scopedRouteAssetID,
+              [requestedRouteProjectID, ...scopedDraftProjectIds],
+              { signal: abortController.signal },
+            )
+          : scriptApi.getScenario(scopedRouteAssetID);
 
     void ownerRequest
       .then((asset) => {
@@ -1774,21 +1855,29 @@ function AppShell({
         setScopedRouteScopeResolution({ key, status: "resolved" });
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
+        if (cancelled || abortController.signal.aborted) return;
         const detail =
           cause instanceof Error && cause.message ? ` ${cause.message}` : "";
+        const assetLabel =
+          scopedRouteAssetKind === "scenario-draft"
+            ? "scenario draft"
+            : scopedRouteAssetKind;
         setScopedRouteScopeResolution({
           key,
           status: "error",
-          message: `The ${scopedRouteAssetKind} workspace could not be resolved.${detail}`,
+          message: `The ${assetLabel} workspace could not be resolved.${detail}`,
         });
       });
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [
+    projectApi,
     requestedRouteProjectID,
+    scopedDraftProjectIds,
+    scopedDraftProjectsLoading,
     scopedRouteAssetID,
     scopedRouteAssetKind,
     scriptApi,
@@ -2287,24 +2376,29 @@ function AppShell({
     [activeApplication?.id, activeProject?.id, runGuarded, setActiveRelease],
   );
 
-  const navigateToTest = useCallback(
-    (id: string, tab?: TestWorkspaceTabID, projectID = activeProject?.id) => {
-      const next: Extract<AppView, { page: "test" }> = {
-        page: "test",
-        testId: id,
-        ...(tab ? { tab } : {}),
-        ...(projectID ? { projectId: projectID } : {}),
-      };
+  const openRecentView = useCallback(
+    (kind: "test" | "script", id: string, next: AppView) => {
       setGuardedView(next, () => {
+        const recentRouteView = ('returnTo' in next ? { ...next, returnTo: undefined } : next) as AppView;
         void addRecent({
-          kind: "test",
+          kind,
           id,
           name: id,
-          route: viewToLocationHash(next),
+          route: viewToLocationHash(recentRouteView),
         }).then(reloadRecents);
       });
     },
-    [activeProject?.id, reloadRecents, setGuardedView],
+    [reloadRecents, setGuardedView],
+  );
+  const navigateToTest = useCallback(
+    (id: string, tab?: TestWorkspaceTabID, projectID = activeProject?.id) =>
+      openRecentView("test", id, {
+        page: "test",
+        testId: id,
+        ...(tab ? { tab } : {}),
+        ...projectScope(projectID),
+      }),
+    [activeProject?.id, openRecentView],
   );
   const handleTestWorkspaceTabChange = useCallback(
     (tab: TestWorkspaceTabID | undefined, options: { replace: boolean }) => {
@@ -2339,6 +2433,33 @@ function AppShell({
       return { ...current, activityQuery: activityQuery || undefined };
     });
   }, []);
+  const handleResultsQueryChange = useCallback((resultsQuery: string) => {
+    setView((current) => {
+      if (current.page !== "results" || (current.resultsQuery || "") === resultsQuery) return current;
+      replaceRouteOnNextViewSync.current = true;
+      return { ...current, resultsQuery: resultsQuery || undefined };
+    });
+  }, []);
+  const prevResultsScopeRef = useRef<{ projectId?: string; applicationId?: string }>({
+    projectId: activeProject?.id,
+    applicationId: activeApplication?.id,
+  });
+  useEffect(() => {
+    const prev = prevResultsScopeRef.current;
+    if (
+      (prev.projectId && activeProject?.id && prev.projectId !== activeProject.id) ||
+      (prev.applicationId && activeApplication?.id && prev.applicationId !== activeApplication.id)
+    ) {
+      lastResultsQueryRef.current = "";
+    }
+    prevResultsScopeRef.current = {
+      projectId: activeProject?.id || prev.projectId,
+      applicationId: activeApplication?.id || prev.applicationId,
+    };
+    if (view.page === "results") {
+      lastResultsQueryRef.current = view.resultsQuery || "";
+    }
+  }, [activeApplication?.id, activeProject?.id, view]);
   const handleReplaceHelpRoute = useCallback((nextHash: string) => {
     setView((current) => {
       if (current.page !== "docs" && current.page !== "swagger") return current;
@@ -2359,28 +2480,20 @@ function AppShell({
         navigateToTest(id, "archive", projectID);
         return;
       }
-      const next: Extract<AppView, { page: "report" }> = {
+      openRecentView("test", id, {
         page: "report",
         testId: id,
-        ...(projectID ? { projectId: projectID } : {}),
-      };
-      setGuardedView(next, () => {
-        void addRecent({
-          kind: "test",
-          id,
-          name: id,
-          route: viewToLocationHash(next),
-        }).then(reloadRecents);
+        ...projectScope(projectID),
       });
     },
-    [activeProject?.id, navigateToTest, reloadRecents, runReportEnabled, setGuardedView],
+    [activeProject?.id, navigateToTest, openRecentView, runReportEnabled],
   );
   const navigateToCommandCenter = useCallback(
     (id?: string, projectID = activeProject?.id) => {
       setGuardedView({
         page: "command-center",
         ...(id ? { testId: id } : {}),
-        ...(projectID ? { projectId: projectID } : {}),
+        ...projectScope(projectID),
         // Switching runs inside Command Center keeps the analysis view open.
         ...(id && viewRef.current.page === "command-center" && viewRef.current.ccView ? { ccView: viewRef.current.ccView } : {}),
       });
@@ -2397,12 +2510,12 @@ function AppShell({
     void testApi.getTest(id).then(test => {
       if (request !== openRunRequestRef.current || sourceView !== viewRef.current) return;
       const status = testStatusesRef.current[id] || test.status;
-      if (["COMPLETE", "FAILED", "ABORTED"].includes(status)) openCompletedRun(id, projectID);
-      else navigateToTest(id, undefined, projectID);
+      if (isCompletedTestStatus(status)) openCompletedRun(id, projectID);
+      else navigateToCommandCenter(id, projectID);
     }).catch(() => {
-      if (request === openRunRequestRef.current && sourceView === viewRef.current) navigateToTest(id, undefined, projectID);
+      if (request === openRunRequestRef.current && sourceView === viewRef.current) navigateToCommandCenter(id, projectID);
     });
-  }, [activeProject?.id, navigateToTest, openCompletedRun, testApi]);
+  }, [activeProject?.id, navigateToCommandCenter, openCompletedRun, testApi]);
   const terminalRouteStatus = routeTestScopeResolution?.key === routeTestScopeKey
     ? testStatuses[routeTestID || ""] || routeTestScopeResolution?.test?.status || ""
     : "";
@@ -2418,24 +2531,29 @@ function AppShell({
   }, [view, terminalRouteStatus, routeAssetScopeBlocked, runReportEnabled, runGuarded]);
   const activePage = navPageForAppView(view);
 
-  const navigateToScriptEdit = (scriptId: string, projectID = activeProject?.id) => {
-    const next: Extract<AppView, { page: "scripts" }> = {
+  const navigateToScriptEdit = (scriptId: string, projectID = activeProject?.id, returnTo?: string) =>
+    openRecentView("script", scriptId, {
       page: "scripts",
       mode: "edit",
       scriptId,
-      ...(projectID ? { projectId: projectID } : {}),
-    };
-    setGuardedView(next, () => {
-      void addRecent({
-        kind: "script",
-        id: scriptId,
-        name: scriptId,
-        route: viewToLocationHash(next),
-      }).then(reloadRecents);
+      ...(returnTo ? { returnTo } : {}),
+      ...projectScope(projectID),
     });
-  };
-  const navigateToScenarioBuilder = () =>
-    setGuardedView({ page: "tests", scenarioView: "builder" });
+  const navigateToScenario = (
+    scenarioView: "builder" | "inspect",
+    scenarioId?: string,
+    projectID = activeProject?.id,
+    returnTo?: string,
+  ) =>
+    setGuardedView({
+      page: "tests",
+      scenarioView,
+      ...(scenarioId ? { scenarioId } : {}),
+      ...(returnTo ? { returnTo } : {}),
+      ...projectScope(projectID),
+    });
+  const navigateToScenarioInspect = (scenarioId: string, projectID?: string, returnTo?: string) =>
+    navigateToScenario("inspect", scenarioId, projectID, returnTo);
   const navigateToNewTestForScenario = (
     scenarioId: string,
     projectID = activeProject?.id,
@@ -2443,7 +2561,7 @@ function AppShell({
     setGuardedView({
       page: "new-test",
       scenarioId,
-      ...(projectID ? { projectId: projectID } : {}),
+      ...projectScope(projectID),
     });
   };
 
@@ -2457,7 +2575,8 @@ function AppShell({
   const navigateToMonitorCategory = useCallback(
     (categoryId: MonitorCategoryId) => {
       const categoryChanged = monitorCategoryForView(viewRef.current) !== categoryId;
-      setGuardedView(viewForMonitorCategory(categoryId), () => {
+      const currentReturnTo = viewRef.current.page === "monitoring" ? viewRef.current.returnTo : undefined;
+      setGuardedView(viewForMonitorCategory(categoryId, currentReturnTo), () => {
         if (categoryChanged) suppressNextMonitorRouteFocusRef.current = true;
       });
     },
@@ -2708,6 +2827,40 @@ function AppShell({
     [],
   );
 
+  // A link into a script's data names a dataset or parameter once: when ScriptsPage
+  // reports it has taken the target, the address drops it (as a replace), so the same
+  // link can be followed again and a refresh does not jump back to it.
+  // The strip waits until this commit's route sync has run, touches only the view that
+  // still carries this target, and has the route sync replace the current history
+  // entry (by hash), so it never adds an entry: Back leaves the script.
+  const focusStripTimers = useRef(new Set<number>());
+  useEffect(() => {
+    const timers = focusStripTimers.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+  const handleScriptFocusTargetTaken = useCallback((target: { scriptId: string; dataSource?: string; parameter?: string }) => {
+    const timer = window.setTimeout(() => {
+      focusStripTimers.current.delete(timer);
+      setView((current) => {
+        if (
+          current.page !== "scripts" ||
+          current.scriptId !== target.scriptId ||
+          (current.scriptDataSource || "") !== (target.dataSource || "") ||
+          (current.scriptParameter || "") !== (target.parameter || "")
+        ) return current;
+        const withoutFocus = { ...current };
+        delete withoutFocus.scriptDataSource;
+        delete withoutFocus.scriptParameter;
+        replaceRouteTargetHash.current = viewToLocationHash(withoutFocus);
+        return withoutFocus;
+      });
+    }, 0);
+    focusStripTimers.current.add(timer);
+  }, []);
+
   const activeProjectIdRef = useRef(activeProject?.id);
   activeProjectIdRef.current = activeProject?.id;
 
@@ -2728,13 +2881,28 @@ function AppShell({
         needsProjectScope && effectiveProjectId && !scope.projectId
           ? { ...scope, projectId: effectiveProjectId }
           : scope;
-      const expectedNext = scenarioRouteForAuthoringState(route, resolvedScope);
+      const expectedReturnTo =
+        route.view === "builder" || route.view === "inspect"
+          ? baseView.returnTo
+          : undefined;
+      const expectedNext = {
+        ...scenarioRouteForAuthoringState(route, resolvedScope),
+        ...(expectedReturnTo ? { returnTo: expectedReturnTo } : {}),
+      };
       const expectedNextHash = viewToLocationHash(expectedNext);
       const baseHash = viewToLocationHash(baseView);
       const nextScenarioId =
         route.view === "builder" || route.view === "inspect" ? route.scenarioId?.trim() : undefined;
+      const nextDraftId =
+        route.view === "builder" && !nextScenarioId
+          ? route.scenarioDraftId?.trim()
+          : undefined;
       if (nextScenarioId && effectiveProjectId) {
         const key = `scenario:${nextScenarioId}:${effectiveProjectId}`;
+        verifiedInPageScopedAssetKeyRef.current = key;
+        setScopedRouteScopeResolution({ key, status: "resolved" });
+      } else if (nextDraftId && effectiveProjectId) {
+        const key = `scenario-draft:${nextDraftId}:${effectiveProjectId}`;
         verifiedInPageScopedAssetKeyRef.current = key;
         setScopedRouteScopeResolution({ key, status: "resolved" });
       }
@@ -2766,7 +2934,14 @@ function AppShell({
           needsProjectScope && effectiveProjectId && !currentScope.projectId
             ? { ...currentScope, projectId: effectiveProjectId }
             : currentScope;
-        const next = scenarioRouteForAuthoringState(route, currentResolvedScope);
+        const nextReturnTo =
+          route.view === "builder" || route.view === "inspect"
+            ? current.returnTo
+            : undefined;
+        const next = {
+          ...scenarioRouteForAuthoringState(route, currentResolvedScope),
+          ...(nextReturnTo ? { returnTo: nextReturnTo } : {}),
+        };
         return viewToLocationHash(current) === viewToLocationHash(next)
           ? current
           : next;
@@ -3117,9 +3292,11 @@ function AppShell({
     }
   }, [view]);
 
+  const currentRouteHash = viewToLocationHash(view);
+
   useDesktopRoutePersistence({
     enabled: desktopSurface,
-    route: viewToLocationHash(view),
+    route: currentRouteHash,
     restoreRoute: useCallback(
       (route) => setGuardedView(parseAppViewFromHash(route), undefined, {
         preserveUnscopedWorkspace: true,
@@ -3532,7 +3709,8 @@ function AppShell({
     && ((view.page === "scripts" && (scriptsTopbarState?.subView === "edit" || scriptsTopbarState?.subView === "create")) || (view.page === "tests" && scenarioScriptWorkflow))
     ? activeTopbarContribution.titleNode
     : undefined;
-  const taskHelpHash = view.page === "tests" && scenarioScriptWorkflow ? "#/docs?guide=user-guide&article=authoring" : contextualHelpHash(view, view.page === "scripts" ? scriptsTopbarState?.subView : undefined);
+  const rawTaskHelpHash = view.page === "tests" && scenarioScriptWorkflow ? "#/docs?guide=user-guide&article=authoring" : contextualHelpHash(view, view.page === "scripts" ? scriptsTopbarState?.subView : undefined);
+  const taskHelpHash = rawTaskHelpHash ? preserveWorkspaceScopeHref(rawTaskHelpHash, currentRouteHash) : undefined;
   const showTopbarClientDownloads = shouldShowTopbarClientDownloads(view);
   const mainContentClassName = `main-content topbar-title-mode page-${view.page}`;
   // Adding the active projectId onto an unscoped #/tests boundary (on Edit,
@@ -3617,13 +3795,29 @@ function AppShell({
           ...(view.page === "access" ? { accessView: undefined } : {}),
           // Report sections/lenses belong to the same run. Keep focus and population
           // selection while their controlled route props update inside that page.
-          ...(view.page === "report" ? { section: undefined, lens: undefined, compare: undefined } : {}),
+          ...(view.page === "report" ? {
+            section: undefined,
+            lens: undefined,
+            compare: undefined,
+            comparisonId: undefined,
+            transaction: undefined,
+            population: undefined,
+            focus: undefined,
+            analysis: undefined,
+            rev: undefined,
+            hypothesis: undefined,
+            window: undefined,
+            // What the reader looks at changes with every graph, zoom and sort.
+            reportViewQuery: undefined,
+          } : {}),
           // Workspace tabs of a run switch in place; re-keying remounted the run page
           // behind a loading fallback and moved keyboard focus off the tab list.
           ...(view.page === "test" ? { tab: undefined } : {}),
           ...(view.page === "activity" ? { activityQuery: undefined } : {}),
+          ...(view.page === "results" ? { resultsQuery: undefined } : {}),
           // Command Center analysis views switch in place.
           ...(view.page === "command-center" ? { ccView: undefined } : {}),
+          ...("returnTo" in view ? { returnTo: undefined } : {}),
           applicationId: undefined,
           releaseId: undefined,
         };
@@ -3870,6 +4064,7 @@ function AppShell({
               {topbarSecondaryActions.length > 0 && (
                 <div
                   className="topbar-action-group secondary"
+                  role="group"
                   aria-label="Contextual secondary actions"
                 >
                   {topbarSecondaryActions.map(action => <TopbarActionButton key={action.id} action={action} />)}
@@ -3878,6 +4073,7 @@ function AppShell({
               {topbarPrimaryActions.length > 0 && (
                 <div
                   className="topbar-action-group primary"
+                  role="group"
                   aria-label="Contextual primary actions"
                 >
                   {topbarPrimaryActions.map(action => <TopbarActionButton key={action.id} action={action} />)}
@@ -3895,7 +4091,13 @@ function AppShell({
                   </Suspense>
                 </LazyLoadBoundary>
               )}
-              {showTopbarClientDownloads && <ClientDownloadsMenu />}
+              {showTopbarClientDownloads && (
+                <LazyLoadBoundary title="The client downloads menu could not be loaded.">
+                  <Suspense fallback={null}>
+                    <ClientDownloadsMenu />
+                  </Suspense>
+                </LazyLoadBoundary>
+              )}
               <DeploymentBanner />
               <ThemeToggle theme={theme} onThemeChange={setTheme} />
 
@@ -4019,7 +4221,8 @@ function AppShell({
                       >
                         {recoverableRouteAsset.kind === "script"
                           ? "Open script library"
-                          : recoverableRouteAsset.kind === "scenario"
+                          : recoverableRouteAsset.kind === "scenario" ||
+                              recoverableRouteAsset.kind === "scenario-draft"
                             ? "Open scenario library"
                             : "Open Results"}
                       </button>
@@ -4037,7 +4240,7 @@ function AppShell({
                   runningTests={activeTopbarRuns}
                   onQuickAction={handleDesktopQuickAction}
                   onOpenRecent={handleOpenRecent}
-                  onOpenRun={navigateToTest}
+                  onOpenRun={openRun}
                   onTogglePin={handleTogglePin}
                   onClearRecents={handleClearRecents}
                   onReveal={handleRevealFolder}
@@ -4053,7 +4256,7 @@ function AppShell({
                   onSelectTest={openRun}
                   onOpenTestArchive={openCompletedRun}
                   onOpenAnalysisReport={runReportEnabled ? (id, context) => setGuardedView({page: "report", testId: id, lens: "engineer", section: "performance", ...context, ...reportProjectScope}) : undefined}
-                  onOpenRootCause={runReportEnabled ? (id, rootCause) => setGuardedView({page: "report", testId: id, section: "diagnostics", ...(rootCause.analysis ? {analysis: rootCause.analysis} : {}), ...(rootCause.hypothesis ? {hypothesis: rootCause.hypothesis} : {focus: "root-cause"}), ...reportProjectScope}) : undefined}
+                  onOpenRootCause={runReportEnabled ? (id, rootCause) => setGuardedView({page: "report", testId: id, section: "time", ...(rootCause.analysis ? {analysis: rootCause.analysis} : {}), ...(rootCause.hypothesis ? {hypothesis: rootCause.hypothesis} : {focus: "root-cause"}), ...reportProjectScope}) : undefined}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onNavigate={handleNavigate}
                   snapshotAudience={snapshotAudience}
@@ -4070,6 +4273,7 @@ function AppShell({
                   runControlsReadOnlyReason={effectiveAccessReady && !canManageTests ? "Your role in this project can watch this run but not control it. A project editor or admin can pause, stop or adjust it." : undefined}
                   runViewMemory={commandRunViewMemory.current}
                   testId={commandCenterTestId}
+                  currentHash={currentRouteHash}
                   active={view.page === "command-center"}
                   history={commandCenterTestId ? metricsHistory[commandCenterTestId] || [] : []}
                   statusOverride={
@@ -4091,12 +4295,15 @@ function AppShell({
                   }}
                   thresholdAlerts={thresholdAlerts}
                   onAcknowledgeThresholdAlert={acknowledgeThresholdAlertByKey}
-                  onOpenExecution={id => {
-                    setDetailsOrigin({ testId: id, projectId: activeProject?.id, routeKey: routeBoundaryKey });
+                  onOpenExecution={(id, focusTarget) => {
+                    writeDetailsOriginRunId(id);
+                    setDetailsOrigin({ testId: id, projectId: activeProject?.id, routeKey: routeBoundaryKey, ...(focusTarget ? { focusTarget } : {}) });
                     navigateToTest(id, "overview");
                   }}
+                  onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
                   onOpenArchive={openCompletedRun}
-                  onOpenRootCause={runReportEnabled ? id => setGuardedView({page: "report", testId: id, section: "diagnostics", focus: "root-cause", ...reportProjectScope}) : undefined}
+                  onOpenRootCause={runReportEnabled ? id => setGuardedView({page: "report", testId: id, section: "time", focus: "root-cause", ...reportProjectScope}) : undefined}
                   onOpenResults={() => handleNavigate("results")}
                 />
                 </div>
@@ -4109,7 +4316,9 @@ function AppShell({
                   initialView={view.scenarioView}
                   initialScenarioId={view.scenarioId}
                   initialScenarioStep={view.scenarioStep}
+                  initialScenarioRunTab={view.scenarioRunTab}
                   initialScenarioDraftId={view.scenarioDraftId}
+                  returnTo={view.returnTo}
                   effectiveAccessResources={visibleEffectiveAccessResources}
                   effectiveAccessLoaded={!effectiveAccessChecking}
                   effectiveAccessError={effectiveAccessError}
@@ -4136,20 +4345,29 @@ function AppShell({
                       ? view.prefillStartLocal
                       : undefined
                   }
+                  effectiveAccessResources={visibleEffectiveAccessResources}
+                  effectiveAccessLoaded={!effectiveAccessChecking}
+                  effectiveAccessError={effectiveAccessError}
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onCreateRelease={createAndSelectRelease}
-                  onOpenScenarioBuilder={navigateToScenarioBuilder}
+                  onOpenScenarioBuilder={(sid, ret) => navigateToScenario("builder", sid, activeProject?.id, ret)}
                 />
               )}
               {view.page === "test" && !routeAssetScopeBlocked && (
                 <TestExecution
                   canManageTests={canManageTests}
+                  runReportEnabled={runReportEnabled}
                   testId={view.testId}
+                  currentHash={currentRouteHash}
                   history={metricsHistory[view.testId] || []}
                   initialWorkspaceTabId={view.tab}
+                  fromCommandCenter={retainedCommandCenter || readDetailsOriginRunId() === view.testId}
+                  focusTarget={retainedCommandCenter ? detailsOrigin?.focusTarget ?? null : null}
+                  onFocusTargetHandled={() => setDetailsOrigin(current => current?.focusTarget ? { ...current, focusTarget: undefined } : current)}
                   onBack={navigateBackFromTest}
                   onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
                   onWorkspaceTabChange={handleTestWorkspaceTabChange}
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}
@@ -4169,24 +4387,46 @@ function AppShell({
                   initialTransaction={view.transaction}
                   initialPopulation={view.population}
                   initialRootCause={{ analysis: view.analysis, rev: view.rev, hypothesis: view.hypothesis, window: view.window }}
+                  viewQuery={view.reportViewQuery}
+                  onViewQueryChange={(testId, reportViewQuery) =>
+                    // What the reader looks at is not a navigation: it never
+                    // asks about unsaved work, and it replaces the entry.
+                    setView((current) => {
+                      if (current.page !== "report" || current.testId !== testId || (current.reportViewQuery || "") === reportViewQuery) return current;
+                      const updated = { ...current };
+                      if (reportViewQuery) updated.reportViewQuery = reportViewQuery;
+                      else delete updated.reportViewQuery;
+                      replaceRouteTargetHash.current = viewToLocationHash(updated);
+                      return updated;
+                    })
+                  }
                   statusOverride={testStatuses[view.testId]}
                   onOpenCommandCenter={navigateToCommandCenter}
+                  onBack={() =>
+                    setGuardedView(
+                      mergeAppViewWithWorkspace(
+                        { page: "results", ...(lastResultsQueryRef.current ? { resultsQuery: lastResultsQueryRef.current } : {}) },
+                        currentWorkspaceScope,
+                      ),
+                    )
+                  }
+                  onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
+                  currentHash={currentRouteHash}
                   onNavigateReport={(next) =>
-                    setGuardedView({
-                      page: "report",
-                      testId: view.testId,
-                      ...(view.comparisonId ? {comparisonId: view.comparisonId} : {}),
-                      ...(view.transaction ? {transaction: view.transaction} : {}),
-                      ...(view.population ? {population: view.population} : {}),
-                      ...(view.analysis ? {analysis: view.analysis} : {}),
-                      ...(view.rev ? {rev: view.rev} : {}),
-                      ...(view.hypothesis ? {hypothesis: view.hypothesis} : {}),
-                      ...(view.window ? {window: view.window} : {}),
-                      ...(view.projectId ? { projectId: view.projectId } : {}),
-                      ...(view.applicationId ? { applicationId: view.applicationId } : {}),
-                      ...(view.releaseId ? { releaseId: view.releaseId } : {}),
-                      ...next,
-                    })
+                    setGuardedView((current) => {
+                      if (current.page !== "report") return current;
+                      const updated: AppView = {
+                        ...current,
+                        ...next,
+                      };
+                      for (const [key, value] of Object.entries(updated)) {
+                        if (value === undefined) {
+                          delete (updated as unknown as Record<string, unknown>)[key];
+                        }
+                      }
+                      return updated;
+                    }, undefined, { replace: true })
                   }
                 />
               )}
@@ -4201,6 +4441,10 @@ function AppShell({
                   initialEditId={view.scriptId}
                   initialWorkspace={view.scriptWorkspace}
                   initialEditTab={view.scriptTab}
+                  initialFocusedDataSourceName={view.scriptDataSource}
+                  initialFocusedParameterName={view.scriptParameter}
+                  onFocusTargetTaken={handleScriptFocusTargetTaken}
+                  returnTo={view.returnTo}
                   nativeImportRequest={nativeImportRequest}
                   onNativeImportRequestHandled={() =>
                     setNativeImportRequest(null)
@@ -4218,10 +4462,25 @@ function AppShell({
                   onOpenCommandCenter={navigateToCommandCenter}
                   onOpenTestArchive={navigateToTestArchive}
                   onOpenReport={runReportEnabled ? navigateToRunReport : undefined}
+                  onOpenBaselineComparison={runReportEnabled ? (id: string, baselineIds?: string[]) => setGuardedView(
+                    mergeAppViewWithWorkspace(
+                      { page: "report", testId: id, section: "comparison", ...(baselineIds?.length ? { compare: baselineIds.slice(0, 5).join(",") } : {}) },
+                      currentWorkspaceScope,
+                    ),
+                  ) : undefined}
+                  onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
                   onNavigate={handleNavigate}
+                  query={view.resultsQuery}
+                  onQueryChange={handleResultsQueryChange}
+                  currentHash={currentRouteHash}
                   activeApplication={activeApplication}
                   activeRelease={activeRelease}
                   activeProjectName={activeProject?.name}
+                  canManageTests={canManageTests}
+                  canManageProjects={canManageProjects}
+                  canManageSystem={canManageSystem}
+                  canOpenAdminSettingsPage={canOpenAdminSettingsPage}
                 />
               )}
               {!routeAssetScopeBlocked &&
@@ -4241,6 +4500,7 @@ function AppShell({
                   onScheduleForDate={navigateToScheduleForDate}
                   activeCategoryId={monitorCategoryForView(view)}
                   onCategoryChange={navigateToMonitorCategory}
+                  returnTo={view.page === "monitoring" ? view.returnTo : undefined}
                   currentHash={currentViewHash}
                   fleetEventSignal={fleetEventSignal}
                 />
@@ -4276,6 +4536,11 @@ function AppShell({
                   canManageRepository={canManageRepository}
                   canManageProjects={canManageRepositoryProjects}
                   canManageReleases={canManageRepositoryReleases}
+                  canDeleteProjects={canManageProjects}
+                  canManageScripts={sharedAssetsPermissions.manageScripts}
+                  canManageTests={canManageTests}
+                  canManageDataPools={sharedAssetsPermissions.manageDataPools}
+                  canOpenAdminSettingsPage={canOpenAdminSettingsPage}
                   onDomainChange={handleSidebarDomainChange}
                   onProjectSelect={handleSidebarProjectChange}
                   onRepositoryRefresh={refreshRepository}
@@ -4313,6 +4578,7 @@ function AppShell({
                   canViewAudit={canViewAudit}
                   canManageProjects={canManageProjects}
                   effectiveAccessLoading={effectiveAccessChecking}
+                  returnTo={viewReturnTo}
                   currentHash={currentViewHash}
                   summaryCounts={accessSummaryCounts}
                   onCountsChange={handleAccessCountsChange}
@@ -4362,7 +4628,7 @@ function AppShell({
                   onDomainsRefresh={refreshDomains}
                   onProjectUpdate={updateOuterProject}
                 /> : view.page === "settings"
-                  ? <UserSettingsPage destinationId={view.setting} onDestinationChange={setting => setGuardedView({ page: "settings", setting })} theme={theme} onThemeChange={setTheme} authStatus={authStatus} />
+                  ? <UserSettingsPage destinationId={view.setting} returnTo={view.returnTo} onDestinationChange={setting => setGuardedView({ page: "settings", setting, returnTo: view.returnTo })} theme={theme} onThemeChange={setTheme} authStatus={authStatus} />
                   : <p className="page" role="status">Checking access…</p>
               )}
             </Suspense>

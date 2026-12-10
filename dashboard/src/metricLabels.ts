@@ -26,6 +26,7 @@ export const METRIC_LABELS = {
   p99: { label: 'P99', unit: 'ms' },
   tps: { label: 'TPS', unit: '' },
   errorRate: { label: 'Error rate', unit: '%' },
+  slaMisses: { label: 'SLA misses', unit: '%' },
   vusers: { label: 'VUsers', unit: '' },
   ttft: { label: 'TTFT', unit: 'ms' },
   tpot: { label: 'TPOT', unit: 'ms/tok' },
@@ -33,6 +34,17 @@ export const METRIC_LABELS = {
   outputTokensPerSec: { label: 'Output tok/s', unit: 'tok/s' },
   inputTokensPerSec: { label: 'Input tok/s', unit: 'tok/s' },
   goodput: { label: 'Goodput', unit: '%' },
+  routeLatency: { label: 'Route latency', unit: 'ms' },
+  routeJitter: { label: 'Route jitter', unit: 'ms' },
+  probeSuccessRate: { label: 'Route probe success rate', unit: '%' },
+  controllerLoadScore: { label: 'Load score', unit: '%' },
+  controllerCpu: { label: 'CPU', unit: '%' },
+  controllerMemory: { label: 'Memory', unit: '%' },
+  controllerDbPool: { label: 'DB pool', unit: '%' },
+  controllerFanoutLag: { label: 'Fan-out lag', unit: '%' },
+  controllerWebsocketClients: { label: 'WebSocket clients', unit: '%' },
+  controllerMetricStreams: { label: 'Metric streams', unit: '%' },
+  controllerSessions: { label: 'Hosted sessions', unit: '%' },
 } as const
 
 export type MetricLabelId = keyof typeof METRIC_LABELS

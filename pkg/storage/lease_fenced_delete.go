@@ -32,3 +32,7 @@ func validateLeaseFencedDelete(leaseName, leaseOwnerID string) (string, string, 
 func activeTestStatusForDeletion(status string) bool {
 	return runcontract.LoadGeneratingRunStatuses.Contains(status)
 }
+
+func terminalTestStatusForDeletion(status string) bool {
+	return runcontract.TerminalRunStatuses.Contains(status)
+}

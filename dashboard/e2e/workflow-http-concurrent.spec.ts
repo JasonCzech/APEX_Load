@@ -369,7 +369,7 @@ test('runtime evidence unavailability hides stale DTO detail, history and export
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
   await page.locator('.topbar-debug-action-run').click()
   await page.getByRole('menuitem', { name: 'Run a single iteration', exact: true }).click()
-  await page.getByRole('tab', { name: 'Live Variables', exact: true }).click()
+  await page.getByRole('tab', { name: 'Live variables', exact: true }).click()
   const watches = page.getByRole('region', { name: 'Variable watches', exact: true })
   await expect(watches.getByRole('combobox', { name: 'Values at', exact: true })).toHaveValue('current')
   await expect(watches).toContainText('Current state unavailable: not paused.')

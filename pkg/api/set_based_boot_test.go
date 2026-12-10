@@ -50,7 +50,9 @@ var setBasedBootEpoch = time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 // archive catalog row on every other one) and scenarios (two ordered scripts
 // and two data-pool bindings each). With mixed it adds active runs with a
 // history window, a legacy-history run, a run without history, a run past
-// the window, and a scenario with schedules and no bindings.
+// the window, and a scenario with schedules and no bindings. Each finished
+// run records the terminal summary a controller writes when it fails an
+// interrupted run: its newest stored point (WP5.3).
 func seedSetBasedBootStore(t *testing.T, store *storage.SQLiteStore, seed bootSeed) {
 	t.Helper()
 	saveRun := func(id, status string, index int) {
@@ -78,6 +80,24 @@ func seedSetBasedBootStore(t *testing.T, store *storage.SQLiteStore, seed bootSe
 			}
 		}
 	}
+	// finishRun records a finished run's terminal summary, built from its
+	// newest stored point, as the terminal write records it.
+	summarizer := &TestRunner{historyStore: store}
+	finishRun := func(id string) {
+		t.Helper()
+		summary, err := summarizer.storedTerminalRunSummaryJSON(id)
+		if err != nil {
+			t.Fatalf("summarize %s: %v", id, err)
+		}
+		record, err := store.GetTest(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record.TerminalSummaryJSON = summary
+		if err := store.SaveTest(record); err != nil {
+			t.Fatalf("SaveTest(%s) with its summary: %v", id, err)
+		}
+	}
 	saveArchive := func(id string, index int) {
 		t.Helper()
 		created := setBasedBootEpoch.Add(time.Duration(index) * time.Hour)
@@ -92,6 +112,7 @@ func seedSetBasedBootStore(t *testing.T, store *storage.SQLiteStore, seed bootSe
 		id := fmt.Sprintf("boot-run-%04d", index)
 		saveRun(id, []string{"COMPLETE", "FAILED", "ABORTED"}[index%3], index)
 		saveHistory(id, 1)
+		finishRun(id)
 		if index%2 == 0 {
 			saveArchive(id, index)
 		}
@@ -105,10 +126,13 @@ func seedSetBasedBootStore(t *testing.T, store *storage.SQLiteStore, seed bootSe
 		saveHistory("boot-active-paused", 3)
 		saveRun("boot-finished-many", "COMPLETE", base+4)
 		saveHistory("boot-finished-many", 9)
+		finishRun("boot-finished-many")
 		saveArchive("boot-finished-many", base+4)
 		saveRun("boot-finished-none", "FAILED", base+5)
+		finishRun("boot-finished-none")
 		saveRun("boot-finished-legacy", "COMPLETE", base+6)
 		saveLegacyHistoryForBootTest(t, store, "boot-finished-legacy", 4)
+		finishRun("boot-finished-legacy")
 	}
 
 	if err := store.SaveScript(&dsl.Script{ID: "boot-script-a", Name: "Login", Protocol: "http", ProjectID: storage.DefaultProjectID}); err != nil {
@@ -177,6 +201,16 @@ func countBootStatements(t *testing.T, run func()) map[string]int {
 		if event.Operation != storage.QueryOperationQuery && event.Operation != storage.QueryOperationQueryRow {
 			return
 		}
+		// The observer is process-wide: background loops of other tests'
+		// servers (analysis import recovery and the like) are not this boot.
+		// The runtime-credential recovery sweep is a timer of every runner
+		// (this test's earlier ones and other tests' that were never shut
+		// down); it fires whenever it is due, so it lands in a measurement by
+		// chance (a larger seed measures longer). It is one statement per
+		// sweep, independent of the run count.
+		if strings.Contains(event.Statement, "analysis_") || strings.Contains(event.Statement, "runtime_secret_provisioning_attempts") {
+			return
+		}
 		mu.Lock()
 		counts[event.Statement]++
 		mu.Unlock()
@@ -227,11 +261,14 @@ func measureBootStatements(t *testing.T, open func(*testing.T) *storage.SQLiteSt
 	store := open(t)
 	seedSetBasedBootStore(t, store, seed)
 	// A first boot settles any startup backfill or repair, so the measured
-	// boot reads a current database.
-	_ = bootFollower(wrap(store), store)
+	// boot reads a current database. Its background recovery sweep is
+	// stopped so it cannot fire inside the measurements.
+	warmup := bootFollower(wrap(store), store)
+	warmup.stopRuntimeOverrideSecretAttemptReconciliation()
 	var runner *TestRunner
 	counts := bootStatementCounts{}
 	counts.boot = countBootStatements(t, func() { runner = bootFollower(wrap(store), store) })
+	runner.stopRuntimeOverrideSecretAttemptReconciliation()
 	runner.mu.Lock()
 	runner.tests = map[string]*ManagedTest{}
 	runner.mu.Unlock()
@@ -263,9 +300,10 @@ func exerciseBootQueryCountIsIndependentOfRunCount(t *testing.T, open func(*test
 	const mixedRuns = 6
 	smallCounts := measureBootStatements(t, open, setBased, bootSeed{finishedRuns: small, mixed: true})
 	largeCounts := measureBootStatements(t, open, setBased, bootSeed{finishedRuns: large, mixed: true})
-	// Each further batch of runs reads its newest history points and its
-	// archive catalog rows: two statements.
-	const perBatch = 2
+	// Each further batch of finished runs reads its archive catalog rows: one
+	// statement. A finished run reads no history (its summary is in its row),
+	// so only the batch holding the unfinished runs reads newest points.
+	const perBatch = 1
 	extraBatches := batchesOf(large+mixedRuns) - batchesOf(small+mixedRuns)
 	for _, phase := range []struct {
 		name         string
@@ -452,9 +490,9 @@ func exerciseSetBasedBootAndReloadMatchPerRowReads(t *testing.T, store *storage.
 	perRow, setBased := captureBootedState(perRowRunner), captureBootedState(setBasedRunner)
 	assertBootedStatesEqual(t, "boot", perRow, setBased)
 
-	// Every branch was loaded: a typed window for an active run, the newest
-	// point of a finished run with several, the legacy fallback, and the
-	// scenario parts in order.
+	// Every branch was loaded: a typed window for an active run, the stored
+	// summary of a finished run with several points and of the legacy-history
+	// run, and the scenario parts in order.
 	if got := len(setBased.tests["boot-active-running"].History); got != 7 {
 		t.Fatalf("active run loaded %d history points, want its 7", got)
 	}
@@ -625,10 +663,16 @@ func TestStoredRunPrefetchHoldsAtMostOnePointPerRun(t *testing.T) {
 		}
 		withHistory += len(entries)
 	}
-	// Every run but the two active runs without rows and the finished run
-	// without history has a point.
-	if len(prefetch.newest) != len(records) || withHistory != len(records)-2 || prefetch.heldHistoryPoints() != withHistory {
-		t.Fatalf("prefetch covers %d of %d runs with %d points", len(prefetch.newest), len(records), withHistory)
+	// Only unfinished runs are covered, a finished run reads its summary from
+	// its row; every one but the queued run without rows has a point.
+	unfinished := 0
+	for _, record := range records {
+		if !isTerminalTestStatus(record.Status) {
+			unfinished++
+		}
+	}
+	if unfinished != 3 || len(prefetch.newest) != unfinished || withHistory != unfinished-1 || prefetch.heldHistoryPoints() != withHistory {
+		t.Fatalf("prefetch covers %d of %d unfinished runs with %d points", len(prefetch.newest), unfinished, withHistory)
 	}
 	if running := prefetch.newest["boot-active-running"]; len(running) != 1 {
 		t.Fatalf("active run's prefetched history = %d points, want only its newest", len(running))

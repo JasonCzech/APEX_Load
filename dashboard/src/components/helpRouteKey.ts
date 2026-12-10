@@ -1,6 +1,7 @@
 import { API_GUIDE_TOGGLE_OPTIONS, type HelpAreaID } from '../apiGuideNavigation'
+import { WORKSPACE_SCOPE_PARAMS, preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
-export const WORKSPACE_SCOPE_PARAMS = ['projectId', 'applicationId', 'releaseId'] as const
+export { WORKSPACE_SCOPE_PARAMS, preserveWorkspaceScopeHref }
 
 /** Maps a Help area identifier to its human-readable label (lazy-chunk-only). */
 export function helpAreaLabel(area: HelpAreaID): string {

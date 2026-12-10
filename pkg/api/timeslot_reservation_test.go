@@ -115,7 +115,7 @@ func TestManualStartUsesActualTimeForFutureCapacityTimeslot(t *testing.T) {
 			runner, store := storeBackedRunner(t)
 			futureStart := ceilToNextQuarterHour(time.Now().UTC().Add(time.Hour))
 			slotID := "future-slot-" + testCase.name
-			if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+			if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 				ID: slotID, ProjectID: "proj-a", StartAt: futureStart, EndAt: futureStart.Add(time.Hour),
 				ApprovalState:     "approved",
 				RequestedCapacity: &storage.CapacityReservationRequest{VUsers: reservedInt(100)},
@@ -198,7 +198,7 @@ func TestCreateTestTimeslotStrictRejects(t *testing.T) {
 			ts := approvedTimeslot(time.Now())
 			tc.mutate(ts)
 			saveReservationProjects(t, store, ts.ProjectID)
-			if err := store.SaveCapacityReservation(ts); err != nil {
+			if err := saveBoundReservationFixture(store, ts); err != nil {
 				t.Fatalf("save timeslot: %v", err)
 			}
 			tid := "ts-1"
@@ -240,7 +240,7 @@ func TestReservationAwareAdmissionBlocksOtherTenant(t *testing.T) {
 	now := time.Now()
 	// project-a holds an approved, bound timeslot reserving 8 of 10 generators.
 	saveReservationProjects(t, store, "project-a")
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: "ts-a", ProjectID: "project-a", StartAt: now.Add(-time.Hour), EndAt: now.Add(time.Hour),
 		ApprovalState: "approved", BoundTestID: reservedStr("a-test"),
 		RequestedCapacity: &storage.CapacityReservationRequest{Generators: reservedInt(8)},

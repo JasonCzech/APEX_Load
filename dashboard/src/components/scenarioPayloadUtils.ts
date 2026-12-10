@@ -1,3 +1,4 @@
+import { normalizeMetricSlaConfig } from './metricSlaModel'
 import type { JointEvidenceProjection } from '../types/jointEvidence'
 import type { RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
 import type { MonitorBinding } from '../types/runMonitoring'
@@ -113,7 +114,6 @@ type ScenarioUpsertPayloadInput = ScenarioPayloadInput & {
   name: string
   projectId?: string
   workloadShapeId?: string
-  dataPools?: ScenarioDataPoolBinding[]
   sourceScenarioId?: string
   /**
    * The editor discards the scenario's unusable stored runtime row: without
@@ -307,6 +307,8 @@ export function buildGoalConfigPayload(scenarioMode: ScenarioMode, goalConfig: G
   // their execution behavior; changing the workload must not erase the receipt.
   const payload: GoalConfig = {
     ...(goalConfig.monitor_rules !== undefined ? { monitor_rules: structuredClone(goalConfig.monitor_rules) } : {}),
+    // An explicit allow-list: without this entry metric SLAs would be dropped on save.
+    ...(normalizeMetricSlaConfig(goalConfig.metric_slas) ? { metric_slas: normalizeMetricSlaConfig(goalConfig.metric_slas) } : {}),
     ...(hasValue(goalConfig.transaction_response_time_sla_ms) ? { transaction_response_time_sla_ms: goalConfig.transaction_response_time_sla_ms } : {}),
     ...(hasValue(goalConfig.p95_latency_ms) ? { p95_latency_ms: goalConfig.p95_latency_ms } : {}),
     ...(hasValue(goalConfig.max_error_pct) ? { max_error_pct: goalConfig.max_error_pct } : {}),

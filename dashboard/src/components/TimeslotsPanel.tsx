@@ -485,7 +485,10 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
 
   return (
     <div className="pp-panel" data-monitor-help="monitoring.timeslots">
-      <nav aria-label="Schedule configuration"><a href={settingsHref('scheduling', currentHash)}>Schedule defaults</a> · <a href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a></nav>
+      <nav aria-label="Schedule configuration" className="settings-inline-actions timeslot-config-links">
+        <a className="related-link" href={settingsHref('scheduling', currentHash)}>Schedule defaults</a>
+        <a className="related-link" href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a>
+      </nav>
       <div className="pp-toolbar">
         <span className="pp-toolbar-title">
           {timeslots.length} reservation{timeslots.length === 1 ? '' : 's'} — scheduled capacity windows with approval. Standing allocations are managed separately in Settings.
@@ -510,7 +513,7 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
       ) : timeslots.length === 0 ? (
         <EmptyState title="No capacity reservations yet." hint="Reserve a future window of generator capacity for a planned run." />
       ) : (
-        <div className="pp-list">
+        <div className="pp-list" tabIndex={0} role="region" aria-label="Capacity reservations">
           {timeslots.map(slot => {
             const labels = slotLabels.get(slot.id) ?? {
               windowLabel: `${fmt(slot.start_at, slot.timezone)} → ${fmt(slot.end_at, slot.timezone)}`,
@@ -530,7 +533,7 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
                   {slot.requested_capacity?.generators ? <span>{slot.requested_capacity.generators} gen</span> : null}
                   {/* Pool names and settings are an administrator's; others see that the slot is pool-scoped. */}
                   {slot.requested_capacity?.pool_id ? canManage
-                    ? <a className="pp-pill pp-pill-muted" href={settingsHref('pools', currentHash, slot.requested_capacity.pool_id)}>pool: {poolName(slot.requested_capacity.pool_id)}</a>
+                    ? <a className="related-link" href={settingsHref('pools', currentHash, slot.requested_capacity.pool_id)}>Pool: {poolName(slot.requested_capacity.pool_id)}</a>
                     : <span className="pp-pill pp-pill-muted" title={`Fleet pool ${slot.requested_capacity.pool_id}`}>in a fleet pool</span> : null}
                   {slot.conflict_summary ? <span>{slot.conflict_summary}</span> : null}
                 </div>

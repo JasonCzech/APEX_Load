@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -76,16 +77,19 @@ type identityDrainableExecutionBackend interface {
 }
 
 type KubePodRef struct {
-	StatefulSetUID  string `json:"-"`
-	StatefulSetName string `json:"-"`
-	UID             string `json:"uid,omitempty"`
-	NodeName        string `json:"node_name,omitempty"`
-	Name            string `json:"name"`
-	Namespace       string `json:"namespace"`
-	IP              string `json:"ip,omitempty"`
-	Phase           string `json:"phase,omitempty"`
-	Ready           bool   `json:"ready"`
-	Terminating     bool   `json:"terminating"`
+	StatefulSetUID      string            `json:"-"`
+	StatefulSetName     string            `json:"-"`
+	OwnerReplicaSetUID  string            `json:"-"`
+	OwnerReplicaSetName string            `json:"-"`
+	UID                 string            `json:"uid,omitempty"`
+	NodeName            string            `json:"node_name,omitempty"`
+	Name                string            `json:"name"`
+	Namespace           string            `json:"namespace"`
+	IP                  string            `json:"ip,omitempty"`
+	Phase               string            `json:"phase,omitempty"`
+	Ready               bool              `json:"ready"`
+	Terminating         bool              `json:"terminating"`
+	Annotations         map[string]string `json:"-"`
 }
 
 type KubeRestarter interface {
@@ -336,7 +340,7 @@ func newRunArtifacts(tr *TestRunner, test *ManagedTest, saveRecord func(record *
 	if err != nil {
 		return nil, fmt.Errorf("persist initial archive provenance: %w", err)
 	}
-	recorder, err := newRunArchiveWriter(test, authoritativeInitial)
+	recorder, err := newRunArchiveWriterInRoot(tr.runnerArchiveRoot(), test, authoritativeInitial)
 	if err != nil {
 		return nil, err
 	}
@@ -393,6 +397,12 @@ func buildRunArchiveProvenance(tr *TestRunner, test *ManagedTest) RunArchiveProv
 		Thresholds:       settings.Thresholds,
 		CapacityPlanning: settings.CapacityPlanning,
 	}
+	if snapshot.initialArchiveProvenance == nil {
+		// Paths that never pass Start admission (compatibility stores, tests)
+		// have no receipt: resolve once here. A receipt without a freeze is a
+		// run admitted by an older binary and stays without metric SLAs.
+		provenance.MetricSLAs = freezeRunMetricSLAs(settings, snapshot.GoalConfig, time.Now())
+	}
 	backend := snapshot.executionBackend
 	if backend == nil {
 		backend = tr.getExecutionBackend()
@@ -433,6 +443,7 @@ func buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot *ManagedTest, incl
 		provenance.TelemetryPolicy = cloneTelemetryBudgetPolicy(snapshot.initialArchiveProvenance.TelemetryPolicy)
 		provenance.PolicyPins = cloneRunPolicyPins(snapshot.initialArchiveProvenance.PolicyPins)
 		provenance.TelemetryAcceptancePolicy = cloneTelemetryAcceptancePolicySnapshot(snapshot.initialArchiveProvenance.TelemetryAcceptancePolicy)
+		provenance.MetricSLAs = analysis.CloneRunMetricSLAFreeze(snapshot.initialArchiveProvenance.MetricSLAs)
 	}
 	provenance.BrowserAuthoredSources = browserAuthoredDefinitionsForGroups(snapshot.Groups)
 	provenance.ApplicationID = snapshot.ApplicationID
@@ -991,7 +1002,7 @@ func (a *runArtifacts) finalize(test *ManagedTest, finalStatus string, endTime t
 	// side effect. A crash after the local manifest commit is then recoverable by
 	// the orphan scanner without startup reconciliation rewriting the run FAILED.
 	if a.runner != nil && test != nil && archiveRecord != nil {
-		if err := a.runner.persistStoredTestStatus(test.ID, test.executionFence, finalStatus, &endTime, finalError); err != nil {
+		if err := a.runner.persistStoredTerminalTestStatusUnlocked(test, finalStatus, &endTime, finalError); err != nil {
 			if isStoredTestTransitionCancelled(err) {
 				// A deleted durable row is a tombstone. Keep the locally staged artifact
 				// unpublished and suppress every downstream terminal side effect.

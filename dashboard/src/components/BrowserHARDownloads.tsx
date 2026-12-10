@@ -31,11 +31,14 @@ export default function BrowserHARDownloads({ testID, list, listError = '', arch
     {!list ? archiveMissing ? <p role="note">This run's saved archive is not available yet (it may still be publishing), so its browser HARs cannot be listed yet.{onRetryList && <> <button type="button" className="btn btn-secondary btn-sm" onClick={onRetryList}>Check again</button></>}</p> : !listError && <p role="status">Loading browser HARs…</p> : <>
       {!list.can_download && <p role="status">Downloading a HAR needs {list.download_role} access to this project.</p>}
       {list.incomplete && <p>Some native HARs were not retained{list.omitted ? `: ${Object.entries(list.omitted).map(([reason, count]) => `${count} ${reason.replace(/_/g, ' ')}`).join(', ')}` : ''}.</p>}
-      <table className="tx-table"><thead><tr><th scope="col">HAR</th><th scope="col">Fidelity</th><th scope="col">Size</th><th scope="col">Download</th></tr></thead>
-        <tbody>{list.artifacts.map(item => <tr key={item.name}>
-          <td>{item.name}</td><td>{item.fidelity}</td><td>{item.available ? bytes(item.bytes) : `Unavailable (${(item.unavailable_reason || 'unknown').replace(/_/g, ' ')})`}</td>
-          <td><button type="button" className="btn btn-secondary btn-sm" disabled={!list.can_download || !item.available || busy !== ''} onClick={() => void run(item.name, () => downloadArchiveBrowserHAR(testID, item.name))}>{busy === item.name ? 'Downloading…' : `Download ${item.fidelity} HAR`}</button></td>
-        </tr>)}</tbody></table>
+      <div className="table-viewport-wrap">
+        <table className="tx-table" data-table-pagination="off"><thead><tr><th scope="col">HAR</th><th scope="col">Fidelity</th><th scope="col">Size</th><th scope="col">Download</th></tr></thead>
+          <tbody>{list.artifacts.map(item => <tr key={item.name}>
+            <td>{item.name}</td><td>{item.fidelity}</td><td>{item.available ? bytes(item.bytes) : `Unavailable (${(item.unavailable_reason || 'unknown').replace(/_/g, ' ')})`}</td>
+            <td><button type="button" className="btn btn-secondary btn-sm" disabled={!list.can_download || !item.available || busy !== ''} onClick={() => void run(item.name, () => downloadArchiveBrowserHAR(testID, item.name))}>{busy === item.name ? 'Downloading…' : `Download ${item.fidelity} HAR`}</button></td>
+          </tr>)}</tbody>
+        </table>
+      </div>
       {list.can_download && list.artifacts.some(item => item.fidelity === 'native') && <button type="button" className="btn btn-secondary btn-sm" disabled={busy !== ''} onClick={() => void run('zip', () => downloadArchiveWithHARs(testID))}>{busy === 'zip' ? 'Preparing archive…' : 'Download archive with native HARs'}</button>}
     </>}
   </section>

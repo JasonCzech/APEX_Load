@@ -562,7 +562,7 @@ func (e *projectSettingsError) Error() string {
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -738,8 +738,12 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 			archiveUnlocks[index]()
 		}
 	}()
-	if !s.runner.isExecutionLeader() {
-		writeError(w, http.StatusServiceUnavailable, errNotExecutionLeader.Error())
+	if !s.runner.isPrimaryExecutionLeader() {
+		if s.runner != nil && s.runner.isExecutionLeader() && s.runner.runnerExecutionSlot() != 0 {
+			writeOwnerSlotMismatchConflict(w, errPrimarySlotRequired.Error())
+			return
+		}
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	archiveRecords := make([]*storage.RunArchiveRecord, 0, len(archiveByTest))
@@ -754,7 +758,11 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	deleteResult, err := s.deleteProjectDurably(id)
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		if storage.IsGitHubScriptSyncBusy(err) {
@@ -795,6 +803,18 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		// stall unrelated internal work for this now-deleted project.
 		s.runner.endProjectDeletion(id)
 		runnerDeletionHeld = false
+	}
+	// Azure Key Vault and AWS Secrets Manager values are not deleted with the
+	// project (decision D3): record what was left in the provider, whatever
+	// the physical cleanup below reports.
+	if externalSecretCleanupRequired {
+		s.recordAuditEventWithProjectSnapshot(r, "project.external_secrets_retained", "retained", "project", id, id, domainID, map[string]any{
+			"external_secret_names":               externalSecretCleanupNames,
+			"external_secret_providers":           externalSecretCleanupProviders,
+			"external_secret_prefix":              externalSecretCleanupPrefix,
+			"external_application_secret_cleanup": applicationSecretCleanup,
+			"external_secret_discovery_complete":  externalSecretDiscoveryComplete,
+		})
 	}
 	s.clearProjectSourceSecretSessions(id)
 	cleanupErrors := make([]string, 0)
@@ -868,6 +888,9 @@ func (s *Server) deleteProjectDurably(id string) (storage.LeaseFencedDeleteResul
 	}()
 	if s == nil || s.store == nil {
 		return storage.LeaseFencedDeleteFenced, fmt.Errorf("project storage is not configured")
+	}
+	if s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		return storage.LeaseFencedDeleteFenced, errPrimarySlotRequired
 	}
 	if s.runner != nil && s.runner.durableExecutionFence {
 		leaseOwnerID := s.runner.currentExecutionFenceToken()

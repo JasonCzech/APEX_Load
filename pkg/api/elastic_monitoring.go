@@ -386,7 +386,7 @@ func (s *Server) ingestExpandedElasticBatch(ctx context.Context, job storage.Run
 	receipt := storage.MonitorBatchReceipt{JobID: job.ID, Sequence: sequence, Digest: digest, ArtifactKey: artifact, SampleCount: len(payload.Points), ReceivedAt: now}
 	name, owner, generation := "", "", uint64(0)
 	if job.Source.ExecutorMode == "direct" && s.runner.durableExecutionFence {
-		name, owner, generation = executionLeaseName, term.ownerID, term.generation
+		name, owner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 		if owner == "" || generation == 0 {
 			return errNotExecutionLeader
 		}

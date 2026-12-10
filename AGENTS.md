@@ -8,12 +8,12 @@ guidance, disabled by default), a React dashboard, and a Prometheus/Dynatrace te
 
 ## Architecture Overview
 - **Load Generators** (Go): VUsers are goroutines. Autoscaled Kubernetes targets use KEDA (typically min 2, configurable max); non-autoscaled local targets are static. Target: 10k VUsers/pod for HTTP (design target, not yet benchmarked).
-- **Test Controller** (Go): Orchestrates tests, distributes VUsers across generators, aggregates metrics via gRPC streams.
+- **Test Controller** (Go): Orchestrates tests, distributes VUsers across generators, aggregates metrics via gRPC streams; supports optional multi-controller horizontal scale-out (`APEXLOAD_CONTROLLER_SCALE_OUT=true`) with slot `0` primary, slot `1..N-1` worker execution leaders, and 1-hop authenticated peer forwarding.
 - **Assisted-Authoring Engine** (Go): Produces and repairs JSON DSL drafts from OpenAPI specs, HAR files, and recordings using a deterministic-local provider. The MCP server exposes these as agent tools in its `full` toolset (`APEXLOAD_MCP_TOOLSETS=full`); its default `agent` toolset is the curated, verdict-first result tools (see `mcp/README.md`). An optional AI agent (`openai_compatible`, `anthropic`, or `gemini`) for Runtime settings Q&A and server-validated setting proposals can be configured under **Settings → AI agent** (disabled by default, governed by `APEXLOAD_AI_*` policy, envelope-encrypted credentials via `pkg/keywrap`, and host-masked minimized config context; see [docs/swagger.yaml](docs/swagger.yaml) for routes).
 - **Dashboard** (React 18 + TypeScript + Recharts): Real-time WebSocket-fed monitoring.
 - **Telemetry**: Prometheus scrape + W3C `traceparent` propagation + Dynatrace event webhooks + opt-in OTLP traces for controller HTTP, test lifecycle/orchestration, sampled engine actions, and controller↔generator gRPC. Percentiles come from mergeable duration sketches (`engine.DurationSketch`), each within 0.5% of the value at its rank; t-digests are still sent and stored beside them for older peers and archives. OpenTelemetry metrics/log export is not implemented.
 - **Storage**: SQLite by default (`apexload.db`); PostgreSQL is an optional enterprise backend (via pgx). Live state is in-memory with optional Redis/Valkey for HA. Archives are written to the local filesystem; S3/Azure Blob/GCS are optional enterprise backends.
-- **Deployment**: Kustomize manifests for local/kind (`deployments/k8s/local*`), production on-prem (`deployments/k8s/onprem`: gRPC mTLS+token, TLS ingress, dedicated metrics port, PSA restricted, scoped network policies), production AKS (`deployments/k8s/aks`: workload identity, KEDA, ingress), and EKS (`deployments/k8s/eks`), each with `*-ha` and related overlays; Terraform IaC for the Azure stack (`deployments/azure/terraform`: AKS/ACR/PostgreSQL/Redis/Blob/Key Vault) and the AWS stack (`deployments/aws/terraform`: EKS/ECR/RDS/ElastiCache/S3/EFS/KMS). Generator fleet scales via KEDA + `dns://` headless-service discovery. Azure App Service uses the launcher in `deployments/azure/appservice/` with PostgreSQL and static generator targets. A Helm chart for Kubernetes/AKS enterprise installs lives in `deployments/helm/apexload`. (No operator/CRDs yet.) System administrators can additionally register N external clusters (generic Kubernetes via a ServiceAccount token, AKS via an Azure AD service principal) from the dashboard and set per-pool CPU/memory and node placement — see [docs/CLUSTERS_AND_CLOUD.md](docs/CLUSTERS_AND_CLOUD.md). Node reads for pool/zone discovery need the opt-in `deployments/k8s/aks/node-read.optional.yaml` ClusterRole; everything degrades gracefully without it.
+- **Deployment**: Kustomize manifests for local/kind (`deployments/k8s/local*`), production on-prem (`deployments/k8s/onprem`: gRPC mTLS+token, TLS ingress, dedicated metrics port, PSA restricted, scoped network policies), production AKS (`deployments/k8s/aks`: workload identity, KEDA, ingress), and EKS (`deployments/k8s/eks`), each with `*-ha`, `*-scaleout`, and related overlays; Terraform IaC for the Azure stack (`deployments/azure/terraform`: AKS/ACR/PostgreSQL/Redis/Blob/Key Vault) and the AWS stack (`deployments/aws/terraform`: EKS/ECR/RDS/ElastiCache/S3/EFS/KMS). Generator fleet scales via KEDA + `dns://` headless-service discovery. Azure App Service uses the launcher in `deployments/azure/appservice/` with PostgreSQL and static generator targets. A Helm chart for Kubernetes/AKS enterprise installs lives in `deployments/helm/apexload` (including `controller.scaleOut.*` for slot-partitioned scale-out). (No operator/CRDs yet.) System administrators can additionally register N external clusters (generic Kubernetes via a ServiceAccount token, AKS via an Azure AD service principal) from the dashboard and set per-pool CPU/memory and node placement — see [docs/CLUSTERS_AND_CLOUD.md](docs/CLUSTERS_AND_CLOUD.md). Node reads for pool/zone discovery need the opt-in `deployments/k8s/aks/node-read.optional.yaml` ClusterRole; everything degrades gracefully without it.
 
 ## Module Path
 `github.com/jasonczech/apexload`
@@ -38,6 +38,7 @@ cmd/
   swaggergen/    — Code generator for docs/swagger.yaml + docs/api-endpoint-catalog.json
   openapits/     — Code generator for the dashboard's TypeScript API contract from the OpenAPI document
   agentschemagen/ — Code generator for the agent-v1 contract schemas in docs/contracts/agent-v1
+  reportcatalog/ — Code generator for the dashboard's report block catalog and shared report vocabularies (`dashboard/src/types/generated/reportBlockCatalog.ts`) from `pkg/api/report_block_catalog.go`, regenerated by `go generate ./pkg/api`; `-check` exits non-zero when it is stale
   webcoverage/   — Generator for the LoadRunner import coverage docs (`docs/LOADRUNNER_COVERAGE.md`)
   storeoverlay/  — Generator for pkg/api's test store overlays (`pkg/api/store_overlay_test.go`)
 pkg/
@@ -207,6 +208,13 @@ Use the dashboard Swagger page, `GET /api/v1/docs/swagger.yaml`, or
 `GET /api/v1/docs/endpoint-catalog` for the complete current route list. Repository prose should
 describe workflows and link to those generated artifacts instead of duplicating endpoint catalogs.
 
+Report builder routes (see [docs/REPORT_BUILDER_GUIDE.md](docs/REPORT_BUILDER_GUIDE.md)): definitions and
+project templates under `/api/v1/reports/definitions` (list is viewer, writes need project editor), the
+run's shared draft at `/api/v1/tests/{id}/report/draft` (CAS on `expected_revision`), the viewer-level
+`POST /api/v1/tests/{id}/report/compose` (definition + browser block snapshots → html/pdf/docx/pptx), and
+run-end template outputs at `/api/v1/tests/{id}/report/auto-outputs`. The GET report routes take
+`definition=` and answer with `X-Report-Not-Captured`.
+
 ## Testing Policy
 Before every build or full API test-suite run, pull the latest `main` into the
 task's working branch. In an isolated checkout, `git fetch origin main` followed
@@ -229,6 +237,79 @@ requirement — not optional. When adding or modifying code:
 - Test files live next to the code they test (e.g. `pkg/engine/metrics_test.go` tests `metrics.go`).
 - Use table-driven tests where multiple input/output combinations exist.
 - Do not mock internal packages unless required for isolation; prefer testing against real implementations.
+
+## Schema Changes
+The controller builds one baseline schema (version 100, `baseline`, with a per-dialect
+fingerprint in `schema_migrations`) in an empty database, opens a database already at the
+baseline, migrates one whose ledger is the baseline plus pending migrations, and refuses
+anything else without changing it (repair mode, `APEXLOAD_SCHEMA_REPAIR=1`, is the one opt-in
+change: it re-creates missing baseline indexes, triggers and trigger functions). Each dialect's
+baseline is built from `schemaCreateTableStatementsFor(dialect)`, which declares boolean columns
+through `dialect.booleanColumnDDL` (`pkg/storage/dialect_schema.go`), then put through
+`rewriteSQL`; PostgreSQL also gets the foreign keys in `postgresForeignKeySpecs`.
+
+**The baseline is sealed** (data-model remediation WP3.7). Its fingerprints are frozen in
+`pkg/storage/schema_baseline_fingerprint_test.go` (`TestBaselineFingerprintIsFrozen`) and its
+PostgreSQL index names in `pkg/storage/baseline_postgres_index_names.txt`; an edit to anything
+that builds the baseline (`schemaCreateTableStatementsFor`, `schemaIndexes`, the baseline's
+triggers, trigger functions, insertion-order sequences and foreign keys, or what `rewriteSQL`
+makes of them) fails those tests, because every installed version-100 database would then be
+refused (`fingerprint_mismatch`). Never update the sealed values and never edit the baseline:
+revert the edit and write a migration. The baseline reference
+(`pkg/storage/testdata/baseline_reference_*.json`, `TestBaselineMatchesMainFreshInstall`)
+records what `origin/main` built before WP3.1 and is never regenerated either. Before the seal,
+schema changes edited the baseline and developers recreated their databases; that no longer
+applies: releases now upgrade existing databases by running migrations. (The seal was reopened
+once, by owner decision on 2026-11-25, for the schema items of the end-of-program audit, while
+no real install existed, and sealed again; `schema_baseline_fingerprint_test.go` records it.
+That is not a precedent.)
+
+**Every schema change is one migration.** Append one `schemaMigration` to `schemaMigrations`
+(`pkg/storage/schema_migration_runner.go`; next version from 101, a unique lower-case name)
+with explicit SQLite and PostgreSQL statements, sent as written with no rewriting, and a named
+Go data step when existing rows need one (a new boolean column also needs its `rewriteSQL`
+entry, because the store's queries are still rewritten; `TestPostgresSchemaBooleanColumnsRewriteToBoolean`
+checks only the baseline, so extend it with that migration); pin its fingerprints in
+`pinnedSchemaMigrationFingerprints` (`pkg/storage/schema_migration_runner_test.go`). A shipped
+migration is never edited, reordered or removed; fix one with a new one. In the same change:
+- regenerate the golden head catalogs `pkg/storage/testdata/schema-head.sqlite.json` and
+  `schema-head.postgres.json` (the sealed baseline plus every migration) with
+  `-update-schema-head-catalog` (commands in `pkg/storage/schema_golden_test.go`) and review the
+  diff: from now on they move only with migrations;
+- the Go struct field, and the table's column list and its values (the core tables keep one
+  list each in `pkg/storage/core_table_columns.go`, plus their select and scan helpers);
+- the column's revision tracking. The baseline's tracking triggers and functions (content
+  revision, run change log, scheduler content, start admission) are sealed text built from
+  frozen `baseline*` column lists (`pkg/storage/revision_tracked_columns.go`), so they never
+  see a column a migration adds, and tracking one needs the migration-declared triggers and
+  functions deferred below. Until then: a new `tests` column goes in `runChangeIgnoredColumns`
+  (`TestRunChangeTrackedColumnsCoverTests`), and a writer whose change of it an HA follower
+  must see also sets a tracked column of the row in the same `UPDATE`; a new authored
+  `scripts`/`scenarios` (or scenario child-table) column stays out of `scriptAuthoredColumns`
+  and `scenarioAuthoredColumns` (`TestTrackedColumnListsMatchTheSealedBaseline`), and its
+  writer also changes an authored column or mints the row's `content_revision` in the same
+  `UPDATE` (for a scenario child table, which has neither, the writer mints the parent
+  scenario's `content_revision` in the same transaction); a new column on a scheduler-content
+  or start-admission table is compared by neither revision's update triggers, so its writer
+  also changes a baseline column of the row (`updated_at`) when the change must move the
+  revisions; `scenario_scripts` has no `updated_at`, so its writer sets the parent
+  `scenarios.updated_at` or mints the scenario's `content_revision` in the same transaction;
+- the table's domain and every `*_id` column's classification for `cmd/datamodeldoc`
+  (`pkg/storage/schemacatalog/domains.go`, `cmd/datamodeldoc/domains.go`), then
+  `go generate ./pkg/storage` to regenerate `docs/DATA_MODEL.md`, and the dashboard bundle
+  (`git add -f pkg/api/static`) because Help embeds it.
+
+**The migration author handles existing rows.** The runner runs each pending migration once,
+in its own transaction (statements, data step, ledger row); a failure rolls it back and fails
+the start. It does not classify statements, defer constraints or back anything up: a new
+constraint on a populated table ships with a data step that makes the rows valid, or it fails
+the start. The hardening for changing an installed database deferred in PR #440 is still not
+built: SQLite table rebuilds, retiring tables, indexes and other objects, statement-level
+validation of migration SQL, migration-declared triggers, functions and online indexes
+(repair mode, the drift report's repairable objects and `TestPostgresBaselineIndexNamesAreCurrent`
+know only the baseline's), and checks for a rolling upgrade. Add the parts a migration needs with
+the first migration that needs them; until then a SQLite constraint change writes its own
+rebuild statements.
 
 ## Commit Policy
 Before any commit, agents **must** obtain an independent, adversarial code review of the

@@ -2,8 +2,10 @@ import { useEffect, useId, useMemo } from 'react'
 import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { DATA_ROW_STRATEGY_HELP, STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { scriptDataUsage, type DataAliasUsage } from './scriptDataUsageModel'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { useAnchoredPopover } from './ux/useAnchoredPopover'
+import { parameterOptionLabel } from './parameterChoiceCopy'
 import './ux/ux.css'
 
 type ScriptParameter = NonNullable<ScriptDefinition['parameters']>[number]
@@ -12,7 +14,7 @@ function describeParameterRule(parameter: ScriptParameter): string {
   if (parameter.same_line_as) {
     return `Same row as ${parameter.same_line_as}`
   }
-  const selection = parameter.selection || 'sequential'
+  const selection = parameterOptionLabel('selection', parameter.selection || 'sequential')
   const update = parameter.update === 'once'
     ? 'Once per VUser'
     : parameter.update === 'each_occurrence'
@@ -81,7 +83,7 @@ export default function DatasetReadExplainer({
     () =>
       (script.parameters || [])
         .map((parameter, index) => ({ parameter, index }))
-        .filter(({ parameter }) => normalizeParameterDataLookup(parameter.data_source) === sourceKey),
+        .filter(({ parameter }) => parameterReadsDataset(parameter) && normalizeParameterDataLookup(parameter.data_source) === sourceKey),
     [script.parameters, sourceKey],
   )
   const resolvedUsage = useMemo(() => dataUsage ?? scriptDataUsage(script), [dataUsage, script])

@@ -1107,7 +1107,7 @@ export type RuntimeSettingRow = {
 
 const sourceAliases: Record<string, string[]> = {
  'config.results.message_detail.mode': ['EnableSnapshotsInReplay'],
- 'config.results.message_detail.sample_rate': ['EnableSnapshotsInReplay'],
+ 'config.results.message_detail.sample_rate': [],
  'config.results.message_detail.include_resources': ['SaveSnapshotResources'],
  'config.http.receive_buffer_bytes': ['NetBufSize'],
  'config.http.max_meta_refresh': ['MaxSelfMetaRefreshCount'],

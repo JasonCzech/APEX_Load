@@ -14,7 +14,7 @@ import (
 func TestStandaloneCapacityBindRefreshesDurableAndRunnerState(t *testing.T) {
 	server, store := newTimeslotServer(t)
 	now := time.Now().UTC()
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: "slot-refresh-runner", ProjectID: "proj-a",
 		StartAt: now.Add(-time.Hour), EndAt: now.Add(time.Hour), ApprovalState: "approved",
 	}); err != nil {
@@ -76,7 +76,7 @@ func TestTimeslotInvalidationClearsLiveAndDurableBinding(t *testing.T) {
 			slotID := "slot-live-clear"
 			status := "QUEUED"
 			windowEnd := now.Add(10 * time.Minute)
-			if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+			if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 				ID: slotID, ProjectID: "proj-a", StartAt: start, EndAt: now.Add(time.Hour),
 				ApprovalState: "approved", BoundTestID: &testID, BoundTestStatus: &status,
 			}); err != nil {
@@ -131,7 +131,7 @@ func TestTimeslotInvalidationClearsLiveAndDurableBinding(t *testing.T) {
 				}
 			case "rebind":
 				newSlotID := "slot-live-rebind"
-				if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+				if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 					ID: newSlotID, ProjectID: "proj-a", StartAt: start, EndAt: now.Add(time.Hour), ApprovalState: "approved",
 				}); err != nil {
 					t.Fatalf("SaveCapacityReservation(rebind): %v", err)
@@ -174,7 +174,7 @@ func TestCrossReplicaTimeslotInvalidationRefreshesAtStartBoundary(t *testing.T) 
 	slotID := "cross-replica-slot"
 	status := "QUEUED"
 	windowEnd := now.Add(10 * time.Minute)
-	if err := leaderStore.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(leaderStore, &storage.CapacityReservation{
 		ID: slotID, ProjectID: "proj-ha-binding", StartAt: now.Add(-time.Minute), EndAt: now.Add(time.Hour),
 		ApprovalState: "approved", BoundTestID: &testID, BoundTestStatus: &status,
 	}); err != nil {
@@ -240,7 +240,7 @@ func TestHATestReadRefreshesCapacityBindingInsideThrottleWindow(t *testing.T) {
 	testID := "ha-read-binding"
 	slotID := "ha-read-slot"
 	status := "QUEUED"
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: slotID, ProjectID: storage.DefaultProjectID, StartAt: now.Add(-time.Minute), EndAt: now.Add(time.Hour),
 		ApprovalState: "approved", BoundTestID: &testID, BoundTestStatus: &status,
 	}); err != nil {
@@ -307,7 +307,7 @@ func TestHAListReadsRefreshCrossReplicaCapacityBinding(t *testing.T) {
 				slotID := "ha-list-slot"
 				status := "QUEUED"
 				windowEnd := now.Add(10 * time.Minute)
-				if err := localStore.SaveCapacityReservation(&storage.CapacityReservation{
+				if err := saveBoundReservationFixture(localStore, &storage.CapacityReservation{
 					ID: slotID, ProjectID: storage.DefaultProjectID, StartAt: now.Add(-time.Minute), EndAt: now.Add(time.Hour),
 					ApprovalState: "approved", BoundTestID: &testID, BoundTestStatus: &status,
 				}); err != nil {
@@ -380,7 +380,7 @@ func TestStandaloneCapacityBindIsFencedAfterDatabaseTakeover(t *testing.T) {
 	defer server.leadership.relinquish()
 
 	now := time.Now().UTC()
-	if err := oldStore.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(oldStore, &storage.CapacityReservation{
 		ID: "slot-stale-handler", ProjectID: storage.DefaultProjectID,
 		StartAt: now.Add(-time.Hour), EndAt: now.Add(time.Hour), ApprovalState: "approved",
 	}); err != nil {
@@ -425,7 +425,7 @@ func TestTerminalCapacityReleaseClearsBothDurableSides(t *testing.T) {
 	testID := "test-terminal-two-sided"
 	slotID := "slot-terminal-two-sided"
 	status := "RUNNING"
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: slotID, ProjectID: "proj-a", StartAt: now.Add(-time.Hour), EndAt: now.Add(time.Hour),
 		ApprovalState: "approved", BoundTestID: &testID, BoundTestStatus: &status,
 	}); err != nil {

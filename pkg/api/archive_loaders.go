@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -82,6 +83,13 @@ func loadArchiveTransactionsContext(ctx context.Context, record *storage.RunArch
 		return nil, 0, err
 	}
 	defer lease.Release()
+	if (filter.IntervalScopeActive || filter.VUsersMin != nil || filter.VUsersMax != nil) && filter.IntervalMatcher == nil {
+		matcher, err := buildArchiveIntervalMatcher(record, buildArchiveIntervalScopeFromFilter(filter))
+		if err != nil {
+			return nil, 0, err
+		}
+		filter.IntervalMatcher = matcher
+	}
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
 		return nil, 0, err
@@ -184,7 +192,25 @@ func transactionMatchesArchiveFilter(item *TransactionEvent, filter transactionE
 			return false
 		}
 	}
-	if filter.ActionExact != "" && item.ActionName != filter.ActionExact {
+	if len(filter.ActionExactSet) > 0 {
+		if _, ok := filter.ActionExactSet[item.ActionName]; !ok {
+			return false
+		}
+	} else if len(filter.ActionExactNames) > 0 {
+		matched := false
+		for _, name := range filter.ActionExactNames {
+			if item.ActionName == name {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	} else if filter.ActionExact != "" && item.ActionName != filter.ActionExact {
+		return false
+	}
+	if filter.IntervalMatcher != nil && !filter.IntervalMatcher.matchesTimestamp(item.Timestamp) {
 		return false
 	}
 	if filter.TimeToExclusive && filter.TimeTo != nil && !item.Timestamp.Before(*filter.TimeTo) {
@@ -429,10 +455,34 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		return summaries, nil
 	}
 	var configuredGroups []TestGroup
-	if manifest, err := loadRunArchiveManifestFromRecord(record); err == nil && manifest != nil {
-		configuredGroups = manifest.Provenance.Groups
+	var manifest *RunArchiveManifest
+	if loadedManifest, err := loadRunArchiveManifestFromRecord(record); err == nil && loadedManifest != nil {
+		manifest = loadedManifest
+		configuredGroups = loadedManifest.Provenance.Groups
 	}
+	slaJudges := transactionSLAJudgesFromManifest(manifest)
 	groupSet := selectedGroupNameSet(groupFilter.Names)
+	selectedHasSLA := false
+	selectedActionHasSLA := false
+	for group, judge := range slaJudges {
+		if !judge.HasActiveTarget() {
+			continue
+		}
+		if groupFilter.Explicit {
+			if _, ok := groupSet[group]; !ok {
+				continue
+			}
+		}
+		selectedHasSLA = true
+		if action == "" || judge.HasTargetFor(action) {
+			selectedActionHasSLA = true
+			break
+		}
+	}
+	if len(groupFilter.Names) == 0 && groupFilter.Explicit {
+		selectedHasSLA = false
+		selectedActionHasSLA = false
+	}
 	allBuckets := make([]archiveActionSummaryBucket, len(summaries))
 	businessBuckets := make([]archiveActionSummaryBucket, len(summaries))
 	allDurationQuantiles := make([]*archiveQuantileAccumulator, len(summaries))
@@ -460,6 +510,19 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 			metric.errors++
 		}
 		metric.totalDurationMs += tx.DurationMs
+		if tx.BusinessTransaction {
+			if judge := slaJudges[strings.TrimSpace(tx.Group)]; judge != nil && judge.HasTargetFor(tx.ActionName) {
+				metric.slaActive = true
+				decision := judge.JudgeSample(tx.BusinessTransaction, tx.ActionName, tx.Success, tx.DurationMs, tx.PropertyDimensions)
+				switch decision.Judgement {
+				case dsl.TransactionSLAMet:
+					metric.slaEligible++
+				case dsl.TransactionSLAMissed:
+					metric.slaEligible++
+					metric.slaMissed++
+				}
+			}
+		}
 		return nil
 	}
 	includeTransaction := func(tx *TransactionEvent) bool {
@@ -482,6 +545,18 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		bucket.totalDurationMs += tx.DurationMs
 		if !tx.Success {
 			bucket.errors++
+		}
+		if tx.BusinessTransaction {
+			if judge := slaJudges[strings.TrimSpace(tx.Group)]; judge != nil {
+				decision := judge.JudgeSample(tx.BusinessTransaction, tx.ActionName, tx.Success, tx.DurationMs, tx.PropertyDimensions)
+				switch decision.Judgement {
+				case dsl.TransactionSLAMet:
+					bucket.slaEligible++
+				case dsl.TransactionSLAMissed:
+					bucket.slaEligible++
+					bucket.slaMissed++
+				}
+			}
 		}
 		if quantiles[index] == nil {
 			quantiles[index] = &archiveQuantileAccumulator{}
@@ -527,6 +602,35 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		transactionSeriesBuckets = businessTransactionSeriesBuckets
 	}
 
+	archiveHasAnySLA := false
+	archiveHasLegacyMissing := false
+	var prevSummaryAttempts int64
+	for _, s := range summaries {
+		attempts := (s.TotalTx + s.TotalErrors) - prevSummaryAttempts
+		prevSummaryAttempts = s.TotalTx + s.TotalErrors
+		if s.SLAEligible != nil && s.SLAMissed != nil {
+			archiveHasAnySLA = true
+			continue
+		}
+		if attempts <= 0 {
+			continue
+		}
+		if len(s.Groups) == 0 {
+			archiveHasLegacyMissing = true
+			break
+		}
+		for g := range s.Groups {
+			if slaJudges[strings.TrimSpace(g)].HasActiveTarget() {
+				archiveHasLegacyMissing = true
+				break
+			}
+		}
+		if archiveHasLegacyMissing {
+			break
+		}
+	}
+	archiveSLAAuthoritative := archiveHasAnySLA && !archiveHasLegacyMissing && selectedHasSLA && (action == "" || selectedActionHasSLA)
+
 	filtered := make([]IntervalSummaryRecord, 0, len(summaries))
 	var cumulativeTx int64
 	var cumulativeErrors int64
@@ -553,6 +657,15 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 		windowSeconds := archiveSummaryBucketSeconds(summaries, index)
 		record.Transactions = intervalTransactionsFromAccumulators(transactionSeriesBuckets[index], windowSeconds)
+		if archiveSLAAuthoritative {
+			eligible, missed := bucket.slaEligible, bucket.slaMissed
+			record.SLAEligible = &eligible
+			record.SLAMissed = &missed
+		} else {
+			record.SLAEligible = nil
+			record.SLAMissed = nil
+			clearIntervalTransactionSLACounts(record.Transactions)
+		}
 		if bucket.transactions > 0 {
 			record.TPS = float64(bucket.transactions) / windowSeconds
 			record.AvgResponseMs = bucket.totalDurationMs / float64(bucket.transactions)
@@ -618,7 +731,7 @@ func forEachArchiveRecordContext[T any](ctx context.Context, record *storage.Run
 		}
 		var item T
 		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil {
-			return err
+			return markRunArchiveUnreadable(err)
 		}
 		sanitizeArchiveDecodedRecordAt(&item, ordinal)
 		ordinal++
@@ -626,7 +739,7 @@ func forEachArchiveRecordContext[T any](ctx context.Context, record *storage.Run
 			return err
 		}
 	}
-	return scanner.Err()
+	return markArchiveLocalReadError(scanner.Err())
 }
 
 func archiveFilteredThroughputTarget(summary IntervalSummaryRecord, groupSet map[string]struct{}, explicit bool, filteredTPS float64) (float64, float64, bool) {
@@ -904,13 +1017,13 @@ func readAllArchiveRecordsContext[T any](ctx context.Context, record *storage.Ru
 		}
 		var item T
 		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil {
-			return nil, err
+			return nil, markRunArchiveUnreadable(err)
 		}
 		sanitizeArchiveDecodedRecord(&item)
 		items = append(items, item)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, markArchiveLocalReadError(err)
 	}
 	return items, nil
 }
@@ -1214,9 +1327,12 @@ func readJSONLDownsampledFrom[T any](ctx context.Context, reader io.Reader, tota
 	return collectArchiveSamples(buckets, maxItems), matched, nil
 }
 
-func recordFirstFiniteIntervalTransactionIndexes(firstIndexByName map[string]int, item *IntervalSummaryRecord, index int) error {
+func recordFirstFiniteIntervalTransactionIndexes(firstIndexByName map[string]int, firstFleetSLAIndex *int, item *IntervalSummaryRecord, index int) error {
 	if item == nil {
 		return nil
+	}
+	if firstFleetSLAIndex != nil && *firstFleetSLAIndex < 0 && item.SLAEligible != nil && item.SLAMissed != nil {
+		*firstFleetSLAIndex = index
 	}
 	for name, metric := range item.Transactions {
 		if metric == nil || math.IsNaN(metric.TPS) || math.IsInf(metric.TPS, 0) || math.IsNaN(metric.AvgMs) || math.IsInf(metric.AvgMs, 0) {
@@ -1234,7 +1350,7 @@ func recordFirstFiniteIntervalTransactionIndexes(firstIndexByName map[string]int
 	return nil
 }
 
-func mandatoryIntervalSummaryIndexes(firstIndexByName map[string]int, maxItems int) map[int]struct{} {
+func mandatoryIntervalSummaryIndexes(firstIndexByName map[string]int, firstFleetSLAIndex, maxItems int) map[int]struct{} {
 	mandatoryBudget := maxItems - 2
 	if mandatoryBudget <= 0 {
 		return map[int]struct{}{}
@@ -1244,7 +1360,7 @@ func mandatoryIntervalSummaryIndexes(firstIndexByName map[string]int, maxItems i
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	mandatoryIndexes := make(map[int]struct{}, min(len(names), mandatoryBudget))
+	mandatoryIndexes := make(map[int]struct{}, min(len(names)+1, mandatoryBudget))
 	for _, name := range names {
 		index := firstIndexByName[name]
 		if _, exists := mandatoryIndexes[index]; exists {
@@ -1254,6 +1370,9 @@ func mandatoryIntervalSummaryIndexes(firstIndexByName map[string]int, maxItems i
 			break
 		}
 		mandatoryIndexes[index] = struct{}{}
+	}
+	if firstFleetSLAIndex >= 0 && len(mandatoryIndexes) < mandatoryBudget {
+		mandatoryIndexes[firstFleetSLAIndex] = struct{}{}
 	}
 	return mandatoryIndexes
 }
@@ -1267,11 +1386,11 @@ type intervalSummarySamplePlan struct {
 	mandatoryItems   map[int]IntervalSummaryRecord
 }
 
-func newIntervalSummarySamplePlan(totalHint, maxItems int, firstIndexByName map[string]int) (*intervalSummarySamplePlan, error) {
+func newIntervalSummarySamplePlan(totalHint, maxItems int, firstIndexByName map[string]int, firstFleetSLAIndex int) (*intervalSummarySamplePlan, error) {
 	if maxItems < 2 {
 		return nil, fmt.Errorf("sample limit must be at least 2")
 	}
-	mandatoryIndexes := mandatoryIntervalSummaryIndexes(firstIndexByName, maxItems)
+	mandatoryIndexes := mandatoryIntervalSummaryIndexes(firstIndexByName, firstFleetSLAIndex, maxItems)
 	baseLimit := maxItems - len(mandatoryIndexes)
 	scores, err := boundedArchiveScoreFunctions(baseLimit, archiveIntervalSummaryScores())
 	if err != nil {
@@ -1319,15 +1438,16 @@ func downsampleIntervalSummaries(items []IntervalSummaryRecord, maxItems int) ([
 		return nil, fmt.Errorf("sample limit must be at least 2")
 	}
 	firstIndexByName := make(map[string]int)
+	firstFleetSLAIndex := -1
 	for index := range items {
-		if err := recordFirstFiniteIntervalTransactionIndexes(firstIndexByName, &items[index], index); err != nil {
+		if err := recordFirstFiniteIntervalTransactionIndexes(firstIndexByName, &firstFleetSLAIndex, &items[index], index); err != nil {
 			return nil, err
 		}
 	}
 	if len(items) <= maxItems {
 		return append([]IntervalSummaryRecord(nil), items...), nil
 	}
-	plan, err := newIntervalSummarySamplePlan(len(items), maxItems, firstIndexByName)
+	plan, err := newIntervalSummarySamplePlan(len(items), maxItems, firstIndexByName, firstFleetSLAIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -1350,6 +1470,7 @@ func readIntervalSummariesDownsampledFrom(ctx context.Context, file *os.File, to
 		ctx = context.Background()
 	}
 	firstIndexByName := make(map[string]int)
+	firstFleetSLAIndex := -1
 	firstScanner := newArchiveJSONLScanner(file)
 	firstBudget := newArchiveScanBudget(ctx, maxArchiveQueryRecords, maxArchiveQueryBytes)
 	total := 0
@@ -1362,7 +1483,7 @@ func readIntervalSummariesDownsampledFrom(ctx context.Context, file *os.File, to
 			return nil, 0, err
 		}
 		sanitizeArchiveDecodedRecord(&item)
-		if err := recordFirstFiniteIntervalTransactionIndexes(firstIndexByName, &item, total); err != nil {
+		if err := recordFirstFiniteIntervalTransactionIndexes(firstIndexByName, &firstFleetSLAIndex, &item, total); err != nil {
 			return nil, 0, err
 		}
 		total++
@@ -1377,7 +1498,7 @@ func readIntervalSummariesDownsampledFrom(ctx context.Context, file *os.File, to
 	if totalHint < 1 {
 		totalHint = max(total, maxItems)
 	}
-	plan, err := newIntervalSummarySamplePlan(totalHint, maxItems, firstIndexByName)
+	plan, err := newIntervalSummarySamplePlan(totalHint, maxItems, firstIndexByName, firstFleetSLAIndex)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1428,12 +1549,9 @@ func archiveIntervalSummaryScores() []func(*IntervalSummaryRecord) float64 {
 		// must not compete for the same extrema slot.
 		func(sample *IntervalSummaryRecord) float64 { return sample.ErrorPct },
 		func(sample *IntervalSummaryRecord) float64 { return float64(sample.TotalErrors) },
-		func(sample *IntervalSummaryRecord) float64 { return sample.TPS },
 		func(sample *IntervalSummaryRecord) float64 {
-			return archiveIntervalTransactionMax(sample, func(metric *IntervalTransactionMetrics) float64 { return metric.TPS })
-		},
-		func(sample *IntervalSummaryRecord) float64 {
-			return archiveIntervalTransactionMax(sample, func(metric *IntervalTransactionMetrics) float64 { return metric.AvgMs })
+			txMaxTPS := archiveIntervalTransactionMax(sample, func(metric *IntervalTransactionMetrics) float64 { return metric.TPS })
+			return math.Max(sample.TPS, txMaxTPS)
 		},
 		func(sample *IntervalSummaryRecord) float64 {
 			return archiveIntervalTransactionMax(sample, func(metric *IntervalTransactionMetrics) float64 {
@@ -1443,8 +1561,24 @@ func archiveIntervalSummaryScores() []func(*IntervalSummaryRecord) float64 {
 				return float64(metric.Errors) / float64(metric.Count) * 100
 			})
 		},
+		func(sample *IntervalSummaryRecord) float64 {
+			fleetMissPct := 0.0
+			if sample.SLAEligible != nil && sample.SLAMissed != nil && *sample.SLAEligible > 0 {
+				fleetMissPct = float64(*sample.SLAMissed) / float64(*sample.SLAEligible) * 100
+			}
+			txMissPct := archiveIntervalTransactionMax(sample, func(metric *IntervalTransactionMetrics) float64 {
+				if metric.SLAEligible == nil || metric.SLAMissed == nil || *metric.SLAEligible <= 0 {
+					return 0
+				}
+				return float64(*metric.SLAMissed) / float64(*metric.SLAEligible) * 100
+			})
+			return math.Max(fleetMissPct, txMissPct)
+		},
 		func(sample *IntervalSummaryRecord) float64 { return math.Abs(sample.ThroughputGapPct) },
-		func(sample *IntervalSummaryRecord) float64 { return math.Max(sample.P99Ms, sample.AvgResponseMs) },
+		func(sample *IntervalSummaryRecord) float64 {
+			txAvgMax := archiveIntervalTransactionMax(sample, func(metric *IntervalTransactionMetrics) float64 { return metric.AvgMs })
+			return math.Max(txAvgMax, math.Max(sample.P99Ms, sample.AvgResponseMs))
+		},
 		func(sample *IntervalSummaryRecord) float64 { return float64(sample.ActiveVUsers) },
 	}
 }

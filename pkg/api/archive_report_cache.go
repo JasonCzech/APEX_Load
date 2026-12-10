@@ -114,6 +114,20 @@ func (c *boundedArchiveCache[T]) getOrLoadContext(ctx context.Context, key strin
 	}
 }
 
+// peek returns the cached value for key without loading it, or nil. It
+// neither waits for an in-flight load nor changes the LRU order.
+func (c *boundedArchiveCache[T]) peek(key string) *T {
+	if key == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if element := c.items[key]; element != nil {
+		return element.Value.(*boundedArchiveCacheEntry[T]).value
+	}
+	return nil
+}
+
 // getOrLoadShared is getOrLoadContext for a load nobody else needs once its
 // callers are gone: the load runs under its own context, which no single
 // caller can cancel, and it is canceled when the last waiting caller leaves.
@@ -180,7 +194,8 @@ func (c *boundedArchiveCache[T]) completeLoad(key string, call *boundedArchiveCa
 		defer func() {
 			if recover() != nil {
 				call.value = nil
-				call.err = errors.New("archive cache load failed")
+				// The same archive panics the same loader again: permanent.
+				call.err = markRunArchiveUnreadable(errors.New("archive cache load failed"))
 				cacheEligible = false
 			}
 		}()
@@ -339,10 +354,17 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 	return cloneRunArchiveReport(report)
 }
 
+// runArchiveReportComputationRevision names what buildRunArchiveReport
+// computes; it ends the report cache key, so a controller never serves a
+// report cached before a change to the computed fields. Bump it with every
+// such change (EX5: server KPIs, breach windows and SLA status keys).
+const runArchiveReportComputationRevision = "report-compute.ex5"
+
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 	if record == nil {
 		return ""
 	}
+	// The test id leads: deleteTest drops a run's entries by that prefix.
 	parts := []string{
 		strings.TrimSpace(record.TestID),
 		strings.TrimSpace(record.ManifestPath),
@@ -351,6 +373,7 @@ func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 		strconv.FormatInt(record.TransactionCount, 10),
 		strconv.FormatInt(record.ResourceSampleCount, 10),
 		strconv.FormatInt(record.IntervalSummaryCount, 10),
+		runArchiveReportComputationRevision,
 	}
 	return strings.Join(parts, "|")
 }
@@ -359,13 +382,14 @@ func cloneRunArchiveReport(report *RunArchiveReport) (*RunArchiveReport, error) 
 	if report == nil {
 		return nil, nil
 	}
+	// The report alone decides whether it round-trips.
 	data, err := json.Marshal(report)
 	if err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	var cloned RunArchiveReport
 	if err := json.Unmarshal(data, &cloned); err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	return &cloned, nil
 }
@@ -390,13 +414,14 @@ func cloneRunArchiveManifest(manifest *RunArchiveManifest) (*RunArchiveManifest,
 	if manifest == nil {
 		return nil, nil
 	}
+	// The manifest alone decides whether it round-trips.
 	data, err := json.Marshal(manifest)
 	if err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	var cloned RunArchiveManifest
 	if err := json.Unmarshal(data, &cloned); err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	return &cloned, nil
 }

@@ -37,6 +37,15 @@ const (
 )
 
 type requestLogContextKey struct{}
+type requestIDContextKey struct{}
+
+func requestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(requestIDContextKey{}).(string)
+	return id
+}
 
 // requestLogEntry collects request facts that only inner middleware knows.
 // The access logger owns it; the auth middleware records the resolved actor
@@ -158,7 +167,9 @@ func requestLoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handl
 			requestID := requestIDForRequest(r)
 			w.Header().Set(requestIDHeader, requestID)
 			entry := &requestLogEntry{}
-			r = r.WithContext(context.WithValue(r.Context(), requestLogContextKey{}, entry))
+			ctx := context.WithValue(r.Context(), requestLogContextKey{}, entry)
+			ctx = context.WithValue(ctx, requestIDContextKey{}, requestID)
+			r = r.WithContext(ctx)
 			rw := &accessLogResponseWriter{responseWriter: responseWriter{ResponseWriter: w, status: http.StatusOK}}
 
 			completed := false
@@ -239,10 +250,14 @@ func logHTTPRequest(logger *slog.Logger, r *http.Request, rw *accessLogResponseW
 	if route := requestRoutePattern(r); route != "" {
 		attrs = append(attrs, slog.String("route", route))
 	}
+	remoteAddr := r.RemoteAddr
+	if peer, ok := verifiedPeerFromContext(r.Context()); ok && strings.TrimSpace(peer.OrigRemoteAddr) != "" {
+		remoteAddr = peer.OrigRemoteAddr
+	}
 	attrs = append(attrs,
 		slog.Int("status", status),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
-		slog.String("remote", r.RemoteAddr),
+		slog.String("remote", remoteAddr),
 		slog.String("request_id", requestID),
 	)
 	if actor := entry.actorLabel(); actor != "" {
@@ -251,8 +266,10 @@ func logHTTPRequest(logger *slog.Logger, r *http.Request, rw *accessLogResponseW
 	if span := trace.SpanContextFromContext(r.Context()); span.HasTraceID() {
 		attrs = append(attrs, slog.String("trace_id", span.TraceID().String()))
 	}
+	code := ""
 	if status >= http.StatusBadRequest {
-		message, code, ref := summarizeErrorResponse(rw.Header().Get("Content-Type"), rw.errorBody)
+		var message, ref string
+		message, code, ref = summarizeErrorResponse(rw.Header().Get("Content-Type"), rw.errorBody)
 		if message != "" {
 			attrs = append(attrs, slog.String("error", message))
 		}
@@ -263,7 +280,7 @@ func logHTTPRequest(logger *slog.Logger, r *http.Request, rw *accessLogResponseW
 			attrs = append(attrs, slog.String("ref", ref))
 		}
 	}
-	level := accessLogLevel(status)
+	level := accessLogLevel(status, code)
 	if panicked {
 		// A panic after the status line was sent can leave a 2xx status on
 		// a broken response; the line must still surface as a failure.
@@ -282,8 +299,16 @@ func httpServerErrorLog() *log.Logger {
 	return slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn)
 }
 
-func accessLogLevel(status int) slog.Level {
+// accessLogLevel is ERROR for a 5xx, WARN for a 4xx, INFO otherwise. A 503
+// coded not_execution_leader is INFO: a replica that is not the execution
+// leader refusing a leader-only request is a designed answer, not a server
+// fault (HA-11), and behind a load balancer it is routine. So is a 503 coded
+// sla_status_pending: a finished run's SLA outcome still being judged, which
+// apexctl polls every few seconds.
+func accessLogLevel(status int, code string) slog.Level {
 	switch {
+	case status == http.StatusServiceUnavailable && (code == notExecutionLeaderCode || code == slaStatusPendingCode):
+		return slog.LevelInfo
 	case status >= http.StatusInternalServerError:
 		return slog.LevelError
 	case status >= http.StatusBadRequest:

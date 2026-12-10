@@ -1,3 +1,3 @@
-import { createContext } from 'react'
+import { createContext, type ReactNode } from 'react'
 
-export const OpenActionBody = createContext<(() => void) | undefined>(undefined)
+export const ActionBodyEditorSlot = createContext<ReactNode | undefined>(undefined)

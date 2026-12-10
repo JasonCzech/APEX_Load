@@ -31,8 +31,17 @@ import { overrideCount } from './inputsModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
-import { ALL_RUNTIME_SECTION_PROTOCOLS, isPartialRuntimeDraft, isRuntimeDraftEmpty, legacyRuntimeOverrideFields, normalizeRuntimeOverrideFieldPath, resetOverrideField, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, isRuntimeDraftEmpty, normalizeRuntimeOverrideFieldPath, resetOverrideField } from './runtimeSettingsModel'
 import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import type { ExecutionPlanInspectionContext } from './ExecutionPlanDetailsPanel'
+import {
+  entryInputsBadge,
+  FAILURE_POLICY_OPTIONS,
+  hasPlanEntryRuntimeOverrides,
+  RUN_MODE_OPTIONS,
+  runModeLabel,
+} from './executionPlanModels'
+import { PlanEntryOverridesBadge } from './PlanEntryOverridesBadge'
 import type { ExecutionPlanListItem, ExecutionPlanOverlap, ExecutionPlanOverlapPolicy, ExecutionPlanRunEntry, ExecutionPlanRunEntryView, ExecutionPlanRunView } from '../types/executionPlans'
 import {
   OVERLAP_POLICY_OPTIONS,
@@ -60,6 +69,8 @@ import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
 import Notice from './ux/Notice'
+import LibraryToolbar from './ux/LibraryToolbar'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { useCanManageDataPools } from './useCanManageDataPools'
 import PlanEntryDataNote from './PlanEntryDataNote'
 import { dataBindingErrors, isUntouchedDataBinding } from './scenarioDataBindingModel'
@@ -108,35 +119,6 @@ function planEntryRefusedPaths(row: PartialRuntimeSettingsOverride | undefined, 
 /** The reference rule, as the plan entry dialog states it. */
 const PLAN_ENTRY_REFERENCE_RULE = 'Credentials here (passwords, tokens, keys and credential-named environment variables) must be {{secret.NAME}} references to project secrets: plans store runtime overrides as written, so typed credentials are refused.'
 
-/** The paths an entry's stored row overrides, for its badge. */
-function planEntryOverridePaths(overrides?: PartialRuntimeSettingsOverride): string[] {
-  if (!overrides) return []
-  return isPartialRuntimeDraft(overrides) ? runtimeOverrideFieldPaths(overrides) : legacyRuntimeOverrideFields(overrides)
-}
-
-/**
- * An entry's "Runtime overrides" pill. It opens (by keyboard or touch too) a
- * list of the settings the entry overrides, by label and path; values stay
- * out, since a value may be a credential reference.
- */
-function PlanEntryOverridesBadge({ overrides, testId }: { overrides?: PartialRuntimeSettingsOverride, testId: string }) {
-  const paths = planEntryOverridePaths(overrides)
-  if (paths.length === 0) return <span className="pp-pill pp-pill-label" data-testid={testId}>Runtime overrides</span>
-  return (
-    <details className="pp-entry-overrides">
-      <summary className="pp-pill pp-pill-label" title={paths.join(', ')} data-testid={testId}>Runtime overrides</summary>
-      <ul aria-label="Overridden settings">
-        {paths.map(path => <li key={path}>{effectiveRuntimeFieldLabel(path)} <code>{path}</code></li>)}
-      </ul>
-    </details>
-  )
-}
-
-/** A stored entry row is kept as saved unless the user changes it; `{}` included. */
-function hasPlanEntryRuntimeOverrides(overrides?: PartialRuntimeSettingsOverride | null): overrides is PartialRuntimeSettingsOverride {
-  return overrides !== undefined && overrides !== null
-}
-
 /**
  * Edits one plan entry's runtime_overrides with the shared runtime settings editor.
  * The entry's row layers over the scenario's runtime defaults at run time
@@ -182,6 +164,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
   const [listRefused, setListRefused] = useState(() => error !== '')
   // A refused Apply opens the group of the first refused field.
   const [focusRequest, setFocusRequest] = useState<{ paths: readonly string[] } | undefined>()
+  const [runtimeValidationError, setRuntimeValidationError] = useState<string | null>(null)
   const currentRow = draft ? buildRuntimeSettingsPayload(draft) as PartialRuntimeSettingsOverride | undefined : undefined
   const refusedPaths = listRefused ? planEntryRefusedPaths(currentRow, fieldErrors ? serverRefusedPaths : []) : []
   const removeRefused = (path: string) => {
@@ -248,11 +231,12 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
             onChange={(_, next) => { setTouched(true); setError(''); setFieldErrors(undefined); setDraft(next) }}
             fieldErrors={fieldErrors}
             onApplyToGroups={() => {}}
+            onValidationChange={setRuntimeValidationError}
             applicableProtocols={ALL_RUNTIME_SECTION_PROTOCOLS}
           />
           <p className="pp-muted" data-testid="runtime-dialog-staging-note">Apply keeps these overrides on the entry. Nothing is saved until you save or create the plan.</p>
         </div>
-        {error && <div className="pp-error" role="alert">{error}</div>}
+        {(error || runtimeValidationError) && <div className="pp-error" role="alert">{error || runtimeValidationError}</div>}
         {refusedPaths.length > 0 && (
           <ul className="pp-plan-entry-refused" aria-label="Refused fields" data-testid="plan-entry-runtime-refused-fields">
             {refusedPaths.map(path => {
@@ -277,7 +261,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
         )}
         <div className="pp-modal-actions">
           <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={apply}>Apply to entry</button>
+          <button type="button" className="btn btn-primary" disabled={Boolean(runtimeValidationError)} onClick={apply}>Apply to entry</button>
         </div>
       </div>
     </div></DialogLayer>
@@ -309,20 +293,10 @@ function normalizeEntryInputsValue(value: PlanEntryInputsValue): PlanEntryInputs
   }
 }
 
-function entryInputsBadge(entry: { data_pools: ScenarioDataPoolBinding[]; parameter_overrides?: GroupParameterOverrides }): string {
-  const parts: string[] = []
-  const bindingCount = entry.data_pools.length
-  const overrideTotal = overrideCount(entry.parameter_overrides)
-  if (bindingCount > 0) parts.push(`${bindingCount} data binding${bindingCount === 1 ? '' : 's'}`)
-  if (overrideTotal > 0) parts.push(`${overrideTotal} parameter override${overrideTotal === 1 ? '' : 's'}`)
-  return parts.join(' · ')
-}
-
 function PlanEntryInputsDialog({
   projectId,
   entryLabel,
   scenarioId,
-  scenarioBindings,
   sequential,
   value,
   canManage,
@@ -334,7 +308,6 @@ function PlanEntryInputsDialog({
   projectId: string
   entryLabel: string
   scenarioId: string
-  scenarioBindings?: ScenarioDataPoolBinding[]
   sequential: boolean
   value: PlanEntryInputsValue
   canManage: boolean
@@ -426,7 +399,7 @@ function PlanEntryInputsDialog({
           <h3 id="execution-plan-entry-inputs-title">Inputs · {entryLabel}</h3>
         </div>
         <div className="pp-modal-form">
-          <PlanEntryDataNote bindings={scenarioBindings} sequential={sequential} />
+          <PlanEntryDataNote sequential={sequential} />
           {checked.error && (
             <Notice tone="error" action={<button type="button" className="btn btn-secondary btn-sm" onClick={checked.retry}>Retry</button>}>
               {checked.error}
@@ -472,6 +445,8 @@ interface Props {
   // When set, opens a new-plan draft pre-seeded with this scenario as the first entry.
   seedScenarioId?: string
   onSeedConsumed?: () => void
+  onInspectPlan?: (context: ExecutionPlanInspectionContext | null) => void
+  onRequestOpenDetails?: () => void
 }
 
 type EntryDraft = {
@@ -537,21 +512,6 @@ function emptyDraft(workspace: { applicationId?: string; releaseId?: string } = 
 }
 
 const RUN_TERMINAL = ['completed', 'halted', 'failed']
-
-const RUN_MODE_OPTIONS = [
-  { value: 'parallel', label: 'In parallel' },
-  { value: 'sequential', label: 'One after another' },
-]
-
-function runModeLabel(mode: string): string {
-  return RUN_MODE_OPTIONS.find(option => option.value === mode)?.label || mode
-}
-
-// What an entry's failure policy does, as the editor offers it.
-const FAILURE_POLICY_OPTIONS = [
-  { value: 'halt', label: 'Stop the plan', summary: 'stops the plan if it fails' },
-  { value: 'skip', label: 'Continue with the next', summary: 'continues if it fails' },
-]
 
 // A card lists this many entries, then says how many more there are.
 const CARD_ENTRY_LIMIT = 5
@@ -624,7 +584,17 @@ function entryPill(entry: ExecutionPlanRunEntry | ExecutionPlanRunEntryView): { 
   return { label: status.label, className: `pp-pill pp-pill-label pp-pill-${status.tone}` }
 }
 
-export default function ExecutionPlansPanel({ projectId, canManage = false, canAdmin = false, scenarioOptions, onOpenTest, seedScenarioId, onSeedConsumed }: Props) {
+export default function ExecutionPlansPanel({
+  projectId,
+  canManage = false,
+  canAdmin = false,
+  scenarioOptions,
+  onOpenTest,
+  seedScenarioId,
+  onSeedConsumed,
+  onInspectPlan,
+  onRequestOpenDetails,
+}: Props) {
   const api = useExecutionPlansApi()
   const applicationApi = useApplicationApi()
   const canManageDataPools = useCanManageDataPools(projectId)
@@ -642,6 +612,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   const [releasesByApplication, setReleasesByApplication] = useState<Record<string, { id: string; name: string }[]>>({})
   const requestedReleaseListsRef = useRef(new Set<string>())
   const [plans, setPlans] = useState<ExecutionPlanListItem[]>([])
+  const [planQuery, setPlanQuery] = useState('')
+  const [runModeFilter, setRunModeFilter] = useState<'all' | 'sequential' | 'parallel'>('all')
+  const [inspectedPlanId, setInspectedPlanId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<PlanDraft | null>(null)
@@ -742,6 +715,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
     setApplications(null)
     setReleasesByApplication({})
     setPlans([])
+    setInspectedPlanId(null)
     setLoading(false)
     setError(null)
     setDraft(null)
@@ -1107,6 +1081,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
       await api.deleteExecutionPlan(deleteTarget.id)
       if (!isCurrentScope(scope)) return
 			setPlans(current => current.filter(plan => plan.id !== deleteTarget.id))
+      setInspectedPlanId(current => current === deleteTarget.id ? null : current)
       setDeleteTarget(null)
       await load()
     } catch (err) {
@@ -1276,11 +1251,72 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
       ? 'A run of this plan is in progress; Run now is available when it ends.'
       : undefined
 
+  const inspectedPlan = useMemo(
+    () => (inspectedPlanId ? plans.find(plan => plan.id === inspectedPlanId) || null : null),
+    [inspectedPlanId, plans],
+  )
+  const filteredPlans = useMemo(() => {
+    const q = planQuery.trim().toLowerCase()
+    return plans.filter(plan => {
+      if (runModeFilter !== 'all' && plan.run_mode !== runModeFilter) return false
+      if (!q) return true
+      if (plan.name.toLowerCase().includes(q)) return true
+      return plan.entries.some(entry => entryScenarioName(entry).toLowerCase().includes(q))
+    })
+  }, [entryScenarioName, planQuery, plans, runModeFilter])
+  const inspectActionsRef = useRef({
+    onInspectPlan,
+    entryScenarioName,
+    runPlan,
+    startEdit,
+    setSchedulesTarget,
+    openApprovals,
+    setDeleteTarget,
+    viewPlanRun,
+  })
+  inspectActionsRef.current = {
+    onInspectPlan,
+    entryScenarioName,
+    runPlan,
+    startEdit,
+    setSchedulesTarget,
+    openApprovals,
+    setDeleteTarget,
+    viewPlanRun,
+  }
+  useEffect(() => {
+    const callback = inspectActionsRef.current.onInspectPlan
+    if (!callback) return
+    if (!inspectedPlan) {
+      callback(null)
+      return
+    }
+    callback({
+      plan: inspectedPlan,
+      releaseNames,
+      clock,
+      busy,
+      canManage,
+      entryScenarioName: entry => inspectActionsRef.current.entryScenarioName(entry),
+      onRun: plan => { void inspectActionsRef.current.runPlan(plan) },
+      onEdit: plan => inspectActionsRef.current.startEdit(plan),
+      onSchedules: plan => inspectActionsRef.current.setSchedulesTarget(plan),
+      onApprovals: plan => inspectActionsRef.current.openApprovals(plan),
+      onDelete: plan => inspectActionsRef.current.setDeleteTarget(plan),
+      onViewLastRun: plan => {
+        const lastRun = plan.activity?.last_run
+        if (lastRun) inspectActionsRef.current.viewPlanRun(plan, lastRun)
+      },
+    })
+  }, [busy, canManage, clock, inspectedPlan, releaseNames])
+
   return (
     <div className="pp-panel">
       <div className="pp-toolbar">
         <span className="pp-toolbar-title">
-          {plans.length} execution plan{plans.length === 1 ? '' : 's'}
+          {filteredPlans.length === plans.length
+            ? `${plans.length} execution plan${plans.length === 1 ? '' : 's'}`
+            : `${filteredPlans.length} of ${plans.length} execution plan${plans.length === 1 ? '' : 's'}`}
         </span>
         {canManage && (
           <button
@@ -1301,6 +1337,62 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
         )}
       </div>
 
+      {projectId && plans.length > 0 && (
+        <LibraryToolbar
+          label="Execution plan controls"
+          filtersActive={Boolean(planQuery.trim() || runModeFilter !== 'all')}
+          filterCount={runModeFilter !== 'all' ? 1 : 0}
+          search={
+            <label className="library-search">
+              <span>Search execution plans</span>
+              <input
+                type="search"
+                autoComplete="off"
+                aria-label="Search execution plans"
+                value={planQuery}
+                onChange={event => setPlanQuery(event.target.value)}
+                placeholder="Filter plans or scenarios…"
+              />
+            </label>
+          }
+          filters={
+            <label className="library-filter">
+              <span>Run mode</span>
+              <select
+                aria-label="Filter execution plans by run mode"
+                value={runModeFilter}
+                onChange={event => setRunModeFilter(event.target.value as 'all' | 'sequential' | 'parallel')}
+              >
+                <option value="all">All modes</option>
+                <option value="sequential">Sequential</option>
+                <option value="parallel">Parallel</option>
+              </select>
+            </label>
+          }
+          actions={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loading}
+                onClick={() => { void load(true) }}
+              >
+                Refresh
+              </button>
+              {(planQuery.trim() || runModeFilter !== 'all') && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => { setPlanQuery(''); setRunModeFilter('all') }}
+                >
+                  Clear filters
+                </button>
+              )}
+            </>
+          }
+        />
+      )}
+
       {/* An open editor or progress dialog shows the error itself; behind its overlay it would go unseen. */}
       {error && !draft && !planRun && <div className="pp-error" role="alert">{error}</div>}
 
@@ -1310,13 +1402,31 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
         <LoadingState what="execution plans" className="pp-loading" />
       ) : plans.length === 0 ? (
         <EmptyState title="No execution plans yet." hint="An execution plan runs several scenarios, in parallel or one after another, and says for each what happens if it fails." />
+      ) : filteredPlans.length === 0 ? (
+        <EmptyState title="No execution plans match these filters." hint="Adjust or clear your search query and run-mode filter." />
       ) : (
         <div className="pp-list">
-          {plans.map(plan => (
-            <div className="pp-row" key={plan.id}>
+          {filteredPlans.map(plan => {
+            const inspected = inspectedPlanId === plan.id
+            return (
+            <div
+              className={`pp-row is-clickable${inspected ? ' is-inspected' : ''}`}
+              key={plan.id}
+              data-help-topic="plan-run-mode"
+            >
               <div className="pp-row-main">
                 <div className="pp-row-title">
-                  {plan.name}
+                  <button
+                    type="button"
+                    className="workspace-row-primary"
+                    aria-pressed={inspected}
+                    onClick={() => {
+                      setInspectedPlanId(plan.id)
+                      onRequestOpenDetails?.()
+                    }}
+                  >
+                    {plan.name}
+                  </button>
                   <span className="pp-pill pp-pill-label pp-pill-info">{runModeLabel(plan.run_mode)}</span>
                 </div>
                 <div className="pp-row-meta">
@@ -1375,25 +1485,27 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                   >
                     Run
                   </button>
-                  {/* One action on the card; the rest wait in More, as in the libraries. */}
-                  <RowActions label={plan.name}>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => startEdit(plan)}>
-                      Edit
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setSchedulesTarget(plan)}>
-                      Schedules
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => openApprovals(plan)}>
-                      Approvals
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm pp-menu-danger" disabled={busy} onClick={() => setDeleteTarget(plan)}>
-                      Delete
-                    </button>
-                  </RowActions>
+                  {!onInspectPlan && (
+                    <RowActions label={plan.name}>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => startEdit(plan)}>
+                        Edit
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setSchedulesTarget(plan)}>
+                        Schedules
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => openApprovals(plan)}>
+                        Approvals
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm pp-menu-danger" disabled={busy} onClick={() => setDeleteTarget(plan)}>
+                        Delete
+                      </button>
+                    </RowActions>
+                  )}
                 </div>
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
 
@@ -1626,7 +1738,6 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
           projectId={projectId}
           entryLabel={draft.entries[inputsEntryIndex].scenario_id ? entryScenarioName(draft.entries[inputsEntryIndex]) : `Entry ${inputsEntryIndex + 1}`}
           scenarioId={draft.entries[inputsEntryIndex].scenario_id}
-          scenarioBindings={scenarioOptions?.find(option => option.id === draft.entries[inputsEntryIndex].scenario_id)?.data_pools}
           sequential={draft.run_mode === 'sequential'}
           value={{
             data_pools: draft.entries[inputsEntryIndex].data_pools,
@@ -1671,9 +1782,17 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                     </div>
                     {result.test_id && onOpenTest ? (
                       <div className="pp-row-actions">
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenTest(result.test_id!)}>
+                        <a
+                          href={preserveWorkspaceScopeHref(`#/test/${encodeURIComponent(result.test_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                          className="btn btn-ghost btn-sm"
+                          onClick={event => {
+                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                            event.preventDefault()
+                            onOpenTest(result.test_id!)
+                          }}
+                        >
                           Open run
-                        </button>
+                        </a>
                       </div>
                     ) : null}
                   </div>
@@ -1721,9 +1840,18 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                       </div>
                       {entry.test_id && onOpenTest && (('test_status' in entry && entry.test_status) || entry.status !== 'failed') ? (
                         <div className="pp-row-actions">
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenTest(entry.test_id!)} aria-label={`Open run for ${entryScenarioName(entry)}`}>
+                          <a
+                            href={preserveWorkspaceScopeHref(`#/test/${encodeURIComponent(entry.test_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                            className="btn btn-ghost btn-sm"
+                            aria-label={`Open run for ${entryScenarioName(entry)}`}
+                            onClick={event => {
+                              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                              event.preventDefault()
+                              onOpenTest(entry.test_id!)
+                            }}
+                          >
                             Open run
-                          </button>
+                          </a>
                         </div>
                       ) : null}
                     </div>

@@ -274,6 +274,14 @@ func secretAAD(projectID, name string) []byte {
 	return []byte("apexload/project-secret/v1\x00" + projectID + "\x00" + name)
 }
 
+// SecretKeyAAD is what binds the wrapped data key of the encrypted secret
+// name of scopeID (a project ID, or storage.ApplicationSecretScopeID of an
+// application) as stored. It lets a wrapping-key check open the data key
+// without reading the secret.
+func SecretKeyAAD(scopeID, name string) []byte {
+	return secretAAD(scopeID, name)
+}
+
 func metadataFromRecord(record *storage.ProjectSecretCipher, writable bool) Metadata {
 	metadata := Metadata{
 		ProjectID: record.ProjectID,

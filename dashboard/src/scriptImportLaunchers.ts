@@ -92,7 +92,6 @@ export function scriptImportLauncherDescriptor(launcher: string, mode?: string |
 export const SCRIPT_EDITOR_TAB_IDS = [
   'action-list',
   'source',
-  'request-body',
   'runtime-settings',
   'imported-metadata',
   'metadata-json',
@@ -101,6 +100,7 @@ export const SCRIPT_EDITOR_TAB_IDS = [
   'object-descriptors',
   'http-conversion',
   'debug-summary',
+  'saved-runs',
 ] as const
 
 export type ScriptEditorTabId = (typeof SCRIPT_EDITOR_TAB_IDS)[number]
@@ -109,6 +109,7 @@ export type ScriptEditorTabId = (typeof SCRIPT_EDITOR_TAB_IDS)[number]
 export function normalizeScriptEditorTab(value: unknown): ScriptEditorTabId | null {
   if (value === 'configuration') return 'runtime-settings'
   if (value === 'script-json') return 'source'
+  if (value === 'request-body') return 'action-list'
   return typeof value === 'string' && (SCRIPT_EDITOR_TAB_IDS as readonly string[]).includes(value)
     ? (value as ScriptEditorTabId)
     : null

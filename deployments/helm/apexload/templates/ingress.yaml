@@ -1,4 +1,6 @@
 {{- if .Values.ingress.enabled }}
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson }}
+{{- $activeOrAnyService := ternary "apexload-controller" "apexload-controller-active" $scaleOut.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -8,8 +10,34 @@ metadata:
     app.kubernetes.io/name: apexload-controller
     app.kubernetes.io/component: ingress
 {{ include "apexload.labels" . | indent 4 }}
+{{- $annotations := deepCopy (.Values.ingress.annotations | default dict) }}
+{{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
+{{- $className := lower (trim (default "" .Values.ingress.className)) }}
+{{- $denyAction := `{"Type":"fixed-response","FixedResponseConfig":{"StatusCode":"404","ContentType":"text/plain","MessageBody":"Not Found"}}` }}
+{{- if $scaleOut.enabled }}
+{{- if eq $className "alb" }}
+{{- $albDenyKey := "alb.ingress.kubernetes.io/actions.deny-internal" }}
+{{- if hasKey $annotations $albDenyKey }}
+{{- if ne (trim (toString (index $annotations $albDenyKey))) $denyAction }}
+{{- fail "ingress.annotations[\"alb.ingress.kubernetes.io/actions.deny-internal\"] conflicts with built-in scale-out /internal deny rule" }}
+{{- end }}
+{{- else }}
+{{- $_ := set $annotations $albDenyKey $denyAction }}
+{{- end }}
+{{- end }}
+{{- if ne $peerTLS "" }}
+{{- $backendProtoKey := "nginx.ingress.kubernetes.io/backend-protocol" }}
+{{- if hasKey $annotations $backendProtoKey }}
+{{- if ne (upper (trim (toString (index $annotations $backendProtoKey)))) "HTTPS" }}
+{{- fail "ingress.annotations[\"nginx.ingress.kubernetes.io/backend-protocol\"] must be HTTPS when controller.scaleOut.peerTLSSecretName is set" }}
+{{- end }}
+{{- else if or (contains "nginx" $className) (eq $className "webapprouting.kubernetes.azure.com") }}
+{{- $_ := set $annotations $backendProtoKey "HTTPS" }}
+{{- end }}
+{{- end }}
+{{- end }}
   annotations:
-{{ toYaml .Values.ingress.annotations | indent 4 }}
+{{ toYaml $annotations | indent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
 {{- if .Values.ingress.tls.enabled }}
@@ -22,60 +50,79 @@ spec:
     - host: {{ include "apexload.requiredCleanValue" (list "ingress.host" .Values.ingress.host) }}
       http:
         paths:
+{{- if $scaleOut.enabled }}
+{{- if eq $className "alb" }}
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: deny-internal
+                port:
+                  name: use-annotation
+{{- else }}
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-internal-deny
+                port:
+                  number: 80
+{{- end }}
+{{- end }}
           - path: /api/v1/ci
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/tests
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/scenarios
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/schedules/health
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/execution-plans
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/capacity/timeslots
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/system/execution-readiness
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/scripts/import/bruno
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           # Replay/debug managers retain live session state in the owning
@@ -85,28 +132,28 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/replay
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/script-debug
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/browser-replay
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           # Recording and its verification replay both retain process-local
@@ -115,14 +162,14 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/browser-recorder
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           # Leader-only controls outside the execution paths above: fleet and
@@ -135,37 +182,83 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/projects
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/archives
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/system/generators
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /api/v1/system/restarts
             pathType: Prefix
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
+{{- if $scaleOut.enabled }}
+          - path: /api/v1/system/deployment-targets
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $activeOrAnyService }}
+                port:
+                  name: http
+          - path: /api/v1/system/cloud-connections
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $activeOrAnyService }}
+                port:
+                  name: http
+          - path: /api/v1/system/clusters
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $activeOrAnyService }}
+                port:
+                  name: http
+          - path: /api/v1/system/execution-targets
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $activeOrAnyService }}
+                port:
+                  name: http
+          - path: /api/v1/system/controllers/slots
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $activeOrAnyService }}
+                port:
+                  name: http
+{{- range $slot := untilStep 1 (int $scaleOut.maxSlots) 1 }}
+          - path: /api/v1/generator-gateway/slots/{{ $slot }}
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-{{ $slot }}
+                port:
+                  name: http
+{{- end }}
+{{- end }}
           - path: /api/v1/generator-gateway
             pathType: Prefix
             backend:
@@ -180,7 +273,7 @@ spec:
             pathType: Exact
             backend:
               service:
-                name: apexload-controller-active
+                name: {{ $activeOrAnyService }}
                 port:
                   name: http
           - path: /

@@ -320,4 +320,117 @@ describe('KeyboardShortcutProvider', () => {
     })
     expect(document.body.querySelector('[role="dialog"][aria-label="Command palette"]')).toBeNull()
   })
+
+  it('evaluates isDisabled dynamically at keydown time before effects re-register shortcuts', async () => {
+    let liveDisabled = true
+    const onRun = vi.fn()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <Publisher
+            shortcuts={[{
+              id: 'script.debug.run',
+              label: 'Run debugger',
+              keys: 'F5',
+              disabled: true,
+              isDisabled: () => liveDisabled,
+              onTrigger: onRun,
+            }]}
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+
+    await act(async () => {
+      window.dispatchEvent(keyboardEvent('F5'))
+    })
+    expect(onRun).not.toHaveBeenCalled()
+
+    liveDisabled = false
+    await act(async () => {
+      window.dispatchEvent(keyboardEvent('F5'))
+    })
+    expect(onRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses isDisabled over stale disabled in ShortcutHelpDialog and CommandPalette', async () => {
+    let runDisabled = false
+    let stepDisabled = true
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <Publisher
+            shortcuts={[
+              {
+                id: 'script.debug.run',
+                label: 'Run debugger',
+                keys: 'F5',
+                group: 'Script Editor',
+                disabled: true,
+                isDisabled: () => runDisabled,
+                onTrigger: vi.fn(),
+              },
+              {
+                id: 'script.debug.step',
+                label: 'Step debugger',
+                keys: 'F10',
+                group: 'Script Editor',
+                disabled: false,
+                isDisabled: () => stepDisabled,
+                onTrigger: vi.fn(),
+              },
+            ]}
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+
+    // Open ShortcutHelpDialog: 'Run debugger' (disabled:true, isDisabled:()=>false) is enabled; 'Step debugger' (disabled:false, isDisabled:()=>true) is .disabled
+    await act(async () => {
+      window.dispatchEvent(keyboardEvent('?', { shiftKey: true }))
+    })
+    const helpRows = Array.from(document.body.querySelectorAll('.keyboard-shortcut-group dl > div'))
+    const runRow = helpRows.find(row => row.querySelector('dt')?.textContent === 'Run debugger')
+    const stepRow = helpRows.find(row => row.querySelector('dt')?.textContent === 'Step debugger')
+    expect(runRow?.classList.contains('disabled')).toBe(false)
+    expect(stepRow?.classList.contains('disabled')).toBe(true)
+    await act(async () => {
+      document.dispatchEvent(keyboardEvent('Escape'))
+    })
+
+    // Open CommandPalette after flipping both flags without re-registering shortcuts:
+    runDisabled = true
+    stepDisabled = false
+    await act(async () => {
+      window.dispatchEvent(keyboardEvent('k', { metaKey: true }))
+    })
+    const palette = document.body.querySelector('[role="dialog"][aria-label="Command palette"]')!
+    expect(palette.textContent).not.toContain('Run debugger')
+    expect(palette.textContent).toContain('Step debugger')
+  })
+
+  it('does not match Shift+F5 against an unshifted F5 shortcut when Shift+F5 is disabled', async () => {
+    const onRun = vi.fn()
+    const onStop = vi.fn()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <Publisher
+            shortcuts={[
+              { id: 'run', label: 'Run', keys: 'F5', onTrigger: onRun },
+              { id: 'stop', label: 'Stop', keys: 'Shift+F5', disabled: true, onTrigger: onStop },
+            ]}
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+
+    const shiftF5 = keyboardEvent('F5', { shiftKey: true })
+    await act(async () => {
+      window.dispatchEvent(shiftF5)
+    })
+    expect(shiftF5.defaultPrevented).toBe(false)
+    expect(onStop).not.toHaveBeenCalled()
+    expect(onRun).not.toHaveBeenCalled()
+  })
 })

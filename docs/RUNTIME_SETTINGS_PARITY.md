@@ -124,7 +124,7 @@ Paths:
   (`http.proxy.url`). The `config.` prefix is optional, and field names match
   in any letter case and are stored in their canonical form.
 - Sections: `base_url`, `results`, `websocket`, `pacing`, `think_time`,
-  `error_handling`, `log`, `run_logic`, `http`, `web_runtime`, `soap`,
+  `error_handling`, `transaction_sla`, `log`, `run_logic`, `http`, `web_runtime`, `soap`,
   `browser`, `browser_emulation`, `java_vuser`, `env`, `redaction_rules`, and
   the protocol sections `kafka`, `jms`, `eventhubs`, `grpc`, `database`,
   `network`, `appium` and `java_http`.
@@ -132,7 +132,7 @@ Paths:
   `auto_transactions` is `run_logic.auto_transactions`, and `browser_config`
   (or `browser_config.FIELD`) is `browser` (or `browser.FIELD`).
 - Map keys: after a map-valued field (`http.default_headers`,
-  `kafka.properties`, `grpc.metadata`, `appium.capabilities`, ...) the rest of
+  `transaction_sla.transactions`, `kafka.properties`, `grpc.metadata`, `appium.capabilities`, ...) the rest of
   the path is one key, kept exactly as written, dots included:
   `kafka.properties.ssl.endpoint.identification.algorithm`. `env.KEY` names
   one environment value; env names are case-sensitive.
@@ -538,6 +538,7 @@ Code-owned source of truth: `pkg/convert/enterprisearchive/rts_support.go`. Publ
 
 **Intentional caveats:**
 - `iterations` is subject to scenario-schedule authority: a duration-driven scenario ignores a script-only per-VUser cap (imported RTS iteration counts included) so no group retires before the schedule ends, exactly as LoadRunner Controller does. Set iterations on the scenario or group to pin a fixed count. See [ENTERPRISE_CONTRACTS.md](ENTERPRISE_CONTRACTS.md#schedule-authority-over-script-iteration-caps).
+- `transaction_sla` separates script-owned per-transaction response-time SLAs (`default_threshold_ms`, `default_required_met_pct`, `transactions.<name>`) from existing runtime sections so stored v1 whole-section overrides never wipe script SLAs. At compile time the controller freezes per-field resolution (`group_override` > `scenario_override` > `script` > `group_default` > legacy group blanket > `scenario_default` > legacy scenario blanket > `script_default` > built-in 95%; `disabled` decided by the most specific layer naming the transaction), while partial `transaction_sla.transactions.<name>` paths merge field-by-field and a listed path with no entry clears only that row's override.
 - `download_resources = recorded` depends on recorded-resource URL metadata in the import/recording flow.
 - Streaming/media settings execute at HTTP response pacing level; no full browser media player.
 - DFE parity is bounded to APEX Load's supported HTTP response transform chain.

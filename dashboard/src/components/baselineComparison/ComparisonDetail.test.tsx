@@ -60,3 +60,25 @@ it('closes the time anatomy waterfall tooltip on Escape without closing the draw
   expect(onClose).toHaveBeenCalledTimes(1)
  } finally {await act(async()=>root.unmount());node.remove();vi.unstubAllGlobals()}
 })
+
+it('shows the run-level metric SLA comparison after the transaction SLA results', async () => {
+ const node=document.createElement('div');document.body.appendChild(node);const root=createRoot(node)
+ const measurement={mean:120,p95:180,samples:40,successes:40,errors:0,coverage_pct:100,instances:1,sla:[{transaction:'checkout',status:'pass',met_pct:99,threshold_ms:500}]} as unknown as Measurement
+ const row:ComparisonRow={id:'transaction/checkout',name:'checkout',source:'transactions',group:'',unit:'ms',current:measurement,baselines:{baseline:{measurement,qualification:[],approximate:false}}}
+ const side=(status:string,observed:number,threshold:number)=>({status,observed,unit:'ms',statistic:'avg',comparator:'lte',threshold,severity:'fail'})
+ const snapshot:ComparisonSnapshot={id:'comparison',project_id:'default',current:{id:'current'} as RunIdentity,baselines:[{id:'baseline',name:'Baseline'} as RunIdentity],created_at:'2026-12-05T00:00:00Z',rule_version:'baseline-comparison-v1',request:{baseline_ids:['baseline'],population:'transaction',allow_other_scenarios:false},policy:defaultPolicy,transactions:[row],resources:[],setup:[],findings:[],warnings:[],
+  metric_slas:[{key:'sla:latency:0f1e2d3c4b5a6978',description:'Average route latency',current:side('fail',180,100),baselines:{baseline:side('pass',60,200)}}]}
+ try {
+  await act(async()=>root.render(<ComparisonDetail row={row} snapshot={snapshot} onClose={()=>{}} />))
+  const dialog=document.querySelector('[role="dialog"]')!
+  const headings=Array.from(dialog.querySelectorAll('h3')).map(element=>element.textContent)
+  expect(headings.indexOf('Metric SLAs')).toBe(headings.indexOf('Recorded whole-run SLA results')+1)
+  const table=dialog.querySelector('section[aria-label="Metric SLA comparison"] table')!
+  expect(Array.from(table.querySelectorAll('thead th')).map(element=>element.textContent)).toEqual(['Metric SLA','Current','Baseline'])
+  expect(table.querySelector('tbody tr')?.textContent).toContain('Fail · 180 ms')
+  expect(table.querySelector('tbody tr')?.textContent).toContain('Limit: average at most 200 ms')
+  // Without metric SLAs the section is left out.
+  await act(async()=>root.render(<ComparisonDetail row={row} snapshot={{...snapshot,metric_slas:undefined}} onClose={()=>{}} />))
+  expect(document.querySelector('section[aria-label="Metric SLA comparison"]')).toBeNull()
+ } finally {await act(async()=>root.unmount());node.remove()}
+})
