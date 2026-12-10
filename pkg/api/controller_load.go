@@ -546,7 +546,7 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		State:             snap.State,
 		WrappingKeyStatus: s.controllerWrappingKeyStatus(),
 		LoadScoreMilli:    int64(math.Round(snap.Score * 1000)),
-		LoadComponents:    snap.Components,
+		LoadComponents:    s.heartbeatLoadComponents(snap.Components),
 	}, controllerInstanceTTL)
 	if s.scaleOutEnabled && err == nil {
 		s.maybeReleaseRetiredWorkerSlot()
@@ -713,7 +713,7 @@ func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Re
 				State:             rec.State,
 				WrappingKeyStatus: rec.WrappingKeyStatus,
 				LoadScore:         float64(rec.LoadScoreMilli) / 1000.0,
-				LoadComponents:    rec.LoadComponents,
+				LoadComponents:    publicLoadComponents(rec.LoadComponents),
 				StartedAt:         rec.StartedAt,
 				HeartbeatAt:       rec.HeartbeatAt,
 				ExpiresAt:         rec.ExpiresAt,

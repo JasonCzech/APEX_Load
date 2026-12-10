@@ -389,3 +389,13 @@ variable "generator_gateway_token" {
   default     = ""
   sensitive   = true
 }
+
+variable "generator_execution_slot" {
+  description = "Controller execution slot (0 = primary, N >= 1 = worker slot N) this stack's reverse generators and their execution target belong to. Set on every reverse generator as APEXLOAD_EXECUTION_SLOT so it dials its slot's gateway path directly instead of depending on slot 0 to redirect it; it must equal the execution target's execution_slot. Leave 0 unless multi-controller scale-out binds this target to a worker slot."
+  type        = number
+  default     = 0
+  validation {
+    condition     = var.generator_execution_slot >= 0 && floor(var.generator_execution_slot) == var.generator_execution_slot
+    error_message = "generator_execution_slot must be a non-negative integer."
+  }
+}

@@ -96,7 +96,19 @@ type executionLeaseTermAtLeastRotationStore interface {
 }
 
 func aheadGeneratorEpochRejections(err error, generation uint64) (targets map[string]struct{}, highestCurrent uint64) {
-	targets = make(map[string]struct{})
+	byTarget, highestCurrent := aheadGeneratorEpochRejectionsByTarget(err, generation)
+	targets = make(map[string]struct{}, len(byTarget))
+	for target := range byTarget {
+		targets[target] = struct{}{}
+	}
+	return targets, highestCurrent
+}
+
+// aheadGeneratorEpochRejectionsByTarget lists, per generator, the generation a
+// generator that refused generation as behind (or as another owner's equal
+// generation) reported holding, and the highest of them.
+func aheadGeneratorEpochRejectionsByTarget(err error, generation uint64) (targets map[string]uint64, highestCurrent uint64) {
+	targets = make(map[string]uint64)
 	var walk func(string, error)
 	walk = func(currentTarget string, cur error) {
 		for cur != nil {
@@ -109,8 +121,8 @@ func aheadGeneratorEpochRejections(err error, generation uint64) (targets map[st
 					generation > 0 &&
 					strings.Contains(rejection.message, "different controller lease owner")
 				if rejection.generation == generation && (rejection.currentGeneration > generation || sameGenDifferentOwner) {
-					if currentTarget != "" {
-						targets[currentTarget] = struct{}{}
+					if currentTarget != "" && rejection.currentGeneration > targets[currentTarget] {
+						targets[currentTarget] = rejection.currentGeneration
 					}
 					if rejection.currentGeneration > highestCurrent {
 						highestCurrent = rejection.currentGeneration
@@ -135,24 +147,75 @@ func aheadGeneratorEpochRejections(err error, generation uint64) (targets map[st
 	return targets, highestCurrent
 }
 
+// liveExecutionLeaseGenerationsReader lists the unexpired execution-slot lease
+// rows (storage.SQLiteStore.LiveExecutionLeaseGenerationsContext).
+type liveExecutionLeaseGenerationsReader interface {
+	LiveExecutionLeaseGenerationsContext(ctx context.Context) ([]storage.LiveExecutionLeaseGeneration, error)
+}
+
 // recoverAheadGeneratorEpoch fast-forwards the active slot's execution
-// generation when a bound generator already persisted a higher valid cluster
-// generation (<= clusterMaxGen), e.g., after a static target or pool moved onto
-// an already-active slot or primary slot 0.
+// generation when a bound generator persisted a higher generation of a dead
+// lineage (<= clusterMaxGen), e.g., after a static target or pool moved onto an
+// already-active slot from a slot whose holder has since gone.
+//
+// A generation that another slot configured with the same generator and
+// holding a live lease could own is never taken over (SO-55, plan scenario 6
+// and invariant 3): rotating above it would fence that slot's runs, and it
+// would rotate back in turn. The generator keeps its one owner (the higher
+// generation); this slot drops it from its bound set and reports the
+// configuration fault (generatorOwnershipFaults). Every other ahead
+// generation is stale (a dead lineage, or a slot the generator was moved away
+// from) and rotation proceeds as before. A lease-state read error rotates
+// nothing.
 func (tr *TestRunner) recoverAheadGeneratorEpoch(ctx context.Context, generation uint64, owner string, renewalErr error) bool {
 	if tr == nil || tr.leadership == nil || !tr.durableExecutionFence || ctx.Err() != nil {
 		return false
 	}
-	aheadTargets, highestCurrent := aheadGeneratorEpochRejections(renewalErr, generation)
-	if highestCurrent < generation || highestCurrent == 0 || len(aheadTargets) == 0 {
+	byTarget, highestCurrent := aheadGeneratorEpochRejectionsByTarget(renewalErr, generation)
+	if highestCurrent < generation || highestCurrent == 0 || len(byTarget) == 0 {
 		return false
 	}
 	reader, ok := tr.leadership.store.(maxExecutionLeaseGenerationReader)
 	if !ok || reader == nil {
 		return false
 	}
+	liveReader, ok := tr.leadership.store.(liveExecutionLeaseGenerationsReader)
+	if !ok || liveReader == nil {
+		return false
+	}
 	clusterMaxGen, err := reader.MaxExecutionLeaseGenerationContext(ctx)
 	if err != nil || clusterMaxGen == 0 || highestCurrent > clusterMaxGen {
+		return false
+	}
+	live, err := liveReader.LiveExecutionLeaseGenerationsContext(ctx)
+	if err != nil {
+		slog.Warn("cannot tell whether a generator's higher generation belongs to a live controller slot; not rotating", "generation", generation, "error", err)
+		return false
+	}
+	ownLease := tr.leadership.effectiveLeaseName()
+	backend, _ := tr.getExecutionBackend().(*distributedExecutionBackend)
+	if tr.scaleOutEnabled && (backend == nil || !backend.slotTargetOwnershipApplied(tr.runnerExecutionSlot())) {
+		// R2-4: until a partition has been applied for the held slot this
+		// controller cannot tell which slots are configured with the
+		// generators, so it rotates over nobody yet.
+		slog.Warn("generator holds a higher generation, but this slot's generator ownership is not known yet; not rotating", "slot", tr.runnerExecutionSlot(), "generation", generation)
+		return false
+	}
+	aheadTargets := make(map[string]struct{}, len(byTarget))
+	highestCurrent = 0
+	for target, current := range byTarget {
+		if backend != nil {
+			view := backend.targetOwnership(target)
+			view.conservative = tr.scaleOutEnabled
+			if holder := configuredLiveHolder(live, ownLease, view, current); holder != "" {
+				backend.ownershipFaults.record(tr.runnerExecutionSlot(), target, current, holder)
+				continue
+			}
+		}
+		aheadTargets[target] = struct{}{}
+		highestCurrent = max(highestCurrent, current)
+	}
+	if len(aheadTargets) == 0 {
 		return false
 	}
 	targetMinGen := highestCurrent + 1

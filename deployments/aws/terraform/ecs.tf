@@ -333,6 +333,9 @@ resource "aws_ecs_task_definition" "generator" {
       { name = "APEXLOAD_GRPC_REVERSE_TUNNEL_SECURE", value = local.ecs_generator_reverse ? "true" : "false" },
       { name = "APEXLOAD_CONTROLLER_URL", value = local.ecs_generator_reverse ? var.controller_public_url : "" },
       { name = "APEXLOAD_EXECUTION_TARGET_ID", value = "${local.name}-ecs-generators" },
+      # SO-71: the slot the execution target is bound to, so a reverse generator
+      # dials its slot's gateway path without needing slot 0 alive to redirect it.
+      { name = "APEXLOAD_EXECUTION_SLOT", value = tostring(var.generator_execution_slot) },
       { name = "APEXLOAD_ENV", value = "production" },
       { name = "AWS_REGION", value = var.aws_region },
     ],
@@ -403,6 +406,7 @@ output "ecs_registration_manifest" {
       connectivity_mode = local.ecs_generator_reverse ? "reverse" : "direct",
       standing_owner    = "apex", burst_owner = "apex", archive_mode = "controller_pull", status = "active",
       enrollment_token  = local.ecs_generator_reverse ? local.generator_gateway_token : null,
+      execution_slot    = var.generator_execution_slot,
       aws_ecs_fargate = {
         cluster                = aws_ecs_cluster.apexload[0].name,
         warm_service           = aws_ecs_service.generator_warm[0].name,

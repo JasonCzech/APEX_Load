@@ -37,8 +37,12 @@ type ExecutionReadinessResponse struct {
 	RecoveryFailedAttempts int        `json:"recovery_failed_attempts,omitempty"`
 	// CapacityReconciliationPending counts fleet pools whose provider sweep
 	// after a takeover has not yet succeeded; they refuse new launches.
-	CapacityReconciliationPending int    `json:"capacity_reconciliation_pending,omitempty"`
-	Message                       string `json:"message"`
+	CapacityReconciliationPending int `json:"capacity_reconciliation_pending,omitempty"`
+	// GeneratorOwnershipFaults counts generators this controller's slot
+	// refuses to bind because another live slot holds them: one generator is
+	// configured for two slots (SO-55). The addresses are in the controller log.
+	GeneratorOwnershipFaults int    `json:"generator_ownership_faults,omitempty"`
+	Message                  string `json:"message"`
 	// ExecutionLease names the lease's holder and generation as the lease
 	// store records them, on every replica (HA-13); omitted when HA execution
 	// leadership is off. A store that cannot be read within its bound is
@@ -77,6 +81,7 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request
 		if leader {
 			response.Status = readinessStatusReady
 			response.Message = "controller is ready for the requested worker execution slot"
+			response.GeneratorOwnershipFaults = s.runner.generatorOwnershipFaultCount()
 			status = http.StatusOK
 		} else if s != nil && s.leadership != nil && s.scaleOutEnabled && s.leadership.slot() == wantSlot && s.leadership.IsLeader() {
 			if recovering, startedAt, attempts := s.executionRecovery.snapshot(); recovering {
@@ -119,6 +124,9 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request
 	}
 	if s != nil {
 		response.CapacityReconciliationPending = s.capacitySweep.pendingCount()
+		if leader {
+			response.GeneratorOwnershipFaults = s.runner.generatorOwnershipFaultCount()
+		}
 		if lease := s.observeExecutionLease(); lease != nil {
 			view := *lease
 			if !s.executionReadinessCallerAuthenticated(r) {

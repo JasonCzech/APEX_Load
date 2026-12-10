@@ -356,6 +356,25 @@ func (m *multiSlotMemoryLeaseStore) MaxExecutionLeaseGenerationContext(ctx conte
 	return maxGen, nil
 }
 
+// LiveExecutionLeaseGenerationsContext merges the in-memory worker-slot rows
+// (unexpired and owned) into the SQLite-backed rows.
+func (m *multiSlotMemoryLeaseStore) LiveExecutionLeaseGenerationsContext(ctx context.Context) ([]storage.LiveExecutionLeaseGeneration, error) {
+	live, err := m.SQLiteStore.LiveExecutionLeaseGenerationsContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for name, row := range m.leases {
+		if _, ok := storage.ExecutionSlotForLeaseName(name); !ok || strings.TrimSpace(row.OwnerID) == "" || row.Generation == 0 || !row.ExpiresAt.After(now) {
+			continue
+		}
+		live = append(live, storage.LiveExecutionLeaseGeneration{Name: name, Generation: row.Generation})
+	}
+	return live, nil
+}
+
 func (m *multiSlotMemoryLeaseStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string) (bool, *storage.SchedulerLease, error) {
 	return m.RotateSchedulerLeaseTermAtLeast(ctx, name, owner, generation, newOwner, ttl, permittedActiveTestIDs, 0)
 }
