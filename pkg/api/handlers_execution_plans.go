@@ -1008,11 +1008,11 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			}
 		case status == "SHAKEOUT" || status == "INITIALIZING":
 			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && execSlot >= 1 && ps == "in_window" {
-				active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, workerExecGen)
+				ended, leaseErr := tr.remoteWorkerInWindowTermEnded(context.Background(), execSlot, workerExecGen)
 				if leaseErr != nil {
 					return errors.Join(errStartAdmissionEvidenceStale, leaseErr)
 				}
-				if !active {
+				if ended {
 					causeMsg := "worker controller lost slot lease during " + strings.ToLower(strings.TrimSpace(status))
 					if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, causeMsg, leaseTerm, entry.MaterializationKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
 						return errors.Join(errors.New(causeMsg), failErr)

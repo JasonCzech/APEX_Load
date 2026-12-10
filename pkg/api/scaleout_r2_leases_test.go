@@ -56,8 +56,10 @@ func TestR2FixedModeStandbyReserveAndOrphanRecovery(t *testing.T) {
 	if ctrl2.isExecutionLeader() {
 		t.Fatalf("ctrl2 took slot %d despite fixed-mode standbys=1 reserve", ctrl2.leadership.slot())
 	}
-	if got := ctrl2.leadership.slot(); got != 0 {
-		t.Fatalf("standby leadership.slot() = %d, want 0 (never leak scan cursor)", got)
+	// SO-61: a standby reports noExecutionSlot (it used to report 0 and so
+	// passed "is slot 0" checks); it never leaks the scan cursor either.
+	if got := ctrl2.leadership.slot(); got != noExecutionSlot {
+		t.Fatalf("standby leadership.slot() = %d, want noExecutionSlot (never leak scan cursor)", got)
 	}
 
 	// When ctrl0 steps down and marks itself retiring, ctrl2 takes slot 0.

@@ -32,11 +32,8 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, 
 	}
 	defer tx.Rollback()
 	if slot >= 1 {
-		if s.db.dialect == storeDialectPostgres {
-			var slotAware any
-			if err := tx.QueryRowContext(ctx, `SELECT slot_aware FROM scheduler_leases WHERE name = ? FOR UPDATE`, ExecutionLeaseName).Scan(&slotAware); err != nil {
-				return false, leaseTermChangeNotCommitted(err)
-			}
+		if err := lockSlotGuardSharedTx(ctx, tx, s.db.dialect); err != nil {
+			return false, leaseTermChangeNotCommitted(err)
 		}
 		if _, err := refuseGrantedTestsForTermTx(ctx, tx, s.db.dialect, slot, owner, generation); err != nil {
 			return false, leaseTermChangeNotCommitted(err)

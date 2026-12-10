@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"testing"
@@ -1730,57 +1731,41 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 				}
 				return TestStatusTransitionFenced, nil
 			}
-			reclaimTx := tx
-			if s.db.dialect == storeDialectPostgres {
-				_ = tx.Rollback()
-				pgTx, beginErr := s.db.Begin()
-				if beginErr != nil {
-					return "", beginErr
-				}
-				defer pgTx.Rollback()
-				reclaimTx = pgTx
-				if early, fenceErr := preparePostgresWorkerReclaimTransaction(reclaimTx, s.db.dialect, leaseName, leaseOwnerID, leaseGeneration, true, id, status, currentSlot, currentGen); fenceErr != nil || early != "" {
-					return early, fenceErr
-				}
-			} else {
-				live, leaseErr := isWorkerSlotLeaseLiveInTransaction(tx, s.db.dialect, currentSlot, currentGen)
-				if leaseErr != nil {
-					return "", leaseErr
-				}
-				if live {
-					return TestStatusTransitionFenced, nil
-				}
+			ended, endErr := workerSlotTermEndedInTransaction(tx, currentSlot, currentGen)
+			if endErr != nil {
+				return "", endErr
 			}
-			reclaimRes, reclaimErr := updateMaterializationTestStatus(reclaimTx, id, materializationKey, status, endTime, errStr, summary, &currentSlot, currentGen)
+			if !ended {
+				return TestStatusTransitionFenced, nil
+			}
+			reclaimRes, reclaimErr := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary, &currentSlot, currentGen)
 			if reclaimErr != nil {
 				return "", reclaimErr
 			}
 			if reclaimRes != "" {
-				if err := recordUnconfirmedTerminalArchive(reclaimTx, id, status); err != nil {
+				if err := recordUnconfirmedTerminalArchive(tx, id, status); err != nil {
 					return "", err
 				}
-				if err := finalizeTerminalPlacementAndQuotaTx(reclaimTx, id, status); err != nil {
+				if err := finalizeTerminalPlacementAndQuotaTx(tx, id, status); err != nil {
 					return "", err
 				}
-				if err := reclaimTx.Commit(); err != nil {
+				if err := tx.Commit(); err != nil {
 					return "", err
 				}
 				s.finishPersistedTestHistory(id, status)
 				return reclaimRes, nil
 			}
-			if s.db.dialect == storeDialectPostgres {
-				var reStatus, reKey string
-				if qErr := reclaimTx.QueryRow(`SELECT status, COALESCE(materialization_key, '') FROM tests WHERE id = ?`, id).Scan(&reStatus, &reKey); qErr != nil {
-					if errors.Is(qErr, sql.ErrNoRows) {
-						return TestStatusTransitionMissing, nil
-					}
-					return "", qErr
+			var reStatus, reKey string
+			if qErr := tx.QueryRow(`SELECT status, COALESCE(materialization_key, '') FROM tests WHERE id = ?`, id).Scan(&reStatus, &reKey); qErr != nil {
+				if errors.Is(qErr, sql.ErrNoRows) {
+					return TestStatusTransitionMissing, nil
 				}
-				if strings.TrimSpace(reKey) == materializationKey && reStatus == status {
-					return TestStatusTransitionUnchanged, nil
-				}
-				return TestStatusTransitionFenced, nil
+				return "", qErr
 			}
+			if strings.TrimSpace(reKey) == materializationKey && reStatus == status {
+				return TestStatusTransitionUnchanged, nil
+			}
+			return TestStatusTransitionFenced, nil
 		} else if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
 			if currentPlacement == "completed" && currentStatus == status && runcontract.TerminalRunStatuses.Contains(status) {
 				return TestStatusTransitionUnchanged, nil
@@ -1799,59 +1784,22 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	return TestStatusTransitionFenced, nil
 }
 
-// preparePostgresWorkerReclaimTransaction acquires PostgreSQL locks in strict
-// global lock order (Rank 1 worker slot FOR SHARE -> Rank 2 Primary leader
-// FOR UPDATE -> Rank 5 project FOR KEY SHARE) after the caller rolls back the
-// Rank 2-first transaction, preventing both Rank 2->Rank 1 AB-BA deadlocks and
-// unlocked-read races against in-place same-owner PostgreSQL lease renewals.
-func preparePostgresWorkerReclaimTransaction(
-	reclaimTx *storeTx,
-	dialect storeDialect,
-	leaseName, leaseOwnerID string,
-	leaseGeneration uint64,
-	requireTerm bool,
-	testID, targetStatus string,
-	workerSlot int,
-	expectedGen int64,
-) (TestStatusTransitionResult, error) {
-	if remaining, known := reclaimTx.localSchedulerLeaseRemaining(leaseName, leaseOwnerID); known {
-		if remaining == SchedulerLeaseTokenRefused {
-			return TestStatusTransitionFenced, nil
-		}
-		if remaining <= 0 {
-			return "", ErrSchedulerLeaseLocalDeadline
-		}
-		reclaimTx.bindLeaseDeadline(remaining)
-	}
-	live, leaseErr := isWorkerSlotLeaseLiveInTransaction(reclaimTx, dialect, workerSlot, expectedGen)
-	if leaseErr != nil {
-		return "", leaseErr
-	}
-	if live {
-		return TestStatusTransitionFenced, nil
-	}
-	var (
-		held bool
-		err  error
-	)
-	if requireTerm {
-		held, err = schedulerLeaseTermHeldInTransaction(reclaimTx, dialect, leaseName, leaseOwnerID, leaseGeneration)
-	} else {
-		held, err = schedulerLeaseHeldInTransaction(reclaimTx, dialect, leaseName, leaseOwnerID)
-	}
-	if err != nil {
-		return "", err
-	}
-	if !held {
-		return TestStatusTransitionFenced, nil
-	}
-	if err := keyShareTerminalRunProjectFirst(reclaimTx, testID, targetStatus); err != nil {
-		return "", err
-	}
-	return "", nil
-}
-
-func isWorkerSlotLeaseLiveInTransaction(tx *storeTx, dialect storeDialect, workerSlot int, expectedGen int64) (bool, error) {
+// workerSlotTermEndedInTransaction reports whether the worker term that
+// stamped a pre-execution row (workerSlot, expectedGen) has ended for good:
+// the slot's lease row is gone, names no owner, or carries another
+// generation. A term that merely expired is NOT ended: its owner can still
+// renew it in place. Once it has stayed expired past the fence headroom by
+// the database clock, this transaction ends it with the same conditional
+// UPDATE TerminateExpiredSchedulerLeaseTerm uses (owner cleared, generation
+// advanced), so the primary's reclaim, stop and terminalization paths still
+// finish a dead worker's row on a slot nobody re-acquires (SO-65).
+//
+// The primary's transaction already holds its own lease row (rank 2), so it
+// must never wait on a worker's lease row (rank 1): on PostgreSQL the end
+// uses FOR UPDATE SKIP LOCKED, and a worker row another transaction holds
+// simply counts as not ended yet (SO-09). With no recorded generation
+// (expectedGen <= 0) only a row with no owner, or no row, counts.
+func workerSlotTermEndedInTransaction(tx *storeTx, workerSlot int, expectedGen int64) (bool, error) {
 	if tx == nil || workerSlot < 1 {
 		return false, nil
 	}
@@ -1859,57 +1807,88 @@ func isWorkerSlotLeaseLiveInTransaction(tx *storeTx, dialect storeDialect, worke
 	if err != nil || leaseName == "" {
 		return false, nil //nolint:nilerr // non-worker slot has no lease name
 	}
-	if dialect == storeDialectPostgres {
-		// Lock Rank 1 (scheduler_leases FOR SHARE) before Rank 2/5/7 and compute
-		// clock_timestamp() after LockRows so concurrent same-owner renewals cannot
-		// commit behind an unlocked read while retaining expectedGen.
-		var (
-			ownerID    string
-			generation int64
-			unexpired  bool
-		)
-		err := tx.QueryRow(
-			`WITH locked AS MATERIALIZED (
-				SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ? FOR SHARE
-			)
-			SELECT COALESCE(locked.owner_id, ''), COALESCE(locked.generation, 0), locked.expires_at > clock_timestamp()
-			FROM locked`,
-			leaseName,
-		).Scan(&ownerID, &generation, &unexpired)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		if err != nil {
-			if tx.fenceDeadlineExceeded() || tx.lockOrStatementTimeoutFromFence(err) {
-				return false, localDeadlineError(err)
-			}
-			return false, err
-		}
-		return strings.TrimSpace(ownerID) != "" && generation > 0 && unexpired && (expectedGen <= 0 || generation == expectedGen), nil
-	}
 	var (
 		ownerID    string
 		generation int64
 		expiresAt  time.Time
 	)
-	err = tx.QueryRow(`SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`, leaseName).Scan(&ownerID, &generation, &expiresAt)
+	err = tx.QueryRow(`SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`, leaseName).Scan(&ownerID, &generation, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, workerTermReadError(tx, err)
+	}
+	if strings.TrimSpace(ownerID) == "" {
+		return true, nil
+	}
+	if expectedGen <= 0 {
 		return false, nil
 	}
+	if generation != expectedGen {
+		return true, nil
+	}
+	return endExpiredWorkerTermInTransaction(tx, leaseName, ownerID, generation, expiresAt)
+}
+
+// workerTermEndHeadroom is the fence headroom the primary grants an expired
+// worker term before ending it: the API's (a tenth of the fixed 30 s
+// execution lease TTL), so a worker's fenced writes have stopped by then.
+const workerTermEndHeadroom = 3 * time.Second
+
+func endExpiredWorkerTermInTransaction(tx *storeTx, leaseName, ownerID string, generation int64, expiresAt time.Time) (bool, error) {
+	const maxLeaseGeneration = int64(^uint64(0) >> 1)
+	if generation <= 0 || generation >= maxLeaseGeneration {
+		return false, nil
+	}
+	ctx := context.Background()
+	now, err := preciseDatabaseTimeContext(ctx, tx, tx.dialect)
 	if err != nil {
-		if tx.fenceDeadlineExceeded() {
-			return false, localDeadlineError(err)
-		}
+		return false, workerTermReadError(tx, err)
+	}
+	cutoff := now.Add(-workerTermEndHeadroom)
+	if expiresAt.After(cutoff) {
+		return false, nil
+	}
+	query := `UPDATE scheduler_leases
+		SET owner_id = '',
+			generation = generation + 1,
+			updated_at = ?
+		WHERE name = ?
+		  AND owner_id = ?
+		  AND generation = ?
+		  AND generation < ?
+		  AND expires_at <= ?`
+	args := []any{now, leaseName, ownerID, generation, maxLeaseGeneration, cutoff}
+	if tx.dialect == storeDialectPostgres {
+		query += `
+		  AND name IN (
+			SELECT name FROM scheduler_leases
+			WHERE name = ? AND owner_id = ? AND generation = ? AND expires_at <= ?
+			FOR UPDATE SKIP LOCKED)`
+		args = append(args, leaseName, ownerID, generation, cutoff)
+	}
+	result, err := tx.Exec(query, args...)
+	if err != nil {
+		return false, workerTermReadError(tx, err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
 		return false, err
 	}
-	dbNow, err := preciseDatabaseTimeContext(context.Background(), tx, dialect)
-	if err != nil {
-		if tx.fenceDeadlineExceeded() {
-			return false, localDeadlineError(err)
-		}
-		return false, fmt.Errorf("read worker-lease database clock: %w", err)
+	if affected != 1 {
+		return false, nil
 	}
-	return strings.TrimSpace(ownerID) != "" && generation > 0 && expiresAt.After(dbNow.UTC()) && (expectedGen <= 0 || generation == expectedGen), nil
+	slog.Warn("primary ended expired worker execution lease term before reclaiming its pre-execution work",
+		"lease", leaseName, "generation", generation)
+	return true, nil
+}
+
+func workerTermReadError(tx *storeTx, err error) error {
+	if tx.fenceDeadlineExceeded() || tx.lockOrStatementTimeoutFromFence(err) {
+		return localDeadlineError(err)
+	}
+	return err
 }
 
 func (s *SQLiteStore) classifyMaterializationStatusTransition(id, materializationKey, status string) (TestStatusTransitionResult, error) {
@@ -2036,25 +2015,12 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 				}
 				return TestStatusTransitionFenced, nil
 			}
-			if s.db.dialect == storeDialectPostgres {
-				_ = tx.Rollback()
-				pgTx, beginErr := s.db.Begin()
-				if beginErr != nil {
-					return "", beginErr
-				}
-				defer pgTx.Rollback()
-				activeTx = pgTx
-				if early, fenceErr := preparePostgresWorkerReclaimTransaction(activeTx, s.db.dialect, leaseName, leaseOwnerID, 0, false, id, status, currentSlot, currentGen); fenceErr != nil || early != "" {
-					return early, fenceErr
-				}
-			} else {
-				live, leaseErr := isWorkerSlotLeaseLiveInTransaction(tx, s.db.dialect, currentSlot, currentGen)
-				if leaseErr != nil {
-					return "", leaseErr
-				}
-				if live {
-					return TestStatusTransitionFenced, nil
-				}
+			ended, endErr := workerSlotTermEndedInTransaction(activeTx, currentSlot, currentGen)
+			if endErr != nil {
+				return "", endErr
+			}
+			if !ended {
+				return TestStatusTransitionFenced, nil
 			}
 			reclaimQuery := `UPDATE tests SET status = ?, end_time = ?, error = ?` + summarySet + placementSet + `
 				WHERE id = ? AND execution_slot = ? AND COALESCE(execution_generation, 0) = ? AND COALESCE(placement_state, 'unbound') = 'in_window' AND status IN ` + workerPreExecutionReclaimStatusIn
@@ -2089,13 +2055,11 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 				s.finishPersistedTestHistory(id, status)
 				return TestStatusTransitionUpdated, nil
 			}
-			if s.db.dialect == storeDialectPostgres {
-				if qErr := activeTx.QueryRow(`SELECT status FROM tests WHERE id = ?`, id).Scan(&current); qErr != nil {
-					if errors.Is(qErr, sql.ErrNoRows) {
-						return TestStatusTransitionMissing, nil
-					}
-					return "", qErr
+			if qErr := activeTx.QueryRow(`SELECT status FROM tests WHERE id = ?`, id).Scan(&current); qErr != nil {
+				if errors.Is(qErr, sql.ErrNoRows) {
+					return TestStatusTransitionMissing, nil
 				}
+				return "", qErr
 			}
 			if current == status {
 				return TestStatusTransitionUnchanged, nil

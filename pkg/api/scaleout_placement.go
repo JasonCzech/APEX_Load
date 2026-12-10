@@ -272,7 +272,7 @@ func (s *Server) listSlotPlacementCandidatesForBoundSlot(ctx context.Context, al
 	// Single-node or unit-test fallback: when no live controller_instances row
 	// is registered for slot 0, use Primary's local health & load directly.
 	if !sawSlotZeroInstance && s.runner.isPrimaryExecutionLeader() && s.localWrappingKeyHealthyForSessions() {
-		snap := s.sampleControllerLoad()
+		snap := s.latestControllerLoad()
 		if snap.State == "accepting" && snap.Score < placementThreshold {
 			if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
 				candidates = append(candidates, slotPlacementCandidate{
@@ -622,11 +622,11 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 		for _, spec := range provider.configuredTargetSpecs() {
 			if addr := strings.TrimSpace(spec.Address); addr != "" {
 				if _, exists := targetSlotsByKey[addr]; !exists {
-					targetSlotsByKey[addr] = tr.runnerExecutionSlot()
+					targetSlotsByKey[addr] = max(0, tr.runnerExecutionSlot())
 				}
 				if key := canonicalGeneratorTargetKey(addr); key != "" {
 					if _, exists := targetSlotsByKey[key]; !exists {
-						targetSlotsByKey[key] = tr.runnerExecutionSlot()
+						targetSlotsByKey[key] = max(0, tr.runnerExecutionSlot())
 					}
 				}
 			}

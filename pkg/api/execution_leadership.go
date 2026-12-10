@@ -140,6 +140,11 @@ type executionLeadership struct {
 	slotStepDownPending atomic.Bool
 	stepDownMu          sync.Mutex
 
+	// contendScanSeq numbers the contention scans of tick; contendScanning
+	// is set while one runs, so per-slot filters can share one scan's reads.
+	contendScanSeq  atomic.Uint64
+	contendScanning atomic.Bool
+
 	// callbackMu guards the ordered leadership-transition callback worker.
 	// Loss cleanup and acquire-time reconciliation share this queue so a loss
 	// callback from an older generation always finishes before reconciliation
@@ -546,11 +551,35 @@ func (l *executionLeadership) effectiveMaxSlots() int {
 	return v
 }
 
+// noExecutionSlot is the slot of an instance that holds none (a standby, or
+// a worker or primary whose term has ended) while scale-out runs more than one
+// slot. It equals no real slot, so a non-holder never passes an "is slot 0"
+// (primary) check nor matches a row's slot (SO-61). With one slot (scale-out
+// off) an instance always reports slot 0, as before.
+const noExecutionSlot = -1
+
+// slot reports the slot whose lease this instance holds, or noExecutionSlot
+// when it holds none and scale-out runs more than one slot.
 func (l *executionLeadership) slot() int {
 	if l == nil {
 		return 0
 	}
 	if l.effectiveMaxSlots() > 1 && !l.leader.Load() {
+		return noExecutionSlot
+	}
+	slot, ok := storage.ExecutionSlotForLeaseName(l.effectiveLeaseName())
+	if !ok {
+		return 0
+	}
+	return slot
+}
+
+// leaseNameSlot reports the slot named by this instance's lease name: the
+// slot it holds or, while the loss cleanup of its term runs, the slot it just
+// lost (the name returns to slot 0 only once every loss cleanup and queued
+// release has finished). Unlike slot, it does not say whether a term is held.
+func (l *executionLeadership) leaseNameSlot() int {
+	if l == nil {
 		return 0
 	}
 	slot, ok := storage.ExecutionSlotForLeaseName(l.effectiveLeaseName())
@@ -846,6 +875,9 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	l.mu.Lock()
 	allowedFn := l.slotAllowedFn
 	l.mu.Unlock()
+	l.contendScanSeq.Add(1)
+	l.contendScanning.Store(true)
+	defer l.contendScanning.Store(false)
 	for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
 		if allowedFn != nil && !allowedFn(candidateSlot) {
 			continue
@@ -865,6 +897,14 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	}
 	l.mu.Unlock()
 	return false
+}
+
+// contendScan reports the running contention scan's number, if one runs.
+func (l *executionLeadership) contendScan() (uint64, bool) {
+	if l == nil || !l.contendScanning.Load() {
+		return 0, false
+	}
+	return l.contendScanSeq.Load(), true
 }
 
 func (l *executionLeadership) mayContinueContendScan(now time.Time) bool {
@@ -997,7 +1037,14 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 			if peer {
 				l.taintLeaseTokenLocked(leaseOwnerID)
 			}
-			refusalBlocked = l.lastLeaseOwnerDecision(peer, true)
+			// The refusal rule asks whether another controller has held the
+			// lease this replica led. A scan that acquires a different
+			// (lower, vacant) slot learns only that slot's previous owner:
+			// the led slot's own row decides below (prevLeaseToCheck), not
+			// this one (SO-52).
+			if l.lastLeadingLeaseName == "" || l.lastLeadingLeaseName == leaseName {
+				refusalBlocked = l.lastLeaseOwnerDecision(peer, true)
+			}
 		}
 	}
 	followsAnotherTerm := false
@@ -1907,18 +1954,25 @@ func (l *executionLeadership) executionLeaseTerm() (string, uint64) {
 	return ownerID, gen
 }
 
+// executionLeaseSlotAndTermWithName snapshots the held slot with its exact
+// term under one lock. A non-holder gets noExecutionSlot (0 with one slot)
+// and an empty term.
 func (l *executionLeadership) executionLeaseSlotAndTermWithName() (int, string, string, uint64) {
 	if l == nil {
 		return 0, "", "", 0
 	}
+	noSlot := 0
+	if l.effectiveMaxSlots() > 1 {
+		noSlot = noExecutionSlot
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.leader.Load() || l.pendingLoss > 0 || l.leaseOwnerID == "" {
-		return 0, "", "", 0
+		return noSlot, "", "", 0
 	}
 	if l.leaseExpiredLocked(l.clock()) {
 		l.transitionToFollowerLocked()
-		return 0, "", "", 0
+		return noSlot, "", "", 0
 	}
 	leaseName := l.effectiveLeaseNameLocked()
 	slot, ok := storage.ExecutionSlotForLeaseName(leaseName)

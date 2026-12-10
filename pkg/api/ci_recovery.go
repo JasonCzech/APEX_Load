@@ -164,8 +164,8 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {
-			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, execGen)
-			if leaseErr != nil || active {
+			ended, leaseErr := tr.remoteWorkerInWindowTermEnded(context.Background(), execSlot, execGen)
+			if leaseErr != nil || !ended {
 				tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
 				return errStartAdmissionEvidenceStale
 			}
@@ -559,8 +559,8 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {
-			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, execGen)
-			if leaseErr != nil || active {
+			ended, leaseErr := tr.remoteWorkerInWindowTermEnded(context.Background(), execSlot, execGen)
+			if leaseErr != nil || !ended {
 				return errStartAdmissionEvidenceStale
 			}
 			causeMsg := "worker controller lost slot lease during script shakeout"

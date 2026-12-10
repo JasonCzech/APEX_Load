@@ -582,13 +582,22 @@ func (s *Server) currentPeerSenderEnvelopeFields() (role, slotStr, genStr, owner
 			if s.runner != nil {
 				slot = s.runner.runnerExecutionSlot()
 			}
+			if slot < 0 {
+				return role, "", "", ""
+			}
 			return role, strconv.Itoa(slot), strconv.FormatUint(gen, 10), strings.TrimSpace(ownerID)
 		}
-		return role, strconv.Itoa(s.leadership.slot()), "", ""
+		if slot := s.leadership.slot(); slot >= 0 {
+			return role, strconv.Itoa(slot), "", ""
+		}
+		return role, "", "", ""
 	}
 	slot := 0
 	if s.runner != nil {
 		slot = s.runner.runnerExecutionSlot()
+	}
+	if slot < 0 {
+		return role, "", "", ""
 	}
 	return role, strconv.Itoa(slot), "", ""
 }

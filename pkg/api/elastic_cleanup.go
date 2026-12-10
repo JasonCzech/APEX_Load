@@ -106,12 +106,15 @@ func (s *Server) closeDirectElasticContinuation(parent context.Context, store el
 
 // Shutdown closes current direct handles after workers drain. The cursor stays
 // durable so recovery can restart and deduplicate the same fixed window.
-func (s *Server) closeElasticOnShutdown(ctx context.Context) {
+//
+// slot is the slot this instance held when shutdown began (noExecutionSlot
+// for none): leadership is released before this runs.
+func (s *Server) closeElasticOnShutdown(ctx context.Context, slot int) {
 	store, ok := s.store.(elasticCleanupStore)
 	if !ok || s.runner == nil {
 		return
 	}
-	if !s.scaleOutEnabled || s.runner.runnerExecutionSlot() == 0 {
+	if !s.scaleOutEnabled || slot == 0 {
 		if inspections, ok := s.store.(storage.ElasticInspectionStore); ok {
 			ops, _ := inspections.ListElasticInspectionCleanup("", "", 100)
 			for _, op := range ops {
@@ -123,7 +126,10 @@ func (s *Server) closeElasticOnShutdown(ctx context.Context) {
 		if slotProvider, ok := s.store.(interface {
 			PollDirectRunMonitorJobsForSlot(time.Time, int) ([]storage.RunMonitorJob, error)
 		}); ok {
-			jobs, _ := slotProvider.PollDirectRunMonitorJobsForSlot(time.Now().UTC(), s.runner.runnerExecutionSlot())
+			var jobs []storage.RunMonitorJob
+			if slot >= 0 {
+				jobs, _ = slotProvider.PollDirectRunMonitorJobsForSlot(time.Now().UTC(), slot)
+			}
 			for _, job := range jobs {
 				if job.Source.Pack == "elastic" {
 					s.closeDirectElasticContinuation(ctx, store, job, false)

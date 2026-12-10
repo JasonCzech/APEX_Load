@@ -881,7 +881,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 	if effectivePoolID != "" {
 		effectiveSlot := 0
 		if s.runner != nil {
-			effectiveSlot = s.runner.runnerExecutionSlot()
+			effectiveSlot = max(0, s.runner.runnerExecutionSlot())
 		}
 		if pool, poolErr := s.store.GetFleetPool(effectivePoolID); poolErr == nil && pool != nil {
 			effectiveSlot = pool.ExecutionSlot

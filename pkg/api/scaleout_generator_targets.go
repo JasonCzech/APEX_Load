@@ -1423,7 +1423,7 @@ func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (in
 	if s.runner != nil {
 		ownEntries, _ := s.runner.cachedGeneratorInventorySnapshot()
 		for _, entry := range ownEntries {
-			if matchKey(entry.GeneratorID) || matchKey(entry.Target) || matchKey(entry.PodName) {
+			if (matchKey(entry.GeneratorID) || matchKey(entry.Target) || matchKey(entry.PodName)) && s.runner.runnerExecutionSlot() >= 0 {
 				return s.runner.runnerExecutionSlot(), true
 			}
 		}

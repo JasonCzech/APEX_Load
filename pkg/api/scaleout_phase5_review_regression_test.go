@@ -392,7 +392,9 @@ func TestPhase5Rev1M7StandbyTickScanDoesNotMutateSlot(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				if leadership.slot() != 0 {
+				// A standby reports noExecutionSlot (SO-61); it must never
+				// expose a scan cursor (a worker slot) while !leader.
+				if leadership.slot() >= 1 {
 					slotObservedNonZero = true
 				}
 			}
