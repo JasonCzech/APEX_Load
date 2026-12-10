@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -239,6 +240,15 @@ type slotTargetPartition struct {
 	staticTargets      []string
 	discoverySpecs     []generatorDiscoverySpec
 	otherSlotAddresses map[string]struct{}
+	// otherSlotOwners maps every target key (and resolved endpoint) any
+	// other slot is configured with to those slots (SO-55).
+	otherSlotOwners map[string][]int
+	// exclusionComplete is false when an other-slot name never resolved, so
+	// otherSlotAddresses may miss its endpoints.
+	exclusionComplete bool
+	// visibleConfigSlots are the slots whose live controllers publish this
+	// controller's APEXLOAD_GENERATORS hash (R2-2).
+	visibleConfigSlots map[int]bool
 	conflicts          []string
 }
 
@@ -285,7 +295,13 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 	dbKeySlots := make(map[string]map[int]struct{})
 	dbStaticBySlot := make(map[int][]string)
 	if s.store != nil {
-		metadata, _ := s.store.ListGeneratorMetadata(0, 0)
+		// SO-69: a missing read would shrink the exclusion list and let the
+		// next discovery pass admit another slot's address, so every read
+		// error fails the computation (the caller keeps its last partition).
+		metadata, err := s.store.ListGeneratorMetadata(0, 0)
+		if err != nil {
+			return nil, fmt.Errorf("list generator metadata for slot %d target partition: %w", slot, err)
+		}
 		pools, err := s.store.ListFleetPools(0, 0)
 		if err != nil {
 			return nil, fmt.Errorf("list fleet pools for slot %d target partition: %w", slot, err)
@@ -296,9 +312,11 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 			}
 			poolCopy := *pool
 			if poolCopy.Members == nil {
-				if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
-					poolCopy.Members = members
+				members, mErr := s.store.ListFleetPoolMembers(pool.ID)
+				if mErr != nil {
+					return nil, fmt.Errorf("list fleet pool %s members for slot %d target partition: %w", pool.ID, slot, mErr)
 				}
+				poolCopy.Members = members
 			}
 			for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
 				trimmed := strings.TrimSpace(addr)
@@ -340,9 +358,30 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 		}
 	}
 
+	// SO-56: compare the endpoints entries reach, not their spellings. Names
+	// (static entries and dns:// fleets, on every slot) are resolved and each
+	// resolved host:port joins the key's slot set, so a pod one slot names and
+	// another lists by IP (or reaches through a headless service) overlaps, and
+	// discovery's IP-keyed exclusion list carries the other slots' resolved
+	// addresses.
+	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout)
+	defer cancelResolve()
+	endpoints := s.newGeneratorEndpointKeys(resolveCtx)
+	envFresh := endpoints.expandSlotKeys(envKeySlots)
+	dbFresh := endpoints.expandSlotKeys(dbKeySlots)
+	// R2-3: an endpoint that reaches a slot only through last-good addresses
+	// of a failing name may already belong to another pod; it stays an
+	// exclusion but never raises a partition conflict (which would fail the
+	// slot's bind on every attempt).
+
 	otherSlotAddresses := make(map[string]struct{})
 	conflictSet := make(map[string]struct{})
-	recordConflict := func(key string, otherSlot int, msg string) {
+	recordConflict := func(key string, otherSlot int, staleOnly bool, msg string) {
+		if staleOnly {
+			slog.Warn("generator target overlap involves an address only a stale name resolution still reports; excluded but not treated as a conflict",
+				"slot", slot, "other_slot", otherSlot, "target", key)
+			return
+		}
 		// SO-43: When a worker slot's pool/target overlaps slot 0's configured targets,
 		// keep slot 0 operational by quarantining the error to the worker slot rather
 		// than failing Primary slot-0 recovery forever.
@@ -375,6 +414,20 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 		appendOwnStatic(entry)
 	}
 
+	// The endpoints the own static entries resolve to. Own dns:// fleets are
+	// deliberately not expanded: another slot's explicit member that a fleet
+	// happens to resolve to must stay on the exclusion list, so discovery
+	// never admits it (the overlap is reported as a conflict on that slot).
+	ownNames := make([]string, 0, len(ownKeys))
+	for key := range ownKeys {
+		ownNames = append(ownNames, key)
+	}
+	for _, key := range ownNames {
+		for _, endpoint := range endpoints.keys(key) {
+			ownKeys[endpoint] = struct{}{}
+		}
+	}
+
 	// Add discovery keys for `slot` to ownKeys.
 	for _, spec := range envDiscoveryBySlot[slot] {
 		key := canonicalGeneratorTargetKey(generatorDiscoverySchemePrefix + net.JoinHostPort(spec.Host, spec.Port))
@@ -393,7 +446,7 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 		}
 		for other := range slots {
 			if other != slot {
-				recordConflict(key, other, fmt.Sprintf("generator target %s is configured for both slot %d and slot %d", key, slot, other))
+				recordConflict(key, other, envFresh.staleOnly(key, slot) || envFresh.staleOnly(key, other), fmt.Sprintf("generator target %s is configured for both slot %d and slot %d", key, slot, other))
 			}
 		}
 	}
@@ -407,7 +460,7 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 		} else {
 			for other := range slots {
 				if other != slot {
-					recordConflict(key, other, fmt.Sprintf("generator target %s is bound in database pools/execution targets to both slot %d and slot %d", key, slot, other))
+					recordConflict(key, other, dbFresh.staleOnly(key, slot) || dbFresh.staleOnly(key, other), fmt.Sprintf("generator target %s is bound in database pools/execution targets to both slot %d and slot %d", key, slot, other))
 				}
 			}
 		}
@@ -419,7 +472,7 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 						if otherSlot == slot {
 							otherSlot = envSlot
 						}
-						recordConflict(key, otherSlot, fmt.Sprintf("generator target %s is configured for slot %d in APEXLOAD_GENERATORS and slot %d in pools/targets", key, envSlot, dbSlot))
+						recordConflict(key, otherSlot, envFresh.staleOnly(key, envSlot) || dbFresh.staleOnly(key, dbSlot), fmt.Sprintf("generator target %s is configured for slot %d in APEXLOAD_GENERATORS and slot %d in pools/targets", key, envSlot, dbSlot))
 					}
 				}
 			}
@@ -434,33 +487,152 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 		}
 		sort.Strings(conflicts)
 	}
+	otherSlotOwners := make(map[string][]int)
+	for _, keySlots := range []map[string]map[int]struct{}{envKeySlots, dbKeySlots} {
+		for key, slots := range keySlots {
+			for other := range slots {
+				if other != slot && !slices.Contains(otherSlotOwners[key], other) {
+					otherSlotOwners[key] = append(otherSlotOwners[key], other)
+				}
+			}
+		}
+	}
+	// R2-1: one own generator can be spelled differently here and on another
+	// slot (a name here, an IP or a dns:// fleet there). Every key of each own
+	// entry (its name and every endpoint it resolves to) carries the union of
+	// the owners of all of them, so the epoch recovery's lookup by this
+	// slot's spelling finds the other slot.
+	for _, entry := range ownStatic {
+		entryKeys := endpoints.keys(entry)
+		var union []int
+		for _, key := range entryKeys {
+			for _, other := range otherSlotOwners[key] {
+				if !slices.Contains(union, other) {
+					union = append(union, other)
+				}
+			}
+		}
+		if len(union) == 0 {
+			continue
+		}
+		for _, key := range entryKeys {
+			otherSlotOwners[key] = append([]int(nil), union...)
+		}
+	}
+	for key := range otherSlotOwners {
+		sort.Ints(otherSlotOwners[key])
+	}
 	return &slotTargetPartition{
 		staticTargets:      ownStatic,
 		discoverySpecs:     envDiscoveryBySlot[slot],
 		otherSlotAddresses: otherSlotAddresses,
+		otherSlotOwners:    otherSlotOwners,
+		exclusionComplete:  !endpoints.unresolved(),
+		visibleConfigSlots: s.visibleGeneratorConfigSlots(resolveCtx, slot),
 		conflicts:          conflicts,
 	}, nil
+}
+
+// slotTargetPartitionTimeout bounds one partition computation (store reads)
+// so a stalled database never holds a slot's bind indefinitely (SO-68).
+var slotTargetPartitionTimeout = 10 * time.Second
+
+// errSlotTargetBindSuperseded: a term-loss clear happened while the bind's
+// partition was being computed; nothing was applied.
+var errSlotTargetBindSuperseded = errors.New("slot generator target bind superseded by a term-loss clear; nothing applied")
+
+// computeSlotTargetPartitionBounded runs computeSlotTargetPartition, whose store
+// reads take no context, and gives up after slotTargetPartitionTimeout. At most
+// one computation per slot runs at a time (review LOW-1): a caller first waits
+// (within the same bound) for the slot's running one to finish, so a stalled
+// database holds one goroutine per slot instead of one per attempt. A
+// computation that is given up on finishes in the background and is dropped.
+// A caller never reuses another caller's result: it may predate the change
+// this caller binds for.
+func (s *Server) computeSlotTargetPartitionBounded(slot int) (*slotTargetPartition, error) {
+	timer := time.NewTimer(slotTargetPartitionTimeout)
+	defer timer.Stop()
+	timeout := func() error {
+		return fmt.Errorf("slot %d generator target partition: store reads did not finish within %s", slot, slotTargetPartitionTimeout)
+	}
+	s.slotPartitionFlightMu.Lock()
+	if s.slotPartitionFlights == nil {
+		s.slotPartitionFlights = make(map[int]chan struct{})
+	}
+	sem := s.slotPartitionFlights[slot]
+	if sem == nil {
+		sem = make(chan struct{}, 1)
+		s.slotPartitionFlights[slot] = sem
+	}
+	s.slotPartitionFlightMu.Unlock()
+	select {
+	case sem <- struct{}{}:
+	case <-timer.C:
+		return nil, timeout()
+	}
+	type result struct {
+		partition *slotTargetPartition
+		err       error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer func() { <-sem }()
+		partition, err := s.computeSlotTargetPartition(slot)
+		done <- result{partition, err}
+	}()
+	select {
+	case r := <-done:
+		return r.partition, r.err
+	case <-timer.C:
+		return nil, timeout()
+	}
 }
 
 func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 	if s == nil || s.runner == nil || !s.scaleOutEnabled {
 		return nil
 	}
-	s.slotTargetBindMu.Lock()
-	partition, err := s.computeSlotTargetPartition(slot)
+	// SO-68: the partition is computed from the store without slotTargetBindMu
+	// held, so the term-loss clear (which takes the lock first) never waits on
+	// store I/O. slotTargetBindSeq orders computations. Under slotTargetBindMu,
+	// slotTargetClearSeq is the last term-loss clear (a computation started
+	// before it is refused with errSlotTargetBindSuperseded) and
+	// slotTargetAppliedSeqs[slot] the latest computation applied for that slot
+	// (an older one for the same slot is dropped: the newer one is current).
+	// Only a bind for the slot this instance actually holds advances its
+	// sequence, so a bind(0) on a worker never discards the worker's own bind.
+	seq := s.slotTargetBindSeq.Add(1)
+	partition, err := s.computeSlotTargetPartitionBounded(slot)
 	if err != nil {
-		s.slotTargetBindMu.Unlock()
+		// SO-69: fail closed. The previous partition (and its exclusion
+		// list) stays in force.
+		slog.Error("slot generator target partition could not be computed; keeping the previous partition", "slot", slot, "error", err)
 		return err
 	}
 	if len(partition.conflicts) > 0 {
-		s.slotTargetBindMu.Unlock()
 		return fmt.Errorf("slot %d generator target configuration conflict: %s", slot, strings.Join(partition.conflicts, "; "))
 	}
+	s.slotTargetBindMu.Lock()
 	if !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != slot {
 		s.slotTargetBindMu.Unlock()
 		return nil
 	}
+	if seq < s.slotTargetClearSeq {
+		s.slotTargetBindMu.Unlock()
+		return errSlotTargetBindSuperseded
+	}
+	if s.slotTargetAppliedSeqs == nil {
+		s.slotTargetAppliedSeqs = make(map[int]uint64)
+	}
+	if seq < s.slotTargetAppliedSeqs[slot] {
+		s.slotTargetBindMu.Unlock()
+		return nil
+	}
+	s.slotTargetAppliedSeqs[slot] = seq
 	backend, hasDist := s.runner.getExecutionBackend().(*distributedExecutionBackend)
+	if hasDist && backend != nil {
+		backend.setSlotTargetOwnership(slot, partition.otherSlotOwners, partition.visibleConfigSlots)
+	}
 	shouldRunOnce := false
 	shouldTrigger := false
 	if s.generatorDiscovery != nil {
@@ -469,6 +641,7 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 			s.generatorDiscovery.invalidateApplied()
 		}
 		wasConfigured := s.generatorDiscovery.isConfiguredOnce()
+		s.generatorDiscovery.setSlot(slot, partition.exclusionComplete)
 		if s.generatorDiscovery.reconfigureForSlot(partition.staticTargets, partition.discoverySpecs, partition.otherSlotAddresses) {
 			if hasDist && backend != nil && len(partition.discoverySpecs) == 0 {
 				backend.BindSlotTargets(slot, partition.staticTargets)
@@ -497,12 +670,22 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 	return nil
 }
 
+// clearBoundSlotGeneratorTargets is the term-loss teardown of a slot's
+// generator binding under scale-out: reverse sessions are disconnected and the
+// slot's targets cleared so a non-owning instance never claims a generator
+// across slot boundaries. It does no store I/O.
+//
+// With scale-out off it does nothing (SO-70): a single-slot term loss,
+// including an in-place rotation, keeps reverse sessions and enrolled targets
+// exactly as before scale-out existed.
 func (s *Server) clearBoundSlotGeneratorTargets() {
-	if s == nil {
+	if s == nil || !s.scaleOutEnabled {
 		return
 	}
 	s.slotTargetBindMu.Lock()
 	defer s.slotTargetBindMu.Unlock()
+	// Supersede every partition computation started before this clear.
+	s.slotTargetClearSeq = s.slotTargetBindSeq.Add(1)
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
 	if s.reverseGenerators != nil {
@@ -512,12 +695,6 @@ func (s *Server) clearBoundSlotGeneratorTargets() {
 	s.reverseTargetSessions = make(map[string]map[string]struct{})
 	s.reverseTargetMu.Unlock()
 	if s.runner == nil {
-		return
-	}
-	if !s.scaleOutEnabled {
-		if backend, ok := s.runner.getExecutionBackend().(*distributedExecutionBackend); ok && backend != nil {
-			backend.ClearEnrolledTargets()
-		}
 		return
 	}
 	if s.generatorDiscovery != nil {
@@ -539,64 +716,85 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 	if targetSlot < 0 || targetSlot >= maxSlots {
 		return fmt.Errorf("execution_slot %d is outside configured range [0, %d)", targetSlot, maxSlots)
 	}
+	// SO-56: compare resolved endpoints, not spellings: each candidate and
+	// each other-slot entry (static, dns:// fleet, pool, execution target)
+	// yields its own key plus host:port of every address its name resolves to.
+	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout)
+	defer cancelResolve()
+	endpoints := s.newGeneratorEndpointKeys(resolveCtx)
 	wanted := make(map[string]string)
 	for _, raw := range candidateAddrs {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || strings.HasPrefix(trimmed, "reverse://") {
 			continue
 		}
-		if key := canonicalGeneratorTargetKey(trimmed); key != "" {
+		for _, key := range endpoints.keys(trimmed) {
 			wanted[key] = trimmed
 		}
 	}
 	if len(wanted) == 0 {
 		return nil
 	}
-	// Check all other slots' APEXLOAD_GENERATORS entries for static overlap.
+	overlap := func(entry string) (string, bool) {
+		for _, key := range endpoints.keys(entry) {
+			if raw, ok := wanted[key]; ok {
+				return raw, true
+			}
+		}
+		return "", false
+	}
+	// Check all other slots' APEXLOAD_GENERATORS entries (static and dns://).
 	for other := 0; other < maxSlots; other++ {
 		if other == targetSlot {
 			continue
 		}
 		for _, entry := range resolveGeneratorTargetsForSlot(s.rawGeneratorTargets, other) {
-			key := canonicalGeneratorTargetKey(entry)
-			if raw, overlap := wanted[key]; overlap {
+			if raw, ok := overlap(entry); ok {
 				return fmt.Errorf("generator target %q is already assigned to slot %d via APEXLOAD_GENERATORS", raw, other)
 			}
 		}
 	}
 	if s.store != nil {
-		metadata, _ := s.store.ListGeneratorMetadata(0, 0)
-		if pools, err := s.store.ListFleetPools(0, 0); err == nil {
-			for _, pool := range pools {
-				if pool == nil || pool.ID == excludePoolID || pool.ExecutionSlot == targetSlot {
-					continue
+		// Fail closed: an ownership that cannot be read cannot be disproved.
+		metadata, err := s.store.ListGeneratorMetadata(0, 0)
+		if err != nil {
+			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+		}
+		pools, err := s.store.ListFleetPools(0, 0)
+		if err != nil {
+			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+		}
+		for _, pool := range pools {
+			if pool == nil || pool.ID == excludePoolID || pool.ExecutionSlot == targetSlot {
+				continue
+			}
+			poolCopy := *pool
+			if poolCopy.Members == nil {
+				members, mErr := s.store.ListFleetPoolMembers(pool.ID)
+				if mErr != nil {
+					return fmt.Errorf("cannot verify generator target ownership: %w", mErr)
 				}
-				poolCopy := *pool
-				if poolCopy.Members == nil {
-					if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
-						poolCopy.Members = members
-					}
-				}
-				for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
-					key := canonicalGeneratorTargetKey(addr)
-					if raw, overlap := wanted[key]; overlap {
-						return fmt.Errorf("generator target %q is already bound to fleet pool %q on slot %d", raw, pool.ID, pool.ExecutionSlot)
-					}
+				poolCopy.Members = members
+			}
+			for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
+				if raw, ok := overlap(addr); ok {
+					return fmt.Errorf("generator target %q is already bound to fleet pool %q on slot %d", raw, pool.ID, pool.ExecutionSlot)
 				}
 			}
 		}
 	}
 	if s.executionTargetStore != nil {
-		if execTargets, err := s.executionTargetStore.ListExecutionTargets(); err == nil {
-			for _, et := range execTargets {
-				if et == nil || !executionTargetIsEnabled(et) || et.ID == excludeTargetID || et.ExecutionSlot == targetSlot || !strings.EqualFold(strings.TrimSpace(et.Kind), "static") {
-					continue
-				}
-				for _, addr := range parseStaticExecutionTargetAddresses(et) {
-					key := canonicalGeneratorTargetKey(addr)
-					if raw, overlap := wanted[key]; overlap {
-						return fmt.Errorf("generator target %q is already bound to execution target %q on slot %d", raw, et.ID, et.ExecutionSlot)
-					}
+		execTargets, err := s.executionTargetStore.ListExecutionTargets()
+		if err != nil {
+			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+		}
+		for _, et := range execTargets {
+			if et == nil || !executionTargetIsEnabled(et) || et.ID == excludeTargetID || et.ExecutionSlot == targetSlot || !strings.EqualFold(strings.TrimSpace(et.Kind), "static") {
+				continue
+			}
+			for _, addr := range parseStaticExecutionTargetAddresses(et) {
+				if raw, ok := overlap(addr); ok {
+					return fmt.Errorf("generator target %q is already bound to execution target %q on slot %d", raw, et.ID, et.ExecutionSlot)
 				}
 			}
 		}
@@ -632,6 +830,22 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 	}
 	if err := s.validateCandidateSlotTargetDisjointness(targetSlot, addresses, excludePoolID, excludeTargetID); err != nil {
 		return err
+	}
+	// SO-56: a member listed by address is checked against every slot's live
+	// inventory too (a generator another slot discovered through DNS is in its
+	// inventory by IP), by each endpoint its name resolves to.
+	if len(addresses) > 0 {
+		resolveCtx, cancelResolve := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout)
+		endpoints := s.newGeneratorEndpointKeys(resolveCtx)
+		for _, addr := range addresses {
+			for _, key := range endpoints.keys(addr) {
+				if _, ok := seenID[key]; !ok {
+					seenID[key] = struct{}{}
+					generatorIDs = append(generatorIDs, key)
+				}
+			}
+		}
+		cancelResolve()
 	}
 	if len(generatorIDs) == 0 {
 		return nil
@@ -1209,7 +1423,7 @@ func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (in
 	if s.runner != nil {
 		ownEntries, _ := s.runner.cachedGeneratorInventorySnapshot()
 		for _, entry := range ownEntries {
-			if matchKey(entry.GeneratorID) || matchKey(entry.Target) || matchKey(entry.PodName) {
+			if (matchKey(entry.GeneratorID) || matchKey(entry.Target) || matchKey(entry.PodName)) && s.runner.runnerExecutionSlot() >= 0 {
 				return s.runner.runnerExecutionSlot(), true
 			}
 		}

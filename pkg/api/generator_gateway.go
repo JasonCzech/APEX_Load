@@ -130,6 +130,12 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		return
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
+	// legacyAtWorker: a generator without APEXLOAD_EXECUTION_SLOT dialed the
+	// legacy (slot 0) path and reached a worker. After it authenticates it is
+	// told its target's slot with the same machine-readable 409 a wrong-slot
+	// dial gets, so the connector can re-dial the slot path without slot 0
+	// being alive to tell it (SO-71). Before authentication it learns nothing.
+	legacyAtWorker := false
 	if slotParam := strings.TrimSpace(r.PathValue("slot")); slotParam != "" {
 		wantSlot, slotErr := strconv.Atoi(slotParam)
 		if slotErr != nil || wantSlot < 0 {
@@ -141,8 +147,11 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 			return
 		}
 	} else if ownSlot != 0 {
-		writeNotExecutionLeader(w, "", nil)
-		return
+		if !s.scaleOutEnabled {
+			writeNotExecutionLeader(w, "", nil)
+			return
+		}
+		legacyAtWorker = true
 	}
 	if productionMode() && !reverseGatewayRequestSecure(r, s.startupAuthSettings) {
 		writeError(w, http.StatusUpgradeRequired, "reverse generator connections require HTTPS in production")
@@ -189,6 +198,12 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot","execution_slot":%d}`+"\n", targetID, target.ExecutionSlot, ownSlot, target.ExecutionSlot)))
 		return
 	}
+	if legacyAtWorker {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d; connect through the slot path","code":"wrong_execution_slot","execution_slot":%d}`+"\n", targetID, target.ExecutionSlot, target.ExecutionSlot)))
+		return
+	}
 	intentBound, validIntent, err := s.validateGeneratorCapacityEnrollment(targetID, generatorID, r.Header.Get(generatorGatewayLaunchHeader))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
@@ -202,7 +217,12 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	}
 	poolID, err := s.dynamicPoolForExecutionTarget(targetID)
 	if errors.Is(err, errAmbiguousFleetPoolOwnership) {
-		writeError(w, http.StatusConflict, "generator enrollment target has ambiguous fleet-pool ownership")
+		// A machine-readable code: the connector logs an error and keeps
+		// retrying at its maximum backoff until an administrator fixes the
+		// pools (unlike a wrong-slot redirect, also a 409, which it follows).
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"generator enrollment target has ambiguous fleet-pool ownership","code":"ambiguous_fleet_pool_ownership"}` + "\n"))
 		return
 	}
 	if err != nil {

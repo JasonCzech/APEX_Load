@@ -1083,6 +1083,12 @@ type ManagedTest struct {
 	// initialArchiveProvenance is an immutable, masked start-of-run snapshot.
 	// Persisting it keeps distributed finalization honest across restart/failover.
 	initialArchiveProvenance *RunArchiveProvenance
+	// promotionQuotaDeferralReason remembers, in memory only, the user-facing
+	// reason a promotion attempt was last refused by the durable quota ledger.
+	// The queue projection shows it while its own quota check finds no block,
+	// so the run never reads "ready to start" while the ledger keeps refusing.
+	// It is never persisted and is dropped once the run leaves PENDING.
+	promotionQuotaDeferralReason string
 }
 
 type distributedTestRuntime struct {

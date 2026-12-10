@@ -617,6 +617,80 @@ func (tr *TestRunner) remoteWorkerInWindowLeaseActiveState(ctx context.Context, 
 	return active, nil
 }
 
+// remoteWorkerInWindowTermEnded reports whether the worker term (slot,
+// expectedGen) that stamped an in-window pre-execution row has ended for
+// good, so the primary may reclaim the row (SO-65). A term that has merely
+// expired has not ended: its owner may still renew it in place. Once it has
+// been expired for longer than the fence headroom, this ends it first with
+// TerminateExpiredSchedulerLeaseTerm, the operation grant voids use, so the
+// owner can no longer revive it. The storage reclaim verifies the term is
+// ended in its own transaction. With expectedGen 0 the term is the row's
+// current one. Any read error, or a store without these operations, reports
+// not ended.
+func (tr *TestRunner) remoteWorkerInWindowTermEnded(ctx context.Context, slot int, expectedGen uint64) (bool, error) {
+	if tr == nil || !tr.scaleOutEnabled || slot < 1 || slot == tr.runnerExecutionSlot() || tr.testStore == nil {
+		return false, nil
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+	if err != nil || leaseName == "" {
+		return false, nil //nolint:nilerr // non-worker slot has no lease name
+	}
+	type leaseReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
+	reader, ok := tr.testStore.(leaseReader)
+	if !ok || reader == nil {
+		return false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var (
+		state   storage.SchedulerLeaseState
+		found   bool
+		readErr error
+	)
+	_ = tr.trackDurableWrite(func() error {
+		state, found, readErr = reader.SchedulerLeaseStateContext(ctx, leaseName)
+		return readErr
+	})
+	if readErr != nil {
+		return false, readErr
+	}
+	if !found || strings.TrimSpace(state.OwnerID) == "" {
+		return true, nil
+	}
+	if expectedGen > 0 && state.Generation != expectedGen {
+		return true, nil
+	}
+	if !state.Expired || state.ExpiresAt.IsZero() || state.Generation == 0 {
+		return false, nil
+	}
+	headroom := 2 * time.Second
+	if tr.leadership != nil {
+		headroom = tr.leadership.fenceHeadroom()
+	}
+	if time.Now().UTC().Before(state.ExpiresAt.Add(headroom)) {
+		return false, nil
+	}
+	termStore, ok := tr.testStore.(expiredLeaseTerminationStore)
+	if !ok || termStore == nil {
+		return false, nil
+	}
+	var (
+		terminated bool
+		termErr    error
+	)
+	_ = tr.trackDurableWrite(func() error {
+		terminated, termErr = termStore.TerminateExpiredSchedulerLeaseTerm(ctx, leaseName, state.OwnerID, state.Generation, headroom)
+		return termErr
+	})
+	if termErr != nil {
+		return false, termErr
+	}
+	return terminated, nil
+}
+
 func (tr *TestRunner) isRemoteWorkerInWindowLeaseActive(ctx context.Context, slot int) bool {
 	active, err := tr.remoteWorkerInWindowLeaseActiveState(ctx, slot, 0)
 	return err == nil && active
@@ -908,7 +982,12 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 				authSnap := cloneQueuedStartAuthorization(cur.StartAuthorization)
 				actorSnap, actorChanged := applyTestStartedByActor(cur, opts.actor)
 				applyRequestedStartAuthorizations(cur, opts, now)
-				if err := tr.markTestPendingLockedWithExpectedTerm(cur, qErr.Reason, &primaryTerm); err != nil {
+				// Show the queue's plain quota wording, not the ledger's
+				// point-in-time counts; the raw refusal goes to the log.
+				deferReason := pendingQuotaDeferralReason(qErr)
+				slog.Info("start grant deferred by the quota ledger", "test_id", id, "reason", qErr.Reason)
+				cur.promotionQuotaDeferralReason = deferReason
+				if err := tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm); err != nil {
 					cur.StartAuthorization = authSnap
 					if actorChanged {
 						restoreTestStartedByActor(cur, actorSnap)
@@ -1357,7 +1436,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				case errors.Is(refusalErr, errNoUsableGenerator):
 					s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 					deferFn := func() error {
-						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(refusalErr.Error()), primaryTerm)
+						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(req.TestID, refusalErr.Error()), primaryTerm)
 					}
 					pendingErr = deferFn()
 					enqueueDeferRetry("pending-void-defer:"+req.TestID, deferFn, pendingErr)
@@ -1404,7 +1483,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				default:
 					s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 					deferFn := func() error {
-						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(refusalErr.Error()), primaryTerm)
+						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(req.TestID, refusalErr.Error()), primaryTerm)
 					}
 					pendingErr = deferFn()
 					enqueueDeferRetry("pending-void-default:"+req.TestID, deferFn, pendingErr)
@@ -2170,7 +2249,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			case strings.HasPrefix(trimmedReason, pendingSecretRequirementsReasonPrefix):
 				resp.ErrorCode = "retryable_secret_requirement"
 				resp.ErrorMessage = firstNonEmpty(strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingSecretRequirementsReasonPrefix)), trimmedReason)
-			case strings.Contains(lowerReason, errNoUsableGenerator.Error()):
+			case strings.Contains(lowerReason, errNoUsableGenerator.Error()) || trimmedReason == pendingNoUsableGeneratorReason:
 				resp.ErrorCode = "no_usable_generator"
 				resp.ErrorMessage = trimmedReason
 			default:
@@ -2945,7 +3024,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			case retryableStartSecretRequirement(failureErr):
 				pendingReason = pendingSecretRequirementsReasonPrefix + " " + failureErr.Error()
 			default:
-				pendingReason = formatPendingPromotionDeferralReason(failureErr.Error())
+				pendingReason = formatPendingPromotionDeferralReason(req.TestID, failureErr.Error())
 			}
 			if isTerminalPendingRemotePromotionError(failureErr) {
 				terminalWakeErr = failureErr.Error()
@@ -3632,6 +3711,35 @@ func (tr *TestRunner) reconcileStaleRemoteGrantForTest(ctx context.Context, test
 	return stillGranted
 }
 
+// workerSlotTerm names one worker term: a slot and the generation it stamped.
+type workerSlotTerm struct {
+	slot       int
+	generation uint64
+}
+
+// endDeadWorkerPreExecutionTerms ends the worker terms behind in-window
+// SHAKEOUT/INITIALIZING rows once they have stayed expired past the fence
+// headroom (remoteWorkerInWindowTermEnded). The storage status writes end
+// such a term too, but they skip a worker lease row another transaction
+// holds; this sweep uses TerminateExpiredSchedulerLeaseTerm, which waits
+// briefly and evicts the exact expired holder, so a worker frozen inside a
+// transaction cannot keep its pre-execution rows from being reclaimed.
+func (s *Server) endDeadWorkerPreExecutionTerms(ctx context.Context, terms map[workerSlotTerm]struct{}) {
+	for term := range terms {
+		if ctx.Err() != nil {
+			return
+		}
+		ended, err := s.runner.remoteWorkerInWindowTermEnded(ctx, term.slot, term.generation)
+		if err != nil {
+			slog.Debug("dead worker term check failed", "slot", term.slot, "generation", term.generation, "error", err)
+			continue
+		}
+		if ended {
+			slog.Debug("worker term behind in-window pre-execution work has ended", "slot", term.slot, "generation", term.generation)
+		}
+	}
+}
+
 type vacantTerminalPlacementRow struct {
 	testID string
 	slot   int
@@ -3656,9 +3764,13 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 	s.runner.mu.RLock()
 	rows := make([]grantedRow, 0)
 	vacantTerminalRows := make([]vacantTerminalPlacementRow, 0)
+	deadWorkerTerms := make(map[workerSlotTerm]struct{})
 	for _, test := range s.runner.tests {
 		if test == nil {
 			continue
+		}
+		if s.runner.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test) {
+			deadWorkerTerms[workerSlotTerm{slot: test.executionSlot, generation: effectiveRemoteWorkerExecutionGeneration(test)}] = struct{}{}
 		}
 		ps := managedTestEffectivePlacementState(test)
 		if ps == "in_window" && test.executionSlot >= 1 && isTerminalTestStatus(test.Status) {
@@ -3684,6 +3796,7 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 	if len(vacantTerminalRows) > 0 {
 		s.sweepVacantWorkerTerminalPlacements(ctx, primaryTerm, vacantTerminalRows)
 	}
+	s.endDeadWorkerPreExecutionTerms(ctx, deadWorkerTerms)
 	if len(rows) == 0 {
 		return
 	}
@@ -3794,7 +3907,7 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 							s.runner.mu.Lock()
 							latest := s.runner.tests[row.testID]
 							if latest == latestCur && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
-								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason("re-queuing scheduled run after worker slot lease expiry"), &primaryTerm)
+								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason(row.testID, "re-queuing scheduled run after worker slot lease expiry"), &primaryTerm)
 							}
 							s.runner.mu.Unlock()
 							if pendingErr != nil {

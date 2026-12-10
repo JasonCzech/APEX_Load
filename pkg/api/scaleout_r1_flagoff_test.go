@@ -285,7 +285,9 @@ func TestR1FlagOffOverlappedStagesStartAndReconcilePendingCoalesces(t *testing.T
 		t.Fatalf("promotePendingTests called SaveTestStartIfNoDeploymentLease %d times, want 1 (deferred cleanly)", rejectStore.calls.Load())
 	}
 	gotPending, _ := runner2.GetTest(pending.ID)
-	wantDeferReason := formatPendingPromotionDeferralReason(rejectStore.reason)
+	// SO-63: the shown reason is the queue's plain quota wording, never the
+	// ledger's raw text with its point-in-time counts.
+	wantDeferReason := "waiting for project VUser capacity"
 	if gotPending == nil || gotPending.Status != "PENDING" || gotPending.PendingReason != wantDeferReason {
 		t.Fatalf("pending test state after storage quota refusal = %+v, want PENDING with reason %q", gotPending, wantDeferReason)
 	}

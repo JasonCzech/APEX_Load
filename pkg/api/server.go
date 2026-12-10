@@ -232,6 +232,13 @@ type Server struct {
 	reverseGenerators                 *generatorrpc.ReverseRegistry
 	reverseLifecycleMu                sync.Mutex
 	slotTargetBindMu                  sync.Mutex
+	slotTargetBindSeq                 atomic.Uint64
+	slotTargetClearSeq                uint64
+	slotTargetAppliedSeqs             map[int]uint64
+	slotPartitionFlightMu             sync.Mutex
+	slotPartitionFlights              map[int]chan struct{}
+	generatorNames                    generatorNameCache
+	generatorConfigMismatch           generatorConfigMismatchLog
 	reverseTargetMu                   sync.RWMutex
 	reverseTargetSessions             map[string]map[string]struct{}
 	reverseEnrollmentMu               sync.Mutex
@@ -327,6 +334,11 @@ type Server struct {
 	metricsServer                     *http.Server
 	metricsServerStopped              bool
 	metricsBoundAddr                  string
+	peerListenAddr                    string
+	peerServer                        *http.Server
+	peerGate                          *startupGateListener
+	peerServerStopped                 bool
+	peerBoundAddr                     string
 	desktopMode                       bool
 	desktopCapability                 string
 	desktopLocalSessionToken          string
@@ -457,6 +469,9 @@ type Server struct {
 	peerUnreachableMu          sync.RWMutex
 	peerUnreachableUntil       map[string]time.Time
 	fanoutSubscribed           atomic.Bool
+	fanoutLossMu               sync.Mutex
+	fanoutLossTimer            *time.Timer
+	fanoutLossGrace            time.Duration
 	peerTransportOnce          sync.Once
 	peerTransport              *http.Transport
 	peerTransportErr           error
@@ -467,8 +482,12 @@ type Server struct {
 	peerLongTransport          *http.Transport
 	peerLongTransportErr       error
 	peerNonceMu                sync.Mutex
+	peerLiveControllerMu       sync.Mutex
+	peerBusyWarnAt             atomic.Int64
+	peerSettingsRefreshAt      atomic.Int64
+	peerLiveControllerSeen     map[string]time.Time
 	peerSeenNonces             map[string]time.Time
-	peerNonceOrder             []string
+	peerNonceLastSweep         time.Time
 	scaleOutStateMu            sync.RWMutex
 	scaleOutState              storage.ControllerScaleState
 	scaleOutStateLoaded        bool
@@ -479,8 +498,18 @@ type Server struct {
 	scaleOutPlacementDemand    time.Time
 	scaleOutHighLoadTicks      int
 	scaleOutEmptyTicks         map[int]int
+	fixedModeReserveMu         sync.Mutex
+	fixedModeReserveCache      *fixedModeReserveInputs
 	orphanRecoveryCacheMu      sync.Mutex
 	orphanRecoveryCache        map[int]orphanRecoveryCacheEntry
+	retiringStandbyID          string
+	retiringStandbySince       time.Time
+	retireBackoffUntil         time.Time
+	retireFailures             int
+	retireStopped              bool
+	retireStoppedAt            time.Time
+	retireStoppedKey           retireFloorKey
+	releaseConfirmMisses       atomic.Int32
 	retiringPodCostMu          sync.Mutex
 	retiringPodCostPatched     bool
 	retiringPodCostName        string
@@ -701,8 +730,12 @@ type ServerConfig struct {
 	ScaleOutPeerScheme        string
 	ScaleOutPeerCAFile        string
 	ScaleOutPeerTLSServerName string
-	TLSCertFile               string
-	TLSKeyFile                string
+	// ScaleOutPeerListenAddr (APEXLOAD_CONTROLLER_PEER_ADDR, e.g. ":8090")
+	// serves the peer hop on a separate listener that no ingress-facing
+	// Service exposes. Empty keeps the peer hop on the API listener.
+	ScaleOutPeerListenAddr string
+	TLSCertFile            string
+	TLSKeyFile             string
 	// ActiveEndpointPublisher maintains the selectorless Kubernetes Service used
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
@@ -932,6 +965,7 @@ func NewServer(cfg ServerConfig) *Server {
 		tlsCertFile:                    strings.TrimSpace(cfg.TLSCertFile),
 		tlsKeyFile:                     strings.TrimSpace(cfg.TLSKeyFile),
 		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
+		peerListenAddr:                 strings.TrimSpace(cfg.ScaleOutPeerListenAddr),
 		executionLeaseViews:            make(map[int]*executionLeaseObserver),
 		slotPeerCache:                  make(map[int]slotPeerCacheEntry),
 		authoring:                      make(map[string]*storage.AuthoringSession),
@@ -2224,6 +2258,18 @@ func (s *Server) Start() (startErr error) {
 		}
 	}
 
+	if err := s.startPeerListener(); err != nil {
+		return err
+	}
+	// The peer listener is gated until the API listener opens; if the API
+	// listener cannot start, the peer listener is closed with it.
+	peerStarted := false
+	defer func() {
+		if !peerStarted {
+			s.stopPeerListener()
+		}
+	}()
+
 	listener, err := net.Listen("tcp", s.httpServer.Addr)
 	if err != nil {
 		return err
@@ -2292,6 +2338,8 @@ func (s *Server) Start() (startErr error) {
 	s.finishServerStartup()
 	slog.Info("apexload API server starting", "addr", s.httpServer.Addr, "bound_addr", s.BoundAddr())
 	gate.open()
+	s.openPeerListener()
+	peerStarted = true
 	s.lifecycleMu.Unlock()
 	if err := <-serveDone; err != http.ErrServerClosed {
 		return err
@@ -2441,6 +2489,7 @@ func (s *Server) clearBoundAddrs() {
 	s.boundAddrMu.Lock()
 	s.boundAddr = ""
 	s.metricsBoundAddr = ""
+	s.peerBoundAddr = ""
 	s.boundAddrMu.Unlock()
 }
 
@@ -2776,6 +2825,13 @@ func (s *Server) shutdown(ctx context.Context) error {
 	} else {
 		httpDone <- nil
 	}
+	// The slot this instance held when shutdown began: the elastic cleanup at
+	// the end of shutdown runs for it after the lease is released (SO-61: a
+	// released instance holds no slot and must not act as slot 0).
+	shutdownSlot := noExecutionSlot
+	if s.runner != nil {
+		shutdownSlot = s.runner.runnerExecutionSlot()
+	}
 	// Keep the hub, cache, and generator clients alive while active tests receive
 	// their stop request. This is also used by the HA lease-loss callback.
 	if s.runner != nil {
@@ -2900,7 +2956,22 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.metricsServerStopped = true
 	metricsServer := s.metricsServer
 	s.metricsServer = nil
+	s.peerServerStopped = true
+	peerServer := s.peerServer
+	peerGate := s.peerGate
+	s.peerServer = nil
+	s.peerGate = nil
 	s.metricsServerMu.Unlock()
+	if peerGate != nil {
+		// A peer listener whose controller never finished starting is still
+		// gated; release it so its Serve loop sees the closed listener.
+		peerGate.abort()
+	}
+	if peerServer != nil {
+		if err := peerServer.Shutdown(ctx); err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
+	}
 	if metricsServer != nil {
 		if err := metricsServer.Shutdown(ctx); err != nil && shutdownErr == nil {
 			shutdownErr = err
@@ -2914,7 +2985,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 			shutdownErr = err
 		}
 	}
-	s.closeElasticOnShutdown(ctx)
+	s.closeElasticOnShutdown(ctx, shutdownSlot)
 	s.clearBoundAddrs()
 	return shutdownErr
 }
@@ -3167,10 +3238,72 @@ func cacheFanoutRetryDelay(policy cacheFanoutRetryPolicy, attempt int) time.Dura
 	return half + mathrand.N(step-half+1)
 }
 
+// fanoutSubscriptionLossGrace is how long a lost fan-out subscription may stay
+// lost before this controller declares fan-out unhealthy and closes the
+// sockets that depend on it. A single missed pong ends the subscription, and
+// the relay normally resubscribes within a second; without this hysteresis
+// every fan-out-backed socket would be closed on each blip (SO-17).
+const fanoutSubscriptionLossGrace = 5 * time.Second
+
+// noteFanoutSubscriptionLost debounces a lost subscription when scale-out is
+// on: fan-out is declared unhealthy only if no new subscription is
+// established within the grace window. With scale-out off (HA only), or for a
+// controller that was not subscribed, the loss is applied at once, exactly as
+// before, so fan-out-backed sockets close and their clients resync.
+func (s *Server) noteFanoutSubscriptionLost() {
+	if s == nil {
+		return
+	}
+	if !s.scaleOutEnabled || !s.fanoutSubscribed.Load() {
+		s.setFanoutSubscribed(false)
+		return
+	}
+	grace := s.fanoutLossGrace
+	if grace <= 0 {
+		grace = fanoutSubscriptionLossGrace
+	}
+	s.fanoutLossMu.Lock()
+	defer s.fanoutLossMu.Unlock()
+	if s.fanoutLossTimer != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(grace, func() {
+		// The identity check and the apply happen under one lock, so a
+		// resubscription (setFanoutSubscribed(true), which takes the same
+		// lock) either cancels this loss first or is applied after it;
+		// a stale loss can never overwrite a newer subscription.
+		s.fanoutLossMu.Lock()
+		defer s.fanoutLossMu.Unlock()
+		if s.fanoutLossTimer != timer {
+			return
+		}
+		s.fanoutLossTimer = nil
+		slog.Warn("redis fanout subscription not restored within the grace window; live fan-out marked unhealthy", "grace", grace)
+		s.applyFanoutSubscribedLocked(false)
+	})
+	s.fanoutLossTimer = timer
+}
+
+// setFanoutSubscribed records the fan-out state immediately, cancelling any
+// pending debounced loss.
 func (s *Server) setFanoutSubscribed(active bool) {
 	if s == nil {
 		return
 	}
+	s.fanoutLossMu.Lock()
+	defer s.fanoutLossMu.Unlock()
+	if s.fanoutLossTimer != nil {
+		s.fanoutLossTimer.Stop()
+		s.fanoutLossTimer = nil
+	}
+	s.applyFanoutSubscribedLocked(active)
+}
+
+// applyFanoutSubscribedLocked publishes the state; the caller holds
+// fanoutLossMu so state changes are applied in the order they were decided.
+// The hub never calls back into the server, so holding the lock is safe.
+func (s *Server) applyFanoutSubscribedLocked(active bool) {
 	s.fanoutSubscribed.Store(active)
 	if s.hub != nil {
 		s.hub.SetFanoutActive(active)
@@ -3206,7 +3339,7 @@ func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cach
 			return
 		}
 		if err != nil {
-			s.setFanoutSubscribed(false)
+			s.noteFanoutSubscriptionLost()
 			failures++
 			warn("redis fanout subscription unavailable; retrying", "attempt", failures, "err", err)
 		} else {
@@ -3219,10 +3352,11 @@ func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cach
 			}
 			started := time.Now()
 			continued := s.relayCacheFanout(ctx, sub)
-			s.setFanoutSubscribed(false)
 			if !continued {
+				s.setFanoutSubscribed(false)
 				return
 			}
+			s.noteFanoutSubscriptionLost()
 			// The stream ended under a live server. One that had been up
 			// for a while starts a new outage; one that keeps ending at
 			// once backs off like a failed subscribe.

@@ -6532,6 +6532,15 @@ func (o *sqliteStoreOverlay) ListUsers(a0 storage.UserFilter) ([]*storage.User, 
 	return o.base().ListUsers(a0)
 }
 
+func (o *sqliteStoreOverlay) LiveExecutionLeaseGenerationsContext(a0 context.Context) ([]storage.LiveExecutionLeaseGeneration, error) {
+	if fake, ok := o.fake.(interface {
+		LiveExecutionLeaseGenerationsContext(context.Context) ([]storage.LiveExecutionLeaseGeneration, error)
+	}); ok {
+		return fake.LiveExecutionLeaseGenerationsContext(a0)
+	}
+	return o.base().LiveExecutionLeaseGenerationsContext(a0)
+}
+
 func (o *sqliteStoreOverlay) LoadSchemaCatalog(a0 context.Context) (*storage.SchemaCatalog, error) {
 	if fake, ok := o.fake.(interface {
 		LoadSchemaCatalog(context.Context) (*storage.SchemaCatalog, error)

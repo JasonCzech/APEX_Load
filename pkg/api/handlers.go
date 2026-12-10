@@ -2602,6 +2602,15 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fanoutBacked := s.scaleOutEnabled || (s.haExecution && !s.runner.holdsExecutionLeadership())
+	if s.scaleOutEnabled {
+		// SO-17: with scale-out the shared /ws is served by whichever
+		// controller the client reached, and every controller has its own
+		// events to deliver. A fan-out outage degrades it to this
+		// controller's events (remote events resume when fan-out does)
+		// instead of refusing it or closing it: reconnecting elsewhere would
+		// not restore the missing events.
+		fanoutBacked = false
+	}
 	if fanoutBacked && s.remoteFanoutConfigured() && !s.fanoutSubscribed.Load() {
 		w.Header().Set("Retry-After", "2")
 		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")

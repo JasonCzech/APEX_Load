@@ -75,6 +75,34 @@ type controllerLoadInputs struct {
 	HasSlot             bool
 }
 
+// controllerLoadWindow is the span the CPU and database-wait ratios are
+// averaged over. A raw sample between two calls can span milliseconds, so one
+// burst would latch "saturated" (SO-76); over the window a short burst barely
+// moves the ratio while sustained load reaches it in full.
+const controllerLoadWindow = 30 * time.Second
+
+// controllerLoadMinSampleSpacing is the least time between two samples kept
+// in a window's history, which bounds it at about window/spacing entries
+// however often the sampler is advanced.
+const controllerLoadMinSampleSpacing = time.Second
+
+// controllerLoadFastPathSamples is how many consecutive raw samples at or
+// above the placement threshold report saturation before the window catches
+// up.
+const controllerLoadFastPathSamples = 2
+
+// controllerLoadFastPathSpan is the least time those hot samples must cover
+// together, so a burst of a few seconds caught by two closely spaced samples
+// (extra heartbeats follow saturation) does not flap placement.
+const controllerLoadFastPathSpan = 10 * time.Second
+
+// counterSample is one reading of a cumulative counter (CPU seconds, database
+// pool wait seconds) at a time.
+type counterSample struct {
+	at    time.Time
+	value float64
+}
+
 type controllerLoadSampler struct {
 	mu              sync.Mutex
 	lastSampleAt    time.Time
@@ -84,9 +112,59 @@ type controllerLoadSampler struct {
 	hasDBPool       bool
 	lastDBWaitDur   time.Duration
 	lastDBWaitRatio float64
-	saturated       bool
-	now             func() time.Time
-	readCPUSeconds  func() (float64, bool)
+	// cpuHistory and dbWaitHistory hold the counter readings of the last
+	// controllerLoadWindow: the first entry is the newest reading at least a
+	// window old (or the first reading, early on), the ratio's baseline.
+	cpuHistory    []counterSample
+	dbWaitHistory []counterSample
+	saturated     bool
+	// rawHotSamples counts consecutive raw samples at or above the placement
+	// threshold (the fast path); rawHotSince is where the first of them began.
+	rawHotSamples int
+	rawHotSince   time.Time
+	// latest is the snapshot of the last advance, read without advancing
+	// (latestControllerLoad).
+	latest         controllerLoadSnapshot
+	hasLatest      bool
+	now            func() time.Time
+	readCPUSeconds func() (float64, bool)
+}
+
+// windowedCounterRatio is the counter's rate over the window ending at now,
+// divided by scale: (value - baseline) / (max(elapsed, window) * scale). Time
+// before the first reading counts as idle, so a burst right after start is
+// diluted over the whole window too. A counter that went backwards reports 0.
+func windowedCounterRatio(history []counterSample, now time.Time, value, scale float64) float64 {
+	if len(history) == 0 || scale <= 0 {
+		return 0
+	}
+	base := history[0]
+	span := now.Sub(base.at)
+	if span < controllerLoadWindow {
+		span = controllerLoadWindow
+	}
+	delta := value - base.value
+	if delta <= 0 || span <= 0 {
+		return 0
+	}
+	return clampUnitFloat(delta / (span.Seconds() * scale))
+}
+
+// pushCounterSample records a reading at now (at most one per
+// controllerLoadMinSampleSpacing) and drops readings a newer one replaces as
+// the window's baseline.
+func pushCounterSample(history []counterSample, now time.Time, value float64) []counterSample {
+	if n := len(history); n == 0 || now.Sub(history[n-1].at) >= controllerLoadMinSampleSpacing {
+		history = append(history, counterSample{at: now, value: value})
+	}
+	drop := 0
+	for drop+1 < len(history) && now.Sub(history[drop+1].at) >= controllerLoadWindow {
+		drop++
+	}
+	if drop > 0 {
+		history = append(history[:0], history[drop:]...)
+	}
+	return history
 }
 
 func newControllerProcessNonce() string {
@@ -212,33 +290,40 @@ func (l *controllerLoadSampler) advance(in controllerLoadInputs, settings Contro
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	// The ratios are averages over controllerLoadWindow (SO-76), not the
+	// raw change since the previous call.
 	cpuRatio := l.lastCPURatio
 	dbWaitRatio := l.lastDBWaitRatio
-	if l.lastSampleAt.IsZero() {
-		if cpuOK {
-			l.lastCPUSeconds = cpuSeconds
-			l.hasCPU = true
-		}
-		l.lastDBWaitDur = in.DBPool.PrimaryWaitDuration
-		l.hasDBPool = true
-		l.lastSampleAt = now
-	} else if elapsed := now.Sub(l.lastSampleAt).Seconds(); elapsed > 0 {
-		if cpuOK {
-			if l.hasCPU {
-				procs := max(1, runtime.GOMAXPROCS(0))
-				if delta := cpuSeconds - l.lastCPUSeconds; delta >= 0 {
-					cpuRatio = clampUnitFloat(delta / (elapsed * float64(procs)))
-				}
+	// The raw ratios since the previous sample feed only the fast path
+	// below, and only when that sample is at least
+	// controllerLoadMinSampleSpacing old.
+	rawOK := false
+	rawFrom := l.lastSampleAt
+	var rawCPU, rawDBWait float64
+	if !l.lastSampleAt.IsZero() && cpuOK && l.hasCPU {
+		if elapsed := now.Sub(l.lastSampleAt); elapsed >= controllerLoadMinSampleSpacing {
+			rawOK = true
+			procs := float64(max(1, runtime.GOMAXPROCS(0)))
+			if delta := cpuSeconds - l.lastCPUSeconds; delta > 0 {
+				rawCPU = clampUnitFloat(delta / (elapsed.Seconds() * procs))
 			}
+			if delta := in.DBPool.PrimaryWaitDuration - l.lastDBWaitDur; delta > 0 {
+				rawDBWait = clampUnitFloat(delta.Seconds() / elapsed.Seconds())
+			}
+		}
+	}
+	if l.lastSampleAt.IsZero() || now.After(l.lastSampleAt) {
+		if cpuOK {
+			procs := max(1, runtime.GOMAXPROCS(0))
+			cpuRatio = windowedCounterRatio(l.cpuHistory, now, cpuSeconds, float64(procs))
+			l.cpuHistory = pushCounterSample(l.cpuHistory, now, cpuSeconds)
 			l.lastCPUSeconds = cpuSeconds
 			l.hasCPU = true
 			l.lastCPURatio = cpuRatio
 		}
-		if l.hasDBPool {
-			if deltaWait := in.DBPool.PrimaryWaitDuration - l.lastDBWaitDur; deltaWait >= 0 {
-				dbWaitRatio = clampUnitFloat(deltaWait.Seconds() / elapsed)
-			}
-		}
+		waitSeconds := in.DBPool.PrimaryWaitDuration.Seconds()
+		dbWaitRatio = windowedCounterRatio(l.dbWaitHistory, now, waitSeconds, 1)
+		l.dbWaitHistory = pushCounterSample(l.dbWaitHistory, now, waitSeconds)
 		l.lastDBWaitDur = in.DBPool.PrimaryWaitDuration
 		l.hasDBPool = true
 		l.lastDBWaitRatio = dbWaitRatio
@@ -249,6 +334,30 @@ func (l *controllerLoadSampler) advance(in controllerLoadInputs, settings Contro
 	in.DBWaitRatio = dbWaitRatio
 
 	components, score := computeControllerLoadComponents(in, settings, fanoutBudgetMs)
+
+	// Fast path: the window delays detection of sustained load by up to its
+	// length, so two consecutive raw samples at or above the placement
+	// threshold, covering at least controllerLoadFastPathSpan together,
+	// report the raw ratios at once. One burst still never does,
+	// and cooling down follows the windowed ratios (SO-76).
+	if rawOK {
+		rawIn := in
+		rawIn.CPUUtilizationRatio = max(cpuRatio, rawCPU)
+		rawIn.DBWaitRatio = max(dbWaitRatio, rawDBWait)
+		rawComponents, rawScore := computeControllerLoadComponents(rawIn, settings, fanoutBudgetMs)
+		if rawScore >= settings.PlacementThreshold {
+			if l.rawHotSamples == 0 {
+				l.rawHotSince = rawFrom
+			}
+			l.rawHotSamples++
+		} else {
+			l.rawHotSamples = 0
+		}
+		if l.rawHotSamples >= controllerLoadFastPathSamples && now.Sub(l.rawHotSince) >= controllerLoadFastPathSpan && rawScore > score {
+			in = rawIn
+			components, score = rawComponents, rawScore
+		}
+	}
 
 	releaseAt := settings.PlacementThreshold - settings.ReleaseHysteresis
 	if releaseAt < 0 {
@@ -269,14 +378,14 @@ func (l *controllerLoadSampler) advance(in controllerLoadInputs, settings Contro
 		}
 	}
 
-	return controllerLoadSnapshot{
+	snap := controllerLoadSnapshot{
 		GOMAXPROCS:          runtime.GOMAXPROCS(0),
 		Goroutines:          runtime.NumGoroutine(),
 		MemoryLimitBytes:    in.MemoryLimitBytes,
 		HeapInuseBytes:      mem.HeapInuse,
 		HeapAllocBytes:      mem.HeapAlloc,
 		CPUSecondsTotal:     cpuSeconds,
-		CPUUtilizationRatio: cpuRatio,
+		CPUUtilizationRatio: in.CPUUtilizationRatio,
 		DBPool:              in.DBPool,
 		ActiveMetricStreams: in.ActiveMetricStreams,
 		HostedSessions:      in.HostedSessions,
@@ -288,6 +397,20 @@ func (l *controllerLoadSampler) advance(in controllerLoadInputs, settings Contro
 		HasSlot:             in.HasSlot,
 		State:               state,
 	}
+	l.latest = snap
+	l.hasLatest = true
+	return snap
+}
+
+// latestSnapshot returns the snapshot of the last advance, without
+// advancing.
+func (l *controllerLoadSampler) latestSnapshot() (controllerLoadSnapshot, bool) {
+	if l == nil {
+		return controllerLoadSnapshot{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.latest, l.hasLatest
 }
 
 func (s *Server) hostedSessionCount() int {
@@ -336,6 +459,18 @@ func (s *Server) isControllerLoadSaturated() bool {
 
 func (s *Server) sampleControllerLoad() controllerLoadSnapshot {
 	return s.sampleControllerLoadWith(s.controllerLoad)
+}
+
+// latestControllerLoad is the heartbeat sampler's last snapshot, read
+// without advancing it: only the heartbeat advances the sampler that drives
+// saturation (SO-76). Before the first heartbeat it samples once.
+func (s *Server) latestControllerLoad() controllerLoadSnapshot {
+	if s != nil {
+		if snap, ok := s.controllerLoad.latestSnapshot(); ok {
+			return snap
+		}
+	}
+	return s.sampleControllerLoad()
 }
 
 func (s *Server) sampleControllerLoadForMetrics() controllerLoadSnapshot {
@@ -420,6 +555,10 @@ func (s *Server) controllerInternalAddress() string {
 		return ""
 	}
 	addr := strings.TrimSpace(s.BoundAddr())
+	if s.peerListenerEnabled() {
+		// Peers reach this controller on its dedicated peer listener (SO-67).
+		addr = strings.TrimSpace(s.PeerBoundAddr())
+	}
 	if addr == "" {
 		return ""
 	}
@@ -508,6 +647,30 @@ func (s *Server) ControllerID() string {
 	return s.controllerID
 }
 
+// withFanoutHealthComponents adds the live-event fan-out health to the
+// registry row every controller can read (SO-17): fanout_publish_failing is 1
+// while this controller's publishes fail, so peers and the Controllers page
+// see that its events are not reaching them; fanout_subscribed is 0 while it
+// cannot receive theirs.
+func (s *Server) withFanoutHealthComponents(components map[string]float64) map[string]float64 {
+	if s == nil || !s.scaleOutEnabled || !s.remoteFanoutConfigured() {
+		return components
+	}
+	out := make(map[string]float64, len(components)+2)
+	for k, v := range components {
+		out[k] = v
+	}
+	out["fanout_publish_failing"] = 0
+	if s.hub != nil && s.hub.FanoutPublishFailing() {
+		out["fanout_publish_failing"] = 1
+	}
+	out["fanout_subscribed"] = 0
+	if s.fanoutSubscribed.Load() {
+		out["fanout_subscribed"] = 1
+	}
+	return out
+}
+
 func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 	if s == nil || s.store == nil {
 		return nil
@@ -527,7 +690,9 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		if s.leadership != nil {
 			currentSlot = s.leadership.slot()
 		}
-		slot = &currentSlot
+		if currentSlot >= 0 {
+			slot = &currentSlot
+		}
 	}
 	retiring := slot == nil && s.isRetiringController()
 	if retiring {
@@ -546,7 +711,7 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		State:             snap.State,
 		WrappingKeyStatus: s.controllerWrappingKeyStatus(),
 		LoadScoreMilli:    int64(math.Round(snap.Score * 1000)),
-		LoadComponents:    snap.Components,
+		LoadComponents:    s.heartbeatLoadComponents(s.withFanoutHealthComponents(snap.Components)),
 	}, controllerInstanceTTL)
 	if s.scaleOutEnabled && err == nil {
 		s.maybeReleaseRetiredWorkerSlot()
@@ -713,7 +878,7 @@ func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Re
 				State:             rec.State,
 				WrappingKeyStatus: rec.WrappingKeyStatus,
 				LoadScore:         float64(rec.LoadScoreMilli) / 1000.0,
-				LoadComponents:    rec.LoadComponents,
+				LoadComponents:    publicLoadComponents(rec.LoadComponents),
 				StartedAt:         rec.StartedAt,
 				HeartbeatAt:       rec.HeartbeatAt,
 				ExpiresAt:         rec.ExpiresAt,

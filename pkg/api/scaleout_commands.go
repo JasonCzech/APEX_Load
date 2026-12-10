@@ -490,8 +490,10 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					if postShakeoutWaitKind == "pod" && req.ExecutionSlot >= 1 {
 						effectiveReason, intendedSlot = s.runner.workerPodDeferReasonAndIntendedSlot(resolvedWakeID, req.ExecutionSlot, req.PendingReason)
 						hasIntended = true
+					} else if postShakeoutWaitKind == "generator" {
+						effectiveReason = pendingNoUsableGeneratorReason
 					} else {
-						effectiveReason = formatPendingPromotionDeferralReason(effectiveReason)
+						effectiveReason = formatPendingPromotionDeferralReason(resolvedWakeID, effectiveReason)
 					}
 					var (
 						pendingErr     error
@@ -618,6 +620,22 @@ func (s *Server) handleInternalRecordClockObservation(w http.ResponseWriter, r *
 	req.TestID = strings.TrimSpace(req.TestID)
 	if req.TestID == "" {
 		writeError(w, http.StatusBadRequest, "test_id is required")
+		return
+	}
+	// Only the controller running the test in its window accepts a clock
+	// observation for it (SO-15); senders route by the test's slot.
+	s.runner.mu.RLock()
+	cur := s.runner.tests[s.runner.resolveRefKeyLocked(req.TestID)]
+	ownsWindow := cur != nil && !isTerminalTestStatus(cur.Status) &&
+		cur.executionSlot == s.runner.runnerExecutionSlot() &&
+		managedTestEffectivePlacementState(cur) == "in_window"
+	s.runner.mu.RUnlock()
+	if !ownsWindow {
+		w.Header().Set(ownerMismatchHeader, "1")
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "test is not running in this controller's execution window",
+			"code":  "owner_slot_mismatch",
+		})
 		return
 	}
 	s.runner.recordClockObservation(req.TestID, req.Observation)

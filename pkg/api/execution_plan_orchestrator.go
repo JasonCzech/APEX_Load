@@ -1597,8 +1597,8 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 		} else if tr.scaleOutEnabled && ownSlot == 0 && rec.ExecutionSlot >= 1 &&
 			strings.EqualFold(strings.TrimSpace(rec.PlacementState), "in_window") &&
 			(recStatus == "SHAKEOUT" || recStatus == "INITIALIZING") {
-			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), rec.ExecutionSlot, rec.ExecutionGeneration)
-			if leaseErr != nil || active {
+			ended, leaseErr := tr.remoteWorkerInWindowTermEnded(context.Background(), rec.ExecutionSlot, rec.ExecutionGeneration)
+			if leaseErr != nil || !ended {
 				continue
 			}
 			causeMsg := "worker controller lost slot lease during " + strings.ToLower(recStatus)

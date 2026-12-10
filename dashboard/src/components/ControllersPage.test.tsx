@@ -79,7 +79,7 @@ describe('ControllersPage', () => {
             state: 'accepting',
             wrapping_key_status: 'healthy',
             load_score: 0.24,
-            load_components: { sessions: 0.25, metric_streams: 0.5, websocket_clients: 0.1 },
+            load_components: { sessions: 0.25, metric_streams: 0.5, websocket_clients: 0.1, fanout_publish_failing: 0, fanout_subscribed: 1 },
             started_at: '2026-12-03T17:00:00Z',
             heartbeat_at: '2026-12-03T17:59:58Z',
             expires_at: '2026-12-03T18:00:18Z',
@@ -93,7 +93,7 @@ describe('ControllersPage', () => {
             state: 'saturated',
             wrapping_key_status: 'healthy',
             load_score: 0.87,
-            load_components: { sessions: 0.9 },
+            load_components: { sessions: 0.9, fanout_publish_failing: 1, fanout_subscribed: 0 },
             started_at: '2026-12-03T17:01:00Z',
             heartbeat_at: '2026-12-03T17:59:59Z',
             expires_at: '2026-12-03T18:00:19Z',
@@ -147,7 +147,9 @@ describe('ControllersPage', () => {
     expect(text).toContain('24%')
     expect(text).toContain('87%')
     expect(text).toContain('WebSocket clients: 10% · Metric streams: 50% · Hosted sessions: 25%')
-    expect(text).toContain('Hosted sessions: 90%')
+    expect(text).toContain("Hosted sessions: 90% · Live events: publishing to other controllers is failing · Live events: not receiving other controllers' events")
+    // A healthy controller's fan-out flags add nothing to its row.
+    expect(text.split('Live events: publishing').length - 1).toBe(1)
     expect(text).toContain('Accepting')
     expect(text).toContain('Saturated')
     expect(text).toContain('—')
@@ -350,6 +352,21 @@ describe('ControllersPage', () => {
           standbys: 1,
         },
       })
+      // The save re-reads the current settings before it writes.
+      .mockResolvedValueOnce({
+        revision: 'rev-1',
+        controller_scaling: {
+          placement_threshold: 0.75,
+          scale_out_threshold: 0.80,
+          release_hysteresis: 0.10,
+          max_active_metric_streams_per_slot: 64,
+          max_hosted_sessions_per_slot: 32,
+          scale_out_cooldown_seconds: 60,
+          scale_in_cooldown_seconds: 300,
+          max_slots: 4,
+          standbys: 1,
+        },
+      })
       .mockRejectedValueOnce(new Error('settings refresh unavailable'))
     updateSystemSettingsMock.mockResolvedValue({
       revision: 'rev-2',
@@ -518,6 +535,7 @@ describe('ControllersPage', () => {
     expect(container.textContent).toContain('WebSocket clients: 15%')
     expect(container.textContent).toContain('Metric streams: 25%')
     expect(container.textContent).toContain('Hosted sessions: 42%')
+    expect(container.textContent).not.toContain('Live events:')
     expect(container.textContent).toContain('Unconfigured')
     expect(container.querySelector('fieldset')?.disabled).toBe(true)
 
@@ -606,5 +624,181 @@ describe('ControllersPage', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('saves only the scaling section on top of the current settings, keeping edits made elsewhere', async () => {
+    getControllerInstancesMock.mockResolvedValue({
+      generated_at: '2026-12-03T18:00:00Z',
+      scale_state: {
+        desired_slots: 2,
+        desired_replicas: 3,
+        held_desired_replicas: 0,
+        standbys: 1,
+        max_slots: 8,
+        draining_slots: [],
+        manual_drain_slots: [],
+        retired_slots: [],
+      },
+      controllers: [],
+    })
+    const scaling = {
+      placement_threshold: 0.75,
+      scale_out_threshold: 0.80,
+      release_hysteresis: 0.10,
+      max_active_metric_streams_per_slot: 64,
+      max_hosted_sessions_per_slot: 32,
+      scale_out_cooldown_seconds: 60,
+      scale_in_cooldown_seconds: 300,
+      max_slots: 4,
+      standbys: 1,
+    }
+    getSystemSettingsMock
+      .mockResolvedValueOnce({ revision: 'rev-1', general: { max_concurrent_tests: 5 }, controller_scaling: scaling })
+      .mockResolvedValueOnce({ revision: 'rev-7', general: { max_concurrent_tests: 9 }, controller_scaling: scaling })
+    updateSystemSettingsMock.mockResolvedValue({ revision: 'rev-8', general: { max_concurrent_tests: 9 }, controller_scaling: scaling })
+
+    act(() => {
+      root.render(<ControllersPage canManage />)
+    })
+    await flushEffects()
+    const form = container.querySelector('form')
+    expect(form).toBeTruthy()
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushEffects()
+    await flushEffects()
+
+    expect(updateSystemSettingsMock).toHaveBeenCalledTimes(1)
+    expect(updateSystemSettingsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        revision: 'rev-7',
+        general: { max_concurrent_tests: 9 },
+        controller_scaling: expect.objectContaining({ max_slots: 4, standbys: 1 }),
+      }),
+    )
+  })
+  it('refuses to overwrite a scaling policy changed elsewhere since the page loaded', async () => {
+    getControllerInstancesMock.mockResolvedValue({
+      generated_at: '2026-12-03T18:00:00Z',
+      scale_state: {
+        desired_slots: 2,
+        desired_replicas: 3,
+        held_desired_replicas: 0,
+        standbys: 1,
+        max_slots: 8,
+        draining_slots: [],
+        manual_drain_slots: [],
+        retired_slots: [],
+      },
+      controllers: [],
+    })
+    const scaling = {
+      placement_threshold: 0.75,
+      scale_out_threshold: 0.80,
+      release_hysteresis: 0.10,
+      max_active_metric_streams_per_slot: 64,
+      max_hosted_sessions_per_slot: 32,
+      scale_out_cooldown_seconds: 60,
+      scale_in_cooldown_seconds: 300,
+      max_slots: 4,
+      standbys: 1,
+    }
+    getSystemSettingsMock
+      .mockResolvedValueOnce({ revision: 'rev-1', controller_scaling: scaling })
+      .mockResolvedValueOnce({ revision: 'rev-7', controller_scaling: { ...scaling, max_slots: 6 } })
+
+    act(() => {
+      root.render(<ControllersPage canManage />)
+    })
+    await flushEffects()
+    const form = container.querySelector('form')
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushEffects()
+    await flushEffects()
+
+    expect(updateSystemSettingsMock).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('The controller scaling policy was changed elsewhere since this page loaded.')
+  })
+  it('keeps the base of unsaved scaling edits across a refresh so a change made elsewhere is still caught', async () => {
+    const scaleState = {
+      desired_slots: 2,
+      desired_replicas: 3,
+      held_desired_replicas: 0,
+      standbys: 1,
+      max_slots: 8,
+      draining_slots: [],
+      manual_drain_slots: [],
+      retired_slots: [],
+    }
+    const worker = {
+      id: 'ctrl-worker-1',
+      internal_addr: '10.0.0.11:8080',
+      build_version: '2.5.0',
+      build_commit: 'abcdef1',
+      execution_slot: 1,
+      state: 'accepting',
+      wrapping_key_status: 'healthy',
+      load_score: 0.25,
+      started_at: '2026-12-03T17:00:00Z',
+      heartbeat_at: '2026-12-03T17:59:58Z',
+      expires_at: '2026-12-03T18:00:18Z',
+    }
+    getControllerInstancesMock.mockResolvedValue({ generated_at: '2026-12-03T18:00:00Z', scale_state: scaleState, controllers: [worker] })
+    const scaling = {
+      placement_threshold: 0.75,
+      scale_out_threshold: 0.80,
+      release_hysteresis: 0.10,
+      max_active_metric_streams_per_slot: 64,
+      max_hosted_sessions_per_slot: 32,
+      scale_out_cooldown_seconds: 60,
+      scale_in_cooldown_seconds: 300,
+      max_slots: 4,
+      standbys: 1,
+    }
+    const changedElsewhere = { revision: 'rev-7', controller_scaling: { ...scaling, max_slots: 6 } }
+    getSystemSettingsMock
+      .mockResolvedValueOnce({ revision: 'rev-1', controller_scaling: scaling })
+      // The refresh after the drain and the save's re-read both see the other admin's change.
+      .mockResolvedValue(changedElsewhere)
+    drainControllerSlotMock.mockResolvedValue({ ...scaleState, manual_drain_slots: [1] })
+
+    act(() => {
+      root.render(<ControllersPage canManage />)
+    })
+    await flushEffects()
+
+    const maxSlotsInput = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Max slots'))?.querySelector('input') as HTMLInputElement
+    expect(maxSlotsInput).toBeTruthy()
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(maxSlotsInput, '5')
+      maxSlotsInput.dispatchEvent(new Event('input', { bubbles: true }))
+      maxSlotsInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const drainBtn = Array.from(container.querySelectorAll('button')).find(btn => /Drain slot 1/i.test(btn.textContent ?? ''))
+    await act(async () => {
+      drainBtn?.click()
+    })
+    await flushEffects()
+    const confirmBtn = document.querySelector<HTMLButtonElement>('[role="alertdialog"] .btn-danger')
+    await act(async () => {
+      confirmBtn?.click()
+    })
+    await flushEffects()
+    expect(drainControllerSlotMock).toHaveBeenCalledWith(1)
+    expect(maxSlotsInput.value).toBe('5')
+
+    const form = container.querySelector('form')
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushEffects()
+    await flushEffects()
+
+    expect(updateSystemSettingsMock).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('The controller scaling policy was changed elsewhere since this page loaded.')
   })
 })

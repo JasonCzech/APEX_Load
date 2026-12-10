@@ -128,23 +128,61 @@ func TestPhase5Rev1H3AheadEpochRecoveryClampedByClusterMaxGen(t *testing.T) {
 	if slot0Owner == "" || slot0Gen == 0 {
 		t.Fatalf("expected slot 0 leadership acquired on shared store, got owner=%q gen=%d", slot0Owner, slot0Gen)
 	}
+	backend := runner.execution.(*distributedExecutionBackend)
+	const contested = "gen-a:9091"
+	// Slot 1 is configured with the generator (SO-55 decides contention by
+	// configuration plus a live lease, not by generation order alone).
+	backend.setOtherSlotTargetOwners(map[string][]int{canonicalGeneratorTargetKey(contested): {1}})
 
 	// Reject forged ahead generation > clusterMaxGen (clusterMaxGen is 5).
 	rogueErr := &generatorEpochTargetError{
-		target: "gen-0:9090",
+		target: contested,
 		err:    &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: 99, message: "execution generation 1 has been fenced by generation 99"},
 	}
 	if runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, rogueErr) {
 		t.Fatal("recoverAheadGeneratorEpoch must refuse currentGeneration above clusterMaxGen")
 	}
 
-	// Accept valid ahead generation <= clusterMaxGen (currentGeneration = 5 <= 5).
-	validErr := &generatorEpochTargetError{
-		target: "gen-0:9090",
+	// SO-55: slot 1 holds a LIVE lease at generation 5, so the generator's
+	// generation 5 may be its lineage's. Slot 0 must not rotate above it (that
+	// would fence slot 1's runs and start a tug of war); it drops the generator
+	// and reports the configuration fault instead.
+	liveErr := &generatorEpochTargetError{
+		target: contested,
 		err:    &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: 5, message: "execution generation 1 has been fenced by generation 5"},
 	}
-	if !runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, validErr) {
-		t.Fatal("recoverAheadGeneratorEpoch expected true for valid currentGeneration <= clusterMaxGen")
+	if runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, liveErr) {
+		t.Fatal("SO-55: recoverAheadGeneratorEpoch must not rotate above a generation a live slot's lineage could own")
+	}
+	if _, gen := leadership.executionLeaseTerm(); gen != slot0Gen {
+		t.Fatalf("SO-55: slot 0 generation changed %d -> %d while slot 1 is live", slot0Gen, gen)
+	}
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 1 || faults[0] != contested {
+		t.Fatalf("SO-55: ownership faults = %v, want [%s]", faults, contested)
+	}
+	if got := backend.generatorEpochKeeperTargets(); len(got) != 0 {
+		t.Fatalf("SO-55: contested generator must leave slot 0's bound set, keeper targets = %v", got)
+	}
+	if got := backend.configuredTargets(); len(got) != 0 {
+		t.Fatalf("SO-55: contested generator must not be placed on by slot 0, configured targets = %v", got)
+	}
+	if runner.generatorOwnershipFaultCount() != 1 {
+		t.Fatalf("SO-55: fault count = %d, want 1", runner.generatorOwnershipFaultCount())
+	}
+
+	// Once slot 1's lineage is dead (lease expired), generation 5 can only be
+	// a dead term's: slot 0 rotates above it and takes the generator.
+	store.mu.Lock()
+	row := store.leases[leaseName1]
+	row.ExpiresAt = time.Now().UTC().Add(-time.Second)
+	store.leases[leaseName1] = row
+	store.mu.Unlock()
+	backend.ownershipFaults.clear()
+	if !runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, liveErr) {
+		t.Fatal("recoverAheadGeneratorEpoch expected true for a generation only a dead lineage could own")
+	}
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 0 {
+		t.Fatalf("a dead lineage's generation is not a configuration fault, got %v", faults)
 	}
 	var newGen uint64
 	deadline := time.Now().Add(3 * time.Second)
@@ -157,6 +195,98 @@ func TestPhase5Rev1H3AheadEpochRecoveryClampedByClusterMaxGen(t *testing.T) {
 	}
 	if newGen < 6 {
 		t.Fatalf("expected slot 0 generation >= 6 after ahead-epoch recovery, got %d", newGen)
+	}
+}
+
+// TestSO55LiveWorkerLineageNeverRotatedOverBySlot0 is scenario 6 from slot 0's
+// side with two generators: one held by live slot 1 (contested), one held by a
+// generation no live slot can own. Slot 0 rotates only for the latter, above
+// its generation and not above slot 1's, and faults the contested one.
+func TestSO55LiveWorkerLineageNeverRotatedOverBySlot0(t *testing.T) {
+	store := newMultiSlotMemoryLeaseStore(t, "so55-two.db")
+	ctx := context.Background()
+	leaseName1, _ := storage.ExecutionLeaseNameForSlot(1)
+	leaseName2, _ := storage.ExecutionLeaseNameForSlot(2)
+	runner, _, _ := newAdoptionTestRunner(t)
+	runner.testStore = store
+	leadership := newExecutionLeadership(store, "owner-slot0")
+	_ = leadership.tick()
+	runner.leadership = leadership
+	runner.durableExecutionFence = true
+	slot0Owner, slot0Gen := leadership.executionLeaseTerm()
+	if slot0Gen == 0 {
+		t.Fatal("slot 0 not acquired")
+	}
+	now := time.Now().UTC()
+	store.mu.Lock()
+	// Slot 2 died at generation slot0Gen+7; slot 1 is live at slot0Gen+5.
+	store.leases[leaseName2] = storage.SchedulerLease{Name: leaseName2, OwnerID: "dead-2", Generation: slot0Gen + 7, ExpiresAt: now.Add(-time.Minute)}
+	store.leases[leaseName1] = storage.SchedulerLease{Name: leaseName1, OwnerID: "live-1", Generation: slot0Gen + 5, ExpiresAt: now.Add(time.Minute)}
+	store.mu.Unlock()
+	backend := runner.execution.(*distributedExecutionBackend)
+	backend.SetTargets([]string{"gen-a:9091", "gen-b:9091"})
+	// gen-a is configured on live slot 1; gen-b on dead slot 2 (a configured
+	// owner with an expired lease is no owner).
+	backend.setOtherSlotTargetOwners(map[string][]int{
+		canonicalGeneratorTargetKey("gen-a:9091"): {1},
+		canonicalGeneratorTargetKey("gen-b:9091"): {2},
+	})
+
+	contestedOnly := &generatorEpochTargetError{target: "gen-a:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen + 5, message: "fenced"}}
+	if runner.recoverAheadGeneratorEpoch(ctx, slot0Gen, slot0Owner, contestedOnly) {
+		t.Fatal("slot 0 rotated over live slot 1's generation")
+	}
+	// Equal generation, other owner, under a live lineage: also slot 1's.
+	sameGen := &generatorEpochTargetError{target: "gen-a:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen, message: "execution generation belongs to a different controller lease owner"}}
+	if runner.recoverAheadGeneratorEpoch(ctx, slot0Gen, slot0Owner, sameGen) {
+		t.Fatal("slot 0 rotated over an equal generation a live slot could own")
+	}
+	if _, gen := leadership.executionLeaseTerm(); gen != slot0Gen {
+		t.Fatalf("slot 0 generation moved to %d", gen)
+	}
+	if got := backend.generatorEpochKeeperTargets(); len(got) != 1 || got[0] != "gen-b:9091" {
+		t.Fatalf("keeper targets = %v, want only gen-b", got)
+	}
+
+	// gen-b holds dead slot 2's generation +7, above every live lineage: slot 0
+	// rotates above it. gen-a (live slot 1's) stays faulted, and it stays out
+	// of the bound set even though slot 0 now outranks slot 1, so slot 0 never
+	// takes it from slot 1.
+	mixed := errors.Join(
+		&generatorEpochTargetError{target: "gen-a:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen + 5, message: "fenced"}},
+		&generatorEpochTargetError{target: "gen-b:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen + 7, message: "fenced"}},
+	)
+	if !runner.recoverAheadGeneratorEpoch(ctx, slot0Gen, slot0Owner, mixed) {
+		t.Fatal("slot 0 must rotate above a dead lineage's generation")
+	}
+	var newGen uint64
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, newGen = leadership.executionLeaseTerm(); newGen > slot0Gen+7 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if newGen <= slot0Gen+7 {
+		t.Fatalf("slot 0 generation = %d, want > %d", newGen, slot0Gen+7)
+	}
+	runner.refreshGeneratorOwnershipFaults(ctx)
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 1 || faults[0] != "gen-a:9091" {
+		t.Fatalf("faults while slot 1 lives = %v, want [gen-a:9091]", faults)
+	}
+	if runner.generatorOwnershipFaultCount() != 1 {
+		t.Fatalf("fault count = %d, want 1", runner.generatorOwnershipFaultCount())
+	}
+
+	// Slot 1's lease expires: the fault clears and gen-a rejoins the bound set.
+	store.mu.Lock()
+	row := store.leases[leaseName1]
+	row.ExpiresAt = time.Now().UTC().Add(-time.Second)
+	store.leases[leaseName1] = row
+	store.mu.Unlock()
+	runner.refreshGeneratorOwnershipFaults(ctx)
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 0 {
+		t.Fatalf("faults after slot 1 died = %v, want none", faults)
 	}
 }
 
@@ -262,7 +392,9 @@ func TestPhase5Rev1M7StandbyTickScanDoesNotMutateSlot(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				if leadership.slot() != 0 {
+				// A standby reports noExecutionSlot (SO-61); it must never
+				// expose a scan cursor (a worker slot) while !leader.
+				if leadership.slot() >= 1 {
 					slotObservedNonZero = true
 				}
 			}
@@ -285,8 +417,16 @@ func TestPhase5Rev2H1GoalOrientedMaxVUsersIncludedInCapacity(t *testing.T) {
 		TotalVUsers: 5,
 		GoalConfig:  &GoalConfig{MaxVUsers: &max50},
 	}
-	if got := managedTestCapacityVUsers(test); got != 50 {
-		t.Fatalf("managedTestCapacityVUsers = %d, want 50", got)
+	// SO-64 (user decision 12/09): scale-out admission counts a goal run's
+	// max_vusers; without scale-out the baseline figure is kept, because each
+	// goal scale-up passes the quota check itself.
+	scaleOut := &TestRunner{scaleOutEnabled: true}
+	if got := scaleOut.admissionQuotaVUsers(test); got != 50 {
+		t.Fatalf("scale-out admissionQuotaVUsers = %d, want 50", got)
+	}
+	flagOff := &TestRunner{}
+	if got := flagOff.admissionQuotaVUsers(test); got != 5 {
+		t.Fatalf("flag-off admissionQuotaVUsers = %d, want the baseline 5", got)
 	}
 }
 
@@ -666,6 +806,16 @@ func TestPhase5Rev3H3LongReplayForwardNoQuarantineAndHop1Deadline(t *testing.T) 
 	var blackholeMu sync.Mutex
 	blackholeAll := false
 	origHandler := worker.http.Config.Handler
+	// The stand-in routes answer through the peer verify/sign middleware, as a
+	// real peer does: the sender verifies the response signature.
+	slowStandIn := worker.srv.withPeerEnvelope(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		if r.URL.Path == "/api/v1/scripts/replay" {
+			writeJSON(w, http.StatusOK, map[string]any{"status": "completed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}))
 	worker.http.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		blackholeMu.Lock()
 		blackholed := blackholeAll
@@ -675,13 +825,8 @@ func TestPhase5Rev3H3LongReplayForwardNoQuarantineAndHop1Deadline(t *testing.T) 
 			return
 		}
 		switch r.URL.Path {
-		case "/api/v1/scripts/replay":
-			time.Sleep(150 * time.Millisecond)
-			writeJSON(w, http.StatusOK, map[string]any{"status": "completed"})
-			return
-		case "/api/v1/tests/slow-nonlong-probe":
-			time.Sleep(150 * time.Millisecond)
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case "/api/v1/scripts/replay", "/api/v1/tests/slow-nonlong-probe":
+			slowStandIn.ServeHTTP(w, r)
 			return
 		}
 		origHandler.ServeHTTP(w, r)
@@ -811,6 +956,7 @@ func TestPhase5Rev3M5ForceReloadNotStarvedBodyTamperAndReplay(t *testing.T) {
 
 func signPeerRequestHelper(target *Server, req *http.Request, key []byte) error {
 	helper := &Server{controllerID: "other-controller"}
+	req.Header.Set(peerTargetControllerHeader, target.controllerID)
 	return helper.signPeerRequestWithActiveKey(req, key, "10.0.0.5", "http", time.Now().UTC())
 }
 
@@ -1407,33 +1553,65 @@ func TestPhase5R1H1LocalAuthRefusedInMultiControllerScaleOut(t *testing.T) {
 	}
 }
 
-func TestPhase5R1M2WebSocketRejects503WhenRemoteFanoutUnsubscribed(t *testing.T) {
-	cache := &hangingFanoutCache{memoryCacheBackend: newMemoryCacheBackend(cacheRuntimeConfig{})}
-	srv := NewServer(ServerConfig{
-		Cache:                 cache,
-		HAExecutionLeadership: true,
-		ScaleOutEnabled:       true,
-		ScaleOutMaxSlots:      2,
-	})
-	srv.setFanoutSubscribed(false)
-	hs := httptest.NewServer(srv.httpServer.Handler)
-	defer hs.Close()
+// SO-17 (rewritten: this test previously asserted that scale-out answers 503 on
+// the shared /api/v1/ws during a fan-out outage, the defect). With scale-out the
+// socket degrades to this controller's own events. This test covers scale-out
+// only; the HA-without-scale-out path (a follower's /ws still refused while the
+// subscription is down, and a lost subscription applied at once) is unchanged by
+// the fix and is covered by TestReauditSO17FanoutLossIsDebounced's flag-off case.
+func TestPhase5R1M2WebSocketDegradesWhenRemoteFanoutUnsubscribed(t *testing.T) {
+	t.Run("scale-out serves local events", func(t *testing.T) {
+		cache := &hangingFanoutCache{memoryCacheBackend: newMemoryCacheBackend(cacheRuntimeConfig{})}
+		srv := NewServer(ServerConfig{
+			Cache:                 cache,
+			HAExecutionLeadership: true,
+			ScaleOutEnabled:       true,
+			ScaleOutMaxSlots:      2,
+		})
+		go srv.hub.Run()
+		defer srv.hub.Stop()
+		srv.setFanoutSubscribed(false)
+		hs := httptest.NewServer(srv.httpServer.Handler)
+		defer hs.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(hs.URL, "http") + "/api/v1/ws"
-	_, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err == nil {
-		t.Fatal("expected WS dial to fail with 503 when remote fanout is unsubscribed")
-	}
-	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
-		status := 0
-		if resp != nil {
-			status = resp.StatusCode
+		wsURL := "ws" + strings.TrimPrefix(hs.URL, "http") + "/api/v1/ws"
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			status := 0
+			if resp != nil {
+				status = resp.StatusCode
+			}
+			t.Fatalf("SO-17: /api/v1/ws during a fan-out outage = (status %d, %v), want an open socket", status, err)
 		}
-		t.Fatalf("GET /api/v1/ws without subscribed fanout status = %d, want 503", status)
-	}
-	if got := resp.Header.Get("Retry-After"); got != "2" {
-		t.Fatalf("Retry-After = %q, want 2", got)
-	}
+		defer conn.Close()
+		deadline := time.Now().Add(5 * time.Second)
+		for srv.hub.ClientCount() == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		srv.hub.BroadcastJSON(map[string]any{"type": "so17-local", "broadcast_all": true})
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for {
+			_, msg, readErr := conn.ReadMessage()
+			if readErr != nil {
+				t.Fatalf("SO-17: local event not delivered during fan-out outage: %v", readErr)
+			}
+			if strings.Contains(string(msg), "so17-local") {
+				break
+			}
+		}
+		// A later fan-out loss must not close it either.
+		srv.setFanoutSubscribed(false)
+		srv.hub.BroadcastJSON(map[string]any{"type": "so17-after-loss", "broadcast_all": true})
+		for {
+			_, msg, readErr := conn.ReadMessage()
+			if readErr != nil {
+				t.Fatalf("SO-17: socket closed on fan-out loss: %v", readErr)
+			}
+			if strings.Contains(string(msg), "so17-after-loss") {
+				break
+			}
+		}
+	})
 }
 
 type blockingLeaseReadStore struct {
@@ -1960,7 +2138,7 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 		}
 	})
 
-	t.Run("postInternalPeerCommandToAddr post-dial timeout probes ping before marking unreachable", func(t *testing.T) {
+	t.Run("postInternalPeerCommandToControllerAddr post-dial timeout probes ping before marking unreachable", func(t *testing.T) {
 		t.Setenv("APEXLOAD_CONTROLLER_PEER_DIAL_TIMEOUT", "1s")
 		t.Setenv("APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT", "300ms")
 
@@ -1983,11 +2161,11 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 		addr := strings.TrimPrefix(peerSrv.URL, "http://")
 		// Non-ping slow response without an extended caller deadline hits the
 		// 300ms ResponseHeaderTimeout; fast ping probe succeeds -> NOT marked unreachable.
-		_, err := primary.srv.postInternalPeerCommandToAddr(context.Background(), addr, "sync-scale-state", map[string]any{}, nil, 4096)
+		_, _, err := primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), "mock-peer", addr, "sync-scale-state", map[string]any{}, nil, 4096)
 		if err == nil {
 			t.Fatal("expected post-dial timeout error from slow sync-scale-state endpoint")
 		}
-		if primary.srv.isPeerMarkedUnreachable("", addr, time.Now()) {
+		if primary.srv.isPeerMarkedUnreachable("mock-peer", addr, time.Now()) {
 			t.Fatal("healthy ping peer must not be marked unreachable on non-ping post-dial timeout")
 		}
 		// Long transport for execute-start-grant (> 300ms header timeout) succeeds without hitting 300ms cap.
@@ -1997,7 +2175,7 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		})))
 		t.Cleanup(peerOK.Close)
-		code, err := primary.srv.postInternalPeerCommandToAddr(context.Background(), strings.TrimPrefix(peerOK.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096)
+		code, _, err := primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), "mock-peer", strings.TrimPrefix(peerOK.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096)
 		if err != nil || code != http.StatusOK {
 			t.Fatalf("execute-start-grant must use long transport above 300ms header timeout: code=%d err=%v", code, err)
 		}
@@ -7032,6 +7210,13 @@ func TestPhase5Round18ReviewRegressions(t *testing.T) {
 
 		worker1 := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
 		primary := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		// SO-58: login states are shared only sealed under a wrapping key.
+		r18SharedWrapper, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{Key: bytes.Repeat([]byte("s"), 32), KeyID: "r18-bss"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		worker1.clusterSecretWrapper = r18SharedWrapper
+		primary.clusterSecretWrapper = r18SharedWrapper
 
 		rawState := []byte(`{"cookies":[{"name":"sid","value":"secret-cookie"}],"origins":[]}`)
 		savedAt := time.Now().UTC().Truncate(time.Second)
@@ -9637,8 +9822,10 @@ func TestPhase5Round24ReviewRegressions(t *testing.T) {
 		if err := srv.materializeBrowserStorageState(context.Background(), "proj-r24-exp", "stale-state.json", destPath, defaultBrowserRecordingRetention); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("materializeBrowserStorageState err = %v, want os.ErrNotExist", err)
 		}
-		if _, statErr := os.Stat(mirrorPath); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("expected expired envSavedAt mirror file deleted, statErr=%v", statErr)
+		// SO-58: a read never mutates the shared store; expired states are
+		// pruned on the save path instead.
+		if _, statErr := os.Stat(mirrorPath); statErr != nil {
+			t.Fatalf("expected expired envSavedAt mirror file left in place by a read, statErr=%v", statErr)
 		}
 	})
 
@@ -10104,7 +10291,8 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 		}
 		genRetry := tr.pendingPromotionRetryActive
 		tr.mu.RUnlock()
-		if genCur == nil || !strings.Contains(genReason, "no usable generator on slot 1") || strings.Contains(strings.ToLower(genReason), "controller capacity") {
+		// SO-63: the shown reason is the plain generator reason, not the peer's raw text.
+		if genCur == nil || genReason != pendingNoUsableGeneratorReason || strings.Contains(strings.ToLower(genReason), "controller capacity") {
 			t.Fatalf("generator wait PendingReason = (%v, %q), want visible non-pod generator reason", genCur != nil, genReason)
 		}
 		if !genRetry {
@@ -10133,7 +10321,9 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 		tr.mu.Unlock()
 		retryBody, _ := json.Marshal(promotionWakeRequest{
 			TestID: secTest.ID, GrantID: "g-r25-2", ExecutionSlot: 1,
-			Reason: "post_shakeout_pending", WaitKind: "retry", PendingReason: "project secret unavailable; retry",
+			// SO-63: a worker forwards an already user-facing reason (raw error
+			// text is mapped on the worker); this one keeps its secret prefix.
+			Reason: "post_shakeout_pending", WaitKind: "retry", PendingReason: pendingSecretRequirementsReasonPrefix + " project secret unavailable; retry",
 		})
 		retryRec := httptest.NewRecorder()
 		srv.handleInternalPromotionWake(retryRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(retryBody)))
@@ -10155,6 +10345,40 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 		if !secRetry {
 			t.Fatal("expected non-backoff retry wake to arm pendingPromotionRetryActive")
 		}
+
+		// Sub-case B2 (SO-63/F10): an unprefixed raw worker reason through the
+		// retry wake is shown as a plain reason, never the raw text.
+		_ = tr.failPendingPromotionGateWithTerm(secTest.ID, "cleanup subcase B", term)
+		rawTest, err := tr.CreateTest(CreateTestRequest{
+			Name: "R25 Raw Wait", ProjectID: storage.DefaultProjectID, ScriptID: "sc-r25-wake", VUsers: 1, Duration: "1m",
+		})
+		if err != nil {
+			t.Fatalf("CreateTest(raw): %v", err)
+		}
+		tr.mu.Lock()
+		if err := tr.markTestPendingLockedWithExpectedTerm(tr.tests[rawTest.ID], "queued", &term); err != nil {
+			tr.mu.Unlock()
+			t.Fatal(err)
+		}
+		tr.tests[rawTest.ID].lastGrantID = "g-r25-raw"
+		tr.mu.Unlock()
+		rawBody, _ := json.Marshal(promotionWakeRequest{
+			TestID: rawTest.ID, GrantID: "g-r25-raw", ExecutionSlot: 1,
+			Reason: "post_shakeout_pending", WaitKind: "retry", PendingReason: "dial tcp 10.9.8.7:8443: connect: connection refused",
+		})
+		rawRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(rawRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(rawBody)))
+		srv.backgroundWG.Wait()
+		tr.mu.RLock()
+		rawReason := ""
+		if cur := tr.tests[rawTest.ID]; cur != nil {
+			rawReason = cur.PendingReason
+		}
+		tr.mu.RUnlock()
+		if rawReason != pendingPromotionDeferredReason {
+			t.Fatalf("raw retry wait PendingReason = %q, want the plain %q", rawReason, pendingPromotionDeferredReason)
+		}
+		secTest = rawTest
 
 		// Sub-case C: "pod" wake with idle Slot 2 promotes onto Slot 2 immediately via ReconcilePendingTests.
 		_ = tr.failPendingPromotionGateWithTerm(secTest.ID, "cleanup subcase B", term)
@@ -10802,7 +11026,7 @@ func TestPhase5Round26ReviewRegressions(t *testing.T) {
 		tr.tests[mt.ID] = mt
 		tr.mu.Unlock()
 
-		reason := formatPendingPromotionDeferralReason(errNoUsableGenerator.Error())
+		reason := formatPendingPromotionDeferralReason("t-round", errNoUsableGenerator.Error())
 		if !pendingPromotionReasonMustRemainVisible(reason) {
 			t.Fatalf("expected formatted reason %q to remain visible", reason)
 		}
@@ -10813,7 +11037,7 @@ func TestPhase5Round26ReviewRegressions(t *testing.T) {
 		tr.refreshPendingQueueMetadataWithTimeslotsLocked(time.Now().UTC(), nil, nil, nil)
 		gotReason := tr.tests[mt.ID].PendingReason
 		tr.mu.Unlock()
-		if !strings.Contains(gotReason, errNoUsableGenerator.Error()) {
+		if gotReason != pendingNoUsableGeneratorReason {
 			t.Fatalf("expected refreshed PendingReason to retain generator reason, got %q", gotReason)
 		}
 	})
@@ -11179,10 +11403,10 @@ func TestPhase5Round27ReviewRegressions(t *testing.T) {
 		tr.projectStore = store
 		tr.scenarioStore = store
 
-		if got := formatPendingPromotionDeferralReason(storage.ErrDeploymentLeaseActive.Error()); !pendingPromotionReasonMustRemainVisible(got) {
+		if got := formatPendingPromotionDeferralReason("t-round", storage.ErrDeploymentLeaseActive.Error()); !pendingPromotionReasonMustRemainVisible(got) {
 			t.Fatalf("expected formatted lease error %q to remain visible", got)
 		}
-		if got := formatPendingPromotionDeferralReason("re-queuing scheduled run after worker slot lease expiry"); !pendingPromotionReasonMustRemainVisible(got) {
+		if got := formatPendingPromotionDeferralReason("t-round", "re-queuing scheduled run after worker slot lease expiry"); !pendingPromotionReasonMustRemainVisible(got) {
 			t.Fatalf("expected formatted expiry reason %q to remain visible", got)
 		}
 

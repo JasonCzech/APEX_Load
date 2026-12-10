@@ -3046,7 +3046,12 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	if !tr.holdsExecutionLeadership() {
 		return errNotExecutionLeader
 	}
-	_, generation := tr.leadership.executionLeaseTerm()
+	// The slot and generation of the term being recovered, captured up front
+	// in one snapshot:
+	// a term lost midway must neither run slot 0's global steps nor record
+	// its adoption under another slot (SO-61). A runner that holds no slot
+	// gets noExecutionSlot here, which matches no step.
+	slot, _, _, generation := tr.leadership.executionLeaseSlotAndTermWithName()
 	// Adopt orphaned runs before anything else. Their generators keep them alive
 	// only through the orphan grace, and the epoch keeper waits for adoption
 	// (awaitRunAdoptionReconcile); a slow full reload or an unrelated recovery
@@ -3064,9 +3069,9 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		if err := tr.adoptOrphanedRuns(); err != nil {
 			return fmt.Errorf("adopt orphaned runs: %w", err)
 		}
-		tr.markRunAdoptionDone(generation)
+		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
-	if tr.runnerExecutionSlot() == 0 {
+	if slot == 0 {
 		if err := tr.repairCapacityReservationBindings(); err != nil {
 			return fmt.Errorf("repair capacity timeslot bindings: %w", err)
 		}
@@ -3085,9 +3090,9 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		if err := tr.adoptOrphanedRuns(); err != nil {
 			return fmt.Errorf("adopt orphaned runs: %w", err)
 		}
-		tr.markRunAdoptionDone(generation)
+		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
-	if tr.runnerExecutionSlot() == 0 {
+	if slot == 0 {
 		if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
 			return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
 		}
@@ -3099,7 +3104,7 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		return fmt.Errorf("reload scenarios: %w", err)
 	}
 	tr.backfillPrimaryRefKeys()
-	if tr.runnerExecutionSlot() == 0 {
+	if slot == 0 {
 		tr.reconcileStaleMaterializedScheduleOccurrences()
 	}
 	return tr.reconcilePendingTestsDuringAcquire()
@@ -7034,7 +7039,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				if latest == test && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
 					ps := managedTestEffectivePlacementState(latest)
 					if ps == "unbound" || ps == "bound_idle" {
-						if pErr := tr.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason(dispatchErr.Error()), &leaseTerm); pErr == nil {
+						if pErr := tr.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason(latest.ID, dispatchErr.Error()), &leaseTerm); pErr == nil {
 							transitionedPending = true
 						}
 					}
@@ -8337,7 +8342,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 						continue
 					}
-					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(grantErr.Error()), leaseTerm); deferErr != nil {
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, grantErr.Error()), leaseTerm); deferErr != nil {
 						return deferErr
 					}
 					deferredPending[pendingID] = struct{}{}
@@ -8382,7 +8387,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 				if errors.Is(verdictErr, errNoUsableGenerator) {
 					tr.setSlotGeneratorWaitBackoff(selection.Candidate.Slot)
-					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(verdictErr.Error()), leaseTerm); deferErr != nil {
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, verdictErr.Error()), leaseTerm); deferErr != nil {
 						return deferErr
 					}
 					deferredPending[pendingID] = struct{}{}
@@ -8430,7 +8435,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					deferredPending[pendingID] = struct{}{}
 					continue
 				}
-				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(verdictErr.Error()), leaseTerm); deferErr != nil {
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, verdictErr.Error()), leaseTerm); deferErr != nil {
 					return deferErr
 				}
 				deferredPending[pendingID] = struct{}{}
@@ -8560,6 +8565,9 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			pending.Error = ""
 			pending.expectedProjectUpdatedAt = shakeoutEvidence.launchWindow.projectQuota.updatedAt
 			pending.expectedStartAdmissionRevision = shakeoutEvidence.startAdmissionRevision
+			// A new start attempt replaces an earlier quota-ledger refusal; the
+			// ledger sets it again below if it still refuses.
+			pending.promotionQuotaDeferralReason = ""
 			if owned, err := tr.persistManagedTestStartOutsideLockLocked(pending, "SHAKEOUT"); err != nil {
 				var quotaErr *storage.TestQuotaExceededError
 				isQuotaExceeded := owned && errors.As(err, &quotaErr)
@@ -8578,10 +8586,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					pending.StartAuthorization = previousStartAuthorization
 				}
 				if isQuotaExceeded {
-					if deferReason := formatPendingPromotionDeferralReason(quotaErr.Reason); deferReason != "" && pending.PendingReason != deferReason {
-						if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
-							tr.mu.Unlock()
-							return pendingErr
+					if deferReason := pendingQuotaDeferralReason(quotaErr); deferReason != "" {
+						slog.Info("pending test promotion deferred by the quota ledger", "test_id", pending.ID, "reason", quotaErr.Reason)
+						pending.promotionQuotaDeferralReason = deferReason
+						if pending.PendingReason != deferReason {
+							if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
+								tr.mu.Unlock()
+								return pendingErr
+							}
 						}
 					}
 					tr.mu.Unlock()
@@ -8589,8 +8601,10 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					continue
 				}
 				tr.mu.Unlock()
-				if errors.Is(err, storage.ErrDeploymentLeaseActive) {
-					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(err.Error()), leaseTerm); deferErr != nil {
+				if errors.Is(err, storage.ErrDeploymentLeaseActive) && tr.scaleOutEnabled {
+					// Without scale-out a deployment lease fails this promotion pass as
+					// before (logged below); the next queue event retries it.
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, err.Error()), leaseTerm); deferErr != nil {
 						return deferErr
 					}
 					deferredPending[pendingID] = struct{}{}
@@ -8893,6 +8907,9 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			slog.Warn("pending test promotion lost execution leadership", "test_id", pending.ID, "error", err)
 			return err
 		}
+		// A new start attempt replaces an earlier quota-ledger refusal; the
+		// ledger sets it again below if it still refuses.
+		pending.promotionQuotaDeferralReason = ""
 		if owned, err := tr.persistManagedTestStartOutsideLockLocked(pending, "INITIALIZING"); err != nil {
 			var quotaErr *storage.TestQuotaExceededError
 			isQuotaExceeded := owned && errors.As(err, &quotaErr)
@@ -8916,10 +8933,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			}
 			if isQuotaExceeded {
-				if deferReason := formatPendingPromotionDeferralReason(quotaErr.Reason); deferReason != "" && pending.PendingReason != deferReason {
-					if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
-						tr.mu.Unlock()
-						return pendingErr
+				if deferReason := pendingQuotaDeferralReason(quotaErr); deferReason != "" {
+					slog.Info("pending test promotion deferred by the quota ledger", "test_id", pending.ID, "reason", quotaErr.Reason)
+					pending.promotionQuotaDeferralReason = deferReason
+					if pending.PendingReason != deferReason {
+						if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
+							tr.mu.Unlock()
+							return pendingErr
+						}
 					}
 				}
 				tr.mu.Unlock()
@@ -8927,8 +8948,10 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				continue
 			}
 			tr.mu.Unlock()
-			if errors.Is(err, storage.ErrDeploymentLeaseActive) {
-				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(err.Error()), leaseTerm); deferErr != nil {
+			if errors.Is(err, storage.ErrDeploymentLeaseActive) && tr.scaleOutEnabled {
+				// Without scale-out a deployment lease fails this promotion pass as
+				// before (logged below); the next queue event retries it.
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(pendingID, err.Error()), leaseTerm); deferErr != nil {
 					return deferErr
 				}
 				deferredPending[pendingID] = struct{}{}

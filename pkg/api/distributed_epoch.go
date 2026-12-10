@@ -310,6 +310,7 @@ func (b *distributedExecutionBackend) maintainGeneratorExecutionTerm(ctx context
 			return
 		}
 
+		tr.refreshGeneratorOwnershipFaults(ctx)
 		targets := b.generatorEpochKeeperTargets()
 		renewalErr := b.claimConfiguredGeneratorExecutionEpoch(ctx, clients, targets, generation, leaseOwnerID, leaseDeadline)
 		b.recordGeneratorEpochPass(generation, leaseOwnerID, targets, clients, renewalErr)
@@ -361,7 +362,9 @@ func (b *distributedExecutionBackend) generatorEpochKeeperTargets() []string {
 	// are renewed independently and must never interrupt unrelated assignments.
 	unique := make(map[string]struct{})
 	for _, spec := range b.configuredTargetSpecs() {
-		if spec.Address != "" {
+		// A generator another live slot holds is not this slot's to claim:
+		// claiming it would only be refused again (SO-55).
+		if spec.Address != "" && !b.ownershipFaults.faulted(spec.Address) {
 			unique[spec.Address] = struct{}{}
 		}
 	}

@@ -40,6 +40,11 @@ const CONTROLLER_COMPONENT_METRICS: ReadonlyArray<{
   { key: 'sessions', metricId: 'controllerSessions' },
 ]
 
+const LIVE_EVENT_FLAG_LABELS = {
+  publishFailing: 'Live events: publishing to other controllers is failing',
+  notSubscribed: 'Live events: not receiving other controllers\' events',
+} as const
+
 const CONTROLLER_STATE_LABELS: Record<string, string> = {
   accepting: 'Accepting',
   saturated: 'Saturated',
@@ -215,6 +220,13 @@ function controllerLoadSummary(inst: ControllerInstanceView): string {
       parts.push(`${label}: ${Math.round(clamped * 100)}${unit}`)
     }
   }
+  // Live-event fan-out health flags (1/0), not ratios: only a problem is shown.
+  if (components.fanout_publish_failing === 1) {
+    parts.push(LIVE_EVENT_FLAG_LABELS.publishFailing)
+  }
+  if (components.fanout_subscribed === 0) {
+    parts.push(LIVE_EVENT_FLAG_LABELS.notSubscribed)
+  }
   return parts.length > 0 ? parts.join(' · ') : '—'
 }
 
@@ -271,11 +283,12 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
         try {
           const settings = await getSystemSettings()
           if (seq !== requestSeq.current) return
-          if (settings) {
+          // While the scaling draft has unsaved edits, keep the settings it
+          // was based on: the save compares them with a fresh read to catch a
+          // change made elsewhere, which a refresh here would hide.
+          if (settings && !isScalingDirtyRef.current) {
             setLoadedSettings(settings)
-            if (!isScalingDirtyRef.current) {
-              setScalingDraft(scalingDraftFromSettings(settings.controller_scaling))
-            }
+            setScalingDraft(scalingDraftFromSettings(settings.controller_scaling))
           }
         } catch (error) {
           if (seq !== requestSeq.current) return
@@ -385,7 +398,21 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
     setScalingNotice('')
     setScalingError('')
     try {
-      const saved = await updateSystemSettings({ ...loadedSettings, controller_scaling: payload })
+      // Save only the scaling section: start from the current settings (and
+      // their revision) so edits made elsewhere since this page loaded are kept.
+      // If that read fails, the loaded copy's revision still stops a stale save.
+      let current: DashboardSystemSettings | null | undefined = null
+      if (typeof getSystemSettings === 'function') {
+        current = await getSystemSettings().catch(() => null)
+      }
+      // Someone else changed the scaling policy since this page loaded: do not
+      // overwrite it with this page's older draft.
+      if (current && JSON.stringify(current.controller_scaling ?? null) !== JSON.stringify(loadedSettings.controller_scaling ?? null)) {
+        setLoadedSettings(current)
+        setScalingError('The controller scaling policy was changed elsewhere since this page loaded. Review the current values, then save again.')
+        return
+      }
+      const saved = await updateSystemSettings({ ...(current ?? loadedSettings), controller_scaling: payload })
       if (saved) {
         setLoadedSettings(saved)
         setScalingDraft(scalingDraftFromSettings(saved.controller_scaling ?? payload))
@@ -400,7 +427,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
     } finally {
       setSavingScaling(false)
     }
-  }, [loadedSettings, refresh, scaleOutActive, scalingDraft, updateSystemSettings])
+  }, [getSystemSettings, loadedSettings, refresh, scaleOutActive, scalingDraft, updateSystemSettings])
 
   if (!canManage) {
     return (

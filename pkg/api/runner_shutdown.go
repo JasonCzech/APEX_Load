@@ -173,7 +173,13 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 	if err := lockRWMutexWithContext(ctx, &tr.mu); err != nil {
 		return err
 	}
+	// The slot of the term that ended: the instance no longer holds a slot
+	// (runnerExecutionSlot reports noExecutionSlot), but its lease name still
+	// names the lost slot until every loss cleanup has finished (SO-61).
 	slot := tr.runnerExecutionSlot()
+	if tr.leadership != nil {
+		slot = tr.leadership.leaseNameSlot()
+	}
 	adoptable := tr.continuityHandoffPossible(lostGeneration)
 	handedOff := 0
 	runtimes := make([]leadershipLossRuntime, 0)

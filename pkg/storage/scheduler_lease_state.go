@@ -65,3 +65,69 @@ func (s *SQLiteStore) SchedulerLeaseStateContext(ctx context.Context, name strin
 	state.Expired = !now.Before(state.ExpiresAt)
 	return state, true, nil
 }
+
+// LiveExecutionLeaseGeneration is one unexpired execution-slot lease row:
+// the slot's lease name and the generation its current holder runs under.
+type LiveExecutionLeaseGeneration struct {
+	Name       string
+	Generation uint64
+}
+
+// LiveExecutionLeaseGenerationsContext lists every execution-slot lease row
+// (slot 0's ExecutionLeaseName and each WorkerExecutionLeasePrefix row) that a
+// holder owns and that has not expired, by the database clock on PostgreSQL
+// (this host's clock on SQLite). A released row (no owner) or an expired one
+// is a dead lineage and is left out. It is a plain read bounded by ctx that
+// takes no lock, on the main pool.
+func (s *SQLiteStore) LiveExecutionLeaseGenerationsContext(ctx context.Context) ([]LiveExecutionLeaseGeneration, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("storage is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	query := `SELECT name, COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`
+	now := time.Now()
+	if s.db.dialect == storeDialectPostgres {
+		query = `SELECT name, COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at, clock_timestamp() FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`
+	}
+	rows, err := s.db.QueryContext(ctx, query, ExecutionLeaseName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type leaseRow struct {
+		name       string
+		owner      string
+		generation int64
+		expires    time.Time
+	}
+	var all []leaseRow
+	for rows.Next() {
+		var row leaseRow
+		if s.db.dialect == storeDialectPostgres {
+			var dbNow time.Time
+			if err := rows.Scan(&row.name, &row.owner, &row.generation, &row.expires, &dbNow); err != nil {
+				return nil, err
+			}
+			now = dbNow
+		} else if err := rows.Scan(&row.name, &row.owner, &row.generation, &row.expires); err != nil {
+			return nil, err
+		}
+		all = append(all, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	live := make([]LiveExecutionLeaseGeneration, 0, len(all))
+	for _, row := range all {
+		if _, ok := ExecutionSlotForLeaseName(row.name); !ok {
+			continue
+		}
+		if strings.TrimSpace(row.owner) == "" || row.generation <= 0 || !now.Before(row.expires) {
+			continue
+		}
+		live = append(live, LiveExecutionLeaseGeneration{Name: row.name, Generation: uint64(row.generation)})
+	}
+	return live, nil
+}

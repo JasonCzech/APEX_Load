@@ -26,6 +26,9 @@ kind: Service
 {{- if and .Values.controller.ha.enabled (not (has .Values.controller.ha.endpointAddressType (list "IPv4" "IPv6"))) }}
 {{- fail "controller.ha.endpointAddressType must be IPv4 or IPv6" }}
 {{- end }}
+{{- if and $scaleOut.enabled (or (eq (int $scaleOut.peerPort) $controllerHTTPPortInt) (eq (int $scaleOut.peerPort) 9091)) }}
+{{- fail "controller.scaleOut.peerPort must differ from the controller.addr port and the metrics port 9091" }}
+{{- end }}
 {{- if and $scaleOut.enabled (not .Values.controller.ha.enabled) }}
 {{- fail "controller.scaleOut.enabled requires controller.ha.enabled=true" }}
 {{- end }}
@@ -255,6 +258,10 @@ spec:
               containerPort: {{ $controllerHTTPPortInt }}
             - name: metrics
               containerPort: 9091
+{{- if $scaleOut.enabled }}
+            - name: peer
+              containerPort: {{ int $scaleOut.peerPort }}
+{{- end }}
           env:
 {{ include "apexload.http3Env" . | indent 12 }}
             - name: APEXLOAD_HTTP3_PREFLIGHT
@@ -392,6 +399,8 @@ spec:
               value: {{ int $scaleOut.standbys | toString | quote }}
             - name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
               value: /var/run/secrets/apexload-peer/peer.key
+            - name: APEXLOAD_CONTROLLER_PEER_ADDR
+              value: {{ printf ":%d" (int $scaleOut.peerPort) | quote }}
 {{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
 {{- $peerScheme := lower (trim (default "" $scaleOut.peerScheme)) }}
 {{- if and (ne $peerTLS "") (eq $peerScheme "http") }}

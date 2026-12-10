@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -647,24 +648,52 @@ func (s *Server) browserRecorderPeerSlots(ctx context.Context, includePrimary bo
 	return ordered
 }
 
+// browserStorageStateSharingEnabled reports whether saved browser login states
+// are shared between controllers. Only scale-out shares them; every other
+// install keeps a saved state on the controller that saved it.
+func (s *Server) browserStorageStateSharingEnabled() bool {
+	return s != nil && (s.scaleOutEnabled || (s.runner != nil && s.runner.scaleOutEnabled))
+}
+
 func (s *Server) browserStorageStateSharedFilesystemMirrorEnabled(backend archiveBackendRuntime) bool {
 	if backend.Backend != archiveBackendFilesystem || strings.TrimSpace(backend.LocalRoot) == "" {
 		return false
 	}
-	return s != nil && (s.scaleOutEnabled || (s.runner != nil && s.runner.scaleOutEnabled))
+	return s.browserStorageStateSharingEnabled()
 }
+
+// browserStorageStateSharingReady reports whether this controller may hand a
+// saved login state to a peer: sharing must be on and the state must leave
+// sealed under a wrapping key.
+func (s *Server) browserStorageStateSharingReady() bool {
+	return s.browserStorageStateSharingEnabled() && s.browserStorageStateKeyWrapper() != nil
+}
+
+// errBrowserStorageStateSharingNeedsWrappingKey refuses to share a login
+// state that could only be stored unencrypted.
+var errBrowserStorageStateSharingNeedsWrappingKey = errors.New("browser login states are not shared between controllers without a configured wrapping key")
 
 func (s *Server) replicateBrowserStorageState(ctx context.Context, projectDir, stateFile string, raw []byte, savedAt time.Time) (bool, error) {
 	if s == nil || !validBrowserStorageStateDirAndFile(projectDir, stateFile) {
 		return false, fmt.Errorf("invalid browser storage state location")
 	}
+	if !s.browserStorageStateSharingEnabled() {
+		return false, nil
+	}
 	backend := currentArchiveBackend()
 	if backend.Backend == archiveBackendFilesystem && !s.browserStorageStateSharedFilesystemMirrorEnabled(backend) {
 		return false, nil
 	}
+	// Session cookies leave this controller only encrypted.
+	if s.browserStorageStateKeyWrapper() == nil {
+		return false, errBrowserStorageStateSharingNeedsWrappingKey
+	}
 	payload, err := s.sealBrowserStorageStatePayload(ctx, projectDir, stateFile, raw, savedAt)
 	if err != nil {
 		return false, err
+	}
+	if !bytes.HasPrefix(payload, []byte(browserStorageStateEnvelopeHeader)) {
+		return false, errBrowserStorageStateSharingNeedsWrappingKey
 	}
 	if backend.Backend != archiveBackendFilesystem {
 		opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -682,6 +711,7 @@ func (s *Server) replicateBrowserStorageState(ctx context.Context, projectDir, s
 		if err := bucket.WriteAll(opCtx, key, payload, opts); err != nil {
 			return false, err
 		}
+		s.pruneExpiredSharedBrowserStorageStates(opCtx, bucket, joinArchiveURI(backend.Prefix, "browser-storage-states", "v1", projectDir)+"/", key)
 		return true, nil
 	}
 	mirrorPath := filepath.Join(backend.LocalRoot, "_browser_storage_states", projectDir, stateFile)
@@ -691,7 +721,85 @@ func (s *Server) replicateBrowserStorageState(ctx context.Context, projectDir, s
 	if !savedAt.IsZero() {
 		_ = os.Chtimes(mirrorPath, savedAt, savedAt)
 	}
+	s.pruneExpiredMirroredBrowserStorageStates(filepath.Dir(mirrorPath), mirrorPath)
 	return true, nil
+}
+
+// pruneExpiredSharedBrowserStorageStates removes a project's expired shared
+// login states. It runs only on the save path, never on a read: listing or
+// loading a state does not change the shared store.
+// sharedBrowserStorageStateObjectSealed reports whether a shared-store object
+// starts with the sealed envelope header. Objects written unencrypted by
+// earlier builds are never listed or imported, and the save path prunes them.
+func sharedBrowserStorageStateObjectSealed(ctx context.Context, bucket *blob.Bucket, key string) bool {
+	r, err := bucket.NewRangeReader(ctx, key, 0, int64(len(browserStorageStateEnvelopeHeader)), nil)
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	head, err := io.ReadAll(r)
+	return err == nil && bytes.Equal(head, []byte(browserStorageStateEnvelopeHeader))
+}
+
+// mirroredBrowserStorageStateFileSealed is sharedBrowserStorageStateObjectSealed
+// for the filesystem mirror.
+func mirroredBrowserStorageStateFileSealed(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, len(browserStorageStateEnvelopeHeader))
+	if _, err := io.ReadFull(f, head); err != nil {
+		return false
+	}
+	return bytes.Equal(head, []byte(browserStorageStateEnvelopeHeader))
+}
+
+func (s *Server) pruneExpiredSharedBrowserStorageStates(ctx context.Context, bucket *blob.Bucket, prefix, keep string) {
+	retention := s.browserStorageStateRetention()
+	if retention <= 0 || bucket == nil {
+		return
+	}
+	cutoff := time.Now().Add(-retention)
+	iter := bucket.List(&blob.ListOptions{Prefix: prefix})
+	for {
+		obj, err := iter.Next(ctx)
+		if err != nil {
+			return
+		}
+		if obj.Key == keep || !recordbridge.ValidBrowserStorageStateFileName(strings.TrimPrefix(obj.Key, prefix)) {
+			continue
+		}
+		ts := obj.ModTime.UTC()
+		if attrs, attrErr := bucket.Attributes(ctx, obj.Key); attrErr == nil {
+			ts = browserStorageStateSavedAtFromAttrs(attrs)
+		}
+		if ts.IsZero() || ts.Before(cutoff) || !sharedBrowserStorageStateObjectSealed(ctx, bucket, obj.Key) {
+			_ = bucket.Delete(ctx, obj.Key)
+		}
+	}
+}
+
+func (s *Server) pruneExpiredMirroredBrowserStorageStates(dir, keep string) {
+	retention := s.browserStorageStateRetention()
+	if retention <= 0 {
+		return
+	}
+	cutoff := time.Now().Add(-retention)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, de := range entries {
+		path := filepath.Join(dir, de.Name())
+		if de.IsDir() || path == keep || !recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
+			continue
+		}
+		if info, infoErr := de.Info(); infoErr == nil && info.Mode().IsRegular() && (info.ModTime().IsZero() || info.ModTime().Before(cutoff) || !mirroredBrowserStorageStateFileSealed(path)) {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 type internalListBrowserStorageStatesRequest struct {
@@ -736,8 +844,9 @@ func (s *Server) handleInternalListBrowserStorageStates(w http.ResponseWriter, r
 	retention := s.browserStorageStateRetention()
 	cutoff := time.Now().Add(-retention)
 	var out []recordbridge.BrowserStorageStateReplicatedEntry
+	// Nothing is offered to peers unless it could be handed over sealed.
 	dirEntries, readErr := os.ReadDir(dirPath)
-	if readErr == nil {
+	if readErr == nil && s.browserStorageStateSharingReady() {
 		for _, de := range dirEntries {
 			if de.IsDir() || !recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
 				continue
@@ -747,7 +856,8 @@ func (s *Server) handleInternalListBrowserStorageStates(w http.ResponseWriter, r
 				continue
 			}
 			if retention > 0 && (info.ModTime().IsZero() || info.ModTime().Before(cutoff)) {
-				_ = os.Remove(filepath.Join(dirPath, de.Name()))
+				// A peer read never deletes local files; retention
+				// cleanup belongs to the controller that owns them.
 				continue
 			}
 			out = append(out, recordbridge.BrowserStorageStateReplicatedEntry{
@@ -777,6 +887,12 @@ func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *
 		writeError(w, http.StatusBadRequest, "invalid browser storage state reference")
 		return
 	}
+	if !s.browserStorageStateSharingReady() {
+		// Login states are handed to peers only sealed, and only when
+		// sharing is on.
+		writeError(w, http.StatusNotFound, "browser storage state not found")
+		return
+	}
 	resolved, err := resolveConfinedExportPath(exportBaseDir(), filepath.Join(browserStorageStateDir, req.ProjectDir), req.StateFile)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -789,7 +905,6 @@ func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *
 	}
 	retention := s.browserStorageStateRetention()
 	if retention > 0 && (info.ModTime().IsZero() || info.ModTime().Before(time.Now().Add(-retention))) {
-		_ = os.Remove(resolved)
 		writeError(w, http.StatusNotFound, "browser storage state not found")
 		return
 	}
@@ -809,6 +924,10 @@ func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *
 	payload, sealErr := s.sealBrowserStorageStatePayload(r.Context(), req.ProjectDir, req.StateFile, raw, info.ModTime().UTC())
 	if sealErr != nil {
 		writeError(w, http.StatusInternalServerError, sealErr.Error())
+		return
+	}
+	if !bytes.HasPrefix(payload, []byte(browserStorageStateEnvelopeHeader)) {
+		writeError(w, http.StatusNotFound, "browser storage state not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, internalGetBrowserStorageStateResponse{
@@ -878,7 +997,7 @@ func (s *Server) handleInternalGetBrowserRecorderInstall(w http.ResponseWriter, 
 }
 
 func (s *Server) listSharedBrowserStorageStates(ctx context.Context, projectDir string, retention time.Duration) ([]recordbridge.BrowserStorageStateReplicatedEntry, error) {
-	if s == nil || projectDir == "" || safeImportAssetSegment(projectDir) != projectDir {
+	if s == nil || !s.browserStorageStateSharingReady() || projectDir == "" || safeImportAssetSegment(projectDir) != projectDir {
 		return nil, nil
 	}
 	cutoff := time.Time{}
@@ -919,8 +1038,10 @@ func (s *Server) listSharedBrowserStorageStates(ctx context.Context, projectDir 
 				if attrs, attrErr := bucket.Attributes(opCtx, obj.Key); attrErr == nil {
 					ts = browserStorageStateSavedAtFromAttrs(attrs)
 				}
-				if !cutoff.IsZero() && (ts.IsZero() || ts.Before(cutoff)) {
-					_ = bucket.Delete(opCtx, obj.Key)
+				// Expired and unsealed (legacy plaintext) objects are skipped
+				// here and removed on the save path: a read never changes the
+				// shared store.
+				if !sharedBrowserStorageStateObjectSealed(opCtx, bucket, obj.Key) {
 					continue
 				}
 				recordEntry(name, ts)
@@ -934,15 +1055,10 @@ func (s *Server) listSharedBrowserStorageStates(ctx context.Context, projectDir 
 					continue
 				}
 				if info, infoErr := de.Info(); infoErr == nil {
-					if !info.Mode().IsRegular() {
+					if !info.Mode().IsRegular() || !mirroredBrowserStorageStateFileSealed(filepath.Join(mirrorDir, de.Name())) {
 						continue
 					}
-					ts := info.ModTime().UTC()
-					if !cutoff.IsZero() && (ts.IsZero() || ts.Before(cutoff)) && recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
-						_ = os.Remove(filepath.Join(mirrorDir, de.Name()))
-						continue
-					}
-					recordEntry(de.Name(), ts)
+					recordEntry(de.Name(), info.ModTime().UTC())
 				}
 			}
 		}
@@ -991,6 +1107,11 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 	if s == nil || !validBrowserStorageStateDirAndFile(projectDir, stateFile) || strings.TrimSpace(destPath) == "" {
 		return fmt.Errorf("invalid browser storage state target")
 	}
+	// Shared login states are only accepted sealed, so without a wrapping
+	// key there is nothing this controller may import.
+	if !s.browserStorageStateSharingReady() {
+		return os.ErrNotExist
+	}
 	cutoff := time.Time{}
 	if retention > 0 {
 		cutoff = time.Now().Add(-retention)
@@ -1010,7 +1131,6 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 			if attrs, attrErr := bucket.Attributes(opCtx, key); attrErr == nil {
 				savedAt = browserStorageStateSavedAtFromAttrs(attrs)
 				if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
-					_ = bucket.Delete(opCtx, key)
 					return os.ErrNotExist
 				}
 				if attrs.Size > maxBrowserStorageStateEnvelopeBytes {
@@ -1029,9 +1149,6 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 							savedAt = envSavedAt
 						}
 						if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
-							delCtx, delCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-							_ = bucket.Delete(delCtx, key)
-							delCancel()
 							return os.ErrNotExist
 						}
 						raw = plain
@@ -1045,7 +1162,6 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 		if info, statErr := os.Stat(mirrorPath); statErr == nil && info.Mode().IsRegular() {
 			savedAt = info.ModTime().UTC()
 			if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
-				_ = os.Remove(mirrorPath)
 				return os.ErrNotExist
 			}
 			if data, _, readErr := readRegularFileBounded(mirrorPath, maxBrowserStorageStateEnvelopeBytes); readErr == nil {
@@ -1058,7 +1174,6 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 					savedAt = envSavedAt
 				}
 				if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
-					_ = os.Remove(mirrorPath)
 					return os.ErrNotExist
 				}
 				raw = plain
@@ -1103,6 +1218,10 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 					}
 					decoded, decErr := base64.StdEncoding.DecodeString(resp.DataBase64)
 					if decErr != nil || len(decoded) > maxBrowserStorageStateEnvelopeBytes {
+						return
+					}
+					// Peers hand login states over sealed only.
+					if !bytes.HasPrefix(decoded, []byte(browserStorageStateEnvelopeHeader)) {
 						return
 					}
 					plain, envSavedAt, openErr := s.openBrowserStorageStatePayload(fanoutCtx, projectDir, stateFile, decoded)
