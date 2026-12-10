@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -120,5 +121,35 @@ func TestReverseConnectorRetriesRateLimitedEnrollment(t *testing.T) {
 	}
 	if got := attempts.Load(); got != 2 {
 		t.Fatalf("enrollment attempts = %d, want 2 (429 retried, 401 final)", got)
+	}
+}
+
+// TestReverseConnectorRetriesAmbiguousPoolOwnershipAtMaxBackoff: ambiguous
+// fleet-pool ownership is logged and retried at the maximum backoff, never a
+// terminal exit (a 409 was always retried; the generator must join by itself
+// once an administrator fixes the pools).
+func TestReverseConnectorRetriesAmbiguousPoolOwnershipAtMaxBackoff(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"ambiguous","code":"ambiguous_fleet_pool_ownership"}`))
+	}))
+	defer server.Close()
+	// The first retry waits reverseConnectMaxBackoff, so within a few
+	// seconds there is exactly one attempt and the connector is still
+	// running when the context ends.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	err := runReverseGeneratorConnector(ctx, nil, reverseConnectorConfig{
+		URL: server.URL, GeneratorID: "generator-1", ExecutionTargetID: "target-1",
+		EnrollmentToken: strings.Repeat("a", 32),
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("connector error = %v, want it still retrying at the deadline", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("attempts = %d within 4s, want 1 (retry at the %s maximum backoff)", got, reverseConnectMaxBackoff)
 	}
 }

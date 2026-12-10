@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -144,22 +145,36 @@ type reverseGatewayConflictHint struct {
 	ExecutionSlot *int   `json:"execution_slot"`
 }
 
-func parseReverseConflictSlotHint(resp *http.Response) (int, bool) {
+// reverseAmbiguousOwnershipCode is the gateway's 409 code for an execution
+// target whose generators belong to more than one fleet pool. Only an
+// administrator can resolve it, so the connector logs an error and retries at
+// the maximum backoff (it never exits: like every other 409 before, the
+// generator joins on its own once the pools are fixed).
+const reverseAmbiguousOwnershipCode = "ambiguous_fleet_pool_ownership"
+
+// parseReverseConflict reads a 409 body's machine-readable code and, for
+// wrong_execution_slot, the slot to dial.
+func parseReverseConflict(resp *http.Response) (code string, slot int, slotOK bool) {
 	if resp == nil || resp.Body == nil {
-		return 0, false
+		return "", 0, false
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil || len(body) == 0 {
-		return 0, false
+		return "", 0, false
 	}
 	var hint reverseGatewayConflictHint
 	if err := json.Unmarshal(body, &hint); err != nil {
-		return 0, false
+		return "", 0, false
 	}
 	if hint.Code != "wrong_execution_slot" || hint.ExecutionSlot == nil || *hint.ExecutionSlot < 0 {
-		return 0, false
+		return hint.Code, 0, false
 	}
-	return *hint.ExecutionSlot, true
+	return hint.Code, *hint.ExecutionSlot, true
+}
+
+func parseReverseConflictSlotHint(resp *http.Response) (int, bool) {
+	_, slot, ok := parseReverseConflict(resp)
+	return slot, ok
 }
 
 func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.ConnListener, config reverseConnectorConfig) error {
@@ -168,6 +183,7 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 	}
 	backoff := reverseConnectInitialBackoff
 	slotOverride := config.ExecutionSlot
+	ambiguousOwnership := 0
 	for {
 		nonceBytes := make([]byte, 32)
 		if _, err := rand.Read(nonceBytes); err != nil {
@@ -202,8 +218,11 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 			sleepDelay = reverseConnectInitialBackoff
 		} else if response != nil {
 			redirected := false
+			ambiguous := false
 			if response.StatusCode == http.StatusConflict {
-				if hintedSlot, ok := parseReverseConflictSlotHint(response); ok {
+				code, hintedSlot, ok := parseReverseConflict(response)
+				ambiguous = code == reverseAmbiguousOwnershipCode
+				if ok {
 					changed := slotOverride == nil || *slotOverride != hintedSlot
 					next := hintedSlot
 					slotOverride = &next
@@ -218,8 +237,17 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 			if reverseEnrollmentRejectionIsPermanent(response.StatusCode) {
 				return fmt.Errorf("reverse generator enrollment rejected with HTTP %d", response.StatusCode)
 			}
-			if !redirected {
-				backoff = min(backoff*2, reverseConnectMaxBackoff)
+			if ambiguous {
+				ambiguousOwnership++
+				slog.Error("reverse generator enrollment refused: the execution target's generators belong to more than one fleet pool; an administrator must fix the pool membership; retrying at the maximum backoff",
+					"execution_target_id", strings.TrimSpace(config.ExecutionTargetID), "attempt", ambiguousOwnership, "retry_in", reverseConnectMaxBackoff)
+				backoff = reverseConnectMaxBackoff
+				sleepDelay = reverseConnectMaxBackoff
+			} else {
+				ambiguousOwnership = 0
+				if !redirected {
+					backoff = min(backoff*2, reverseConnectMaxBackoff)
+				}
 			}
 		} else {
 			backoff = min(backoff*2, reverseConnectMaxBackoff)

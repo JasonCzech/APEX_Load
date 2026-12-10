@@ -292,6 +292,30 @@ func TestScaleOutWP34ReverseGatewaySlotEnforcement(t *testing.T) {
 	if conflictBody["code"] != "wrong_execution_slot" {
 		t.Fatalf("conflict code = %v, want wrong_execution_slot", conflictBody["code"])
 	}
+
+	// SO-71: a generator without APEXLOAD_EXECUTION_SLOT dials the legacy path.
+	// At a worker it now gets, after authenticating, the same machine-readable
+	// slot hint (not a bare 503), so it can re-dial without slot 0.
+	recLegacy := httptest.NewRecorder()
+	worker.srv.mux.ServeHTTP(recLegacy, makeReq("/api/v1/generator-gateway/connect", targetSlot0.ID, strings.Repeat("e", 32)))
+	if recLegacy.Code != http.StatusConflict {
+		t.Fatalf("SO-71 legacy path at worker status = %d, want 409 (%s)", recLegacy.Code, recLegacy.Body.String())
+	}
+	var legacyBody map[string]any
+	if err := json.Unmarshal(recLegacy.Body.Bytes(), &legacyBody); err != nil {
+		t.Fatalf("decode legacy 409: %v", err)
+	}
+	if legacyBody["code"] != "wrong_execution_slot" || legacyBody["execution_slot"] != float64(0) {
+		t.Fatalf("SO-71 legacy hint = %v, want wrong_execution_slot to slot 0", legacyBody)
+	}
+	// Unauthenticated, the legacy path at a worker reveals nothing.
+	badReq := makeReq("/api/v1/generator-gateway/connect", targetSlot0.ID, strings.Repeat("f", 32))
+	badReq.Header.Set("Authorization", "Bearer "+strings.Repeat("x", 32))
+	recLegacyBad := httptest.NewRecorder()
+	worker.srv.mux.ServeHTTP(recLegacyBad, badReq)
+	if recLegacyBad.Code != http.StatusUnauthorized {
+		t.Fatalf("SO-71 unauthenticated legacy dial at worker = %d, want 401 (%s)", recLegacyBad.Code, recLegacyBad.Body.String())
+	}
 }
 
 func TestScaleOutWP34PerSlotInventoryAndAutoscalingSignals(t *testing.T) {

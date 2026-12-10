@@ -228,6 +228,13 @@ type Server struct {
 	reverseGenerators                 *generatorrpc.ReverseRegistry
 	reverseLifecycleMu                sync.Mutex
 	slotTargetBindMu                  sync.Mutex
+	slotTargetBindSeq                 atomic.Uint64
+	slotTargetClearSeq                uint64
+	slotTargetAppliedSeqs             map[int]uint64
+	slotPartitionFlightMu             sync.Mutex
+	slotPartitionFlights              map[int]chan struct{}
+	generatorNames                    generatorNameCache
+	generatorConfigMismatch           generatorConfigMismatchLog
 	reverseTargetMu                   sync.RWMutex
 	reverseTargetSessions             map[string]map[string]struct{}
 	reverseEnrollmentMu               sync.Mutex

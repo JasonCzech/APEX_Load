@@ -371,6 +371,41 @@ func advanceWorkerSlotLeaseGenerationWithModeTx(ctx context.Context, tx *storeTx
 		if state.gen <= 0 && dialect != storeDialectPostgres {
 			return nil
 		}
+		// Q3 (SO-57): slot 0 needs a generation above the moved generators'
+		// high-water mark, GREATEST(target_gen, source_gen)+1. The source
+		// slot's lease generation (read under its lock in prep) bounds what
+		// the moved generators can hold. When slot 0 already outranks it, the
+		// holder keeps its generation and nothing it runs is disturbed.
+		sourceGen := int64(0)
+		for sourceSlot, sourceState := range prep.slots {
+			if sourceSlot != 0 && sourceState.gen > sourceGen {
+				sourceGen = sourceState.gen
+			}
+		}
+		if sourceGen == 0 || state.gen > sourceGen {
+			return nil
+		}
+		// The live slot-0 holder adopts the advanced generation in place
+		// (executionLeadership.withFastForwardedPrimaryLease). Its generator
+		// epoch keeper then claims every slot-0 generator at the new
+		// generation without run adoptions, which fences every run still
+		// under the old one, and fenced writes carrying the old generation
+		// fail. So the advance is refused while slot 0 has a load-generating
+		// run or an open preparation; the caller answers 409 and the move can
+		// be retried once slot 0 is idle. (A term rotation would instead hand
+		// continue-policy runs over and fail the rest: more disruptive than a
+		// refused admin move.)
+		var slot0Runs, slot0Preparations int64
+		if err := tx.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM tests WHERE COALESCE(execution_slot, 0) = 0 AND status IN `+loadGeneratingRunStatusIn+`),
+			(SELECT COUNT(*) FROM preparations p JOIN tests t ON t.id = p.test_id WHERE COALESCE(t.execution_slot, 0) = 0 AND p.state IN `+preparationOpenIn+`)`,
+			joinArgs(loadGeneratingRunStatusArgs, preparationOpenArgs)...).Scan(&slot0Runs, &slot0Preparations); err != nil {
+			return err
+		}
+		if slot0Runs > 0 || slot0Preparations > 0 {
+			return fmt.Errorf("%w: cannot move the pool to slot 0 now: its generators hold execution generation %d from slot %s, and slot 0 (generation %d) would have to move above it, which fences slot 0's %d active run(s) and %d open preparation(s); wait until those runs finish (or stop them) and retry the move",
+				ErrFleetPoolRebindPoolBusy, sourceGen, sourceSlotsLabel(prep.slots), state.gen, slot0Runs, slot0Preparations)
+		}
 		var clusterMaxGen int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`,
 			ExecutionLeaseName).Scan(&clusterMaxGen); err != nil {
@@ -869,4 +904,24 @@ func (s *SQLiteStore) ListFleetPoolsForExecutionTarget(id string) ([]*FleetPool,
 		pools = append(pools, pool)
 	}
 	return pools, rows.Err()
+}
+
+// sourceSlotsLabel lists the non-zero slots of a rebind's lease set, for
+// operator-facing errors.
+func sourceSlotsLabel(slots map[int]workerSlotLeaseState) string {
+	ids := make([]int, 0, len(slots))
+	for slot := range slots {
+		if slot != 0 {
+			ids = append(ids, slot)
+		}
+	}
+	sort.Ints(ids)
+	parts := make([]string, 0, len(ids))
+	for _, slot := range ids {
+		parts = append(parts, fmt.Sprint(slot))
+	}
+	if len(parts) == 0 {
+		return "?"
+	}
+	return strings.Join(parts, ",")
 }

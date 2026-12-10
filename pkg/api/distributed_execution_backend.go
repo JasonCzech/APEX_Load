@@ -327,6 +327,17 @@ type distributedExecutionBackend struct {
 	inventoryProbeGate      chan struct{}
 	// epochFleet is the epoch keeper's latest renewal outcome (HA-20 start gate).
 	epochFleet generatorEpochFleetState
+	// ownershipFaults are generators held by another live slot's lineage; this
+	// slot neither claims nor places on them (SO-55).
+	ownershipFaults generatorOwnershipFaults
+	// otherSlotOwners maps a canonical generator target key to the other
+	// slots configured with it (setOtherSlotTargetOwners); SO-55 faults a
+	// generator only when one of them holds a live lease that could own it.
+	ownershipMu        sync.Mutex
+	otherSlotOwners    map[string][]int
+	visibleConfigSlots map[int]bool
+	ownershipSlot      int
+	ownershipApplied   bool
 	// onIdentityRecorded, if set, is invoked (outside all backend locks) the first
 	// time a generator's id↔target mapping is established or changes — i.e. when a
 	// generator (re)connects. The Server uses it to apply a persisted metadata
@@ -499,7 +510,7 @@ func (b *distributedExecutionBackend) configuredTargets() []string {
 	specs := b.configuredTargetSpecs()
 	targets := make([]string, 0, len(specs))
 	for _, target := range specs {
-		if b.generatorDrainState(target.Address) != "active" {
+		if b.generatorDrainState(target.Address) != "active" || b.ownershipFaults.faulted(target.Address) {
 			continue
 		}
 		targets = append(targets, target.Address)
@@ -540,6 +551,7 @@ func (b *distributedExecutionBackend) SetTargets(targets []string) {
 	for _, spec := range b.targets {
 		configured[spec.Address] = struct{}{}
 	}
+	b.ownershipFaults.retain(configured)
 
 	b.identityMu.Lock()
 	for target, id := range b.targetIDs {
@@ -568,6 +580,7 @@ func (b *distributedExecutionBackend) ActivateSlotBinding(slot int) bool {
 		// SO-42: drop reverse-enrolled targets bound under the prior slot/role.
 		b.enrolledTargets = make(map[string]generatorTargetSpec)
 		b.rebuildTargetsLocked()
+		b.ownershipFaults.clear()
 	}
 	configured := make(map[string]struct{}, len(b.targets))
 	for _, spec := range b.targets {
@@ -601,6 +614,7 @@ func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string
 	b.boundSlot = slot
 	if changed {
 		b.enrolledTargets = make(map[string]generatorTargetSpec)
+		b.ownershipFaults.clear()
 	}
 	b.targetsMu.Unlock()
 	b.SetTargets(targets)
@@ -618,6 +632,8 @@ func (b *distributedExecutionBackend) ClearSlotTargets() {
 	b.boundSlot = -1
 	b.enrolledTargets = make(map[string]generatorTargetSpec)
 	b.targetsMu.Unlock()
+	b.ownershipFaults.clear()
+	b.clearSlotTargetOwnership()
 	b.SetTargets(nil)
 }
 

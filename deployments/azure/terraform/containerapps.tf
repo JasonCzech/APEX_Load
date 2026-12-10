@@ -185,6 +185,11 @@ resource "azurerm_container_app" "generator_warm" {
         name  = "APEXLOAD_EXECUTION_TARGET_ID"
         value = local.container_apps_target_name
       }
+      # SO-71: dial the execution target's slot directly (see variables.tf).
+      env {
+        name  = "APEXLOAD_EXECUTION_SLOT"
+        value = tostring(var.generator_execution_slot)
+      }
       env {
         name        = "APEXLOAD_GENERATOR_GATEWAY_TOKEN"
         secret_name = "gateway-token"
@@ -254,6 +259,11 @@ resource "azurerm_container_app_job" "generator_burst" {
         name  = "APEXLOAD_EXECUTION_TARGET_ID"
         value = local.container_apps_target_name
       }
+      # SO-71: dial the execution target's slot directly (see variables.tf).
+      env {
+        name  = "APEXLOAD_EXECUTION_SLOT"
+        value = tostring(var.generator_execution_slot)
+      }
       env {
         name        = "APEXLOAD_GENERATOR_GATEWAY_TOKEN"
         secret_name = "gateway-token"
@@ -301,6 +311,7 @@ output "container_apps_registration_manifest" {
       burst_owner       = "apex"
       archive_mode      = "controller_pull"
       enrollment_token  = local.generator_gateway_token
+      execution_slot    = var.generator_execution_slot
       status            = "active"
       azure_container_apps = {
         resource_group        = azurerm_resource_group.main.name

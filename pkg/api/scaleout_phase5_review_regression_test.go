@@ -128,23 +128,61 @@ func TestPhase5Rev1H3AheadEpochRecoveryClampedByClusterMaxGen(t *testing.T) {
 	if slot0Owner == "" || slot0Gen == 0 {
 		t.Fatalf("expected slot 0 leadership acquired on shared store, got owner=%q gen=%d", slot0Owner, slot0Gen)
 	}
+	backend := runner.execution.(*distributedExecutionBackend)
+	const contested = "gen-a:9091"
+	// Slot 1 is configured with the generator (SO-55 decides contention by
+	// configuration plus a live lease, not by generation order alone).
+	backend.setOtherSlotTargetOwners(map[string][]int{canonicalGeneratorTargetKey(contested): {1}})
 
 	// Reject forged ahead generation > clusterMaxGen (clusterMaxGen is 5).
 	rogueErr := &generatorEpochTargetError{
-		target: "gen-0:9090",
+		target: contested,
 		err:    &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: 99, message: "execution generation 1 has been fenced by generation 99"},
 	}
 	if runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, rogueErr) {
 		t.Fatal("recoverAheadGeneratorEpoch must refuse currentGeneration above clusterMaxGen")
 	}
 
-	// Accept valid ahead generation <= clusterMaxGen (currentGeneration = 5 <= 5).
-	validErr := &generatorEpochTargetError{
-		target: "gen-0:9090",
+	// SO-55: slot 1 holds a LIVE lease at generation 5, so the generator's
+	// generation 5 may be its lineage's. Slot 0 must not rotate above it (that
+	// would fence slot 1's runs and start a tug of war); it drops the generator
+	// and reports the configuration fault instead.
+	liveErr := &generatorEpochTargetError{
+		target: contested,
 		err:    &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: 5, message: "execution generation 1 has been fenced by generation 5"},
 	}
-	if !runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, validErr) {
-		t.Fatal("recoverAheadGeneratorEpoch expected true for valid currentGeneration <= clusterMaxGen")
+	if runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, liveErr) {
+		t.Fatal("SO-55: recoverAheadGeneratorEpoch must not rotate above a generation a live slot's lineage could own")
+	}
+	if _, gen := leadership.executionLeaseTerm(); gen != slot0Gen {
+		t.Fatalf("SO-55: slot 0 generation changed %d -> %d while slot 1 is live", slot0Gen, gen)
+	}
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 1 || faults[0] != contested {
+		t.Fatalf("SO-55: ownership faults = %v, want [%s]", faults, contested)
+	}
+	if got := backend.generatorEpochKeeperTargets(); len(got) != 0 {
+		t.Fatalf("SO-55: contested generator must leave slot 0's bound set, keeper targets = %v", got)
+	}
+	if got := backend.configuredTargets(); len(got) != 0 {
+		t.Fatalf("SO-55: contested generator must not be placed on by slot 0, configured targets = %v", got)
+	}
+	if runner.generatorOwnershipFaultCount() != 1 {
+		t.Fatalf("SO-55: fault count = %d, want 1", runner.generatorOwnershipFaultCount())
+	}
+
+	// Once slot 1's lineage is dead (lease expired), generation 5 can only be
+	// a dead term's: slot 0 rotates above it and takes the generator.
+	store.mu.Lock()
+	row := store.leases[leaseName1]
+	row.ExpiresAt = time.Now().UTC().Add(-time.Second)
+	store.leases[leaseName1] = row
+	store.mu.Unlock()
+	backend.ownershipFaults.clear()
+	if !runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, liveErr) {
+		t.Fatal("recoverAheadGeneratorEpoch expected true for a generation only a dead lineage could own")
+	}
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 0 {
+		t.Fatalf("a dead lineage's generation is not a configuration fault, got %v", faults)
 	}
 	var newGen uint64
 	deadline := time.Now().Add(3 * time.Second)
@@ -157,6 +195,98 @@ func TestPhase5Rev1H3AheadEpochRecoveryClampedByClusterMaxGen(t *testing.T) {
 	}
 	if newGen < 6 {
 		t.Fatalf("expected slot 0 generation >= 6 after ahead-epoch recovery, got %d", newGen)
+	}
+}
+
+// TestSO55LiveWorkerLineageNeverRotatedOverBySlot0 is scenario 6 from slot 0's
+// side with two generators: one held by live slot 1 (contested), one held by a
+// generation no live slot can own. Slot 0 rotates only for the latter, above
+// its generation and not above slot 1's, and faults the contested one.
+func TestSO55LiveWorkerLineageNeverRotatedOverBySlot0(t *testing.T) {
+	store := newMultiSlotMemoryLeaseStore(t, "so55-two.db")
+	ctx := context.Background()
+	leaseName1, _ := storage.ExecutionLeaseNameForSlot(1)
+	leaseName2, _ := storage.ExecutionLeaseNameForSlot(2)
+	runner, _, _ := newAdoptionTestRunner(t)
+	runner.testStore = store
+	leadership := newExecutionLeadership(store, "owner-slot0")
+	_ = leadership.tick()
+	runner.leadership = leadership
+	runner.durableExecutionFence = true
+	slot0Owner, slot0Gen := leadership.executionLeaseTerm()
+	if slot0Gen == 0 {
+		t.Fatal("slot 0 not acquired")
+	}
+	now := time.Now().UTC()
+	store.mu.Lock()
+	// Slot 2 died at generation slot0Gen+7; slot 1 is live at slot0Gen+5.
+	store.leases[leaseName2] = storage.SchedulerLease{Name: leaseName2, OwnerID: "dead-2", Generation: slot0Gen + 7, ExpiresAt: now.Add(-time.Minute)}
+	store.leases[leaseName1] = storage.SchedulerLease{Name: leaseName1, OwnerID: "live-1", Generation: slot0Gen + 5, ExpiresAt: now.Add(time.Minute)}
+	store.mu.Unlock()
+	backend := runner.execution.(*distributedExecutionBackend)
+	backend.SetTargets([]string{"gen-a:9091", "gen-b:9091"})
+	// gen-a is configured on live slot 1; gen-b on dead slot 2 (a configured
+	// owner with an expired lease is no owner).
+	backend.setOtherSlotTargetOwners(map[string][]int{
+		canonicalGeneratorTargetKey("gen-a:9091"): {1},
+		canonicalGeneratorTargetKey("gen-b:9091"): {2},
+	})
+
+	contestedOnly := &generatorEpochTargetError{target: "gen-a:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen + 5, message: "fenced"}}
+	if runner.recoverAheadGeneratorEpoch(ctx, slot0Gen, slot0Owner, contestedOnly) {
+		t.Fatal("slot 0 rotated over live slot 1's generation")
+	}
+	// Equal generation, other owner, under a live lineage: also slot 1's.
+	sameGen := &generatorEpochTargetError{target: "gen-a:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen, message: "execution generation belongs to a different controller lease owner"}}
+	if runner.recoverAheadGeneratorEpoch(ctx, slot0Gen, slot0Owner, sameGen) {
+		t.Fatal("slot 0 rotated over an equal generation a live slot could own")
+	}
+	if _, gen := leadership.executionLeaseTerm(); gen != slot0Gen {
+		t.Fatalf("slot 0 generation moved to %d", gen)
+	}
+	if got := backend.generatorEpochKeeperTargets(); len(got) != 1 || got[0] != "gen-b:9091" {
+		t.Fatalf("keeper targets = %v, want only gen-b", got)
+	}
+
+	// gen-b holds dead slot 2's generation +7, above every live lineage: slot 0
+	// rotates above it. gen-a (live slot 1's) stays faulted, and it stays out
+	// of the bound set even though slot 0 now outranks slot 1, so slot 0 never
+	// takes it from slot 1.
+	mixed := errors.Join(
+		&generatorEpochTargetError{target: "gen-a:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen + 5, message: "fenced"}},
+		&generatorEpochTargetError{target: "gen-b:9091", err: &generatorExecutionEpochRejection{generation: slot0Gen, currentGeneration: slot0Gen + 7, message: "fenced"}},
+	)
+	if !runner.recoverAheadGeneratorEpoch(ctx, slot0Gen, slot0Owner, mixed) {
+		t.Fatal("slot 0 must rotate above a dead lineage's generation")
+	}
+	var newGen uint64
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, newGen = leadership.executionLeaseTerm(); newGen > slot0Gen+7 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if newGen <= slot0Gen+7 {
+		t.Fatalf("slot 0 generation = %d, want > %d", newGen, slot0Gen+7)
+	}
+	runner.refreshGeneratorOwnershipFaults(ctx)
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 1 || faults[0] != "gen-a:9091" {
+		t.Fatalf("faults while slot 1 lives = %v, want [gen-a:9091]", faults)
+	}
+	if runner.generatorOwnershipFaultCount() != 1 {
+		t.Fatalf("fault count = %d, want 1", runner.generatorOwnershipFaultCount())
+	}
+
+	// Slot 1's lease expires: the fault clears and gen-a rejoins the bound set.
+	store.mu.Lock()
+	row := store.leases[leaseName1]
+	row.ExpiresAt = time.Now().UTC().Add(-time.Second)
+	store.leases[leaseName1] = row
+	store.mu.Unlock()
+	runner.refreshGeneratorOwnershipFaults(ctx)
+	if faults := backend.generatorOwnershipFaultTargets(); len(faults) != 0 {
+		t.Fatalf("faults after slot 1 died = %v, want none", faults)
 	}
 }
 
