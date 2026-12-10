@@ -914,6 +914,9 @@ describe('SettingsPage', () => {
       }],
     })
     const navEntries = () => [...container.querySelectorAll('#settings-task-navigation button')].map(item => item.textContent?.trim())
+    // SettingsPage lazy-loads ControllersPage. Load the module first so the
+    // microtask flushes below don't race its transform on a busy machine.
+    await import('./ControllersPage')
     await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="controllers" />))
     for (let attempt = 0; attempt < 20 && !container.textContent?.includes('ctrl-1'); attempt++) {
       await flushPromises()
