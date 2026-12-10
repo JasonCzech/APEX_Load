@@ -492,8 +492,10 @@ func TestControllerLoadSamplersIsolatedAndZeroElapsedSafe(t *testing.T) {
 	_ = server.sampleControllerLoadForMetrics()
 	mNow, mCPU = base.Add(time.Second+10*time.Millisecond), 2.0
 	mSnap := server.sampleControllerLoadForMetrics()
-	if !mSnap.Saturated {
-		t.Fatalf("expected metrics sampler burst to saturate only metrics sampler")
+	// SO-76: a 10 ms burst is averaged over the 30 s window and latches
+	// nothing (this used to assert that it saturated the metrics sampler).
+	if mSnap.Saturated {
+		t.Fatalf("a 10 ms CPU burst latched the metrics sampler saturated: %+v", mSnap)
 	}
 	// Duplicate timestamp must not clobber baseline CPU seconds or lose delta.
 	hbNow, hbCPU = base.Add(5*time.Second), 10.5
@@ -503,10 +505,11 @@ func TestControllerLoadSamplersIsolatedAndZeroElapsedSafe(t *testing.T) {
 	if dupSnap.Saturated {
 		t.Fatalf("heartbeat sampler was poisoned by metrics scrape or zero-elapsed call: %+v", dupSnap)
 	}
-	// Next real step computes from 10.5 -> 11.5 over 5s without losing earlier delta.
+	// Next real step averages from the window's baseline (10.0 at base) over
+	// the full 30 s window (SO-76), not the raw 5 s step.
 	hbNow, hbCPU = base.Add(10*time.Second), 11.5
 	stepSnap := server.sampleControllerLoad()
-	expectedCPU := 1.0 / (5.0 * float64(max(1, stepSnap.GOMAXPROCS)))
+	expectedCPU := 1.5 / (controllerLoadWindow.Seconds() * float64(max(1, stepSnap.GOMAXPROCS)))
 	if math.Abs(stepSnap.CPUUtilizationRatio-expectedCPU) > 1e-6 {
 		t.Fatalf("CPUUtilizationRatio = %v, want %v", stepSnap.CPUUtilizationRatio, expectedCPU)
 	}
@@ -723,5 +726,118 @@ func TestReadProcessCPUSecondsExcludesIdleWallTime(t *testing.T) {
 	snap := sampler.advance(controllerLoadInputs{HasSlot: true}, settings, 500, runtime.MemStats{}, cpu2, ok2, base.Add(80*time.Millisecond))
 	if snap.CPUUtilizationRatio >= 0.75 {
 		t.Fatalf("idle sleep should not report saturated CPUUtilizationRatio (got %v, deltaCPU=%v)", snap.CPUUtilizationRatio, cpu2-cpu1)
+	}
+}
+
+// TestReauditSO76ShortCPUBurstDoesNotLatchSaturated: a CPU burst between two
+// samples no longer latches "saturated"; load sustained over the window does.
+func TestReauditSO76ShortCPUBurstDoesNotLatchSaturated(t *testing.T) {
+	settings := defaultControllerScalingSettings()
+	procs := float64(max(1, runtime.GOMAXPROCS(0)))
+	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	sampler := newControllerLoadSampler()
+	cpu := 100.0
+	step := func(at time.Duration, busyFraction float64, dt time.Duration) controllerLoadSnapshot {
+		cpu += busyFraction * procs * dt.Seconds()
+		return sampler.advance(controllerLoadInputs{HasSlot: true}, settings, 500, runtime.MemStats{}, cpu, true, base.Add(at))
+	}
+	// Idle heartbeats, then one 5 s window fully busy, then idle again.
+	at := time.Duration(0)
+	_ = step(at, 0, 0)
+	for i := 0; i < 6; i++ {
+		at += 5 * time.Second
+		if snap := step(at, 0, 5*time.Second); snap.Saturated {
+			t.Fatalf("idle sample saturated: %+v", snap)
+		}
+	}
+	at += 5 * time.Second
+	if snap := step(at, 1, 5*time.Second); snap.Saturated {
+		t.Fatalf("SO-76: one 5 s CPU burst latched saturated (cpu ratio %.3f)", snap.CPUUtilizationRatio)
+	}
+	// A burst between two calls milliseconds apart does not either.
+	at += 10 * time.Millisecond
+	if snap := step(at, 1, 10*time.Millisecond); snap.Saturated {
+		t.Fatalf("SO-76: a 10 ms burst latched saturated (cpu ratio %.3f)", snap.CPUUtilizationRatio)
+	}
+	// Sustained full CPU over more than the window saturates.
+	saturated := false
+	for i := 0; i < 10; i++ {
+		at += 5 * time.Second
+		if snap := step(at, 1, 5*time.Second); snap.Saturated {
+			saturated = true
+		}
+	}
+	if !saturated {
+		t.Fatal("sustained full CPU over the window did not saturate")
+	}
+}
+
+// TestReauditSO76FastPathSaturatesOnTwoHotSamplesAndCoolsByWindow: sustained
+// load is reported after two consecutive hot heartbeats, not after the whole
+// window; a single hot heartbeat is not; once the load stops, the window
+// (not the raw samples) governs cool-down.
+func TestReauditSO76FastPathSaturatesOnTwoHotSamplesAndCoolsByWindow(t *testing.T) {
+	settings := defaultControllerScalingSettings()
+	procs := float64(max(1, runtime.GOMAXPROCS(0)))
+	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	sampler := newControllerLoadSampler()
+	cpu := 100.0
+	at := time.Duration(0)
+	stepFor := func(busyFraction float64, dt time.Duration) controllerLoadSnapshot {
+		at += dt
+		cpu += busyFraction * procs * dt.Seconds()
+		return sampler.advance(controllerLoadInputs{HasSlot: true}, settings, 500, runtime.MemStats{}, cpu, true, base.Add(at))
+	}
+	step := func(busyFraction float64) controllerLoadSnapshot { return stepFor(busyFraction, 5*time.Second) }
+	_ = sampler.advance(controllerLoadInputs{HasSlot: true}, settings, 500, runtime.MemStats{}, cpu, true, base)
+	for i := 0; i < 8; i++ {
+		_ = step(0)
+	}
+	// One hot heartbeat, then idle: never saturated.
+	if snap := step(1); snap.Saturated {
+		t.Fatalf("one hot heartbeat saturated (score %.3f)", snap.Score)
+	}
+	if snap := step(0); snap.Saturated {
+		t.Fatalf("idle heartbeat after one burst saturated (score %.3f)", snap.Score)
+	}
+	// A ~3 s burst caught by closely spaced heartbeats (extra heartbeats
+	// follow saturation) is two hot samples, but they span too little time.
+	_ = step(0)
+	_ = step(0)
+	if snap := stepFor(1, 1500*time.Millisecond); snap.Saturated {
+		t.Fatalf("first sample of a short burst saturated (score %.3f)", snap.Score)
+	}
+	if snap := stepFor(1, 1500*time.Millisecond); snap.Saturated {
+		t.Fatalf("SO-76: a 3 s burst over two close heartbeats saturated (score %.3f)", snap.Score)
+	}
+	for i := 0; i < 8; i++ {
+		if snap := step(0); snap.Saturated {
+			t.Fatalf("idle heartbeat after a short burst saturated (score %.3f)", snap.Score)
+		}
+	}
+	// Two consecutive hot heartbeats saturate at once (10 s, not 30 s).
+	_ = step(1)
+	snap := step(1)
+	if !snap.Saturated {
+		t.Fatalf("SO-76: two consecutive hot heartbeats did not saturate (score %.3f, cpu %.3f)", snap.Score, snap.CPUUtilizationRatio)
+	}
+	// Load stays on past the window, then stops: the windowed ratio still
+	// holds the recent busy time, so the first idle heartbeat (raw ratio 0)
+	// does not release; the window releases it later.
+	for i := 0; i < 8; i++ {
+		_ = step(1)
+	}
+	if snap := step(0); !snap.Saturated {
+		t.Fatalf("released on the first idle heartbeat: cool-down must follow the window (score %.3f)", snap.Score)
+	}
+	released := false
+	for i := 0; i < 8; i++ {
+		if snap := step(0); !snap.Saturated {
+			released = true
+			break
+		}
+	}
+	if !released {
+		t.Fatal("never released after the load stopped for longer than the window")
 	}
 }

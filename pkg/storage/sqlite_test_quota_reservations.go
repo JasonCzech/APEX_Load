@@ -383,7 +383,8 @@ func (s *SQLiteStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context, primar
 
 // RefuseGrantedTestsForTerm atomically reverts all unaccepted 'granted' tests
 // issued to the worker term (leaseName, ownerID, generation) while holding
-// Rank 1 (worker lease) -> Rank 2 (PG slot 0 lease) -> Rank 7 (tests/quotas).
+// Rank 1 (worker lease) -> the shared slot guard (lockSlotGuardSharedTx) ->
+// Rank 7 (tests/quotas). It never locks slot 0's lease row (SO-09).
 func (s *SQLiteStore) RefuseGrantedTestsForTerm(ctx context.Context, leaseName, ownerID string, generation uint64) (bool, int, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -400,11 +401,8 @@ func (s *SQLiteStore) RefuseGrantedTestsForTerm(ctx context.Context, leaseName, 
 	}
 	defer tx.Rollback()
 
-	if s.db.dialect == storeDialectPostgres {
-		var slotAware any
-		if err := tx.QueryRowContext(ctx, `SELECT slot_aware FROM scheduler_leases WHERE name = ? FOR UPDATE`, ExecutionLeaseName).Scan(&slotAware); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return false, 0, err
-		}
+	if err := lockSlotGuardSharedTx(ctx, tx, s.db.dialect); err != nil {
+		return false, 0, err
 	}
 	refused, err := refuseGrantedTestsForTermTx(ctx, tx, s.db.dialect, slot, ownerID, generation)
 	if err != nil {
@@ -417,7 +415,12 @@ func (s *SQLiteStore) RefuseGrantedTestsForTerm(ctx context.Context, leaseName, 
 }
 
 // refuseGrantedTestsForTermTx reverts all unaccepted 'granted' rows targeting
-// (slot, ownerID, generation). Callers MUST already hold Rank 1 and Rank 2.
+// (slot, ownerID, generation). Callers MUST already hold Rank 1 (the worker's
+// own lease row) and the shared slot guard (lockSlotGuardSharedTx), never
+// slot 0's lease row (SO-09). A grant the primary commits after this refusal
+// read names a term the caller is about to change or release: the primary
+// voids it on the term change, or after ending the expired term
+// (sweepExpiredPrimaryGrants), as section 4.4 of the plan requires.
 func refuseGrantedTestsForTermTx(ctx context.Context, tx *storeTx, dialect storeDialect, slot int, ownerID string, generation uint64) (int, error) {
 	if slot < 1 {
 		return 0, nil
@@ -1224,6 +1227,26 @@ func deleteTestQuotaReservationTx(ctx context.Context, tx *storeTx, testID strin
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM test_quota_reservations WHERE test_id = ?`, testID); err != nil {
 		return fmt.Errorf("delete test quota reservation for %q: %w", testID, err)
+	}
+	return nil
+}
+
+// lockSlotGuardSharedTx takes the shared lock on the singleton
+// controller_slot_guard_state row on PostgreSQL: the lock every worker lease
+// acquisition and renewal already takes through the scheduler_leases trigger
+// (migration 115). A worker's term rotation, idle release and grant refusal
+// take it instead of locking slot 0's lease row, so they never wait behind the
+// primary's fenced writes (SO-09). It conflicts only with a non-slot-aware
+// slot-0 write, which takes the guard row exclusively. A missing guard row
+// (no primary has written slot 0 yet) is not an error.
+func lockSlotGuardSharedTx(ctx context.Context, tx *storeTx, dialect storeDialect) error {
+	if tx == nil || dialect != storeDialectPostgres {
+		return nil
+	}
+	var slotAware any
+	err := tx.QueryRowContext(ctx, `SELECT slot_aware FROM controller_slot_guard_state WHERE id = 1 FOR SHARE`).Scan(&slotAware)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	return nil
 }

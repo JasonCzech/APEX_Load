@@ -95,11 +95,13 @@ func (s *SQLiteStore) CheckScaleOutDisableBlockersContext(ctx context.Context) (
 	}
 
 	var blockers ScaleOutDisableBlockers
+	// worker_lease_until is no longer written (migration 115 moved the
+	// worker/primary coupling to controller_slot_guard_state and cleared it),
+	// so only live worker lease rows block.
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM scheduler_leases
-			WHERE (name LIKE 'controller-execution-slot-%' AND expires_at > ?)
-			   OR (name = ? AND worker_lease_until IS NOT NULL AND worker_lease_until > ?)
-		)`, now, ExecutionLeaseName, now).Scan(&blockers.LiveWorkerLeases); err != nil {
+			WHERE name LIKE 'controller-execution-slot-%' AND expires_at > ?
+		)`, now).Scan(&blockers.LiveWorkerLeases); err != nil {
 		return ScaleOutDisableBlockers{}, fmt.Errorf("check worker slot leases: %w", err)
 	}
 

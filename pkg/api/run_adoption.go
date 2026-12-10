@@ -255,12 +255,24 @@ func (tr *TestRunner) awaitRunAdoptionReconcile(ctx context.Context, generation 
 
 // markRunAdoptionDone records that acquire-time adoption finished for
 // generation on the runner's active execution slot, releasing that term's
-// generator epoch keeper.
+// generator epoch keeper. A runner that holds no slot records nothing.
+// Recovery uses markRunAdoptionDoneForSlot with the slot captured together
+// with the generation (SO-61).
 func (tr *TestRunner) markRunAdoptionDone(generation uint64) {
-	if tr == nil || generation == 0 {
+	if tr == nil {
 		return
 	}
-	slot := tr.runnerExecutionSlot()
+	tr.markRunAdoptionDoneForSlot(tr.runnerExecutionSlot(), generation)
+}
+
+// markRunAdoptionDoneForSlot records that acquire-time adoption finished for
+// generation on slot. slot must be the slot of that generation's term,
+// captured with it: a worker that lost its term while recovering must not
+// mark slot 0 (or any other slot) with its generation.
+func (tr *TestRunner) markRunAdoptionDoneForSlot(slot int, generation uint64) {
+	if tr == nil || generation == 0 || slot < 0 {
+		return
+	}
 	tr.runAdoptionDoneMu.Lock()
 	if tr.runAdoptionDoneBySlot == nil {
 		tr.runAdoptionDoneBySlot = make(map[int]uint64)

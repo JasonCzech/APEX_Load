@@ -391,7 +391,29 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 		t.Fatalf("live worker lease transition = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionFenced)
 	}
 
-	// Expire the worker lease on PostgreSQL database clock -> Primary (slot 0) reclaims matTest.
+	// A released (merely expired) worker term is NOT ended: its owner keeps
+	// owner_id + generation and could still renew in place, so inside the
+	// fence headroom the Primary's reclaim stays fenced (SO-65).
+	if err := store.ReleaseSchedulerLease(workerLeaseName, term1.OwnerID); err != nil {
+		t.Fatalf("ReleaseSchedulerLease: %v", err)
+	}
+	matRes, err = store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(
+		matTest.ID, matTest.MaterializationKey, "FAILED", &endedAt, "premature reclaim",
+		primaryLeaseName, term0.OwnerID, term0.Generation,
+	)
+	if err != nil || matRes != TestStatusTransitionFenced {
+		t.Fatalf("released-in-headroom worker mat transition = (%q, %v), want (%q, nil)", matRes, err, TestStatusTransitionFenced)
+	}
+	leaseRes, err = store.UpdateTestStatusIfActiveAndLeaseHeld(
+		leaseTest.ID, "FAILED", &endedAt, "premature reclaim", primaryLeaseName, term0.OwnerID,
+	)
+	if err != nil || leaseRes != TestStatusTransitionFenced {
+		t.Fatalf("released-in-headroom worker lease transition = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionFenced)
+	}
+
+	// Past the fence headroom on the PostgreSQL clock the Primary's reclaim
+	// ends the worker term itself (owner cleared, generation advanced) and
+	// then reclaims matTest; leaseTest follows on the ended term.
 	tx, err := store.db.Begin()
 	if err != nil {
 		t.Fatalf("begin expire lease tx: %v", err)
@@ -401,7 +423,7 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 		t.Fatalf("set slot_aware: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE scheduler_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE name = $1`,
+		`UPDATE scheduler_leases SET expires_at = clock_timestamp() - interval '10 seconds' WHERE name = $1`,
 		workerLeaseName,
 	); err != nil {
 		tx.Rollback()
@@ -418,15 +440,19 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 	if err != nil || matRes != TestStatusTransitionUpdated {
 		t.Fatalf("expired worker mat transition = (%q, %v), want (%q, nil)", matRes, err, TestStatusTransitionUpdated)
 	}
-	// Release worker lease completely (no row) -> Primary (slot 0) reclaims leaseTest.
-	if err := store.ReleaseSchedulerLease(workerLeaseName, term1.OwnerID); err != nil {
-		t.Fatalf("ReleaseSchedulerLease: %v", err)
+	var endedOwner string
+	var endedGen int64
+	if err := store.db.QueryRow(`SELECT COALESCE(owner_id, ''), generation FROM scheduler_leases WHERE name = ?`, workerLeaseName).Scan(&endedOwner, &endedGen); err != nil {
+		t.Fatalf("read ended worker lease: %v", err)
+	}
+	if endedOwner != "" || endedGen != int64(term1.Generation)+1 {
+		t.Fatalf("worker term after reclaim = (owner %q, gen %d), want ended (\"\", %d)", endedOwner, endedGen, int64(term1.Generation)+1)
 	}
 	leaseRes, err = store.UpdateTestStatusIfActiveAndLeaseHeld(
 		leaseTest.ID, "FAILED", &endedAt, "orphaned worker shakeout", primaryLeaseName, term0.OwnerID,
 	)
 	if err != nil || leaseRes != TestStatusTransitionUpdated {
-		t.Fatalf("released worker lease transition = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionUpdated)
+		t.Fatalf("ended worker term lease transition = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionUpdated)
 	}
 
 	// Acquire a new worker generation on slot 1 and ensure Primary can reclaim an older generation row.

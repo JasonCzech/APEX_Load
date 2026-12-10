@@ -412,6 +412,19 @@ func (s *Server) isControllerSlotContentionAllowed(slot int) bool {
 	return true
 }
 
+// fixedModeReserveInputs are the registry and lease reads the fixed-mode
+// standby reserve decides from. They do not depend on the slot asked about,
+// so one leadership tick's contention scan over every slot shares one read
+// instead of a registry list and a lease read per slot each. Outside a scan
+// every call reads afresh.
+type fixedModeReserveInputs struct {
+	scanSeq                    uint64
+	registryErr                bool
+	liveNonRetiring            int
+	liveHeldSlots              map[int]bool
+	nonRetiringRegisteredSlots map[int]bool
+}
+
 func (s *Server) fixedModeStandbyReserveBlocksSlot(slot int) bool {
 	if s == nil || s.scaleOutAutoscaling || slot < 1 {
 		return false
@@ -424,12 +437,54 @@ func (s *Server) fixedModeStandbyReserveBlocksSlot(slot int) bool {
 	if !ok || registry == nil {
 		return false
 	}
+	in := s.cachedFixedModeReserveInputs(registry)
+	if in.registryErr {
+		// Fail closed on registry read errors for worker slots; orphan recovery in the caller still runs.
+		return true
+	}
+	if in.liveNonRetiring <= 0 {
+		return true
+	}
+	allowedSlots := max(1, in.liveNonRetiring-standbys)
+	st, hasState := s.cachedScaleOutState()
+	ordinal := 0
+	for candidateSlot := 0; candidateSlot < slot; candidateSlot++ {
+		if candidateSlot > 0 && hasState &&
+			slices.Contains(st.RetiredSlots, candidateSlot) &&
+			!in.liveHeldSlots[candidateSlot] &&
+			!in.nonRetiringRegisteredSlots[candidateSlot] {
+			continue
+		}
+		ordinal++
+	}
+	return ordinal >= allowedSlots
+}
+
+func (s *Server) cachedFixedModeReserveInputs(registry controllerInstanceStore) fixedModeReserveInputs {
+	seq, scanning := s.leadership.contendScan()
+	if !scanning {
+		return s.readFixedModeReserveInputs(registry)
+	}
+	s.fixedModeReserveMu.Lock()
+	cached := s.fixedModeReserveCache
+	s.fixedModeReserveMu.Unlock()
+	if cached != nil && cached.scanSeq == seq {
+		return *cached
+	}
+	in := s.readFixedModeReserveInputs(registry)
+	in.scanSeq = seq
+	s.fixedModeReserveMu.Lock()
+	s.fixedModeReserveCache = &in
+	s.fixedModeReserveMu.Unlock()
+	return in
+}
+
+func (s *Server) readFixedModeReserveInputs(registry controllerInstanceStore) fixedModeReserveInputs {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	records, err := registry.ListLiveControllerInstancesContext(ctx)
 	if err != nil {
-		// Fail closed on registry read errors for worker slots; orphan recovery in the caller still runs.
-		return true
+		return fixedModeReserveInputs{registryErr: true}
 	}
 	liveNonRetiring := 0
 	seenSelf := false
@@ -499,22 +554,11 @@ func (s *Server) fixedModeStandbyReserveBlocksSlot(slot int) bool {
 			}
 		}
 	}
-	if liveNonRetiring <= 0 {
-		return true
+	return fixedModeReserveInputs{
+		liveNonRetiring:            liveNonRetiring,
+		liveHeldSlots:              liveHeldSlots,
+		nonRetiringRegisteredSlots: nonRetiringRegisteredSlots,
 	}
-	allowedSlots := max(1, liveNonRetiring-standbys)
-	st, hasState := s.cachedScaleOutState()
-	ordinal := 0
-	for candidateSlot := 0; candidateSlot < slot; candidateSlot++ {
-		if candidateSlot > 0 && hasState &&
-			slices.Contains(st.RetiredSlots, candidateSlot) &&
-			!liveHeldSlots[candidateSlot] &&
-			!nonRetiringRegisteredSlots[candidateSlot] {
-			continue
-		}
-		ordinal++
-	}
-	return ordinal >= allowedSlots
 }
 
 func (s *Server) maybeReleaseRetiredWorkerSlot() {
@@ -530,31 +574,63 @@ func (s *Server) maybeReleaseRetiredWorkerSlot() {
 		return
 	}
 	maxSlots := s.effectiveMaxSlots()
-	shouldRelease := func(currentSlot int) bool {
+	releaseIndicated := func(state storage.ControllerScaleState, currentSlot int) bool {
 		if currentSlot < 1 {
 			return false
 		}
+		if slices.Contains(state.RetiredSlots, currentSlot) || currentSlot >= maxSlots {
+			return true
+		}
+		return s.scaleOutAutoscaling && currentSlot >= state.DesiredSlots &&
+			!slices.Contains(state.DrainingSlots, currentSlot) && !slices.Contains(state.ManualDrainSlots, currentSlot)
+	}
+	// Decide from cached state first, without the step-down flag and without
+	// a database read: on most heartbeats and ticks nothing indicates a
+	// release, and a grant arriving meanwhile must be accepted (SO-73). Only
+	// when a release is indicated does the worker raise the flag, which makes
+	// grant acceptance refuse, and confirm with a bounded fresh read.
+	if !releaseIndicated(st, slot) || s.hasLocalActiveSlotWork(slot) {
+		return
+	}
+	confirm := func(currentSlot int) bool {
 		latestState := st
 		if reader, okR := s.store.(controllerScaleStateReader); okR && reader != nil {
-			readCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			timeout := s.releaseConfirmReadTimeout()
+			readCtx, cancel := context.WithTimeout(context.Background(), timeout)
 			freshState, freshErr := reader.GetControllerScaleStateContext(readCtx)
 			cancel()
-			if freshErr == nil {
-				latestState = freshState
+			if freshErr != nil {
+				// Unconfirmed: keep the slot; the next heartbeat retries
+				// with a wider bound, so a slow database delays scale-in
+				// but cannot block it forever.
+				misses := s.releaseConfirmMisses.Add(1)
+				slog.Warn("worker slot release not confirmed: scale-state read failed; keeping the slot",
+					"slot", currentSlot, "timeout", timeout, "consecutive_misses", misses, "error", freshErr)
+				return false
 			}
+			s.releaseConfirmMisses.Store(0)
+			latestState = freshState
 		}
-		if slices.Contains(latestState.RetiredSlots, currentSlot) {
-			return !s.hasLocalActiveSlotWork(currentSlot)
-		}
-		if currentSlot >= maxSlots {
-			return !s.hasLocalActiveSlotWork(currentSlot)
-		}
-		if currentSlot >= 1 && s.scaleOutAutoscaling && currentSlot >= latestState.DesiredSlots && !slices.Contains(latestState.DrainingSlots, currentSlot) && !slices.Contains(latestState.ManualDrainSlots, currentSlot) {
-			return !s.hasLocalActiveSlotWork(currentSlot)
-		}
-		return false
+		return releaseIndicated(latestState, currentSlot) && !s.hasLocalActiveSlotWork(currentSlot)
 	}
-	s.leadership.ReleaseSlotIfRetired(shouldRelease)
+	s.leadership.ReleaseSlotIfRetired(confirm)
+}
+
+// scaleOutReleaseConfirmReadTimeout bounds the fresh scale-state read that
+// confirms a worker's slot release while grant acceptance is refused. Each
+// consecutive failed read doubles the bound, up to
+// scaleOutReleaseConfirmReadMaxTimeout.
+const (
+	scaleOutReleaseConfirmReadTimeout    = 500 * time.Millisecond
+	scaleOutReleaseConfirmReadMaxTimeout = 4 * time.Second
+)
+
+func (s *Server) releaseConfirmReadTimeout() time.Duration {
+	timeout := scaleOutReleaseConfirmReadTimeout
+	for misses := s.releaseConfirmMisses.Load(); misses > 0 && timeout < scaleOutReleaseConfirmReadMaxTimeout; misses-- {
+		timeout *= 2
+	}
+	return min(timeout, scaleOutReleaseConfirmReadMaxTimeout)
 }
 
 func (s *Server) hasLocalActiveSlotWork(slot int) bool {
@@ -1612,13 +1688,13 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		var k8sEnabled bool
 		var k8sErr error
 		runningObservedPods := liveCount
+		runningKubePods := 0
 		activeKubePods := 0
 		pendingKubePods := false
 		rollingUpdateInProgress := false
 		if liveCount > requiredReplicas || hasActiveDrain || state.RetiringInstanceID != "" {
 			kubePods, k8sEnabled, k8sErr = s.listControllerKubePodsForQ2(ctx)
 			if k8sEnabled && k8sErr == nil {
-				runningKubePods := 0
 				replicaSets := make(map[string]struct{})
 				for i := range kubePods {
 					phase := strings.TrimSpace(kubePods[i].Phase)
@@ -1650,10 +1726,25 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			}
 		}
 
+		// retireFloor: never retire a standby the autoscaler cannot remove.
+		// KEDA keeps at least minReplicaCount pods, which the chart derives
+		// from the deployed standby count; a standby retired below it stays
+		// not ready forever and refuses slot 0 (SO-74).
+		retireFloor := max(requiredReplicas, s.deployedControllerReplicaFloor())
+		retireKey := retireFloorKey{deployedFloor: s.deployedControllerReplicaFloor(), standbys: standbys}
+		retireOutcome := retireOutcomeNone
 		if state.RetiringInstanceID != "" {
 			retiringInst, found := findControllerInstanceByID(instances, state.RetiringInstanceID)
 			_, holdsLiveSlot := liveLeaseHolders[retiringInst.ID]
-			if !found || retiringInst.ExecutionSlot != nil || holdsLiveSlot || hasActiveDrain || observedPods <= requiredReplicas || rollingUpdateInProgress {
+			if !found || retiringInst.ExecutionSlot != nil || holdsLiveSlot || hasActiveDrain || observedPods <= retireFloor || rollingUpdateInProgress {
+				if !found {
+					retireOutcome = retireOutcomeRemoved
+				}
+				state.RetiringInstanceID = ""
+			} else if s.retiringStandbyTimedOut(state.RetiringInstanceID, now) {
+				// Removal never happened (an unknown floor, or the pod could
+				// not be deleted): un-retire it so it serves again.
+				retireOutcome = retireOutcomeUnretired
 				state.RetiringInstanceID = ""
 			}
 		}
@@ -1664,7 +1755,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				state.HeldDesiredReplicas = hold
 			}
 		} else if observedPods > requiredReplicas && !hasActiveDrain {
-			if state.RetiringInstanceID == "" && liveCount > requiredReplicas && runningObservedPods > requiredReplicas {
+			if state.RetiringInstanceID == "" && liveCount > retireFloor && runningObservedPods > retireFloor && retireOutcome != retireOutcomeUnretired && !s.retireSuppressed(now, retireKey) {
 				if candidate := selectRetiringStandbyCandidate(instances, s.controllerID, liveLeaseHolders); candidate != "" {
 					state.RetiringInstanceID = candidate
 				}
@@ -1692,10 +1783,16 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				}
 			}
 		} else if hasActiveDrain {
-			hold := max(requiredReplicas, observedPods)
-			if state.HeldDesiredReplicas < hold {
-				state.HeldDesiredReplicas = hold
+			// Hold the Deployment at the pods actually running, recomputed
+			// every tick. Pending replacements and leftover pod objects do
+			// not count, and the hold never only rises: one evicted pod in a
+			// long drain must not walk the Deployment up to its maximum
+			// (SO-75).
+			running := liveCount
+			if k8sEnabled && k8sErr == nil {
+				running = runningKubePods
 			}
+			state.HeldDesiredReplicas = max(requiredReplicas, running)
 		} else {
 			state.HeldDesiredReplicas = 0
 		}
@@ -1713,6 +1810,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				continue
 			}
 			commitDemandState()
+			s.commitRetireOutcome(saved.RetiringInstanceID, retireOutcome, retireKey, now)
 			s.setCachedScaleOutState(saved)
 			s.broadcastScaleStateToPeers(ctx, saved)
 			if s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest() {
@@ -1723,6 +1821,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			return saved, nil
 		}
 		commitDemandState()
+		s.commitRetireOutcome(state.RetiringInstanceID, retireOutcome, retireKey, now)
 		s.setCachedScaleOutState(state)
 		if s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest() {
 			s.launchBackground(func() {
@@ -1732,6 +1831,115 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		return state, nil
 	}
 	return s.refreshScaleOutStateCache(ctx)
+}
+
+// retiringStandbyRemovalTimeout bounds how long a standby stays retiring
+// (not ready, refusing slot 0) waiting for the autoscaler to remove its pod.
+const retiringStandbyRemovalTimeout = 5 * time.Minute
+
+// deployedControllerReplicaFloor is the controller replica count the
+// autoscaler keeps at least: the chart's KEDA minReplicaCount default,
+// max(2, 1 + deployed standbys). 0 when the autoscaler is off.
+func (s *Server) deployedControllerReplicaFloor() int {
+	if s == nil || !s.scaleOutAutoscaling {
+		return 0
+	}
+	return max(2, 1+max(0, s.scaleOutStandbys))
+}
+
+// retireMaxConsecutiveFailures is how many retirements in a row may time
+// out (the standby un-retired because its pod was never removed) before this
+// primary stops retiring surplus standbys: the autoscaler's real floor is then
+// above the computed one, and further attempts would only cycle.
+const retireMaxConsecutiveFailures = 3
+
+type retireOutcome int
+
+const (
+	retireOutcomeNone retireOutcome = iota
+	// retireOutcomeRemoved: the retiring standby's instance is gone.
+	retireOutcomeRemoved
+	// retireOutcomeUnretired: it timed out and was un-retired.
+	retireOutcomeUnretired
+)
+
+// retiringStandbyTimedOut reports whether id has been retiring on this
+// primary for longer than retiringStandbyRemovalTimeout. It changes nothing:
+// the outcome is committed by commitRetireOutcome only once the scale state
+// that un-retires id is saved, so a lost CAS neither restarts the timer nor
+// counts a failure.
+func (s *Server) retiringStandbyTimedOut(id string, now time.Time) bool {
+	if s == nil || id == "" {
+		return false
+	}
+	s.scaleOutDemandMu.Lock()
+	defer s.scaleOutDemandMu.Unlock()
+	return s.retiringStandbyID == id && !s.retiringStandbySince.IsZero() && now.Sub(s.retiringStandbySince) >= retiringStandbyRemovalTimeout
+}
+
+// retireStopCoolOff is how long a stopped retirement stays stopped when
+// neither the computed floor nor the standby setting changes.
+const retireStopCoolOff = time.Hour
+
+// retireFloorKey is what the stop decision was made against: a change in the
+// computed floor or the standby setting may make retirement work again.
+type retireFloorKey struct {
+	deployedFloor int
+	standbys      int
+}
+
+// retireSuppressed reports whether new retirements are paused: during the
+// back-off after an un-retire, or after retireMaxConsecutiveFailures until
+// the floor or standby setting changes or retireStopCoolOff passes.
+func (s *Server) retireSuppressed(now time.Time, key retireFloorKey) bool {
+	if s == nil {
+		return false
+	}
+	s.scaleOutDemandMu.Lock()
+	defer s.scaleOutDemandMu.Unlock()
+	if s.retireStopped && (key != s.retireStoppedKey || now.Sub(s.retireStoppedAt) >= retireStopCoolOff) {
+		slog.Info("surplus-standby retirement resumed", "floor_changed", key != s.retireStoppedKey, "stopped_for", now.Sub(s.retireStoppedAt))
+		s.retireStopped = false
+		s.retireFailures = 0
+	}
+	return s.retireStopped || now.Before(s.retireBackoffUntil)
+}
+
+// commitRetireOutcome records the saved retiring standby (and when this
+// primary first saw it retiring) together with the outcome of the tick that
+// saved it.
+func (s *Server) commitRetireOutcome(savedRetiringID string, outcome retireOutcome, key retireFloorKey, now time.Time) {
+	if s == nil {
+		return
+	}
+	s.scaleOutDemandMu.Lock()
+	defer s.scaleOutDemandMu.Unlock()
+	switch outcome {
+	case retireOutcomeRemoved:
+		s.retireFailures = 0
+	case retireOutcomeUnretired:
+		s.retireFailures++
+		s.retireBackoffUntil = now.Add(2 * retiringStandbyRemovalTimeout)
+		if s.retireFailures >= retireMaxConsecutiveFailures && !s.retireStopped {
+			s.retireStopped = true
+			s.retireStoppedAt = now
+			s.retireStoppedKey = key
+			slog.Warn("surplus-standby retirement stopped: retired standbys were repeatedly not removed; the autoscaler floor (KEDA minReplicaCount) is likely above the configured standbys",
+				"consecutive_failures", s.retireFailures, "computed_floor", s.deployedControllerReplicaFloor())
+		} else {
+			slog.Warn("retiring standby was not removed within the bound; un-retired it",
+				"timeout", retiringStandbyRemovalTimeout, "consecutive_failures", s.retireFailures)
+		}
+	}
+	if savedRetiringID == "" {
+		s.retiringStandbyID = ""
+		s.retiringStandbySince = time.Time{}
+		return
+	}
+	if s.retiringStandbyID != savedRetiringID {
+		s.retiringStandbyID = savedRetiringID
+		s.retiringStandbySince = now
+	}
 }
 
 func (s *Server) listControllerKubePodsForQ2(ctx context.Context) ([]KubePodRef, bool, error) {
@@ -1983,7 +2191,9 @@ func (s *Server) controllerLifecycleStateForMetrics() string {
 		if s.runner != nil {
 			held = s.runner.runnerExecutionSlot()
 		}
-		slot = &held
+		if held >= 0 {
+			slot = &held
+		}
 	}
 	if slot == nil && s.isRetiringController() {
 		return "retiring"

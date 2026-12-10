@@ -475,8 +475,18 @@ type Server struct {
 	scaleOutPlacementDemand    time.Time
 	scaleOutHighLoadTicks      int
 	scaleOutEmptyTicks         map[int]int
+	fixedModeReserveMu         sync.Mutex
+	fixedModeReserveCache      *fixedModeReserveInputs
 	orphanRecoveryCacheMu      sync.Mutex
 	orphanRecoveryCache        map[int]orphanRecoveryCacheEntry
+	retiringStandbyID          string
+	retiringStandbySince       time.Time
+	retireBackoffUntil         time.Time
+	retireFailures             int
+	retireStopped              bool
+	retireStoppedAt            time.Time
+	retireStoppedKey           retireFloorKey
+	releaseConfirmMisses       atomic.Int32
 	retiringPodCostMu          sync.Mutex
 	retiringPodCostPatched     bool
 	retiringPodCostName        string
@@ -2772,6 +2782,13 @@ func (s *Server) shutdown(ctx context.Context) error {
 	} else {
 		httpDone <- nil
 	}
+	// The slot this instance held when shutdown began: the elastic cleanup at
+	// the end of shutdown runs for it after the lease is released (SO-61: a
+	// released instance holds no slot and must not act as slot 0).
+	shutdownSlot := noExecutionSlot
+	if s.runner != nil {
+		shutdownSlot = s.runner.runnerExecutionSlot()
+	}
 	// Keep the hub, cache, and generator clients alive while active tests receive
 	// their stop request. This is also used by the HA lease-loss callback.
 	if s.runner != nil {
@@ -2910,7 +2927,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 			shutdownErr = err
 		}
 	}
-	s.closeElasticOnShutdown(ctx)
+	s.closeElasticOnShutdown(ctx, shutdownSlot)
 	s.clearBoundAddrs()
 	return shutdownErr
 }

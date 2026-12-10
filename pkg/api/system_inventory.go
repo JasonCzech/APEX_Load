@@ -144,7 +144,9 @@ func (s *Server) clusterSystemInventoryWithOptions(ctx context.Context, preferLi
 	if s == nil || !s.scaleOutEnabled || s.runner == nil {
 		return inv, nil
 	}
-	ownSlot := s.runner.runnerExecutionSlot()
+	// A standby (noExecutionSlot) merges the cluster's inventory like the
+	// primary; only a worker answers with its own slot's alone.
+	ownSlot := max(0, s.runner.runnerExecutionSlot())
 	liveConfirmed := map[int]bool{ownSlot: true}
 	if ownSlot != 0 {
 		return inv, liveConfirmed
@@ -237,7 +239,7 @@ func (s *Server) systemInventory(ctx context.Context) SystemInventoryResponse {
 
 	ownSlot := 0
 	if s.runner != nil {
-		ownSlot = s.runner.runnerExecutionSlot()
+		ownSlot = max(0, s.runner.runnerExecutionSlot())
 	}
 	executionMode, entries := s.baseGeneratorInventory(ctx)
 	for i := range entries {
@@ -464,6 +466,10 @@ func (s *Server) cacheGeneratorInventory(ctx context.Context, generators []Gener
 	defer cancel()
 	if s.scaleOutEnabled && s.runner != nil {
 		slot := s.runner.runnerExecutionSlot()
+		if slot < 0 {
+			// A standby holds no slot: it must not overwrite a slot's cache.
+			return
+		}
 		if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
 			_ = slotCache.SetSlotGeneratorInventory(writeCtx, slot, generators, defaultGeneratorSnapshotTTL)
 			return

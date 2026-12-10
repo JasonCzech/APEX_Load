@@ -1129,11 +1129,11 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		return tr.failRecoveredSequentialEntry(action, "recovered test stayed QUEUED without active placement")
 	case "SHAKEOUT", "INITIALIZING":
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && action.executionSlot >= 1 && action.placementState == "in_window" {
-			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), action.executionSlot, action.workerExecGen)
+			ended, leaseErr := tr.remoteWorkerInWindowTermEnded(context.Background(), action.executionSlot, action.workerExecGen)
 			if leaseErr != nil {
 				return errors.Join(errStartAdmissionEvidenceStale, leaseErr)
 			}
-			if !active {
+			if ended {
 				causeMsg := "worker controller lost slot lease during " + strings.ToLower(strings.TrimSpace(action.testStatus))
 				if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.testID, causeMsg, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
 					if legacyErr := translateLegacyMissingOwnershipError(action, cleanupErr); legacyErr != nil {

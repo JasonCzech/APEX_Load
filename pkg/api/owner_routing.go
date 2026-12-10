@@ -275,6 +275,9 @@ func (s *Server) controllerInstanceRole() string {
 	if s.runner != nil {
 		slot = s.runner.runnerExecutionSlot()
 	}
+	if slot < 0 {
+		return "standby"
+	}
 	if slot >= 1 {
 		return "worker"
 	}
@@ -726,7 +729,7 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 		if s.runner != nil {
 			slot = s.runner.runnerExecutionSlot()
 		}
-		hasSlot := !s.haExecution || s.leadership == nil || s.leadership.IsLeader()
+		hasSlot := (!s.haExecution || s.leadership == nil || s.leadership.IsLeader()) && slot >= 0
 		saturated := s.isControllerLoadSaturated()
 		if hasSlot && !s.shutdownRequested() && s.localWrappingKeyHealthyForSessions() &&
 			!s.isSlotDrainingOrRetired(slot) && s.isSlotOpenForPlacement(slot) &&
@@ -2431,7 +2434,9 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 			if s.runner != nil {
 				slot = s.runner.runnerExecutionSlot()
 			}
-			activeSlotPtr = &slot
+			if slot >= 0 {
+				activeSlotPtr = &slot
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,

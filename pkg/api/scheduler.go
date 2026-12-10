@@ -4930,12 +4930,12 @@ func (tr *TestRunner) recoveredRemoteWorkerRunAliveLocked(recovered *ManagedTest
 	gen := effectiveRemoteWorkerExecutionGeneration(recovered)
 	recoveredID := recovered.ID
 	tr.mu.Unlock()
-	alive, err := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), slot, gen)
+	ended, err := tr.remoteWorkerInWindowTermEnded(context.Background(), slot, gen)
 	tr.mu.Lock()
 	if err != nil {
 		return false, errors.Join(errStartAdmissionEvidenceStale, err)
 	}
-	return alive && tr.tests[recoveredID] == recovered, nil
+	return !ended && tr.tests[recoveredID] == recovered, nil
 }
 
 func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, opts StartTestOptions, leaseTerm executionLeaseTerm) (*ManagedTest, func(), error) {

@@ -3046,7 +3046,12 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	if !tr.holdsExecutionLeadership() {
 		return errNotExecutionLeader
 	}
-	_, generation := tr.leadership.executionLeaseTerm()
+	// The slot and generation of the term being recovered, captured up front
+	// in one snapshot:
+	// a term lost midway must neither run slot 0's global steps nor record
+	// its adoption under another slot (SO-61). A runner that holds no slot
+	// gets noExecutionSlot here, which matches no step.
+	slot, _, _, generation := tr.leadership.executionLeaseSlotAndTermWithName()
 	// Adopt orphaned runs before anything else. Their generators keep them alive
 	// only through the orphan grace, and the epoch keeper waits for adoption
 	// (awaitRunAdoptionReconcile); a slow full reload or an unrelated recovery
@@ -3064,9 +3069,9 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		if err := tr.adoptOrphanedRuns(); err != nil {
 			return fmt.Errorf("adopt orphaned runs: %w", err)
 		}
-		tr.markRunAdoptionDone(generation)
+		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
-	if tr.runnerExecutionSlot() == 0 {
+	if slot == 0 {
 		if err := tr.repairCapacityReservationBindings(); err != nil {
 			return fmt.Errorf("repair capacity timeslot bindings: %w", err)
 		}
@@ -3085,9 +3090,9 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		if err := tr.adoptOrphanedRuns(); err != nil {
 			return fmt.Errorf("adopt orphaned runs: %w", err)
 		}
-		tr.markRunAdoptionDone(generation)
+		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
-	if tr.runnerExecutionSlot() == 0 {
+	if slot == 0 {
 		if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
 			return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
 		}
@@ -3099,7 +3104,7 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		return fmt.Errorf("reload scenarios: %w", err)
 	}
 	tr.backfillPrimaryRefKeys()
-	if tr.runnerExecutionSlot() == 0 {
+	if slot == 0 {
 		tr.reconcileStaleMaterializedScheduleOccurrences()
 	}
 	return tr.reconcilePendingTestsDuringAcquire()
