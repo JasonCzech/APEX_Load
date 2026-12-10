@@ -2149,6 +2149,109 @@ describe("RecordingStudio", () => {
     );
   });
 
+  it("announces a partial or unavailable browser recording list in a persistent live region", async () => {
+    // Only the list poll's interval is faked, so the next poll can be run now.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const stopped = {
+      id: "brec-kept",
+      name: "Kept Browser Recording",
+      status: "stopped",
+      start_url: "https://shop.example/login",
+      capture_har: true,
+      started_at: "2026-05-12T20:00:00Z",
+      stopped_at: "2026-05-12T20:05:00Z",
+      step_count: 2,
+      navigation_count: 1,
+      network_request_count: 3,
+      websocket_count: 0,
+      warning_count: 0,
+      har_available: true,
+    };
+    const poll = async () => {
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      await flushPromises();
+    };
+    const recent = () =>
+      container.querySelector('[data-testid="recent-recordings"]')?.textContent ?? "";
+    apiMock.listBrowserRecordings.mockResolvedValue({ sessions: [stopped], count: 1 });
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+
+    // The live region exists, empty, before anything is missing.
+    const region = container.querySelector<HTMLElement>(
+      '[data-testid="recent-recordings-partial"]',
+    );
+    expect(region).not.toBeNull();
+    expect(region?.getAttribute("role")).toBe("status");
+    expect(region?.getAttribute("aria-live")).toBe("polite");
+    expect(region?.textContent).toBe("");
+    expect(recent()).toContain("Kept Browser Recording");
+
+    apiMock.listBrowserRecordings.mockResolvedValue({
+      sessions: [stopped],
+      count: 1,
+      partial: true,
+      failed_controllers: [
+        { slot: 1, controller_id: "controller-worker-1" },
+        { slot: 2 },
+      ],
+    });
+    await poll();
+    // The same element changes its text, so screen readers announce it.
+    expect(
+      container.querySelector('[data-testid="recent-recordings-partial"]'),
+    ).toBe(region);
+    expect(region?.textContent).toBe(
+      "Some browser recordings may be missing: the controllers in slot 1 (controller-worker-1) and slot 2 did not respond. Retrying…",
+    );
+
+    apiMock.listBrowserRecordings.mockResolvedValue({
+      sessions: [stopped],
+      count: 1,
+      partial: true,
+      failed_controllers: [{ slot: -1, reason: "controller_registry_unavailable" }],
+    });
+    await poll();
+    expect(region?.textContent).toBe(
+      "Some browser recordings may be missing: the list of controllers could not be read. Retrying…",
+    );
+
+    apiMock.listBrowserRecordings.mockResolvedValue({
+      sessions: [stopped],
+      count: 1,
+      partial: true,
+      failed_controllers: [{ slot: -1, reason: "lease_state_unavailable" }],
+    });
+    await poll();
+    expect(region?.textContent).toBe(
+      "Some browser recordings may be missing: which controllers hold a slot could not be read. Retrying…",
+    );
+
+    // An outright list failure keeps the last list and says so.
+    apiMock.listBrowserRecordings.mockRejectedValue(new Error("list failed"));
+    await poll();
+    expect(region?.textContent).toBe(
+      "Browser recordings could not be listed; showing the last list loaded. Retrying…",
+    );
+    expect(recent()).toContain("Kept Browser Recording");
+
+    apiMock.listBrowserRecordings.mockResolvedValue({ sessions: [stopped], count: 1 });
+    await poll();
+    expect(
+      container.querySelector('[data-testid="recent-recordings-partial"]'),
+    ).toBe(region);
+    expect(region?.textContent).toBe("");
+    expect(recent()).toContain("Kept Browser Recording");
+  });
+
   it("surfaces stopped browser recordings after reload and can delete them", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     apiMock.listBrowserRecordings.mockResolvedValue({

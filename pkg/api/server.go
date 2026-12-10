@@ -516,10 +516,16 @@ type Server struct {
 	retiringPodCostInitChecked bool
 	readinessCacheMu           sync.Mutex
 	readinessCachedChecks      map[string]cachedReadinessCheck
+	readinessProbeFlights      map[string]*readinessProbeFlight
+	readinessProbeRuns         map[*readinessProbeFlight]struct{}
 	scaleOutSlotInstanceMu     sync.Mutex
 	scaleOutLastSlotInstances  map[int]storage.ControllerInstanceRecord
 	pendingSweptTombstonesMu   sync.Mutex
 	pendingSweptTombstones     map[string]storage.SweptReplaySessionTombstone
+
+	// peerRecordingDiscoveryWarnAt rate-limits the partial recorder
+	// discovery warning (unix nanoseconds of the last one).
+	peerRecordingDiscoveryWarnAt atomic.Int64
 
 	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
 	// read the whole pool (data_pool_row_query.go).
@@ -2815,6 +2821,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		readinessSettingsCadence.cancel()
 	}
 	s.beginBackgroundShutdown()
+	s.cancelReadinessProbeFlights()
 	s.clearAllSourceSecretSessions()
 	// Stop accepting new requests first. WebSocket connections are hijacked and
 	// are closed by the hub below; ordinary in-flight handlers get the caller's

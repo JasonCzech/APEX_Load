@@ -474,8 +474,15 @@ func (s *Service) HandleGetBrowserRecording(w http.ResponseWriter, r *http.Reque
 func (s *Service) HandleListBrowserRecordings(w http.ResponseWriter, r *http.Request) {
 	projectID := s.authorizedProject(r, strings.TrimSpace(r.URL.Query().Get("project_id")))
 	sessions := s.Recording.List(projectID)
-	if s.ListPeerBrowserRecordings != nil {
-		if peerSessions := s.ListPeerBrowserRecordings(r.Context(), projectID); len(peerSessions) > 0 {
+	var peerFailures []PeerControllerFailure
+	if s.ListPeerBrowserRecordingsDetailed != nil || s.ListPeerBrowserRecordings != nil {
+		var peerSessions []*BrowserRecordingSession
+		if s.ListPeerBrowserRecordingsDetailed != nil {
+			peerSessions, peerFailures = s.ListPeerBrowserRecordingsDetailed(r.Context(), projectID)
+		} else {
+			peerSessions = s.ListPeerBrowserRecordings(r.Context(), projectID)
+		}
+		if len(peerSessions) > 0 {
 			seen := make(map[string]struct{}, len(sessions))
 			for _, sess := range sessions {
 				if sess != nil && sess.ID != "" {
@@ -503,7 +510,13 @@ func (s *Service) HandleListBrowserRecordings(w http.ResponseWriter, r *http.Req
 	for index := range sessions {
 		sessions[index] = s.sanitizeBrowserRecordingSessionIfNeeded(r, sessions[index])
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "count": len(sessions)})
+	resp := map[string]any{"sessions": sessions, "count": len(sessions)}
+	if len(peerFailures) > 0 {
+		// Recordings hosted on these controllers are missing from the list.
+		resp["partial"] = true
+		resp["failed_controllers"] = RedactPeerControllerFailures(peerFailures, s.ShowPeerControllerIDs != nil && s.ShowPeerControllerIDs(r))
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Service) sanitizeBrowserRecordingSessionIfNeeded(r *http.Request, session *BrowserRecordingSession) *BrowserRecordingSession {

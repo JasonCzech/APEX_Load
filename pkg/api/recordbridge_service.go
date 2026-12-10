@@ -51,6 +51,9 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 			s.recordReplaySupportRedaction(sessionID, primary, secondary, nil, secretMap, nil)
 		},
 	}
+	// The session list also reports peers that did not answer (SO-72).
+	service.ListPeerBrowserRecordingsDetailed = s.listPeerBrowserRecordingsDetailed
+	service.ShowPeerControllerIDs = s.requestMaySeeControllerIDs
 	// Saved browser login states are shared between controllers only with
 	// scale-out on. Without it a state stays where it was saved, as before.
 	if s.browserStorageStateSharingEnabled() {

@@ -19,6 +19,39 @@ type BrowserStorageStateReplicatedEntry struct {
 	SavedAt  time.Time `json:"saved_at"`
 }
 
+// Reasons of a PeerControllerFailure that names no slot (Slot -1):
+// PeerFailureRegistryUnavailable when the live controller list could not be
+// read, PeerFailureLeaseStateUnavailable when some slot's lease could not be
+// read (or the scan ran out of time), so a holder may have been missed.
+const (
+	PeerFailureRegistryUnavailable   = "controller_registry_unavailable"
+	PeerFailureLeaseStateUnavailable = "lease_state_unavailable"
+)
+
+// PeerControllerFailure names a controller slot that did not answer a
+// recording fan-out, so a list or status built without it is partial.
+// ControllerID is shown only to system administrators
+// (RedactPeerControllerFailures).
+type PeerControllerFailure struct {
+	Slot         int    `json:"slot"`
+	ControllerID string `json:"controller_id,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// RedactPeerControllerFailures returns failures without controller IDs,
+// which name internal pods, unless showIDs.
+func RedactPeerControllerFailures(failures []PeerControllerFailure, showIDs bool) []PeerControllerFailure {
+	if showIDs || len(failures) == 0 {
+		return failures
+	}
+	out := make([]PeerControllerFailure, len(failures))
+	for i, failure := range failures {
+		failure.ControllerID = ""
+		out[i] = failure
+	}
+	return out
+}
+
 // Service is a request-facing view of long-lived recording managers. Controller
 // adapters supply project, audit and response policies; the local bridge supplies
 // its paired-session policies. Constructing this view does not start goroutines.
@@ -49,6 +82,14 @@ type Service struct {
 	DecodeOptionalJSON              func(http.ResponseWriter, *http.Request, any) bool
 	LogServerError                  func(http.ResponseWriter, int, error, ...any) string
 	ExtendWriteDeadline             func(http.ResponseWriter)
+
+	// ListPeerBrowserRecordingsDetailed, when set, replaces
+	// ListPeerBrowserRecordings in the session list and also reports the
+	// controllers that did not answer.
+	ListPeerBrowserRecordingsDetailed func(ctx context.Context, projectID string) ([]*BrowserRecordingSession, []PeerControllerFailure)
+	// ShowPeerControllerIDs reports whether a request may see the internal
+	// controller IDs of peers that did not answer; without it they are hidden.
+	ShowPeerControllerIDs func(*http.Request) bool
 }
 
 func (s *Service) availability() BrowserRecordingAvailability {
