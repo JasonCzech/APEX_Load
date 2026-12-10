@@ -62,7 +62,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
     if (path === `${base}/archive/resources`) return route.fulfill({ json: { samples: [], total: 0 } })
     if (path === `${base}/archive/transactions`) return route.fulfill({ json: { transactions: [], total: 0 } })
     if (path === `${base}/archive/analysis`) return route.fulfill({ status: 404, json: { error: 'no analysis' } })
-    // The composer's server-rendered preview; its sections are checked in Go.
+    // The server-rendered report; its sections are checked in Go.
     if (path === `${base}/report`) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Report</title><p>Rendered report</p>' })
     if (path === `${base}/archive/files/phase_events.jsonl`) return route.fulfill({ contentType: 'application/x-ndjson', body: [
       { schema: 'apexload.phase_event.v1', kind: 'ramp_start', level: 20, target: 'checkout', at: '2026-10-05T12:01:40Z' },
@@ -231,15 +231,5 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await expect(panel).toContainText('requested analysis, revision 3')
   expect(requested).toEqual({ enrich: false })
 
-  // The report composer previews the same generated root cause the exports
-  // render, apart from the analyst's findings.
-  await page.getByRole('button', { name: 'Export report', exact: true }).click()
-  await page.getByRole('button', { name: 'Preview / edit commentary', exact: true }).click()
-  const composer = page.getByRole('dialog', { name: 'Report composer' })
-  await composer.getByRole('button', { name: 'Edit commentary', exact: true }).click()
-  const generated = composer.getByRole('region', { name: 'Root-cause analysis (generated)' })
-  await expect(generated).toContainText('Root-cause v2, analysis revision 2')
-  await expect(generated).toContainText('Resource pressure (medium confidence)')
-  await expect(generated).toContainText('Would disprove it: CPU stays below saturation while latency rises')
-  await expect(generated).not.toContainText('F-0n')
+  // EX6.2 retired the composer's own layout: the exported root-cause section is checked in Go.
 })

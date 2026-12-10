@@ -21,8 +21,7 @@ interface Props {
   scopeSummary?: string
   canIncludeHar: boolean
   canPublishConfluence: boolean
-  onOpenComposer: () => void
-  /** Opens the report builder: choose and arrange blocks, preview, export. */
+  /** Opens the report builder: choose and arrange blocks, edit the commentary, preview, export. */
   onOpenBuilder?: () => void
   downloadHTML: (id: string, lens: string) => Promise<Blob>
   downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
@@ -43,7 +42,6 @@ export default function RunReportExportDialog({
   scopeSummary,
   canIncludeHar,
   canPublishConfluence,
-  onOpenComposer,
   onOpenBuilder,
   downloadHTML,
   downloadFormat,
@@ -61,16 +59,6 @@ export default function RunReportExportDialog({
       dataTestId="run-report-export-dialog"
       footer={
         <div className="run-report-export-dialog-footer">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              onClose()
-              onOpenComposer()
-            }}
-          >
-            Preview / edit commentary
-          </button>
           <button type="button" className="btn btn-primary" onClick={onClose}>
             Done
           </button>
@@ -84,7 +72,7 @@ export default function RunReportExportDialog({
 
         {onOpenBuilder && (
           <section className="run-report-export-builder" aria-label="Build a report">
-            <p>Choose the blocks, keep the views you set on the page, add notes, and preview before you export.</p>
+            <p>Choose the blocks, keep the views you set on the page, edit the commentary beside the blocks, and preview before you export.</p>
             <button
               type="button"
               className="btn btn-secondary"

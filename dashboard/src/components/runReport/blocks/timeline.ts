@@ -1,10 +1,12 @@
 import type { MetricsHistoryPoint } from '../../../types'
-import { transactionChartSeriesKey } from '../../transactionChartSeries'
+import { isTransactionChartSeriesKey, transactionChartSeriesNames } from '../../transactionChartSeries'
 import type { ReportViewState } from '../reportViewState'
-import type { TimelineCountBasis } from '../metricVocabulary'
-import { graphSupportsTransactions, TIMELINE_GRAPHS, timelineLaneCounts, timelineSeriesName, type TimelineGraph } from '../timelineGraphModel'
+import { reportTimeZone, type TimelineCountBasis } from '../metricVocabulary'
+import { graphSupportsTransactions, MAX_TIMELINE_TRANSACTIONS, TIMELINE_GRAPHS, timelineLaneCounts, timelineMetricKeys, type TimelineGraph } from '../timelineGraphModel'
+import { resolveLaneSeries, type ResolvedLaneSeries } from '../timelineLaneSeries'
 import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from '../timelinePopulationModel'
 import { captureFigure, FigureCaptureError, figureFrameLayout, type CaptureFigureOptions, type FigureLegendItem } from './captureFigure'
+import { historyScope, scopeOrigin, selectionPhrase, timelineFilterProps, windowLead, type TimelineFilterProps } from './filterScope'
 import { throwIfAborted, waitForStableStage } from './stageWait'
 import {
   pickTimelineView,
@@ -16,7 +18,7 @@ import {
   type TimelineBlockView,
 } from './timelineView'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type SnapshotFigure, type SnapshotOptions, type SnapshotTable } from './types'
-import { clipText } from './snapshotText'
+import { clipText, orderNotes } from './snapshotText'
 
 /** The chart surface of one lane: Recharts' surface, not a legend icon (also a surface). */
 function laneChart(lane: Element): SVGSVGElement | undefined {
@@ -41,13 +43,34 @@ function laneLegend(lane: Element): FigureLegendItem[] {
   }).filter(item => item.label)
 }
 
-/** The series a lane draws for this view (as SynchronizedTimeline's LaneChart picks them and names them). */
-function laneSeries(lane: TimelineGraph, view: ReportViewState, basis?: TimelineCountBasis): Array<{ key: string; name: string }> {
-  const scoped = view.txOnly === true && graphSupportsTransactions(lane)
-  if (!scoped) return lane.series.map(item => ({ key: item.key, name: timelineSeriesName(item, basis) }))
-  return lane.series.flatMap(item => item.transactionMetric
-    ? (view.tx ?? []).map(name => ({ key: transactionChartSeriesKey(name, item.transactionMetric!), name: `${name} · ${item.name}` }))
-    : [])
+/** How a timeline's lanes pick their lines: the page's filter props, or the view's own transaction scope. */
+export interface TimelineLaneScope {
+  filter?: TimelineFilterProps
+  showBaseline?: boolean
+  /** The SLA-eligible transactions the SLA-miss lane draws (from the whole history, as the page). */
+  slaTransactionNames?: readonly string[]
+}
+
+/** The series a lane draws for this view, as SynchronizedTimeline's LaneChart resolves and names them. */
+function laneSeries(lane: TimelineGraph, view: ReportViewState, metricKeys: Set<string>, scope: TimelineLaneScope, basis?: TimelineCountBasis): ResolvedLaneSeries & { perEntity: boolean; wholeRun: boolean } {
+  const filter = scope.filter
+  const transactions = filter
+    ? filter.filterTransactions.slice(0, MAX_TIMELINE_TRANSACTIONS)
+    : view.txOnly ? (view.tx ?? []) : undefined
+  const transactionScoped = !filter && transactions !== undefined && graphSupportsTransactions(lane)
+  const resolved = resolveLaneSeries({
+    lane,
+    metricKeys,
+    transactions,
+    groups: filter ? filter.filterGroups.slice(0, MAX_TIMELINE_TRANSACTIONS) : undefined,
+    filterMode: Boolean(filter),
+    filterIsSubset: Boolean(filter?.filterIsSubset),
+    transactionScoped,
+    slaTransactionNames: scope.slaTransactionNames ?? [],
+    showBaseline: scope.showBaseline,
+    countBasis: basis,
+  })
+  return { ...resolved, perEntity: transactionScoped || Boolean(filter), wholeRun: filter ? !filter.filterIsSubset : !transactionScoped }
 }
 
 function windowPoints(history: readonly MetricsHistoryPoint[], view: ReportViewState, origin: number | undefined): MetricsHistoryPoint[] {
@@ -64,19 +87,22 @@ function formatStat(value: number): string {
 /**
  * Min, mean and max of each drawn series over the window, over the intervals
  * that measured it: an interval with no value (null: nothing measured, or a
- * lost interval) is not a 0, and Samples counts only the measured ones.
+ * lost interval) is not a 0, and Samples counts only the measured ones. The
+ * series are the lines the lane draws: one per item or group in the page's
+ * filter, the view's selected transactions, or the whole run's.
  */
-export function timelineSummaryTable(lanes: readonly TimelineGraph[], view: ReportViewState, points: readonly MetricsHistoryPoint[], basis?: TimelineCountBasis): SnapshotTable | undefined {
+export function timelineSummaryTable(lanes: readonly TimelineGraph[], view: ReportViewState, points: readonly MetricsHistoryPoint[], basis?: TimelineCountBasis, scope: TimelineLaneScope = {}): SnapshotTable | undefined {
   const rows: string[][] = []
+  const metricKeys = timelineMetricKeys([...points])
   for (const lane of lanes) {
-    // A selected transaction is read as the scoped lane draws it: 0 where an
-    // observed interval had no attempts of it.
-    const scoped = view.txOnly === true && graphSupportsTransactions(lane)
-    for (const series of laneSeries(lane, view, basis)) {
-      const values = points.map(point => scoped ? scopedTransactionValue(point, series.key) : point[series.key]).filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    const { series, perEntity } = laneSeries(lane, view, metricKeys, scope, basis)
+    for (const item of series) {
+      // A selected transaction is read as the scoped lane draws it: 0 where an
+      // observed interval had no attempts of it.
+      const values = points.map(point => perEntity && isTransactionChartSeriesKey(item.key) ? scopedTransactionValue(point, item.key) : point[item.key]).filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
       if (!values.length) continue
       const mean = values.reduce((sum, value) => sum + value, 0) / values.length
-      rows.push([laneHeading(lane), series.name, formatStat(Math.min(...values)), formatStat(mean), formatStat(Math.max(...values)), values.length.toLocaleString('en-US')].map(cell => clipText(cell, REPORT_LIMITS.cellBytes)))
+      rows.push([laneHeading(lane), item.name, formatStat(Math.min(...values)), formatStat(mean), formatStat(Math.max(...values)), values.length.toLocaleString('en-US')].map(cell => clipText(cell, REPORT_LIMITS.cellBytes)))
       if (rows.length >= REPORT_LIMITS.tableRows) break
     }
     if (rows.length >= REPORT_LIMITS.tableRows) break
@@ -107,7 +133,28 @@ function readLanes(host: HTMLElement): string | null {
   return parts.join('|')
 }
 
+/** Whose selection a timeline's lines follow, as the page draws that timeline. */
+export type TimelineFilterSource = 'view' | 'page' | 'none'
+
+/**
+ * The page's filter props for a timeline block's view: card.timeline follows
+ * its view's tx (the rail's selection when captured); the Errors timeline the
+ * rail's own selection (its view holds none); the phases and generator
+ * timelines draw no per-item lines on the page.
+ */
+export function timelineBlockFilter(ctx: Pick<BlockContext, 'filters'>, view: ReportViewState, source: TimelineFilterSource): { selected: readonly string[]; filter?: TimelineFilterProps } {
+  const selected = source === 'page' ? (ctx.filters?.selected ?? []) : (view.tx ?? [])
+  return { selected, filter: source === 'none' ? undefined : timelineFilterProps(ctx.filters, selected) }
+}
+
 export interface TimelineSnapshotOptions extends SnapshotOptions {
+  /** Whose selection the lines follow (timelineBlockFilter); default 'view'. */
+  filterFrom?: TimelineFilterSource
+  /**
+   * The stage draws the page's time axis (the Run Results timeline's Elapsed /
+   * Clock time control); the section timelines keep their own elapsed axis.
+   */
+  pageTimeAxis?: boolean
   /** Test seam: how figures are captured. */
   capture?: typeof captureFigure
   rasterize?: CaptureFigureOptions['rasterize']
@@ -123,8 +170,22 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
   await waitForStableStage(() => readLanes(host), { signal: options.signal })
   throwIfAborted(options.signal)
   const windowLabel = timelineWindowLabel(resolved, Boolean(view.steady))
-  const scoped = resolved.txOnly === true
-  const selection = scoped ? (resolved.tx?.length ? `Selected transactions: ${resolved.tx.join(', ')}` : 'No transactions selected') : ''
+  const filterFrom = options.filterFrom ?? 'view'
+  const { selected, filter } = timelineBlockFilter(ctx, resolved, filterFrom)
+  const laneScope: TimelineLaneScope = { filter, showBaseline: ctx.showBaseline, slaTransactionNames: transactionChartSeriesNames(ctx.history, 'slaEligible') }
+  const selection = selected.length ? selectionPhrase(ctx, selected) : resolved.txOnly ? 'No transactions selected' : ''
+  const railSelection = ctx.filters?.selected ?? []
+  if (filterFrom === 'view' && ctx.filters && (selected.length !== railSelection.length || selected.some(name => !railSelection.includes(name)))) {
+    notes.push('This block\'s transactions differ from the Filters rail\'s selection; its values come from the page\'s filtered history, so an item outside the rail\'s selection may have no line.')
+  }
+  if (filter && filter.filterTransactions.length > MAX_TIMELINE_TRANSACTIONS) {
+    notes.push(`The timeline draws the first ${MAX_TIMELINE_TRANSACTIONS} of the ${filter.filterTransactions.length.toLocaleString('en-US')} items in the filter, as the page does.`)
+  }
+  // The VUsers range always narrows the page's history.
+  const filterParts = historyScope(ctx, { items: false })
+  // A clock axis is the viewer's zone: the scope says which, named at the
+  // instant the page's control names it (the run start, else the first sample).
+  const axis = options.pageTimeAxis && ctx.timeAxis === 'clock' ? `Clock time (${reportTimeZone(scopeOrigin(ctx) ?? Date.now(), ctx.timeZone)})` : ''
   const lanes = [...host.querySelectorAll<HTMLElement>('[data-lane]')]
   const capture = options.capture ?? captureFigure
   const figures: SnapshotFigure[] = []
@@ -155,7 +216,8 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
       notes.push(`${lane.title}: the report has no room for another figure; left out.`)
       continue
     }
-    const alt = clipText(`${heading}, ${windowLabel.toLowerCase()}${selection ? `, ${selection.toLowerCase()}` : ''}${legend.length ? `. Series: ${legend.map(item => item.label).join(', ')}` : ''}.`, 1000)
+    const scopeText = [windowLead(windowLabel, Boolean(filterParts.length || selection)), ...filterParts, selection].filter(Boolean).join(', ').toLowerCase()
+    const alt = clipText(`${heading}, ${scopeText}${axis ? `, on ${axis.replace(/^Clock/, 'clock')}` : ''}${legend.length ? `. Series: ${legend.map(item => item.label).join(', ')}` : ''}.`, 1000)
     try {
       const figure = await capture(svg, { title: lane.title, alt, heading, legend }, { scale, rasterize: options.rasterize })
       budget -= figure.pngWidth * figure.pngHeight
@@ -168,18 +230,25 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
     }
   }
   const points = windowPoints(ctx.history, resolved, timelineOrigin(ctx.history, ctx.startedAt))
-  const table = timelineSummaryTable(drawn, resolved, points, ctx.timelineBasis)
-  if (ctx.timelineBasis === 'script' && !scoped && drawn.some(timelineLaneCounts) && historyHasUnsplitIntervals(points)) notes.push(UNSPLIT_INTERVALS_NOTE)
+  const table = timelineSummaryTable(drawn, resolved, points, ctx.timelineBasis, laneScope)
+  // As each lane says it: a whole-run count line over intervals that did not split their rows.
+  if (ctx.timelineBasis === 'script' && historyHasUnsplitIntervals(points)) {
+    const keys = timelineMetricKeys(points)
+    if (drawn.some(lane => {
+      const series = laneSeries(lane, resolved, keys, laneScope, ctx.timelineBasis)
+      return series.wholeRun && !series.hasPerTxSeries && timelineLaneCounts(lane)
+    })) notes.push(UNSPLIT_INTERVALS_NOTE)
+  }
   if (!figures.length && !table) {
     throw new Error(notes.length ? `nothing could be captured (${notes[0].replace(/\.$/, '')})` : 'the timeline had nothing to draw in this window')
   }
   return {
-    // The window, then the transaction scope when the timeline is narrowed to one.
-    scope: clipText(selection ? `${windowLabel} · ${selection}` : windowLabel, REPORT_LIMITS.scopeBytes),
+    // The window, then the VUsers range and the selection the lines follow.
+    scope: clipText([windowLead(windowLabel, Boolean(filterParts.length || selection)), ...filterParts, selection, axis].filter(Boolean).join(' · '), REPORT_LIMITS.scopeBytes),
     captured_at: new Date().toISOString(),
     figures,
     tables: table ? [table] : [],
-    notes: notes.slice(0, REPORT_LIMITS.notesPerBlock).map(note => clipText(note, REPORT_LIMITS.noteBytes)),
+    notes: orderNotes(notes).slice(0, REPORT_LIMITS.notesPerBlock).map(note => clipText(note, REPORT_LIMITS.noteBytes)),
   }
 }
 
@@ -190,6 +259,6 @@ export const timelineBlock: ReportBlock<TimelineBlockView> = {
   toDefinitionView: (view, ctx) => timelineViewToDefinition(view, ctx?.history, ctx?.startedAt),
   fromDefinitionView: timelineViewFromDefinition,
   available: ctx => ctx.history.length > 0,
-  snapshot: (ctx, view, host, options) => snapshotTimeline(ctx, view, host, options),
+  snapshot: (ctx, view, host, options) => snapshotTimeline(ctx, view, host, { ...options, pageTimeAxis: true }),
   loadStage: () => import('./TimelineStage'),
 }

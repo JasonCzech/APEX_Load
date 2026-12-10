@@ -2699,9 +2699,26 @@ export interface ReportAnnotations {
   narrative_population_version?: number
 }
 
+/**
+ * The generated text of each commentary field that has some, shown or not,
+ * as digests. A commentary save sends back the basis of the form it loaded
+ * (a save's response carries the entries forward): generated text resent
+ * unedited, or restored after an edit, is then recognised (and kept
+ * generated) without the run's archive, so the save is never refused because
+ * the archive cannot be read. Opaque to the dashboard: carry it whole, do not
+ * build or trim it.
+ */
+export interface ReportGeneratedBasis {
+  executive_narrative?: { population?: string; digest: string }
+  title?: string
+  section_comments?: Record<string, string>
+}
+
 export interface ReportAnnotationsResponse {
   annotations: ReportAnnotations
   sections: ReportCommentarySection[]
+  /** Present on a read and a commentary save; absent on a verdict-only save and from older servers. */
+  generated_basis?: ReportGeneratedBasis
 }
 
 export interface ReportAnnotationsInput {
@@ -2717,6 +2734,22 @@ export interface ReportAnnotationsInput {
   findings: ReportFinding[]
   /** The population the narrative was written for: resent as loaded so a save never relabels it. */
   narrative_population?: string
+  /** The generated basis of the read (or save) whose form this sends; omit when none was given. */
+  generated_basis?: ReportGeneratedBasis
+}
+
+/**
+ * A verdict-only annotations save (`verdict_only`): sets the run's analyst
+ * verdict and nothing else. The audience's commentary is neither sent nor
+ * written, so the save needs no archive and never conflicts with a
+ * commentary revision. Its response carries the commentary as stored (no
+ * generated text in empty fields): take only the verdict fields from it.
+ */
+export interface ReportVerdictInput {
+  verdict_override: string
+  verdict_explanation: string
+  /** Verdict revision the editor loaded; a stale verdict change is refused with 409 verdict_conflict. */
+  expected_verdict_updated_at?: string
 }
 
 export interface RunArchiveAnalysisStats {

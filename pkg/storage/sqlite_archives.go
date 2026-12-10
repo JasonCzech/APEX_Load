@@ -61,6 +61,12 @@ func (s *SQLiteStore) saveRunArchive(record *RunArchiveRecord, autoPublish bool)
 	if cleanupExists != 0 {
 		return ErrArchiveCleanupPending
 	}
+	// Run-end reports are queued by the run's first archive commit only: a
+	// later re-save (a refresh, a trust update) is not a run end.
+	var catalogued int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM run_archives WHERE test_id = ?`, record.TestID).Scan(&catalogued); err != nil {
+		return err
+	}
 	_, err = tx.Exec(`INSERT INTO run_archives (test_id, ref_key, schema_version, archive_backend, archive_path, manifest_path, manifest_sha256, archive_uri, manifest_uri, transaction_count, resource_sample_count, interval_summary_count, trend_point_json, created_at, completed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(test_id) DO UPDATE SET
@@ -112,6 +118,11 @@ func (s *SQLiteStore) saveRunArchive(record *RunArchiveRecord, autoPublish bool)
 		}
 		if err := enqueueConfluencePublicationTx(tx, record.TestID, projectID); err != nil {
 			return err
+		}
+		if catalogued == 0 {
+			if err := enqueueReportAutoOutputsTx(tx, record.TestID, projectID); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

@@ -1019,6 +1019,11 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	}); err != nil {
 		return err
 	}
+	// Run-end reports staged by the auto-output worker join this version
+	// (EX6.4); earlier ones were copied with the archive and stay declared.
+	if err := tr.writeStagedReportAutoOutputs(test.ID, record.ArchivePath, archiveManifest, budget); err != nil {
+		return err
+	}
 	manifestData, err := json.MarshalIndent(archiveManifest, "", "  ")
 	if err != nil {
 		return err

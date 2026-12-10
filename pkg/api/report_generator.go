@@ -76,6 +76,11 @@ type runArchiveHTMLReportData struct {
 	BrowserEngineRows                 []*BrowserEngineLiveMetrics
 	BrowserPlatformRows               []*BrowserPlatformLiveMetrics
 	BrowserDeviceRows                 []*BrowserDeviceLiveMetrics
+	// blockView and blockWindow are the placing card's view and its window
+	// resolved against the run, set while a section that honours views
+	// renders (report_view_window.go); nil otherwise.
+	blockView   *ReportBlockView
+	blockWindow *reportResolvedWindow
 }
 
 // reportTokenLabel turns a stored status token ("needs_review") into reader

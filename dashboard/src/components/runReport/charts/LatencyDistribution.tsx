@@ -32,6 +32,10 @@ export interface LatencyDistributionProps {
   slaMs?: number
   /** Epoch ms of the run start: the heatmap's time axis reads as elapsed time from it (else from its first column). */
   runStartMs?: number
+  /** Controlled view (a report block's `mode`); omitted, the card keeps its own. One this scope cannot draw falls back as the card's own choice does. */
+  mode?: LatencyDistributionView
+  /** Called when the reader picks another view. */
+  onModeChange?: (mode: LatencyDistributionView) => void
   /** Optional transaction/group catalog metadata to keep histogram colors synced with the timeline. */
   itemsMeta?: readonly LatencyDistributionItemMeta[]
   /** Notifies parent when distribution data finishes loading (used to supply exact merged percentiles for 1:N selections). */
@@ -40,7 +44,8 @@ export interface LatencyDistributionProps {
   onSelectTimeWindow?: (window: { from: number; to: number }) => void
 }
 
-type View = 'histogram' | 'curve' | 'heatmap'
+export type LatencyDistributionView = 'histogram' | 'curve' | 'heatmap'
+type View = LatencyDistributionView
 type LoadState = { key: string; data?: ArchiveLatencyDistribution; notFound?: boolean; error?: string }
 
 const TITLE = 'Latency distribution'
@@ -114,14 +119,26 @@ function pointToSegmentDistance(px: number, py: number, x1: number, y1: number, 
  * percentile curve; and a time × latency heatmap with the P95 line. An archive
  * that kept only scalar percentiles draws the curve alone.
  */
-export default function LatencyDistribution({ testId, population, name, names, group, from, to, vusersMin, vusersMax, vuserGroups, slaMs, runStartMs, itemsMeta, onLoaded, onSelectTimeWindow }: LatencyDistributionProps) {
+export default function LatencyDistribution({ testId, population, name, names, group, from, to, vusersMin, vusersMax, vuserGroups, slaMs, runStartMs, itemsMeta, mode, onModeChange, onLoaded, onSelectTimeWindow }: LatencyDistributionProps) {
   const { getTestArchiveLatencyDistribution } = useApi()
   const namesKey = names?.join('\u0001') ?? ''
   const vuserGroupsKey = vuserGroups?.join('\u0001') ?? ''
   const validQuerySlaMs = typeof slaMs === 'number' && Number.isFinite(slaMs) && slaMs > 0 ? slaMs : undefined
   const key = [testId, population, name ?? '', namesKey, group ?? '', from ?? '', to ?? '', vusersMin ?? '', vusersMax ?? '', vuserGroupsKey, validQuerySlaMs ?? ''].join('\u0000')
   const [state, setState] = useState<LoadState>({ key: '' })
-  const [chosen, setChosen] = useState<View>('histogram')
+  const [localChosen, setLocalChosen] = useState<View>('histogram')
+  const chosen = mode ?? localChosen
+  const setChosen = (next: View) => {
+    if (!mode) setLocalChosen(next)
+    else onModeChange?.(next)
+  }
+  // The card's own choice is reported as it stands, on mount too, so a page
+  // adding the card to a report never holds a choice from an earlier mount.
+  const onModeChangeRef = useRef(onModeChange)
+  onModeChangeRef.current = onModeChange
+  useEffect(() => {
+    if (!mode) onModeChangeRef.current?.(localChosen)
+  }, [localChosen, mode, testId])
   const [asTable, setAsTable] = useState(false)
   const [showCumulative, setShowCumulative] = useState(true)
   const [hoveredBin, setHoveredBin] = useState<{ key: string; bin: number; seriesKey: string | null } | null>(null)

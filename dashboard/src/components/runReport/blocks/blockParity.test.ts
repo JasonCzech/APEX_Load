@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest'
 
 import type { IntervalSummaryRecord, RunArchiveReport } from '../../../types'
 import { mapArchiveSummarySamples } from '../../testExecutionMetricsModel'
+import { deriveSlaMissPercentages } from '../../transactionChartSeries'
 import fixture from '../__fixtures__/parityReport.json'
 import variants from '../__fixtures__/parityVariants.json'
 import { sustainedBreachWindows } from '../charts/runShapeModel'
 import { defaultReportPopulation, populationLabels, reportPopulationActions } from '../reportPresentation'
-import { buildBreachWindows, buildReportKpis, markLostIntervals, reportKpiKey, slaRowsForReport } from '../runReportModel'
+import { buildBreachWindows, buildReportKpis, markLostIntervals, mergeTimelineHistory, reportKpiKey, slaRowsForReport } from '../runReportModel'
 import { populationTimelineHistory, timelineCountBasis } from '../timelinePopulationModel'
 import { collapseTransactions, COLLAPSED_POPULATION_LABELS } from '../transactionCollapseModel'
 import { snapshotKpiScorecard } from './kpiScorecard'
+import { loadImpactBlock, loadImpactTable } from './loadImpact'
 import { REPORT_BLOCK_REGISTRY } from './registry'
 import { slaScoreboardTable } from './slaScoreboard'
-import type { BlockContext, SnapshotFact } from './types'
+import type { BlockContext, CardBlockId, SnapshotFact, SnapshotTable } from './types'
 
 /**
  * EX5.5: each compared card's snapshot for the shared parity fixtures, as the
@@ -27,11 +29,19 @@ import type { BlockContext, SnapshotFact } from './types'
 
 const GOLDEN_URL = new URL('../__fixtures__/blockParity.golden.json', import.meta.url)
 
+interface ParityTable {
+  caption?: string
+  columns: string[]
+  rows: string[][]
+}
+
 interface ParitySnapshot {
   population: string
   facts?: SnapshotFact[]
   columns?: string[]
   rows?: string[][]
+  /** Every table of the snapshot, for the cards compared table by table. */
+  tables?: ParityTable[]
   metric?: string
   sustained?: [number, number][]
   raw?: [number, number][]
@@ -49,13 +59,35 @@ const CASES: Record<string, ParityReport> = {
   ...(variants as unknown as Record<string, ParityReport>),
 }
 
+/**
+ * The cards compared table by table with their fallback sections' CSV, each
+ * in the view the comparison reads (the scalability curve as its table).
+ * Each is captured in every case where the page offers it.
+ */
+const TABULAR_CARDS: ReadonlyArray<[CardBlockId, object]> = [
+  ['card.targets', {}],
+  ['card.error_patterns', {}],
+  ['card.resource_peaks', {}],
+  ['card.network_phases', {}],
+  ['card.soap_breakdown', {}],
+  ['card.sla_margin', {}],
+  ['card.scalability', { mode: 'table' }],
+  ['card.group_breakdown', {}],
+]
+
 /** The page's context for a report on its default view (collapsed Transactions when it can). */
 function pageContext(report: ParityReport): BlockContext & { collapsing: boolean } {
   const collapse = collapseTransactions(report)
   const collapsing = collapse.basis !== 'none' && report.metric_populations?.transaction?.script_only !== undefined
   const population = defaultReportPopulation(report)
   const transactionsCollapsed = collapsing && population === 'transaction'
+  // The history as recorded (every transaction row), as the page's recordedTimelineHistory.
+  const recordedHistory = report.interval_summaries
+    ? deriveSlaMissPercentages(mergeTimelineHistory(mapArchiveSummarySamples(report.interval_summaries), []))
+    : []
   return {
+    chartCollapse: collapsing ? collapse : undefined,
+    recordedHistory,
     testId: 'parity-run',
     report,
     history: [],
@@ -90,6 +122,10 @@ function runShapeSnapshot(report: ParityReport, ctx: ReturnType<typeof pageConte
   }
 }
 
+function parityTable(table: SnapshotTable): ParityTable {
+  return { ...(table.caption ? { caption: table.caption } : {}), columns: table.columns.map(column => column.label), rows: table.rows }
+}
+
 async function paritySnapshots(): Promise<ParityGolden> {
   const cases: ParityGolden['cases'] = {}
   for (const [name, report] of Object.entries(CASES)) {
@@ -103,6 +139,17 @@ async function paritySnapshots(): Promise<ParityGolden> {
     }
     const runShape = runShapeSnapshot(report, ctx)
     if (runShape) cards['card.run_shape'] = runShape
+    for (const [id, view] of TABULAR_CARDS) {
+      const block = REPORT_BLOCK_REGISTRY.get(id)!
+      if (!block.available(ctx)) continue
+      const snapshot = await block.snapshot(ctx, block.pickView(view), null)
+      cards[id] = { population, facts: snapshot.facts, tables: (snapshot.tables ?? []).map(parityTable) }
+    }
+    // Load impact's figure needs its stage; its table and facts do not.
+    if (loadImpactBlock.available(ctx)) {
+      const { table, facts } = loadImpactTable(ctx, {})
+      cards['card.load_impact'] = { population, facts, tables: table ? [parityTable(table)] : [] }
+    }
     cases[name] = cards
   }
   return { registered: [...REPORT_BLOCK_REGISTRY.keys()].sort(), cases }

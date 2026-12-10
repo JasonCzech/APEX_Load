@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentType, type FormEvent } from 'react'
 
 import type { ReportLens } from '../appRouting'
 import { useModalDialog } from '../hooks/useModalDialog'
+import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import type { ReportAnnotations } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import BlockStage from './runReport/blocks/BlockStage'
 import { createReportTemplate, deleteReportTemplate, isNotFound, isRevisionConflict, listReportDefinitions, updateReportTemplate } from '../hooks/api/useReportDefinitionsApi'
-import { flushReportDraft, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftSyncState } from './runReport/blocks/draftStore'
+import { flushReportDraft, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftBaseProfile, type DraftSyncState } from './runReport/blocks/draftStore'
 import { registeredBlock } from './runReport/blocks/registry'
 import { CaptureCancelledError, STAGE_TIMEOUT_MS } from './runReport/blocks/stageWait'
 import { cleanSnapshotText } from './runReport/blocks/snapshotText'
@@ -27,7 +29,10 @@ import {
   type CapturedSnapshot,
   type LiveBlock,
 } from './runReport/builder/builderModel'
+import { commentaryFields, placeCommentary, type CommentaryField } from './runReport/builder/commentaryModel'
 import { ComposeBusyError, composeReport, type ComposeFormat } from './runReport/builder/reportBuilderApi'
+import { BlockCommentary, CommentaryHeader } from './runReport/builder/ReportCommentaryFields'
+import { useReportCommentary } from './runReport/builder/useReportCommentary'
 import ReportBuilderTray from './runReport/builder/ReportBuilderTray'
 import DialogLayer from './ux/DialogLayer'
 import { confirmAction } from './ux/confirmAction'
@@ -40,14 +45,26 @@ interface Props {
   projectId: string
   /** The page's audience: a new draft starts on it. */
   lens: ReportLens
+  /**
+   * The audience whose commentary opens (the page's, from "Edit commentary").
+   * Without it the commentary opens on the draft's base once the draft is read.
+   */
+  commentaryLens?: ReportLens
   /** The section the page is showing ("Performance"). */
   sectionLabel: string
   /** The section's registered cards, with the views they are showing ("Exactly what I see"). */
   liveBlocks: readonly LiveBlock[]
   /** What the page has worked out, read when a capture starts. */
   getContext: () => BlockContext
-  /** An editor of the run's project: saves the draft and templates. A viewer builds and exports only. */
+  /** An editor of the run's project: saves the draft, templates and commentary. A viewer builds and exports only. */
   canSave: boolean
+  /**
+   * May change the analyst assessment (the reviewer's sign-off permission);
+   * without it the builder shows the assessment read-only.
+   */
+  canEditAssessment?: boolean
+  /** The commentary of an audience was saved here (the page shows the saved text). */
+  onAnnotationsSaved?: (annotations: ReportAnnotations, profile: ReportLens) => void
   onClose: () => void
 }
 
@@ -69,7 +86,13 @@ const stageCaptureTimeoutMs = () => (globalThis as { __APEXLOAD_STAGE_TIMEOUT_MS
 
 interface Progress { index: number; total: number; label: string }
 
-const FORMAT_NAMES: Record<Exclude<ComposeFormat, 'html'>, string> = { pdf: 'PDF', docx: 'Word' }
+/** What the toolbar composes: the preview, or a file to download (`html-file` is the HTML document). */
+type ComposeAction = ComposeFormat | 'html-file'
+
+const FORMAT_NAMES: Record<Exclude<ComposeAction, 'html'>, string> = { 'html-file': 'HTML', pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint' }
+
+/** The downloads the toolbar offers, in its order (PDF last, as the primary action). */
+const DOWNLOADS: ReadonlyArray<Exclude<ComposeAction, 'html'>> = ['html-file', 'docx', 'pptx', 'pdf']
 
 /** The draft's save state, as the outline states it. */
 function draftStatusText(sync: DraftSyncState): string {
@@ -97,16 +120,18 @@ function isCancel(error: unknown): boolean {
  * captured block by block on an off-screen stage, then the definition and
  * snapshots go to the compose route; the downloads send the same request.
  */
-export default function ReportBuilder({ testId, testName, projectId, lens, sectionLabel, liveBlocks, getContext, canSave, onClose }: Props) {
+export default function ReportBuilder({ testId, testName, projectId, lens, commentaryLens, sectionLabel, liveBlocks, getContext, canSave, canEditAssessment = false, onAnnotationsSaved, onClose }: Props) {
   useReportDraftPersistence(testId, canSave)
   const draft = useReportDraft(testId, lens)
   const viewerReasonId = useId()
+  const commentaryReasonId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const stageKey = useRef(0)
-  const cache = useRef<{ report: unknown; entries: Map<string, BlockSnapshot> }>({ report: undefined, entries: new Map() })
+  // One capture per block id, reused while its key (snapshotCacheKey) holds.
+  const cache = useRef<{ report: unknown; entries: Map<string, { key: string; snapshot: BlockSnapshot }> }>({ report: undefined, entries: new Map() })
   const [templates, setTemplates] = useState<ReportDefinition[] | null>(null)
   const [projectTemplates, setProjectTemplates] = useState<ReportTemplate[]>([])
   const [templateLimit, setTemplateLimit] = useState<number | null>(null)
@@ -117,7 +142,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
   const [saveName, setSaveName] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(new Set())
   const [startFrom, setStartFrom] = useState('')
-  const [busy, setBusy] = useState<ComposeFormat | ''>('')
+  const [busy, setBusy] = useState<ComposeAction | ''>('')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -126,13 +151,51 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
   const [pageCount, setPageCount] = useState<number | null>(null)
   const [stage, setStage] = useState<StageRequest | null>(null)
   /** A compose the server turned away (429): offered again once its wait is over. */
-  const [retry, setRetry] = useState<{ format: ComposeFormat; until: number; ready: boolean } | null>(null)
+  const [retry, setRetry] = useState<{ format: ComposeAction; until: number; ready: boolean } | null>(null)
+
+  // The commentary of one audience (EX6.2), saved through the annotations
+  // routes. Its audience is chosen apart from the draft's base: changing it
+  // never touches the shared draft. The draft's own audience is edited
+  // beside the blocks that print it.
+  const [commentaryPopulation] = useState(() => {
+    const ctx = getContext()
+    return ctx.exportPopulation ?? ctx.population
+  })
+  const [commentaryAudience, setCommentaryAudience] = useState<DraftBaseProfile | null>(commentaryLens ?? null)
+  const commentary = useReportCommentary({ testId, profile: commentaryAudience, population: commentaryPopulation, canSave, onSaved: onAnnotationsSaved })
+  const base = draft.definition.base_profile
+  const placement = useMemo<{ byBlock: Map<string, CommentaryField[]>; unplaced: CommentaryField[] }>(() => (commentaryAudience === base
+    ? placeCommentary(draft.definition.blocks, base, commentary.sections)
+    // This report prints its base's commentary, not this audience's: nothing sits beside a block.
+    : { byBlock: new Map(), unplaced: commentaryFields(commentary.sections) }), [base, commentary.sections, commentaryAudience, draft.definition.blocks])
+  const commentaryDirty = useRef(commentary.dirty)
+  commentaryDirty.current = commentary.dirty
+  const settleCommentary = useRef(commentary.settle)
+  settleCommentary.current = commentary.settle
+  const navigationGuard = useMemo<NavigationGuard>(() => ({
+    id: `report-builder-commentary-${testId}`,
+    label: 'Report commentary',
+    isDirty: () => commentaryDirty.current,
+    save: () => settleCommentary.current(),
+    discard: () => undefined,
+  }), [testId])
+  useNavigationGuard(navigationGuard, commentary.dirty)
+  const { runGuarded } = useNavigationGuardRunner()
 
   const close = useCallback(() => {
     abortRef.current?.abort()
     onClose()
   }, [onClose])
-  useModalDialog({ dialogRef, initialFocusRef: closeRef, onClose: close })
+  // Unsaved commentary is offered for saving before the builder closes.
+  const guardedClose = useCallback(() => runGuarded(close), [close, runGuarded])
+  useModalDialog({ dialogRef, initialFocusRef: closeRef, onClose: guardedClose })
+
+  /**
+   * Saves edited commentary before something that reads it (a compose,
+   * another audience), joining a save already in flight; false when it could
+   * not be saved.
+   */
+  const commentarySettled = () => commentary.settle()
   useEffect(() => () => abortRef.current?.abort(), [])
 
   // A run with no draft yet starts from what the page is showing (once the
@@ -147,6 +210,33 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
       setStartFrom(LIVE)
     }
   }, [draft, lens, liveBlocks, testId])
+
+  // Opened without an audience, the commentary opens on the draft's base,
+  // once the stored draft is read: a draft arriving later never replaces
+  // commentary being edited.
+  useEffect(() => {
+    if (commentaryAudience || !draft.loaded || readReportDraftSync(testId).kind === 'loading') return
+    setCommentaryAudience(readReportDraft(testId)?.base_profile ?? draft.definition.base_profile)
+  }, [commentaryAudience, draft.definition.base_profile, draft.loaded, testId])
+
+  /** Shows another audience's commentary, saving edits to this one first. */
+  const changeCommentaryAudience = async (next: DraftBaseProfile) => {
+    if (next === commentaryAudience) return
+    if (!(await commentarySettled())) {
+      setError(`The ${commentaryAudience ? `${BASE_PROFILE_LABELS[commentaryAudience]} ` : ''}commentary could not be saved, so the audience was not changed. Save or reload the commentary first.`)
+      return
+    }
+    setError('')
+    setCommentaryAudience(next)
+  }
+  /** Builds the report on the commentary's audience; its blocks are kept. */
+  const buildForCommentaryAudience = () => {
+    if (!commentaryAudience || commentaryAudience === base) return
+    draft.setBase(commentaryAudience)
+    setFlags(new Map())
+    setPreviewHtml('')
+    setStatus(`This report is now built on the ${BASE_PROFILE_LABELS[commentaryAudience]} base and prints its commentary. Choose Preview to see it.`)
+  }
 
   const loadTemplates = useCallback((signal?: AbortSignal) => listReportDefinitions(projectId, signal)
     .then(response => {
@@ -274,7 +364,8 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
       setProgress({ index: index + 1, total: cards.length, label: draftBlockName(block) })
       const registered = registeredBlock(block.block)!
       const key = snapshotCacheKey(block, ctx)
-      let snapshot = cache.current.entries.get(key)
+      const cached = cache.current.entries.get(block.id)
+      let snapshot = cached?.key === key ? cached.snapshot : undefined
       if (!snapshot) {
         const view = registered.pickView(block.view)
         if (!registered.available(ctx)) {
@@ -285,7 +376,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
           const options: SnapshotOptions = { signal, pixelBudget: REPORT_LIMITS.figurePixelsPerRequest - pixelsUsed }
           const taken = registered.loadStage ? await runOnStage(registered, view, ctx, options) : await registered.snapshot(ctx, view, null, options)
           snapshot = cleanSnapshotText({ ref: block.id, ...taken })
-          cache.current.entries.set(key, snapshot)
+          cache.current.entries.set(block.id, { key, snapshot })
         } catch (reason) {
           if (isCancel(reason) || signal.aborted) throw new CaptureCancelledError()
           nextFlags.set(block.id, getErrorMessage(reason, 'the card could not be captured').replace(/\.$/, ''))
@@ -302,11 +393,17 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
     return { snapshots, flags: nextFlags }
   }
 
-  const compose = async (format: ComposeFormat) => {
+  const compose = async (action: ComposeAction) => {
     if (busy) return
+    const format: ComposeFormat = action === 'html-file' ? 'html' : action
     setError('')
     setStatus('')
     setRetry(null)
+    // The report prints the saved commentary: edits are saved before it is composed.
+    if (!(await commentarySettled())) {
+      setError('The commentary could not be saved, so nothing was composed. See the commentary above the outline.')
+      return
+    }
     const ctx = getContext()
     // Text the run supplied (a BOM in a transaction name) never fails the request.
     const { definition, dropped: droppedEntries } = withoutEmptyViewEntries(cleanSnapshotText(draftToDefinition(draft.definition, ctx)))
@@ -317,13 +414,13 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
     }
     const abort = new AbortController()
     abortRef.current = abort
-    setBusy(format)
+    setBusy(action)
     let posted = false
     try {
       const { snapshots, flags: nextFlags } = await captureSnapshots(ctx, abort.signal)
       setFlags(nextFlags)
       setProgress(null)
-      setStatus(format === 'html' ? 'Composing the preview…' : `Composing the ${FORMAT_NAMES[format]} file…`)
+      setStatus(action === 'html' ? 'Composing the preview…' : `Composing the ${FORMAT_NAMES[action]} file…`)
       posted = true
       const { blob, filename } = await composeReport(
         testId,
@@ -332,12 +429,12 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
         { comparisonId: ctx.comparisonId, ...(ctx.intervalScope || {}), signal: abort.signal },
       )
       const droppedNote = droppedEntries ? ` ${droppedEntries} ${droppedEntries === 1 ? 'name' : 'names'} made only of characters a report cannot hold ${droppedEntries === 1 ? 'was' : 'were'} left out of the saved views.` : ''
-      if (format === 'html') {
+      if (action === 'html') {
         setPreviewHtml(await blob.text())
         setStatus(`${nextFlags.size ? `Preview ready. ${nextFlags.size} ${nextFlags.size === 1 ? 'block uses' : 'blocks use'} the server section instead: see the flags in the list.` : 'Preview ready.'}${droppedNote}`)
       } else {
         const outcome = await downloadBlob(blob, filename)
-        setStatus(`${outcome === 'cancelled' ? 'Download cancelled.' : `${FORMAT_NAMES[format]} file downloaded.`}${droppedNote}`)
+        setStatus(`${outcome === 'cancelled' ? 'Download cancelled.' : `${FORMAT_NAMES[action]} file downloaded.`}${droppedNote}`)
       }
     } catch (reason) {
       if (isCancel(reason) || abort.signal.aborted) {
@@ -349,7 +446,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
         if (reason instanceof ComposeBusyError) {
           // Offer the same request again once the server's wait is over.
           const until = Date.now() + reason.retryAfterSeconds * 1000
-          setRetry({ format, until, ready: false })
+          setRetry({ format: action, until, ready: false })
           window.setTimeout(() => setRetry(current => (current?.until === until ? { ...current, ready: true } : current)), reason.retryAfterSeconds * 1000)
         }
       }
@@ -475,6 +572,8 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
 
   const blocks = draft.definition.blocks
   const audit = draft.definition.base_profile === 'audit'
+  // A compose waits for a commentary save in flight; it is not started beside one.
+  const composeDisabled = Boolean(busy) || commentary.saving
   const atTemplateLimit = templateLimit !== null && projectTemplates.length >= templateLimit
   const sync = draft.sync
   return (
@@ -482,19 +581,21 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
       <div ref={dialogRef} className="report-builder-overlay" role="dialog" aria-modal="true" aria-label="Report builder" data-testid="report-builder">
         <div className="report-toolbar rb-toolbar">
           <div className="report-toolbar-left">
-            <button ref={closeRef} type="button" className="btn btn-secondary" onClick={close}>Close</button>
+            <button ref={closeRef} type="button" className="btn btn-secondary" onClick={guardedClose}>Close</button>
             <span className="report-toolbar-title">Build a report · {testName}</span>
           </div>
           <div className="report-toolbar-right">
-            <button type="button" className="btn btn-secondary" onClick={() => void compose('html')} disabled={Boolean(busy)}>
+            <button type="button" className="btn btn-secondary" onClick={() => void compose('html')} disabled={composeDisabled}>
               {busy === 'html' ? 'Previewing…' : 'Preview'}
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => void compose('docx')} disabled={Boolean(busy)}>
-              {busy === 'docx' ? 'Preparing Word…' : 'Download Word'}
+            <button type="button" className="btn btn-secondary" onClick={() => frameRef.current?.contentWindow?.print()} disabled={Boolean(busy) || !previewHtml} title="Print the preview as shown, or save it as a PDF with your browser. Choose Preview again after changes.">
+              Print
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => void compose('pdf')} disabled={Boolean(busy)}>
-              {busy === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}
-            </button>
+            {DOWNLOADS.map(action => (
+              <button key={action} type="button" className={`btn ${action === 'pdf' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => void compose(action)} disabled={composeDisabled}>
+                {busy === action ? `Preparing ${FORMAT_NAMES[action]}…` : `Download ${FORMAT_NAMES[action]}`}
+              </button>
+            ))}
           </div>
         </div>
         <div className="rb-body">
@@ -544,9 +645,20 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
               )}
             </div>
             {!canSave && <p id={viewerReasonId} className="rb-muted" role="note">{VIEWER_REASON}</p>}
+            <CommentaryHeader
+              commentary={commentary}
+              unplaced={placement.unplaced}
+              canSave={canSave}
+              canEditAssessment={canEditAssessment}
+              reportBase={base}
+              reasonId={commentaryReasonId}
+              audienceDisabled={Boolean(busy)}
+              onAudienceChange={next => void changeCommentaryAudience(next)}
+              onUseAsBase={buildForCommentaryAudience}
+            />
             {canSave && atTemplateLimit && <p className="rb-muted" role="note">This project has {templateLimit} templates, the most it keeps. Delete one before saving another.</p>}
             {templateNotice && <p className="rb-muted" role="status">{templateNotice}</p>}
-            {templateError && <p className="report-status report-error" role="alert">{templateError}</p>}
+            {templateError && <p className="rb-error" role="alert">{templateError}</p>}
             {sync.kind !== 'memory' && (
               <div className={`rb-draft-status rb-draft-status--${sync.kind}`} data-testid="report-draft-status">
                 <span role="status">{draftStatusText(sync)}</span>
@@ -561,7 +673,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
                 )}
               </div>
             )}
-            {!liveBlocks.length && <p className="rb-muted">The {sectionLabel} section has no cards that can be captured yet; start from a template, or add cards from the Performance section.</p>}
+            {!liveBlocks.length && <p className="rb-muted">The {sectionLabel} section has no cards with data in this run; start from a template, or add cards from another section.</p>}
             <p className="rb-muted">
               {BASE_PROFILE_LABELS[draft.definition.base_profile]} base · {blocks.length} of {REPORT_LIMITS.blocks} blocks
               {pageCount !== null && <> · about {pageCount} {pageCount === 1 ? 'page' : 'pages'}</>}
@@ -576,6 +688,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
               onMove={draft.move}
               onUpdate={draft.update}
               onRemove={draft.remove}
+              renderBlockExtra={block => <BlockCommentary fields={placement.byBlock.get(block.id) ?? []} commentary={commentary} canSave={canSave} canEditAssessment={canEditAssessment} reasonId={commentaryReasonId} />}
             />
           </aside>
           <section className="rb-preview" aria-label="Report preview">
@@ -585,16 +698,17 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
             {busy && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => abortRef.current?.abort()}>Cancel</button>
             )}
-            {error && <p className="report-status report-error" role="alert">{error}</p>}
+            {error && <p className="rb-error" role="alert">{error}</p>}
             {retry && !busy && (
-              <button type="button" className="btn btn-secondary btn-sm" disabled={!retry.ready} onClick={() => void compose(retry.format)}>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={!retry.ready || commentary.saving} onClick={() => void compose(retry.format)}>
                 {retry.ready ? 'Try again' : 'Try again (waiting…)'}
               </button>
             )}
+            {/* allow-modals lets Print open the print dialog; the document runs no scripts. */}
             {previewHtml ? (
-              <iframe ref={frameRef} className="rb-preview-frame" title="Report preview" sandbox="allow-same-origin" srcDoc={previewHtml} />
+              <iframe ref={frameRef} className="rb-preview-frame" title="Report preview" sandbox="allow-same-origin allow-modals" srcDoc={previewHtml} />
             ) : (
-              <p className="rb-muted">Choose Preview to see the report as it will be exported. The preview, the PDF and the Word file come from the same request.</p>
+              <p className="rb-muted">Choose Preview to see the report as it will be exported. The preview and the HTML, Word, PowerPoint and PDF files come from the same request, with the saved commentary.</p>
             )}
           </section>
         </div>

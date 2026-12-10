@@ -65,6 +65,20 @@ describe('RunExecutionDetails load timeline', () => {
     expect(captured.exportRows.filter(row => 'vusers' in row).map(row => [row.second, row.vusers])).toEqual([[2, 1], [12, 2]])
   })
 
+  it('wraps its report cards in the page frame when given one', async () => {
+    const frame = vi.fn((block: string, node: ReactNode) => <div data-frame={block}>{node}</div>)
+    const report = { targets: [{ host: 'api.example.test', port: 443, protocol: 'HTTPS', requests: 10, share_pct: 100 }] } as unknown as RunArchiveReport
+    await act(async () => root.render(<RunExecutionDetails test={run} report={report} history={[]} manifestModel={manifestModel} frame={frame} />))
+    expect(frame.mock.calls.map(call => call[0])).toEqual(['card.planned_observed_load', 'card.targets', 'card.setup'])
+    expect(container.querySelector('[data-frame="card.planned_observed_load"] [aria-label="Execution load timeline"]')).not.toBeNull()
+    expect(container.querySelector('[data-frame="card.targets"] [aria-label="Targets"]')).not.toBeNull()
+    expect(container.querySelector('[data-frame="card.setup"] [aria-label="Execution groups"]')).not.toBeNull()
+    // Without targets the card (and its frame) is left out.
+    frame.mockClear()
+    await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={manifestModel} frame={frame} />))
+    expect(frame.mock.calls.map(call => call[0])).toEqual(['card.planned_observed_load', 'card.setup'])
+  })
+
   it('still draws and exports the plan when no samples were retained', async () => {
     await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={manifestModel} />))
 

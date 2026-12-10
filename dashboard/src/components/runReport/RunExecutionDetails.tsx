@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import TelemetryPolicy from '../TelemetryPolicy'
 import RunInputsSummary from '../RunInputsSummary'
 import TelemetryAcceptanceVerdict from '../TelemetryAcceptanceVerdict'
@@ -6,10 +6,12 @@ import { TelemetryPolicySegmentList } from '../TelemetryPolicySegments'
 import SeriesChartExport from "../SeriesChartExport"
 import LoadPlanChart from '../LoadPlanChart'
 import { LOAD_PLAN_COLORS } from '../loadPlanSteps'
-import type { MetricsHistoryPoint, RunArchiveReport, TestRunManifest, TestRunManifestScript, TestSummary } from '../../types'
+import type { MetricsHistoryPoint, RunArchiveReport, TestRunManifest, TestSummary } from '../../types'
 import type { useExecutionTestManifest } from '../useExecutionTestManifest'
 import { executionFacts, executionLoadPlan, executionLoadPoints, executionObservedLoad, executionPauses, recordedNumber, recordedTime } from './executionPresentation'
-import { reportTime, reportTimeZone } from './metricVocabulary'
+import { reportTimeZone } from './metricVocabulary'
+import { runTime, scriptRevisionText } from './runSetupModel'
+import type { CardFrame } from './blocks/cardFrame'
 import { OTHER_TARGETS, reportTargets, targetLabel } from './reportTargetsModel'
 import { formatNumber, formatPct } from './runReportModel'
 import { formatTimeLong } from '../../utils/timeUtils'
@@ -22,12 +24,6 @@ import { formatGroupInitialization } from '../testExecutionScenarioModel'
 import EmptyState from '../ux/EmptyState'
 import LoadingState from '../ux/LoadingState'
 import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
-
-/** A recorded run time in the viewer's zone. The zone is not repeated here: the card names it once. */
-function runTime(value?: string): string {
-  const time = recordedTime(value)
-  return time === undefined ? 'Not recorded' : reportTime(time, 'cell')
-}
 
 /** Names the zone of a card's run times once, as of the first one recorded. */
 function RunTimeZoneNote({ times, imported = false }: { times: (string | undefined)[]; imported?: boolean }) {
@@ -103,13 +99,6 @@ export function ReportTargetsCard({ report }: { report: RunArchiveReport | null 
   </section>
 }
 
-/** The saved script content a group ran: its authored version and when it was saved. */
-function scriptRevisionText(script: TestRunManifestScript | undefined): string {
-  if (!script?.script_version && !script?.script_saved_at) return 'Not recorded'
-  const version = script.script_version ? `Version ${script.script_version}` : 'Unversioned'
-  return script.script_saved_at ? `${version}, saved ${runTime(script.script_saved_at)}` : version
-}
-
 interface Props {
   test: TestSummary
   report: RunArchiveReport | null
@@ -124,6 +113,11 @@ interface Props {
   onEditScript?: (scriptId: string, projectId?: string, returnTo?: string) => void
   onOpenScenario?: (scenarioId: string, projectId?: string, returnTo?: string) => void
   manifestModel: ReturnType<typeof useExecutionTestManifest>
+  /**
+   * Wraps the report cards drawn here (planned and observed load, targets,
+   * setup) in the page's "Add to report" frame. Omitted, they draw as before.
+   */
+  frame?: CardFrame
 }
 
 const COLLAPSED_EVENT_LIMIT = 12
@@ -142,6 +136,7 @@ export default function RunExecutionDetails({
   onEditScript,
   onOpenScenario,
   manifestModel,
+  frame,
 }: Props) {
   const { manifest, manifestError, manifestLoading, reloadManifest } = manifestModel
   const [showAllEvents, setShowAllEvents] = useState(false)
@@ -200,11 +195,13 @@ export default function RunExecutionDetails({
     : pausedSeconds >= 1 && test.termination_mode !== 'iterations'
       ? ` The run was paused for ${formatTimeLong(Math.round(pausedSeconds))} and made it up, but its retained events do not say when, so the plan is drawn without the pause.`
       : ''
+  const framed = (block: Parameters<CardFrame>[0], node: ReactNode, unavailable: boolean) => frame ? frame(block, node, { unavailable }) : node
+  const hasTargets = reportTargets(report).length > 0
   return <>
     {!evidenceOnly && <>
       <p className="run-report-muted">Read-only execution record. {facts.immutable ? 'Original configuration is preserved.' : 'Configured values come from a mutable retained record; the original plan is unverified.'} Execution completion and acceptance are assessed separately.</p>
       {!hideFacts && <RunExecutionFacts test={test} report={report} manifest={manifest} />}
-      <section className="run-report-panel" aria-label="Execution load timeline">
+      {framed('card.planned_observed_load', <section className="run-report-panel" aria-label="Execution load timeline">
         <h2>Planned and observed load</h2>
         <p>The plan is the engine's schedule for {facts.immutable ? 'the preserved configuration' : 'the retained configuration, which may reflect later changes'}: {recordedNumber(facts.vusers)} VUsers, started and stopped as each group ramps. Observed samples cover only the captured intervals.{pauseNote}</p>
         {historyLoading && <LoadingState what="captured load history" inline />}
@@ -223,9 +220,9 @@ export default function RunExecutionDetails({
           </SeriesChartExport>
         </div>}
         {!historyLoading && !historyError && observed.length === 0 && <EmptyState compact title="No interval history was retained." hint="Planned workload completion cannot be inferred from the final controller sample." />}
-      </section>
-      <ReportTargetsCard report={report} />
-      <section className="run-report-panel" aria-label="Execution groups">
+      </section>, plan.points.length === 0 && observed.length === 0)}
+      {hasTargets && framed('card.targets', <ReportTargetsCard report={report} />, false)}
+      {framed('card.setup', <section className="run-report-panel" aria-label="Execution groups">
         <h2>Groups and configuration</h2>
         <p>{facts.immutable ? 'Configuration preserved in the immutable run manifest.' : 'Configuration from the retained test record. It may reflect later changes; the original plan is unverified.'}</p>
         {test.scenario_id && (
@@ -281,7 +278,7 @@ export default function RunExecutionDetails({
             </td>
           </tr>)}</tbody>
         </table></div> : <EmptyState compact title="No group configuration was retained." />}
-      </section>
+      </section>, false)}
       <RunInputsSummary inputs={manifest?.inputs} loading={manifestLoading} currentHash={currentHash} />
       {manifest?.continue_on_error && (
         <section className="run-report-panel" aria-label="Continue on error policy" data-help-topic="continue-on-error">

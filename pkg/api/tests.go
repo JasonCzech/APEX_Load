@@ -1762,6 +1762,19 @@ func (tr *TestRunner) GetRunArchive(id string) (*storage.RunArchiveRecord, bool)
 }
 
 func (tr *TestRunner) GetRunArchiveContext(ctx context.Context, id string) (*storage.RunArchiveRecord, bool) {
+	record, ok, _ := tr.LookupRunArchiveContext(ctx, id)
+	return record, ok
+}
+
+// LookupRunArchiveContext is GetRunArchiveContext that also tells a lookup
+// that failed from a run without a readable archive. A nil error with no
+// record is an absent archive, or one that cannot be served (its record or
+// test row is missing or does not decode, or its manifest is missing, corrupt
+// or bound to another run). A non-nil error is a failure that may pass when
+// retried: a store read the driver, connection or a busy database failed
+// (storedRecordUnreadable), or any archive read failure not known to be
+// permanent (isTransientArchiveError).
+func (tr *TestRunner) LookupRunArchiveContext(ctx context.Context, id string) (*storage.RunArchiveRecord, bool, error) {
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	record, ok := tr.archives[id]
@@ -1771,13 +1784,14 @@ func (tr *TestRunner) GetRunArchiveContext(ctx context.Context, id string) (*sto
 	// and scheduled this cached version for retirement. Re-read shared storage on
 	// every request so this replica cannot serve an indefinitely stale URI.
 	if ok && tr.leadership == nil {
-		return cloned, true
+		return cloned, true, nil
 	}
 	record, ok, err := tr.loadRunArchiveFromStore(id)
-	if err != nil {
-		return nil, false
+	if err != nil && !storedRecordUnreadable(err) {
+		return nil, false, markRunArchiveLookupTransient(fmt.Errorf("read run archive record: %w", err))
 	}
-	if !ok {
+	if err != nil || !ok {
+		// No record, or a row that does not decode: no archive to serve.
 		tr.mu.Lock()
 		delete(tr.archives, id)
 		if test, exists := tr.tests[id]; exists {
@@ -1785,11 +1799,11 @@ func (tr *TestRunner) GetRunArchiveContext(ctx context.Context, id string) (*sto
 		}
 		tr.mu.Unlock()
 		tr.archiveReadCaches().forgetRunArchiveCache(id)
-		return nil, false
+		return nil, false, nil
 	}
-	if !runArchiveRecordAvailableContext(ctx, record) {
+	if err := runArchiveRecordAvailability(ctx, record); err != nil {
 		tr.forgetCachedRunArchive(id)
-		return nil, false
+		return nil, false, transientArchiveErrorOrNil(err)
 	}
 	// The archive catalog is keyed only by test ID. On an HA follower, an ID may
 	// have been deleted/recreated by a peer while this replica still holds the old
@@ -1800,13 +1814,18 @@ func (tr *TestRunner) GetRunArchiveContext(ctx context.Context, id string) (*sto
 		durable, loadErr := tr.testStore.GetTest(id)
 		if loadErr != nil || durable == nil {
 			tr.forgetCachedRunArchive(id)
-			return nil, false
+			if loadErr != nil && !storedRecordUnreadable(loadErr) {
+				return nil, false, markRunArchiveLookupTransient(fmt.Errorf("read archived test record: %w", loadErr))
+			}
+			// The test row is gone or does not decode: nothing binds the
+			// archive to this run.
+			return nil, false, nil
 		}
 		durableArchiveTest = durable
 		manifest, manifestErr := tr.archiveReadCaches().cachedRunArchiveManifest(record)
 		if manifestErr != nil || !runArchiveManifestMatchesStoredTest(manifest, durable, tr.testStore) {
 			tr.forgetCachedRunArchive(id)
-			return nil, false
+			return nil, false, transientArchiveErrorOrNil(manifestErr)
 		}
 	}
 	tr.mu.Lock()
@@ -1815,7 +1834,7 @@ func (tr *TestRunner) GetRunArchiveContext(ctx context.Context, id string) (*sto
 		test.Archive = record
 	}
 	tr.mu.Unlock()
-	return cloneRunArchiveRecord(record), true
+	return cloneRunArchiveRecord(record), true, nil
 }
 
 func (tr *TestRunner) forgetCachedRunArchive(id string) {
@@ -1884,19 +1903,26 @@ func runArchiveRecordAvailable(record *storage.RunArchiveRecord) bool {
 }
 
 func runArchiveRecordAvailableContext(ctx context.Context, record *storage.RunArchiveRecord) bool {
+	return runArchiveRecordAvailability(ctx, record) == nil
+}
+
+// runArchiveRecordAvailability is why a run archive record cannot be read
+// (nil when it can): its archive does not materialize, or its manifest does
+// not load.
+func runArchiveRecordAvailability(ctx context.Context, record *storage.RunArchiveRecord) error {
 	if record == nil {
-		return false
+		return runArchiveUnreadableErrorf("run archive record is required")
 	}
 	if archiveRecordBackend(record) == archiveBackendFilesystem && strings.TrimSpace(record.ManifestPath) == "" {
-		return false
+		return runArchiveUnreadableErrorf("run archive record has no manifest path")
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return false
+		return err
 	}
 	defer lease.Release()
 	_, err = loadRunArchiveManifestFromRecord(record)
-	return err == nil
+	return err
 }
 
 func (tr *TestRunner) GetRunArchiveManifest(id string) (*RunArchiveManifest, error) {

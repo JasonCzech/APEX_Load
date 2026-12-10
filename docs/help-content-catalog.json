@@ -175,6 +175,14 @@
     ]
   },
   {
+    "id": "report-builder",
+    "area": "user-guide",
+    "title": "Report builder & exports",
+    "path": "docs/REPORT_BUILDER_GUIDE.md",
+    "group": "Core workflows",
+    "owner": "APEX Load maintainers"
+  },
+  {
     "id": "browser-intelligence",
     "area": "user-guide",
     "title": "Browser intelligence workflows",

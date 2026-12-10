@@ -194,7 +194,8 @@ func (c *boundedArchiveCache[T]) completeLoad(key string, call *boundedArchiveCa
 		defer func() {
 			if recover() != nil {
 				call.value = nil
-				call.err = errors.New("archive cache load failed")
+				// The same archive panics the same loader again: permanent.
+				call.err = markRunArchiveUnreadable(errors.New("archive cache load failed"))
 				cacheEligible = false
 			}
 		}()
@@ -381,13 +382,14 @@ func cloneRunArchiveReport(report *RunArchiveReport) (*RunArchiveReport, error) 
 	if report == nil {
 		return nil, nil
 	}
+	// The report alone decides whether it round-trips.
 	data, err := json.Marshal(report)
 	if err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	var cloned RunArchiveReport
 	if err := json.Unmarshal(data, &cloned); err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	return &cloned, nil
 }
@@ -412,13 +414,14 @@ func cloneRunArchiveManifest(manifest *RunArchiveManifest) (*RunArchiveManifest,
 	if manifest == nil {
 		return nil, nil
 	}
+	// The manifest alone decides whether it round-trips.
 	data, err := json.Marshal(manifest)
 	if err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	var cloned RunArchiveManifest
 	if err := json.Unmarshal(data, &cloned); err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	return &cloned, nil
 }

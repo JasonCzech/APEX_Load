@@ -220,7 +220,7 @@ adjusting the assertion to match observed behavior.
 | | |
 |---|---|
 | Route | `#/report/{testId}?lens=executive\|engineer\|audit` |
-| Components | `RunReportPage.tsx`, `ReportCharts.tsx` |
+| Components | `RunReportPage.tsx`, `ReportBuilder.tsx` |
 | API | `GET .../report`, `.../archive/analysis`, `.../archive/transactions` |
 
 Assert all three lenses render and that headline numbers agree across them — the same run reported

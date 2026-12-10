@@ -43,7 +43,7 @@ export default function ReportBlockFrame({ testId, block, label, getView, unavai
   return (
     <div className="report-block-frame" data-report-block={block}>
       {!hidden && (
-        <div className="report-block-frame-actions">
+        <div className="report-block-frame-actions" data-help-topic="add-to-report">
           <button
             type="button"
             className="btn btn-ghost btn-sm"

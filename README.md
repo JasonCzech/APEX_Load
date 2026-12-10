@@ -410,6 +410,7 @@ Additional `run` flags: `--junit` (write a JUnit XML report), `--timeout` (API r
 |---------|---------|
 | `run` | Execute a performance test locally or via `--api` |
 | `ci` | Run a CI performance gate locally or through a controller |
+| `report` | Export a finished run's report rendered on the controller (`apexctl report export <run> --definition <id or name> --format html\|pdf\|docx\|pptx\|csv`); dashboard cards with no server rendering are named on standard error. `apexctl report definitions --project <id>` lists the definitions |
 | `brief` | Print a finished run's agent brief: verdict, blocking flag, reason codes and ranked findings as JSON, Markdown or CTRF (exits 1 when blocking; see [docs/contracts/agent-v1](docs/contracts/agent-v1/README.md)) |
 | `script` | Validate or explain a JSON DSL script |
 | `status` | Print a test's current status and SLA verdict (exits 1 on breach/failure) |

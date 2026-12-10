@@ -31,42 +31,76 @@ const (
 // compared, and why. An entry without a reason, or for a card that has no
 // fallback, fails the test.
 var reportParityAllowList = map[string]string{
-	// Registered cards whose fallback is deliberately coarser (§EX5.5).
-	"card.timeline": "coarser fallback: the graphs section's CSV is a pointer to the summary_timeline rows, not the lane statistics the snapshot tabulates; the shaded windows themselves are one server list (EX5.3)",
-	// Cards the dashboard registry does not capture yet (EX6.1 adopts them);
-	// until then they always render their fallback, so there is nothing to drift.
-	"card.group_breakdown":       "not captured yet (EX6.1): always renders its fallback section",
-	"card.time_anatomy":          "not captured yet (EX6.1): always renders its fallback section",
-	"card.network_phases":        "not captured yet (EX6.1): always renders its fallback section",
-	"card.resource_peaks":        "not captured yet (EX6.1): always renders its fallback section",
-	"card.error_patterns":        "not captured yet (EX6.1): always renders its fallback section",
-	"card.findings":              "not captured yet (EX6.1): always renders its fallback section",
-	"card.root_cause":            "not captured yet (EX6.1): always renders its fallback section",
-	"card.soap_breakdown":        "not captured yet (EX6.1): always renders its fallback section",
-	"card.llm":                   "not captured yet (EX6.1): always renders its fallback section",
-	"card.browser":               "not captured yet (EX6.1): always renders its fallback section",
-	"card.browser_findings":      "not captured yet (EX6.1): always renders its fallback section",
-	"card.interaction_map":       "not captured yet (EX6.1): always renders its fallback section",
-	"card.journey_risk":          "not captured yet (EX6.1): always renders its fallback section",
-	"card.imported_dashboards":   "not captured yet (EX6.1): always renders its fallback section",
-	"card.planned_observed_load": "not captured yet (EX6.1): always renders its fallback section",
-	"card.setup":                 "not captured yet (EX6.1): always renders its fallback section",
-	"card.sla_margin":            "not captured yet (EX6.1): always renders its fallback section",
-	"card.scalability":           "not captured yet (EX6.1): always renders its fallback section",
-	"card.anatomy_stack":         "not captured yet (EX6.1): always renders its fallback section",
-	"card.connection":            "not captured yet (EX6.1): always renders its fallback section",
-	"card.payload":               "not captured yet (EX6.1): always renders its fallback section",
-	"card.errors_timeline":       "not captured yet (EX6.1): always renders its fallback section",
-	"card.errors_state":          "not captured yet (EX6.1): always renders its fallback section",
-	"card.system_under_test":     "not captured yet (EX6.1): always renders its fallback section",
-	"card.targets":               "not captured yet (EX6.1): always renders its fallback section",
+	// Registered cards whose fallback is deliberately coarser (§EX5.5) or of
+	// another shape; each reason says what differs.
+	"card.timeline":                "coarser fallback: the graphs section's CSV is a pointer to the summary_timeline rows, not the lane statistics the snapshot tabulates; the shaded windows themselves are one server list (EX5.3)",
+	"card.errors_timeline":         "coarser fallback: the graphs section's CSV is a pointer to the summary_timeline rows; the card is the timeline's error lanes (one figure per lane) and their window summary (min, mean, max and samples per series)",
+	"card.phases_timeline":         "coarser fallback: the phases_timeline CSV writes each phase's average and peak interval over every request; the card's window summary is min, mean, max and samples per drawn series of the page's population history, scoped to the view's transactions, which the section does not apply",
+	"card.infrastructure_timeline": "coarser fallback: the infrastructure_timeline CSV writes each resource series' average and peak over the generators' samples merged per second; the card's window summary is min, mean, max and samples per drawn lane series of the page's merged history",
+	"card.latency_distribution":    "coarser fallback: the latency_distribution CSV writes fixed percentiles (P50–P99.9) with sample and error counts; the card's table is the view's histogram bins, over-time columns or full percentile curve, read through GET …/latency-distribution, and the parity fixtures hold no archived interval distributions to feed either side",
+	"card.time_anatomy":            "coarser fallback: the time_anatomy CSV writes each transaction's instances, P95 and tail deltas by component; the card's main table is one transaction's request-by-request breakdown at the chosen statistic (start offsets, per-phase times, status), with its Duration P50 and biggest-contributor requests, none of which the CSV carries",
+	"card.anatomy_stack":           "coarser fallback: the time_anatomy CSV has no per-phase times per transaction; the card tabulates each transaction's phase segments (DNS through download, in parallel) for the average and for the median and tail bands",
+	"card.connection":              "coarser fallback: the network_phases CSV has no connection reuse counts (new, reused, unknown) or new-connection setup cost; the card reads them from the time anatomy, and only its HTTP-versions share overlaps the CSV's version mix (compared on card.network_phases)",
+	"card.payload":                 "coarser fallback: the soap section's CSV carries SOAP operations and fault codes, no message sizes; the card is the request, response and envelope-overhead size series from soap_payload_timeline (average, least, most, intervals)",
+	"card.errors_state":            "coarser fallback: the errors CSV writes one row per error pattern; the card's facts are each population's error count of its total and the SOAP fault total, which the CSV does not carry (the patterns themselves are compared on card.error_patterns)",
+	"card.findings":                "coarser fallback: the card ranks the page's findings (the verdict's own SLA sentences, metric SLAs, the top error pattern, rule-based insights and analyst findings; rankFindings) into one list with severity and source; the insights and root_cause CSVs write the rule-based insights with their evidence and the report's ReportFinding rows separately, unranked",
+	"card.root_cause":              "coarser fallback: the card is the presented RCA assessment the page fetches (hypotheses with what would disprove each, contradicting evidence, anomalies with onset and recovery); the rca CSV writes the report's analysis summary (outcome, confidence, validity, revision) and its hypotheses without the anomalies",
+	"card.llm":                     "coarser fallback: the card's facts come from the panel's resolved summary (E2E P50/P99, prompt, output, reasoning and cached tokens, cache hit ratio, refusals, stalls, latency decomposition) and its breakdown tables; the llm_performance CSV writes request counts, goodput and rates and TTFT/TPOT/ITL/E2E percentiles of report.llm only",
+	"card.browser":                 "coarser fallback: the browser CSV writes the legacy summary's averages (samples, FCP, LCP, CLS, INP) and the cold/warm iterations; the card adds TTFB, long tasks, blocking resources, browser CPU and memory, the device/engine/group p75 comparison of the document evidence and the engine, platform and device rollups",
+	"card.browser_findings":        "coarser fallback: the card is the score the page fetches under the pinned policy (score, coverage, per-metric weight, p75, component and contribution, worst documents); the browser_findings CSV writes each finding's title, state, severity, observed and baseline receipts without the score's metric breakdown",
+	"card.interaction_map":         "coarser fallback: the interaction_map CSV writes each pattern and heatmap as text (kind, route, action, count; route, layout, viewport, cells); the card adds gesture coverage facts (recorded, mapped, dropped, qualifying), pointer and keyboard gesture counts per heatmap and the keyboard targets table",
+	"card.journey_risk":            "coarser fallback: the card is the journey accounting the page fetches (GET …/archive/journeys) with each journey's weight, step failures and example attempts and the weighted failure and step risk indices; the journey_risk CSV writes per-journey eligible, completed, failed, aborted, skipped, censored and failure rate only",
+	"card.imported_dashboards":     "coarser fallback: the dashboard_panels CSV writes each panel's value or series count with min, avg and max; the card reads the panels' graphs through the page's call and tabulates kind, thresholds and each series' latest value and time",
+	"card.system_under_test":       "coarser fallback: the card states the system-under-test band (observed or why not, monitor evidence counts by source, monitor pack states with reasons); the dashboard_panels CSV writes only the imported Grafana panels' values",
+	"card.setup":                   "coarser fallback: the test_setup CSV writes the environment, scenario revision and name, script and generator versions and live tables; the card's facts (configured duration, elapsed, VUsers, observed peak, provenance) and its per-group script, VUser, ramp and continue-on-error tables come from the test and its manifest",
+	"card.planned_observed_load":   "coarser fallback: the test_setup CSV has no load plan; the card compares the scheduled VUser plan phase by phase with the observed VUsers (planned and observed peaks, per-phase observed min and max)",
 }
 
-// reportParityColumnAllowList names snapshot columns with no CSV
-// counterpart in the card's fallback section, and why.
+// reportParityColumnAllowList names the parts of a compared card's snapshot
+// with no CSV counterpart in its fallback section, and why: a column label,
+// "fact: <label>", "table: <caption>", "row: <first cell>", or (SLA margin)
+// "<column> (<criterion>)".
 var reportParityColumnAllowList = map[string]map[string]string{
+	"card.group_breakdown": {
+		"fact: Peak throughput":       "a KPI tile the card repeats; compared with the kpis section by card.kpi_scorecard",
+		"fact: Peak VUsers":           "a KPI tile the card repeats; compared with the kpis section by card.kpi_scorecard",
+		"fact: Throughput / target":   "a KPI tile the card repeats; compared with the kpis section by card.kpi_scorecard",
+		"Run average throughput (/s)": "the actions CSV carries each row's peak_tps, not its run-average rate",
+		"row: Whole run":              "the population's whole-run totals; compared with the kpis section by card.kpi_scorecard",
+	},
 	"card.sla_scoreboard": {
 		"Avg response time (ms)": "the sla_detail CSV carries the distribution (min, P50–P99, max) but no mean; the mean is in the actions section's rows",
+	},
+	"card.error_patterns": {
+		"First seen":  "the errors CSV writes each pattern's count, sample and actions, not when it was first and last seen",
+		"Latest seen": "the errors CSV writes each pattern's count, sample and actions, not when it was first and last seen",
+		"Snapshot":    "the errors CSV does not say whether a pattern kept an error snapshot",
+	},
+	"card.resource_peaks": {
+		"fact: Disk write":          "the resources CSV writes CPU, memory and network peaks only; disk write is not among them",
+		"table: Load generator UDP": "the resources CSV writes the four peaks only; the host-network rows are in the network_phases section's CSV",
+		"table: HTTP/3 preflight":   "the resources CSV writes the four peaks only; the HTTP/3 preflight rows are in the network_phases section's CSV",
+	},
+	"card.network_phases": {
+		"fact: Download":          "the time anatomy's request-weighted download average; the network summary the CSV writes has no download phase",
+		"fact: No TTFB (unsplit)": "the time anatomy's request-weighted unsplit average; the network summary the CSV writes has no such phase",
+	},
+	"card.soap_breakdown": {
+		"table: Fault categories":                  "the soap CSV writes fault codes, not fault categories",
+		"table: SOAP fault trend (minute buckets)": "the soap CSV has no fault timeline",
+	},
+	"card.sla_margin": {
+		"Limit (Error rate)": "the error-rate limit is the run's goal (max_error_pct), which the sla_detail CSV does not repeat per row",
+		"Margin":             "derived from the measured value and the limit, both compared",
+		"Status":             "judges one criterion; the CSV's result judges the row as a whole (P95 and error rate together)",
+		"fact: Failed":       "a tally of the Status column",
+		"fact: Near limit":   "a tally of the Status column",
+		"fact: Passed":       "a tally of the Status column",
+		"fact: Not observed": "a tally of the Status column",
+	},
+	"card.load_impact": {
+		"row: Telemetry intervals":  "the load_impact CSV writes each metric's mean per load, not how many intervals each load had",
+		"fact: Telemetry intervals": "the load_impact CSV writes each metric's mean per load, not the interval count",
 	},
 }
 
@@ -85,6 +119,9 @@ type blockParitySnapshot struct {
 	Facts      []SnapshotFact `json:"facts,omitempty"`
 	Columns    []string       `json:"columns,omitempty"`
 	Rows       [][]string     `json:"rows,omitempty"`
+	// Tables are every table of the snapshot, for the cards compared table
+	// by table (report_parity_cards_test.go).
+	Tables []blockParityTable `json:"tables,omitempty"`
 	// Sustained and Raw are the run-shape strip's and the timeline's breach
 	// windows the browser finds in the interval summaries, [start_ms, end_ms].
 	Metric    string     `json:"metric,omitempty"`
@@ -245,6 +282,24 @@ func TestCardSnapshotsMatchSectionCSV(t *testing.T) {
 				compareSLAScoreboardParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
 			case "card.run_shape":
 				compareRunShapeParity(t, c, snapshot)
+			case "card.targets":
+				compareTargetsParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.error_patterns":
+				compareErrorPatternsParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.resource_peaks":
+				compareResourcePeaksParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.network_phases":
+				compareNetworkPhasesParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.soap_breakdown":
+				compareSOAPBreakdownParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.sla_margin":
+				compareSLAMarginParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.scalability":
+				compareScalabilityParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.group_breakdown":
+				compareGroupBreakdownParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.load_impact":
+				compareLoadImpactParity(t, c, snapshot, parityCSVRows(t, parityReportWithSeries(c), block, snapshot.Population))
 			default:
 				t.Errorf("%s has a golden snapshot but no comparison here: add one", id)
 			}
@@ -333,7 +388,7 @@ func parityNumber(display string) (value float64, decimals int, ok bool) {
 	// A note after the value ("(+12 ms vs baseline)", a goal's attainment) is not the value.
 	display, _, _ = strings.Cut(display, " (")
 	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(display), "≈"))
-	for _, unit := range []string{" /s", " ms", "%"} {
+	for _, unit := range []string{" KB/s", " MB", " /s", " ms", "%"} {
 		text = strings.TrimSuffix(text, unit)
 	}
 	text = strings.ReplaceAll(strings.TrimSpace(text), ",", "")

@@ -1395,6 +1395,198 @@ func sanitizeDatasetCLIFileSegment(raw string) string {
 	return out
 }
 
+// ReportDefinitionSummary is the part of a report definition the CLI reads
+// from GET /api/v1/reports/definitions.
+type ReportDefinitionSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	BaseProfile string `json:"base_profile"`
+	Blocks      []struct {
+		Block  string `json:"block"`
+		Hidden bool   `json:"hidden,omitempty"`
+	} `json:"blocks"`
+	// Kind is set by the CLI: built-in, or template for a project's saved
+	// template (with its Revision).
+	Kind     string `json:"kind"`
+	Revision int64  `json:"revision,omitempty"`
+}
+
+// Report definition kinds.
+const (
+	reportDefinitionKindBuiltin  = "built-in"
+	reportDefinitionKindTemplate = "template"
+)
+
+// reportDefinitionList is the definitions a project can export with: the
+// built-ins, then the project's templates, merged into one list.
+type reportDefinitionList struct {
+	Definitions    []ReportDefinitionSummary `json:"definitions"`
+	CatalogVersion string                    `json:"catalog_version"`
+}
+
+// reportDefinitionsResponse is the definitions route's response: the
+// built-ins under definitions, each project template under templates
+// wrapping its definition.
+type reportDefinitionsResponse struct {
+	Definitions []ReportDefinitionSummary `json:"definitions"`
+	Templates   []struct {
+		Definition ReportDefinitionSummary `json:"definition"`
+		Revision   int64                   `json:"revision"`
+	} `json:"templates"`
+	CatalogVersion string `json:"catalog_version"`
+}
+
+// ListReportDefinitions lists a project's report definitions: the built-ins
+// and the project's templates.
+func (c *ApiClient) ListReportDefinitions(ctx context.Context, projectID string) (*reportDefinitionList, error) {
+	path := "/api/v1/reports/definitions?" + url.Values{"project_id": {projectID}}.Encode()
+	resp, err := c.doContext(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &controllerHTTPStatusError{operation: "list report definitions", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
+	}
+	var response reportDefinitionsResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&response); err != nil {
+		return nil, fmt.Errorf("controller returned unreadable report definitions: %w", err)
+	}
+	list := reportDefinitionList{CatalogVersion: response.CatalogVersion, Definitions: make([]ReportDefinitionSummary, 0, len(response.Definitions)+len(response.Templates))}
+	for _, definition := range response.Definitions {
+		definition.Kind, definition.Revision = reportDefinitionKindBuiltin, 0
+		list.Definitions = append(list.Definitions, definition)
+	}
+	for _, template := range response.Templates {
+		definition := template.Definition
+		definition.Kind, definition.Revision = reportDefinitionKindTemplate, template.Revision
+		list.Definitions = append(list.Definitions, definition)
+	}
+	return &list, nil
+}
+
+// reportExportMaxBytes bounds a downloaded report (the controller's own
+// response cap).
+const reportExportMaxBytes = 64 << 20
+
+// reportExportResult is a downloaded report.
+type reportExportResult struct {
+	Body []byte
+	// Filename is the controller's attachment name, if it sent one.
+	Filename string
+	// NotCaptured names the blocks the document lists as not captured;
+	// NotCapturedKnown is false when the controller sent no
+	// X-Report-Not-Captured header (a render without a definition, or an
+	// older controller).
+	NotCaptured      []string
+	NotCapturedKnown bool
+}
+
+// reportExportMaxAttempts bounds the requests one export makes while the
+// controller answers 429 (its compose slots are busy). The caller's
+// deadline bounds the time: a retry is sent only while the deadline leaves
+// the wait plus reportExportRenderMargin, so the controller is not asked to
+// render a report the client will abandon.
+const reportExportMaxAttempts = 100
+
+// reportExportRenderMargin is the time a retry must still have for the
+// render once its wait is over.
+const reportExportRenderMargin = 30 * time.Second
+
+// reportExportBusyDelay bounds one wait between them: the Retry-After the
+// controller sent (reportExportDefaultBusyDelay when it sent none), at most
+// this.
+const (
+	reportExportBusyDelay        = 30 * time.Second
+	reportExportDefaultBusyDelay = 2 * time.Second
+)
+
+// reportExportWait waits between export attempts; tests replace it.
+var reportExportWait = waitForContext
+
+// reportExportRetryDelay is the wait before retrying a 429: the controller's
+// Retry-After (seconds or an HTTP date), bounded by reportExportBusyDelay. A
+// missing, unreadable, zero, negative or past value waits
+// reportExportDefaultBusyDelay, so retries never run back to back.
+func reportExportRetryDelay(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return reportExportDefaultBusyDelay
+	}
+	delay := parseCIRetryAfter(header, now)
+	if delay <= 0 {
+		return reportExportDefaultBusyDelay
+	}
+	return min(delay, reportExportBusyDelay)
+}
+
+// ExportReport downloads a rendered report from path (a GET report route
+// with its query). A 429 (the controller is composing other reports, or
+// this caller's other export) is retried after its Retry-After, up to
+// reportExportMaxAttempts and while ctx's deadline leaves room for the wait
+// and the render (reportExportRenderMargin).
+func (c *ApiClient) ExportReport(ctx context.Context, path string) (*reportExportResult, error) {
+	var resp *http.Response
+	for attempt := 1; ; attempt++ {
+		var err error
+		resp, err = c.doStreamContext(ctx, http.MethodGet, path, nil, "")
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || attempt >= reportExportMaxAttempts {
+			break
+		}
+		delay := reportExportRetryDelay(resp.Header.Get("Retry-After"), c.now())
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay+reportExportRenderMargin {
+			break
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if err := reportExportWait(ctx, delay); err != nil {
+			return nil, err
+		}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &controllerHTTPStatusError{operation: "export report", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, reportExportMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("download report: %w", err)
+	}
+	if len(body) > reportExportMaxBytes {
+		return nil, errors.New("the report exceeds 64 MiB")
+	}
+	result := &reportExportResult{Body: body, Filename: parseAttachmentFilename(resp.Header.Get("Content-Disposition"))}
+	if values, ok := resp.Header[http.CanonicalHeaderKey("X-Report-Not-Captured")]; ok {
+		result.NotCapturedKnown = true
+		result.NotCaptured = decodeReportNotCaptured(strings.Join(values, ","))
+	}
+	return result, nil
+}
+
+// decodeReportNotCaptured reads the X-Report-Not-Captured header: a
+// comma-separated list of percent-encoded labels.
+func decodeReportNotCaptured(value string) []string {
+	var labels []string
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		// Each label is percent-encoded as a URI component (a space is
+		// %20, a literal "+" stays "+"), so it is path-unescaped.
+		label, err := url.PathUnescape(part)
+		if err != nil {
+			label = part
+		}
+		labels = append(labels, label)
+	}
+	return labels
+}
+
 // now is the client's clock; tests replace it through nowFunc.
 func (c *ApiClient) now() time.Time {
 	if c.nowFunc != nil {

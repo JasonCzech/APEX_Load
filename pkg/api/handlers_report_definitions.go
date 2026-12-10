@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -174,16 +176,39 @@ func (s *Server) handleCreateReportDefinition(w http.ResponseWriter, r *http.Req
 // revision. A built-in id is read-only (403); a template of another project
 // is not found (404).
 //
+// definition.auto (run-end outputs) is kept as stored when the body leaves
+// it out, so an editor that does not know it never clears it; an explicit
+// "auto": null, or an auto that generates nothing ({}), clears it. Values
+// stored before the run-end formats were narrowed are normalized rather than
+// refused: a format the server no longer renders is dropped when the stored
+// template already had it, and an on_run_end left with nothing to generate
+// (as stored) is turned off. A new unsupported value is still a 400.
+//
 // OpenAPI-Responses: 400, 403, 404, 409, 413, 500, 503
 func (s *Server) handleUpdateReportDefinition(w http.ResponseWriter, r *http.Request) {
 	current, store, ok := s.loadReportTemplateForWrite(w, r)
 	if !ok {
 		return
 	}
+	var body bytes.Buffer
+	if r.Body != nil {
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(r.Body, &body), r.Body}
+	}
 	var request ReportTemplateUpdateRequest
 	if !decodeStrictReportJSON(w, r, &request) {
 		return
 	}
+	var storedAuto *ReportDefinitionAuto
+	if stored, err := reportTemplateFromStored(current); err == nil {
+		storedAuto = stored.Definition.Auto
+	}
+	if !reportTemplateUpdateSendsAuto(body.Bytes()) {
+		request.Definition.Auto = storedAuto
+	}
+	request.Definition.Auto = reconcileStoredReportAuto(request.Definition.Auto, storedAuto)
 	if request.ExpectedRevision <= 0 {
 		writeError(w, http.StatusBadRequest, "expected_revision is required")
 		return
@@ -200,6 +225,9 @@ func (s *Server) handleUpdateReportDefinition(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid report template: "+err.Error())
 		return
+	}
+	if auto := normalized.Auto; auto != nil && !auto.OnRunEnd && len(auto.Formats) == 0 && !auto.Confluence {
+		normalized.Auto = nil
 	}
 	payload, err := json.Marshal(normalized)
 	if err != nil {
@@ -362,4 +390,55 @@ func (s *Server) resolveComposeDefinitionForRun(r *http.Request, def ReportDefin
 		return ReportDefinition{}, http.StatusBadRequest, fmt.Errorf("the inline definition differs from the stored template %q; omit its blocks or send it without an id", truncateComposeText(id))
 	}
 	return template, 0, nil
+}
+
+// reportTemplateUpdateSendsAuto reports whether an update body names
+// definition.auto at all (null included). The JSON decoder matches field
+// names without regard to case, so this does too.
+func reportTemplateUpdateSendsAuto(body []byte) bool {
+	var request struct {
+		Definition map[string]json.RawMessage `json:"definition"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		return false
+	}
+	for key := range request.Definition {
+		if strings.EqualFold(key, "auto") {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileStoredReportAuto normalizes, on an update, run-end values the
+// stored template already held from before the formats were narrowed: a
+// format no longer rendered is dropped when the stored auto had it, and an
+// on_run_end left with nothing to generate is turned off when the stored
+// auto generated nothing either. Anything new is left to validation.
+func reconcileStoredReportAuto(requested, stored *ReportDefinitionAuto) *ReportDefinitionAuto {
+	if requested == nil || stored == nil {
+		return requested
+	}
+	legacy := map[string]bool{}
+	storedGenerates := stored.Confluence
+	for _, format := range stored.Formats {
+		format = strings.ToLower(strings.TrimSpace(format))
+		if reportAutoFormatSupported(format) {
+			storedGenerates = true
+		} else {
+			legacy[format] = true
+		}
+	}
+	out := *requested
+	out.Formats = make([]string, 0, len(requested.Formats))
+	for _, format := range requested.Formats {
+		if legacy[strings.ToLower(strings.TrimSpace(format))] {
+			continue
+		}
+		out.Formats = append(out.Formats, format)
+	}
+	if out.OnRunEnd && len(out.Formats) == 0 && !out.Confluence && stored.OnRunEnd && !storedGenerates {
+		out.OnRunEnd = false
+	}
+	return &out
 }

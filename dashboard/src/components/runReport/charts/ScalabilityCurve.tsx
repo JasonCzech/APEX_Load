@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import ExportableChart from '../../ExportableChart'
 import type { ChartExportColumn } from '../../exportableChartUtils'
 import { formatMetric, metricLabel } from '../metricVocabulary'
 import ChartTableToggle from './ChartTableToggle'
 import { linePath, niceCeil, round, useChartWidth } from './chartGeometry'
-import { THROUGHPUT_BASIS_ALL_ROWS, scalabilityMarks, scalabilityPoints, type RunArchiveScalability, type ScalabilityPoint } from './scalabilityCurveModel'
+import { scalabilityMarks, scalabilityNote, scalabilityPoints, type RunArchiveScalability, type ScalabilityPoint } from './scalabilityCurveModel'
 import './charts.css'
 
 interface Props {
@@ -13,6 +13,10 @@ interface Props {
   scalability: RunArchiveScalability | null | undefined
   /** "View as table": the page opens the load impact heatmap. */
   onViewTable?: () => void
+  /** Controlled chart or table view (a report block's `mode`); omitted, the card keeps its own. */
+  mode?: 'chart' | 'table'
+  /** Called when the reader switches between the chart and its table. */
+  onModeChange?: (mode: 'chart' | 'table') => void
 }
 
 const HEIGHT = 240
@@ -29,24 +33,27 @@ const COLUMNS: ChartExportColumn<ScalabilityPoint>[] = [
   { key: 'ramp_down', label: 'Ramp-down stage', value: point => point.rampDown },
 ]
 
-function notes(points: readonly ScalabilityPoint[], basis: string | undefined): string | undefined {
-  const parts: string[] = []
-  if (basis === THROUGHPUT_BASIS_ALL_ROWS) parts.push('Throughput counts all recorded rows: script transactions could not be told apart per group.')
-  if (points.some(point => point.partial)) parts.push('Hollow markers are partial stages: they did not run their full duration and do not count toward the knee.')
-  if (points.some(point => point.rampDown)) parts.push('Ramp-down stages are drawn as a separate dotted series and do not count toward the knee or the SLA crossing.')
-  if (points.some(point => point.p95 === null)) parts.push('Stages with no percentile leave a gap in the P95 line.')
-  return parts.length ? parts.join(' ') : undefined
-}
-
 /**
  * PT2.5: throughput (left axis) and P95 (right axis) per load stage, with the
  * limit as a rule and the server's knee and SLA crossing marked. Partial
  * stages are hollow; ramp-down stages are their own dotted series, so the
  * ramp-up curve never folds back. Nothing about the knee is computed here.
  */
-export default function ScalabilityCurve({ scalability, onViewTable }: Props) {
+export default function ScalabilityCurve({ scalability, onViewTable, mode, onModeChange }: Props) {
   const [wrapRef, width] = useChartWidth()
-  const [asTable, setAsTable] = useState(false)
+  const [localAsTable, setLocalAsTable] = useState(false)
+  const asTable = mode ? mode === 'table' : localAsTable
+  const toggleTable = () => {
+    const next = !asTable
+    if (!mode) setLocalAsTable(next)
+    else onModeChange?.(next ? 'table' : 'chart')
+  }
+  // The card's own choice is reported as it stands, on mount too (see LatencyDistribution).
+  const onModeChangeRef = useRef(onModeChange)
+  onModeChangeRef.current = onModeChange
+  useEffect(() => {
+    if (!mode) onModeChangeRef.current?.(localAsTable ? 'table' : 'chart')
+  }, [localAsTable, mode, scalability])
   const points = scalabilityPoints(scalability)
   if (!scalability || points.length === 0) return null
 
@@ -71,11 +78,11 @@ export default function ScalabilityCurve({ scalability, onViewTable }: Props) {
 
   return (
     <ExportableChart definitionId="scalability-curve" title={TITLE} description={description} rows={points} columns={COLUMNS} allowSVG={!asTable}
-      note={notes(points, scalability.throughput_basis)}>
+      note={scalabilityNote(points, scalability.throughput_basis)}>
       {/* With the page's table (the load impact heatmap) the link opens it, and the data table stays for screen readers. */}
       {onViewTable
         ? <button type="button" className="btn btn-ghost btn-sm rr-chart-table-toggle" onClick={onViewTable}>View as table</button>
-        : <ChartTableToggle asTable={asTable} onToggle={() => setAsTable(value => !value)} />}
+        : <ChartTableToggle asTable={asTable} onToggle={toggleTable} />}
       {(asTable || onViewTable) && <div className={onViewTable ? 'sr-only' : 'table-viewport-wrap'}><table className="tx-table" data-table-pagination="off">
         <caption className="sr-only">{TITLE}</caption>
         <thead><tr>{COLUMNS.slice(1, 4).map(column => <th key={column.key} scope="col">{column.label}</th>)}<th scope="col">Stage</th></tr></thead>

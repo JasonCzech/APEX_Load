@@ -27,6 +27,7 @@ import (
 var apexctlCommandHandlers = map[string]func(){
 	"run":          runTest,
 	"brief":        briefCmd,
+	"report":       reportCmd,
 	"ci":           ciCmd,
 	"script":       scriptCmd,
 	"status":       statusCmd,
@@ -622,6 +623,7 @@ Commands:
   run       Execute a performance test
   ci        Run a CI performance gate locally or through a controller
   brief     Print a finished run's agent brief: verdict, reasons, findings (JSON, Markdown or CTRF)
+  report    Export a finished run's report (html, pdf, docx, pptx, csv) or list report definitions
   script    Validate or explain a JSON DSL script
   status    Print a test's current status + SLA verdict (exits 1 on breach/failure)
   wait      Block until a started test finishes, then report SLA verdict

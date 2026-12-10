@@ -17,6 +17,7 @@ import {
   iterationErrorCopy,
   iterationErrorIsBusy,
   iterationIdentityLabel,
+  iterationIdentityNoun as identityNoun,
   iterationParams,
   iterationPartialCopy,
   iterationReadyAnnouncement,
@@ -52,17 +53,6 @@ const PHASE_ROWS: readonly [keyof ArchiveWaterfallRow['phases'], string, string?
 ]
 
 const LEGACY_COPY = 'Legacy archive: rows carry a VUser ID but no lifetime, so a reused VUser ID can mix another VUser\'s rows into this iteration.'
-
-/**
- * The index counts VUser identities, not VUsers: a lifetime per VUser run (a
- * restarted or re-ramped VUser counts again), else a legacy VUser ID.
- */
-function identityNoun(index: RunArchiveIterationIndex | null | undefined): string {
-  const one = index?.identities === 1
-  const quality = index?.identity_quality
-  if (quality && quality.legacy === 0 && quality.lifetime > 0) return one ? 'VUser lifetime' : 'VUser lifetimes'
-  return one ? 'VUser identity' : 'VUser identities'
-}
 
 function statusText(node: IterationWaterfallNode): string {
   if (node.kind === 'think') return 'Not recorded'

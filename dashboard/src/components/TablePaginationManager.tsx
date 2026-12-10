@@ -20,7 +20,6 @@ const KNOWN_SCROLL_CONTAINER_SELECTOR = [
 
 const EXCLUDED_TABLE_SELECTOR = [
   '.sr-only',
-  '.report-paper table',
   '.import-runtime-content .lr-table-wrap table',
   '.wf-headers table',
 ].join(', ')

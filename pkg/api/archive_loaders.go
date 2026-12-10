@@ -731,7 +731,7 @@ func forEachArchiveRecordContext[T any](ctx context.Context, record *storage.Run
 		}
 		var item T
 		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil {
-			return err
+			return markRunArchiveUnreadable(err)
 		}
 		sanitizeArchiveDecodedRecordAt(&item, ordinal)
 		ordinal++
@@ -739,7 +739,7 @@ func forEachArchiveRecordContext[T any](ctx context.Context, record *storage.Run
 			return err
 		}
 	}
-	return scanner.Err()
+	return markArchiveLocalReadError(scanner.Err())
 }
 
 func archiveFilteredThroughputTarget(summary IntervalSummaryRecord, groupSet map[string]struct{}, explicit bool, filteredTPS float64) (float64, float64, bool) {
@@ -1017,13 +1017,13 @@ func readAllArchiveRecordsContext[T any](ctx context.Context, record *storage.Ru
 		}
 		var item T
 		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil {
-			return nil, err
+			return nil, markRunArchiveUnreadable(err)
 		}
 		sanitizeArchiveDecodedRecord(&item)
 		items = append(items, item)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, markArchiveLocalReadError(err)
 	}
 	return items, nil
 }

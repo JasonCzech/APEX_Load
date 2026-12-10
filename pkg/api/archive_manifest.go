@@ -72,6 +72,9 @@ func archiveManifestArtifactNames(manifest *RunArchiveManifest) (map[string]stru
 			artifacts[export.FileName] = struct{}{}
 		}
 	}
+	for _, output := range manifest.ReportAutoOutputs {
+		artifacts[output.Name] = struct{}{}
+	}
 	return artifacts, nil
 }
 
@@ -155,6 +158,11 @@ func validateRunArchiveManifestArtifacts(manifest *RunArchiveManifest) error {
 	}
 	if manifest.TelemetryEvidenceFile, err = optionalArchiveArtifactName("telemetry_evidence_file", manifest.TelemetryEvidenceFile); err != nil {
 		return err
+	}
+	for i := range manifest.ReportAutoOutputs {
+		if manifest.ReportAutoOutputs[i].Name, err = requiredArchiveArtifactName("report_auto_outputs.name", manifest.ReportAutoOutputs[i].Name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

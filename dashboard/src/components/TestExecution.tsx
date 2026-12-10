@@ -40,7 +40,6 @@ import { hasMetricSlaStatus, judgedMetricSlas as judgedMetricSlasFor, useMetricS
 import { metricSlaRouteLatencyLines } from './metricSlaChartLines'
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TestExecutionManifestCard from './TestExecutionManifestCard'
-import type { ReportProfileId } from './reportTypeOptions'
 import TestNotesDialog from './TestNotesDialog'
 import ConfirmRunActionModal from './ConfirmRunActionModal'
 import { pauseDurationNote } from './runActionConfirmation'
@@ -71,10 +70,10 @@ import type { DashboardDefinition, DashboardDefinitionPanel } from '../hooks/api
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 
-// A run's saved outcome summary and the report composer appear only
-// once a run has an archive or a report is being composed, so the live route loads them on use.
+// A run's saved outcome summary appears only once a run has an archive, so
+// the live route loads it on use. Report commentary is edited in the report
+// builder on the run's Run Results page (EX6.2).
 const RunOutcomeSummary = lazy(() => import('./RunOutcomeSummary'))
-const ReportComposer = lazy(() => import('./ReportComposer'))
 // Connection health and live tables are optional workspace panels: load them on use.
 const TestExecutionConnectionHealth = lazy(() => import('./TestExecutionConnectionHealth'))
 const LiveTablesPanel = lazy(() => import('./LiveTablesPanel'))
@@ -214,7 +213,6 @@ export default function TestExecution({
     checkArchiveAgain,
   } = useExecutionTestPolling(testId)
   const [showTestNotes, setShowTestNotes] = useState(false)
-  const [reportProfile, setReportProfile] = useState<ReportProfileId | null>(null)
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<TestWorkspaceTabID>(() =>
     isTestWorkspaceTab(initialWorkspaceTabId ?? null) ? (initialWorkspaceTabId as TestWorkspaceTabID) : 'overview',
   )
@@ -859,19 +857,6 @@ export default function TestExecution({
           onConfirm={onConfirmRunAction}
           onCancel={onCancelRunAction}
         />
-      )}
-
-      {reportProfile && (
-        <LazyLoadBoundary dialog title="The report composer could not be loaded." onDismiss={() => setReportProfile(null)}>
-          <Suspense fallback={<LoadingState what="report composer" />}>
-            <ReportComposer
-              testId={testId}
-              testName={test?.name ?? testId}
-              profile={reportProfile}
-              onClose={() => setReportProfile(null)}
-            />
-          </Suspense>
-        </LazyLoadBoundary>
       )}
 
       {showTestNotes && (

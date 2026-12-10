@@ -118,6 +118,11 @@ interface Props {
   vuserGroups?: readonly string[]
   /** The timeline's zoom window, applied to both sources. */
   timeWindow?: EventTimeWindow
+  /**
+   * Told the card's own filters whenever they change, so the page can add the
+   * card to a report with the view it shows. Omitted, nothing is reported.
+   */
+  onViewChange?: (view: { name: string; reason: string; sort: ExemplarSort; source: EventSource | null }) => void
 }
 
 /**
@@ -143,12 +148,17 @@ export default function ArchiveExemplarBrowser({
   vusersMax,
   vuserGroups,
   timeWindow,
+  onViewChange,
 }: Props) {
   const { getTestArchiveExemplars } = useApi()
   const [nameFilter, setNameFilter] = useState(initialName)
   const [reasonFilter, setReasonFilter] = useState<string>('')
   const [sort, setSort] = useState<ExemplarSort>('duration_desc')
   const [columnSort, setColumnSort] = useState<{ key: EventsSortKey; dir: SortDir } | null>(null)
+  const onViewChangeRef = useRef(onViewChange)
+  useEffect(() => {
+    onViewChangeRef.current = onViewChange
+  })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [copiedTrace, setCopiedTrace] = useState('')
@@ -156,6 +166,10 @@ export default function ArchiveExemplarBrowser({
   const [probed, setProbed] = useState<{ testId: string; source: EventSource } | null>(null)
   const resolved: EventSource | null = source === 'auto' ? (probed?.testId === testId ? probed.source : null) : source
   const probing = source === 'auto' && resolved === null
+  // The source shown is part of the view: null while an 'auto' source is still deciding.
+  useEffect(() => {
+    onViewChangeRef.current?.({ name: nameFilter, reason: reasonFilter, sort, source: resolved })
+  }, [nameFilter, reasonFilter, sort, resolved, testId])
   // An 'auto' source asks once whether the run kept any exemplar: one row,
   // with no transaction, population or time filter, so a filtered view that
   // happens to be empty does not settle the source for the whole run.

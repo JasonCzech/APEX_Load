@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import JavaHTTPDiagnostics from '../JavaHTTPDiagnostics'
 import FieldHelpTip from '../ux/FieldHelpTip'
 import { javaHTTPActionsFromArchive } from '../../utils/javaHttpDiagnostics'
-import type { HTTP3PreflightResult, RunArchiveAnalysisResponse, RunArchiveReport } from '../../types'
+import type { RunArchiveAnalysisResponse, RunArchiveReport } from '../../types'
 import { formatMs, formatNumber, formatPct } from './runReportModel'
 import { versionMixView, versionPhaseRows } from './httpVersionMixModel'
+import { preflightResultText, preflightSource, udpDropTotal } from './generatorDiagnosticsModel'
 
 interface Props {
   report: RunArchiveReport | null
@@ -195,22 +196,4 @@ export default function RunReportDiagnostics({ report, part, loading, error, pha
       )}
     </section>
   )
-}
-
-// in_errors already counts each receive-buffer drop (Linux), so the total is
-// input errors plus send-buffer drops.
-function udpDropTotal(delta: { receive_buffer_errors: number; send_buffer_errors: number; in_errors: number }): number {
-  return Math.max(delta.in_errors, delta.receive_buffer_errors) + delta.send_buffer_errors
-}
-
-function preflightSource(source: string, region?: string): string {
-  return region ? `${source} (${region})` : source
-}
-
-function preflightResultText(result: HTTP3PreflightResult): string {
-  if (result.skipped) return `Not checked: ${result.skipped}`
-  if (result.ok) return `Handshake completed in ${formatMs(result.handshake_ms)}${result.address ? ` to ${result.address}` : ''}`
-  const message = result.error ?? ''
-  const reason = !result.error_class || message.includes(result.error_class) ? message || 'unknown error' : message ? `${result.error_class}: ${message}` : result.error_class
-  return `Failed (${reason})`
 }
