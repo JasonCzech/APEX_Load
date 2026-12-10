@@ -545,10 +545,21 @@ func buildScopedRunArchiveReport(ctx context.Context, record *storage.RunArchive
 	}
 	manifest := base.Manifest
 	hasDistributions := manifest != nil && strings.TrimSpace(manifest.IntervalDistributionsFile) != "" && len(matcher.allSummaries) > 0
+	var scoped *RunArchiveReport
 	if !hasDistributions {
-		return buildScopedRunArchiveReportFromRows(ctx, record, base, matcher)
+		scoped, err = buildScopedRunArchiveReportFromRows(ctx, record, base, matcher)
+	} else {
+		scoped, err = buildScopedRunArchiveReportFromSketches(ctx, record, base, matcher)
 	}
-	return buildScopedRunArchiveReportFromSketches(ctx, record, base, matcher)
+	if err == nil && scoped != nil {
+		// An absolute view window counts from the run's start, not the
+		// scope's first interval (reportWindowOrigin).
+		scoped.unscopedTimelineStart, _ = reportTimelineRange(base.SummaryTimeline)
+		if !base.unscopedTimelineStart.IsZero() {
+			scoped.unscopedTimelineStart = base.unscopedTimelineStart
+		}
+	}
+	return scoped, err
 }
 
 func observeScopedSummaryPoint(out *RunArchiveReport, telemetrySummary *RunArchiveTelemetrySummary, summary IntervalSummaryRecord, matcher *archiveIntervalMatcher) {

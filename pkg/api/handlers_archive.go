@@ -535,6 +535,18 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, scopeErr)
 		return
 	}
+	// A deck, and a document rendered from a definition that places a
+	// section reading the archive series, takes its compose slots before
+	// any expensive work (reading, scoping, series, enrichment), so a
+	// refused request does none of it. This route answers html with the
+	// JSON report, so only the formats it attaches series for count.
+	if reportRenderNeedsComposeSlots(queryFormat(r), hasDefinition, definitionProfile, reportArchiveRouteSeriesFormats...) {
+		releaseSlots, ok := s.acquireReportRenderSlots(w, r)
+		if !ok {
+			return
+		}
+		defer releaseSlots()
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -571,7 +583,34 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
 		return
 	}
-	switch queryFormat(r) {
+	format := queryFormat(r)
+	// A definition's dashboard-only cards render from archive series the
+	// report does not carry (EX6); only document formats read them.
+	if hasDefinition && reportFormatIn(format, reportArchiveRouteSeriesFormats) {
+		s.attachReportServerSeries(r.Context(), record, report, definitionProfile)
+	}
+	switch format {
+	case "pptx":
+		profileID := r.URL.Query().Get("profile")
+		profile, ok := resolveProfile(profileID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown report profile %q", profileID))
+			return
+		}
+		if !runArchiveReportProfileSupportsFormat(profile, reportDocumentFormat("pptx")) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("report profile %q does not support pptx export", profile.ID))
+			return
+		}
+		s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
+		testID := r.PathValue("id")
+		annotations, err := resolveReportAnnotations(s.store, report, testID, profile.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load report commentary: "+err.Error())
+			return
+		}
+		manifest := s.reportTestManifest(testID)
+		s.writeReportDeckResponse(w, r, report, profile, annotations, manifest, "apexload-archive-report-"+sanitizeFilename(testID)+"-"+profile.ID, hasDefinition)
+		return
 	case "analysis_zip":
 		profile, ok := resolveProfile(r.URL.Query().Get("profile"))
 		if !ok {
@@ -617,6 +656,11 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		manifest := s.reportTestManifest(testID)
+		if hasDefinition {
+			// The CSV still writes every section's rows; the header names
+			// the same blocks as the other formats.
+			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest))
+		}
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+sanitizeFilename(testID)+"-"+profileID+".csv\"")
 		if err := writeRunArchiveReportCSVForProfile(report, w, profile, annotations, manifest); err != nil {
@@ -658,6 +702,9 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
+		if hasDefinition {
+			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest))
+		}
 		w.Header().Set("Content-Type", "application/pdf")
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+testID+"-"+profile.ID+".pdf\"")
 		w.Header().Set("Content-Length", strconv.Itoa(pdfBody.Len()))
@@ -690,6 +737,9 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		if document.Len() > int(maxArchiveReportBatchBytes) {
 			writeError(w, http.StatusRequestEntityTooLarge, "archive report docx exceeds the 64 MiB response limit")
 			return
+		}
+		if hasDefinition {
+			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest))
 		}
 		w.Header().Set("Content-Type", docxContentType)
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+testID+"-"+profile.ID+".docx\"")
@@ -1152,6 +1202,16 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, scopeErr)
 		return
 	}
+	// A definition render that places a series section reads the archive
+	// series: it takes the compose slots before any of that work, as the
+	// archive report route does.
+	if reportRenderNeedsComposeSlots("html", hasDefinition, definitionProfile, "html") {
+		releaseSlots, ok := s.acquireReportRenderSlots(w, r)
+		if !ok {
+			return
+		}
+		defer releaseSlots()
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -1186,6 +1246,9 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
 		return
 	}
+	if hasDefinition {
+		s.attachReportServerSeries(r.Context(), record, report, definitionProfile)
+	}
 	profileID := r.URL.Query().Get("profile")
 	if profileID == "" {
 		profileID = "engineer"
@@ -1214,6 +1277,9 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to render archive report: "+err.Error())
 		return
+	}
+	if hasDefinition {
+		setReportNotCaptured(w, reportNotCapturedLabels(report, resolved, annotations, manifest))
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

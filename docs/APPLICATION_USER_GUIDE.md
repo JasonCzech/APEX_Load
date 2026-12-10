@@ -1850,7 +1850,7 @@ A run report gives you:
   the worst value observed, its limit, how many series breached, and where it came
   from (**System default**, **Overridden in this scenario**, **Scenario** or
   **Provider-pinned**). A row opens to its series. The same rows are in the HTML, PDF,
-  Word and CSV exports, the Report Composer and the baseline comparison.
+  Word, PowerPoint and CSV exports, the [report builder](REPORT_BUILDER_GUIDE.md) and the baseline comparison.
 - **Load comparison** — compare this run against one or more other runs across TPS, ART, percentiles, errors, or **SLA misses (%)** (whole-run or filtered to a single transaction) to see what
   changed.
 - **Release trend** — how this run's key transactions compare across releases of the
@@ -1944,7 +1944,7 @@ Verdict shows **Release readiness** instead: how the run compares with the
 previous run in its release (the release trend).
 
 The Verdict's one **Findings** list ranks each issue once (the SLA breach in the verdict's own words, metric SLAs, error patterns, major data insights, stage throughput misses, the time-anatomy headline, the other data insights, evidence and telemetry, then configuration conflicts). Data insights are rules the server checks against the run's numbers (low connection reuse, time outside requests, generator memory growth, the scalability knee, the SLA crossing by load, a high server share, an unobserved system under test); each links to the card that shows it, and checks that could not run for want of data are listed under a small disclosure below the list. Each finding has a severity, one sentence and one link; the list folds anything past seven under **Show all**, and shows a finding you curated in its generated counterpart's place.
-Editors open **Review & sign-off** in the report header for a drawer holding the analyst assessment, the audience commentary (with **Edit commentary & findings**) and the run timeline annotations, which asks before discarding unsaved edits (other readers get the same drawer, read-only, as **Commentary & notes**); the Verdict section shows the saved assessment read-only beside the computed verdict.
+Editors open **Review & sign-off** in the report header for a drawer holding the analyst assessment, the audience commentary (**Edit {Audience} commentary & findings**, for example **Edit Executive commentary & findings**, opens the [report builder](REPORT_BUILDER_GUIDE.md) on the page's audience, where commentary is edited beside the block that prints it) and the run timeline annotations, which asks before discarding unsaved edits (other readers get the same drawer, read-only, as **Commentary & notes**; a reader who may still edit the run's commentary sees the edit button there too); the Verdict section shows the saved assessment read-only beside the computed verdict.
 The details rail on the right holds only the run's reference and ID to copy, the selected row's details and contextual help: it stays collapsed until you select something, overlays the page on narrow screens, and leaves the verdict, export and run notes to the page header.
 Where time goes has one **Events** card whose source switch reads the captured trace exemplars (slowest first, errors first) or all archived events, opening on archived events when the run kept no exemplars; selecting an SLA scoreboard row filters it to that transaction, and the timeline's time window filters both sources.
 
@@ -1956,7 +1956,7 @@ this baseline** re-analyzes the run against the one selected baseline.
 
 The generated root cause (**Root-cause analysis**) and the **Findings** are
 separate sections. Findings are yours: the ones you curate in the report
-composer, or the ones derived from the run when you curate none. The
+builder, or the ones derived from the run when you curate none. The
 root-cause section is generated: a project that presents root-cause v2 shows
 the latest completed analysis, ranked hypotheses with their confidence, the
 evidence that would contradict or disprove each, and its limitations;

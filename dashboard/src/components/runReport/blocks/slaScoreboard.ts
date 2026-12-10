@@ -7,6 +7,7 @@ import { formatMsValue, formatNumber } from '../runReportModel'
 import { buildScoreboardItems, DEFAULT_SCOREBOARD_SORT, effectiveScoreboardSortKey, groupScoreboardRows, orderScoreboardItems, scoreboardGroupList, type ScoreboardItem } from '../slaScoreboardModel'
 import { otherRequestsLabel, shortAutomaticName } from '../transactionCollapseModel'
 import { clipText } from './snapshotText'
+import { reportScope } from './filterScope'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type ReportBlockView, type SnapshotTable } from './types'
 
 /**
@@ -201,8 +202,10 @@ export async function snapshotSlaScoreboard(ctx: BlockContext, view: SlaScoreboa
   const sort = view.sort ?? DEFAULT_SCOREBOARD_SORT
   const sortKey = effectiveScoreboardSortKey({ sort, population: ctx.population })
   const filtered = !action && view.result ? `${catalogStatusText(view.result)} only, ` : ''
-  const scope = `${filtered}${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${noun} · sorted by ${SORT_LABELS[sortKey]}, ${sort.dir === 'asc' ? 'ascending' : 'descending'} · ${ctx.populationLabel}`
-  const notes: string[] = []
+  // The rows are the page's filtered report's: its slice and the selected items.
+  const railScope = reportScope(ctx)
+  const scope = [`${filtered}${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${noun} · sorted by ${SORT_LABELS[sortKey]}, ${sort.dir === 'asc' ? 'ascending' : 'descending'} · ${ctx.populationLabel}`, ...railScope.parts].join(' · ')
+  const notes: string[] = [...railScope.notes]
   if (truncated > 0) notes.push(`The first ${REPORT_LIMITS.tableRows} rows are shown; ${truncated.toLocaleString('en-US')} more are in the run's CSV export.`)
   if (table?.rows.some(row => row.some(cell => cell.startsWith('≈ ')))) notes.push('≈ marks an approximate percentile.')
   if (!table) notes.push(`No ${noun} match this view.`)

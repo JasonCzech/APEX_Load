@@ -11,6 +11,7 @@ export type RunReportAreaKey =
   | 'setup'
 
 const RESULTS_GUIDE = '#/docs?guide=user-guide&article=results'
+const REPORT_BUILDER_GUIDE = '#/docs?guide=user-guide&article=report-builder'
 
 const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
   verdict: {
@@ -188,8 +189,41 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'The Verdict section shows the saved analyst sign-off ("Pass", "Conditional pass", or "Fail") and its rationale read-only beside the computed verdict. Editors record it under Review & sign-off in the header.',
     points: [
       'Analyst sign-off is shared across Executive, Engineer, and Audit report exports and never erases the computed verdict.',
-      'Review & sign-off also holds the audience commentary and the run timeline annotations; closing it with unsaved edits asks first.',
+      'Review & sign-off also holds the run timeline annotations; Edit <audience> commentary & findings opens the report builder on the commentary of the page’s audience, edited beside the block that prints it; Commentary for switches to the commentary of another audience without changing the report. Closing with unsaved edits asks first.',
     ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'report-builder': {
+    id: 'report-builder',
+    eyebrow: 'Reports',
+    title: 'Report builder',
+    summary:
+      'Build a report from the cards you looked at, with the views you set, beside the server’s own sections and your commentary. Open it from Export report › Build a report; Preview shows exactly what every download contains.',
+    points: [
+      'Start from Exactly what I see (the cards with data in this section), a built-in Executive, Engineer or Audit report, or one of this project’s templates.',
+      'Reorder, hide, retitle and annotate blocks in the outline; a block’s note prints under it. A report holds at most 40 blocks.',
+      'Commentary (narrative, section comments, analyst assessment, findings) is edited beside the block that prints it and saved with the audience’s commentary. Only project editors change it.',
+      'Viewers can build, preview and download; saving the draft or a template needs the project editor role.',
+      'Verdict, SLA rollup, sign-off and the Audit sections are always computed by the server. Without a browser (apexctl, run-end reports), a card renders from its server section or is named under Not captured for this run.',
+      'Templates are per project (up to 50) and keep relative windows only. PowerPoint shows a captured chart on its own slide and server charts two a slide, headline measures as stat cards, findings as cards and tables at 12 rows a slide; times are in your zone, or UTC for server-only reports.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'add-to-report': {
+    id: 'add-to-report',
+    eyebrow: 'Reports',
+    title: 'Add to report',
+    summary:
+      'Adds the card, with its current time window, transactions, graphs, sort and filter, to this run’s report draft. Open the builder from Export report › Build a report to arrange it.',
+    points: [
+      'Each run has one draft shared by its editors, saved automatically; if someone else saved first, the builder offers Reload draft or Overwrite with mine.',
+      'A draft keeps a zoomed time window exactly; a template keeps the full run or steady state only.',
+      'On the Audit base every card is drawn from its server section, so the control is not offered.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
   },
   'group-breakdown': {
     id: 'group-breakdown',

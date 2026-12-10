@@ -110,11 +110,10 @@ func buildReportDocumentCharts(report *RunArchiveReport) ([]reportDocumentChart,
 func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunArchiveReportProfile) ([]reportDocumentChart, error) {
 	included := reportSectionSet(profile.IncludedSections)
 	var specs []reportDocumentChartSpec
-	if _, ok := included["graphs"]; ok {
-		specs = append(specs, reportDocumentChartSpecs(report)...)
-	}
-	if _, ok := included["time_anatomy"]; ok {
-		specs = append(specs, reportTimeAnatomyChartSpecs(report)...)
+	for _, id := range reportChartSectionOrder {
+		if _, ok := included[id]; ok {
+			specs = append(specs, reportSectionChartSpecs(id, report, profile.definition)...)
+		}
 	}
 	charts, err := rasterizeReportCharts(specs)
 	if err != nil {
@@ -126,6 +125,24 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 		charts = append(charts, captured...)
 	}
 	return charts, nil
+}
+
+// reportChartSectionOrder is the order the sections' charts join a
+// document's chart set: the performance graphs, the time anatomy, then the
+// dashboard-only cards' server renderings.
+var reportChartSectionOrder = append([]string{"graphs", "time_anatomy"}, reportSeriesSectionIDs...)
+
+// reportSectionChartSpecs are the charts one section draws: the graphs over
+// the placing card's window, the time anatomy's stacked bars, or a
+// dashboard-only card's server charts. Other sections draw none.
+func reportSectionChartSpecs(id string, report *RunArchiveReport, plan *reportDefinitionPlan) []reportDocumentChartSpec {
+	switch id {
+	case "graphs":
+		return reportDocumentChartSpecs(plan.reportForGraphs(report))
+	case "time_anatomy":
+		return reportTimeAnatomyChartSpecs(report)
+	}
+	return reportSeriesSectionChartSpecs(id, report, plan)
 }
 
 func rasterizeReportCharts(specs []reportDocumentChartSpec) ([]reportDocumentChart, error) {
@@ -195,7 +212,9 @@ func rasterizeReportChart(spec reportDocumentChartSpec, regular, bold font.Face)
 	} else if len(spec.Bars) > 0 {
 		drawReportBarChart(canvas, spec, regular)
 	} else {
-		drawReportLineChart(canvas, spec, regular)
+		// The legend stays clear of the title.
+		titleEnd := 32 + font.MeasureString(bold, spec.Title).Ceil() + 24
+		drawReportLineChart(canvas, spec, regular, titleEnd)
 	}
 	var pngBytes bytes.Buffer
 	if err := png.Encode(&pngBytes, canvas); err != nil {
@@ -219,7 +238,7 @@ func rasterizeReportChart(spec reportDocumentChartSpec, regular, bold font.Face)
 	return reportDocumentChart{ID: spec.ID, Title: spec.Title, Width: width, Height: height, PNG: pngBytes.Bytes(), RGB: rgbBytes.Bytes()}, nil
 }
 
-func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular font.Face) {
+func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular font.Face, legendLeft int) {
 	const scale = 2
 	left, right, top, bottom := 78*scale, (reportChartWidth-24)*scale, 62*scale, (spec.Height-36)*scale
 	maxValue := 0.0
@@ -249,15 +268,14 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 	}
 	chartText(img, regular, left, bottom+31, chartMuted, spec.StartLabel, false)
 	chartText(img, regular, right, bottom+31, chartMuted, spec.EndLabel, true)
-	chartText(img, regular, 29, top+14, chartMuted, spec.Unit, false)
+	// The unit sits above the y axis's top tick label, clear of it (a long
+	// unit such as "samples" ran into the tick at the axis's top).
+	chartText(img, regular, 29, top-22, chartMuted, spec.Unit, false)
 	for _, series := range spec.Series {
 		if len(series.Values) < 2 {
 			continue
 		}
-		paint := chartTeal
-		if series.Color == reportChartAccent2 {
-			paint = chartAmber
-		}
+		paint := reportChartPaint(series.Color)
 		for index := 1; index < len(series.Values); index++ {
 			previous, current := series.Values[index-1], series.Values[index]
 			if math.IsNaN(previous) || math.IsNaN(current) || math.IsInf(previous, 0) || math.IsInf(current, 0) {
@@ -270,12 +288,127 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			chartLine(img, x1, y1, x2, y2, paint)
 		}
 	}
-	if len(spec.Series) > 1 {
-		chartFillRect(img, right-232, 30, right-218, 36, chartTeal)
-		chartText(img, regular, right-209, 40, chartMuted, spec.Series[0].Label, false)
-		chartFillRect(img, right-103, 30, right-89, 36, chartAmber)
-		chartText(img, regular, right-80, 40, chartMuted, spec.Series[1].Label, false)
+	if len(spec.Series) >= 2 {
+		drawReportChartLegend(img, spec.Series, legendLeft, right, regular)
 	}
+}
+
+// drawReportChartLegend draws one legend row between left and right, laid
+// out by each label's measured width (a swatch, a gap, the label, a gap
+// before the next), so labels never overlap each other or the chart title
+// whatever their length or number.
+func drawReportChartLegend(img *image.RGBA, series []reportChartSeries, left, right int, regular font.Face) {
+	for index, entry := range reportChartLegendLayoutWithin(series, left, right, regular) {
+		if entry.Hidden {
+			continue
+		}
+		if entry.SwatchX >= 0 && index < len(series) {
+			chartFillRect(img, entry.SwatchX, 30, entry.SwatchX+14, 36, reportChartPaint(series[index].Color))
+		}
+		chartText(img, regular, entry.LabelX, 40, chartMuted, entry.Label, false)
+	}
+}
+
+// reportChartLegendEntry is one legend entry's place: its swatch's left
+// edge (-1 for the "+N more" entry, which has none), its label's left and
+// right edges, and the label as drawn. Hidden marks a series that gave way
+// to the "+N more" entry.
+type reportChartLegendEntry struct {
+	SwatchX, LabelX, LabelEnd int
+	Label                     string
+	Hidden                    bool
+}
+
+// reportChartLegendLayout places the legend entries, in series order, right
+// to left from right, with no left bound.
+func reportChartLegendLayout(series []reportChartSeries, right int, regular font.Face) []reportChartLegendEntry {
+	return reportChartLegendLayoutWithin(series, 0, right, regular)
+}
+
+// reportChartLegendMinRunes is the shortest a legend label is cut to.
+const reportChartLegendMinRunes = 8
+
+// reportChartLegendLayoutWithin places the legend entries, in series
+// order, right to left from right and no further left than left: labels
+// that do not fit are shortened (to reportChartLegendMinRunes), then the
+// last series give way to a "+N more" entry.
+func reportChartLegendLayoutWithin(series []reportChartSeries, left, right int, regular font.Face) []reportChartLegendEntry {
+	drawer := font.Drawer{Face: regular}
+	labels := make([]string, len(series))
+	longest := 0
+	for index, s := range series {
+		labels[index] = strings.TrimSpace(s.Label)
+		longest = max(longest, len([]rune(labels[index])))
+	}
+	place := func(labels []string, more int) ([]reportChartLegendEntry, bool) {
+		shown := append([]string(nil), labels...)
+		if more > 0 {
+			shown = append(shown, "+"+fmt.Sprint(more)+" more")
+		}
+		entries := make([]reportChartLegendEntry, len(series)+min(more, 1))
+		x := right
+		for index := len(shown) - 1; index >= 0; index-- {
+			end := x
+			x -= drawer.MeasureString(shown[index]).Ceil()
+			label := x
+			swatch := -1
+			if more == 0 || index < len(shown)-1 {
+				x -= 23
+				swatch = x
+			}
+			position := index
+			if more > 0 && index == len(shown)-1 {
+				position = len(entries) - 1
+			}
+			entries[position] = reportChartLegendEntry{SwatchX: swatch, LabelX: label, LabelEnd: end, Label: shown[index]}
+			x -= 18
+		}
+		for index := len(labels); index < len(series); index++ {
+			entries[index] = reportChartLegendEntry{SwatchX: -1, Hidden: true, Label: strings.TrimSpace(series[index].Label)}
+		}
+		return entries, x+18 >= left
+	}
+	if entries, ok := place(labels, 0); ok {
+		return entries
+	}
+	cut := func(limit int) []string {
+		out := make([]string, len(labels))
+		for index, label := range labels {
+			out[index] = truncateLabel(label, limit)
+		}
+		return out
+	}
+	for limit := longest - 1; limit >= reportChartLegendMinRunes; limit-- {
+		if entries, ok := place(cut(limit), 0); ok {
+			return entries
+		}
+	}
+	short := cut(reportChartLegendMinRunes)
+	for keep := len(short) - 1; keep >= 1; keep-- {
+		if entries, ok := place(short[:keep], len(short)-keep); ok {
+			return entries
+		}
+	}
+	entries, _ := place(short[:min(1, len(short))], len(short)-min(1, len(short)))
+	return entries
+}
+
+// reportChartPaint is a series colour for the raster: the two report accents
+// as before, any other "#rrggbb" as given, teal otherwise.
+func reportChartPaint(hex string) color.RGBA {
+	switch hex {
+	case reportChartAccent:
+		return chartTeal
+	case reportChartAccent2:
+		return chartAmber
+	}
+	var r, g, b uint8
+	if len(hex) == 7 && hex[0] == '#' {
+		if _, err := fmt.Sscanf(hex[1:], "%02x%02x%02x", &r, &g, &b); err == nil {
+			return color.RGBA{r, g, b, 255}
+		}
+	}
+	return chartTeal
 }
 
 func drawReportBarChart(img *image.RGBA, spec reportDocumentChartSpec, regular font.Face) {

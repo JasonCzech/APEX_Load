@@ -347,6 +347,9 @@ func normalizeReportBlockView(view ReportBlockView, spec reportBlockSpec) (*Repo
 			if window.FromMs < 0 || window.FromMs >= window.ToMs {
 				return nil, fmt.Errorf("view.window absolute needs 0 <= from_ms < to_ms")
 			}
+			if window.ToMs > reportViewWindowMaxMs {
+				return nil, fmt.Errorf("view.window to_ms must be at most %d (366 days)", reportViewWindowMaxMs)
+			}
 		default:
 			return nil, fmt.Errorf("view.window mode %q is not full, steady or absolute", view.Window.Mode)
 		}
@@ -407,10 +410,11 @@ func normalizeReportViewList(field string, values []string) ([]string, error) {
 	return out, nil
 }
 
-// reportDefinitionAutoFormats are the formats a run-end report can be
-// generated in.
-var reportDefinitionAutoFormats = map[string]bool{"html": true, "pdf": true, "docx": true, "csv": true}
-
+// normalizeReportDefinitionAuto checks a definition's run-end outputs
+// (EX6.4): formats a run-end report can be rendered in (the registered
+// renderers: html, pdf, docx, and pptx once its writer registers), each
+// once; on_run_end needs a format or confluence. Only a project template's
+// auto is acted on: built-ins carry none and drafts do not store it.
 func normalizeReportDefinitionAuto(auto ReportDefinitionAuto) (ReportDefinitionAuto, error) {
 	out := ReportDefinitionAuto{OnRunEnd: auto.OnRunEnd, Confluence: auto.Confluence, Formats: []string{}}
 	if len(auto.Formats) > reportDefinitionAutoMaxFormats {
@@ -419,13 +423,16 @@ func normalizeReportDefinitionAuto(auto ReportDefinitionAuto) (ReportDefinitionA
 	seen := map[string]bool{}
 	for _, format := range auto.Formats {
 		format = strings.ToLower(strings.TrimSpace(format))
-		if !reportDefinitionAutoFormats[format] {
-			return ReportDefinitionAuto{}, fmt.Errorf("auto.formats %q is not html, pdf, docx or csv", format)
+		if !reportAutoFormatSupported(format) {
+			return ReportDefinitionAuto{}, fmt.Errorf("auto.formats %q is not one of %s", format, strings.Join(reportAutoFormatNames(), ", "))
 		}
 		if !seen[format] {
 			seen[format] = true
 			out.Formats = append(out.Formats, format)
 		}
+	}
+	if out.OnRunEnd && len(out.Formats) == 0 && !out.Confluence {
+		return ReportDefinitionAuto{}, fmt.Errorf("auto.on_run_end needs at least one format or confluence")
 	}
 	return out, nil
 }

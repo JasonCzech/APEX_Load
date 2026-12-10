@@ -42,7 +42,12 @@ func confluencePageTitle(report *RunArchiveReport, testID string) string {
 	return fmt.Sprintf("%s — APEX Load run %s", name, testID)
 }
 
-func confluencePageBody(report *RunArchiveReport, reportURL string) string {
+// confluencePageBody is the page body of a run. Without templateBlocks it is
+// the fixed summary page (run line, verdict, summary and transaction tables).
+// With them (a template's auto.confluence page, EX6.4) it is the run line
+// followed by the template's rendered blocks, already converted to the
+// Confluence storage format (confluenceStorageFromReportHTML).
+func confluencePageBody(report *RunArchiveReport, reportURL string, templateBlocks ...string) string {
 	if report == nil || report.Manifest == nil {
 		return "<p>Run evidence is unavailable.</p>"
 	}
@@ -51,6 +56,15 @@ func confluencePageBody(report *RunArchiveReport, reportURL string) string {
 	o := report.Overview
 	var b strings.Builder
 	fmt.Fprintf(&b, "<p><strong>Run:</strong> %s<br/><strong>Execution:</strong> %s<br/><strong>Completed:</strong> %s</p>", e(m.TestID), e(m.Status), e(m.CompletedAt.UTC().Format(time.RFC3339)))
+	if len(templateBlocks) > 0 {
+		for _, block := range templateBlocks {
+			b.WriteString(block)
+		}
+		if reportURL != "" {
+			fmt.Fprintf(&b, "<p><a href=\"%s\">Open full report in APEX Load</a></p>", e(reportURL))
+		}
+		return b.String()
+	}
 	if report.Verdict != nil {
 		fmt.Fprintf(&b, "<p><strong>Verdict:</strong> %s — %s</p>", e(report.Verdict.Status), e(report.Verdict.Explanation))
 	}
@@ -180,12 +194,18 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 }
 
 func publishConfluencePage(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token string, previous *storage.ConfluencePublication, report *RunArchiveReport, reportURL string) (string, string, error) {
-	title := confluencePageTitle(report, report.Manifest.TestID)
-	body := map[string]any{"representation": "storage", "value": confluencePageBody(report, reportURL)}
 	pageID := ""
 	if previous != nil {
 		pageID = previous.PageID
 	}
+	return publishConfluencePageContent(ctx, client, c, token, pageID, confluencePageTitle(report, report.Manifest.TestID), confluencePageBody(report, reportURL))
+}
+
+// publishConfluencePageContent creates or updates the page of a title under
+// the connection's parent: the page pageID names when given, else the page
+// of that title found there, else a new page.
+func publishConfluencePageContent(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string) (string, string, error) {
+	body := map[string]any{"representation": "storage", "value": value}
 	var existing *confluencePage
 	if pageID != "" {
 		existing = &confluencePage{ID: pageID}

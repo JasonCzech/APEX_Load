@@ -5,6 +5,7 @@ import type {
   IterationReplayTarget,
   IterationRepresentativeReason,
   IterationWaterfallPartialReason,
+  RunArchiveIterationIndex,
   RunArchiveIterationRef,
 } from '../../types/iterationReplay'
 import type { ArchiveWaterfallRow, RunArchivePhaseMeans, RunArchiveRepresentativeSample } from '../../types/timeAnatomy'
@@ -415,4 +416,15 @@ export function iterationErrorCopy(error: unknown): string {
   if (status === 400) return getErrorMessage(error, 'Check the VUser and iteration.')
   if (status === 413) return 'Archive too large to rebuild this iteration.'
   return getErrorMessage(error, 'Unable to rebuild this iteration.')
+}
+
+/**
+ * The index counts VUser identities, not VUsers: a lifetime per VUser run (a
+ * restarted or re-ramped VUser counts again), else a legacy VUser ID.
+ */
+export function iterationIdentityNoun(index: RunArchiveIterationIndex | null | undefined): string {
+  const one = index?.identities === 1
+  const quality = index?.identity_quality
+  if (quality && quality.legacy === 0 && quality.lifetime > 0) return one ? 'VUser lifetime' : 'VUser lifetimes'
+  return one ? 'VUser identity' : 'VUser identities'
 }

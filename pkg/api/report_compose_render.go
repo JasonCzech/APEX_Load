@@ -61,6 +61,8 @@ func composeActorName(display, subject string) string {
 type capturedBlock struct {
 	Renderer reportSectionRenderer
 	Charts   []reportDocumentChart
+	// Slide is the block's content as the PowerPoint writer lays it out.
+	Slide *pptxCapturedContent
 }
 
 // capturedBlockView is the captured_block template's data.
@@ -109,7 +111,8 @@ func buildCapturedBlocks(def ReportDefinition, snaps []validatedSnapshot, proven
 		if note := strings.TrimSpace(ref.Note); note != "" {
 			notes = []string{note}
 		}
-		block := capturedBlock{Renderer: capturedBlockRenderer(snap, title, notes, provenance.statement(snap.Scope))}
+		statement := provenance.statement(snap.Scope)
+		block := capturedBlock{Renderer: capturedBlockRenderer(snap, title, notes, statement), Slide: &pptxCapturedContent{Title: title, Notes: notes, Provenance: statement, Snapshot: snap}}
 		for _, figure := range snap.Figures {
 			block.Charts = append(block.Charts, figure.Document)
 		}

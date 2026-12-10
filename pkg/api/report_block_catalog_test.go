@@ -125,10 +125,16 @@ func TestReportBlockCatalogCardFallbacks(t *testing.T) {
 		{"card.timeline", "audit", "", []string{"graphs"}},
 		{"card.scalability", "engineer", "", []string{"scalability"}},
 		{"card.targets", "engineer", "", []string{"targets"}},
-		{"card.latency_distribution", "engineer", "", nil},
+		// Owner decision 2026-12-07 (EX6): these dashboard-only cards gained
+		// server renderings; exemplars, the exemplar scatter and iteration
+		// replay stay browser-only.
+		{"card.latency_distribution", "engineer", "", []string{"latency_distribution"}},
+		{"card.load_impact", "engineer", "", []string{"load_impact"}},
 		{"card.exemplar_scatter", "engineer", "", nil},
-		{"card.phases_timeline", "engineer", "", nil},
-		{"card.infrastructure_timeline", "engineer", "", nil},
+		{"card.exemplars", "engineer", "", nil},
+		{"card.iteration_replay", "engineer", "", nil},
+		{"card.phases_timeline", "engineer", "", []string{"phases_timeline"}},
+		{"card.infrastructure_timeline", "engineer", "", []string{"infrastructure_timeline"}},
 		{"card.errors_timeline", "engineer", "", []string{"graphs"}},
 		{"section.verdict", "engineer", "", []string{"verdict"}},
 	}

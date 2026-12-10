@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 import { chunkGroups } from './scripts/chunk-strategy.mjs'
+import { createLoadedDependencyFilter } from './scripts/preload-dependencies.mjs'
 import { parseVitestWorkers } from './scripts/vitest-workers.mjs'
 
 const require = createRequire(import.meta.url)
@@ -15,6 +16,10 @@ const deploymentsRoot = fileURLToPath(new URL('../deployments', import.meta.url)
 const mcpRoot = fileURLToPath(new URL('../mcp', import.meta.url))
 const apiProxyTarget = process.env.APEXLOAD_API_PROXY || 'http://localhost:8080'
 const apiProxyOrigin = new URL(apiProxyTarget).origin
+// Lazy-import preload lists leave out chunks their host already loaded
+// (scripts/preload-dependencies.mjs); the shell entry's table is part of the
+// Initial shell budget.
+const loadedDependencyFilter = createLoadedDependencyFilter()
 
 function resolveBuildTime(explicit?: string) {
   const raw = explicit || process.env.SOURCE_DATE_EPOCH
@@ -31,7 +36,7 @@ function resolveBuildTime(explicit?: string) {
 const sharedBuildTime = resolveBuildTime(process.env.APEXLOAD_UX_BUILD_TIME || process.env.BUILD_TIME)
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), loadedDependencyFilter.plugin],
   define: {
     __APEXLOAD_UX_VERSION__: JSON.stringify(process.env.APEXLOAD_UX_VERSION || dashboardPackage.version || 'dev'),
     __APEXLOAD_UX_BUILD_TIME__: JSON.stringify(sharedBuildTime),
@@ -51,6 +56,9 @@ export default defineConfig({
     // Vite 8 defaults CSS minification to Lightning CSS. Declare it explicitly
     // so a future Vite default cannot silently change generated dashboard CSS.
     cssMinify: 'lightningcss',
+    modulePreload: {
+      resolveDependencies: loadedDependencyFilter.resolveDependencies,
+    },
     rolldownOptions: {
       output: {
         // One prioritized group per chunk name (scripts/chunk-strategy.mjs,

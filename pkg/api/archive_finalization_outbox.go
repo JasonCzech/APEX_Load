@@ -1103,7 +1103,35 @@ func (s *Server) startArchiveFinalizationRetry() {
 				}
 			}
 		}()
-		defer func() { cancel(); <-cleanupDone; <-collectionDone; <-orphanDone }()
+		// Run-end reports (EX6.4) render on their own worker so a slow render
+		// never holds the finalization sweep; one drain runs at a time, on the
+		// execution leader at slot 0, and stops with the server.
+		reportWake := make(chan struct{}, 1)
+		reportDone := make(chan struct{})
+		go func() {
+			defer close(reportDone)
+			ticker := time.NewTicker(archiveFinalizationRetryInterval)
+			defer ticker.Stop()
+			drain := func() {
+				if !s.isExecutionLeader() || s.runner.runnerExecutionSlot() != 0 {
+					return
+				}
+				if err := s.retryReportAutoOutputs(ctx); err != nil && ctx.Err() == nil {
+					slog.Warn("run-end report generation incomplete", "error", err)
+				}
+			}
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-reportWake:
+					drain()
+				case <-ticker.C:
+					drain()
+				}
+			}
+		}()
+		defer func() { cancel(); <-cleanupDone; <-collectionDone; <-orphanDone; <-reportDone }()
 		ticker := time.NewTicker(archiveFinalizationRetryInterval)
 		defer ticker.Stop()
 		runSweep := func() {
@@ -1123,6 +1151,11 @@ func (s *Server) startArchiveFinalizationRetry() {
 			retryErrs := []error{s.retryArchiveFinalizationJobs(sweepCtx), s.retryArchiveRefreshJobs(sweepCtx)}
 			if s.runner.runnerExecutionSlot() == 0 {
 				retryErrs = append(retryErrs, s.retryConfluencePublications(sweepCtx))
+				// A committed archive may have queued run-end reports.
+				select {
+				case reportWake <- struct{}{}:
+				default:
+				}
 			}
 			err := errors.Join(retryErrs...)
 			if err != nil && ctx.Err() == nil {

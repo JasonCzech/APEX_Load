@@ -117,6 +117,7 @@ var schemaMigrations = []schemaMigration{
 	reportDefinitionsMigration(),
 	scaleoutPhase5HardeningMigration(),
 	scaleoutSlotGuardAndScaleRevisionMigration(),
+	reportAutoOutputsMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

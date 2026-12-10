@@ -236,6 +236,12 @@ func validateReportAnnotationsRequest(profile string, req *reportAnnotationsRequ
 		if len(value) > reportAnnotationsMaxComment {
 			return fmt.Errorf("section %q exceeds %d bytes", key, reportAnnotationsMaxComment)
 		}
+		// The placeholder is how older defaults marked an empty comment, and
+		// a read treats it as one: saved, it would show the generated text
+		// instead, so it is refused rather than reported saved.
+		if strings.TrimSpace(value) == reportNotProvided {
+			return fmt.Errorf("section %q: %q is the placeholder for an empty comment; leave the comment empty or write the comment", key, reportNotProvided)
+		}
 	}
 	if population := strings.TrimSpace(req.NarrativePopulation); population != "" && !validReportPopulation(population) {
 		return fmt.Errorf("invalid narrative_population")
@@ -259,6 +265,18 @@ func validateReportAnnotationsRequest(profile string, req *reportAnnotationsRequ
 				return fmt.Errorf("findings[%d].%s exceeds %d bytes", index, label, limit)
 			}
 		}
+	}
+	return validateReportGeneratedBasis(profile, req.GeneratedBasis)
+}
+
+// validateReportVerdict checks the verdict fields alone, by the limits a
+// full commentary save applies to them.
+func validateReportVerdict(override, explanation string) error {
+	if len(override) > reportAnnotationsMaxNameBytes {
+		return fmt.Errorf("verdict_override exceeds %d bytes", reportAnnotationsMaxNameBytes)
+	}
+	if len(explanation) > reportAnnotationsMaxFindingText {
+		return fmt.Errorf("verdict_explanation exceeds %d bytes", reportAnnotationsMaxFindingText)
 	}
 	return nil
 }
@@ -322,6 +340,68 @@ func saveReportAnnotationsIfUnchanged(store storage.Store, ann *ReportAnnotation
 	return records.CompareAndSwapRunReportAnnotations(record, currentRaw)
 }
 
+// reportAnnotationsRevisionMatches reports whether the stored commentary
+// (nil when none is stored) is at the expected revision, by the rule
+// saveReportAnnotationsIfUnchanged applies before it writes.
+func reportAnnotationsRevisionMatches(current *ReportAnnotations, expectedUpdatedAt time.Time) bool {
+	if current == nil {
+		return expectedUpdatedAt.IsZero()
+	}
+	return !expectedUpdatedAt.IsZero() && current.UpdatedAt.Equal(expectedUpdatedAt)
+}
+
+// reportCommentaryEqual reports whether two stored commentary documents of a
+// profile say the same thing, apart from the revision, its author and the
+// verdict (which is stored once per run and overlaid on every read). nil is
+// the empty document a read seeds with generated text. Differences a read
+// does not show count as equal, so a row saved by older code is not rewritten
+// by a save that changes nothing: an empty, whitespace-only or "Not provided"
+// section comment is the same as an absent one (a read seeds each with
+// generated text), text is compared trimmed, findings are compared as
+// normalized for storage, and a population recorded for an empty narrative,
+// or for the audit narrative (which states none), is ignored.
+func reportCommentaryEqual(profile string, a, b *ReportAnnotations) bool {
+	return reportCommentaryContentKey(profile, a) == reportCommentaryContentKey(profile, b)
+}
+
+func reportCommentaryContentKey(profile string, ann *ReportAnnotations) string {
+	if ann == nil {
+		ann = &ReportAnnotations{}
+	}
+	comments := make(map[string]string, len(ann.SectionComments))
+	for id, text := range ann.SectionComments {
+		if text = strings.TrimSpace(text); text != "" && text != reportNotProvided {
+			comments[id] = text
+		}
+	}
+	var findings []ReportFinding
+	if len(ann.Findings) > 0 {
+		findings = normalizeReportFindings(append([]ReportFinding(nil), ann.Findings...))
+	}
+	narrative := strings.TrimSpace(ann.ExecutiveNarrative)
+	population, populationVersion := ann.NarrativePopulation, ann.NarrativePopulationVersion
+	if narrative == "" || normalizeReportProfileID(profile) == "audit" {
+		population, populationVersion = "", 0
+	}
+	data, err := json.Marshal(struct {
+		Title                      string
+		PreparedBy                 string
+		ExecutiveNarrative         string
+		NarrativePopulation        string
+		NarrativePopulationVersion int
+		SectionComments            map[string]string
+		Findings                   []ReportFinding
+	}{
+		strings.TrimSpace(ann.Title), strings.TrimSpace(ann.PreparedBy), narrative,
+		population, populationVersion, comments, findings,
+	})
+	if err != nil {
+		// Never equal: the caller writes, as it did before this check.
+		return fmt.Sprintf("unencodable:%p", ann)
+	}
+	return string(data)
+}
+
 func marshalReportAnnotations(ann *ReportAnnotations) ([]byte, error) {
 	data, err := json.Marshal(storedReportAnnotations{SchemaVersion: reportAnnotationsSchemaVersion, ReportAnnotations: ann})
 	if err != nil {
@@ -338,26 +418,37 @@ func marshalReportAnnotations(ann *ReportAnnotations) ([]byte, error) {
 // a populated SectionComments map covering reportCommentarySectionOrder so the
 // composer and renderer have a stable shape to work with.
 func resolveReportAnnotations(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, error) {
-	ann, err := resolveProfileReportAnnotations(store, report, testID, profile)
+	ann, _, err := resolveReportAnnotationsWithBasis(store, report, testID, profile)
+	return ann, err
+}
+
+// resolveReportAnnotationsWithBasis is resolveReportAnnotations plus the
+// generated basis: a digest of each field's generated text, shown or not
+// (see reportGeneratedBasis).
+func resolveReportAnnotationsWithBasis(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, *reportGeneratedBasis, error) {
+	ann, basis, err := resolveProfileReportAnnotations(store, report, testID, profile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	verdict, err := loadRunReportVerdict(store, testID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	applyRunReportVerdict(ann, verdict)
-	return ann, nil
+	return ann, basis, nil
 }
 
-func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, error) {
+func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveReport, testID, profile string) (*ReportAnnotations, *reportGeneratedBasis, error) {
 	saved, err := loadReportAnnotations(store, testID, profile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defaults := defaultReportAnnotations(report, testID, profile)
+	// Every generated field has an entry, shown or not (see
+	// reportGeneratedBasis).
+	basis := reportDefaultsGeneratedBasis(testID, profile, defaults)
 	if saved == nil {
-		return defaults, nil
+		return defaults, basis, nil
 	}
 	// Backfill any sections the analyst has not yet touched so newly added
 	// sections still render with generated starter text.
@@ -388,7 +479,7 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 	}
 	saved.TestID = testID
 	saved.Profile = normalizeReportProfileID(profile)
-	return saved, nil
+	return saved, basis, nil
 }
 
 // defaultReportAnnotations seeds sensible starter text from the report so a
@@ -550,6 +641,21 @@ func isGeneratedSectionComment(id, text string, generated []*ReportAnnotations) 
 	}
 	for _, g := range generated {
 		if strings.TrimSpace(g.SectionComments[id]) == text {
+			return true
+		}
+	}
+	return false
+}
+
+// isGeneratedReportTitle reports whether a title is the generated title,
+// unedited.
+func isGeneratedReportTitle(title string, generated []*ReportAnnotations) bool {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return false
+	}
+	for _, g := range generated {
+		if strings.TrimSpace(g.Title) == title {
 			return true
 		}
 	}

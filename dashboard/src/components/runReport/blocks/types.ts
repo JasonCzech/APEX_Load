@@ -5,9 +5,15 @@ import type { ReportBlockId, ReportBlockViewKey } from '../../../types/generated
 import type { TransactionSlaPolicyMap } from '../../testExecutionChartModel'
 import type { TimelineCountBasis } from '../metricVocabulary'
 import type { MetricPopulation } from '../reportPresentation'
-import type { ReportKpi } from '../runReportModel'
+import type { ApiServices } from '../../../hooks/ApiProvider'
+import type { ReportKpi, TimelineBreachWindow } from '../runReportModel'
+import type { BrowserBlockContext } from './contextBrowser'
+import type { SetupBlockContext } from './contextSetup'
+import type { TimeErrorsBlockContext } from './contextTimeErrors'
+import type { VerdictPerformanceBlockContext } from './contextVerdictPerformance'
 import type { TransactionCollapse } from '../transactionCollapseModel'
 import type { ScoreboardGroup } from '../charts/scoreboardGroupsModel'
+import type { TimelineAnnotation } from '../SynchronizedTimeline'
 
 // Report definitions and compose requests, as the controller decodes them
 // (pkg/api/report_definition.go, pkg/api/report_compose_snapshot.go). The
@@ -131,12 +137,61 @@ export const REPORT_LIMITS = Object.freeze({
 })
 
 /**
+ * The page's Filters rail, as the cards it scopes read it: the items selected
+ * (the view state's `tx`; empty is every item), the VUsers range and the
+ * scenario groups running the selection. `ctx.report` and `ctx.history` are
+ * already narrowed by them; a card that fetches its own data (the latency
+ * distribution, the samples, the events) sends them with its request.
+ */
+export interface BlockFilters {
+  /** The rail's selected items; empty is every item. */
+  selected: readonly string[]
+  /** Every item the rail lists for this population (the timeline's lines with nothing selected). */
+  all: readonly string[]
+  /** The scenario groups running the selection (the page's selectionGroups.groups); empty is every group. */
+  groups: readonly string[]
+  /** The groups the timeline splits by with nothing selected. */
+  allGroups: readonly string[]
+  /** The scenario groups running these items (resolveSelectionGroups), for a selection other than the rail's. */
+  groupsOf: (names: readonly string[]) => readonly string[]
+  /** The rail's name for an item. */
+  displayName: (name: string) => string
+  vusersMin?: number
+  vusersMax?: number
+  /** The zoom window as the page hands its event cards (RFC 3339; either may be open). */
+  eventWindow?: { from?: string; to?: string }
+}
+
+/**
  * Everything the page has already worked out that a block's snapshot reads:
  * the same report, history, KPIs and scoreboard inputs the cards draw, so a
  * captured block says what the page says.
  */
-export interface BlockContext {
+export interface BlockContext extends VerdictPerformanceBlockContext, TimeErrorsBlockContext, SetupBlockContext, BrowserBlockContext {
   testId: string
+  /**
+   * The page's API services: a block whose card fetches its own data (the
+   * latency distribution, the exemplars) asks through the same calls.
+   */
+  api?: Partial<ApiServices>
+  /** The run start, epoch ms (the page's runStartMs); undefined when not recorded. */
+  runStartMs?: number
+  /**
+   * The zero of elapsed time the page's windows count from (its scopeOriginMs:
+   * the run start, else the first sample of the unfiltered archive history).
+   * Blocks fall back to runStartMs, then the first sample of `history`.
+   */
+  scopeOriginMs?: number
+  /** The page's Run Results timeline axis (the Elapsed / Clock time control). */
+  timeAxis?: 'elapsed' | 'clock'
+  /** The marks the page's timelines draw (findings, events). */
+  timelineAnnotations?: TimelineAnnotation[]
+  /** The collapse the page's charts apply (one row per script transaction), unless the reader asked for every recorded row. */
+  chartCollapse?: TransactionCollapse
+  /** The report's sustained breach periods, epoch ms (the run-shape strip's bands). */
+  sustainedBreachWindows?: readonly TimelineBreachWindow<number>[]
+  /** The recorded history before the population is applied (load impact, planned and observed load, root cause). */
+  recordedHistory?: MetricsHistoryPoint[]
   report: RunArchiveReport | null
   /** The merged summary and resource history the timeline draws. */
   history: MetricsHistoryPoint[]
@@ -156,6 +211,13 @@ export interface BlockContext {
   baselineId?: string
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
+  /** The Filters rail (see BlockFilters); undefined outside the page (no filter applies). */
+  filters?: BlockFilters
+  /**
+   * The server slice the page asked for (window, VUsers range, groups).
+   * Whether `report` is that slice is the report's own `interval_scope`: until
+   * the slice loads (or when it fails) the page shows the whole run.
+   */
   intervalScope?: {
     from?: string
     to?: string

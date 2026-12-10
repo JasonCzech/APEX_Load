@@ -22,11 +22,14 @@ import TestExecutionArchive from './TestExecutionArchive'
 import LiveTablesPanel from './LiveTablesPanel'
 import RunOutcomeSummary, { RunMetricPopulations } from './RunOutcomeSummary'
 import { defaultReportPopulation, reportPopulationActions, reportPopulationOverview, populationLabels, type MetricPopulation } from './runReport/reportPresentation'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
 import { useReportDraftPersistence } from './runReport/blocks/draftStore'
 import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
-import type { BlockContext } from './runReport/blocks/types'
+import type { BlockContext, CardBlockId } from './runReport/blocks/types'
+import type { CardFrame } from './runReport/blocks/cardFrame'
+import { CARD_LABELS } from './runReport/blocks/cardLabels'
+import { anatomyStackReportAvailable, browserMetricsAvailable, connectionReportAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
 import LoadingState from './ux/LoadingState'
 import LazyLoadBoundary from './LazyLoadBoundary'
 
@@ -76,6 +79,7 @@ import TransactionSlaScoreboard from './runReport/TransactionSlaScoreboard'
 import RunReportFindings from './runReport/RunReportFindings'
 import { insightsNotEvaluated, rankFindings, type FindingJump } from './runReport/findingsModel'
 import SlaMarginChart from './runReport/charts/SlaMarginChart'
+import { slaMarginRows } from './runReport/charts/slaMarginModel'
 import RunShapeStrip from './runReport/charts/RunShapeStrip'
 import ScalabilityCurve from './runReport/charts/ScalabilityCurve'
 import { reportScalability } from './runReport/charts/scalabilityCurveModel'
@@ -94,6 +98,7 @@ import { defaultScriptTransaction } from './runReport/defaultTransactionModel'
 import { headerEnvironment } from './runReport/reportTargetsModel'
 import SlideOverDrawer from './ux/SlideOverDrawer'
 import { confirmAction } from './ux/confirmAction'
+import { expectedVerdictRevision as verdictRevisionToExpect, isVerdictConflict, withSavedVerdict } from './runReport/verdictRevision'
 import { request } from '../hooks/apiClient'
 import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
 import { metricSlaResultsForReport } from './metricSlaModel'
@@ -133,9 +138,8 @@ import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import './RunReportDisclosures.css'
 import './RunReportPage.css'
 
-// Opened on request only: the composer's editor and the report builder (with
-// its capture stage) stay out of the page chunk.
-const ReportComposer = lazy(() => import('./ReportComposer'))
+// Opened on request only: the report builder (with its capture stage and the
+// commentary editor, EX6.2) stays out of the page chunk.
 const ReportBuilder = lazy(() => import('./ReportBuilder'))
 
 // A section's area is its id capitalized (time → Time).
@@ -222,14 +226,27 @@ function verdictDraftFrom(report: RunArchiveReport | null, annotations: ReportAn
   return { status: annotations?.verdict_override || '', explanation: annotations?.verdict_explanation || '' }
 }
 
-function reviewDrawerLabel(canEdit: boolean): string {
-  return canEdit ? 'Review & sign-off' : 'Commentary & notes'
+/**
+ * The page's annotations with the shared verdict fields of annotations saved
+ * under another audience: the same object when they did not change.
+ */
+function sharedVerdictFrom(current: ReportAnnotations, saved: ReportAnnotations): ReportAnnotations {
+  const same = (current.verdict_override ?? '') === (saved.verdict_override ?? '')
+    && (current.verdict_explanation ?? '') === (saved.verdict_explanation ?? '')
+    && (current.verdict_updated_at ?? '') === (saved.verdict_updated_at ?? '')
+  if (same) return current
+  return {
+    ...current,
+    verdict_override: saved.verdict_override,
+    verdict_explanation: saved.verdict_explanation,
+    verdict_profile: saved.verdict_profile,
+    verdict_updated_at: saved.verdict_updated_at,
+    verdict_updated_by: saved.verdict_updated_by,
+  }
 }
 
-function httpStatus(error: unknown): number | undefined {
-  if (!error || typeof error !== 'object') return undefined
-  const status = (error as { status?: unknown }).status
-  return typeof status === 'number' ? status : undefined
+function reviewDrawerLabel(canEdit: boolean): string {
+  return canEdit ? 'Review & sign-off' : 'Commentary & notes'
 }
 
 export default function RunReportPage({
@@ -269,16 +286,15 @@ export default function RunReportPage({
   const [comparisonMounted, setComparisonMounted] = useState(false)
   const [showExport, setShowExport] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
-  const [showComposer, setShowComposer] = useState(false)
   const [showBuilder, setShowBuilder] = useState(false)
   const [builderLiveBlocks, setBuilderLiveBlocks] = useState<Array<{ block: string; view?: object }>>([])
+  // The audience whose commentary the builder opens on ("Edit commentary" opens the page's).
+  const [builderCommentaryLens, setBuilderCommentaryLens] = useState<ReportLens | undefined>(undefined)
   // The Review & sign-off drawer: the assessment form, commentary and timeline
   // annotations, off the reading surface. Not part of the address.
   const [showReview, setShowReview] = useState(false)
   const [annotationDraftDirty, setAnnotationDraftDirty] = useState(false)
   const [annotationsBusy, setAnnotationsBusy] = useState(false)
-  // Editors review and sign off; other readers read the same drawer.
-  const reviewLabel = reviewDrawerLabel(canPublishConfluence)
   const [populationChoice, setPopulationChoice] = useState<MetricPopulation | null>(null)
   const [compareId, setCompareId] = useState(initialCompare || '')
   const [rightRailCollapsed, setRightRailCollapsed] = useState(() => {
@@ -296,6 +312,22 @@ export default function RunReportPage({
   const routeViewKey = `${testId}\n${reportViewQuery(parseReportViewState(viewQuery))}`
   const [viewState, setViewState] = useState<ReportViewState>(() => parseReportViewState(viewQuery))
   const viewStateRef = useRef(viewState)
+  // Views some cards hold themselves, read when a card is added to a report:
+  // the latency distribution's and scalability curve's modes, the Events
+  // card's filters and the Infrastructure timeline's lanes.
+  const latencyModeRef = useRef<string | undefined>(undefined)
+  const scalabilityModeRef = useRef<string | undefined>(undefined)
+  const exemplarsViewRef = useRef<object | undefined>(undefined)
+  const infrastructureGraphsRef = useRef<string[] | undefined>(undefined)
+  // Another run starts with none of them: the cards report their view again
+  // (on mount, and on a new run) in their own effects, which run after this
+  // layout effect, so nothing from the last run is read for this one.
+  useLayoutEffect(() => {
+    latencyModeRef.current = undefined
+    scalabilityModeRef.current = undefined
+    exemplarsViewRef.current = undefined
+    infrastructureGraphsRef.current = undefined
+  }, [testId])
   const syncedViewKey = useRef(routeViewKey)
   const viewWrite = useRef<{ timer?: number }>({})
   const onViewQueryChangeRef = useRef(onViewQueryChange)
@@ -350,6 +382,10 @@ export default function RunReportPage({
   // The run's shared report draft (EX4.1): read for everyone, saved by the
   // editors of the run's own project (not the project the app has active).
   const canSaveReport = useRunProjectCanManageTests(test?.project_id || (test ? 'default' : undefined))
+  // Editors of the run's own project review and sign off (the controller checks the same
+  // rule on every verdict and annotation save); other readers read the same drawer.
+  const canSignOff = canSaveReport
+  const reviewLabel = reviewDrawerLabel(canSignOff)
   useReportDraftPersistence(testId, canSaveReport, { reread: true })
   const resolvedStatus = test ? resolveTestStatus(test, statusOverride ? { [test.id]: statusOverride } : {}) : ''
   const completed = isCompletedTestStatus(resolvedStatus)
@@ -413,12 +449,24 @@ export default function RunReportPage({
   const [annotationsLoading, setAnnotationsLoading] = useState(false)
   const [annotationsError, setAnnotationsError] = useState('')
   const [savingAnnotations, setSavingAnnotations] = useState(false)
+  // The last verdict save was refused because the assessment changed
+  // elsewhere: the drawer offers to load the latest one.
+  const [verdictConflict, setVerdictConflict] = useState(false)
+  const [loadingLatestVerdict, setLoadingLatestVerdict] = useState(false)
+  // Which "Load latest assessment" request owns loadingLatestVerdict: a
+  // request outlived by a lens or run switch (or a newer one) leaves it alone.
+  const latestVerdictGenerationRef = useRef(0)
   const [verdictDraft, setVerdictDraft] = useState<VerdictDraft>({ status: 'Conditional Pass', explanation: '' })
   const [verdictBaseline, setVerdictBaseline] = useState<VerdictDraft>({ status: 'Conditional Pass', explanation: '' })
   const verdictDraftRef = useRef(verdictDraft)
   const verdictBaselineRef = useRef(verdictBaseline)
   const verdictDirtyRef = useRef(false)
   const verdictRevisionRef = useRef(0)
+  // The verdict revision (verdict_updated_at) the drawer's draft started from;
+  // a save expects it, so a draft made stale by a save elsewhere (the builder,
+  // another audience) conflicts instead of overwriting that save.
+  const verdictDraftOriginRef = useRef<string | undefined>(undefined)
+  const annotationsRef = useRef<ReportAnnotations | null>(null)
   const annotationRequestGenerationRef = useRef(0)
   const annotationSaveGenerationRef = useRef(0)
   const verdictSaveTailRef = useRef<Promise<void>>(Promise.resolve())
@@ -431,6 +479,7 @@ export default function RunReportPage({
   archiveReportRef.current = archiveModel.archiveReport
   verdictDraftRef.current = verdictDraft
   verdictBaselineRef.current = verdictBaseline
+  annotationsRef.current = annotations
   const verdictDirty = verdictDraft.status !== verdictBaseline.status || verdictDraft.explanation !== verdictBaseline.explanation
   verdictDirtyRef.current = verdictDirty
   const [baselineTest, setBaselineTest] = useState<TestSummary | null>(null)
@@ -474,12 +523,17 @@ export default function RunReportPage({
     setAnnotations(null)
     setVerdictBaseline(next)
     setVerdictDraft(next)
+    verdictDraftOriginRef.current = undefined
+    setVerdictConflict(false)
+    latestVerdictGenerationRef.current += 1
+    setLoadingLatestVerdict(false)
   }, [activeLens, testId])
 
   useEffect(() => {
     const next = verdictDraftFrom(archiveModel.archiveReport, annotations)
     setVerdictBaseline(current => current.status === next.status && current.explanation === next.explanation ? current : next)
     if (!verdictDirtyRef.current) {
+      verdictDraftOriginRef.current = annotations?.verdict_updated_at
       setVerdictDraft(current => current.status === next.status && current.explanation === next.explanation ? current : next)
     }
   }, [annotations, archiveModel.archiveReport])
@@ -497,8 +551,8 @@ export default function RunReportPage({
     setSetupSubView('runtime')
     setShowCompareSettings(false)
     setComparisonMounted(false)
-    setShowComposer(false)
     setShowBuilder(false)
+    setBuilderCommentaryLens(undefined)
     setShowExport(false)
     setShowReview(false)
     setAnnotationDraftDirty(false)
@@ -798,16 +852,15 @@ export default function RunReportPage({
   )
 
   const timelineFilterIsSubset = selectedItems.length > 0
-  const timelineFilterTransactions = useMemo(
-    () => (selectedItems.length > 0 ? selectedItems : catalogItems.map(item => item.name)),
-    [catalogItems, selectedItems],
-  )
-  const timelineFilterGroups = useMemo(() => {
-    if (selectedItems.length > 0) return selectionGroups.groups
+  const catalogItemNames = useMemo(() => catalogItems.map(item => item.name), [catalogItems])
+  const timelineFilterTransactions = selectedItems.length > 0 ? selectedItems : catalogItemNames
+  // The groups the timeline splits by with nothing selected.
+  const timelineAllGroups = useMemo(() => {
     if (selectionGroups.allKnownGroups.length > 0) return selectionGroups.allKnownGroups
     const configured = test?.groups?.map(group => group.name).filter(Boolean) ?? []
     return configured.length > 0 ? Array.from(new Set(configured)) : EMPTY_STRING_LIST
-  }, [selectedItems.length, selectionGroups.allKnownGroups, selectionGroups.groups, test?.groups])
+  }, [selectionGroups.allKnownGroups, test?.groups])
+  const timelineFilterGroups = selectedItems.length > 0 ? selectionGroups.groups : timelineAllGroups
 
   // The history as recorded (every transaction row, no lost-interval markers)
   // for the cards that read it on their own terms and do not follow the
@@ -1222,6 +1275,10 @@ export default function RunReportPage({
     const requestLens = activeLens
     const requestTestID = testId
     const requestRevision = verdictRevisionRef.current
+    // A draft started before any verdict was saved expects none: the zero
+    // time conflicts with a verdict saved since (the server skips the check
+    // only when none exists).
+    const expectedVerdictRevision = verdictRevisionToExpect(verdictDraftOriginRef.current)
     const saveKey = JSON.stringify([requestTestID, requestLens, status, explanation, current.updated_at || ''])
     if (activeVerdictSaveRef.current?.key === saveKey) {
       return activeVerdictSaveRef.current.promise
@@ -1232,43 +1289,35 @@ export default function RunReportPage({
       && testIDRef.current === requestTestID
     setSavingAnnotations(true)
     setAnnotationsError('')
+    setVerdictConflict(false)
     const performSave = async (): Promise<boolean> => {
       try {
-        let latest = current
-        let response: Awaited<ReturnType<typeof api.saveTestReportAnnotations>> | null = null
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          try {
-            response = await api.saveTestReportAnnotations(requestTestID, requestLens, {
-              expected_updated_at: latest.updated_at,
-              title: latest.title,
-              prepared_by: latest.prepared_by,
-              executive_narrative: latest.executive_narrative,
-              section_comments: latest.section_comments || {},
-              verdict_override: status,
-              verdict_explanation: explanation,
-              // The verdict is shared by every audience; a change made from
-              // another audience since this one loaded must not be reverted.
-              expected_verdict_updated_at: current.verdict_updated_at,
-              findings: latest.findings || [],
-              // Resent as loaded: the narrative keeps the population it was written for.
-              narrative_population: latest.narrative_population,
-            })
-            break
-          } catch (error: unknown) {
-            if (httpStatus(error) !== 409 || attempt === 2) throw error
-            latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
-          }
-        }
-        if (!response) return false
+        // A verdict-only save: the commentary is neither resent nor written,
+        // so it cannot conflict with a commentary revision or need the
+        // run's archive. The verdict is shared by every audience; a change
+        // made from another audience since this one loaded is refused
+        // (verdict_conflict) rather than reverted.
+        const response = await api.saveTestReportVerdict(requestTestID, requestLens, {
+          verdict_override: status,
+          verdict_explanation: explanation,
+          expected_verdict_updated_at: expectedVerdictRevision,
+        })
         if (requestIsCurrent()) {
-          const savedDraft = verdictDraftFrom(archiveModel.archiveReport, response.annotations)
-          setAnnotations(response.annotations)
+          // The page keeps its commentary; the response's is as stored.
+          const saved = withSavedVerdict(annotationsRef.current ?? current, response.annotations)
+          const savedDraft = verdictDraftFrom(archiveModel.archiveReport, saved)
+          setAnnotations(saved)
           setVerdictBaseline(savedDraft)
+          // Edits typed during the save continue from the revision just saved.
+          verdictDraftOriginRef.current = response.annotations.verdict_updated_at
           if (verdictRevisionRef.current === requestRevision) setVerdictDraft(savedDraft)
         }
         return true
       } catch (error: unknown) {
-        if (requestIsCurrent()) setAnnotationsError(getErrorMessage(error, 'Unable to save the verdict override'))
+        if (requestIsCurrent()) {
+          setAnnotationsError(getErrorMessage(error, 'Unable to save the verdict override'))
+          setVerdictConflict(isVerdictConflict(error))
+        }
         return false
       } finally {
         if (requestGeneration === annotationSaveGenerationRef.current) setSavingAnnotations(false)
@@ -1282,25 +1331,66 @@ export default function RunReportPage({
       if (activeVerdictSaveRef.current?.promise === savePromise) activeVerdictSaveRef.current = null
     })
     return savePromise
-  }, [activeLens, annotationPopulation, annotations, api, archiveModel.archiveReport, testId])
+  }, [activeLens, annotations, api, archiveModel.archiveReport, testId])
+
+  // The first edit of a clean draft starts it from the verdict revision on the page.
+  const startVerdictDraft = useCallback(() => {
+    if (!verdictDirtyRef.current) verdictDraftOriginRef.current = annotationsRef.current?.verdict_updated_at
+  }, [])
 
   const updateVerdictStatus = useCallback((status: string) => {
+    startVerdictDraft()
     verdictRevisionRef.current += 1
     setVerdictDraft(current => ({ ...current, status }))
-  }, [])
+  }, [startVerdictDraft])
 
   const updateVerdictExplanation = useCallback((explanation: string) => {
+    startVerdictDraft()
     verdictRevisionRef.current += 1
     setVerdictDraft(current => ({ ...current, explanation }))
-  }, [])
+  }, [startVerdictDraft])
 
   const discardVerdictDraft = useCallback(() => {
     verdictRevisionRef.current += 1
+    verdictDraftOriginRef.current = annotationsRef.current?.verdict_updated_at
     setVerdictDraft(verdictBaselineRef.current)
+    setVerdictConflict(false)
   }, [])
 
+  // After a verdict conflict: replace the draft (after the prompt) with the
+  // assessment as saved now, so the next save expects its revision.
+  const loadLatestVerdict = useCallback(async () => {
+    if (verdictDirtyRef.current && !(await confirmAction('Replace your unsaved assessment with the latest saved one?', { title: 'Load latest assessment', confirmLabel: 'Load latest', destructive: true }))) return
+    const requestLens = activeLensRef.current
+    const requestTestID = testIDRef.current
+    const request = ++latestVerdictGenerationRef.current
+    // The draft as confirmed: an edit or discard after the prompt is not
+    // replaced (the drawer locks editing while this loads; this is the backstop).
+    const requestRevision = verdictRevisionRef.current
+    const isCurrent = () => request === latestVerdictGenerationRef.current && activeLensRef.current === requestLens && testIDRef.current === requestTestID
+    setLoadingLatestVerdict(true)
+    try {
+      const latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
+      if (!isCurrent() || verdictRevisionRef.current !== requestRevision) return
+      const next = verdictDraftFrom(archiveReportRef.current, latest)
+      verdictRevisionRef.current += 1
+      verdictDraftOriginRef.current = latest.verdict_updated_at
+      setAnnotations(latest)
+      setVerdictBaseline(next)
+      setVerdictDraft(next)
+      setVerdictConflict(false)
+      setAnnotationsError('')
+    } catch (error: unknown) {
+      if (isCurrent()) setAnnotationsError(getErrorMessage(error, 'Unable to load the latest assessment'))
+    } finally {
+      if (request === latestVerdictGenerationRef.current) setLoadingLatestVerdict(false)
+    }
+  }, [annotationPopulation, api])
+
   const saveVerdictDraftRef = useRef<() => Promise<boolean>>(async () => false)
-  saveVerdictDraftRef.current = () => saveOverride(verdictDraftRef.current.status, verdictDraftRef.current.explanation)
+  // While "Load latest assessment" is in flight the draft's origin is about to
+  // change: a save from the navigation prompt would expect the stale one.
+  saveVerdictDraftRef.current = () => (loadingLatestVerdict ? Promise.resolve(false) : saveOverride(verdictDraftRef.current.status, verdictDraftRef.current.explanation))
   const verdictNavigationGuard = useMemo<NavigationGuard>(() => ({
     id: `run-report-verdict-${testId}`,
     label: 'Run report verdict override',
@@ -1374,6 +1464,13 @@ export default function RunReportPage({
   // The audience opens or collapses the section's cards; it never hides them.
   useReportLensExpansion(areaPanel, lensCardState(activeLens, area), `${testId}:${activeLens}:${area}:${setupSubView}`)
   useEffect(() => { if (area === 'Comparison' || showCompareSettings) setComparisonMounted(true) }, [area, showCompareSettings])
+
+  // The cards' report rules (EX6.1) that walk rows or history, once per input
+  // rather than every render; the rest of cardUnavailable reads fields.
+  const pageChartCollapse = canCollapseTransactions && !allRecordedRows ? scopedTransactionCollapse : undefined
+  const slaMarginEmpty = useMemo(() => slaMarginRows(scopedReport, pageChartCollapse).length === 0, [pageChartCollapse, scopedReport])
+  const runShapeEmpty = useMemo(() => !runShapeHistoryAvailable(timelineHistory), [timelineHistory])
+  const loadImpactEmpty = useMemo(() => !loadImpactHistoryAvailable(recordedTimelineHistory), [recordedTimelineHistory])
 
   if (testError) {
     return <div className="page run-report-page"><p className="run-report-error" role="alert">{testError}</p></div>
@@ -1626,7 +1723,7 @@ export default function RunReportPage({
   const scalability = reportScalability(report)
   // The SLA margin and the anatomy stack read one row per script transaction
   // unless the reader asked for the rows as recorded.
-  const chartCollapse = canCollapseTransactions && !allRecordedRows ? scopedTransactionCollapse : undefined
+  const chartCollapse = pageChartCollapse
   const runStartMs = Number.isFinite(startedAtMs) ? startedAtMs : undefined
   const environment = headerEnvironment(report)
   // Decided only once the report is in; until then the band says nothing.
@@ -1650,6 +1747,8 @@ export default function RunReportPage({
   const actionPopulationStats = reportPopulationActions(report, 'action')
   const scoreboardRows = population === 'action' && actionPopulationStats && Object.keys(actionPopulationStats).length > 0 ? [] : slaRows
   const timelineShowsBaseline = overlaysOn && Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))
+  const findings = report ? rankFindings(report, annotations, { continueOnErrorConflicts: manifestModel.manifest?.continue_on_error?.conflicts?.length ?? 0 }) : null
+  const findingsNotEvaluated = insightsNotEvaluated(report)
   const blockContext = (): BlockContext => ({
     testId,
     report,
@@ -1667,6 +1766,17 @@ export default function RunReportPage({
     baselineId: primaryCompareId || undefined,
     slaPoliciesByGroup,
     slaResults: report?.transaction_response_time_sla_results,
+    filters: {
+      selected: selectedItems,
+      all: catalogItemNames,
+      groups: selectionGroups.groups,
+      allGroups: timelineAllGroups,
+      groupsOf: names => resolveSelectionGroups(catalogItems, names).groups,
+      displayName: name => catalogItems.find(item => item.name === name)?.displayName || name,
+      vusersMin: viewState.vusersMin,
+      vusersMax: viewState.vusersMax,
+      eventWindow: eventWindow ? { from: eventWindow.from, to: eventWindow.to } : undefined,
+    },
     intervalScope: hasServerWindowScope
       ? {
           from: scopeFromIso,
@@ -1683,15 +1793,101 @@ export default function RunReportPage({
       collapse: pageCollapse,
       groups: scoreboardGroups(report, population, pageCollapse),
     },
+    api,
+    runStartMs,
+    scopeOriginMs,
+    timeAxis: timeFormat,
+    timelineAnnotations,
+    chartCollapse,
+    sustainedBreachWindows: sustainedBreachBands,
+    recordedHistory: recordedTimelineHistory,
+    findings,
+    findingsNotEvaluated,
+    distributionPopulation,
+    rootCause,
+    selectedTransaction: archiveModel.selectedArchiveAction || undefined,
+    reportLens: activeLens,
+    test,
+    manifest: manifestModel.manifest,
+    importedDashboardsPresent,
+    projectId: test.project_id || 'default',
+    hasBrowserEvidence,
+    baselineTest: baselineReadyTest,
   })
+  // EX6.1: whether each card has anything for a report (its "Add to report"
+  // control hides otherwise; the builder checks the block's own rule again),
+  // and the view a card holds that the page's view state does not.
+  const soapRecorded = [report?.by_soap_fault_code, report?.by_soap_fault_category, report?.by_soap_operation].some(entries => Object.keys(entries || {}).length > 0) || Boolean(report?.soap_fault_timeline?.length)
+  const cardUnavailable: Partial<Record<CardBlockId, boolean>> = {
+    'card.kpi_scorecard': kpis.length === 0,
+    'card.timeline': timelineHistory.length === 0,
+    'card.sla_margin': slaMarginEmpty,
+    'card.run_shape': runShapeEmpty,
+    'card.findings': !findings,
+    'card.scalability': !scalability?.points?.length,
+    'card.load_impact': loadImpactEmpty,
+    // The block's own rules: connection counts or HTTP versions; anatomy rows under the charts' collapse (or the phases fallback).
+    'card.connection': !connectionReportAvailable(report),
+    'card.anatomy_stack': !anatomyStackReportAvailable(report, chartCollapse),
+    'card.time_anatomy': !report?.time_anatomy,
+    'card.payload': !report?.soap_payload_timeline?.length,
+    'card.network_phases': !networkPhasesReportAvailable(report),
+    'card.phases_timeline': !hasPhaseHistory,
+    'card.root_cause': !rootCause.response?.presented,
+    'card.iteration_replay': !report?.iterations?.iterations_total,
+    'card.error_patterns': !report?.error_patterns?.length,
+    'card.errors_timeline': timelineHistory.length === 0,
+    'card.soap_breakdown': !soapRecorded,
+    'card.infrastructure_timeline': timelineHistory.length === 0,
+    'card.llm': !llmReportAvailable(report),
+    // Hidden on the page without them (RunExecutionDetails, BrowserIntelligenceView); the generators' card needs a fact to report.
+    'card.targets': !targetsReportAvailable(report),
+    'card.browser': !browserMetricsAvailable(report),
+    'card.resource_peaks': !resourcePeaksReportAvailable(report),
+    'card.imported_dashboards': importedDashboardsPresent !== true,
+  }
+  const cardView: Partial<Record<CardBlockId, () => object | undefined>> = {
+    'card.timeline': () => viewStateRef.current,
+    'card.sla_scoreboard': () => viewStateRef.current,
+    'card.group_breakdown': () => viewStateRef.current,
+    // The Filters rail's selection: the card names one item, or merges more.
+    'card.latency_distribution': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, tx: viewStateRef.current.tx, mode: latencyModeRef.current }),
+    'card.scalability': () => ({ mode: scalabilityModeRef.current }),
+    'card.anatomy_stack': () => ({ selected: archiveModel.selectedArchiveAction || undefined }),
+    'card.time_anatomy': () => ({ selected: archiveModel.selectedArchiveAction || undefined }),
+    'card.phases_timeline': () => viewStateRef.current,
+    'card.errors_timeline': () => viewStateRef.current,
+    'card.infrastructure_timeline': () => ({ ...viewStateRef.current, graphs: infrastructureGraphsRef.current }),
+    // As the card is handed them: the Events filter's one name, else the rail's selection.
+    'card.exemplar_scatter': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, name: exemplarFilterName || undefined, names: !exemplarFilterName && viewStateRef.current.tx?.length ? viewStateRef.current.tx : undefined }),
+    'card.exemplars': () => exemplarsViewRef.current,
+  }
+  /** A card in its "Add to report" frame (EX3.5, EX6.1); `unavailable` adds to the card's own rule. */
+  const frameCard: CardFrame = (block, node, options) => (
+    <ReportBlockFrame
+      testId={testId}
+      block={block}
+      label={CARD_LABELS[block]}
+      base={activeLens}
+      unavailable={!report || Boolean(cardUnavailable[block]) || Boolean(options?.unavailable)}
+      getView={options?.getView ?? cardView[block]}
+    >
+      {node}
+    </ReportBlockFrame>
+  )
   // "Exactly what I see": the section's registered cards with their live views.
   // Read when the builder opens, so a zoom still on its way to the address is included.
-  const liveReportBlocks = () => area === 'Performance' && report
-    ? [
-        ...(kpis.length ? [{ block: 'card.kpi_scorecard' }] : []),
-        ...(timelineHistory.length ? [{ block: 'card.timeline', view: viewStateRef.current }] : []),
-        { block: 'card.sla_scoreboard', view: viewStateRef.current },
-      ]
+  const liveCards: Partial<Record<ReportArea, CardBlockId[]>> = {
+    Verdict: ['card.sla_margin', 'card.run_shape', 'card.findings', 'card.group_breakdown'],
+    Performance: ['card.kpi_scorecard', 'card.timeline', 'card.latency_distribution', 'card.sla_scoreboard', 'card.scalability', 'card.load_impact', ...(hasBrowserEvidence ? [] : ['card.journey_risk' as const]), 'card.llm'],
+    Time: ['card.anatomy_stack', 'card.time_anatomy', 'card.connection', 'card.payload', 'card.root_cause', 'card.phases_timeline', 'card.iteration_replay', 'card.network_phases', 'card.exemplar_scatter', 'card.exemplars'],
+    Errors: errorsSection === 'none' ? ['card.errors_state'] : ['card.errors_timeline', 'card.error_patterns', 'card.soap_breakdown'],
+    Infrastructure: ['card.resource_peaks', 'card.infrastructure_timeline', 'card.system_under_test', 'card.imported_dashboards'],
+    Browser: ['card.browser', 'card.browser_findings', 'card.interaction_map', 'card.journey_risk'],
+    Setup: setupSubView === 'runtime' ? ['card.planned_observed_load', 'card.targets', 'card.setup'] : [],
+  }
+  const liveReportBlocks = () => report
+    ? (liveCards[area] ?? []).filter(block => !cardUnavailable[block]).map(block => ({ block, view: cardView[block]?.() }))
     : []
   const openReportBuilder = () => {
     setBuilderLiveBlocks(liveReportBlocks())
@@ -1715,8 +1911,6 @@ export default function RunReportPage({
     onClear: () => changeViewState({ from: undefined, to: undefined }),
   } : undefined
   const metricSlaResults = metricSlaResultsForReport(report)
-  const findings = report ? rankFindings(report, annotations, { continueOnErrorConflicts: manifestModel.manifest?.continue_on_error?.conflicts?.length ?? 0 }) : null
-  const findingsNotEvaluated = insightsNotEvaluated(report)
   // A finding's one link: its section, the content to focus there, and the transaction to select.
   const jumpToFinding = (jump: FindingJump) => {
     if (jump.transaction) selectActionInPopulation('transaction', jump.transaction, '', jump.section)
@@ -1787,6 +1981,7 @@ export default function RunReportPage({
                 type="button"
                 disabled={!hasArchive}
                 aria-expanded={showExport}
+                data-help-topic="report-builder"
                 onClick={() => setShowExport(true)}
               >
                 Export report
@@ -2065,22 +2260,22 @@ export default function RunReportPage({
                 {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
                 {report && (
                   <div className="run-report-verdict-charts">
-                    <div data-help-topic="sla-margin"><SlaMarginChart report={report} collapsed={chartCollapse} /></div>
+                    <div data-help-topic="sla-margin">{frameCard('card.sla_margin', <SlaMarginChart report={report} collapsed={chartCollapse} />)}</div>
                     <div data-help-topic="run-shape">
-                      <RunShapeStrip
+                      {frameCard('card.run_shape', <RunShapeStrip
                         history={timelineHistory}
                         slaMs={goalConfig?.p95_latency_ms}
                         errorLimitPct={goalConfig?.max_error_pct}
                         runStartMs={runStartMs}
                         onSelectWindow={openRunWindow}
                         sustainedWindows={sustainedBreachBands}
-                      />
+                      />)}
                     </div>
                   </div>
                 )}
                 <ReleaseReadinessSummary report={report} />
-                <RunReportFindings key={testId} findings={findings} onJump={jumpToFinding} notEvaluated={findingsNotEvaluated} />
-                {report && (
+                {frameCard('card.findings', <RunReportFindings key={testId} findings={findings} onJump={jumpToFinding} notEvaluated={findingsNotEvaluated} />)}
+                {report && frameCard('card.group_breakdown',
                   <RunReportGroupBreakdown
                     key={population}
                     report={report}
@@ -2095,7 +2290,7 @@ export default function RunReportPage({
                     onViewStateChange={changeViewState}
                     collapse={pageCollapse}
                     populationLabel={populationLabel}
-                  />
+                  />,
                 )}
               </>
             )}
@@ -2159,7 +2354,7 @@ export default function RunReportPage({
                       ? ` · ${viewState.vusersMin ?? vuserHeatmap.minObservedVusers}–${viewState.vusersMax ?? vuserHeatmap.maxObservedVusers} VUsers`
                       : ''}
                   </p>
-                  <LatencyDistribution
+                  {frameCard('card.latency_distribution', <LatencyDistribution
                     testId={testId}
                     population={distributionPopulation}
                     itemsMeta={distributionItemsMeta}
@@ -2182,7 +2377,8 @@ export default function RunReportPage({
                     runStartMs={scopeOriginMs}
                     onLoaded={handleDistributionLoaded}
                     onSelectTimeWindow={scopeOriginMs !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
-                  />
+                    onModeChange={mode => { latencyModeRef.current = mode }}
+                  />)}
                 </div>}
                 <ReportBlockFrame
                   testId={testId}
@@ -2228,16 +2424,16 @@ export default function RunReportPage({
                 {scalability?.points?.length ? (
                   <>
                     <div data-report-focus="scalability" data-help-topic="scalability">
-                      <ScalabilityCurve scalability={scalability} onViewTable={openLoadImpactTable} />
+                      {frameCard('card.scalability', <ScalabilityCurve scalability={scalability} onViewTable={openLoadImpactTable} onModeChange={mode => { scalabilityModeRef.current = mode }} />)}
                     </div>
                     {/* The heatmap is the curve's table view: collapsed under it, opened by "View as table" or a load-impact link. */}
                     <details className="run-report-disclosure" id="load-impact" data-report-focus="load-impact" data-help-topic="load-impact">
                       <summary><span className="rr-disclosure-title">Load impact by VUsers (table)</span></summary>
-                      <div className="rr-disclosure-body">{renderEvidence('load-impact')}</div>
+                      <div className="rr-disclosure-body">{frameCard('card.load_impact', renderEvidence('load-impact'))}</div>
                     </details>
                   </>
                 ) : (
-                  <div id="load-impact" data-report-focus="load-impact">{renderEvidence('load-impact')}</div>
+                  <div id="load-impact" data-report-focus="load-impact">{frameCard('card.load_impact', renderEvidence('load-impact'))}</div>
                 )}
                 {hasProtocolActionBreakdowns && (() => {
                   const soapOpCount = Object.keys(report?.by_soap_operation || {}).length
@@ -2262,7 +2458,7 @@ export default function RunReportPage({
                   )
                 })()}
                 {!hasBrowserEvidence ? (
-                  <JourneyRiskPanel testId={testId} collapsibleWhenUnconfigured />
+                  frameCard('card.journey_risk', <JourneyRiskPanel testId={testId} collapsibleWhenUnconfigured />)
                 ) : (
                   <p className="run-report-muted">
                     Browser journey risk and page breakdown live in the{' '}
@@ -2271,7 +2467,7 @@ export default function RunReportPage({
                 )}
                 <MessagingProgressDiagnostics snapshot={report?.messaging_progress} />
                 <MessagingDiagnostics series={Object.entries(report?.by_action || {}).map(([name, stats]) => ({ name, messaging: stats.messaging }))} />
-                <RunReportLLMPanel report={report?.llm ?? report?.llm_inference} />
+                {frameCard('card.llm', <RunReportLLMPanel report={report?.llm ?? report?.llm_inference} />)}
                 {test.project_id && (
                   <RunReportProjectPanels
                     key={`${testId}-${test.project_id}`}
@@ -2289,16 +2485,16 @@ export default function RunReportPage({
               <>
                 {(report?.time_anatomy?.transactions?.length || report?.network_phases?.overall) ? (
                   <div data-report-focus="time-anatomy" data-help-topic="time-anatomy-stack">
-                    <TimeAnatomyStack
+                    {frameCard('card.anatomy_stack', <TimeAnatomyStack
                       timeAnatomy={report?.time_anatomy}
                       networkPhases={report?.network_phases}
                       collapsed={chartCollapse}
                       selected={archiveModel.selectedArchiveAction || undefined}
                       onSelect={name => selectActionInPopulation('transaction', name, '', 'time')}
-                    />
+                    />)}
                   </div>
                 ) : null}
-                {report?.time_anatomy && (
+                {report?.time_anatomy && frameCard('card.time_anatomy',
                   <TransactionTimeAnatomy
                     testId={testId}
                     anatomy={report.time_anatomy}
@@ -2313,13 +2509,13 @@ export default function RunReportPage({
                       }
                     }}
                     onOpenIteration={openIteration}
-                  />
+                  />,
                 )}
                 <div data-report-focus="connection-reuse" data-help-topic="connections">
-                  <ConnectionCard timeAnatomy={report?.time_anatomy} networkPhases={report?.network_phases} />
+                  {frameCard('card.connection', <ConnectionCard timeAnatomy={report?.time_anatomy} networkPhases={report?.network_phases} />)}
                 </div>
-                <div data-help-topic="payload"><PayloadCard timeline={report?.soap_payload_timeline} runStartMs={runStartMs} /></div>
-                <RootCausePanel
+                <div data-help-topic="payload">{frameCard('card.payload', <PayloadCard timeline={report?.soap_payload_timeline} runStartMs={runStartMs} />)}</div>
+                {frameCard('card.root_cause', <RootCausePanel
                   testId={testId}
                   model={rootCause}
                   report={report}
@@ -2336,7 +2532,7 @@ export default function RunReportPage({
                   monitorEvidenceHref={monitorEvidenceHref}
                   monitorSourcesHref={monitorSourcesHref}
                   hypothesisActions={hypothesisActions}
-                />
+                />)}
                 {/* PT2.10: the phases over time, on the shared zoom window. */}
                 {hasPhaseHistory && (
                   <div data-help-topic="phases-over-time">
@@ -2346,7 +2542,7 @@ export default function RunReportPage({
                         Run averages per request: DNS {formatMetric('p95', report.network_phases.overall.avg_dns_ms)} · Connect {formatMetric('p95', report.network_phases.overall.avg_connect_ms)} · TLS {formatMetric('p95', report.network_phases.overall.avg_tls_ms)} · TTFB {formatMetric('p95', report.network_phases.overall.avg_ttfb_ms)}{phaseDownloadMs !== undefined && <> · Download {formatMetric('p95', phaseDownloadMs)}</>}{phaseUnsplitMs !== undefined && phaseUnsplitMs > 0 && <> · No TTFB (unsplit) {formatMetric('p95', phaseUnsplitMs)}</>}. The legend below gives each phase&apos;s mean of interval averages.
                       </p>
                     )}
-                    <SectionTimeline
+                    {frameCard('card.phases_timeline', <SectionTimeline
                       section="time"
                       lanes={timelineGraphsDefaultIn('time')}
                       startedAt={test.started_at}
@@ -2359,11 +2555,11 @@ export default function RunReportPage({
                       viewState={viewState}
                       onViewStateChange={changeViewState}
                       hideWindowControls
-                    />
+                    />)}
                   </div>
                 )}
-                {report && (iterationTarget ? (
-                  <IterationReplay testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
+                {report && (iterationTarget ? frameCard('card.iteration_replay',
+                  <IterationReplay testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />,
                 ) : (
                   <details className="run-report-disclosure">
                     <summary>
@@ -2375,14 +2571,14 @@ export default function RunReportPage({
                       ) : null}
                     </summary>
                     <div className="rr-disclosure-body">
-                      <IterationReplay embedded testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
+                      {frameCard('card.iteration_replay', <IterationReplay embedded testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />)}
                     </div>
                   </details>
                 ))}
-                <RunReportDiagnostics part="network" report={report} phaseTiles={!hasPhaseHistory} />
+                {frameCard('card.network_phases', <RunReportDiagnostics part="network" report={report} phaseTiles={!hasPhaseHistory} />)}
                 {/* PT2.12: the way into individual samples; a click inspects one, a brush narrows the event list. */}
                 <div data-help-topic="exemplar-scatter">
-                  <ExemplarScatter
+                  {frameCard('card.exemplar_scatter', <ExemplarScatter
                     testId={testId}
                     population={population}
                     name={exemplarFilterName || undefined}
@@ -2402,9 +2598,9 @@ export default function RunReportPage({
                       bumpDetailsFocus()
                     }}
                     onBrush={eventsOrigin !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
-                  />
+                  />)}
                 </div>
-                <ArchiveExemplarBrowser
+                {frameCard('card.exemplars', <ArchiveExemplarBrowser
                   testId={testId}
                   report={report}
                   population={population}
@@ -2424,7 +2620,8 @@ export default function RunReportPage({
                   onSourceChange={setEventsSourceChoice}
                   archivedEvents={renderEvidence('transactions', { embedded: true })}
                   timeWindow={eventWindow}
-                />
+                  onViewChange={view => { exemplarsViewRef.current = view }}
+                />)}
                 <BusinessKeyLookup
                   key={`${testId}::${test.project_id || 'default'}`}
                   testId={testId}
@@ -2483,11 +2680,11 @@ export default function RunReportPage({
 
             {area === 'Errors' && hasArchive && report && (errorsSection === 'none' ? (
               // PT2.13: nothing broke, so the section is one line.
-              <p className="run-report-panel run-report-errors-none" data-testid="errors-none">{noErrorsSentence(report)}</p>
+              frameCard('card.errors_state', <p className="run-report-panel run-report-errors-none" data-testid="errors-none">{noErrorsSentence(report)}</p>)
             ) : (
               <>
                 <div data-help-topic="error-timeline">
-                  <SectionTimeline
+                  {frameCard('card.errors_timeline', <SectionTimeline
                     section="errors"
                     lanes={['errorTypes', 'errors']}
                     countBasis={timelineBasis}
@@ -2505,11 +2702,11 @@ export default function RunReportPage({
                     filterTransactions={timelineFilterTransactions}
                     filterGroups={timelineFilterGroups}
                     filterIsSubset={timelineFilterIsSubset}
-                  />
+                  />)}
                 </div>
-                <div data-report-focus="error-patterns">{renderEvidence('report-error-patterns')}</div>
+                <div data-report-focus="error-patterns">{frameCard('card.error_patterns', renderEvidence('report-error-patterns'))}</div>
                 {/* SOAP faults by code and category, and their trend: errors, not workload. */}
-                {renderEvidence('report-soap-faults', { embedded: true })}
+                {frameCard('card.soap_breakdown', renderEvidence('report-soap-faults', { embedded: true }))}
                 <p className="run-report-muted">
                   The events behind these errors are in the Events card.{' '}
                   <button type="button" className="btn btn-ghost btn-sm" onClick={openFailedEvents}>Show failed events</button>
@@ -2520,9 +2717,9 @@ export default function RunReportPage({
             {area === 'Infrastructure' && hasArchive && (
               <>
                 {/* Load generators: resource peaks and host facts, then their lanes on the run's time axis. */}
-                <RunReportDiagnostics part="generators" report={report} />
+                {frameCard('card.resource_peaks', <RunReportDiagnostics part="generators" report={report} />)}
                 <div data-help-topic="generator-lanes">
-                  <SectionTimeline
+                  {frameCard('card.infrastructure_timeline', <SectionTimeline
                     section="infrastructure"
                     lanes={['cpu', 'memory', 'network', 'disk', 'gc']}
                     startedAt={test.started_at}
@@ -2535,10 +2732,11 @@ export default function RunReportPage({
                     viewState={viewState}
                     onViewStateChange={changeViewState}
                     hideWindowControls
-                  />
+                    onGraphsChange={graphs => { infrastructureGraphsRef.current = graphs }}
+                  />)}
                 </div>
                 {/* System under test: monitor evidence and imported dashboards, or a caveat that it was not observed. */}
-                <section className="run-report-sut" aria-label="System under test" data-report-focus="monitor-evidence" data-help-topic="system-under-test">
+                {frameCard('card.system_under_test', <section className="run-report-sut" aria-label="System under test" data-report-focus="monitor-evidence" data-help-topic="system-under-test">
                   <div className="run-report-section-heading">
                     <div>
                       <h2>System under test</h2>
@@ -2568,8 +2766,8 @@ export default function RunReportPage({
                     </div>
                   )}
                   {hasMonitorEvidence && renderEvidence('report-monitor-evidence', { embedded: true })}
-                  <ImportedDashboardPanels test={test} baselineTest={baselineReadyTest} onAvailabilityChange={setImportedDashboardsPresent} />
-                </section>
+                  {frameCard('card.imported_dashboards', <ImportedDashboardPanels test={test} baselineTest={baselineReadyTest} onAvailabilityChange={setImportedDashboardsPresent} />)}
+                </section>)}
               </>
             )}
 
@@ -2580,6 +2778,7 @@ export default function RunReportPage({
                 canEvaluate={canPublishConfluence}
                 rootCause={rootCause}
                 onOpenDiagnostics={() => setArea('Time')}
+                frame={frameCard}
                 hasArchive={hasArchive}
                 test={test}
                 report={report}
@@ -2612,6 +2811,7 @@ export default function RunReportPage({
                       hideFacts={Boolean(hasArchive)}
                       omitTelemetryDuplicate={Boolean(hasArchive)}
                       collapsibleGroups
+                      frame={frameCard}
                       currentHash={effectiveHash}
                       onEditScript={onEditScript}
                       onOpenScenario={onOpenScenario}
@@ -2814,7 +3014,6 @@ export default function RunReportPage({
           }
           canIncludeHar={canManageTests}
           canPublishConfluence={canPublishConfluence}
-          onOpenComposer={() => setShowComposer(true)}
           onOpenBuilder={openReportBuilder}
           downloadHTML={(id, lens) => api.downloadTestReport(id, lens, {
             comparisonId: initialComparisonId,
@@ -2864,10 +3063,10 @@ export default function RunReportPage({
         <SlideOverDrawer
           open={showReview}
           title={reviewLabel}
-          subtitle={canPublishConfluence
+          subtitle={canSignOff
             ? 'The analyst assessment, commentary and timeline annotations. The Verdict section shows the saved assessment beside the computed verdict.'
             : 'The analyst assessment, commentary and timeline annotations, to read.'}
-          busy={savingAnnotations || annotationsBusy}
+          busy={savingAnnotations || annotationsBusy || loadingLatestVerdict}
           hasUnsavedChanges={verdictDirty || annotationDraftDirty}
           discardMessage="Discard the unsaved assessment or annotation and close?"
           widthPx={560}
@@ -2880,13 +3079,14 @@ export default function RunReportPage({
           }}
         >
           <div className="run-report-review-drawer">
-            {canPublishConfluence ? (
+            {canSignOff ? (
               <RunReportVerdictBanner
                 report={report}
                 annotations={annotations}
                 status={verdictDraft.status}
                 explanation={verdictDraft.explanation}
-                saving={savingAnnotations || annotationsLoading}
+                // Loading the latest assessment replaces the draft: no edit or save meanwhile.
+                saving={savingAnnotations || annotationsLoading || loadingLatestVerdict}
                 disabled={!annotations}
                 onStatusChange={updateVerdictStatus}
                 onExplanationChange={updateVerdictExplanation}
@@ -2896,6 +3096,13 @@ export default function RunReportPage({
               <RunReportVerdictBanner readOnly report={report} annotations={annotations} loading={annotationsLoading} unavailable={Boolean(annotationsError)} />
             )}
             {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
+            {canSignOff && verdictConflict && (
+              <div className="run-report-commentary-actions">
+                <button type="button" className="btn btn-secondary btn-sm" disabled={loadingLatestVerdict || savingAnnotations} onClick={() => void loadLatestVerdict()}>
+                  {loadingLatestVerdict ? 'Loading latest assessment…' : 'Load latest assessment'}
+                </button>
+              </div>
+            )}
             <section className="run-report-panel run-report-commentary-summary" aria-label="Commentary">
               <h3>{REPORT_LENS_LABELS[activeLens]} commentary</h3>
               {annotations?.executive_narrative?.trim() ? (
@@ -2909,20 +3116,22 @@ export default function RunReportPage({
               ) : (
                 <p className="run-report-muted">No commentary yet.</p>
               )}
-              {canPublishConfluence && <div className="run-report-commentary-actions">
-                {/* The composer opens over the page; an unsaved assessment stays in this drawer's draft. */}
+              {canSaveReport && <div className="run-report-commentary-actions">
+                {/* The builder opens over the page on this audience's commentary; an unsaved assessment or annotation is discarded first (after the prompt). */}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={async () => {
-                    if (annotationDraftDirty && !(await confirmAction('Discard the unsaved timeline annotation and open the commentary editor?', { title: 'Discard changes', confirmLabel: 'Discard', destructive: true }))) return
+                    if ((annotationDraftDirty || verdictDirty) && !(await confirmAction('Discard the unsaved assessment or timeline annotation and open the commentary editor?', { title: 'Discard changes', confirmLabel: 'Discard', destructive: true }))) return
+                    if (verdictDirty) discardVerdictDraft()
                     setAnnotationDraftDirty(false)
                     setAnnotationsBusy(false)
                     setShowReview(false)
-                    setShowComposer(true)
+                    setBuilderCommentaryLens(activeLens)
+                    openReportBuilder()
                   }}
                 >
-                  Edit commentary &amp; findings
+                  Edit {REPORT_LENS_LABELS[activeLens]} commentary &amp; findings
                 </button>
               </div>}
             </section>
@@ -2930,7 +3139,7 @@ export default function RunReportPage({
               key={`annotations-${testId}`}
               testId={testId}
               startedAt={test.started_at}
-              canEdit={canPublishConfluence}
+              canEdit={canSignOff}
               onAnnotationsChange={setTimelineAnnotations}
               onDraftChange={setAnnotationDraftDirty}
               onBusyChange={setAnnotationsBusy}
@@ -2941,38 +3150,33 @@ export default function RunReportPage({
         </SlideOverDrawer>
       )}
 
-      {showComposer && (
-        <LazyLoadBoundary dialog title="The report composer could not be loaded." onDismiss={() => setShowComposer(false)}>
-        <Suspense fallback={<LoadingState what="report composer" />}>
-          <ReportComposer
-            comparisonId={initialComparisonId}
-            population={population}
-            requestPopulation={exportPopulation}
-            testId={testId}
-            testName={test.name}
-            profile={activeLens}
-            onAnnotationsSaved={saved => {
-              if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
-            }}
-            onClose={() => setShowComposer(false)}
-          />
-        </Suspense>
-        </LazyLoadBoundary>
-      )}
-
       {showBuilder && hasArchive && (
-        <LazyLoadBoundary dialog title="The report builder could not be loaded." onDismiss={() => setShowBuilder(false)}>
+        <LazyLoadBoundary dialog title="The report builder could not be loaded." onDismiss={() => { setShowBuilder(false); setBuilderCommentaryLens(undefined) }}>
         <Suspense fallback={<LoadingState what="report builder" />}>
           <ReportBuilder
             testId={testId}
             testName={test.name}
             projectId={test.project_id || 'default'}
             lens={activeLens}
+            commentaryLens={builderCommentaryLens}
             sectionLabel={AREA_LABELS[area] ?? area}
             liveBlocks={builderLiveBlocks}
             getContext={blockContext}
             canSave={canSaveReport}
-            onClose={() => setShowBuilder(false)}
+            canEditAssessment={canSignOff}
+            onAnnotationsSaved={(saved, profile) => {
+              if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
+              // The page shows its own audience's commentary.
+              if (profile === activeLens) {
+                setAnnotations(saved)
+                return
+              }
+              // The analyst assessment is shared by every audience: one saved
+              // under another audience is the page's too, and a later save
+              // from the drawer must expect its new revision.
+              setAnnotations(current => current ? sharedVerdictFrom(current, saved) : current)
+            }}
+            onClose={() => { setShowBuilder(false); setBuilderCommentaryLens(undefined) }}
           />
         </Suspense>
         </LazyLoadBoundary>

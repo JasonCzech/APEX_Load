@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 115,
-  "fingerprint": "513e4dbb7529b4b3e398f4aabe23884b3f9b6a90a1e861d743376461f4f835c1",
+  "version": 116,
+  "fingerprint": "bffd1e2b10f9f26cdeb3cc088ed4df341321735275a81f754b9b03fd8993f739",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3172,6 +3172,32 @@
         {"name":"apexload_replay_session_leases_slot_guard_delete","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard_delete BEFORE DELETE ON replay_session_leases WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END"},
         {"name":"apexload_replay_session_leases_slot_guard_insert","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard_insert BEFORE INSERT ON replay_session_leases WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END"},
         {"name":"apexload_replay_session_leases_slot_guard_update","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard_update BEFORE UPDATE ON replay_session_leases WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END"}
+      ]
+    },
+    {
+      "name": "report_auto_outputs",
+      "primary_key": ["test_id","definition_id","format"],
+      "columns": [
+        {"name":"artifact","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"attempts","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"created_at","type":"DATETIME","not_null":true},
+        {"name":"definition_id","type":"TEXT","not_null":true},
+        {"name":"error","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"format","type":"TEXT","not_null":true},
+        {"name":"status","type":"TEXT","not_null":true,"default":"'queued'"},
+        {"name":"test_id","type":"TEXT","not_null":true},
+        {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_report_auto_outputs_status_updated_at","columns":["status","updated_at"],"origin":"index"},
+        {"name":"sqlite_autoindex_report_auto_outputs_1","columns":["test_id","definition_id","format"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (attempts >= 0)",
+        "CHECK (status IN ('queued', 'generating', 'complete', 'failed', 'abandoned'))"
       ]
     },
     {

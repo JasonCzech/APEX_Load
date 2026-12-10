@@ -417,12 +417,13 @@ var explicitRouteContractTypes = map[string]struct {
 	// The report template and draft writes decode strictly through
 	// decodeStrictReportJSON (no unknown field), which the walker does not
 	// follow.
-	"GET /api/v1/reports/definitions":         {responseTypes: map[int]string{200: "ReportDefinitionsResponse"}},
-	"POST /api/v1/reports/definitions":        {requestType: "ReportDefinition", responseTypes: map[int]string{201: "ReportTemplate"}},
-	"PUT /api/v1/reports/definitions/{id}":    {requestType: "ReportTemplateUpdateRequest", responseTypes: map[int]string{200: "ReportTemplate"}},
-	"DELETE /api/v1/reports/definitions/{id}": {noRequestBody: true, responseTypes: map[int]string{200: "ReportTemplateDeleteResponse"}},
-	"GET /api/v1/tests/{id}/report/draft":     {responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "The run's working report draft, shared by everyone on the run's project; definition is null at revision 0 while the run has none. Drafts are not part of the run dataset export."},
-	"PUT /api/v1/tests/{id}/report/draft":     {requestType: "ReportDraftRequest", responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "Replaces the run's working report draft when expected_revision is its stored revision (0 when it has none); any other revision is 409. Drafts hold no snapshots and are not part of the run dataset export."},
+	"GET /api/v1/reports/definitions":            {responseTypes: map[int]string{200: "ReportDefinitionsResponse"}},
+	"POST /api/v1/reports/definitions":           {requestType: "ReportDefinition", responseTypes: map[int]string{201: "ReportTemplate"}},
+	"PUT /api/v1/reports/definitions/{id}":       {requestType: "ReportTemplateUpdateRequest", responseTypes: map[int]string{200: "ReportTemplate"}},
+	"DELETE /api/v1/reports/definitions/{id}":    {noRequestBody: true, responseTypes: map[int]string{200: "ReportTemplateDeleteResponse"}},
+	"GET /api/v1/tests/{id}/report/auto-outputs": {responseTypes: map[int]string{200: "ReportAutoOutputsResponse"}, responseDescription: "The run-end reports the run's project templates generate (EX6.4): one row per template and format (confluence for a template's Confluence page), with status queued, generating, complete, failed or abandoned, attempts out of max_attempts, the last error, and the archive download URL of a complete file. updated_at is when the row last changed, except on a queued row waiting after its run was passed over (error beginning \"waiting to retry:\"), where it is the time the row may next run and can be in the future."},
+	"GET /api/v1/tests/{id}/report/draft":        {responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "The run's working report draft, shared by everyone on the run's project; definition is null at revision 0 while the run has none. Drafts are not part of the run dataset export."},
+	"PUT /api/v1/tests/{id}/report/draft":        {requestType: "ReportDraftRequest", responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "Replaces the run's working report draft when expected_revision is its stored revision (0 when it has none); any other revision is 409. Drafts hold no snapshots and are not part of the run dataset export."},
 	// The compatibility test handler creates its own verification body before
 	// delegation. That internal body is not a caller-visible request contract.
 	"POST /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}/test": {

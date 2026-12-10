@@ -17,8 +17,16 @@ describe('report block registry', () => {
     }
   })
 
-  it('registers the first three cards', () => {
-    expect([...REPORT_BLOCK_REGISTRY.keys()].sort()).toEqual(['card.kpi_scorecard', 'card.sla_scoreboard', 'card.timeline'])
+  it('registers every catalog card (EX6.1)', () => {
+    const cards = REPORT_BLOCK_CATALOG.filter(entry => entry.kind === 'card').map(entry => entry.id).sort()
+    expect([...REPORT_BLOCK_REGISTRY.keys()].sort()).toEqual(cards)
+    expect(UNREGISTERED_CARD_ALLOWLIST).toEqual([])
+  })
+
+  it('gives every block with figures a stage, and no block figures its catalog entry refuses', () => {
+    for (const [id, block] of REPORT_BLOCK_REGISTRY) {
+      if (block.loadStage) expect(catalogEntry(id)?.accepts, id).toContain('figures')
+    }
   })
 
   it('keeps every default view a JSON round trip, using only the block\'s view keys', () => {

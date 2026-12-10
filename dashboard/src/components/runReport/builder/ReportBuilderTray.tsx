@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 
 import type { DraftBlock } from '../blocks/draftStore'
 import { blockLabel } from '../blocks/registry'
@@ -17,6 +17,8 @@ interface Props {
   onMove: (id: string, toIndex: number) => void
   onUpdate: (id: string, patch: Partial<Omit<DraftBlock, 'id'>>) => void
   onRemove: (id: string) => void
+  /** What else is edited beside a block: the commentary its server section prints (EX6.2). */
+  renderBlockExtra?: (block: DraftBlock) => ReactNode
 }
 
 function kindLabel(block: DraftBlock, audit: boolean): string {
@@ -30,7 +32,7 @@ function kindLabel(block: DraftBlock, audit: boolean): string {
  * to reorder it; show or hide it; give a card a title and a note. A block
  * whose capture failed is flagged: the report uses its server section.
  */
-export default function ReportBuilderTray({ blocks, flags, unavailable, audit, disabled, onMove, onUpdate, onRemove }: Props) {
+export default function ReportBuilderTray({ blocks, flags, unavailable, audit, disabled, onMove, onUpdate, onRemove, renderBlockExtra }: Props) {
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
@@ -167,6 +169,7 @@ export default function ReportBuilderTray({ blocks, flags, unavailable, audit, d
             ) : (
               <p className="rb-tray-fixed">Renders from the archive as recorded; it takes no title or note.</p>
             )}
+            {renderBlockExtra?.(block)}
           </li>
         )
       })}

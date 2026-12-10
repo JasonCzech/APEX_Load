@@ -192,7 +192,10 @@ func writeDOCXEscaped(writer io.Writer, value string) {
 
 func sanitizeDOCXText(value string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' || r == '\r' || unicode.IsGraphic(r) || r == ' ' {
+		// The zero-width joiner and non-joiner (format characters) are
+		// kept: they join emoji sequences and shape scripts, and XML holds
+		// them.
+		if r == '\t' || r == '\n' || r == '\r' || unicode.IsGraphic(r) || r == ' ' || r == '\u200d' || r == '\u200c' {
 			return r
 		}
 		return -1

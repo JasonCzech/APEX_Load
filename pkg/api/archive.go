@@ -148,10 +148,13 @@ type RunArchiveManifest struct {
 	MonitorRuleResults             []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
 	// MetricSLAResults are the run's frozen metric SLAs judged at run end;
 	// MetricSLAEvaluation marks them written (once).
-	MetricSLAResults                  []analysis.MetricSLAResult         `json:"metric_sla_results,omitempty"`
-	MetricSLAEvaluation               *analysis.MetricSLAEvaluation      `json:"metric_sla_evaluation,omitempty"`
-	MonitorCoverage                   []RunMonitorCoverage               `json:"monitor_coverage,omitempty"`
-	Artifacts                         []RunArchiveArtifact               `json:"artifacts,omitempty"`
+	MetricSLAResults    []analysis.MetricSLAResult    `json:"metric_sla_results,omitempty"`
+	MetricSLAEvaluation *analysis.MetricSLAEvaluation `json:"metric_sla_evaluation,omitempty"`
+	MonitorCoverage     []RunMonitorCoverage          `json:"monitor_coverage,omitempty"`
+	Artifacts           []RunArchiveArtifact          `json:"artifacts,omitempty"`
+	// ReportAutoOutputs are the reports project templates generated when the
+	// run ended (EX6.4), each a declared, downloadable archive file.
+	ReportAutoOutputs                 []RunArchiveReportAutoOutput       `json:"report_auto_outputs,omitempty"`
 	TransactionCount                  int64                              `json:"transaction_count"`
 	ResourceSampleCount               int64                              `json:"resource_sample_count"`
 	IntervalSummaryCount              int64                              `json:"interval_summary_count"`
@@ -874,6 +877,16 @@ type RunArchiveReport struct {
 	// TimelineAnnotations holds active run timeline annotations for report
 	// exports that include the graphs section.
 	TimelineAnnotations []storage.RunAnnotation `json:"-"`
+	// ServerSeries holds the archive series the dashboard-only cards' server
+	// sections draw (interval summaries, resource samples, the latency
+	// distribution), attached only for an export that places one of them
+	// ((*Server).attachReportServerSeries). Not part of the JSON contract.
+	ServerSeries *reportServerSeries `json:"-"`
+	// unscopedTimelineStart is, on a report cut to an interval scope, the
+	// run's first recorded interval before the cut: the zero an absolute
+	// view window counts from when the run has no started_at
+	// (reportWindowOrigin). Not part of the JSON contract.
+	unscopedTimelineStart time.Time
 }
 
 // RunArchiveTarget is one host and port the run's requests called, taken

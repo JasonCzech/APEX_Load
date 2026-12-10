@@ -69,3 +69,18 @@ export function cleanSnapshotText<T>(value: T, key = ''): T {
 export function clipNote(text: string, maxBytes: number): string {
   return cutToBytes(text.replace(BREAKS, '\n').replace(/\t/g, ' ').replace(REMOVED, ''), maxBytes)
 }
+
+/**
+ * Notes that say what a block left out or that its scope differs from the
+ * page (a truncated table, a figure the report had no room for, a filter not
+ * applied): a block keeps only its first few notes, so these go first.
+ */
+const PRIORITY_NOTE = /The first [\d,]+ rows are shown|cannot be saved|left out\.$|at most \d|draws the first|Filters rail|first [\d,]+ of [\d,]+/
+/** The zone a block's clock times are in ("Times in EST."): next after those. */
+const ZONE_NOTE = /(?:^|: )(?:Fault-trend )?[Tt]imes in [^.]*\.$/
+
+/** Notes with the priority ones (PRIORITY_NOTE), then the zone notes, first; each group in its own order. */
+export function orderNotes(notes: readonly string[]): string[] {
+  const rank = (note: string) => (PRIORITY_NOTE.test(note) ? 0 : ZONE_NOTE.test(note) ? 1 : 2)
+  return [0, 1, 2].flatMap(tier => notes.filter(note => rank(note) === tier))
+}

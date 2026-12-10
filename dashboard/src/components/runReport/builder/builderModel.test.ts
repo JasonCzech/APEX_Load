@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { REPORT_LIMITS, type BlockSnapshot } from '../blocks/types'
 import { cleanSnapshotText } from '../blocks/snapshotText'
-import { blocksWithoutData, definitionProblem, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, relativeWindowsOnly, withoutEmptyViewEntries } from './builderModel'
+import { blocksWithoutData, definitionProblem, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, relativeWindowsOnly, snapshotCacheKey, withoutEmptyViewEntries } from './builderModel'
 import type { BlockContext } from '../blocks/types'
 
 /** A base64 PNG header claiming width x height. */
@@ -52,8 +52,8 @@ describe('report builder model', () => {
     expect(definition.blocks[0]).toEqual({ id: 'b1', block: 'section.verdict' })
     expect(new TextEncoder().encode(definition.blocks[1].title).byteLength).toBeLessThanOrEqual(REPORT_LIMITS.titleBytes)
     expect(definition.blocks[1].note).toBe('Line one\nLine two')
-    // Only txOnly scopes the timeline: the selection alone is not part of its view.
-    expect(definition.blocks[1].view).toEqual({ graphs: ['p95'], window: { mode: 'absolute', from_ms: 0, to_ms: 5000 } })
+    // The Filters rail's selection (tx, no txOnly) is part of the timeline's view.
+    expect(definition.blocks[1].view).toEqual({ graphs: ['p95'], transactions: ['A'], window: { mode: 'absolute', from_ms: 0, to_ms: 5000 } })
     // An unregistered card carries no view.
     expect(definition.blocks[2]).toEqual({ id: 'b3', block: 'card.root_cause' })
   })
@@ -96,5 +96,40 @@ describe('report builder model', () => {
   it('finds the cards a run has no data for', () => {
     const ctx = { history: [], kpis: [], scoreboard: { rows: [] } } as unknown as BlockContext
     expect([...blocksWithoutData([{ id: 'b1', block: 'card.timeline' }, { id: 'b2', block: 'section.errors' }, { id: 'b3', block: 'card.kpi_scorecard' }], ctx)]).toEqual(['b1', 'b3'])
+  })
+
+  it('captures a block again once late data arrives: the manifest, the findings, the root cause, the time axis', () => {
+    const block = { id: 'b1', block: 'card.setup' }
+    const base = { testId: 'run-1', population: 'transaction', history: [], kpis: [] } as unknown as BlockContext
+    const key = snapshotCacheKey(block, base)
+    // The same inputs reuse the capture.
+    expect(snapshotCacheKey(block, { ...base })).toBe(key)
+    const manifest = {} as BlockContext['manifest']
+    const withManifest = snapshotCacheKey(block, { ...base, manifest })
+    expect(withManifest).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, manifest })).toBe(withManifest)
+    expect(snapshotCacheKey(block, { ...base, findings: [] })).not.toBe(key)
+    // Findings ranked anew with the same content reuse the capture; a changed finding does not.
+    const ranked = (severity: 'major' | 'minor') => [{ id: 'F-01', severity, sentence: 'Checkout breached its SLA.' }] as unknown as BlockContext['findings']
+    expect(snapshotCacheKey(block, { ...base, findings: ranked('major') })).toBe(snapshotCacheKey(block, { ...base, findings: ranked('major') }))
+    expect(snapshotCacheKey(block, { ...base, findings: ranked('major') })).not.toBe(snapshotCacheKey(block, { ...base, findings: ranked('minor') }))
+    const rootCause = (revision: number) => ({ loading: false, error: '', response: { state: 'completed', revision, presented: true } }) as unknown as BlockContext['rootCause']
+    expect(snapshotCacheKey(block, { ...base, rootCause: rootCause(1) })).not.toBe(snapshotCacheKey(block, { ...base, rootCause: rootCause(2) }))
+    expect(snapshotCacheKey(block, { ...base, timeAxis: 'clock' })).not.toBe(key)
+  })
+
+  it('captures a block again when a memoized input is replaced, even at the same length', () => {
+    const block = { id: 'b1', block: 'card.timeline' }
+    const base = { testId: 'run-1', population: 'transaction', history: [], kpis: [] } as unknown as BlockContext
+    const key = snapshotCacheKey(block, base)
+    // Resource history merged into the points: a new array of the same length.
+    expect(snapshotCacheKey(block, { ...base, history: [] })).not.toBe(key)
+    const recorded = [] as unknown as BlockContext['recordedHistory']
+    expect(snapshotCacheKey(block, { ...base, recordedHistory: recorded })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, recordedHistory: recorded })).toBe(snapshotCacheKey(block, { ...base, recordedHistory: recorded }))
+    expect(snapshotCacheKey(block, { ...base, baselineTest: {} as BlockContext['baselineTest'] })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, sustainedBreachWindows: [] })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, slaPoliciesByGroup: {} as BlockContext['slaPoliciesByGroup'] })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, goalConfig: {} as BlockContext['goalConfig'] })).not.toBe(key)
   })
 })

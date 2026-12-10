@@ -237,7 +237,7 @@ describe('LazyLoadBoundary', () => {
         const childMatch = source.slice(suspenseTagEnd + 1).match(/^(?:\s|\{\/\*[\s\S]*?\*\/\})*<([A-Z][A-Za-z0-9_]*)\b/)
         const childName = childMatch?.[1] || ''
         if (
-          /^(?:[A-Z][A-Za-z0-9_]*(?:Dialog|Dialogs|Modal|Drawer)|ReportComposer|TestExecutionScenarioEditor)$/.test(childName)
+          /^(?:[A-Z][A-Za-z0-9_]*(?:Dialog|Dialogs|Modal|Drawer)|ReportBuilder|TestExecutionScenarioEditor)$/.test(childName)
           && childName !== 'ParameterDataDialog'
         ) {
           expect(tag, `${file}: modal ${childName} requires dialog prop`).toMatch(/\bdialog\b/)
