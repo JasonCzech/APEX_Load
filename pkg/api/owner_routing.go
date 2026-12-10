@@ -42,7 +42,17 @@ var (
 	errPeerOwnerMismatch   = errors.New("peer controller reported owner slot mismatch")
 	errPeerAuthFailed      = errors.New("peer controller authentication failed")
 	errPeerResponseInvalid = errors.New("peer controller response authentication failed")
+	// errPeerBusy: the owner refused a correctly signed request as a retryable
+	// overload (its replay cache is full) before running it. The refusal is
+	// unsigned, so an on-path attacker could forge one; that only causes a
+	// retry, and it is never treated as success or as a reason to evict.
+	errPeerBusy = errors.New("peer controller is busy; retry shortly")
 )
+
+// isPeerBusyResponse reports a peer's retryable "replay cache full" refusal.
+func isPeerBusyResponse(res *http.Response) bool {
+	return res != nil && res.StatusCode == http.StatusServiceUnavailable && res.Header.Get(peerBusyHeader) == "1"
+}
 
 type slotPeerCacheEntry struct {
 	controllerID string
@@ -1632,7 +1642,12 @@ func deduplicatePeerResponseHeaders(dst http.Header, upstream http.Header) {
 	}
 }
 
-func (s *Server) verifyPeerHTTPResponse(res *http.Response, expectedControllerID string) bool {
+// verifyPeerHTTPResponse checks the responder's signature. signingKey is the
+// exact key this controller signed the request with: a current responder
+// signs with the key that verified the request and echoes the request's key
+// id, so the pair agrees even while the two rings are mid-rotation (SO-59).
+// The ring fallback covers responders that still sign with their active key.
+func (s *Server) verifyPeerHTTPResponse(res *http.Response, expectedControllerID string, signingKey []byte) bool {
 	if s == nil || s.peerKeyRing == nil || res == nil || res.Request == nil {
 		return false
 	}
@@ -1641,6 +1656,15 @@ func (s *Server) verifyPeerHTTPResponse(res *http.Response, expectedControllerID
 	sig := strings.TrimSpace(res.Header.Get(peerResponseSignatureHeader))
 	if nonce == "" || responder == "" || sig == "" {
 		return false
+	}
+	if respKeyID := strings.TrimSpace(res.Header.Get(peerResponseKeyIDHeader)); respKeyID != "" {
+		if respKeyID != strings.TrimSpace(res.Request.Header.Get(peerKeyIDHeader)) {
+			return false
+		}
+		return verifyPeerResponseSignatureWithKeys(nonce, expectedControllerID, responder, res.StatusCode, sig, signingKey)
+	}
+	if len(signingKey) > 0 && verifyPeerResponseSignatureWithKeys(nonce, expectedControllerID, responder, res.StatusCode, sig, signingKey) {
+		return true
 	}
 	ring, err := s.peerKeyRing.currentRing()
 	if err == nil && verifyPeerResponseSignatureWithRing(ring, nonce, expectedControllerID, responder, res.StatusCode, sig) {
@@ -1753,9 +1777,15 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 				_ = res.Body.Close()
 				return errPeerAuthFailed
 			}
-			if !s.verifyPeerHTTPResponse(res, target.ControllerID) {
+			if isPeerBusyResponse(res) {
+				_, _ = io.Copy(io.Discard, res.Body)
+				_ = res.Body.Close()
+				return errPeerBusy
+			}
+			if !s.verifyPeerHTTPResponse(res, target.ControllerID, ring.Active) {
 				res.Header.Del(peerResponseControllerHeader)
 				res.Header.Del(peerResponseSignatureHeader)
+				res.Header.Del(peerResponseKeyIDHeader)
 				res.Header.Del(ownerMismatchHeader)
 				_, _ = io.Copy(io.Discard, res.Body)
 				_ = res.Body.Close()
@@ -1763,6 +1793,7 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			}
 			res.Header.Del(peerResponseControllerHeader)
 			res.Header.Del(peerResponseSignatureHeader)
+			res.Header.Del(peerResponseKeyIDHeader)
 			s.clearPeerUnreachable(target.ControllerID, target.PeerAddr)
 			if res.StatusCode == http.StatusConflict && res.Header.Get(ownerMismatchHeader) == "1" {
 				_, _ = io.Copy(io.Discard, res.Body)
@@ -1795,6 +1826,9 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 				return
 			}
 			transportErr = err
+			if errors.Is(err, errPeerBusy) {
+				return
+			}
 			if errors.Is(err, errPeerAuthFailed) {
 				if s.peerKeyRing != nil {
 					_, _ = s.peerKeyRing.forceReload()
@@ -2205,6 +2239,10 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				if isPeerDialError(transportErr) {
 					return true, false
 				}
+				if errors.Is(transportErr, errPeerBusy) {
+					writeScaleOutUnavailable(w, target.PrimaryScope, "", 1, "")
+					return false, true
+				}
 				writeScaleOutUnavailable(w, target.PrimaryScope, "", 0, "")
 				return false, true
 			}
@@ -2277,6 +2315,15 @@ const (
 	internalCmdScopePrimaryLeader
 	internalCmdScopeWorkerLeader
 	internalCmdScopeAdmittedLeader
+	// internalCmdScopeRegisteredController admits any role, because these
+	// commands are sent by whichever controller served the user's or
+	// collector's request, but the sender must be a live registered
+	// controller instance and, when it claims a lease term, must hold it.
+	internalCmdScopeRegisteredController
+	// internalCmdScopePromotionWake admits a slot holder whose lease term
+	// verifies; a controller without a slot may send only a bare wake that
+	// names no test, grant or slot (SO-15).
+	internalCmdScopePromotionWake
 )
 
 func classifyInternalPeerCommandAuthScope(command string) (internalCommandAuthScope, bool) {
@@ -2293,17 +2340,19 @@ func classifyInternalPeerCommandAuthScope(command string) (internalCommandAuthSc
 		"release-run-quota",
 		"void-refused-grant":
 		return internalCmdScopeWorkerLeader, true
-	case "ping",
-		"mirror-wake",
-		"promotion-wake",
-		"record-clock-observation",
+	case "promotion-wake":
+		return internalCmdScopePromotionWake, true
+	case "record-clock-observation",
 		"report-scaleout-demand",
 		"attach-import-draft-attestation",
 		"discard-import-draft-attestation",
+		"browser-recorder-install":
+		return internalCmdScopeRegisteredController, true
+	case "ping",
+		"mirror-wake",
 		"list-browser-recordings",
 		"list-browser-storage-states",
 		"get-browser-storage-state",
-		"browser-recorder-install",
 		"get-browser-recorder-install":
 		return internalCmdScopeAnyController, true
 	default:
@@ -2311,42 +2360,27 @@ func classifyInternalPeerCommandAuthScope(command string) (internalCommandAuthSc
 	}
 }
 
-func (s *Server) verifyPeerSenderLeaseNotSuperseded(ctx context.Context, slot int, senderControllerID string, senderGeneration uint64) bool {
-	if s == nil {
+// internalPeerCommandIsAudited reports whether a successful command is
+// written to the audit trail: commands that change state on the receiver.
+// Read-only and wake-only commands are not, and neither is high-frequency
+// telemetry (a clock observation is sent per collector metric batch, demand
+// reports per refused session), which would otherwise write an audit row per
+// batch. Denials of every command are audited regardless.
+func internalPeerCommandIsAudited(command string) bool {
+	switch strings.TrimSpace(command) {
+	case "record-clock-observation",
+		"report-scaleout-demand",
+		"ping",
+		"mirror-wake",
+		"slot-inventory",
+		"list-browser-recordings",
+		"list-browser-storage-states",
+		"get-browser-storage-state",
+		"get-browser-recorder-install":
 		return false
-	}
-	if !s.haExecution {
+	default:
 		return true
 	}
-	if senderGeneration == 0 || s.store == nil {
-		return false
-	}
-	type leaseStateReader interface {
-		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
-	}
-	reader, ok := s.store.(leaseStateReader)
-	if !ok || reader == nil {
-		return false
-	}
-	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
-	if err != nil {
-		return false
-	}
-	state, found, err := reader.SchedulerLeaseStateContext(ctx, leaseName)
-	if err != nil || !found {
-		return false
-	}
-	if state.Expired || !state.ExpiresAt.After(time.Now().UTC()) {
-		return false
-	}
-	holder, _, _ := strings.Cut(strings.TrimSpace(state.OwnerID), "/")
-	if holder == "" || holder != strings.TrimSpace(senderControllerID) {
-		return false
-	}
-	if state.Generation > senderGeneration {
-		return false
-	}
-	return true
 }
 
 func (s *Server) authorizeAndAuditInternalPeerCommand(w http.ResponseWriter, r *http.Request, command string, peer verifiedPeerInfo) bool {
@@ -2365,6 +2399,7 @@ func (s *Server) authorizeAndAuditInternalPeerCommand(w http.ResponseWriter, r *
 			"target_controller", s.controllerID,
 			"reason", reason,
 		)
+		s.auditInternalPeerCommand(r, command, peer, "denied", http.StatusForbidden, reason)
 		writeError(w, http.StatusForbidden, reason)
 		return false
 	}
@@ -2373,14 +2408,14 @@ func (s *Server) authorizeAndAuditInternalPeerCommand(w http.ResponseWriter, r *
 		if peer.SenderRole != "primary" || !peer.HasSenderSlot || peer.SenderSlot != 0 {
 			return deny("internal peer command requires primary leader role")
 		}
-		if s.haExecution && (peer.SenderGeneration == 0 || !s.verifyPeerSenderLeaseNotSuperseded(r.Context(), 0, peer.SourceController, peer.SenderGeneration)) {
+		if s.haExecution && !s.verifyPeerSenderHoldsLease(r.Context(), 0, peer) {
 			return deny("sender primary execution lease term has ended or been superseded")
 		}
 	case internalCmdScopeWorkerLeader:
 		if peer.SenderRole != "worker" || !peer.HasSenderSlot || peer.SenderSlot < 1 || peer.SenderGeneration == 0 {
 			return deny("internal peer command requires worker leader role and active execution generation")
 		}
-		if s.haExecution && !s.verifyPeerSenderLeaseNotSuperseded(r.Context(), peer.SenderSlot, peer.SourceController, peer.SenderGeneration) {
+		if s.haExecution && !s.verifyPeerSenderHoldsLease(r.Context(), peer.SenderSlot, peer) {
 			return deny("sender worker execution lease term has ended or been superseded")
 		}
 	case internalCmdScopeAdmittedLeader:
@@ -2393,19 +2428,17 @@ func (s *Server) authorizeAndAuditInternalPeerCommand(w http.ResponseWriter, r *
 		if peer.SenderRole == "worker" && peer.SenderSlot < 1 {
 			return deny("worker sender role must hold slot >= 1")
 		}
-		if s.haExecution && (peer.SenderGeneration == 0 || !s.verifyPeerSenderLeaseNotSuperseded(r.Context(), peer.SenderSlot, peer.SourceController, peer.SenderGeneration)) {
+		if s.haExecution && !s.verifyPeerSenderHoldsLease(r.Context(), peer.SenderSlot, peer) {
 			return deny("sender execution lease term has ended or been superseded")
 		}
-	}
-	if scope != internalCmdScopeAnyController {
-		slog.Info("internal peer command authorized",
-			"command", command,
-			"source_controller", peer.SourceController,
-			"sender_role", peer.SenderRole,
-			"sender_slot", peer.SenderSlot,
-			"sender_generation", peer.SenderGeneration,
-			"target_controller", s.controllerID,
-		)
+	case internalCmdScopeRegisteredController:
+		if reason := s.verifyPeerSenderRegisteredAndTerm(r.Context(), peer); reason != "" {
+			return deny(reason)
+		}
+	case internalCmdScopePromotionWake:
+		if reason := s.authorizePromotionWakeSender(r, peer); reason != "" {
+			return deny(reason)
+		}
 	}
 	return true
 }
@@ -2419,6 +2452,21 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 	command := strings.TrimSpace(r.PathValue("command"))
 	if !s.authorizeAndAuditInternalPeerCommand(w, r, command, peer) {
 		return
+	}
+	if internalPeerCommandIsAudited(command) {
+		rec := &peerCommandStatusRecorder{ResponseWriter: w}
+		w = rec
+		defer func() {
+			status := rec.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			outcome := "success"
+			if status >= http.StatusBadRequest {
+				outcome = "failure"
+			}
+			s.auditInternalPeerCommand(r, command, peer, outcome, status, "")
+		}()
 	}
 	maxBody := internalPeerCommandMaxBodyBytes(command)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -2534,11 +2582,6 @@ func (s *Server) markOrProbeInternalPeerUnreachable(controllerID, peerAddr, comm
 	return false
 }
 
-func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
-	statusCode, _, err := s.postInternalPeerCommandToControllerAddr(ctx, "", peerAddr, command, reqBody, respOut, maxRespBytes)
-	return statusCode, err
-}
-
 func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, controllerID string, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, bool, error) {
 	if s == nil || !s.scaleOutEnabled {
 		return http.StatusServiceUnavailable, false, errors.New("scale-out routing unavailable")
@@ -2546,6 +2589,10 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return http.StatusBadRequest, false, errors.New("internal peer command is required")
+	}
+	if strings.TrimSpace(controllerID) == "" {
+		// Every envelope names its target controller (SO-34).
+		return http.StatusServiceUnavailable, false, errors.New("target peer controller id is required")
 	}
 	peerAddr = strings.TrimSpace(peerAddr)
 	if !s.validatePeerTargetAddr(peerAddr) {
@@ -2640,7 +2687,11 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 		}
 		return http.StatusServiceUnavailable, false, errPeerAuthFailed
 	}
-	if !s.verifyPeerHTTPResponse(res, strings.TrimSpace(controllerID)) {
+	if isPeerBusyResponse(res) {
+		// Retryable: the command did not run. Not a forged-response signal.
+		return http.StatusServiceUnavailable, false, errPeerBusy
+	}
+	if !s.verifyPeerHTTPResponse(res, strings.TrimSpace(controllerID), ring.Active) {
 		return http.StatusServiceUnavailable, false, errPeerResponseInvalid
 	}
 	if maxRespBytes <= 0 {

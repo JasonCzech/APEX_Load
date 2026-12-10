@@ -235,6 +235,7 @@ func runController() (runErr error) {
 		ScaleOutPeerScheme:             scaleOutConfig.PeerScheme,
 		ScaleOutPeerCAFile:             scaleOutConfig.PeerCAFile,
 		ScaleOutPeerTLSServerName:      scaleOutConfig.PeerTLSServerName,
+		ScaleOutPeerListenAddr:         scaleOutConfig.PeerListenAddr,
 		TLSCertFile:                    tlsCertFile,
 		TLSKeyFile:                     tlsKeyFile,
 		ActiveEndpointPublisher:        activeEndpointPublisher,

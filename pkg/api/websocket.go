@@ -53,9 +53,15 @@ type Hub struct {
 	fanoutWG               sync.WaitGroup
 	fanoutSlots            chan struct{}
 	droppedFanout          atomic.Int64
-	allowedOriginsMu       sync.RWMutex
-	allowedOrigins         []string
-	originAuthProvider     func(context.Context) AuthSettings
+	// failedFanout counts publishes the bus refused; consecutiveFanoutFailures
+	// resets on the next successful publish. Both feed the health signal so
+	// an owner whose events no longer reach the other controllers is visible
+	// (SO-17).
+	failedFanout              atomic.Int64
+	consecutiveFanoutFailures atomic.Int64
+	allowedOriginsMu          sync.RWMutex
+	allowedOrigins            []string
+	originAuthProvider        func(context.Context) AuthSettings
 }
 
 func (h *Hub) SetOriginAuthProvider(provider func(context.Context) AuthSettings) {
@@ -108,6 +114,19 @@ type HubStats struct {
 	DroppedClientMessages  int64 `json:"dropped_client_messages,omitempty"`
 	RejectedClients        int64 `json:"rejected_clients,omitempty"`
 	DroppedFanoutPublishes int64 `json:"dropped_fanout_publishes,omitempty"`
+	FailedFanoutPublishes  int64 `json:"failed_fanout_publishes,omitempty"`
+	FanoutPublishFailing   bool  `json:"fanout_publish_failing,omitempty"`
+}
+
+// fanoutPublishFailureThreshold is how many publishes in a row must fail
+// before the hub reports its fan-out publishing as failing; one transient
+// error does not flip the health signal.
+const fanoutPublishFailureThreshold = 3
+
+// FanoutPublishFailing reports whether this controller's recent fan-out
+// publishes are failing, so its events are not reaching other controllers.
+func (h *Hub) FanoutPublishFailing() bool {
+	return h != nil && h.consecutiveFanoutFailures.Load() >= fanoutPublishFailureThreshold
 }
 
 type Client struct {
@@ -466,8 +485,17 @@ func (h *Hub) publishFanout(msg hubBroadcast) {
 		defer cancel()
 		if err := bus.Publish(ctx, channel, payload); err != nil {
 			if !errors.Is(err, context.Canceled) {
-				slog.Warn("failed to publish websocket fanout envelope", "err", err)
+				h.failedFanout.Add(1)
+				if h.consecutiveFanoutFailures.Add(1) == fanoutPublishFailureThreshold {
+					slog.Error("websocket fanout publishes are failing; other controllers are not receiving this controller's live events", "err", err)
+				} else {
+					slog.Warn("failed to publish websocket fanout envelope", "err", err)
+				}
 			}
+			return
+		}
+		if h.consecutiveFanoutFailures.Swap(0) >= fanoutPublishFailureThreshold {
+			slog.Info("websocket fanout publishing recovered")
 		}
 	}()
 }
@@ -540,6 +568,8 @@ func (h *Hub) Stats() HubStats {
 		DroppedClientMessages:  h.droppedClientMsgs.Load(),
 		RejectedClients:        h.rejectedClients.Load(),
 		DroppedFanoutPublishes: h.droppedFanout.Load(),
+		FailedFanoutPublishes:  h.failedFanout.Load(),
+		FanoutPublishFailing:   h.FanoutPublishFailing(),
 	}
 }
 
@@ -645,6 +675,8 @@ func (h *Hub) StatsForTest(testID, projectID string) HubStats {
 		DroppedClientMessages:  droppedClientMsgs,
 		RejectedClients:        h.rejectedClients.Load(),
 		DroppedFanoutPublishes: h.droppedFanout.Load(),
+		FailedFanoutPublishes:  h.failedFanout.Load(),
+		FanoutPublishFailing:   h.FanoutPublishFailing(),
 	}
 }
 

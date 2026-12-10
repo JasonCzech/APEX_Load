@@ -47,6 +47,18 @@ patches:
         value:
           name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
           value: /var/run/secrets/apexload-peer/peer.key
+      # SO-67: the peer hop has its own port, which no Service exposes and
+      # the NetworkPolicy opens only to controller pods.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_ADDR
+          value: ":8090"
+      - op: add
+        path: /spec/template/spec/containers/0/ports/-
+        value:
+          name: peer
+          containerPort: 8090
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts/-
         value:
@@ -185,6 +197,8 @@ patches:
           ports:
             - protocol: TCP
               port: 8080
+            - protocol: TCP
+              port: 8090
   - target:
       group: policy
       version: v1

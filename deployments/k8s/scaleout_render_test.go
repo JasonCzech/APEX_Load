@@ -37,8 +37,13 @@ type scaleOutDoc struct {
 		Verbs         []string `yaml:"verbs"`
 	} `yaml:"rules"`
 	Spec struct {
-		Replicas    *int `yaml:"replicas"`
-		Selector    any  `yaml:"selector"`
+		Replicas *int `yaml:"replicas"`
+		Selector any  `yaml:"selector"`
+		Ports    []struct {
+			Name       string `yaml:"name"`
+			Port       int    `yaml:"port"`
+			TargetPort any    `yaml:"targetPort"`
+		} `yaml:"ports"`
 		PodSelector *struct {
 			MatchLabels map[string]string `yaml:"matchLabels"`
 		} `yaml:"podSelector"`
@@ -82,10 +87,14 @@ type scaleOutDoc struct {
 				TerminationGracePeriodSeconds *int  `yaml:"terminationGracePeriodSeconds"`
 				AutomountServiceAccountToken  *bool `yaml:"automountServiceAccountToken"`
 				Containers                    []struct {
-					Name         string        `yaml:"name"`
-					Image        string        `yaml:"image"`
-					Env          []scaleOutEnv `yaml:"env"`
-					EnvFrom      []any         `yaml:"envFrom"`
+					Name    string        `yaml:"name"`
+					Image   string        `yaml:"image"`
+					Env     []scaleOutEnv `yaml:"env"`
+					EnvFrom []any         `yaml:"envFrom"`
+					Ports   []struct {
+						Name          string `yaml:"name"`
+						ContainerPort int    `yaml:"containerPort"`
+					} `yaml:"ports"`
 					StartupProbe *struct {
 						HTTPGet *struct {
 							Scheme string `yaml:"scheme"`
@@ -140,6 +149,9 @@ func decodeScaleOutDocs(t *testing.T, data []byte) []scaleOutDoc {
 	return docs
 }
 
+// scaleOutPeerPort is the default dedicated controller peer port (SO-67).
+const scaleOutPeerPort = 8090
+
 func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas int, wantMaxSlots int, wantWorkerSlotCount int, wantSlot1GenReplicas int, wantScheme string) {
 	t.Helper()
 	var (
@@ -154,6 +166,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 		sawSlotGeneratorsNetp bool
 		sawSlotConfigMap      bool
 		sawEndpointRole       bool
+		sawPeerPortRule       bool
 	)
 	slotCtrlSvcs := make(map[string]bool)
 	slotCtrlSlices := make(map[string]bool)
@@ -163,6 +176,14 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 	slotGenPDBs := make(map[string]bool)
 	slot0GenImage := ""
 	for _, doc := range docs {
+		if doc.Kind == "Service" {
+			// SO-67: no Service may expose the controller peer port.
+			for _, port := range doc.Spec.Ports {
+				if port.Port == scaleOutPeerPort || fmt.Sprint(port.TargetPort) == "peer" || fmt.Sprint(port.TargetPort) == fmt.Sprint(scaleOutPeerPort) {
+					t.Fatalf("Service %s exposes the controller peer port: %+v", doc.Metadata.Name, port)
+				}
+			}
+		}
 		switch {
 		case doc.Kind == "ConfigMap" && doc.Metadata.Name == "apexload-data-platform":
 			if strings.Contains(doc.Data["APEXLOAD_GENERATORS"], "-slot-{slot}") {
@@ -219,6 +240,19 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			}
 			if envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value != "/var/run/secrets/apexload-peer/peer.key" {
 				t.Fatalf("APEXLOAD_CONTROLLER_PEER_KEY_FILE = %q", envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value)
+			}
+			// SO-67: the peer hop listens on its own port.
+			if envs["APEXLOAD_CONTROLLER_PEER_ADDR"].Value != fmt.Sprintf(":%d", scaleOutPeerPort) {
+				t.Fatalf("APEXLOAD_CONTROLLER_PEER_ADDR = %q, want :%d", envs["APEXLOAD_CONTROLLER_PEER_ADDR"].Value, scaleOutPeerPort)
+			}
+			sawPeerContainerPort := false
+			for _, port := range c.Ports {
+				if port.Name == "peer" && port.ContainerPort == scaleOutPeerPort {
+					sawPeerContainerPort = true
+				}
+			}
+			if !sawPeerContainerPort {
+				t.Fatalf("controller container missing peer port %d: %+v", scaleOutPeerPort, c.Ports)
 			}
 			if wantScheme != "" && envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value != wantScheme {
 				t.Fatalf("APEXLOAD_CONTROLLER_PEER_SCHEME = %q, want %q", envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value, wantScheme)
@@ -370,19 +404,35 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 		case doc.Kind == "NetworkPolicy" && doc.Metadata.Name == "apexload-controller-ingress":
 			sawNetworkPolicy = true
 			for _, rule := range doc.Spec.Ingress {
+				fromControllers := false
 				for _, from := range rule.From {
 					if from.PodSelector != nil &&
 						from.PodSelector.MatchLabels["app.kubernetes.io/name"] == "apexload-controller" &&
 						from.PodSelector.MatchLabels["app.kubernetes.io/component"] == "controller" {
-						for _, port := range rule.Ports {
-							if port.Protocol == "TCP" && port.Port == 8080 {
-								sawControllerPeer = true
-							}
+						fromControllers = true
+					}
+				}
+				for _, port := range rule.Ports {
+					if port.Protocol != "TCP" {
+						continue
+					}
+					if fromControllers && port.Port == 8080 {
+						sawControllerPeer = true
+					}
+					if port.Port == scaleOutPeerPort {
+						// SO-67: only controller pods may reach the peer port.
+						if !fromControllers {
+							t.Fatalf("NetworkPolicy opens peer port %d to a non-controller source: %+v", scaleOutPeerPort, rule.From)
 						}
+						sawPeerPortRule = true
 					}
 				}
 			}
+
 		}
+	}
+	if !sawPeerPortRule {
+		t.Fatalf("scale-out NetworkPolicy does not admit controller pods to peer port %d", scaleOutPeerPort)
 	}
 	if !sawController || !sawActiveService || !sawEndpointSlice || !sawIngress || !sawNetworkPolicy || !sawControllerPeer ||
 		!sawSlotGeneratorsNetp || !sawSlotConfigMap || !sawEndpointRole ||
@@ -452,7 +502,7 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 			}
 		})
 	}
-	t.Run("onprem egress-policies.example.yaml covers worker generators and controller peers", func(t *testing.T) {
+	t.Run("onprem egress-policies.example.yaml covers worker generators and controller peers (API and peer ports)", func(t *testing.T) {
 		raw, err := os.ReadFile("onprem/egress-policies.example.yaml")
 		if err != nil {
 			t.Fatalf("read onprem/egress-policies.example.yaml: %v", err)
@@ -461,6 +511,7 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 			sawGenEgress     bool
 			sawCtrlToGen9090 bool
 			sawCtrlPeer8080  bool
+			sawCtrlPeerPort  bool
 		)
 		for _, doc := range decodeScaleOutDocs(t, raw) {
 			if doc.Kind != "NetworkPolicy" {
@@ -489,14 +540,17 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 								if p.Protocol == "TCP" && p.Port == 8080 {
 									sawCtrlPeer8080 = true
 								}
+								if p.Protocol == "TCP" && p.Port == scaleOutPeerPort {
+									sawCtrlPeerPort = true
+								}
 							}
 						}
 					}
 				}
 			}
 		}
-		if !sawGenEgress || !sawCtrlToGen9090 || !sawCtrlPeer8080 {
-			t.Fatalf("unexpected onprem egress policies: genEgress=%v ctrlToGen9090=%v ctrlPeer8080=%v", sawGenEgress, sawCtrlToGen9090, sawCtrlPeer8080)
+		if !sawGenEgress || !sawCtrlToGen9090 || !sawCtrlPeer8080 || !sawCtrlPeerPort {
+			t.Fatalf("unexpected onprem egress policies: genEgress=%v ctrlToGen9090=%v ctrlPeer8080=%v ctrlPeer%d=%v", sawGenEgress, sawCtrlToGen9090, sawCtrlPeer8080, scaleOutPeerPort, sawCtrlPeerPort)
 		}
 	})
 }

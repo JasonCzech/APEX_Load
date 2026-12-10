@@ -211,6 +211,7 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 
 	// Signed ping from standby -> primary reports slot 0, role primary.
 	pingReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	pingReq.Header.Set(peerTargetControllerHeader, primary.srv.controllerID)
 	if err := standby.srv.signPeerRequest(pingReq, "10.0.0.5", "https", time.Now().UTC()); err != nil {
 		t.Fatalf("signPeerRequest(ping): %v", err)
 	}
@@ -237,6 +238,7 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 
 	// Unknown command returns 404.
 	unknownReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/internal/v1/commands/does-not-exist", strings.NewReader("{}"))
+	unknownReq.Header.Set(peerTargetControllerHeader, standby.srv.controllerID)
 	if err := primary.srv.signPeerRequest(unknownReq, "10.0.0.5", "http", time.Now().UTC()); err != nil {
 		t.Fatalf("sign unknown command: %v", err)
 	}
@@ -257,6 +259,7 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 		t.Fatalf("forceReload primary key3 failed: ok=%v", ok)
 	}
 	unrotatedPeerReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	unrotatedPeerReq.Header.Set(peerTargetControllerHeader, primary.srv.controllerID)
 	if err := standby.srv.signPeerRequest(unrotatedPeerReq, "10.0.0.9", "http", time.Now().UTC()); err != nil {
 		t.Fatalf("sign unrotated peer ping: %v", err)
 	}
@@ -270,6 +273,7 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 	}
 
 	prevReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	prevReq.Header.Set(peerTargetControllerHeader, primary.srv.controllerID)
 	if err := standby.srv.signPeerRequestWithKey(prevReq, key1, peerKeyIDPrevious, "10.0.0.9", "http", time.Now().UTC()); err != nil {
 		t.Fatalf("sign previous-key ping: %v", err)
 	}
@@ -284,6 +288,7 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 
 	// Expired timestamp is refused.
 	expiredReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	expiredReq.Header.Set(peerTargetControllerHeader, primary.srv.controllerID)
 	if err := standby.srv.signPeerRequest(expiredReq, "10.0.0.5", "http", time.Now().UTC().Add(-2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -420,6 +425,7 @@ func TestWP24ForwardingMiddlewareOnceTrustedIdentityHeaderDedupAndLoop(t *testin
 	loopReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/fleet/pools", strings.NewReader(body))
 	loopReq.Header.Set("Content-Type", "application/json")
 	loopReq.Header.Set("X-Auth-User", "alice@example.com")
+	loopReq.Header.Set(peerTargetControllerHeader, standby.srv.controllerID)
 	if err := primary.srv.signPeerRequest(loopReq, "127.0.0.1", "http", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +682,7 @@ func TestWP24PeerUnreachableBackoffAndTimeoutRecovery(t *testing.T) {
 	deadSrvMux.Lock()
 	respondSlow = false
 	deadSrvMux.Unlock()
-	code, err = primary.srv.postInternalPeerCommandToAddr(context.Background(), deadAddr, "ping", nil, nil, 4096)
+	code, _, err = primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), worker1.srv.controllerID, deadAddr, "ping", nil, nil, 4096)
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("expected recovered ping to succeed, got code=%d err=%v", code, err)
 	}

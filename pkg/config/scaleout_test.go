@@ -186,3 +186,32 @@ func TestControllerScaleOutPeerTLSServerName(t *testing.T) {
 		}
 	}
 }
+
+func TestControllerScaleOutPeerListenAddr(t *testing.T) {
+	load := func(v string) (ControllerScaleOutConfig, error) {
+		return LoadControllerScaleOutConfig(func(k string) string {
+			switch k {
+			case "APEXLOAD_CONTROLLER_SCALE_OUT":
+				return "true"
+			case "APEXLOAD_CONTROLLER_PEER_ADDR":
+				return v
+			default:
+				return ""
+			}
+		})
+	}
+	for _, good := range []string{":8090", "0.0.0.0:8090", "[::]:8090"} {
+		cfg, err := load(good)
+		if err != nil || cfg.PeerListenAddr != good {
+			t.Fatalf("APEXLOAD_CONTROLLER_PEER_ADDR=%q = (%q, %v)", good, cfg.PeerListenAddr, err)
+		}
+	}
+	for _, bad := range []string{"8090", ":0", ":70000", "host:", "http://x:8090", "127.0.0.1:8090", "[::1]:8090", "localhost:8090", "LOCALHOST:8090", "127.0.0.2:8090"} {
+		if _, err := load(bad); err == nil {
+			t.Fatalf("expected invalid APEXLOAD_CONTROLLER_PEER_ADDR=%q to fail", bad)
+		}
+	}
+	if cfg, err := load(""); err != nil || cfg.PeerListenAddr != "" {
+		t.Fatalf("unset APEXLOAD_CONTROLLER_PEER_ADDR = (%q, %v), want empty", cfg.PeerListenAddr, err)
+	}
+}

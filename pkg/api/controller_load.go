@@ -420,6 +420,10 @@ func (s *Server) controllerInternalAddress() string {
 		return ""
 	}
 	addr := strings.TrimSpace(s.BoundAddr())
+	if s.peerListenerEnabled() {
+		// Peers reach this controller on its dedicated peer listener (SO-67).
+		addr = strings.TrimSpace(s.PeerBoundAddr())
+	}
 	if addr == "" {
 		return ""
 	}
@@ -508,6 +512,30 @@ func (s *Server) ControllerID() string {
 	return s.controllerID
 }
 
+// withFanoutHealthComponents adds the live-event fan-out health to the
+// registry row every controller can read (SO-17): fanout_publish_failing is 1
+// while this controller's publishes fail, so peers and the Controllers page
+// see that its events are not reaching them; fanout_subscribed is 0 while it
+// cannot receive theirs.
+func (s *Server) withFanoutHealthComponents(components map[string]float64) map[string]float64 {
+	if s == nil || !s.scaleOutEnabled || !s.remoteFanoutConfigured() {
+		return components
+	}
+	out := make(map[string]float64, len(components)+2)
+	for k, v := range components {
+		out[k] = v
+	}
+	out["fanout_publish_failing"] = 0
+	if s.hub != nil && s.hub.FanoutPublishFailing() {
+		out["fanout_publish_failing"] = 1
+	}
+	out["fanout_subscribed"] = 0
+	if s.fanoutSubscribed.Load() {
+		out["fanout_subscribed"] = 1
+	}
+	return out
+}
+
 func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 	if s == nil || s.store == nil {
 		return nil
@@ -546,7 +574,7 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		State:             snap.State,
 		WrappingKeyStatus: s.controllerWrappingKeyStatus(),
 		LoadScoreMilli:    int64(math.Round(snap.Score * 1000)),
-		LoadComponents:    snap.Components,
+		LoadComponents:    s.withFanoutHealthComponents(snap.Components),
 	}, controllerInstanceTTL)
 	if s.scaleOutEnabled && err == nil {
 		s.maybeReleaseRetiredWorkerSlot()

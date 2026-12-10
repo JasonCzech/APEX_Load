@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -36,6 +37,10 @@ type ControllerScaleOutConfig struct {
 	PeerScheme        string
 	PeerCAFile        string
 	PeerTLSServerName string
+	// PeerListenAddr (APEXLOAD_CONTROLLER_PEER_ADDR) is the dedicated
+	// controller-to-controller listener, e.g. ":8090". Empty serves the peer
+	// hop on the API listener.
+	PeerListenAddr string
 }
 
 // PeerKeyRing holds the active and optional previous HMAC keys loaded from
@@ -92,6 +97,19 @@ func LoadControllerScaleOutConfig(getenv func(string) string) (ControllerScaleOu
 		cfg.PeerScheme = peerScheme
 	default:
 		return ControllerScaleOutConfig{}, fmt.Errorf("APEXLOAD_CONTROLLER_PEER_SCHEME=%q must be \"http\" or \"https\"", peerScheme)
+	}
+	if raw := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_PEER_ADDR")); raw != "" {
+		host, port, splitErr := net.SplitHostPort(raw)
+		portNum, portErr := strconv.Atoi(port)
+		if splitErr != nil || portErr != nil || portNum < 1 || portNum > 65535 || strings.ContainsAny(host, "/@ \t") {
+			return ControllerScaleOutConfig{}, fmt.Errorf("APEXLOAD_CONTROLLER_PEER_ADDR=%q must be host:port or :port with a port in 1-65535", raw)
+		}
+		// The controller advertises this listener to its peers; a loopback
+		// bind would be unreachable from every other controller.
+		if ip := net.ParseIP(strings.Trim(host, "[]")); (ip != nil && ip.IsLoopback()) || strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+			return ControllerScaleOutConfig{}, fmt.Errorf("APEXLOAD_CONTROLLER_PEER_ADDR=%q must not bind a loopback host: other controllers reach this listener; use :port or the pod address", raw)
+		}
+		cfg.PeerListenAddr = raw
 	}
 	cfg.PeerCAFile = strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_PEER_CA_FILE"))
 	cfg.PeerTLSServerName = strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME"))

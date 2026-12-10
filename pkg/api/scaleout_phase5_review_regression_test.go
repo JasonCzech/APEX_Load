@@ -811,6 +811,7 @@ func TestPhase5Rev3M5ForceReloadNotStarvedBodyTamperAndReplay(t *testing.T) {
 
 func signPeerRequestHelper(target *Server, req *http.Request, key []byte) error {
 	helper := &Server{controllerID: "other-controller"}
+	req.Header.Set(peerTargetControllerHeader, target.controllerID)
 	return helper.signPeerRequestWithActiveKey(req, key, "10.0.0.5", "http", time.Now().UTC())
 }
 
@@ -1407,33 +1408,65 @@ func TestPhase5R1H1LocalAuthRefusedInMultiControllerScaleOut(t *testing.T) {
 	}
 }
 
-func TestPhase5R1M2WebSocketRejects503WhenRemoteFanoutUnsubscribed(t *testing.T) {
-	cache := &hangingFanoutCache{memoryCacheBackend: newMemoryCacheBackend(cacheRuntimeConfig{})}
-	srv := NewServer(ServerConfig{
-		Cache:                 cache,
-		HAExecutionLeadership: true,
-		ScaleOutEnabled:       true,
-		ScaleOutMaxSlots:      2,
-	})
-	srv.setFanoutSubscribed(false)
-	hs := httptest.NewServer(srv.httpServer.Handler)
-	defer hs.Close()
+// SO-17 (rewritten: this test previously asserted that scale-out answers 503 on
+// the shared /api/v1/ws during a fan-out outage, the defect). With scale-out the
+// socket degrades to this controller's own events. This test covers scale-out
+// only; the HA-without-scale-out path (a follower's /ws still refused while the
+// subscription is down, and a lost subscription applied at once) is unchanged by
+// the fix and is covered by TestReauditSO17FanoutLossIsDebounced's flag-off case.
+func TestPhase5R1M2WebSocketDegradesWhenRemoteFanoutUnsubscribed(t *testing.T) {
+	t.Run("scale-out serves local events", func(t *testing.T) {
+		cache := &hangingFanoutCache{memoryCacheBackend: newMemoryCacheBackend(cacheRuntimeConfig{})}
+		srv := NewServer(ServerConfig{
+			Cache:                 cache,
+			HAExecutionLeadership: true,
+			ScaleOutEnabled:       true,
+			ScaleOutMaxSlots:      2,
+		})
+		go srv.hub.Run()
+		defer srv.hub.Stop()
+		srv.setFanoutSubscribed(false)
+		hs := httptest.NewServer(srv.httpServer.Handler)
+		defer hs.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(hs.URL, "http") + "/api/v1/ws"
-	_, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err == nil {
-		t.Fatal("expected WS dial to fail with 503 when remote fanout is unsubscribed")
-	}
-	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
-		status := 0
-		if resp != nil {
-			status = resp.StatusCode
+		wsURL := "ws" + strings.TrimPrefix(hs.URL, "http") + "/api/v1/ws"
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			status := 0
+			if resp != nil {
+				status = resp.StatusCode
+			}
+			t.Fatalf("SO-17: /api/v1/ws during a fan-out outage = (status %d, %v), want an open socket", status, err)
 		}
-		t.Fatalf("GET /api/v1/ws without subscribed fanout status = %d, want 503", status)
-	}
-	if got := resp.Header.Get("Retry-After"); got != "2" {
-		t.Fatalf("Retry-After = %q, want 2", got)
-	}
+		defer conn.Close()
+		deadline := time.Now().Add(5 * time.Second)
+		for srv.hub.ClientCount() == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		srv.hub.BroadcastJSON(map[string]any{"type": "so17-local", "broadcast_all": true})
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for {
+			_, msg, readErr := conn.ReadMessage()
+			if readErr != nil {
+				t.Fatalf("SO-17: local event not delivered during fan-out outage: %v", readErr)
+			}
+			if strings.Contains(string(msg), "so17-local") {
+				break
+			}
+		}
+		// A later fan-out loss must not close it either.
+		srv.setFanoutSubscribed(false)
+		srv.hub.BroadcastJSON(map[string]any{"type": "so17-after-loss", "broadcast_all": true})
+		for {
+			_, msg, readErr := conn.ReadMessage()
+			if readErr != nil {
+				t.Fatalf("SO-17: socket closed on fan-out loss: %v", readErr)
+			}
+			if strings.Contains(string(msg), "so17-after-loss") {
+				break
+			}
+		}
+	})
 }
 
 type blockingLeaseReadStore struct {
@@ -1960,7 +1993,7 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 		}
 	})
 
-	t.Run("postInternalPeerCommandToAddr post-dial timeout probes ping before marking unreachable", func(t *testing.T) {
+	t.Run("postInternalPeerCommandToControllerAddr post-dial timeout probes ping before marking unreachable", func(t *testing.T) {
 		t.Setenv("APEXLOAD_CONTROLLER_PEER_DIAL_TIMEOUT", "1s")
 		t.Setenv("APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT", "300ms")
 
@@ -1983,11 +2016,11 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 		addr := strings.TrimPrefix(peerSrv.URL, "http://")
 		// Non-ping slow response without an extended caller deadline hits the
 		// 300ms ResponseHeaderTimeout; fast ping probe succeeds -> NOT marked unreachable.
-		_, err := primary.srv.postInternalPeerCommandToAddr(context.Background(), addr, "sync-scale-state", map[string]any{}, nil, 4096)
+		_, _, err := primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), "mock-peer", addr, "sync-scale-state", map[string]any{}, nil, 4096)
 		if err == nil {
 			t.Fatal("expected post-dial timeout error from slow sync-scale-state endpoint")
 		}
-		if primary.srv.isPeerMarkedUnreachable("", addr, time.Now()) {
+		if primary.srv.isPeerMarkedUnreachable("mock-peer", addr, time.Now()) {
 			t.Fatal("healthy ping peer must not be marked unreachable on non-ping post-dial timeout")
 		}
 		// Long transport for execute-start-grant (> 300ms header timeout) succeeds without hitting 300ms cap.
@@ -1997,7 +2030,7 @@ func TestPhase5Round3Domain1Fixes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		})))
 		t.Cleanup(peerOK.Close)
-		code, err := primary.srv.postInternalPeerCommandToAddr(context.Background(), strings.TrimPrefix(peerOK.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096)
+		code, _, err := primary.srv.postInternalPeerCommandToControllerAddr(context.Background(), "mock-peer", strings.TrimPrefix(peerOK.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096)
 		if err != nil || code != http.StatusOK {
 			t.Fatalf("execute-start-grant must use long transport above 300ms header timeout: code=%d err=%v", code, err)
 		}
