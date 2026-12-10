@@ -231,10 +231,14 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 					if sessionID == "" {
 						continue
 					}
-					baseline, attestErr := s.attestRecordingBaselineCapture(projectID, stored[index].Script, sessionID)
+					baseline, attestErr := s.attestRecordingBaselineCaptureContext(r.Context(), projectID, stored[index].Script, sessionID)
 					if errors.Is(attestErr, errRecordingCaptureSourceNotFound) {
 						sourceUnavailable = true
 						continue
+					}
+					if errors.Is(attestErr, errRecordingCaptureVerificationUnavailable) {
+						writeError(w, http.StatusServiceUnavailable, attestErr.Error())
+						return
 					}
 					if attestErr != nil {
 						writeError(w, http.StatusConflict, fmt.Sprintf("script %d recording baseline could not be recovered from the source recording", index+1))
@@ -433,13 +437,18 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 		persistent.RefKey = ""
 		stampImportedContentDigest(persistent)
 		if len(sourceRecordingSessionIDs) > 0 && sourceRecordingSessionIDs[index] != "" {
-			baseline, baselineErr := s.attestRecordingBaselineCapture(
+			baseline, baselineErr := s.attestRecordingBaselineCaptureContext(
+				r.Context(),
 				projectID,
 				persistent,
 				sourceRecordingSessionIDs[index],
 				claims[index],
 			)
 			if baselineErr != nil {
+				if errors.Is(baselineErr, errRecordingCaptureVerificationUnavailable) {
+					writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("script %d recording baseline: %v", index+1, baselineErr))
+					return
+				}
 				// A stale receipt can represent a script and baseline that were both
 				// committed before the original response was lost. Proxy sessions are
 				// intentionally ephemeral, so allow recovery to verify that already-

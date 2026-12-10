@@ -3116,10 +3116,44 @@ func moveTestTx(tx *storeTx, id string, folderID *string) error {
 	}
 	if affected == 0 {
 		var slot int
-		var placement string
-		if err := tx.QueryRow(`SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, id).Scan(&slot, &placement); err == nil && (placement == "granted" || (slot != 0 && placement == "in_window")) {
-			return ErrMoveActiveWorkerTest
-		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		var placement, status string
+		lockQuery := `SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound'), COALESCE(status, '') FROM tests WHERE id = ?`
+		if tx != nil && tx.dialect == storeDialectPostgres {
+			lockQuery += ` FOR UPDATE`
+		}
+		if err := tx.QueryRow(lockQuery, id).Scan(&slot, &placement, &status); err == nil {
+			if placement == "granted" {
+				return ErrMoveActiveWorkerTest
+			}
+			if slot != 0 && placement == "in_window" {
+				// SO-30: a terminal in_window row on a vacant worker slot is releasable by Primary.
+				if !terminalTestStatusForDeletion(status) {
+					return ErrMoveActiveWorkerTest
+				}
+				workerLease, leaseErr := ExecutionLeaseNameForSlot(slot)
+				if leaseErr != nil || workerLease == "" {
+					return ErrMoveActiveWorkerTest
+				}
+				workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, tx.dialect, workerLease)
+				if aliveErr != nil {
+					return aliveErr
+				}
+				if workerAlive {
+					return ErrMoveActiveWorkerTest
+				}
+				unfinished, unfinishedErr := testHasUnfinishedArchiveWorkTx(tx, id)
+				if unfinishedErr != nil {
+					return unfinishedErr
+				}
+				if unfinished {
+					if _, updErr := tx.Exec(`UPDATE tests SET folder_id = ? WHERE id = ? AND execution_slot = ? AND COALESCE(placement_state, 'unbound') = 'in_window'`, folderID, id, slot); updErr != nil {
+						return updErr
+					}
+				} else if _, updErr := tx.Exec(`UPDATE tests SET folder_id = ?, placement_state = 'completed', grant_slot = 0, grant_owner_id = '', grant_generation = 0, grant_id = '', reserved_vusers = 0 WHERE id = ? AND execution_slot = ? AND COALESCE(placement_state, 'unbound') = 'in_window'`, folderID, id, slot); updErr != nil {
+					return updErr
+				}
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 	}
@@ -3130,7 +3164,7 @@ func testMatchesExecutionSlotTx(tx *storeTx, testID string, expectedSlot int) (e
 	var slot int
 	query := `SELECT execution_slot FROM tests WHERE id = ?`
 	if tx != nil && tx.dialect == storeDialectPostgres {
-		query += ` FOR SHARE`
+		query += ` FOR UPDATE`
 	}
 	err = tx.QueryRow(query, testID).Scan(&slot)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -3140,6 +3174,74 @@ func testMatchesExecutionSlotTx(tx *storeTx, testID string, expectedSlot int) (e
 		return false, false, err
 	}
 	return true, slot == expectedSlot, nil
+}
+
+// ReleaseVacantWorkerTerminalPlacementIfLeaseHeld releases a stranded terminal
+// in_window worker placement row back to 'completed' when the Primary holds
+// slot 0 and the worker slot's lease has expired (SO-30). If an unfinished
+// initial archive finalization job exists without an unresolved collection intent,
+// it reports hasArchiveJob=true so Primary wakes archive finalization first.
+func (s *SQLiteStore) ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int) (held bool, released bool, hasArchiveJob bool, err error) {
+	testID = strings.TrimSpace(testID)
+	if testID == "" || workerSlot < 1 {
+		return false, false, false, nil
+	}
+	workerLease, leaseErr := ExecutionLeaseNameForSlot(workerSlot)
+	if leaseErr != nil || workerLease == "" {
+		return false, false, false, leaseErr
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, false, false, err
+	}
+	defer tx.Rollback()
+	held, err = schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+	if err != nil || !held {
+		return false, false, false, err
+	}
+	testQuery := `SELECT COALESCE(status, ''), COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	if s.db.dialect == storeDialectPostgres {
+		testQuery += ` FOR UPDATE`
+	}
+	var status, ps string
+	var currentSlot int
+	if scanErr := tx.QueryRowContext(ctx, testQuery, testID).Scan(&status, &currentSlot, &ps); scanErr != nil {
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			return true, false, false, nil
+		}
+		return false, false, false, scanErr
+	}
+	if currentSlot != workerSlot || ps != "in_window" || !terminalTestStatusForDeletion(status) {
+		return true, false, false, nil
+	}
+	workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, s.db.dialect, workerLease)
+	if aliveErr != nil {
+		return false, false, false, aliveErr
+	}
+	if workerAlive {
+		return true, false, false, nil
+	}
+	unfinished, unfinishedErr := testHasUnfinishedArchiveWorkTx(tx, testID)
+	if unfinishedErr != nil {
+		return false, false, false, unfinishedErr
+	}
+	if unfinished {
+		var hasCollectionIntent int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_archive_collection_intents WHERE test_id = ? AND resolved = 0 AND exhausted = 0`, testID).Scan(&hasCollectionIntent); err != nil {
+			return false, false, false, err
+		}
+		if hasCollectionIntent == 0 {
+			return true, false, true, nil
+		}
+		return true, false, false, nil
+	}
+	if _, updErr := tx.ExecContext(ctx, `UPDATE tests SET placement_state = 'completed', grant_slot = 0, grant_owner_id = '', grant_generation = 0, grant_id = '', reserved_vusers = 0 WHERE id = ? AND execution_slot = ? AND COALESCE(placement_state, 'unbound') = 'in_window'`, testID, workerSlot); updErr != nil {
+		return false, false, false, updErr
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return false, false, false, commitErr
+	}
+	return true, true, false, nil
 }
 
 func checkSetTestExecutionSlotAllowed(inTest bool) error {

@@ -209,8 +209,16 @@ func (k kubeopsRestarter) ListPods(ctx context.Context, namespace, selector stri
 }
 
 func kubePodRefFrom(pod kubeops.PodRef) KubePodRef {
+	var annotations map[string]string
+	if len(pod.Annotations) > 0 {
+		annotations = make(map[string]string, len(pod.Annotations))
+		for k, v := range pod.Annotations {
+			annotations[k] = v
+		}
+	}
 	return KubePodRef{
 		StatefulSetUID: pod.StatefulSetUID, StatefulSetName: pod.StatefulSetName,
+		OwnerReplicaSetUID: pod.OwnerReplicaSetUID, OwnerReplicaSetName: pod.OwnerReplicaSetName,
 		UID:         pod.UID,
 		NodeName:    pod.NodeName,
 		Name:        pod.Name,
@@ -219,6 +227,7 @@ func kubePodRefFrom(pod kubeops.PodRef) KubePodRef {
 		Phase:       pod.Phase,
 		Ready:       pod.Ready,
 		Terminating: pod.Terminating,
+		Annotations: annotations,
 	}
 }
 

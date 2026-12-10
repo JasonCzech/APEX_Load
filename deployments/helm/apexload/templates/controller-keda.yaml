@@ -37,7 +37,7 @@ spec:
         serverAddress: {{ $serverAddress }}
         metricName: apexload_controller_desired_replicas
         ignoreNullValues: "false"
-        query: max(apexload_controller_autoscaling{fleet="{{ $fleet }}",signal="desired_replicas"} and on(fleet,job,instance) (apexload_controller_autoscaling_valid_until > time())) or clamp_min(sum(apexload_controller_fleet_member{fleet="{{ $fleet }}"}), 1) or vector(1)
+        query: max(apexload_controller_autoscaling{fleet="{{ $fleet }}",signal="desired_replicas"} and on(fleet,job,instance) (apexload_controller_autoscaling_valid_until > time()))
         threshold: "1"
         activationThreshold: "0"
 {{- if .Values.keda.azureMonitor.enabled }}

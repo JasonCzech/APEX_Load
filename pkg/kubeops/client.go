@@ -93,16 +93,19 @@ type Config struct {
 }
 
 type PodRef struct {
-	StatefulSetUID  string
-	StatefulSetName string
-	UID             string
-	NodeName        string
-	Name            string
-	Namespace       string
-	IP              string
-	Phase           string
-	Ready           bool
-	Terminating     bool
+	StatefulSetUID      string
+	StatefulSetName     string
+	OwnerReplicaSetUID  string
+	OwnerReplicaSetName string
+	UID                 string
+	NodeName            string
+	Name                string
+	Namespace           string
+	IP                  string
+	Phase               string
+	Ready               bool
+	Terminating         bool
+	Annotations         map[string]string
 }
 
 type Client struct {
@@ -294,8 +297,42 @@ func (c *Client) PatchPodAnnotations(ctx context.Context, namespace, name string
 		return err
 	}
 	path := "/api/v1/namespaces/" + pathEscape(namespace) + "/pods/" + pathEscape(name)
-	_, err = c.do(ctx, http.MethodPatch, path, "application/merge-patch+json", body)
-	return err
+	respBody, err := c.do(ctx, http.MethodPatch, path, "application/merge-patch+json", body)
+	if err != nil {
+		return err
+	}
+	return verifyPatchedPodAnnotationsResponse(respBody, annotations)
+}
+
+func verifyPatchedPodAnnotationsResponse(respBody []byte, want map[string]*string) error {
+	trimmed := bytes.TrimSpace(respBody)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var updated struct {
+		Metadata *struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(trimmed, &updated); err != nil {
+		return fmt.Errorf("decode patched pod metadata: %w", err)
+	}
+	if updated.Metadata == nil {
+		return nil
+	}
+	for k, v := range want {
+		got, exists := updated.Metadata.Annotations[k]
+		if v == nil {
+			if exists {
+				return fmt.Errorf("pod annotation %q remained present after deletion patch", k)
+			}
+			continue
+		}
+		if !exists || got != *v {
+			return fmt.Errorf("pod annotation %q readback = %q (present=%t), want %q", k, got, exists, *v)
+		}
+	}
+	return nil
 }
 
 func (c *Client) PodByIP(ctx context.Context, namespace, selector, ip string) (PodRef, error) {
@@ -346,6 +383,7 @@ func (c *Client) ListPods(ctx context.Context, namespace, selector string) ([]Po
 	out := make([]PodRef, 0, len(list.Items))
 	for _, item := range list.Items {
 		ownerUID, ownerName := "", ""
+		rsUID, rsName := "", ""
 		controllers := 0
 		for _, owner := range item.Metadata.OwnerReferences {
 			if !owner.Controller {
@@ -355,20 +393,27 @@ func (c *Client) ListPods(ctx context.Context, namespace, selector string) ([]Po
 			if owner.APIVersion == "apps/v1" && owner.Kind == "StatefulSet" {
 				ownerUID, ownerName = owner.UID, owner.Name
 			}
+			if owner.APIVersion == "apps/v1" && owner.Kind == "ReplicaSet" {
+				rsUID, rsName = owner.UID, owner.Name
+			}
 		}
 		if controllers != 1 {
 			ownerUID, ownerName = "", ""
+			rsUID, rsName = "", ""
 		}
 		out = append(out, PodRef{
 			StatefulSetUID: ownerUID, StatefulSetName: ownerName,
-			UID:         strings.TrimSpace(item.Metadata.UID),
-			NodeName:    strings.TrimSpace(item.Spec.NodeName),
-			Name:        strings.TrimSpace(item.Metadata.Name),
-			Namespace:   firstNonEmpty(strings.TrimSpace(item.Metadata.Namespace), strings.TrimSpace(namespace)),
-			IP:          strings.TrimSpace(item.Status.PodIP),
-			Phase:       strings.TrimSpace(item.Status.Phase),
-			Ready:       podReady(item.Status.Conditions),
-			Terminating: strings.TrimSpace(item.Metadata.DeletionTimestamp) != "",
+			OwnerReplicaSetUID:  strings.TrimSpace(rsUID),
+			OwnerReplicaSetName: strings.TrimSpace(rsName),
+			UID:                 strings.TrimSpace(item.Metadata.UID),
+			NodeName:            strings.TrimSpace(item.Spec.NodeName),
+			Name:                strings.TrimSpace(item.Metadata.Name),
+			Namespace:           firstNonEmpty(strings.TrimSpace(item.Metadata.Namespace), strings.TrimSpace(namespace)),
+			IP:                  strings.TrimSpace(item.Status.PodIP),
+			Phase:               strings.TrimSpace(item.Status.Phase),
+			Ready:               podReady(item.Status.Conditions),
+			Terminating:         strings.TrimSpace(item.Metadata.DeletionTimestamp) != "",
+			Annotations:         cloneStringMap(item.Metadata.Annotations),
 		})
 	}
 	return out, nil
@@ -580,10 +625,11 @@ func firstNonEmpty(values ...string) string {
 type podList struct {
 	Items []struct {
 		Metadata struct {
-			UID               string `json:"uid"`
-			Name              string `json:"name"`
-			Namespace         string `json:"namespace"`
-			DeletionTimestamp string `json:"deletionTimestamp"`
+			UID               string            `json:"uid"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			DeletionTimestamp string            `json:"deletionTimestamp"`
+			Annotations       map[string]string `json:"annotations"`
 			OwnerReferences   []struct {
 				APIVersion, Kind, Name, UID string
 				Controller                  bool
@@ -612,4 +658,15 @@ func podReady(conditions []podCondition) bool {
 		}
 	}
 	return false
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }

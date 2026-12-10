@@ -439,51 +439,58 @@ type Server struct {
 	// wrapping key against the installation (wrapping_key_check.go).
 	wrappingKey wrappingKeyCheck
 
-	scaleOutEnabled           bool
-	scaleOutAutoscaling       bool
-	scaleOutMaxSlots          int
-	scaleOutStandbys          int
-	scaleOutPeerKeyFile       string
-	scaleOutPeerScheme        string
-	scaleOutPeerCAFile        string
-	scaleOutPeerTLSServerName string
-	tlsCertFile               string
-	tlsKeyFile                string
-	peerKeyRing               *peerKeyRingStore
-	executionLeaseViewsMu     sync.Mutex
-	executionLeaseViews       map[int]*executionLeaseObserver
-	slotPeerCacheMu           sync.Mutex
-	slotPeerCache             map[int]slotPeerCacheEntry
-	peerUnreachableMu         sync.RWMutex
-	peerUnreachableUntil      map[string]time.Time
-	fanoutSubscribed          atomic.Bool
-	peerTransportOnce         sync.Once
-	peerTransport             *http.Transport
-	peerTransportErr          error
-	peerWSTransportOnce       sync.Once
-	peerWSTransport           *http.Transport
-	peerWSTransportErr        error
-	peerLongTransportOnce     sync.Once
-	peerLongTransport         *http.Transport
-	peerLongTransportErr      error
-	peerNonceMu               sync.Mutex
-	peerSeenNonces            map[string]time.Time
-	peerNonceOrder            []string
-	scaleOutStateMu           sync.RWMutex
-	scaleOutState             storage.ControllerScaleState
-	scaleOutStateLoaded       bool
-	maxObservedScaleOutSlots  int
-	scaleOutAutoscalerCancel  context.CancelFunc
-	scaleOutDemandMu          sync.Mutex
-	scaleOutSessionRefusalAt  time.Time
-	scaleOutPlacementDemand   time.Time
-	scaleOutHighLoadTicks     int
-	scaleOutEmptyTicks        map[int]int
-	orphanRecoveryCacheMu     sync.Mutex
-	orphanRecoveryCache       map[int]orphanRecoveryCacheEntry
-	retiringPodCostMu         sync.Mutex
-	retiringPodCostPatched    bool
-	retiringPodCostName       string
+	scaleOutEnabled            bool
+	scaleOutAutoscaling        bool
+	scaleOutMaxSlots           int
+	scaleOutStandbys           int
+	scaleOutPeerKeyFile        string
+	scaleOutPeerScheme         string
+	scaleOutPeerCAFile         string
+	scaleOutPeerTLSServerName  string
+	tlsCertFile                string
+	tlsKeyFile                 string
+	peerKeyRing                *peerKeyRingStore
+	executionLeaseViewsMu      sync.Mutex
+	executionLeaseViews        map[int]*executionLeaseObserver
+	slotPeerCacheMu            sync.Mutex
+	slotPeerCache              map[int]slotPeerCacheEntry
+	peerUnreachableMu          sync.RWMutex
+	peerUnreachableUntil       map[string]time.Time
+	fanoutSubscribed           atomic.Bool
+	peerTransportOnce          sync.Once
+	peerTransport              *http.Transport
+	peerTransportErr           error
+	peerWSTransportOnce        sync.Once
+	peerWSTransport            *http.Transport
+	peerWSTransportErr         error
+	peerLongTransportOnce      sync.Once
+	peerLongTransport          *http.Transport
+	peerLongTransportErr       error
+	peerNonceMu                sync.Mutex
+	peerSeenNonces             map[string]time.Time
+	peerNonceOrder             []string
+	scaleOutStateMu            sync.RWMutex
+	scaleOutState              storage.ControllerScaleState
+	scaleOutStateLoaded        bool
+	maxObservedScaleOutSlots   int
+	scaleOutAutoscalerCancel   context.CancelFunc
+	scaleOutDemandMu           sync.Mutex
+	scaleOutSessionRefusalAt   time.Time
+	scaleOutPlacementDemand    time.Time
+	scaleOutHighLoadTicks      int
+	scaleOutEmptyTicks         map[int]int
+	orphanRecoveryCacheMu      sync.Mutex
+	orphanRecoveryCache        map[int]orphanRecoveryCacheEntry
+	retiringPodCostMu          sync.Mutex
+	retiringPodCostPatched     bool
+	retiringPodCostName        string
+	retiringPodCostInitChecked bool
+	readinessCacheMu           sync.Mutex
+	readinessCachedChecks      map[string]cachedReadinessCheck
+	scaleOutSlotInstanceMu     sync.Mutex
+	scaleOutLastSlotInstances  map[int]storage.ControllerInstanceRecord
+	pendingSweptTombstonesMu   sync.Mutex
+	pendingSweptTombstones     map[string]storage.SweptReplaySessionTombstone
 
 	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
 	// read the whole pool (data_pool_row_query.go).
@@ -1029,6 +1036,11 @@ func NewServer(cfg ServerConfig) *Server {
 			}
 		})
 		leadership.setOnAcquire(s.recoverExecutionLeadership)
+		leadership.setOnFastForward(func(slot int) {
+			if err := s.bindAndValidateSlotGeneratorTargets(slot); err != nil {
+				slog.Warn("failed to rebind generator targets after Q3 lease fast-forward", "slot", slot, "error", err)
+			}
+		})
 		leadership.setOnAdmit(func() {
 			// Restore adopted runtimes before publishing normal execution readiness.
 			runner.resumeAdoptedRuns()
@@ -1056,7 +1068,6 @@ func NewServer(cfg ServerConfig) *Server {
 		runner.interruptedRunHeldHook.Store(&wake)
 		if cfg.ScaleOutEnabled {
 			leadership.setSlotContendFilter(s.isControllerSlotContentionAllowed)
-			runner.scaleOutMaxSlots = s.effectiveMaxSlots()
 			leadership.setMaxSlots(s.effectiveMaxSlots())
 		}
 	}

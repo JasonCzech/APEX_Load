@@ -56,6 +56,9 @@ type sqlStore struct {
 	// hypertables are the TimescaleDB hypertables the last drift check
 	// found (nil before it ran), for the online builder.
 	hypertables atomic.Pointer[map[string]bool]
+
+	sweptSessionTombstonesMu sync.Mutex
+	sweptSessionTombstones   map[string]SweptReplaySessionTombstone
 }
 
 type SQLiteStore = sqlStore

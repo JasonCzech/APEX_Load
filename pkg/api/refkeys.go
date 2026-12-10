@@ -576,9 +576,14 @@ func (tr *TestRunner) backfillScenarioRefKeys() {
 
 func (tr *TestRunner) backfillTestRefKeys() {
 	tr.mu.RLock()
+	ownSlot := tr.runnerExecutionSlot()
+	scaleOut := tr.scaleOutEnabled || tr.scaleOutMaxSlots > 1
 	tests := make([]*ManagedTest, 0, len(tr.tests))
 	for _, test := range tr.tests {
 		if test != nil && strings.TrimSpace(test.RefKey) == "" && test.Status != "DRAFT" {
+			if scaleOut && managedTestEffectiveOwnerSlot(test) != ownSlot {
+				continue
+			}
 			tests = append(tests, test)
 		}
 	}
@@ -600,6 +605,14 @@ func (tr *TestRunner) backfillTestRefKeys() {
 		if cur == nil || strings.TrimSpace(cur.RefKey) != "" || cur.Status == "DRAFT" {
 			tr.mu.RUnlock()
 			continue
+		}
+		if scaleOut && managedTestEffectiveOwnerSlot(cur) != ownSlot {
+			tr.mu.RUnlock()
+			continue
+		}
+		if !tr.holdsExecutionLeadership() {
+			tr.mu.RUnlock()
+			return
 		}
 		createdAt := refKeyTime(cur.CreatedAt)
 		envCode := tr.envCode

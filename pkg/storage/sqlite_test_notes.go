@@ -269,17 +269,33 @@ func testAllowsNoteMutationForSlotTx(tx *storeTx, dialect storeDialect, testID s
 	if err := keyShareRunProjectFirst(tx, testID); err != nil {
 		return false, err
 	}
-	query := `SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	query := `SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound'), COALESCE(status, '') FROM tests WHERE id = ?`
 	if dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var currentSlot int
-	var placementState string
-	if err := tx.QueryRow(query, testID).Scan(&currentSlot, &placementState); err != nil {
+	var placementState, status string
+	if err := tx.QueryRow(query, testID).Scan(&currentSlot, &placementState, &status); err != nil {
 		return false, err
 	}
 	if slot == 0 {
-		return currentSlot == 0 || placementState != "in_window", nil
+		if currentSlot == 0 || placementState != "in_window" {
+			return true, nil
+		}
+		// SO-30: Primary may mutate notes on a terminal in_window worker row once the
+		// worker slot's execution lease has expired.
+		if !terminalTestStatusForDeletion(status) {
+			return false, nil
+		}
+		workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
+		if leaseErr != nil || workerLease == "" {
+			return false, leaseErr
+		}
+		workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, dialect, workerLease)
+		if aliveErr != nil {
+			return false, aliveErr
+		}
+		return !workerAlive, nil
 	}
 	return currentSlot == slot && placementState == "in_window", nil
 }

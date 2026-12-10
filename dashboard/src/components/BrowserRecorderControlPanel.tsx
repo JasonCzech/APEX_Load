@@ -6,6 +6,7 @@ import { useRecordingApi } from '../hooks/useApi'
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import { hasDesktopApiCapability } from '../hooks/apiClient'
 import { getErrorMessage } from '../utils/errorUtils'
+import { formatSessionHostLostMessage, isSessionHostLostError } from '../utils/sessionErrors'
 import { downloadBlob } from '../utils/fileUtils'
 import { isDesktopSurface } from '../desktop/desktopBridge'
 import { saveApiResourceViaBridge, startDesktopBrowserDownload } from '../desktop/desktopFiles'
@@ -573,6 +574,7 @@ export default function BrowserRecorderControlPanel({
   const [loadedSession, setSession] = useState<BrowserRecorderSession | null>(null)
   const session = loadedSession?.id === sessionId ? loadedSession : null
   const [loadError, setLoadError] = useState('')
+  const [hostLost, setHostLost] = useState(false)
   const [scriptName, setScriptName] = useState('')
   const [preview, setPreview] = useState<RecorderImportResult | null>(null)
   const [handedOffLane, setHandedOffLane] = useState<'preview' | 'salesforce' | null>(null)
@@ -1313,6 +1315,19 @@ export default function BrowserRecorderControlPanel({
     }
   }
 
+  const reportRecordingError = (e: unknown, fallbackMessage?: string) => {
+    if (!isCurrentSession()) return
+    if (isSessionHostLostError(e)) {
+      setHostLost(true)
+      const msg = formatSessionHostLostMessage(e, 'browser_recording')
+      setLoadError(msg)
+      showFeedback(msg, 'error')
+      return
+    }
+    const msg = getErrorMessage(e, fallbackMessage || 'Recording request failed')
+    showFeedback(msg, 'error')
+  }
+
   const dismissFeedback = () => {
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current)
@@ -1361,6 +1376,11 @@ export default function BrowserRecorderControlPanel({
         setLoadError('')
       } catch (e: any) {
         if (sessionScopeRef.current.sessionId !== scope.sessionId || sessionScopeRef.current.recorderRequestScope !== scope.recorderRequestScope || sessionScopeRef.current.generation !== scope.generation) return
+        if (isSessionHostLostError(e)) {
+          setHostLost(true)
+          setLoadError(formatSessionHostLostMessage(e, 'browser_recording'))
+          return
+        }
         setLoadError(e.message || 'Failed to load browser recording session')
       }
     })()
@@ -1446,6 +1466,7 @@ export default function BrowserRecorderControlPanel({
     setSession(null)
     recordingFingerprintRef.current = ''
     setLoadError('')
+    setHostLost(false)
     setScriptName('')
     seededScriptNameSessionIdRef.current = null
     setPreviewBaseName('')
@@ -1597,7 +1618,7 @@ export default function BrowserRecorderControlPanel({
     salesforceDraft?.import_draft_expires_at,
   ])
 
-  const live = !!session && LIVE_STATUSES.has(session.status)
+  const live = !!session && LIVE_STATUSES.has(session.status) && !hostLost
   useEffect(() => {
     onSessionStateChange?.({
       sessionId,
@@ -1618,7 +1639,7 @@ export default function BrowserRecorderControlPanel({
   // A force-finish can cut the HAR short while the graceful stop is still
   // finishing it; the controller adopts that late HAR without a status change,
   // so keep checking for a bounded time after a forced finish without one.
-  const awaitingLateHAR = !!session && session.status === 'stopped' && session.stop_reason === 'forced' &&
+  const awaitingLateHAR = !hostLost && !!session && session.status === 'stopped' && session.stop_reason === 'forced' &&
     session.capture_har && !session.har_available && session.har_finalization?.reason === 'force_stopped'
   useEffect(() => {
     if (!awaitingLateHAR) return
@@ -1661,7 +1682,7 @@ export default function BrowserRecorderControlPanel({
         showFeedback(`Recording stopped — ${res.session.step_count} steps captured`)
       }
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1675,7 +1696,7 @@ export default function BrowserRecorderControlPanel({
       acceptRecordingSession(res.session)
       showFeedback(`Recording force-finished — ${res.session.step_count} captured steps preserved`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1694,7 +1715,7 @@ export default function BrowserRecorderControlPanel({
         ? 'Recording paused — interactions and think time are not captured'
         : 'Recording resumed')
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1706,7 +1727,7 @@ export default function BrowserRecorderControlPanel({
       if (!isCurrentSession()) return
       showFeedback('Recording browser brought to the front')
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     }
   }
 
@@ -1730,7 +1751,7 @@ export default function BrowserRecorderControlPanel({
       setNavigateAddress('')
       showFeedback(`Recording browser navigated to ${url}`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     } finally {
       if (isCurrentSession()) setBusy(false)
     }
@@ -1744,7 +1765,7 @@ export default function BrowserRecorderControlPanel({
       showFeedback(`Transaction "${name}" started`)
       return true
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
       return false
     }
   }
@@ -1756,7 +1777,7 @@ export default function BrowserRecorderControlPanel({
       acceptRecordingSession(res.session)
       showFeedback(`Transaction "${res.marker.name || name}" ended`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
     }
   }
 
@@ -1768,7 +1789,7 @@ export default function BrowserRecorderControlPanel({
       showFeedback('Note added — it will attach to the next recorded action')
       return true
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e)
       return false
     }
   }
@@ -1915,7 +1936,7 @@ export default function BrowserRecorderControlPanel({
       const actionCount = scripts.reduce((total, script) => total + (script.actions?.length || 0), 0)
       showFeedback(`Preview generated with ${actionCount} actions and ${suggestions} parameterization suggestions`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e, 'Failed to generate recording preview')
     } finally {
       if (conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null
@@ -2655,7 +2676,7 @@ export default function BrowserRecorderControlPanel({
       if (!isCurrentSession()) return
       acceptRecordingSession(res.session)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      reportRecordingError(e, 'Failed to update recording step')
     } finally {
       if (lockConversion && conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null

@@ -359,69 +359,75 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 	}
 
 	result := WorkerSlotEmptiness{Slot: slot}
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM scheduler_leases WHERE name = ? AND expires_at > ?
-	)`, leaseName, now).Scan(&result.LiveLease); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("check worker slot %d lease: %w", slot, err)
-	}
-
 	terminalIn := sqlLiteralIn(runcontract.TerminalRunStatuses)
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tests
-		WHERE execution_slot = ?
-		  AND (placement_state = 'in_window' OR status IS NULL OR status NOT IN `+terminalIn+`)`,
-		slot).Scan(&result.ActiveTests); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d active tests: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tests
-		WHERE grant_slot = ? AND placement_state = 'granted'`,
-		slot).Scan(&result.PendingGrants); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d pending grants: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM test_quota_reservations
-		WHERE execution_slot = ?`, slot).Scan(&result.QuotaReservations); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d quota reservations: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tests t
-		WHERE t.execution_slot = ?
-		  AND (
-			EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = t.id AND COALESCE(j.refresh_token, '') = '')
-			OR EXISTS (
-				SELECT 1 FROM run_archive_collection_intents c
-				WHERE c.test_id = t.id
-				  AND c.project_id = t.project_id
-				  AND c.test_start_time = t.start_time
-				  AND c.resolved = 0
-				  AND c.exhausted = 0
-			)
-		  )`, slot).Scan(&result.PendingArchives); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d pending archives: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM replay_session_leases
-		WHERE execution_slot = ? AND state = 'active' AND expires_at > ?`,
-		slot, now).Scan(&result.ActiveSessions); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d active sessions: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM fleet_pools WHERE execution_slot = ?`, slot).
-		Scan(&result.FleetPools); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d fleet pools: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM execution_targets WHERE execution_slot = ?`, slot).
-		Scan(&result.ExecutionTargets); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d execution targets: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM provisioning_requests WHERE execution_slot = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+sqlLiteralIn(provisioningRequestFinishedStatuses), slot).
-		Scan(&result.ProvisioningReqs); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d provisioning requests: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM capacity_instance_intents
-		WHERE execution_slot = ? AND state <> ?`, slot, CapacityIntentTerminated).
-		Scan(&result.CapacityIntents); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d capacity intents: %w", slot, err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM live_tables
-		WHERE owner_lease_name = ? AND state <> 'closed'`, leaseName).
-		Scan(&result.OpenLiveTables); err != nil {
-		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d open live tables: %w", slot, err)
+	finishedProvIn := sqlLiteralIn(provisioningRequestFinishedStatuses)
+	query := `SELECT
+		EXISTS (SELECT 1 FROM scheduler_leases WHERE name = ? AND expires_at > ?),
+		(SELECT COUNT(*) FROM tests
+			WHERE execution_slot = ?
+			  AND (placement_state = 'in_window' OR status IS NULL OR status NOT IN ` + terminalIn + `)),
+		(SELECT COUNT(*) FROM tests
+			WHERE grant_slot = ? AND placement_state = 'granted'),
+		(SELECT COUNT(*) FROM test_quota_reservations
+			WHERE execution_slot = ?),
+		(SELECT COUNT(*) FROM tests t
+			WHERE t.execution_slot = ?
+			  AND (
+				EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = t.id AND COALESCE(j.refresh_token, '') = '')
+				OR EXISTS (
+					SELECT 1 FROM run_archive_collection_intents c
+					WHERE c.test_id = t.id
+					  AND c.project_id = t.project_id
+					  AND c.test_start_time = t.start_time
+					  AND c.resolved = 0
+					  AND c.exhausted = 0
+				)
+			  )),
+		(SELECT COUNT(*) FROM replay_session_leases rsl
+			WHERE rsl.execution_slot = ? AND rsl.expires_at > ?
+			  AND (
+				rsl.state = ?
+				OR (
+					rsl.state = ?
+					AND EXISTS (
+						SELECT 1 FROM scheduler_leases sl
+						WHERE sl.name = ?
+						  AND sl.expires_at > ?
+						  AND (rsl.execution_lease_owner = '' OR ` + sqlLeaseOwnerProcessKey("sl.owner_id") + ` = ` + sqlLeaseOwnerProcessKey("rsl.execution_lease_owner") + `)
+					)
+				)
+			  )),
+		(SELECT COUNT(*) FROM fleet_pools WHERE execution_slot = ?),
+		(SELECT COUNT(*) FROM execution_targets WHERE execution_slot = ?),
+		(SELECT COUNT(*) FROM provisioning_requests WHERE execution_slot = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ` + finishedProvIn + `),
+		(SELECT COUNT(*) FROM capacity_instance_intents WHERE execution_slot = ? AND state <> ?),
+		(SELECT COUNT(*) FROM live_tables WHERE owner_lease_name = ? AND state <> 'closed')`
+	if err := tx.QueryRowContext(ctx, query,
+		leaseName, now,
+		slot,
+		slot,
+		slot,
+		slot,
+		slot, now, replaySessionStateActive, replaySessionStateRetained, leaseName, now,
+		slot,
+		slot,
+		slot,
+		slot, CapacityIntentTerminated,
+		leaseName,
+	).Scan(
+		&result.LiveLease,
+		&result.ActiveTests,
+		&result.PendingGrants,
+		&result.QuotaReservations,
+		&result.PendingArchives,
+		&result.ActiveSessions,
+		&result.FleetPools,
+		&result.ExecutionTargets,
+		&result.ProvisioningReqs,
+		&result.CapacityIntents,
+		&result.OpenLiveTables,
+	); err != nil {
+		return WorkerSlotEmptiness{}, fmt.Errorf("check worker slot %d emptiness: %w", slot, err)
 	}
 	return result, nil
 }
@@ -488,7 +494,20 @@ func (s *SQLiteStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, 
 	if err := scanMax(`SELECT MAX(execution_slot) FROM capacity_instance_intents WHERE execution_slot >= 1 AND state <> ?`, CapacityIntentTerminated); err != nil {
 		return 0, err
 	}
-	if err := scanMax(`SELECT MAX(execution_slot) FROM replay_session_leases WHERE execution_slot >= 1 AND state = 'active' AND expires_at > ?`, now); err != nil {
+	if err := scanMax(`SELECT MAX(rsl.execution_slot) FROM replay_session_leases rsl
+		WHERE rsl.execution_slot >= 1 AND rsl.expires_at > ?
+		  AND (
+			rsl.state = ?
+			OR (
+				rsl.state = ?
+				AND EXISTS (
+					SELECT 1 FROM scheduler_leases sl
+					WHERE sl.name = (? || CAST(rsl.execution_slot AS TEXT))
+					  AND sl.expires_at > ?
+					  AND (rsl.execution_lease_owner = '' OR `+sqlLeaseOwnerProcessKey("sl.owner_id")+` = `+sqlLeaseOwnerProcessKey("rsl.execution_lease_owner")+`)
+				)
+			)
+		  )`, now, replaySessionStateActive, replaySessionStateRetained, WorkerExecutionLeasePrefix, now); err != nil {
 		return 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT owner_lease_name FROM live_tables WHERE state <> 'closed' AND owner_lease_name LIKE ?`, WorkerExecutionLeasePrefix+"%")

@@ -496,3 +496,40 @@ func TestClientListPodsPreservesImmutableUIDAndNode(t *testing.T) {
 		t.Fatalf("fabricated missing placement: %+v", pods[1])
 	}
 }
+
+func TestClientListPodsExtractsReplicaSetOwnerAndAnnotations(t *testing.T) {
+	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireBearer(t, r, "token-a")
+		_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"ctrl-a","namespace":"apex","uid":"u1","annotations":{"controller.kubernetes.io/pod-deletion-cost":"-2147483647"},"ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"ctrl-rs-1","uid":"rs-uid-1","controller":true}]},"status":{"podIP":"10.0.0.5","phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}`))
+	}))
+	defer cleanup()
+	pods, err := client.ListPods(context.Background(), "apex", "app=controller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pods) != 1 {
+		t.Fatalf("pods=%d, want 1", len(pods))
+	}
+	if pods[0].OwnerReplicaSetUID != "rs-uid-1" || pods[0].OwnerReplicaSetName != "ctrl-rs-1" {
+		t.Fatalf("ReplicaSet owner mismatch: %+v", pods[0])
+	}
+	if got := pods[0].Annotations["controller.kubernetes.io/pod-deletion-cost"]; got != "-2147483647" {
+		t.Fatalf("annotations = %#v, want pod-deletion-cost", pods[0].Annotations)
+	}
+}
+
+func TestClientPatchPodAnnotationsVerifiesReadback(t *testing.T) {
+	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireBearer(t, r, "token-a")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"metadata":{"name":"apexload-controller-abc","annotations":{}}}`))
+	}))
+	defer cleanup()
+	cost := "-2147483647"
+	err := client.PatchPodAnnotations(context.Background(), "apex", "apexload-controller-abc", map[string]*string{
+		"controller.kubernetes.io/pod-deletion-cost": &cost,
+	})
+	if err == nil || !strings.Contains(err.Error(), "readback") {
+		t.Fatalf("expected annotation readback mismatch error, got %v", err)
+	}
+}

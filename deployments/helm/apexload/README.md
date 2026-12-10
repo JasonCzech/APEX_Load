@@ -88,7 +88,29 @@ Minimum production values:
 - Pre-created Kubernetes Secret `controller.scaleOut.peerSecretName` (default
   `apexload-controller-peer`, key `peer.key` holding an HMAC-SHA256 peer keyring
   JSON or 32-byte key) when `controller.scaleOut.enabled=true` — the chart
-  does not generate it so all controller replicas share one HMAC keyring
+  does not generate it so all controller replicas share one HMAC keyring. Create
+  or rotate this Secret out-of-band before `helm install` / `helm upgrade`
+  (omitting `peerSecretName` or `peerSecretKey` fails template rendering closed
+  to prevent `ContainerCreating` stalls):
+
+  ```bash
+  kubectl -n apexload create secret generic apexload-controller-peer \
+    --from-literal=peer.key="$(openssl rand -hex 32)"
+  ```
+
+  To rotate the peer HMAC key cleanly without dropping forwarded traffic, update
+  the Secret with a two-key keyring JSON containing both the previous key and
+  the new primary key, let kubelet sync the projected volume to all controller
+  pods (controllers reload keys automatically from the file), then remove the
+  retired key in a follow-up update.
+
+  For Kustomize deployments, `deployments/k8s/*-scaleout` (`local-kind-scaleout`,
+  `aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) are fixed-mode reference
+  overlays (`APEXLOAD_CONTROLLER_AUTOSCALING=false`): operators must likewise
+  create the referenced peer Secret out-of-band before applying, and
+  `onprem-scaleout` intentionally ships worker generator StatefulSets at
+  `replicas: 0` without KEDA `ScaledObject`s so on-prem teams size static
+  worker fleets explicitly.
 
 Set `controller.ciOIDCAudience` only when an explicit fixed audience is required
 by policy. Production and HA controllers fail CI discovery/exchange closed when

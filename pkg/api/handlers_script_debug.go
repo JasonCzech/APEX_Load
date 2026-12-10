@@ -598,17 +598,19 @@ func (s *Server) handleScriptDebugSessionEvents(w http.ResponseWriter, r *http.R
 		return
 	}
 	projectID := normalizeProjectID(session.ProjectID)
-	authorize := s.websocketBoundedScopedAuthorizer(r)
-	s.hub.serveDebugSessionWS(
+	authorize := s.websocketBoundedScopedAuthorizerDetailed(r)
+	s.hub.serveDebugSessionWSWithDetailedAuth(
 		w,
 		r,
 		session.ID,
 		projectID,
-		func() bool { return authorize(context.Background(), projectID, true, false) },
-		func(parent context.Context, eventProjectID string) bool {
-			return s.debugWSMayDeliver(parent, eventProjectID, authorize)
+		func() (bool, bool) {
+			return s.debugWSMayDeliverDetailed(context.Background(), projectID, authorize)
 		},
-		s.websocketDeliveryAuthorizer(r, projectID, authorize),
+		func(parent context.Context, eventProjectID string) (bool, bool) {
+			return s.debugWSMayDeliverDetailed(parent, eventProjectID, authorize)
+		},
+		s.websocketDeliveryAuthorizerDetailed(r, projectID, authorize),
 	)
 }
 

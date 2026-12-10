@@ -320,6 +320,20 @@ func (s *Server) databasePoolStats() storage.DatabasePoolStats {
 	return storage.DatabasePoolStats{}
 }
 
+func (l *controllerLoadSampler) isSaturated() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	sat := l.saturated
+	l.mu.Unlock()
+	return sat
+}
+
+func (s *Server) isControllerLoadSaturated() bool {
+	return s != nil && s.controllerLoad != nil && s.controllerLoad.isSaturated()
+}
+
 func (s *Server) sampleControllerLoad() controllerLoadSnapshot {
 	return s.sampleControllerLoadWith(s.controllerLoad)
 }
@@ -412,13 +426,48 @@ func (s *Server) controllerInternalAddress() string {
 	if host, port, err := net.SplitHostPort(addr); err == nil && port != "" {
 		ip := net.ParseIP(host)
 		if host == "" || (ip != nil && ip.IsUnspecified()) {
-			if podIP := strings.TrimSpace(os.Getenv("APEXLOAD_POD_IP")); podIP != "" {
-				return net.JoinHostPort(podIP, port)
+			for _, envKey := range []string{"APEXLOAD_POD_IP", "POD_IP"} {
+				if podIP := strings.TrimSpace(os.Getenv(envKey)); podIP != "" {
+					return net.JoinHostPort(podIP, port)
+				}
+			}
+			inKubernetesScaleOut := s.scaleOutEnabled && strings.TrimSpace(os.Getenv("APEXLOAD_K8S_NAMESPACE")) != ""
+			if nonLoopback := firstNonLoopbackUnicastIP(); nonLoopback != "" {
+				return net.JoinHostPort(nonLoopback, port)
+			}
+			if inKubernetesScaleOut {
+				slog.Warn("controller internal address has no non-loopback interface in Kubernetes scale-out mode; refusing 127.0.0.1 peer advertisement", "controller_id", s.controllerID, "bound_addr", addr)
+				return ""
 			}
 			return net.JoinHostPort("127.0.0.1", port)
 		}
 	}
 	return addr
+}
+
+func firstNonLoopbackUnicastIP() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	var v6Fallback string
+	for _, addr := range addrs {
+		ipNet, ok := addr.(*net.IPNet)
+		if !ok || ipNet == nil {
+			continue
+		}
+		ip := ipNet.IP
+		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			continue
+		}
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+		if v6Fallback == "" {
+			v6Fallback = ip.String()
+		}
+	}
+	return v6Fallback
 }
 
 func (s *Server) controllerWrappingKeyStatus() string {
@@ -633,9 +682,11 @@ type ControllerInstanceView struct {
 }
 
 type ControllerInstancesResponse struct {
-	GeneratedAt time.Time                 `json:"generated_at"`
-	Controllers []ControllerInstanceView  `json:"controllers"`
-	ScaleState  *ControllerScaleStateView `json:"scale_state,omitempty"`
+	GeneratedAt        time.Time                 `json:"generated_at"`
+	ScaleOutEnabled    bool                      `json:"scale_out_enabled"`
+	AutoscalingEnabled bool                      `json:"autoscaling_enabled"`
+	Controllers        []ControllerInstanceView  `json:"controllers"`
+	ScaleState         *ControllerScaleStateView `json:"scale_state,omitempty"`
 }
 
 func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Request) {
@@ -696,8 +747,10 @@ func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Re
 		})
 	}
 	resp := ControllerInstancesResponse{
-		GeneratedAt: now,
-		Controllers: views,
+		GeneratedAt:        now,
+		ScaleOutEnabled:    s.scaleOutEnabled,
+		AutoscalingEnabled: s.scaleOutAutoscaling,
+		Controllers:        views,
 	}
 	if s.scaleOutEnabled {
 		resp.ScaleState = s.currentControllerScaleStateView(r.Context(), records)

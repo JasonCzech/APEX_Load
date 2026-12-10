@@ -553,7 +553,20 @@ func filterTestsForSlotScalingSignals(tests []*ManagedTest, ownSlot int, now tim
 			continue
 		}
 		ps := managedTestEffectivePlacementState(test)
-		if test.executionSlot > 0 || ps == "bound_idle" || ps == "granted" || ps == "in_window" {
+		if ps == "granted" {
+			targetSlot := test.grantSlot
+			if targetSlot <= 0 {
+				targetSlot = test.intendedSlot
+			}
+			if targetSlot <= 0 {
+				targetSlot = test.executionSlot
+			}
+			if targetSlot == ownSlot {
+				filtered = append(filtered, test)
+			}
+			continue
+		}
+		if test.executionSlot > 0 || ps == "bound_idle" || ps == "in_window" {
 			if test.executionSlot == ownSlot {
 				filtered = append(filtered, test)
 			}

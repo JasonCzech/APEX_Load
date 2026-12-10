@@ -23,6 +23,9 @@ func main() {
 }
 
 func run() error {
+	if os.Getenv(controllerHelperEnv) == "1" {
+		return runControllerHelper()
+	}
 	if len(os.Args) > 1 && os.Args[1] == "java" {
 		return runJava(os.Args[2:])
 	}

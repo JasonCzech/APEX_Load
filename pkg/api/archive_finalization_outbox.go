@@ -275,11 +275,22 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		}
 		ownSlot := tr.runnerExecutionSlot()
 		ps := recordEffectivePlacementState(durableTest)
+		fromProducer := test != nil
 		if ownSlot == 0 {
-			if durableTest.ExecutionSlot != 0 && (ps != "completed" || strings.TrimSpace(job.RefreshToken) == "") {
-				return nil
+			if durableTest.ExecutionSlot != 0 {
+				allowedCompleted := ps == "completed" && (strings.TrimSpace(job.RefreshToken) != "" || !tr.isRemoteWorkerInWindowLeaseActive(ctx, durableTest.ExecutionSlot))
+				allowedVacantWindow := ps == "in_window" && strings.TrimSpace(job.RefreshToken) == "" && isTerminalTestStatus(durableTest.Status) && !tr.isRemoteWorkerInWindowLeaseActive(ctx, durableTest.ExecutionSlot)
+				if !allowedCompleted && !allowedVacantWindow {
+					if fromProducer {
+						return errNotExecutionLeader
+					}
+					return nil
+				}
 			}
-		} else if durableTest.ExecutionSlot != ownSlot || ps != "in_window" || strings.TrimSpace(job.RefreshToken) != "" {
+		} else if durableTest.ExecutionSlot != ownSlot || strings.TrimSpace(job.RefreshToken) != "" || (ps != "in_window" && ps != "completed") {
+			if fromProducer {
+				return errNotExecutionLeader
+			}
 			return nil
 		}
 		if !isTerminalTestStatus(durableTest.Status) {
@@ -598,18 +609,18 @@ func (tr *TestRunner) cancelArchiveFinalizationJob(testID string) error {
 		return nil
 	}
 	if tr != nil && tr.durableExecutionFence {
+		leaseOwner, leaseErr := tr.requireCurrentExecutionFenceToken()
+		if leaseErr != nil {
+			return leaseErr
+		}
 		if fencedOutbox, ok := outbox.(interface {
-			DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, error)
+			DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, bool, error)
 		}); ok {
-			leaseOwner, leaseErr := tr.requireCurrentExecutionFenceToken()
-			if leaseErr != nil {
-				return leaseErr
-			}
-			deleted, err := fencedOutbox.DeleteArchiveFinalizationJobIfLeaseHeld(testID, "", tr.executionLeaseName(), leaseOwner)
+			held, _, err := fencedOutbox.DeleteArchiveFinalizationJobIfLeaseHeld(testID, "", tr.executionLeaseName(), leaseOwner)
 			if err != nil {
 				return fmt.Errorf("cancel archive finalization for deleted test: %w", err)
 			}
-			if !deleted && !tr.holdsExecutionLeadership() {
+			if !held {
 				return errNotExecutionLeader
 			}
 			tr.closeTerminalArchivePlacementWindowIfResolved(testID)
@@ -630,6 +641,23 @@ func (tr *TestRunner) markArchiveFinalizationFailed(testID string, intentToken s
 	outbox := tr.archiveFinalizationOutbox()
 	if outbox == nil {
 		return
+	}
+	if tr != nil && tr.durableExecutionFence {
+		if fencedOutbox, ok := outbox.(interface {
+			MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(string, string, error, time.Time, string, string) (bool, error)
+		}); ok {
+			leaseOwner, leaseErr := tr.requireCurrentExecutionFenceToken()
+			if leaseErr != nil {
+				return
+			}
+			held, err := fencedOutbox.MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(testID, intentToken, finalizationErr, time.Now().UTC(), tr.executionLeaseName(), leaseOwner)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				slog.Warn("failed to annotate archive finalization outbox", "test_id", testID, "finalization_error", finalizationErr, "error", err)
+			} else if err == nil && !held {
+				slog.Debug("skipped archive finalization failure annotation after lease loss", "test_id", testID)
+			}
+			return
+		}
 	}
 	if err := outbox.MarkArchiveFinalizationJobFailedIfToken(testID, intentToken, finalizationErr, time.Now().UTC()); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		slog.Warn("failed to annotate archive finalization outbox", "test_id", testID, "finalization_error", finalizationErr, "error", err)

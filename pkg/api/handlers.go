@@ -1314,7 +1314,8 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Java Vuser scripts must be saved through authoring-session review and approval")
 		return
 	}
-	baseline, err := s.attestRecordingBaselineCapture(
+	baseline, err := s.attestRecordingBaselineCaptureContext(
+		r.Context(),
 		script.ProjectID,
 		script,
 		wrapper.SourceRecordingSessionID,
@@ -1322,6 +1323,8 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		switch {
+		case errors.Is(err, errRecordingCaptureVerificationUnavailable):
+			writeError(w, http.StatusServiceUnavailable, err.Error())
 		case errors.Is(err, errRecordingCaptureSourceNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
 		default:
@@ -2340,6 +2343,10 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
+	if ceilingErr := validateScaleOutMaxSlotsCeiling(s.scaleOutEnabled, s.scaleOutMaxSlots, decoded.Settings.ControllerScaling.MaxSlots); ceilingErr != nil {
+		writeError(w, http.StatusBadRequest, ceilingErr.Error())
+		return
+	}
 	ifMatchRevision, err := parseSystemSettingsIfMatch(r.Header.Get("If-Match"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -2449,6 +2456,10 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		s.recordAuditEvent(r, "system.settings.update", "success", "system_settings", "global", "", auditDetails)
 	}
 
+	if s.scaleOutEnabled && s.leadership != nil {
+		s.leadership.setMaxSlots(s.maxTrackedScaleOutSlots())
+	}
+
 	s.writeSystemSettingsResponseForRequest(r.Context(), w, http.StatusOK, result.Updated)
 }
 
@@ -2528,6 +2539,17 @@ func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings Sys
 }
 
 func (s *Server) prepareScopedWSAuth(w http.ResponseWriter, r *http.Request, projectID string) (func(context.Context, string, bool, bool) bool, bool) {
+	authorizeDetailed, ok := s.prepareScopedWSAuthDetailed(w, r, projectID)
+	if !ok {
+		return nil, false
+	}
+	return func(ctx context.Context, proj string, requireEditor, bounded bool) bool {
+		allowed, _ := authorizeDetailed(ctx, proj, requireEditor, bounded)
+		return allowed
+	}, true
+}
+
+func (s *Server) prepareScopedWSAuthDetailed(w http.ResponseWriter, r *http.Request, projectID string) (func(context.Context, string, bool, bool) (bool, bool), bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), defaultCacheWriteTimeout)
 	defer cancel()
 	release, err := s.acquireDebugWSAuth(ctx)
@@ -2536,17 +2558,17 @@ func (s *Server) prepareScopedWSAuth(w http.ResponseWriter, r *http.Request, pro
 		return nil, false
 	}
 	bounded := s.websocketSupportsBoundedAuth()
-	var authorize func(context.Context, string, bool, bool) bool
+	var authorize func(context.Context, string, bool, bool) (bool, bool)
 	if bounded {
-		authorize = s.websocketBoundedScopedAuthorizer(r.WithContext(ctx))
+		authorize = s.websocketBoundedScopedAuthorizerDetailed(r.WithContext(ctx))
 	} else {
 		// Legacy stores cannot cancel their initial identity snapshot. At most
 		// maxConcurrentDebugWSAuthChecks goroutines may be stuck here; each keeps
 		// its slot until it finishes, even if the request has already timed out.
-		result := make(chan func(context.Context, string, bool, bool) bool, 1)
+		result := make(chan func(context.Context, string, bool, bool) (bool, bool), 1)
 		go func() {
 			defer release()
-			result <- s.websocketBoundedScopedAuthorizer(r.WithContext(ctx))
+			result <- s.websocketBoundedScopedAuthorizerDetailed(r.WithContext(ctx))
 		}()
 		select {
 		case authorize = <-result:
@@ -2557,8 +2579,9 @@ func (s *Server) prepareScopedWSAuth(w http.ResponseWriter, r *http.Request, pro
 	}
 	// Refuse the upgrade if the provider or project grant changed since the
 	// middleware admitted it. A live settings change can occur between them.
-	allowed := !bounded || authorize(ctx, projectID, false, true)
+	allowed := !bounded
 	if bounded {
+		allowed, _ = authorize(ctx, projectID, false, true)
 		release()
 	}
 	if ctx.Err() != nil {
@@ -2574,7 +2597,7 @@ func (s *Server) prepareScopedWSAuth(w http.ResponseWriter, r *http.Request, pro
 
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	authorize, ok := s.prepareScopedWSAuth(w, r, projectID)
+	authorize, ok := s.prepareScopedWSAuthDetailed(w, r, projectID)
 	if !ok {
 		return
 	}
@@ -2586,11 +2609,15 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	var debugAuthorized func(context.Context, string) bool
 	if !s.scaleOutEnabled {
+		legacyAuthorize := func(ctx context.Context, proj string, requireEditor, bounded bool) bool {
+			allowed, _ := authorize(ctx, proj, requireEditor, bounded)
+			return allowed
+		}
 		debugAuthorized = func(parent context.Context, eventProjectID string) bool {
-			return s.debugWSMayDeliver(parent, eventProjectID, authorize)
+			return s.debugWSMayDeliver(parent, eventProjectID, legacyAuthorize)
 		}
 	}
-	s.hub.serveProjectWSWithFanout(w, r, projectID, fanoutBacked, func() bool { return authorize(context.Background(), projectID, false, false) }, debugAuthorized, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	s.hub.serveProjectWSWithFanoutDetailedAuth(w, r, projectID, fanoutBacked, func() (bool, bool) { return authorize(context.Background(), projectID, false, false) }, debugAuthorized, s.websocketDeliveryAuthorizerDetailed(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
@@ -2601,7 +2628,7 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := normalizeProjectID(test.ProjectID)
-	authorize, ok := s.prepareScopedWSAuth(w, r, projectID)
+	authorize, ok := s.prepareScopedWSAuthDetailed(w, r, projectID)
 	if !ok {
 		return
 	}
@@ -2619,9 +2646,9 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 			return s.runner.testStreamRequiresFanout(testID)
 		}
 	}
-	s.hub.serveTestWSWithDynamicFanout(w, r, test.ID, projectID, fanoutBacked, fanoutNeeded, func() bool {
+	s.hub.serveTestWSWithDynamicFanoutDetailedAuth(w, r, test.ID, projectID, fanoutBacked, fanoutNeeded, func() (bool, bool) {
 		return authorize(context.Background(), projectID, false, false)
-	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	}, s.websocketDeliveryAuthorizerDetailed(r, projectID, authorize))
 }
 
 var validateScript = importreview.ValidateScript

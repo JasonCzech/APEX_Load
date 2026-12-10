@@ -38,6 +38,10 @@ kind: Service
 {{- if and $scaleOut.enabled (or (eq (trim (default "" $scaleOut.peerSecretName)) "") (eq (trim (default "" $scaleOut.peerSecretKey)) "")) }}
 {{- fail "controller.scaleOut.enabled requires non-empty controller.scaleOut.peerSecretName and controller.scaleOut.peerSecretKey" }}
 {{- end }}
+{{- if $scaleOut.enabled }}
+{{- $_ := include "apexload.requiredCleanValue" (list "controller.scaleOut.peerSecretName" $scaleOut.peerSecretName) }}
+{{- $_ := include "apexload.requiredCleanValue" (list "controller.scaleOut.peerSecretKey" $scaleOut.peerSecretKey) }}
+{{- end }}
 {{- if and $scaleOut.enabled (or (lt (int $scaleOut.maxSlots) 1) (gt (int $scaleOut.maxSlots) 64)) }}
 {{- fail "controller.scaleOut.maxSlots must be between 1 and 64" }}
 {{- end }}

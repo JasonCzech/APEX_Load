@@ -163,19 +163,23 @@ func (s *Server) effectiveMaxSlots() int {
 	if s == nil || !s.scaleOutEnabled {
 		return 1
 	}
+	deployedCap := s.scaleOutMaxSlots
+	if deployedCap > 64 {
+		deployedCap = 64
+	}
 	if s.runner != nil {
 		if configured := s.runner.GetSystemSettings().ControllerScaling.MaxSlots; configured >= 1 {
 			if configured > 64 {
-				return 64
+				configured = 64
+			}
+			if deployedCap >= 1 && configured > deployedCap {
+				return deployedCap
 			}
 			return configured
 		}
 	}
-	if s.scaleOutMaxSlots >= 1 {
-		if s.scaleOutMaxSlots > 64 {
-			return 64
-		}
-		return s.scaleOutMaxSlots
+	if deployedCap >= 1 {
+		return deployedCap
 	}
 	return 8
 }
@@ -291,8 +295,10 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 				continue
 			}
 			poolCopy := *pool
-			if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
-				poolCopy.Members = members
+			if poolCopy.Members == nil {
+				if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
+					poolCopy.Members = members
+				}
 			}
 			for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
 				trimmed := strings.TrimSpace(addr)
@@ -336,7 +342,15 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 
 	otherSlotAddresses := make(map[string]struct{})
 	conflictSet := make(map[string]struct{})
-	recordConflict := func(key string, msg string) {
+	recordConflict := func(key string, otherSlot int, msg string) {
+		// SO-43: When a worker slot's pool/target overlaps slot 0's configured targets,
+		// keep slot 0 operational by quarantining the error to the worker slot rather
+		// than failing Primary slot-0 recovery forever.
+		if slot == 0 && otherSlot >= 1 {
+			slog.Error("slot 0 kept generator target overlapping worker slot; conflict quarantined on worker slot",
+				"slot", slot, "other_slot", otherSlot, "target", key, "conflict", msg)
+			return
+		}
 		conflictSet[msg] = struct{}{}
 	}
 
@@ -372,12 +386,14 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 	// Check env overlaps across distinct slots.
 	for key, slots := range envKeySlots {
 		if _, inOwn := slots[slot]; !inOwn {
-			otherSlotAddresses[key] = struct{}{}
+			if _, owned := ownKeys[key]; !owned {
+				otherSlotAddresses[key] = struct{}{}
+			}
 			continue
 		}
 		for other := range slots {
 			if other != slot {
-				recordConflict(key, fmt.Sprintf("generator target %s is configured for both slot %d and slot %d", key, slot, other))
+				recordConflict(key, other, fmt.Sprintf("generator target %s is configured for both slot %d and slot %d", key, slot, other))
 			}
 		}
 	}
@@ -385,11 +401,13 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 	// Check DB pool/execution target overlaps across distinct slots and against any other slot's env targets.
 	for key, slots := range dbKeySlots {
 		if _, inOwn := slots[slot]; !inOwn {
-			otherSlotAddresses[key] = struct{}{}
+			if _, owned := ownKeys[key]; !owned {
+				otherSlotAddresses[key] = struct{}{}
+			}
 		} else {
 			for other := range slots {
 				if other != slot {
-					recordConflict(key, fmt.Sprintf("generator target %s is bound in database pools/execution targets to both slot %d and slot %d", key, slot, other))
+					recordConflict(key, other, fmt.Sprintf("generator target %s is bound in database pools/execution targets to both slot %d and slot %d", key, slot, other))
 				}
 			}
 		}
@@ -397,7 +415,11 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 			for envSlot := range envSlots {
 				for dbSlot := range slots {
 					if envSlot != dbSlot && (envSlot == slot || dbSlot == slot) {
-						recordConflict(key, fmt.Sprintf("generator target %s is configured for slot %d in APEXLOAD_GENERATORS and slot %d in pools/targets", key, envSlot, dbSlot))
+						otherSlot := dbSlot
+						if otherSlot == slot {
+							otherSlot = envSlot
+						}
+						recordConflict(key, otherSlot, fmt.Sprintf("generator target %s is configured for slot %d in APEXLOAD_GENERATORS and slot %d in pools/targets", key, envSlot, dbSlot))
 					}
 				}
 			}
@@ -461,6 +483,10 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 		backend.BindSlotTargets(slot, partition.staticTargets)
 	}
 	s.slotTargetBindMu.Unlock()
+	// Always disconnect reverse sessions whose execution target no longer belongs
+	// to this slot (not only on slot transitions, e.g. if a drop notification
+	// was missed before a Primary restart or pool/target rebind).
+	s.disconnectNonOwnedReverseGenerators(slot)
 	if shouldRunOnce {
 		discoverCtx, cancel := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout+time.Second)
 		s.generatorDiscovery.runOnce(discoverCtx)
@@ -546,8 +572,10 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 					continue
 				}
 				poolCopy := *pool
-				if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
-					poolCopy.Members = members
+				if poolCopy.Members == nil {
+					if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
+						poolCopy.Members = members
+					}
 				}
 				for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
 					key := canonicalGeneratorTargetKey(addr)
@@ -574,6 +602,179 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 		}
 	}
 	return nil
+}
+
+// validateCandidatePoolMembersForSlot verifies that proposed pool members do
+// not belong to another slot's discovered fleet, reverse target, or cached
+// inventory (SO-21).
+func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*storage.FleetPoolMember, excludePoolID, excludeTargetID string) error {
+	if s == nil || !s.scaleOutEnabled || len(members) == 0 {
+		return nil
+	}
+	excludePoolID = strings.TrimSpace(excludePoolID)
+	excludeTargetID = strings.TrimSpace(excludeTargetID)
+	var addresses []string
+	var generatorIDs []string
+	seenID := make(map[string]struct{}, len(members))
+	for _, m := range members {
+		if m == nil {
+			continue
+		}
+		if t := strings.TrimSpace(m.Target); t != "" {
+			addresses = append(addresses, t)
+		}
+		if gid := strings.TrimSpace(m.GeneratorID); gid != "" {
+			if _, ok := seenID[gid]; !ok {
+				seenID[gid] = struct{}{}
+				generatorIDs = append(generatorIDs, gid)
+			}
+		}
+	}
+	if err := s.validateCandidateSlotTargetDisjointness(targetSlot, addresses, excludePoolID, excludeTargetID); err != nil {
+		return err
+	}
+	if len(generatorIDs) == 0 {
+		return nil
+	}
+	maxSlots := s.effectiveMaxSlots()
+	s.scaleOutStateMu.RLock()
+	if s.maxObservedScaleOutSlots > maxSlots {
+		maxSlots = s.maxObservedScaleOutSlots
+	}
+	s.scaleOutStateMu.RUnlock()
+	ctx := context.Background()
+	excludedPoolMemberIDs := make(map[string]struct{})
+	excludedPoolMemberKeys := make(map[string]struct{})
+	if excludePoolID != "" {
+		if fleetReader, ok := s.store.(interface {
+			ListFleetPoolMembers(poolID string) ([]*storage.FleetPoolMember, error)
+		}); ok && fleetReader != nil {
+			if existingMembers, mErr := fleetReader.ListFleetPoolMembers(excludePoolID); mErr == nil {
+				for _, em := range existingMembers {
+					if em == nil {
+						continue
+					}
+					if id := strings.TrimSpace(em.GeneratorID); id != "" {
+						excludedPoolMemberIDs[id] = struct{}{}
+						if k := canonicalGeneratorTargetKey(id); k != "" {
+							excludedPoolMemberKeys[k] = struct{}{}
+						}
+					}
+					if t := strings.TrimSpace(em.Target); t != "" {
+						excludedPoolMemberKeys[canonicalGeneratorTargetKey(t)] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+	matchInventoryEntry := func(entry GeneratorInventoryEntry, gid string) bool {
+		if excludePoolID != "" && strings.TrimSpace(entry.FleetPoolID) == excludePoolID {
+			return false
+		}
+		if entryGID := strings.TrimSpace(entry.GeneratorID); entryGID != "" {
+			if _, ownedByExcludedPool := excludedPoolMemberIDs[entryGID]; ownedByExcludedPool {
+				return false
+			}
+		}
+		if entryPod := strings.TrimSpace(entry.PodName); entryPod != "" {
+			if _, ownedByExcludedPool := excludedPoolMemberIDs[entryPod]; ownedByExcludedPool {
+				return false
+			}
+		}
+		if entryTarget := canonicalGeneratorTargetKey(strings.TrimSpace(entry.Target)); entryTarget != "" {
+			if _, ownedByExcludedPool := excludedPoolMemberKeys[entryTarget]; ownedByExcludedPool {
+				return false
+			}
+		}
+		if strings.TrimSpace(entry.GeneratorID) == gid || strings.TrimSpace(entry.PodName) == gid {
+			return true
+		}
+		if target := strings.TrimSpace(entry.Target); target != "" {
+			return target == gid || canonicalGeneratorTargetKey(target) == canonicalGeneratorTargetKey(gid)
+		}
+		return false
+	}
+	if s.runner != nil {
+		ownSlot := s.runner.runnerExecutionSlot()
+		if ownSlot != targetSlot {
+			ownEntries, _ := s.runner.cachedGeneratorInventorySnapshot()
+			for _, gid := range generatorIDs {
+				for _, entry := range ownEntries {
+					if matchInventoryEntry(entry, gid) {
+						return fmt.Errorf("generator %q belongs to slot %d's live inventory, not slot %d", gid, ownSlot, targetSlot)
+					}
+				}
+			}
+		}
+	}
+	if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
+		for otherSlot := 0; otherSlot < maxSlots; otherSlot++ {
+			if otherSlot == targetSlot {
+				continue
+			}
+			entries, err := slotCache.GetSlotGeneratorInventory(ctx, otherSlot)
+			if err != nil {
+				continue
+			}
+			for _, gid := range generatorIDs {
+				for _, entry := range entries {
+					if matchInventoryEntry(entry, gid) {
+						return fmt.Errorf("generator %q belongs to slot %d's inventory, not slot %d", gid, otherSlot, targetSlot)
+					}
+				}
+			}
+		}
+	}
+	if s.executionTargetStore != nil {
+		type reverseOwnerReader interface {
+			GetReverseGeneratorOwner(generatorID string) (string, error)
+		}
+		if rStore, ok := s.store.(reverseOwnerReader); ok && rStore != nil {
+			for _, gid := range generatorIDs {
+				targetID, err := rStore.GetReverseGeneratorOwner(gid)
+				if err != nil || strings.TrimSpace(targetID) == "" || (excludeTargetID != "" && strings.TrimSpace(targetID) == excludeTargetID) {
+					continue
+				}
+				if et, etErr := s.executionTargetStore.GetExecutionTarget(targetID); etErr == nil && et != nil && executionTargetIsEnabled(et) && et.ExecutionSlot != targetSlot {
+					return fmt.Errorf("generator %q is reverse-owned by execution target %q on slot %d, not slot %d", gid, et.ID, et.ExecutionSlot, targetSlot)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) disconnectNonOwnedReverseGenerators(slot int) {
+	if s == nil || s.reverseGenerators == nil {
+		return
+	}
+	s.reverseTargetMu.RLock()
+	targetIDs := make([]string, 0, len(s.reverseTargetSessions))
+	for targetID := range s.reverseTargetSessions {
+		targetIDs = append(targetIDs, targetID)
+	}
+	s.reverseTargetMu.RUnlock()
+	for _, targetID := range targetIDs {
+		if !s.executionTargetStillOwnedBySlot(targetID, slot) {
+			s.dropReverseTargetsForExecutionTarget(targetID)
+		}
+	}
+}
+
+func runScaleOutFastForwardedPrimaryMutation(ctx context.Context, s *Server, fn func(ownerID string, generation uint64) (bool, bool, error)) (notHeld bool, updated bool, err error) {
+	if s == nil || s.leadership == nil {
+		return true, false, nil
+	}
+	var held bool
+	callErr := s.leadership.withFastForwardedPrimaryLease(ctx, func(ownerID string, generation uint64) error {
+		var fnErr error
+		held, updated, fnErr = fn(ownerID, generation)
+		return fnErr
+	})
+	if errors.Is(callErr, errNotExecutionLeader) || (callErr == nil && !held) {
+		return true, false, nil
+	}
+	return false, updated, callErr
 }
 
 type dropPoolTargetsRequest struct {
@@ -612,18 +813,29 @@ func (s *Server) rebindIdleFleetPoolSlot(r *http.Request, poolID string, oldSlot
 	if status, err := s.checkSlotCapacitySweepClearForRebind(r.Context(), newSlot); err != nil {
 		return status, err
 	}
-	term, termErr := s.runner.captureExecutionLeaseTerm()
-	if termErr != nil {
-		return 0, termErr
-	}
 	var held bool
-	err := s.runner.trackDurableWrite(func() error {
-		var rebindErr error
-		held, rebindErr = rebindStore.RebindIdleFleetPoolSlotIfLeaseHeld(r.Context(), poolID, newSlot, nil, term.ownerID, term.generation)
-		return rebindErr
-	})
-	if err != nil {
-		return classifyFleetPoolRebindError(err)
+	var rebindCallErr error
+	if s.leadership != nil {
+		rebindCallErr = s.leadership.withFastForwardedPrimaryLease(r.Context(), func(ownerID string, generation uint64) error {
+			return s.runner.trackDurableWrite(func() error {
+				var rebindErr error
+				held, rebindErr = rebindStore.RebindIdleFleetPoolSlotIfLeaseHeld(r.Context(), poolID, newSlot, nil, ownerID, generation)
+				return rebindErr
+			})
+		})
+	} else {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			return 0, termErr
+		}
+		rebindCallErr = s.runner.trackDurableWrite(func() error {
+			var rebindErr error
+			held, rebindErr = rebindStore.RebindIdleFleetPoolSlotIfLeaseHeld(r.Context(), poolID, newSlot, nil, term.ownerID, term.generation)
+			return rebindErr
+		})
+	}
+	if rebindCallErr != nil {
+		return classifyFleetPoolRebindError(rebindCallErr)
 	}
 	if !held {
 		return 0, errNotExecutionLeader
@@ -645,23 +857,36 @@ func (s *Server) updateAndRebindIdleFleetPoolSlot(r *http.Request, pool *storage
 	if !ok || rebindStore == nil {
 		return http.StatusNotImplemented, errors.New("atomic fleet pool slot rebinding is not supported by this storage backend")
 	}
-	term, termErr := s.runner.captureExecutionLeaseTerm()
-	if termErr != nil {
-		return 0, termErr
-	}
 	var (
-		held    bool
-		updated bool
+		held          bool
+		updated       bool
+		rebindCallErr error
 	)
-	err := s.runner.trackDurableWrite(func() error {
-		var rebindErr error
-		held, updated, rebindErr = rebindStore.UpdateFleetPoolAndRebindSlotIfLeaseHeld(
-			r.Context(), pool.ExecutionSlot, pool, members, replaceMembers, expectedUpdatedAt, nil, term.ownerID, term.generation,
-		)
-		return rebindErr
-	})
-	if err != nil {
-		return classifyFleetPoolRebindError(err)
+	if s.leadership != nil {
+		rebindCallErr = s.leadership.withFastForwardedPrimaryLease(r.Context(), func(ownerID string, generation uint64) error {
+			return s.runner.trackDurableWrite(func() error {
+				var rebindErr error
+				held, updated, rebindErr = rebindStore.UpdateFleetPoolAndRebindSlotIfLeaseHeld(
+					r.Context(), pool.ExecutionSlot, pool, members, replaceMembers, expectedUpdatedAt, nil, ownerID, generation,
+				)
+				return rebindErr
+			})
+		})
+	} else {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			return 0, termErr
+		}
+		rebindCallErr = s.runner.trackDurableWrite(func() error {
+			var rebindErr error
+			held, updated, rebindErr = rebindStore.UpdateFleetPoolAndRebindSlotIfLeaseHeld(
+				r.Context(), pool.ExecutionSlot, pool, members, replaceMembers, expectedUpdatedAt, nil, term.ownerID, term.generation,
+			)
+			return rebindErr
+		})
+	}
+	if rebindCallErr != nil {
+		return classifyFleetPoolRebindError(rebindCallErr)
 	}
 	if !held {
 		return 0, errNotExecutionLeader
@@ -812,9 +1037,12 @@ func (s *Server) dropTargetsFromOldSlotAfterRebind(ctx context.Context, poolID s
 	}
 	dropReq := dropPoolTargetsRequest{PoolID: poolID, ExecutionTargetID: oldTargetID}
 	s.dropPoolTargetsOnSlot(ctx, oldSlot, dropReq, oldTargetID, true)
-	if newSlot == 0 {
-		_ = s.bindAndValidateSlotGeneratorTargets(0)
-	} else if newSlot >= 1 {
+	if oldSlot == 0 || newSlot == 0 {
+		if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+			slog.Warn("failed to rebind slot 0 generator targets after slot rebind", "pool_id", poolID, "old_slot", oldSlot, "new_slot", newSlot, "error", err)
+		}
+	}
+	if newSlot >= 1 {
 		wakeReq := dropPoolTargetsRequest{PoolID: poolID}
 		target := s.resolveTargetForSlot(ctx, newSlot, false, false, true)
 		if target.Local {
@@ -890,11 +1118,17 @@ func (s *Server) dropPoolTargetsForCurrentSlot(req dropPoolTargetsRequest) {
 	if s == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
 		return
 	}
+	if s.leadership != nil {
+		s.leadership.syncFastForwardedLeaseGeneration(context.Background())
+	}
 	targetID := strings.TrimSpace(req.ExecutionTargetID)
-	if targetID != "" && !s.executionTargetStillOwnedBySlot(targetID, s.runner.runnerExecutionSlot()) {
+	ownSlot := s.runner.runnerExecutionSlot()
+	if targetID != "" && !s.executionTargetStillOwnedBySlot(targetID, ownSlot) {
 		s.dropReverseTargetsForExecutionTarget(targetID)
 	}
-	_ = s.bindAndValidateSlotGeneratorTargets(s.runner.runnerExecutionSlot())
+	if err := s.bindAndValidateSlotGeneratorTargets(ownSlot); err != nil {
+		slog.Warn("failed to rebind current slot generator targets", "slot", ownSlot, "pool_id", req.PoolID, "target_id", targetID, "error", err)
+	}
 }
 
 func (s *Server) handleInternalDropPoolTargets(w http.ResponseWriter, r *http.Request) {
@@ -1001,11 +1235,15 @@ func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (in
 					continue
 				}
 				poolSlot[p.ID] = p.ExecutionSlot
-				if members, mErr := s.store.ListFleetPoolMembers(p.ID); mErr == nil {
-					for _, m := range members {
-						if m != nil && (matchKey(m.GeneratorID) || matchKey(m.Target)) {
-							return p.ExecutionSlot, true
-						}
+				members := p.Members
+				if members == nil {
+					if loaded, mErr := s.store.ListFleetPoolMembers(p.ID); mErr == nil {
+						members = loaded
+					}
+				}
+				for _, m := range members {
+					if m != nil && (matchKey(m.GeneratorID) || matchKey(m.Target)) {
+						return p.ExecutionSlot, true
 					}
 				}
 			}

@@ -1,0 +1,1 @@
+import{lt as e}from"./vendor-D87kGJ0s.js";import{t}from"./run-report-chart-models-Cmpsy-L5.js";import{o as n}from"./RunReportPage-COdrUnV8.js";var r=e();function i({ctx:e,view:i}){return(0,r.jsx)(n,{scalability:t(e.report),mode:i.mode??`chart`})}export{i as default};

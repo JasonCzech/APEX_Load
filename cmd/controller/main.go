@@ -822,9 +822,34 @@ func (a kubeRestarterAdapter) PatchPodAnnotations(ctx context.Context, namespace
 	return a.client.PatchPodAnnotations(ctx, namespace, name, annotations)
 }
 
+func kubePodRefFromClient(pod kubeops.PodRef) api.KubePodRef {
+	var annotations map[string]string
+	if len(pod.Annotations) > 0 {
+		annotations = make(map[string]string, len(pod.Annotations))
+		for k, v := range pod.Annotations {
+			annotations[k] = v
+		}
+	}
+	return api.KubePodRef{
+		StatefulSetUID:      pod.StatefulSetUID,
+		StatefulSetName:     pod.StatefulSetName,
+		OwnerReplicaSetUID:  pod.OwnerReplicaSetUID,
+		OwnerReplicaSetName: pod.OwnerReplicaSetName,
+		UID:                 pod.UID,
+		NodeName:            pod.NodeName,
+		Name:                pod.Name,
+		Namespace:           pod.Namespace,
+		IP:                  pod.IP,
+		Phase:               pod.Phase,
+		Ready:               pod.Ready,
+		Terminating:         pod.Terminating,
+		Annotations:         annotations,
+	}
+}
+
 func (a kubeRestarterAdapter) PodByIP(ctx context.Context, namespace string, selector string, ip string) (api.KubePodRef, error) {
 	pod, err := a.client.PodByIP(ctx, namespace, selector, ip)
-	return api.KubePodRef{StatefulSetUID: pod.StatefulSetUID, StatefulSetName: pod.StatefulSetName, UID: pod.UID, NodeName: pod.NodeName, Name: pod.Name, Namespace: pod.Namespace, IP: pod.IP, Phase: pod.Phase, Ready: pod.Ready, Terminating: pod.Terminating}, err
+	return kubePodRefFromClient(pod), err
 }
 
 func (a kubeRestarterAdapter) ListPods(ctx context.Context, namespace string, selector string) ([]api.KubePodRef, error) {
@@ -834,7 +859,7 @@ func (a kubeRestarterAdapter) ListPods(ctx context.Context, namespace string, se
 	}
 	out := make([]api.KubePodRef, 0, len(pods))
 	for _, pod := range pods {
-		out = append(out, api.KubePodRef{StatefulSetUID: pod.StatefulSetUID, StatefulSetName: pod.StatefulSetName, UID: pod.UID, NodeName: pod.NodeName, Name: pod.Name, Namespace: pod.Namespace, IP: pod.IP, Phase: pod.Phase, Ready: pod.Ready, Terminating: pod.Terminating})
+		out = append(out, kubePodRefFromClient(pod))
 	}
 	return out, nil
 }

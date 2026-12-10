@@ -7,7 +7,12 @@ import type {
 } from '../types/system'
 import type { DashboardControllerScalingSettings, DashboardSystemSettings } from '../types/settings'
 import { useApi } from '../hooks/useApi'
+import { METRIC_LABELS, metricHeader, type MetricLabelId } from '../metricLabels'
 import { formatDateTime } from '../utils/dateTime'
+import { confirmAction } from './ux/confirmAction'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
+import Notice from './ux/Notice'
 
 const DEFAULT_CONTROLLER_SCALING: DashboardControllerScalingSettings = {
   placement_threshold: 0.75,
@@ -20,6 +25,36 @@ const DEFAULT_CONTROLLER_SCALING: DashboardControllerScalingSettings = {
 }
 
 const MAX_CONTROLLER_CAPACITY_UNIT = 1_000_000
+const CONTROLLER_POLL_INTERVAL_MS = 5000
+
+const CONTROLLER_COMPONENT_METRICS: ReadonlyArray<{
+  key: keyof NonNullable<ControllerInstanceView['load_components']>
+  metricId: MetricLabelId
+}> = [
+  { key: 'cpu', metricId: 'controllerCpu' },
+  { key: 'heap', metricId: 'controllerMemory' },
+  { key: 'db_pool_wait', metricId: 'controllerDbPool' },
+  { key: 'fanout_lag', metricId: 'controllerFanoutLag' },
+  { key: 'websocket_clients', metricId: 'controllerWebsocketClients' },
+  { key: 'metric_streams', metricId: 'controllerMetricStreams' },
+  { key: 'sessions', metricId: 'controllerSessions' },
+]
+
+const CONTROLLER_STATE_LABELS: Record<string, string> = {
+  accepting: 'Accepting',
+  saturated: 'Saturated',
+  draining: 'Draining',
+  retiring: 'Retiring',
+  standby: 'Standby',
+  degraded: 'Degraded',
+}
+
+const WRAPPING_KEY_STATUS_LABELS: Record<string, string> = {
+  healthy: 'Healthy',
+  unconfigured: 'Unconfigured',
+  mismatch: 'Mismatch',
+  unavailable: 'Unavailable',
+}
 
 interface ScalingFormDraft {
   maxSlots: string
@@ -46,6 +81,21 @@ function scalingDraftFromSettings(cs?: DashboardControllerScalingSettings): Scal
     scaleOutCooldownSeconds: String(merged.scale_out_cooldown_seconds),
     scaleInCooldownSeconds: String(merged.scale_in_cooldown_seconds),
   }
+}
+
+function scalingDraftsEqual(left: ScalingFormDraft | null, right: ScalingFormDraft | null): boolean {
+  if (!left || !right) return left === right
+  return (
+    left.maxSlots === right.maxSlots
+    && left.standbys === right.standbys
+    && left.placementThreshold === right.placementThreshold
+    && left.scaleOutThreshold === right.scaleOutThreshold
+    && left.releaseHysteresis === right.releaseHysteresis
+    && left.maxStreamsPerSlot === right.maxStreamsPerSlot
+    && left.maxSessionsPerSlot === right.maxSessionsPerSlot
+    && left.scaleOutCooldownSeconds === right.scaleOutCooldownSeconds
+    && left.scaleInCooldownSeconds === right.scaleInCooldownSeconds
+  )
 }
 
 function parseFiniteNumber(raw: string): number | null {
@@ -141,23 +191,28 @@ function controllerRoleLabel(inst: ControllerInstanceView): string {
   return 'Standby'
 }
 
-function controllerLoadScoreLabel(score: number): string {
-  const clamped = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : 0
-  return `${Math.round(clamped * 100)}%`
+function formatEnumStatus(raw: string | undefined, labels: Record<string, string>): string {
+  const key = (raw ?? '').trim().toLowerCase()
+  if (!key) return '—'
+  if (labels[key]) return labels[key]
+  return key.replace(/[_-]+/g, ' ').replace(/\b[a-z]/g, ch => ch.toUpperCase())
+}
+
+function formatPercentRatio(value: number): string {
+  const clamped = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+  return `${Math.round(clamped * 100)}${METRIC_LABELS.controllerLoadScore.unit}`
 }
 
 function controllerLoadSummary(inst: ControllerInstanceView): string {
-  const parts: string[] = []
   const components = inst.load_components
-  if (components) {
-    if (typeof components.sessions === 'number') {
-      parts.push(`sessions: ${controllerLoadScoreLabel(components.sessions)}`)
-    }
-    if (typeof components.metric_streams === 'number') {
-      parts.push(`streams: ${controllerLoadScoreLabel(components.metric_streams)}`)
-    }
-    if (typeof components.websocket_clients === 'number') {
-      parts.push(`ws: ${controllerLoadScoreLabel(components.websocket_clients)}`)
+  if (!components) return '—'
+  const parts: string[] = []
+  for (const { key, metricId } of CONTROLLER_COMPONENT_METRICS) {
+    const val = components[key]
+    if (typeof val === 'number') {
+      const { label, unit } = METRIC_LABELS[metricId]
+      const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0
+      parts.push(`${label}: ${Math.round(clamped * 100)}${unit}`)
     }
   }
   return parts.length > 0 ? parts.join(' · ') : '—'
@@ -188,10 +243,23 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
   const [scalingNotice, setScalingNotice] = useState('')
   const [scalingError, setScalingError] = useState('')
   const requestSeq = useRef(0)
+  const pollSeq = useRef(0)
+
+  const serverScalingDraft = useMemo(
+    () => (loadedSettings ? scalingDraftFromSettings(loadedSettings.controller_scaling) : null),
+    [loadedSettings],
+  )
+  const isScalingDirty = useMemo(
+    () => Boolean(scalingDraft && serverScalingDraft && !scalingDraftsEqual(scalingDraft, serverScalingDraft)),
+    [scalingDraft, serverScalingDraft],
+  )
+  const isScalingDirtyRef = useRef(false)
+  isScalingDirtyRef.current = isScalingDirty
 
   const refresh = useCallback(async () => {
     if (!canManage || typeof getControllerInstances !== 'function') return
     const seq = ++requestSeq.current
+    pollSeq.current += 1
     setLoading(true)
     setLoadError('')
     setScalingLoadError('')
@@ -205,7 +273,9 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
           if (seq !== requestSeq.current) return
           if (settings) {
             setLoadedSettings(settings)
-            setScalingDraft(scalingDraftFromSettings(settings.controller_scaling))
+            if (!isScalingDirtyRef.current) {
+              setScalingDraft(scalingDraftFromSettings(settings.controller_scaling))
+            }
           }
         } catch (error) {
           if (seq !== requestSeq.current) return
@@ -222,13 +292,39 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
     }
   }, [canManage, getControllerInstances, getSystemSettings])
 
+  const pollControllers = useCallback(async () => {
+    if (!canManage || typeof getControllerInstances !== 'function') return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    const seq = ++pollSeq.current
+    const manualSeq = requestSeq.current
+    try {
+      const response = await getControllerInstances()
+      if (seq !== pollSeq.current || manualSeq !== requestSeq.current) return
+      setData(response)
+      setLoadError('')
+    } catch {
+      // Background polling preserves the last good view on transient hiccups;
+      // manual refresh surfaces errors directly.
+    }
+  }, [canManage, getControllerInstances])
+
   useEffect(() => {
     if (!canManage) return
     void refresh()
   }, [canManage, refresh])
 
+  useEffect(() => {
+    if (!canManage || typeof getControllerInstances !== 'function') return
+    const intervalId = window.setInterval(() => {
+      void pollControllers()
+    }, CONTROLLER_POLL_INTERVAL_MS)
+    return () => window.clearInterval(intervalId)
+  }, [canManage, getControllerInstances, pollControllers])
+
   const controllers = useMemo(() => data?.controllers ?? [], [data])
   const scaleState: ControllerScaleStateView | undefined = data?.scale_state
+  const scaleOutActive = Boolean(data?.scale_out_enabled ?? data?.scale_state)
+
   const summary = useMemo(() => {
     let primary = 0
     let workers = 0
@@ -250,6 +346,17 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
   const handleDrainOrResume = useCallback(async (slot: number, resume: boolean) => {
     const fn = resume ? resumeControllerSlot : drainControllerSlot
     if (typeof fn !== 'function') return
+    if (!resume) {
+      const confirmed = await confirmAction(
+        `New runs and interactive sessions will stop routing to slot ${slot}, while existing work finishes cleanly.`,
+        {
+          title: `Drain slot ${slot}`,
+          confirmLabel: `Drain slot ${slot}`,
+          destructive: true,
+        },
+      )
+      if (!confirmed) return
+    }
     setSlotActionBusy(slot)
     setSlotActionNotice('')
     setSlotActionError('')
@@ -267,7 +374,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
 
   const handleSaveScaling = useCallback(async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!scalingDraft || !loadedSettings || typeof updateSystemSettings !== 'function') return
+    if (!scaleOutActive || !scalingDraft || !loadedSettings || typeof updateSystemSettings !== 'function') return
     const { payload, error: validationError } = validateAndBuildScalingPayload(scalingDraft)
     if (!payload) {
       setScalingNotice('')
@@ -285,6 +392,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
       } else {
         setScalingDraft(scalingDraftFromSettings(payload))
       }
+      isScalingDirtyRef.current = false
       setScalingNotice('Controller scaling policy saved.')
       await refresh()
     } catch (error) {
@@ -292,7 +400,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
     } finally {
       setSavingScaling(false)
     }
-  }, [loadedSettings, refresh, scalingDraft, updateSystemSettings])
+  }, [loadedSettings, refresh, scaleOutActive, scalingDraft, updateSystemSettings])
 
   if (!canManage) {
     return (
@@ -372,15 +480,15 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
       )}
 
       {!data && loading && (
-        <p className="settings-notice" role="status" aria-live="polite">
-          Loading controller instances…
-        </p>
+        <LoadingState what="controller instances" inline className="settings-notice" />
       )}
 
       {data && controllers.length === 0 && !loadError && (
-        <p className="settings-notice" role="status">
-          No live controller instances are registered yet.
-        </p>
+        <EmptyState
+          title="No live controller instances yet."
+          hint="Controllers appear here once they start and register with the metadata store."
+          compact
+        />
       )}
 
       {controllers.length > 0 && (
@@ -392,7 +500,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 <th scope="col">Role</th>
                 <th scope="col">Slot</th>
                 <th scope="col">State</th>
-                <th scope="col">Load</th>
+                <th scope="col">{metricHeader('controllerLoadScore')}</th>
                 <th scope="col">Activity</th>
                 <th scope="col">Wrapping key</th>
                 <th scope="col">Internal address</th>
@@ -415,10 +523,10 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                     <td><code>{inst.id}</code></td>
                     <td>{controllerRoleLabel(inst)}</td>
                     <td>{slot === null || slot === undefined ? '—' : slot}</td>
-                    <td>{inst.state || '—'}</td>
-                    <td>{controllerLoadScoreLabel(inst.load_score)}</td>
+                    <td>{formatEnumStatus(inst.state, CONTROLLER_STATE_LABELS)}</td>
+                    <td>{formatPercentRatio(inst.load_score)}</td>
                     <td>{controllerLoadSummary(inst)}</td>
-                    <td>{inst.wrapping_key_status || '—'}</td>
+                    <td>{formatEnumStatus(inst.wrapping_key_status, WRAPPING_KEY_STATUS_LABELS)}</td>
                     <td><code>{inst.internal_addr || '—'}</code></td>
                     <td>{inst.build_version || '—'}{inst.build_commit ? ` (${inst.build_commit.slice(0, 7)})` : ''}</td>
                     <td>{inst.heartbeat_at ? formatDateTime(inst.heartbeat_at) : '—'}</td>
@@ -455,110 +563,136 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
       {scalingDraft && typeof updateSystemSettings === 'function' && (
         <form noValidate onSubmit={event => void handleSaveScaling(event)} className="settings-subsection" style={{ marginTop: '1.25rem' }}>
           <h3 style={{ marginTop: 0, marginBottom: '0.5rem', fontSize: '0.95rem' }}>Controller autoscaling &amp; capacity thresholds</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
-            <label className="setting-field">
-              <span>Max slots</span>
-              <input
-                type="number"
-                min={1}
-                max={64}
-                placeholder="Default (env)"
-                value={scalingDraft.maxSlots}
-                onChange={e => setScalingDraft({ ...scalingDraft, maxSlots: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Standbys</span>
-              <input
-                type="number"
-                min={0}
-                max={64}
-                placeholder="Default (env)"
-                value={scalingDraft.standbys}
-                onChange={e => setScalingDraft({ ...scalingDraft, standbys: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Placement threshold</span>
-              <input
-                type="number"
-                step="0.01"
-                min={0.01}
-                max={1}
-                value={scalingDraft.placementThreshold}
-                onChange={e => setScalingDraft({ ...scalingDraft, placementThreshold: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Scale-out threshold</span>
-              <input
-                type="number"
-                step="0.01"
-                min={0.01}
-                max={1}
-                value={scalingDraft.scaleOutThreshold}
-                onChange={e => setScalingDraft({ ...scalingDraft, scaleOutThreshold: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Release hysteresis</span>
-              <input
-                type="number"
-                step="0.01"
-                min={0.01}
-                max={0.99}
-                value={scalingDraft.releaseHysteresis}
-                onChange={e => setScalingDraft({ ...scalingDraft, releaseHysteresis: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Max metric streams / slot</span>
-              <input
-                type="number"
-                min={1}
-                max={MAX_CONTROLLER_CAPACITY_UNIT}
-                value={scalingDraft.maxStreamsPerSlot}
-                onChange={e => setScalingDraft({ ...scalingDraft, maxStreamsPerSlot: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Max hosted sessions / slot</span>
-              <input
-                type="number"
-                min={1}
-                max={MAX_CONTROLLER_CAPACITY_UNIT}
-                value={scalingDraft.maxSessionsPerSlot}
-                onChange={e => setScalingDraft({ ...scalingDraft, maxSessionsPerSlot: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Scale-out cooldown (s)</span>
-              <input
-                type="number"
-                min={0}
-                max={86400}
-                value={scalingDraft.scaleOutCooldownSeconds}
-                onChange={e => setScalingDraft({ ...scalingDraft, scaleOutCooldownSeconds: e.target.value })}
-              />
-            </label>
-            <label className="setting-field">
-              <span>Scale-in cooldown (s)</span>
-              <input
-                type="number"
-                min={0}
-                max={86400}
-                value={scalingDraft.scaleInCooldownSeconds}
-                onChange={e => setScalingDraft({ ...scalingDraft, scaleInCooldownSeconds: e.target.value })}
-              />
-            </label>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.75rem' }}>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={savingScaling}>
-              {savingScaling ? 'Saving…' : 'Save scaling settings'}
-            </button>
-            {scalingNotice && <span className="setting-desc" role="status">{scalingNotice}</span>}
-            {scalingError && <span className="settings-error-inline" role="alert">{scalingError}</span>}
-          </div>
+          {data !== null && !scaleOutActive && (
+            <Notice tone="info" className="settings-notice" title="Multi-controller scale-out is disabled">
+              Enable <code>APEXLOAD_CONTROLLER_SCALE_OUT</code> on the controller deployment to activate worker slots and autoscaling thresholds.
+            </Notice>
+          )}
+          {data !== null && scaleOutActive && data.autoscaling_enabled === false && (
+            <Notice tone="info" className="settings-notice" title="Fixed-replica scale-out mode">
+              Controller autoscaling is disabled (<code>APEXLOAD_CONTROLLER_AUTOSCALING=false</code>); replica count stays fixed while placement and drain controls remain active.
+            </Notice>
+          )}
+          <fieldset disabled={data !== null && !scaleOutActive} style={{ border: 0, padding: 0, margin: 0 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
+              <label className="setting-field">
+                <span>Max slots</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={64}
+                  placeholder="Default (env)"
+                  value={scalingDraft.maxSlots}
+                  onChange={e => setScalingDraft({ ...scalingDraft, maxSlots: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Standbys</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={64}
+                  placeholder="Default (env)"
+                  value={scalingDraft.standbys}
+                  onChange={e => setScalingDraft({ ...scalingDraft, standbys: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Placement threshold</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0.01}
+                  max={1}
+                  value={scalingDraft.placementThreshold}
+                  onChange={e => setScalingDraft({ ...scalingDraft, placementThreshold: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Scale-out threshold</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0.01}
+                  max={1}
+                  value={scalingDraft.scaleOutThreshold}
+                  onChange={e => setScalingDraft({ ...scalingDraft, scaleOutThreshold: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Release hysteresis</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0.01}
+                  max={0.99}
+                  value={scalingDraft.releaseHysteresis}
+                  onChange={e => setScalingDraft({ ...scalingDraft, releaseHysteresis: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Max metric streams / slot</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={MAX_CONTROLLER_CAPACITY_UNIT}
+                  value={scalingDraft.maxStreamsPerSlot}
+                  onChange={e => setScalingDraft({ ...scalingDraft, maxStreamsPerSlot: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Max hosted sessions / slot</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={MAX_CONTROLLER_CAPACITY_UNIT}
+                  value={scalingDraft.maxSessionsPerSlot}
+                  onChange={e => setScalingDraft({ ...scalingDraft, maxSessionsPerSlot: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Scale-out cooldown (s)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={86400}
+                  value={scalingDraft.scaleOutCooldownSeconds}
+                  onChange={e => setScalingDraft({ ...scalingDraft, scaleOutCooldownSeconds: e.target.value })}
+                />
+              </label>
+              <label className="setting-field">
+                <span>Scale-in cooldown (s)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={86400}
+                  value={scalingDraft.scaleInCooldownSeconds}
+                  onChange={e => setScalingDraft({ ...scalingDraft, scaleInCooldownSeconds: e.target.value })}
+                />
+              </label>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={savingScaling || (data !== null && !scaleOutActive)}>
+                {savingScaling ? 'Saving…' : 'Save scaling settings'}
+              </button>
+              {isScalingDirty && serverScalingDraft && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={savingScaling}
+                  onClick={() => {
+                    setScalingDraft(serverScalingDraft)
+                    setScalingError('')
+                    setScalingNotice('')
+                  }}
+                >
+                  Reset changes
+                </button>
+              )}
+              {scalingNotice && <span className="setting-desc" role="status">{scalingNotice}</span>}
+              {scalingError && <span className="settings-error-inline" role="alert">{scalingError}</span>}
+            </div>
+          </fieldset>
         </form>
       )}
     </section>

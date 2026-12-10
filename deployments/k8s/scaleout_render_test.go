@@ -689,11 +689,19 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			"stabilizationWindowSeconds: 60",
 			"metricName: apexload_controller_desired_replicas",
 			"apexload_controller_autoscaling_valid_until",
-			"apexload_controller_fleet_member",
 			"maxUnavailable: 1",
 		} {
 			if !strings.Contains(raw, want) {
 				t.Fatalf("expected %q in rendered controller autoscaling manifests:\n%s", want, raw)
+			}
+		}
+		for _, unwanted := range []string{
+			"apexload_controller_fleet_member",
+			"or clamp_min(",
+			"or vector(1)",
+		} {
+			if strings.Contains(raw, unwanted) {
+				t.Fatalf("unexpected fallback %q in KEDA controller query (SO-12):\n%s", unwanted, raw)
 			}
 		}
 
@@ -841,6 +849,24 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 				"--set", "controller.scaleOut.autoscaling.prometheusServerAddress=",
 			},
 			want: "controller.scaleOut.autoscaling.prometheusServerAddress must be set to a non-placeholder value",
+		},
+		{
+			name: "rejects empty peerSecretName when scaleOut enabled",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerSecretName=",
+			},
+			want: "minLength: got 0, want 1",
+		},
+		{
+			name: "rejects placeholder peerSecretName when scaleOut enabled",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerSecretName=changeme",
+			},
+			want: "controller.scaleOut.peerSecretName must be set to a non-placeholder value",
 		},
 		{
 			name: "rejects peerScheme=http when peerTLSSecretName is set",

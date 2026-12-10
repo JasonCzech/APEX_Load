@@ -226,7 +226,7 @@ func (s *Server) endpointPublisherForSlot(slot int) ExecutionEndpointPublisher {
 			s.activeEndpointMu.Lock()
 			if existing, exists := s.slotEndpointPublishers[slot]; exists {
 				pub = existing
-			} else {
+			} else if created != nil {
 				pub = created
 				s.slotEndpointPublishers[slot] = pub
 			}

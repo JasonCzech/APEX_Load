@@ -158,7 +158,20 @@ func (s *SQLiteStore) SaveArchiveFinalizationJob(job *ArchiveFinalizationJob) er
 // checked in the same transaction, so an orphan scan cannot overwrite a newer
 // note refresh or resurrect publication after test deletion.
 func (s *SQLiteStore) SaveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizationJob) (bool, error) {
-	return s.saveArchiveFinalizationJobIfOrphan(job, time.Time{}, "", "", "")
+	_, created, err := s.saveArchiveFinalizationJobIfOrphanWithHold(job, time.Time{}, "", "", "")
+	return created, err
+}
+
+// SaveArchiveFinalizationJobIfOrphanIfLeaseHeld atomically creates a create-only
+// archive finalization intent only while the caller holds the execution lease
+// owning the test row (SO-31).
+func (s *SQLiteStore) SaveArchiveFinalizationJobIfOrphanIfLeaseHeld(job *ArchiveFinalizationJob, lease, owner string) (held bool, created bool, err error) {
+	lease = strings.TrimSpace(lease)
+	owner = strings.TrimSpace(owner)
+	if lease == "" || owner == "" {
+		return false, false, errors.New("execution lease and owner are required")
+	}
+	return s.saveArchiveFinalizationJobIfOrphanWithHold(job, time.Time{}, "", lease, owner)
 }
 
 // SaveArchiveFinalizationJobIfOrphanForRun atomically binds recovery to the
@@ -167,36 +180,37 @@ func (s *SQLiteStore) SaveArchiveFinalizationJobIfOrphanForRun(job *ArchiveFinal
 	if job == nil || requestedAt.IsZero() || job.ArchiveRecord.CreatedAt.IsZero() || job.ArchiveRecord.CompletedAt.IsZero() || (status != "COMPLETE" && status != "FAILED" && status != "ABORTED") || (lease == "") != (owner == "") {
 		return false, errors.New("invalid orphan recovery identity")
 	}
-	return s.saveArchiveFinalizationJobIfOrphan(job, requestedAt, status, lease, owner)
+	_, created, err := s.saveArchiveFinalizationJobIfOrphanWithHold(job, requestedAt, status, lease, owner)
+	return created, err
 }
 
-func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizationJob, requestedAt time.Time, status, lease, owner string) (bool, error) {
+func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphanWithHold(job *ArchiveFinalizationJob, requestedAt time.Time, status, lease, owner string) (bool, bool, error) {
 	if job == nil {
-		return false, errors.New("archive finalization job is nil")
+		return false, false, errors.New("archive finalization job is nil")
 	}
 	job.TestID = strings.TrimSpace(job.TestID)
 	if job.TestID == "" {
-		return false, errors.New("archive finalization test id is required")
+		return false, false, errors.New("archive finalization test id is required")
 	}
 	if strings.TrimSpace(job.ArchiveRecord.TestID) == "" {
 		job.ArchiveRecord.TestID = job.TestID
 	}
 	if job.ArchiveRecord.TestID != job.TestID {
-		return false, fmt.Errorf("archive finalization record test id %q does not match job %q", job.ArchiveRecord.TestID, job.TestID)
+		return false, false, fmt.Errorf("archive finalization record test id %q does not match job %q", job.ArchiveRecord.TestID, job.TestID)
 	}
 	job.ProjectID = normalizeProjectID(job.ProjectID)
-	job.IntentToken = uuid.NewString()
+	intentToken := uuid.NewString()
 	// Recovery may prepare a replacement manifest (a failed-over archive at the
 	// durable end time). It is committed with the job, never written to the
 	// source before this fence, and restored by finalization.
 	if job.PreparedManifestJSON != "" {
 		if err := validatePreparedArchiveManifest(job.TestID, &job.ArchiveRecord, job.PreparedManifestJSON); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	recordJSON, err := json.Marshal(job.ArchiveRecord)
 	if err != nil {
-		return false, fmt.Errorf("encode archive finalization record: %w", err)
+		return false, false, fmt.Errorf("encode archive finalization record: %w", err)
 	}
 	now := time.Now().UTC()
 	if job.CreatedAt.IsZero() {
@@ -209,23 +223,23 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizatio
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
 	var expectedSlot *int
 	if lease != "" {
 		slot, slotErr := resolveFencedExecutionSlot(lease)
 		if slotErr != nil {
-			return false, nil
+			return false, false, nil
 		}
 		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, lease, owner)
 		if err != nil || !held {
-			return false, err
+			return false, false, err
 		}
 	}
 	if err := keyShareOwningProjectFirst(tx, job.ProjectID); err != nil {
-		return false, err
+		return false, false, err
 	}
 	projectQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0), execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
@@ -238,91 +252,120 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizatio
 	var currentSlot int
 	if err := tx.QueryRow(projectQuery, job.TestID).Scan(&projectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration, &currentSlot, &durablePlacementState); err != nil {
 		if status != "" && errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			return lease != "", false, nil
 		}
-		return false, err
+		return false, false, err
 	}
 	if expectedSlot != nil {
 		if *expectedSlot >= 1 {
-			if currentSlot != *expectedSlot || durablePlacementState != "in_window" {
-				return false, nil
+			if currentSlot != *expectedSlot || (durablePlacementState != "in_window" && (durablePlacementState != "completed" || strings.TrimSpace(job.RefreshToken) != "")) {
+				return false, false, nil
 			}
-		} else if currentSlot != 0 && durablePlacementState != "completed" {
-			return false, nil
+		} else if currentSlot != 0 {
+			if durablePlacementState == "completed" {
+				if strings.TrimSpace(job.RefreshToken) == "" && currentSlot >= 1 {
+					workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
+					if leaseErr != nil || workerLease == "" {
+						return false, false, leaseErr
+					}
+					workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, s.db.dialect, workerLease)
+					if aliveErr != nil {
+						return false, false, aliveErr
+					}
+					if workerAlive {
+						return false, false, nil
+					}
+				}
+			} else if strings.TrimSpace(job.RefreshToken) == "" && durablePlacementState == "in_window" && currentSlot >= 1 {
+				workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
+				if leaseErr != nil || workerLease == "" {
+					return false, false, leaseErr
+				}
+				workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, s.db.dialect, workerLease)
+				if aliveErr != nil {
+					return false, false, aliveErr
+				}
+				if workerAlive {
+					return false, false, nil
+				}
+			} else {
+				return false, false, nil
+			}
 		}
 	}
 	if status != "" {
 		incarnation, err := testRunIncarnationJSON(initialProvenance)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if !durableEnd.Valid || durableStatus != status ||
 			!archiveIdentityTimestampEqual(s.db.dialect, durableStart, requestedAt) ||
 			incarnation != job.ArchiveRecord.RunIncarnation ||
 			durableExecutionGeneration != job.ArchiveRecord.ExecutionGeneration ||
 			!archiveIdentityTimestampEqual(s.db.dialect, durableEnd.Time, job.ArchiveRecord.CompletedAt) {
-			return false, nil
+			return lease != "", false, nil
 		}
 	}
 	if normalizeProjectID(projectID) != job.ProjectID {
-		return false, fmt.Errorf("archive finalization project %q does not match durable test project %q", job.ProjectID, projectID)
+		return false, false, fmt.Errorf("archive finalization project %q does not match durable test project %q", job.ProjectID, projectID)
+	}
+	// Re-verify lease after acquiring the run row lock before checking duplicate/existing state.
+	if lease != "" {
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, lease, owner)
+		if err != nil || !held {
+			return false, false, err
+		}
 	}
 	var cleanupExists int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM archive_cleanup_jobs WHERE test_id = ?`, job.TestID).Scan(&cleanupExists); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if cleanupExists != 0 {
-		return false, nil
+		return true, false, nil
 	}
 	var catalogExists int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM run_archives WHERE test_id = ?`, job.TestID).Scan(&catalogExists); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if catalogExists != 0 {
-		return false, nil
+		return true, false, nil
 	}
 	// Publication/retention permanently resolves collection. A leftover source
 	// must never recreate work after its catalog and cleanup records disappear.
 	var resolved int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM run_archive_collection_intents WHERE test_id = ? AND resolved = 1`, job.TestID).Scan(&resolved); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if resolved != 0 {
-		return false, nil
-	}
-	// The run lock can outlive the lease deadline while this transaction waits.
-	if lease != "" {
-		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, lease, owner)
-		if err != nil || !held {
-			return false, err
-		}
+		return true, false, nil
 	}
 	result, err := tx.Exec(`INSERT INTO archive_finalization_jobs (
 		test_id, project_id, archive_record_json, persist_artifacts, generation, intent_token, refresh_token, attempts, last_error, prepared_manifest_json, created_at, updated_at
 	) VALUES (?, ?, ?, ?, 1, ?, ?, 0, NULL, ?, ?, ?)
-	ON CONFLICT(test_id) DO NOTHING`, job.TestID, job.ProjectID, string(recordJSON), persistArtifacts, job.IntentToken, strings.TrimSpace(job.RefreshToken), job.PreparedManifestJSON, job.CreatedAt, job.UpdatedAt)
+	ON CONFLICT(test_id) DO NOTHING`, job.TestID, job.ProjectID, string(recordJSON), persistArtifacts, intentToken, strings.TrimSpace(job.RefreshToken), job.PreparedManifestJSON, job.CreatedAt, job.UpdatedAt)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if affected > 0 {
 		if _, err := tx.Exec(`UPDATE run_archive_collection_intents SET resolved = 1 WHERE test_id = ?`, job.TestID); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if _, err := tx.Exec(`DELETE FROM run_archive_failures WHERE test_id = ?`, job.TestID); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if affected > 0 {
+		job.IntentToken = intentToken
 		job.Generation = 1
 	}
-	return affected > 0, nil
+	return true, affected > 0, nil
 }
 
 func (s *SQLiteStore) GetArchiveFinalizationJob(testID string) (*ArchiveFinalizationJob, error) {
@@ -397,9 +440,26 @@ func (s *SQLiteStore) MarkArchiveFinalizationJobFailed(testID string, finalizati
 }
 
 func (s *SQLiteStore) MarkArchiveFinalizationJobFailedIfToken(testID string, intentToken string, finalizationErr error, updatedAt time.Time) error {
+	_, err := s.markArchiveFinalizationJobFailedIfTokenInternal(testID, intentToken, finalizationErr, updatedAt, "", "")
+	return err
+}
+
+// MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld annotates a failed
+// archive finalization attempt only while the caller holds the active
+// execution lease (SO-31).
+func (s *SQLiteStore) MarkArchiveFinalizationJobFailedIfTokenAndLeaseHeld(testID, intentToken string, finalizationErr error, updatedAt time.Time, leaseName, leaseOwner string) (bool, error) {
+	leaseName = strings.TrimSpace(leaseName)
+	leaseOwner = strings.TrimSpace(leaseOwner)
+	if leaseName == "" || leaseOwner == "" {
+		return false, errors.New("execution lease and owner are required")
+	}
+	return s.markArchiveFinalizationJobFailedIfTokenInternal(testID, intentToken, finalizationErr, updatedAt, leaseName, leaseOwner)
+}
+
+func (s *SQLiteStore) markArchiveFinalizationJobFailedIfTokenInternal(testID, intentToken string, finalizationErr error, updatedAt time.Time, leaseName, leaseOwner string) (bool, error) {
 	testID = strings.TrimSpace(testID)
 	if testID == "" {
-		return errors.New("archive finalization test id is required")
+		return false, errors.New("archive finalization test id is required")
 	}
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
@@ -411,20 +471,37 @@ func (s *SQLiteStore) MarkArchiveFinalizationJobFailedIfToken(testID string, int
 			lastError = lastError[:4096]
 		}
 	}
-	result, err := s.db.Exec(`UPDATE archive_finalization_jobs
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if leaseName != "" {
+		if _, slotErr := resolveFencedExecutionSlot(leaseName); slotErr != nil {
+			return false, nil
+		}
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
+		if err != nil || !held {
+			return false, err
+		}
+	}
+	result, err := tx.Exec(`UPDATE archive_finalization_jobs
 		SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE test_id = ? AND COALESCE(intent_token, '') = ?`,
 		lastError, updatedAt.UTC(), testID, strings.TrimSpace(intentToken))
 	if err != nil {
-		return err
+		return leaseName != "", err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return leaseName != "", err
 	}
 	if affected == 0 {
-		return sql.ErrNoRows
+		return true, sql.ErrNoRows
 	}
-	return nil
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *SQLiteStore) DeleteArchiveFinalizationJob(testID string) error {
@@ -470,35 +547,38 @@ func (s *SQLiteStore) DeleteArchiveFinalizationJobIfToken(testID string, intentT
 // DeleteArchiveFinalizationJobIfLeaseHeld cancels/deletes an initial or
 // refresh finalization job under execution-slot fencing and closes the run's
 // placement window if deleting an initial job leaves zero pending archive work.
-func (s *SQLiteStore) DeleteArchiveFinalizationJobIfLeaseHeld(testID, intentToken, leaseName, leaseOwner string) (bool, error) {
+func (s *SQLiteStore) DeleteArchiveFinalizationJobIfLeaseHeld(testID, intentToken, leaseName, leaseOwner string) (held bool, deleted bool, err error) {
 	testID = strings.TrimSpace(testID)
 	intentToken = strings.TrimSpace(intentToken)
 	leaseName = strings.TrimSpace(leaseName)
 	leaseOwner = strings.TrimSpace(leaseOwner)
 	if testID == "" || leaseName == "" || leaseOwner == "" {
-		return false, errors.New("test_id, leaseName, and leaseOwner are required")
+		return false, false, errors.New("test_id, leaseName, and leaseOwner are required")
 	}
 	slot, slotErr := resolveFencedExecutionSlot(leaseName)
 	if slotErr != nil {
-		return false, nil
+		return false, false, nil
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
-	held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
+	held, err = schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
 	if err != nil || !held {
-		return false, err
+		return false, false, err
 	}
-	deleted, err := deleteArchiveFinalizationJobTx(tx, s.db.dialect, testID, intentToken, &slot)
-	if err != nil || !deleted {
-		return false, err
+	deleted, err = deleteArchiveFinalizationJobTx(tx, s.db.dialect, testID, intentToken, &slot)
+	if err != nil {
+		return false, false, err
+	}
+	if !deleted {
+		return true, false, nil
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, true, nil
 }
 
 func deleteArchiveFinalizationJobTx(tx *storeTx, dialect storeDialect, testID, intentToken string, expectedSlot *int) (bool, error) {
@@ -536,7 +616,7 @@ func deleteArchiveFinalizationJobTx(tx *storeTx, dialect storeDialect, testID, i
 			if !testExists || !isInitial || currentSlot != *expectedSlot || placementState != "in_window" {
 				return false, nil
 			}
-		} else if testExists && currentSlot >= 1 && placementState != "completed" {
+		} else if testExists && currentSlot >= 1 {
 			if isInitial {
 				workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
 				if leaseErr != nil || workerLease == "" {
@@ -549,7 +629,7 @@ func deleteArchiveFinalizationJobTx(tx *storeTx, dialect storeDialect, testID, i
 				if workerAlive {
 					return false, nil
 				}
-			} else {
+			} else if placementState != "completed" {
 				return false, nil
 			}
 		}
@@ -724,9 +804,24 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 	if expectedSlot != nil {
 		if *expectedSlot == 0 {
 			if currentSlot != 0 && !(durablePlacementState == "completed" && strings.TrimSpace(refreshToken) != "") {
-				return false, nil
+				// SO-29 / SO-30: Primary may also publish an initial job left on a worker
+				// slot whose placement window closed or whose worker slot lease is expired.
+				if strings.TrimSpace(refreshToken) != "" || currentSlot < 1 {
+					return false, nil
+				}
+				workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
+				if leaseErr != nil || workerLease == "" {
+					return false, leaseErr
+				}
+				workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, s.db.dialect, workerLease)
+				if aliveErr != nil {
+					return false, aliveErr
+				}
+				if workerAlive {
+					return false, nil
+				}
 			}
-		} else if currentSlot != *expectedSlot || durablePlacementState != "in_window" {
+		} else if currentSlot != *expectedSlot || (durablePlacementState != "in_window" && (durablePlacementState != "completed" || strings.TrimSpace(refreshToken) != "")) {
 			return false, nil
 		}
 	}

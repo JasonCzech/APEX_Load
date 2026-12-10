@@ -91,7 +91,7 @@ func (s *SQLiteStore) saveFleetPoolInternal(ctx context.Context, pool *FleetPool
 		return false, err
 	}
 	defer tx.Rollback()
-	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, prepSlots, primaryOwnerID, primaryGeneration, fencePrimary)
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesForMutationTx(ctx, tx, s.db.dialect, prepSlots, primaryOwnerID, primaryGeneration, fencePrimary, false)
 	if err != nil || !held {
 		return false, err
 	}
@@ -200,7 +200,7 @@ func (s *SQLiteStore) createFleetPoolWithMembersInternal(ctx context.Context, po
 		return false, err
 	}
 	defer tx.Rollback()
-	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, []int{pool.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary)
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesForMutationTx(ctx, tx, s.db.dialect, []int{pool.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary, false)
 	if err != nil || !held {
 		return false, err
 	}
@@ -478,16 +478,50 @@ func (s *SQLiteStore) ListFleetPools(limit int, offset int) ([]*FleetPool, error
 		return nil, err
 	}
 	rows.Close()
-	// Populate members so list and get responses carry the same shape (the pool
-	// count is admin-scale, so the per-pool member lookup is acceptable).
-	for _, pool := range pools {
-		members, err := s.ListFleetPoolMembers(pool.ID)
-		if err != nil {
-			return nil, err
-		}
-		pool.Members = members
+	if err := s.populateFleetPoolsMembersBatch(pools); err != nil {
+		return nil, err
 	}
 	return pools, nil
+}
+
+func (s *SQLiteStore) populateFleetPoolsMembersBatch(pools []*FleetPool) error {
+	if len(pools) == 0 {
+		return nil
+	}
+	byPoolID := make(map[string]*FleetPool, len(pools))
+	placeholders := make([]string, 0, len(pools))
+	args := make([]any, 0, len(pools))
+	for _, pool := range pools {
+		if pool == nil {
+			continue
+		}
+		pool.Members = make([]*FleetPoolMember, 0)
+		if _, seen := byPoolID[pool.ID]; !seen {
+			byPoolID[pool.ID] = pool
+			placeholders = append(placeholders, "?")
+			args = append(args, pool.ID)
+		}
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	query := `SELECT id, pool_id, generator_id, target, COALESCE(status, ''), joined_at
+		FROM fleet_pool_members WHERE pool_id IN (` + strings.Join(placeholders, ",") + `) ORDER BY pool_id ASC, joined_at ASC`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m FleetPoolMember
+		if err := rows.Scan(&m.ID, &m.PoolID, &m.GeneratorID, &m.Target, &m.Status, &m.JoinedAt); err != nil {
+			return err
+		}
+		if p := byPoolID[m.PoolID]; p != nil {
+			p.Members = append(p.Members, &m)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *SQLiteStore) DeleteFleetPool(id string) error {
@@ -1787,14 +1821,6 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 		return false, false, err
 	}
 	now := prep.now
-	for _, checkSlot := range []int{preOldSlot, targetSlot} {
-		if checkSlot < 1 {
-			continue
-		}
-		if st, ok := prep.slots[checkSlot]; ok && strings.TrimSpace(st.owner) != "" && st.expires.After(now) {
-			return true, false, fmt.Errorf("%w: slot %d", ErrFleetPoolRebindTargetSlotActive, checkSlot)
-		}
-	}
 
 	// Rank 4: Lock fleet_pools and validate execution_target slot affinity.
 	poolQuery := `SELECT execution_slot, COALESCE(execution_target_id, ''), updated_at, CAST(updated_at AS TEXT) FROM fleet_pools WHERE id = ?`
@@ -1959,8 +1985,13 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 		if isTargetSlotBusy {
 			return true, false, fmt.Errorf("%w: target slot %d holds test %q", ErrFleetPoolRebindPoolBusy, targetSlot, c.id)
 		}
-		if c.assignPoolID == poolID {
-			if c.placementState == "bound_idle" || c.placementState == "granted" || c.placementState == "in_window" {
+		// SO-41: An unpooled active/bound/granted/in-window run on oldSlot uses every
+		// configured target on oldSlot, so rebinding any pool away from oldSlot must wait.
+		if targetSlot != oldSlot && c.assignPoolID == "" && rebindTestUsesUnpooledSlot(c.status, c.placementState, c.execSlot, c.grantSlot, oldSlot) {
+			return true, false, fmt.Errorf("%w: unpooled test %q uses slot %d", ErrFleetPoolRebindPoolBusy, c.id, oldSlot)
+		}
+		if c.assignPoolID == poolID || (targetSlot != oldSlot && c.assignPoolID == "" && c.execSlot == oldSlot && (c.placementState != "granted" || c.grantSlot == oldSlot)) {
+			if c.assignPoolID == poolID && (c.placementState == "bound_idle" || c.placementState == "granted" || c.placementState == "in_window") {
 				return true, false, fmt.Errorf("%w: test %q on pool %q has placement_state %q", ErrFleetPoolRebindPoolBusy, c.id, poolID, c.placementState)
 			}
 			var hasPrepOrPod bool
@@ -1971,9 +2002,12 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 				return false, false, err
 			}
 			if hasPrepOrPod {
-				return true, false, fmt.Errorf("%w: test %q on pool %q has active preparation or pod reservation", ErrFleetPoolRebindPoolBusy, c.id, poolID)
+				if c.assignPoolID == poolID {
+					return true, false, fmt.Errorf("%w: test %q on pool %q has active preparation or pod reservation", ErrFleetPoolRebindPoolBusy, c.id, poolID)
+				}
+				return true, false, fmt.Errorf("%w: unpooled test %q on slot %d has active preparation or pod reservation", ErrFleetPoolRebindPoolBusy, c.id, oldSlot)
 			}
-			if targetSlot != 0 {
+			if c.assignPoolID == poolID && targetSlot != 0 {
 				var dbHasLive bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_live_tables WHERE project_id = ?)`, normalizeProjectID(c.projectID)).Scan(&dbHasLive); err != nil {
 					return false, false, err
@@ -2059,16 +2093,16 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 		}
 	}
 	if oldSlot >= 1 && oldSlot != targetSlot {
-		if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, oldSlot, true); err != nil {
+		if err := advanceWorkerSlotLeaseGenerationWithModeTx(ctx, tx, s.db.dialect, prep, oldSlot, false, false); err != nil {
 			return true, false, err
 		}
 	}
 	if targetSlot != oldSlot {
-		if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, targetSlot, targetSlot >= 1); err != nil {
+		if err := advanceWorkerSlotLeaseGenerationWithModeTx(ctx, tx, s.db.dialect, prep, targetSlot, false, true); err != nil {
 			return true, false, err
 		}
 	} else if targetSlot >= 1 {
-		if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, targetSlot, true); err != nil {
+		if err := advanceWorkerSlotLeaseGenerationWithModeTx(ctx, tx, s.db.dialect, prep, targetSlot, false, true); err != nil {
 			return true, false, err
 		}
 	}
@@ -2076,4 +2110,19 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 		return false, false, err
 	}
 	return true, true, nil
+}
+
+func rebindTestUsesUnpooledSlot(status, placementState string, execSlot, grantSlot, oldSlot int) bool {
+	upper := strings.ToUpper(strings.TrimSpace(status))
+	isTerminal := upper == "COMPLETE" || upper == "COMPLETED" || upper == "FAILED" || upper == "STOPPED" || upper == "CANCELLED" || upper == "ABORTED"
+	if placementState == "granted" {
+		return grantSlot == oldSlot || (grantSlot <= 0 && execSlot == oldSlot)
+	}
+	if execSlot != oldSlot {
+		return false
+	}
+	if placementState == "bound_idle" || placementState == "in_window" {
+		return true
+	}
+	return !isTerminal && upper != "" && upper != "PENDING" && upper != "QUEUED" && upper != "DRAFT"
 }

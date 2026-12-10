@@ -1130,10 +1130,14 @@ func (s *Server) activatePendingReplaySessionID(executionCtx context.Context, se
 		// conservative even when the controller and database wall clocks differ.
 		retentionStartedAt := time.Now()
 		if leaseStore != nil {
-			ctx, cancel := context.WithTimeout(leadershipCtx, replaySessionLeaseOperationTimeout(ttl))
+			retainParent := context.Background()
+			if leadershipCtx != nil {
+				retainParent = context.WithoutCancel(leadershipCtx)
+			}
+			ctx, cancel := context.WithTimeout(retainParent, replaySessionLeaseOperationTimeout(ttl))
 			retained, err := leaseStore.RetainReplaySessionLease(ctx, sessionID, ownerToken, projectID, retentionTTL)
 			cancel()
-			if err != nil || !retained || leadershipCtx.Err() != nil {
+			if err != nil || !retained || (leadershipCtx != nil && leadershipCtx.Err() != nil) {
 				leaseSignal.fail(errReplaySessionLeaseLost)
 				releaseCtx, releaseCancel := context.WithTimeout(context.Background(), replaySessionLeaseOperationTimeout(ttl))
 				_, _ = leaseStore.ReleaseReplaySessionLease(releaseCtx, sessionID, ownerToken, projectID)

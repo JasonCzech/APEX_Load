@@ -3216,8 +3216,18 @@ func (s *phase5Round5ScaleStateStore) GetControllerScaleStateContext(context.Con
 }
 
 func (s *phase5Round5ScaleStateStore) SaveControllerScaleStateIfPrimaryLeaseHeld(_ context.Context, _ string, _ uint64, state storage.ControllerScaleState) (bool, storage.ControllerScaleState, error) {
+	state.Revision = s.scaleState.Revision + 1
 	s.scaleState = state
 	return true, state, nil
+}
+
+func (s *phase5Round5ScaleStateStore) CompareAndSaveControllerScaleStateIfPrimaryLeaseHeld(_ context.Context, _ string, _ uint64, expectedVersion int64, state storage.ControllerScaleState) (bool, bool, storage.ControllerScaleState, error) {
+	if s.scaleState.Revision != expectedVersion {
+		return true, false, s.scaleState, nil
+	}
+	state.Revision = s.scaleState.Revision + 1
+	s.scaleState = state
+	return true, true, state, nil
 }
 
 func effectiveMaxSlotsHelperCheck(s *Server) int {

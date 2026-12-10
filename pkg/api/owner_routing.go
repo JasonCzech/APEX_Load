@@ -722,15 +722,21 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 		return slotOwnerTarget{Unavailable: true, PrimaryScope: true}
 	}
 	if isPeer {
+		slot := 0
+		if s.runner != nil {
+			slot = s.runner.runnerExecutionSlot()
+		}
 		hasSlot := !s.haExecution || s.leadership == nil || s.leadership.IsLeader()
-		if hasSlot && !s.shutdownRequested() && s.localWrappingKeyHealthyForSessions() {
-			slot := 0
-			if s.runner != nil {
-				slot = s.runner.runnerExecutionSlot()
-			}
+		saturated := s.isControllerLoadSaturated()
+		if hasSlot && !s.shutdownRequested() && s.localWrappingKeyHealthyForSessions() &&
+			!s.isSlotDrainingOrRetired(slot) && s.isSlotOpenForPlacement(slot) &&
+			!saturated {
 			return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: slot, PrimaryScope: slot == 0}
 		}
-		return slotOwnerTarget{Unavailable: true, PrimaryScope: true}
+		if hasSlot && saturated {
+			s.triggerControllerInstanceHeartbeat()
+		}
+		return slotOwnerTarget{Unavailable: true, Slot: slot, PrimaryScope: slot == 0}
 	}
 
 	type controllerInstanceReader interface {
@@ -780,18 +786,25 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 				if target.ControllerID != inst.ID {
 					continue
 				}
-				if !target.Local && !validatePeerInternalAddr(target.PeerAddr) {
+				if target.Local {
+					if s.shutdownRequested() || !s.localWrappingKeyHealthyForSessions() || s.isControllerLoadSaturated() {
+						continue
+					}
+				} else {
+					if !validatePeerInternalAddr(target.PeerAddr) {
+						continue
+					}
+					if s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, time.Now()) {
+						continue
+					}
+				}
+				if state != "accepting" || float64(inst.LoadScoreMilli)/1000.0 >= placementThreshold {
 					continue
 				}
-				if !target.Local && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, time.Now()) {
-					continue
-				}
-				if state == "accepting" && float64(inst.LoadScoreMilli)/1000.0 < placementThreshold {
-					sawAcceptingCandidate = true
-				}
+				sawAcceptingCandidate = true
 				candidates = append(candidates, candidate{
 					slot:      slot,
-					accepting: state == "accepting",
+					accepting: true,
 					loadMilli: inst.LoadScoreMilli,
 					target:    target,
 				})
@@ -801,6 +814,9 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 
 	if sawOpenSlotInstance && !sawAcceptingCandidate {
 		s.recordSessionLoadRefusal(ctx)
+	}
+	if sawOpenSlotInstance && len(candidates) == 0 {
+		return slotOwnerTarget{Unavailable: true, PrimaryScope: true}
 	}
 
 	if len(candidates) > 0 {
@@ -829,18 +845,30 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 	if maxSlots < 1 {
 		maxSlots = 1
 	}
+	localHealthOK := !s.shutdownRequested() && s.localWrappingKeyHealthyForSessions() && !s.isControllerLoadSaturated()
 	for slot := 1; slot < maxSlots; slot++ {
 		if !s.isSlotOpenForPlacement(slot) {
 			continue
 		}
 		if target, ok := s.resolveSlotOwner(ctx, slot, forceFresh); ok {
+			if target.Local && !localHealthOK {
+				continue
+			}
 			if !target.Local && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, time.Now()) {
 				continue
 			}
 			return target
 		}
 	}
-	return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
+	target := s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
+	if target.Local && !target.Unavailable && !localHealthOK {
+		if s.isControllerLoadSaturated() {
+			s.triggerControllerInstanceHeartbeat()
+		}
+		s.recordSessionLoadRefusal(ctx)
+		return slotOwnerTarget{Unavailable: true, PrimaryScope: true}
+	}
+	return target
 }
 
 func requestSessionID(r *http.Request, spec routeClassSpec) string {
@@ -862,6 +890,30 @@ func requestSessionID(r *http.Request, spec routeClassSpec) string {
 	return ""
 }
 
+type sweptReplaySessionTombstoneStore interface {
+	LookupSweptReplaySessionTombstone(sessionID string) (storage.SweptReplaySessionTombstone, bool)
+}
+
+func (s *Server) lookupSweptDeadSessionTombstone(ctx context.Context, sessionID string) (storage.SweptReplaySessionTombstone, bool) {
+	if s == nil || !s.scaleOutEnabled || strings.TrimSpace(sessionID) == "" {
+		return storage.SweptReplaySessionTombstone{}, false
+	}
+	if tombReader, ok := s.store.(sweptReplaySessionTombstoneStore); ok && tombReader != nil {
+		if tomb, found := tombReader.LookupSweptReplaySessionTombstone(sessionID); found {
+			return tomb, true
+		}
+	}
+	if s.cache != nil {
+		if raw, ok, err := s.cache.GetCollectorSnapshot(ctx, deadReplaySessionTombstoneCachePrefix+strings.TrimSpace(sessionID)); err == nil && ok && len(raw) > 0 {
+			var tomb storage.SweptReplaySessionTombstone
+			if json.Unmarshal(raw, &tomb) == nil && tomb.SessionID != "" && tomb.ExpiresAt.After(time.Now().UTC()) {
+				return tomb, true
+			}
+		}
+	}
+	return storage.SweptReplaySessionTombstone{}, false
+}
+
 func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request, spec routeClassSpec, forceFresh bool) slotOwnerTarget {
 	if s == nil {
 		return slotOwnerTarget{Local: true}
@@ -881,7 +933,33 @@ func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request,
 	if err != nil {
 		return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 	}
-	if !info.Exists || info.Expired {
+	if !info.Exists {
+		if tomb, ok := s.lookupSweptDeadSessionTombstone(ctx, sessionID); ok {
+			if r != nil && r.URL != nil && r.URL.Path == "/api/v1/support/requests" {
+				return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: tomb.ExecutionSlot}
+			}
+			if spec.RetainedReadLocalFallback && r != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/convert") {
+				hasLocator, convErr := s.hasDurableBrowserRecordingSaveLocator(sessionID)
+				if convErr != nil {
+					return slotOwnerTarget{
+						Unavailable:  true,
+						Slot:         tomb.ExecutionSlot,
+						PrimaryScope: tomb.ExecutionSlot == 0,
+					}
+				}
+				if hasLocator {
+					return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: tomb.ExecutionSlot}
+				}
+			}
+			return slotOwnerTarget{
+				SessionHostLost:  true,
+				SessionProjectID: tomb.ProjectID,
+				Slot:             tomb.ExecutionSlot,
+			}
+		}
+		return slotOwnerTarget{Local: true, ControllerID: s.controllerID}
+	}
+	if info.Expired {
 		return slotOwnerTarget{Local: true, ControllerID: s.controllerID}
 	}
 
@@ -890,7 +968,7 @@ func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request,
 		obs = s.observeExecutionLeaseForSlotFresh(info.ExecutionSlot)
 	} else {
 		obs = s.observeExecutionLeaseForSlot(info.ExecutionSlot)
-		if obs == nil || obs.State != executionLeaseStateHeld || (info.ExecutionLeaseOwner != "" && obs.ownerToken != info.ExecutionLeaseOwner) {
+		if obs == nil || obs.State != executionLeaseStateHeld || (info.ExecutionLeaseOwner != "" && !storage.SameExecutionLeaseProcess(obs.ownerToken, info.ExecutionLeaseOwner)) {
 			obs = s.observeExecutionLeaseForSlotFresh(info.ExecutionSlot)
 		}
 	}
@@ -901,7 +979,7 @@ func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request,
 			PrimaryScope: info.ExecutionSlot == 0,
 		}
 	}
-	hostAlive := obs.State == executionLeaseStateHeld && (info.ExecutionLeaseOwner == "" || obs.ownerToken == info.ExecutionLeaseOwner)
+	hostAlive := obs.State == executionLeaseStateHeld && (info.ExecutionLeaseOwner == "" || storage.SameExecutionLeaseProcess(obs.ownerToken, info.ExecutionLeaseOwner))
 	if hostAlive {
 		return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, false, forceFresh)
 	}
@@ -2428,10 +2506,32 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 	if err == nil {
 		return statusCode, nil
 	}
-	if statusCode == http.StatusServiceUnavailable && peerUnreachable {
+	if statusCode == http.StatusServiceUnavailable && (peerUnreachable || errors.Is(err, errPeerResponseInvalid)) {
 		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 	}
 	return statusCode, err
+}
+
+var peerCommandClientTimeout = 15 * time.Second
+
+func (s *Server) markOrProbeInternalPeerUnreachable(controllerID, peerAddr, command string, err error) bool {
+	var netErr net.Error
+	isPostDialTimeout := (errors.As(err, &netErr) && netErr.Timeout() || errors.Is(err, context.DeadlineExceeded)) && !isPeerDialError(err)
+	if !isPostDialTimeout || command == "ping" {
+		s.markPeerUnreachable(controllerID, peerAddr)
+		return true
+	}
+	if s.peerKeyRing == nil {
+		return false
+	}
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	code, _, pingErr := s.postInternalPeerCommandToControllerAddr(probeCtx, controllerID, peerAddr, "ping", nil, nil, 4096)
+	probeCancel()
+	if pingErr != nil || code >= http.StatusInternalServerError {
+		s.markPeerUnreachable(controllerID, peerAddr)
+		return true
+	}
+	return false
 }
 
 func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
@@ -2458,11 +2558,26 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	if ringErr != nil || len(ring.Active) == 0 {
 		return http.StatusServiceUnavailable, false, fmt.Errorf("active peer key unavailable: %w", ringErr)
 	}
+	callerCtx := ctx
+	if callerCtx == nil {
+		callerCtx = context.Background()
+	}
+	callerActiveAtStart := callerCtx.Err() == nil
 	useLongTransport := command == "execute-start-grant"
-	if !useLongTransport && ctx != nil {
-		if dl, ok := ctx.Deadline(); ok && time.Until(dl) > peerHeaderTimeoutFromEnv() {
+	if !useLongTransport {
+		if dl, ok := callerCtx.Deadline(); ok && time.Until(dl) > peerHeaderTimeoutFromEnv() {
 			useLongTransport = true
 		}
+	}
+	reqCtx := callerCtx
+	if _, hasDeadline := callerCtx.Deadline(); !hasDeadline {
+		defaultTimeout := peerCommandClientTimeout
+		if useLongTransport {
+			defaultTimeout = effectiveLongPeerWindow()
+		}
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(callerCtx, defaultTimeout)
+		defer cancel()
 	}
 	var (
 		tr    *http.Transport
@@ -2489,7 +2604,7 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 		Host:   peerAddr,
 		Path:   "/internal/v1/commands/" + url.PathEscape(command),
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
 	if err != nil {
 		return http.StatusInternalServerError, false, err
 	}
@@ -2513,21 +2628,8 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	res, err := client.Do(req)
 	if err != nil {
 		peerUnreachable := false
-		if ctx == nil || ctx.Err() == nil {
-			var netErr net.Error
-			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
-			if !isPostDialTimeout || command == "ping" {
-				s.markPeerUnreachable(controllerID, peerAddr)
-				peerUnreachable = true
-			} else if s.peerKeyRing != nil {
-				probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-				code, _, pingErr := s.postInternalPeerCommandToControllerAddr(probeCtx, controllerID, peerAddr, "ping", nil, nil, 4096)
-				probeCancel()
-				if pingErr != nil || code >= http.StatusInternalServerError {
-					s.markPeerUnreachable(controllerID, peerAddr)
-					peerUnreachable = true
-				}
-			}
+		if callerActiveAtStart && !errors.Is(callerCtx.Err(), context.Canceled) {
+			peerUnreachable = s.markOrProbeInternalPeerUnreachable(controllerID, peerAddr, command, err)
 		}
 		return http.StatusServiceUnavailable, peerUnreachable, err
 	}
@@ -2541,15 +2643,19 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	if !s.verifyPeerHTTPResponse(res, strings.TrimSpace(controllerID)) {
 		return http.StatusServiceUnavailable, false, errPeerResponseInvalid
 	}
-	s.clearPeerUnreachable(controllerID, peerAddr)
 	if maxRespBytes <= 0 {
 		maxRespBytes = internalCommandMaxBodyBytes
 	}
 	limited := io.LimitReader(res.Body, maxRespBytes+1)
 	rawResp, readErr := io.ReadAll(limited)
 	if readErr != nil {
-		return res.StatusCode, false, readErr
+		peerUnreachable := false
+		if callerActiveAtStart && !errors.Is(callerCtx.Err(), context.Canceled) {
+			peerUnreachable = s.markOrProbeInternalPeerUnreachable(controllerID, peerAddr, command, readErr)
+		}
+		return http.StatusServiceUnavailable, peerUnreachable, readErr
 	}
+	s.clearPeerUnreachable(controllerID, peerAddr)
 	if int64(len(rawResp)) > maxRespBytes {
 		return http.StatusBadGateway, false, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
 	}

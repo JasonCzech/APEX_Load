@@ -630,36 +630,39 @@ All reconciler loops must be idempotent:
 
 The Helm chart's default controller pod limits are `2` vCPU (`requests: 500m`), `4 GiB` memory (`requests: 1Gi`), and `GOMEMLIMIT` derived at 90% (`3,865,470,566` bytes). Under multi-controller scale-out (design target: `50–100` concurrent runs across `4–8` execution slots and `~100` concurrent interactive users), each controller exports normalized load signals and a `controller_load_score` (max across CPU, heap, active metric streams, excess distributed fan-out lag above the 1,000 ms publish gate, WebSocket clients, hosted debug/replay/recording sessions, and DB pool wait/utilization).
 
-Recorded `go run ./cmd/apexbench controller -profile shipped` calibration measurements (`GOMAXPROCS=2`, `GOMEMLIMIT=3865470566` bytes, 2 groups/generators per distributed run at a 1s metrics cadence, PostgreSQL primary pool `max_open=20`):
+Recorded calibration evidence (`go run ./cmd/apexbench controller -profile shipped -postgres-url "$PG" -redis-url "$REDIS" -isolate-generators=true -format markdown`):
 
-| Tier | Concurrent Runs | Active Metric Streams | Hosted Debug Sessions | WebSocket Clients | Heap Inuse (MiB) | DB Pool InUse / Max | Excess Fan-Out Lag Component | Fan-Out Rate (msg/s / KiB/s) | Streams Component | Sessions Component |
-| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| `idle` | 0 | 0 | 0 | 10 | 32.04 | 0/20 | 0.000 | 0.00 / 0.00 | 0.000 | 0.000 |
-| `moderate` | 4 | 8 | 4 | 25 | 50.34 | 0/20 | 0.000 | 6.80 / 23.74 | 0.125 | 0.125 |
-| `target_slot` | 16 | 32 | 12 | 50 | 115.60 | 1/20 | 0.053 | 32.00 / 151.61 | 0.500 | 0.375 |
-| `heavy_slot` | 25 | 50 | 20 | 100 | 176.08 | 0/20 | 0.090 | 48.40 / 283.06 | 0.781 | 0.625 |
-| `stress_slot` | 32 | 64 | 32 | 150 | 335.45 | 5/20 | 0.136 | 44.83 / 377.92 | 1.000 | 1.000 |
+- **Measured Date (UTC):** `2026-12-09T09:47:41Z`
+- **Commit:** `7ffee4806ea5`
+- **Hardware & Runtime:** `darwin/arm64`, `14` logical CPUs, `GOMAXPROCS=2`, `GOMEMLIMIT=3865470566` bytes (`3.6 GiB`)
+- **Topology & Stores:** `out-of-process` child helper running the loopback HTTP target, 2 gRPC generator servers, and WebSocket client drains separately from the controller runtime; real PostgreSQL (`max_open_conns=20`) and real Redis Pub/Sub (`1s` metrics cadence, `2` groups/generators per distributed run)
 
-Note on CPU and heap interpretation: `apexbench controller` runs the loopback HTTP target, 2 gRPC generator servers, VUser goroutines, and WebSocket client drains inside the same `GOMAXPROCS=2` / `3.6 GiB` process as the controller, so CPU utilization saturates at `~0.94–1.00` by `moderate`/`target_slot` due to co-located load-generation work. In production clusters where generators run in dedicated pods, isolated controller memory headroom remains large (`335 MiB` heap inuse at `32` runs / `64` streams / `32` sessions / `150` WebSocket clients against a `3.6 GiB` `GOMEMLIMIT`), while PostgreSQL pool utilization reaches `25%` (`5/20`) and excess distributed fan-out lag remains at `13.6%` of the `500 ms` budget (`1067.89 ms` total across the `1000 ms` coalescing interval).
+| Tier | Runs | Streams | Sessions | WS | Heap Inuse (MiB) | CPU Ratio | DB InUse/Max | WS Ratio | Streams Ratio | Sessions Ratio | Fanout (msg/s / KiB/s) | Score | State |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `idle` | 0 | 0 | 0 | 10 | 32.80 | 0.0021 | 0/20 | 0.010 | 0.000 | 0.000 | 0.00 / 0.00 | 0.010 | `accepting` |
+| `moderate` | 8 | 16 | 8 | 64 | 45.33 | 0.0279 | 0/20 | 0.062 | 0.250 | 0.250 | 19.60 / 69.04 | 0.250 | `accepting` |
+| `recovery_edge` | 20 | 40 | 20 | 128 | 79.98 | 0.0521 | 0/20 | 0.125 | 0.625 | 0.625 | 39.20 / 196.28 | 0.625 | `accepting` |
+| `placement_knee` | 24 | 48 | 24 | 256 | 154.10 | 0.0811 | 0/20 | 0.250 | 0.750 | 0.750 | 45.60 / 295.24 | 0.750 | `saturated` |
+| `scaleout_knee` | 26 | 52 | 26 | 512 | 231.97 | 0.1172 | 0/20 | 0.500 | 0.812 | 0.812 | 42.39 / 322.70 | 0.812 | `saturated` |
+| `saturation_slot` | 32 | 64 | 32 | 896 | 538.51 | 0.9338 | 20/20 | 0.875 | 1.000 | 1.000 | 0.00 / 0.00 | 1.000 | `saturated` |
 
-SQLite comparison (single-connection pool `MaxOpen=1`): at `32` runs / `64` streams / `32` sessions / `150` WS clients, SQLite reached `290.30 MiB` heap inuse, `394.73 KiB/s` fan-out (`46.79 msg/s`), and cumulative DB wait `11.29 s` (`2.64 s` at `25` runs). Multi-controller scale-out requires PostgreSQL.
+Row-by-row derivation of shipped defaults (`controller_scaling` in `GET`/`PUT /api/v1/system/settings`):
 
-Derived defaults (`controller_scaling` in `GET`/`PUT /api/v1/system/settings`):
+- **`max_active_metric_streams_per_slot = 64` and `max_hosted_sessions_per_slot = 32`:** At `saturation_slot` (`32` runs = `64` streams, `32` hosted sessions, `896` WebSocket clients, and `32` concurrent API/DB read workers), `Streams Ratio` reaches `1.000` (`64/64`), `Sessions Ratio` reaches `1.000` (`32/32`), `DB InUse/Max` saturates at `20/20` (`db_pool_wait = 1.000`), `WS Ratio` reaches `0.875` (`896/1024`), and isolated controller `CPU Ratio` rises from `0.1172` (`scaleout_knee`) to `0.9338` while fan-out flush throughput collapses (`0.00 msg/s` sampled under DB pool contention) — confirming `64` metric streams and `32` hosted sessions as the hard per-slot ceiling before scheduler/pool saturation.
+- **`placement_threshold = 0.75`:** Matches `placement_knee` (`48` streams = `0.750`, `24` sessions = `0.750`, `154.10 MiB` heap, `0.0811` CPU), stopping new test/session placements onto a slot once `score >= 0.75` while `~25%` pool and stream headroom remain for active runs to finish cleanly (`State` transitions from `accepting` at `recovery_edge` `0.625` to `saturated` at `0.750`).
+- **`scale_out_threshold = 0.80`:** Matches `scaleout_knee` (`52` streams = `0.812`, `26` sessions = `0.812`, `42.39 msg/s` / `322.70 KiB/s` Redis fan-out), steering the fleet to spin up the next slot before crossing into `saturation_slot` (`CPU 0.9338`, `DB 20/20`).
+- **`release_hysteresis = 0.10`:** Clears `saturated` back to `accepting` at `<= 0.65` (`placement_threshold - release_hysteresis`), matching `recovery_edge` (`40` streams / `20` sessions, `score = 0.625`, `CPU = 0.0521`) so minor load oscillation near `0.75` cannot flap placement or autoscaling (`scale_out_cooldown_seconds = 60`, `scale_in_cooldown_seconds = 300`).
 
-- `placement_threshold = 0.75`, `scale_out_threshold = 0.80`, `release_hysteresis = 0.10` (`accepting` restores at `<= 0.65`)
-- `max_active_metric_streams_per_slot = 64` (starts steering/scaling out around `48–52` metric streams, matching `~24–26` 2-generator runs per controller slot)
-- `max_hosted_sessions_per_slot = 32` (starts steering/scaling out around `24–26` hosted debug/replay/recording sessions per slot)
-- `scale_out_cooldown_seconds = 60`, `scale_in_cooldown_seconds = 300`
-
-Shared-dependency sizing and WP3.7 assessment:
+Shared-dependency sizing, WP3.7 assessment, and Kubernetes overlay prerequisites:
 
 - **PostgreSQL connection budget:** size `max_connections` above `(APEXLOAD_DATABASE_MAX_OPEN_CONNS + 2) * (controller_max_slots + standby_replicas) + headroom` (for the dedicated 2-connection execution lease pool alongside the primary pool; e.g., at default `APEXLOAD_DATABASE_MAX_OPEN_CONNS=20`, `8` active slots + `1` standby reserve up to `22 * 9 = 198` connections).
-- **Redis/Valkey single-channel fan-out (WP3.7 decision):** measured peak publish volume at `25–32` active runs per slot is `~283–378 KiB/s` (`~45–48 msg/s`), projecting `1,181 KiB/s` (`~1.15 MiB/s`, `1,233.53 KiB/s` on SQLite) across `100` concurrent runs (`~1%` of 1 Gbps pod networking, with fan-out lag well under budget). The single shared fan-out channel remains adequate through `50–100` concurrent runs across `4–8` slots; per-test Redis channels (WP3.7) are not needed.
+- **Redis/Valkey single-channel fan-out (WP3.7 decision):** measured peak publish volume at `26` active runs per slot is `322.70 KiB/s` (`42.39 msg/s`, or `~12.41 KiB/s` per run over real Redis), projecting `1,241.15 KiB/s` (`~1.21 MiB/s`) across `100` concurrent runs (`~1%` of 1 Gbps pod networking). The single shared fan-out channel remains adequate through `50–100` concurrent runs across `4–8` slots; per-test Redis channels (WP3.7) are not needed.
+- **Peer HMAC Secret & Kustomize `*-scaleout` overlays:** Helm (`controller.scaleOut.enabled=true`) and Kustomize (`local-kind-scaleout`, `aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) do not generate the controller peer HMAC Secret so every replica shares one key; create `controller.scaleOut.peerSecretName` (default `apexload-controller-peer`, key `peer.key`) out-of-band before deploy/upgrade (Helm rendering fails closed if omitted). All Kustomize `*-scaleout` overlays are fixed-mode reference manifests (`APEXLOAD_CONTROLLER_AUTOSCALING=false`), and `onprem-scaleout` intentionally ships worker generator StatefulSets at `replicas: 0` without KEDA `ScaledObject`s so on-prem operators size static worker fleets explicitly.
 
-To re-run controller capacity calibration on updated hardware or target limits:
+To re-run controller capacity calibration on updated hardware or target limits (adding `-redis-url` for real Redis Pub/Sub and `-isolate-generators=true` to keep generators out-of-process):
 
 ```bash
-go run ./cmd/apexbench controller -profile shipped -postgres-url "$APEXLOAD_TEST_POSTGRES_URL" -format markdown
+go run ./cmd/apexbench controller -profile shipped -postgres-url "$APEXLOAD_TEST_POSTGRES_URL" -redis-url "$APEXLOAD_REDIS_URL" -isolate-generators=true -format markdown
 ```
 
 ### Operating run continuity
