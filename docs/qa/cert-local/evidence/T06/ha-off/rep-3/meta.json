@@ -1,0 +1,44 @@
+{
+  "test": "T06",
+  "variant": "ha-off",
+  "rep": 3,
+  "started_utc": "2026-12-11T02:35:22.855+00:00",
+  "build": {
+    "commit": "0a6f30458d55018afebe9be2da138a6673b1eb72",
+    "tracked_changes": true
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 7.7,
+    "docker_version": "29.8.0",
+    "arch": "aarch64"
+  },
+  "ready_s": 2.0,
+  "images": {
+    "controller-1": {
+      "image": "apexload-halab-controller:0a6f30458-standalone",
+      "id": "sha256:66700a6d16b55f5f8f048ea082ce454175c4e4ed036da5357b47f61893045849"
+    },
+    "generator-1": {
+      "image": "apexload-halab-generator:0a6f30458-standalone",
+      "id": "sha256:a37881ebd24a80399fda25188c4615541c7696fc82c606d61ef8c3c73cd2241b"
+    }
+  },
+  "test_id": "102621e2-aa31-4f4a-9418-4dcbda63ccf6",
+  "generator_supervision_expired_at": [],
+  "restart_ready_s": 1.0,
+  "run_status_after_restart": {
+    "status": "FAILED",
+    "reason": "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped"
+  },
+  "environment_health": {
+    "docker_api_p95_s": 0.052,
+    "docker_api_max_s": 0.058,
+    "observer_worst_late_s": 0.0,
+    "samples": 409,
+    "valid": true
+  },
+  "finished_utc": "2026-12-11T02:42:22.180+00:00",
+  "seconds": 418.7,
+  "result": "PASS"
+}
