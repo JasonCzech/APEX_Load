@@ -8,7 +8,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import BlockStage from './runReport/blocks/BlockStage'
 import { createReportTemplate, deleteReportTemplate, isNotFound, isRevisionConflict, listReportDefinitions, updateReportTemplate } from '../hooks/api/useReportDefinitionsApi'
-import { flushReportDraft, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftBaseProfile, type DraftSyncState } from './runReport/blocks/draftStore'
+import { flushReportDraft, MAX_DRAFT_NAME_BYTES, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftBaseProfile, type DraftSyncState } from './runReport/blocks/draftStore'
 import { registeredBlock } from './runReport/blocks/registry'
 import { CaptureCancelledError, STAGE_TIMEOUT_MS } from './runReport/blocks/stageWait'
 import { cleanSnapshotText } from './runReport/blocks/snapshotText'
@@ -674,7 +674,19 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
               </div>
             )}
             {!liveBlocks.length && <p className="rb-muted">The {sectionLabel} section has no cards with data in this run; start from a template, or add cards from another section.</p>}
+            <label className="rb-start">
+              Report draft name
+              <input
+                type="text"
+                value={draft.definition.name}
+                maxLength={MAX_DRAFT_NAME_BYTES}
+                placeholder={`${BASE_PROFILE_LABELS[draft.definition.base_profile]} report — ${testName}`}
+                disabled={Boolean(busy)}
+                onChange={event => draft.setName(event.currentTarget.value)}
+              />
+            </label>
             <p className="rb-muted">
+              {draft.definition.name.trim() ? <><strong>{draft.definition.name.trim()}</strong> · </> : null}
               {BASE_PROFILE_LABELS[draft.definition.base_profile]} base · {blocks.length} of {REPORT_LIMITS.blocks} blocks
               {pageCount !== null && <> · about {pageCount} {pageCount === 1 ? 'page' : 'pages'}</>}
             </p>

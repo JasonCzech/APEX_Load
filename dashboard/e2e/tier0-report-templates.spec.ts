@@ -65,6 +65,10 @@ test('saved template applies to another run', async ({ request, page, seedLiveRu
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
   await expect(timeline.locator('[data-lane]')).toHaveCount(2, { timeout: 30_000 })
   await page.getByRole('button', { name: 'Add Synchronized timeline to report', exact: true }).click()
+  const addDialog = page.getByRole('dialog', { name: 'Add to report' })
+  await expect(addDialog).toBeVisible()
+  await addDialog.getByRole('button', { name: 'Add to report', exact: true }).click()
+  await expect(addDialog).toBeHidden()
   let builder = await openBuilder(page)
   await expect(builder.getByTestId('report-draft-status')).toHaveText(/^Saved/, { timeout: 15_000 })
 
@@ -74,40 +78,45 @@ test('saved template applies to another run', async ({ request, page, seedLiveRu
   await builder.getByRole('button', { name: 'Save template', exact: true }).click()
   const createdResponse = await created
   expect(createdResponse.status()).toBe(201)
-  const template = (await createdResponse.json()) as { definition: { id: string; blocks: Array<{ block: string; view?: { window?: { mode: string } } }> }; revision: number }
-  expect(template.revision).toBe(1)
-  expect(template.definition.blocks.find(block => block.block === 'card.timeline')?.view?.window).toEqual({ mode: 'full' })
-  await expect(builder.getByText(/zoomed window was saved as the full run/)).toBeVisible()
+  const template = (await createdResponse.json()) as { project_id?: string; definition: { id: string; blocks: Array<{ block: string; view?: { window?: { mode: string } } }> }; revision: number }
+  const templateProjectId = encodeURIComponent(template.project_id || 'default')
+  try {
+    expect(template.revision).toBe(1)
+    expect(template.definition.blocks.find(block => block.block === 'card.timeline')?.view?.window).toEqual({ mode: 'full' })
+    await expect(builder.getByText(/zoomed window was saved as the full run/)).toBeVisible()
 
-  // The run's draft was stored for the run, not for the template.
-  const draft = (await (await request.get(`/api/v1/tests/${first.testId}/report/draft`)).json()) as { revision: number; definition: { blocks: unknown[] } | null }
-  expect(draft.revision).toBeGreaterThan(0)
-  expect(draft.definition?.blocks.length).toBeGreaterThan(0)
-  await builder.getByRole('button', { name: 'Close', exact: true }).click()
+    // The run's draft was stored for the run, not for the template.
+    const draft = (await (await request.get(`/api/v1/tests/${first.testId}/report/draft`)).json()) as { revision: number; definition: { blocks: unknown[] } | null }
+    expect(draft.revision).toBeGreaterThan(0)
+    expect(draft.definition?.blocks.length).toBeGreaterThan(0)
+    await builder.getByRole('button', { name: 'Close', exact: true }).click()
 
-  // Run B: the template is offered under "Start from" and fills the outline.
-  await page.goto(`/#/report/${second.testId}?section=performance`)
-  builder = await openBuilder(page)
-  const start = builder.getByLabel('Start from')
-  await expect(start.locator('optgroup[label="This project’s templates"] option', { hasText: templateName })).toHaveCount(1)
-  page.once('dialog', dialog => void dialog.accept())
-  await start.selectOption({ label: templateName })
-  const confirm = page.getByRole('button', { name: 'Replace blocks', exact: true })
-  if (await confirm.isVisible().catch(() => false)) await confirm.click()
-  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(template.definition.blocks.length)
-  await expect(builder.getByRole('button', { name: `Update template “${templateName}”` })).toBeEnabled()
+    // Run B: the template is offered under "Start from" and fills the outline.
+    await page.goto(`/#/report/${second.testId}?section=performance`)
+    await expect(timeline.locator('[data-lane]').first()).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: 'Add Synchronized timeline to report', exact: true })).toBeVisible({ timeout: 30_000 })
+    builder = await openBuilder(page)
+    const start = builder.getByLabel('Start from')
+    await expect(start.locator('optgroup[label="This project’s templates"] option', { hasText: templateName })).toHaveCount(1)
+    await start.selectOption({ label: templateName })
+    const confirm = page.getByRole('button', { name: 'Replace blocks', exact: true })
+    await expect(confirm).toBeVisible()
+    await confirm.click()
+    await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(template.definition.blocks.length)
+    await expect(builder.getByRole('button', { name: `Update template “${templateName}”` })).toBeEnabled()
 
-  const composed = page.waitForResponse(response => response.url().includes(`/tests/${second.testId}/report/compose`) && response.request().method() === 'POST')
-  await builder.getByRole('button', { name: 'Preview', exact: true }).click()
-  const response = await composed
-  expect(response.status()).toBe(200)
-  const posted = response.request().postDataJSON() as { definition: { blocks: Array<{ block: string }> } }
-  expect(posted.definition.blocks.map(block => block.block)).toEqual(template.definition.blocks.map(block => block.block))
+    const composed = page.waitForResponse(response => response.url().includes(`/tests/${second.testId}/report/compose`) && response.request().method() === 'POST')
+    await builder.getByRole('button', { name: 'Preview', exact: true }).click()
+    const response = await composed
+    expect(response.status()).toBe(200)
+    const posted = response.request().postDataJSON() as { definition: { blocks: Array<{ block: string }> } }
+    expect(posted.definition.blocks.map(block => block.block)).toEqual(template.definition.blocks.map(block => block.block))
 
-  // The template renders by id on the run's report route as well.
-  const byId = await request.get(`/api/v1/tests/${second.testId}/report?definition=${template.definition.id}`)
-  expect(byId.status()).toBe(200)
-
-  // Clean up so reruns stay under the project's template limit.
-  expect((await request.delete(`/api/v1/reports/definitions/${template.definition.id}?project_id=default&revision=${template.revision}`)).ok()).toBeTruthy()
+    // The template renders by id on the run's report route as well.
+    const byId = await request.get(`/api/v1/tests/${second.testId}/report?definition=${template.definition.id}`)
+    expect(byId.status()).toBe(200)
+  } finally {
+    // Clean up so reruns stay under the project's template limit even if an assertion fails.
+    expect((await request.delete(`/api/v1/reports/definitions/${template.definition.id}?project_id=${templateProjectId}&revision=${template.revision}`)).ok()).toBeTruthy()
+  }
 })

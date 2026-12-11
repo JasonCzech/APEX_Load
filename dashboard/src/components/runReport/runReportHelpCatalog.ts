@@ -199,7 +199,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Reports',
     title: 'Report builder',
     summary:
-      'Build a report from the cards you looked at, with the views you set, beside the server’s own sections and your commentary. Open it from Export report › Build a report; Preview shows exactly what every download contains.',
+      'Build a report from the cards you looked at, with the views you set, beside the server’s own sections and your commentary. Open it from Report draft on the toolbar or Export report › Build a report; Preview shows exactly what every download contains.',
     points: [
       'Start from Exactly what I see (the cards with data in this section), a built-in Executive, Engineer or Audit report, or one of this project’s templates.',
       'Reorder, hide, retitle and annotate blocks in the outline; a block’s note prints under it. A report holds at most 40 blocks.',
@@ -216,11 +216,12 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Reports',
     title: 'Add to report',
     summary:
-      'Adds the card, with its current time window, transactions, graphs, sort and filter, to this run’s report draft. Open the builder from Export report › Build a report to arrange it.',
+      'Opens a dialog to save the card, with its captured time window, transactions, graphs, sort and filter, into this run’s working report draft alongside your block title, analyst note, placement and optional curated finding.',
     points: [
-      'Each run has one draft shared by its editors, saved automatically; if someone else saved first, the builder offers Reload draft or Overwrite with mine.',
-      'A draft keeps a zoomed time window exactly; a template keeps the full run or steady state only.',
-      'On the Audit base every card is drawn from its server section, so the control is not offered.',
+      'The dialog names this run’s working report draft, lets you name the draft or choose the Executive or Engineer audience base, and summarizes the exact view state being captured.',
+      'Give the artifact a custom block title and an analyst note (printed under the block in HTML, PDF and Word, and in the block’s speaker notes in PowerPoint), choose where to place or replace it, or also record it as a curated report finding.',
+      'Cards already in the working report show In draft, and Report draft on the toolbar shows the live block count and opens the Report builder directly.',
+      'Each run has one draft shared by its editors, saved automatically; a draft keeps a zoomed time window exactly, while a template keeps the full run or steady state only. On the Audit base every card is drawn from its server section, so the control is not offered.',
     ],
     docsHref: REPORT_BUILDER_GUIDE,
     docsLabel: 'Open report builder guide',

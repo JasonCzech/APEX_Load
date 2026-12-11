@@ -24,7 +24,8 @@ import RunOutcomeSummary, { RunMetricPopulations } from './RunOutcomeSummary'
 import { defaultReportPopulation, reportPopulationActions, reportPopulationOverview, populationLabels, type MetricPopulation } from './runReport/reportPresentation'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
-import { useReportDraftPersistence } from './runReport/blocks/draftStore'
+import type { CapturedViewFilterContext } from './runReport/blocks/describeCapturedView'
+import { useReportDraft, useReportDraftPersistence } from './runReport/blocks/draftStore'
 import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
 import type { BlockContext, CardBlockId } from './runReport/blocks/types'
 import type { CardFrame } from './runReport/blocks/cardFrame'
@@ -387,6 +388,7 @@ export default function RunReportPage({
   const canSignOff = canSaveReport
   const reviewLabel = reviewDrawerLabel(canSignOff)
   useReportDraftPersistence(testId, canSaveReport, { reread: true })
+  const reportDraft = useReportDraft(testId, activeLens)
   const resolvedStatus = test ? resolveTestStatus(test, statusOverride ? { [test.id]: statusOverride } : {}) : ''
   const completed = isCompletedTestStatus(resolvedStatus)
   const archivedTest = useMemo(() => archiveReadyTest(test, resolvedStatus), [resolvedStatus, test])
@@ -1039,6 +1041,10 @@ export default function RunReportPage({
     selectedItems.length > 0 && archiveModel.selectedArchiveAction && !selectedItems.includes(archiveModel.selectedArchiveAction)
       ? ''
       : (scopedArchiveActionEntries.some(([name]) => name === archiveModel.selectedArchiveAction) ? archiveModel.selectedArchiveAction : '')
+  const scopedSelectedAnatomyAction =
+    selectedItems.length > 0 && archiveModel.selectedArchiveAction && !selectedItems.includes(archiveModel.selectedArchiveAction)
+      ? ''
+      : archiveModel.selectedArchiveAction
   const scopedTransactionCollapse = useMemo(() => collapseTransactions(scopedReport), [scopedReport])
   const pageCollapse = collapsingTransactions ? scopedTransactionCollapse : undefined
 
@@ -1424,6 +1430,10 @@ export default function RunReportPage({
   const [pendingFocus, setPendingFocus] = useState('')
   const [iterationTarget, setIterationTarget] = useState<IterationReplayTarget | null>(null)
   const [exemplarFilterName, setExemplarFilterName] = useState('')
+  const scopedExemplarFilterName =
+    selectedItems.length > 0 && exemplarFilterName && !selectedItems.includes(exemplarFilterName)
+      ? ''
+      : exemplarFilterName
   // The Events card's source; null until the reader or a link chooses one.
   const [eventsSourceChoice, setEventsSourceChoice] = useState<EventSource | null>(null)
   const [areaPanel, setAreaPanel] = useState<HTMLElement | null>(null)
@@ -1805,7 +1815,7 @@ export default function RunReportPage({
     findingsNotEvaluated,
     distributionPopulation,
     rootCause,
-    selectedTransaction: archiveModel.selectedArchiveAction || undefined,
+    selectedTransaction: scopedSelectedAnatomyAction || undefined,
     reportLens: activeLens,
     test,
     manifest: manifestModel.manifest,
@@ -1853,22 +1863,63 @@ export default function RunReportPage({
     // The Filters rail's selection: the card names one item, or merges more.
     'card.latency_distribution': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, tx: viewStateRef.current.tx, mode: latencyModeRef.current }),
     'card.scalability': () => ({ mode: scalabilityModeRef.current }),
-    'card.anatomy_stack': () => ({ selected: archiveModel.selectedArchiveAction || undefined }),
-    'card.time_anatomy': () => ({ selected: archiveModel.selectedArchiveAction || undefined }),
+    'card.anatomy_stack': () => ({ selected: scopedSelectedAnatomyAction || undefined }),
+    'card.time_anatomy': () => ({ selected: scopedSelectedAnatomyAction || undefined }),
     'card.phases_timeline': () => viewStateRef.current,
     'card.errors_timeline': () => viewStateRef.current,
     'card.infrastructure_timeline': () => ({ ...viewStateRef.current, graphs: infrastructureGraphsRef.current }),
     // As the card is handed them: the Events filter's one name, else the rail's selection.
-    'card.exemplar_scatter': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, name: exemplarFilterName || undefined, names: !exemplarFilterName && viewStateRef.current.tx?.length ? viewStateRef.current.tx : undefined }),
+    'card.exemplar_scatter': () => {
+      const tx = viewStateRef.current.tx
+      const scopedName = tx?.length && exemplarFilterName && !tx.includes(exemplarFilterName) ? '' : exemplarFilterName
+      return {
+        from: viewStateRef.current.from,
+        to: viewStateRef.current.to,
+        name: scopedName || undefined,
+        names: !scopedName && tx?.length ? tx : undefined,
+      }
+    },
     'card.exemplars': () => exemplarsViewRef.current,
   }
+  const addToReportFilterContext: CapturedViewFilterContext = {
+    populationLabel,
+    selectedItems: selectedItems.map(name => catalogItems.find(item => item.name === name)?.displayName || name),
+    selectedItemKeys: selectedItems,
+    vusersMin: viewState.vusersMin,
+    vusersMax: viewState.vusersMax,
+    groups: selectionGroups.groups,
+    windowFromMs: viewState.from,
+    windowToMs: viewState.to,
+  }
+  const handleAnnotationsSaved = (saved: ReportAnnotations, profile: ReportLens) => {
+    if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
+    // The page shows its own audience's commentary.
+    if (profile === activeLens) {
+      setAnnotations(saved)
+      return
+    }
+    // The analyst assessment is shared by every audience: one saved under
+    // another audience is the page's too, and a later save from the drawer
+    // must expect its new revision.
+    setAnnotations(current => (current ? sharedVerdictFrom(current, saved) : current))
+  }
+  const draftBlockCount = reportDraft.definition.blocks.length
+  const draftDisplayTitle = reportDraft.definition.name.trim()
+    ? `“${reportDraft.definition.name.trim()}” (${REPORT_LENS_LABELS[reportDraft.definition.base_profile]} base)`
+    : `${REPORT_LENS_LABELS[reportDraft.definition.base_profile]} report draft`
   /** A card in its "Add to report" frame (EX3.5, EX6.1); `unavailable` adds to the card's own rule. */
   const frameCard: CardFrame = (block, node, options) => (
     <ReportBlockFrame
       testId={testId}
+      testName={test.name || test.id}
       block={block}
       label={CARD_LABELS[block]}
       base={activeLens}
+      canSave={canSaveReport}
+      population={annotationPopulation ?? undefined}
+      filterContext={addToReportFilterContext}
+      onOpenBuilder={openReportBuilder}
+      onAnnotationsSaved={handleAnnotationsSaved}
       unavailable={!report || Boolean(cardUnavailable[block]) || Boolean(options?.unavailable)}
       getView={options?.getView ?? cardView[block]}
     >
@@ -1986,6 +2037,20 @@ export default function RunReportPage({
               >
                 Export report
               </button>
+              {hasArchive && (
+                <button
+                  className="btn btn-secondary btn-sm"
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={showBuilder}
+                  data-help-topic="report-builder"
+                  data-testid="run-report-draft-button"
+                  title={`Open report builder · ${draftDisplayTitle} (${draftBlockCount} ${draftBlockCount === 1 ? 'block' : 'blocks'})`}
+                  onClick={openReportBuilder}
+                >
+                  {draftBlockCount > 0 ? `Report draft (${draftBlockCount})` : 'Report draft'}
+                </button>
+              )}
               {hasArchive && (
                 <button className="btn btn-secondary btn-sm" type="button" aria-haspopup="dialog" aria-expanded={showReview} onClick={() => setShowReview(true)}>
                   {reviewLabel}
@@ -2297,47 +2362,36 @@ export default function RunReportPage({
 
             {area === 'Performance' && hasArchive && (
               <>
-                {report && (
-                  <ReportBlockFrame testId={testId} block="card.kpi_scorecard" label="KPI scorecard" base={activeLens} unavailable={kpis.length === 0}>
-                    <RunReportKpiScorecard kpis={kpis} />
-                  </ReportBlockFrame>
-                )}
+                {report && frameCard('card.kpi_scorecard', <RunReportKpiScorecard kpis={kpis} />)}
                 <div data-timeline="performance">
-                <ReportBlockFrame
-                  testId={testId}
-                  block="card.timeline"
-                  label="Synchronized timeline"
-                  base={activeLens}
-                  unavailable={!report || timelineHistory.length === 0}
-                  getView={() => viewStateRef.current}
-                >
-                <SynchronizedTimeline
-                  startedAt={test.started_at}
-                  key={testId}
-                  runId={testId}
-                  baselineId={primaryCompareId}
-                  data={timelineHistory}
-                  annotations={timelineAnnotations}
-                  overlays={timelineOverlays}
-                  onOverlaySelect={selectTimelineOverlay}
-                  goalConfig={goalConfig}
-                  slaPoliciesByGroup={slaPoliciesByGroup}
-                  slaResults={report?.transaction_response_time_sla_results}
-                  loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
-                  error={archiveSummaryError || archiveResourceError}
-                  showBaseline={timelineShowsBaseline}
-                  countBasis={timelineBasis}
-                  breachWindows={reportBreachWindows?.raw}
-                  viewState={viewState}
-                  onViewStateChange={changeViewState}
-                  hideWindowControls
-                  filterTransactions={timelineFilterTransactions}
-                  filterGroups={timelineFilterGroups}
-                  filterIsSubset={timelineFilterIsSubset}
-                  timeAxis={timeFormat}
-                  onTimeAxisChange={setTimeFormat}
-                />
-                </ReportBlockFrame>
+                  {frameCard('card.timeline', (
+                    <SynchronizedTimeline
+                      startedAt={test.started_at}
+                      key={testId}
+                      runId={testId}
+                      baselineId={primaryCompareId}
+                      data={timelineHistory}
+                      annotations={timelineAnnotations}
+                      overlays={timelineOverlays}
+                      onOverlaySelect={selectTimelineOverlay}
+                      goalConfig={goalConfig}
+                      slaPoliciesByGroup={slaPoliciesByGroup}
+                      slaResults={report?.transaction_response_time_sla_results}
+                      loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
+                      error={archiveSummaryError || archiveResourceError}
+                      showBaseline={timelineShowsBaseline}
+                      countBasis={timelineBasis}
+                      breachWindows={reportBreachWindows?.raw}
+                      viewState={viewState}
+                      onViewStateChange={changeViewState}
+                      hideWindowControls
+                      filterTransactions={timelineFilterTransactions}
+                      filterGroups={timelineFilterGroups}
+                      filterIsSubset={timelineFilterIsSubset}
+                      timeAxis={timeFormat}
+                      onTimeAxisChange={setTimeFormat}
+                    />
+                  ))}
                 </div>
                 {/* PT2.7: follows the global 1:N item scope, time window, and VUsers range. */}
                 {report && <div data-help-topic="latency-distribution">
@@ -2380,14 +2434,7 @@ export default function RunReportPage({
                     onModeChange={mode => { latencyModeRef.current = mode }}
                   />)}
                 </div>}
-                <ReportBlockFrame
-                  testId={testId}
-                  block="card.sla_scoreboard"
-                  label="SLA scoreboard"
-                  base={activeLens}
-                  unavailable={!report}
-                  getView={() => viewStateRef.current}
-                >
+                {frameCard('card.sla_scoreboard', (
                     <TransactionSlaScoreboard
                       rows={scoreboardRows}
                       actionsStats={reportPopulationActions(report, population) ?? undefined}
@@ -2411,7 +2458,7 @@ export default function RunReportPage({
                         setExemplarFilterName(name)
                       }}
                     />
-                </ReportBlockFrame>
+                ))}
                 <MetricSlaScoreboard
                   key={`metric-slas-${testId}`}
                   results={metricSlaResults}
@@ -2489,7 +2536,7 @@ export default function RunReportPage({
                       timeAnatomy={report?.time_anatomy}
                       networkPhases={report?.network_phases}
                       collapsed={chartCollapse}
-                      selected={archiveModel.selectedArchiveAction || undefined}
+                      selected={scopedSelectedAnatomyAction || undefined}
                       onSelect={name => selectActionInPopulation('transaction', name, '', 'time')}
                     />)}
                   </div>
@@ -2498,7 +2545,7 @@ export default function RunReportPage({
                   <TransactionTimeAnatomy
                     testId={testId}
                     anatomy={report.time_anatomy}
-                    selectedName={archiveModel.selectedArchiveAction}
+                    selectedName={scopedSelectedAnatomyAction}
                     lens={activeLens}
                     hideInlineRowPane={!rightRailCollapsed}
                     onSelectName={name => selectActionInPopulation('transaction', name, '', 'time')}
@@ -2581,8 +2628,8 @@ export default function RunReportPage({
                   {frameCard('card.exemplar_scatter', <ExemplarScatter
                     testId={testId}
                     population={population}
-                    name={exemplarFilterName || undefined}
-                    names={!exemplarFilterName && selectedItems.length > 0 ? selectedItems : undefined}
+                    name={scopedExemplarFilterName || undefined}
+                    names={!scopedExemplarFilterName && selectedItems.length > 0 ? selectedItems : undefined}
                     from={eventWindow?.from}
                     to={eventWindow?.to}
                     vusersMin={viewState.vusersMin}
@@ -3164,18 +3211,7 @@ export default function RunReportPage({
             getContext={blockContext}
             canSave={canSaveReport}
             canEditAssessment={canSignOff}
-            onAnnotationsSaved={(saved, profile) => {
-              if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
-              // The page shows its own audience's commentary.
-              if (profile === activeLens) {
-                setAnnotations(saved)
-                return
-              }
-              // The analyst assessment is shared by every audience: one saved
-              // under another audience is the page's too, and a later save
-              // from the drawer must expect its new revision.
-              setAnnotations(current => current ? sharedVerdictFrom(current, saved) : current)
-            }}
+            onAnnotationsSaved={handleAnnotationsSaved}
             onClose={() => { setShowBuilder(false); setBuilderCommentaryLens(undefined) }}
           />
         </Suspense>
