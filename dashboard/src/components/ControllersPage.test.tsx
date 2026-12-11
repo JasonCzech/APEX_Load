@@ -166,6 +166,49 @@ describe('ControllersPage', () => {
     expect(getControllerInstancesMock).toHaveBeenCalledTimes(2)
   })
 
+  it('labels a recovering worker and counts it in the summary', async () => {
+    getControllerInstancesMock.mockResolvedValueOnce({
+      generated_at: '2026-12-11T10:00:00Z',
+      controllers: [
+        {
+          id: 'ctrl-primary',
+          internal_addr: '10.0.0.10:8080',
+          build_version: '2.5.0',
+          build_commit: 'abcdef123456',
+          execution_slot: 0,
+          state: 'accepting',
+          wrapping_key_status: 'healthy',
+          load_score: 0.2,
+          started_at: '2026-12-11T09:00:00Z',
+          heartbeat_at: '2026-12-11T09:59:58Z',
+          expires_at: '2026-12-11T10:00:18Z',
+        },
+        {
+          id: 'ctrl-worker-1',
+          internal_addr: '10.0.0.11:8080',
+          build_version: '2.5.0',
+          build_commit: 'abcdef123456',
+          execution_slot: 1,
+          state: 'recovering',
+          wrapping_key_status: 'healthy',
+          load_score: 0.01,
+          started_at: '2026-12-11T09:01:00Z',
+          heartbeat_at: '2026-12-11T09:59:59Z',
+          expires_at: '2026-12-11T10:00:19Z',
+        },
+      ],
+    })
+
+    act(() => {
+      root.render(<ControllersPage canManage />)
+    })
+    await flushEffects()
+
+    const text = container.textContent ?? ''
+    expect(text).toContain('Recovering')
+    expect(text).toMatch(/2 live controllers \(1 primary, 1 worker, 0 standby, 1 recovering\)/i)
+  })
+
   it('surfaces load errors cleanly without crashing', async () => {
     getControllerInstancesMock.mockRejectedValueOnce(new Error('permission denied'))
     act(() => {

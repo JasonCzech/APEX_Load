@@ -131,4 +131,29 @@ describe('ComputeInfrastructureCard', () => {
     })
     expect(container.querySelector('textarea')).toBeNull()
   })
+  it('keeps each Terraform target\'s execution slot when importing the manifest', async () => {
+    computeApi.createCloudConnection.mockResolvedValue({ id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', status: 'active', created_at: '', updated_at: '' })
+    computeApi.createExecutionTarget.mockResolvedValue({ id: 'apex-ecs-generators', name: 'apex-ecs-generators' })
+    await act(async () => root.render(<ComputeInfrastructureCard canManage />))
+    await flush()
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)!
+    await act(async () => button('Import Terraform Manifest').click())
+    const textarea = container.querySelector('textarea')!
+    await act(async () => {
+      const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+      proto?.set?.call(textarea, JSON.stringify({
+        cloud_connection: { id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', aws_region: 'us-east-1', status: 'active' },
+        execution_targets: [{
+          id: 'apex-ecs-generators', name: 'apex-ecs-generators', kind: 'aws_ecs_fargate', connectivity_mode: 'direct',
+          standing_owner: 'apex', burst_owner: 'apex', archive_mode: 'controller_pull', status: 'active', execution_slot: 2,
+          aws_ecs_fargate: { cluster: 'apex', warm_service: 'apex-gen', expected_task_role_arn: 'arn:aws:iam::123456789012:role/gen' },
+        }],
+      }))
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button('Import').click())
+    await flush()
+    expect(computeApi.createExecutionTarget).toHaveBeenCalledTimes(1)
+    expect(computeApi.createExecutionTarget.mock.calls[0][0]).toMatchObject({ id: 'apex-ecs-generators', execution_slot: 2, cloud_connection_id: 'apex-aws' })
+  })
 })

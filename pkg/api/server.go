@@ -235,6 +235,10 @@ type Server struct {
 	slotTargetBindSeq                 atomic.Uint64
 	slotTargetClearSeq                uint64
 	slotTargetAppliedSeqs             map[int]uint64
+	slotTargetAppliedFailures         map[int]error
+	slotTargetBindHealth              slotTargetBindHealth
+	slotTargetOverlapLog              slotTargetOverlapLog
+	placementSweepBindLog             placementSweepBindLog
 	slotPartitionFlightMu             sync.Mutex
 	slotPartitionFlights              map[int]chan struct{}
 	generatorNames                    generatorNameCache
@@ -403,11 +407,15 @@ type Server struct {
 	// executionLeaseView shares the bounded lease-row read behind the
 	// execution-readiness holder and the lease metrics (HA-13).
 	executionLeaseView executionLeaseObserver
-	// executionRecoveryGiveUp and executionRecoveryStep are private fixture
-	// seams; production leaves them zero (executionRecoveryGiveUpAfter and
-	// runExecutionRecoverySteps).
-	executionRecoveryGiveUp time.Duration
-	executionRecoveryStep   func() error
+	// executionRecoveryGiveUp, executionRecoveryUnverifiedGiveUp,
+	// executionRecoveryUnverifiedRunFailAfter and executionRecoveryStep are
+	// private fixture seams; production leaves them zero
+	// (executionRecoveryGiveUpAfter, executionRecoveryUnverifiedGiveUpAfter,
+	// slotTargetsUnverifiedRunFailAfter and runExecutionRecoverySteps).
+	executionRecoveryGiveUp                 time.Duration
+	executionRecoveryUnverifiedGiveUp       time.Duration
+	executionRecoveryUnverifiedRunFailAfter time.Duration
+	executionRecoveryStep                   func() error
 	// staticFS is the dashboard asset filesystem probed by readiness checks.
 	// It defaults to the compile-time embedded StaticFS; tests override it so
 	// the readiness suite does not depend on a prior `npm run build`.
@@ -1151,6 +1159,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
 		s.generatorDiscovery.shouldRun = runner.holdsExecutionLeadership
+		s.generatorDiscovery.vetAdded = s.vetDiscoveredSlotTargets
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)

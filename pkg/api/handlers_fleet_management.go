@@ -138,9 +138,14 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	// Fenced by the Primary term only under scale-out (like execution
+	// targets). With scale-out off, every fleet mutation here (pool create,
+	// update and delete, generator metadata patch and delete, provisioning
+	// request create) takes no lease-row lock, as before scale-out existed
+	// (invariant 9); the follower check above still answers 503.
 	if fencedCreator, supported := s.store.(interface {
 		CreateFleetPoolWithMembersIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember) (bool, error)
-	}); supported && s.runner != nil && s.runner.durableExecutionFence {
+	}); supported && s.scaleOutPrimaryFencingEnabled() {
 		term, termErr := s.runner.captureExecutionLeaseTerm()
 		if termErr != nil {
 			s.slotTopologyMu.Unlock()
@@ -430,7 +435,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		)
 		if fencedUpdater, ok := s.store.(interface {
 			UpdateFleetPoolIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time) (bool, bool, error)
-		}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		}); ok && s.scaleOutPrimaryFencingEnabled() {
 			term, termErr := s.runner.captureExecutionLeaseTerm()
 			if termErr != nil {
 				s.slotTopologyMu.Unlock()
@@ -500,7 +505,7 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 	oldPool, _ = s.store.GetFleetPool(id)
 	if fencedDeleter, ok := s.store.(interface {
 		DeleteFleetPoolIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
 		term, termErr := s.runner.captureExecutionLeaseTerm()
 		if termErr != nil {
 			notLeader = true
@@ -715,7 +720,7 @@ func (s *Server) patchGeneratorMetadataFenced(generatorID string, patch storage.
 	if s == nil || s.store == nil {
 		return nil, errors.New("storage is not configured")
 	}
-	if s.runner != nil && s.runner.durableExecutionFence {
+	if s.scaleOutPrimaryFencingEnabled() {
 		if fenced, ok := s.store.(interface {
 			PatchGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string, patch storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error)
 		}); ok {
@@ -992,7 +997,7 @@ func (s *Server) handleDeleteGeneratorMetadata(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	if s.runner != nil && s.runner.durableExecutionFence {
+	if s.scaleOutPrimaryFencingEnabled() {
 		if fencedDeleter, ok := s.store.(interface {
 			DeleteGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string) (bool, error)
 		}); ok {
@@ -1298,7 +1303,7 @@ func writeProvisioningCreateError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) createProvisioningRequest(req *storage.ProvisioningRequest) error {
-	if s.runner != nil && s.runner.durableExecutionFence {
+	if s.scaleOutPrimaryFencingEnabled() {
 		if fencedCAS, ok := s.store.(interface {
 			CreateProvisioningRequestIfAbsentIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, req *storage.ProvisioningRequest) (bool, bool, error)
 		}); ok {

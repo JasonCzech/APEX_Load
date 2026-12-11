@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -39,16 +38,21 @@ const (
 )
 
 // reverseEnrollmentRejectionIsPermanent reports whether a gateway HTTP status
-// means retrying cannot succeed. Rate limiting (429), request timeouts (408),
-// and slot-ownership conflicts (409 wrong_execution_slot across live Q3 rebinds)
-// are transient: retrying reaches or follows the owning slot.
-func reverseEnrollmentRejectionIsPermanent(status int) bool {
+// means retrying cannot succeed. Rate limiting (429) and request timeouts
+// (408) are transient. A 409 is transient only as a slot-ownership redirect
+// (code wrong_execution_slot, across live Q3 rebinds under scale-out):
+// retrying reaches or follows the owning slot. Every other 409, such as
+// ambiguous fleet-pool ownership, needs an administrator and ends the
+// connector as before scale-out existed.
+func reverseEnrollmentRejectionIsPermanent(status int, conflictCode string) bool {
 	if status < 400 || status >= 500 {
 		return false
 	}
 	switch status {
-	case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
 		return false
+	case http.StatusConflict:
+		return conflictCode != reverseWrongExecutionSlotCode
 	}
 	return true
 }
@@ -145,11 +149,14 @@ type reverseGatewayConflictHint struct {
 	ExecutionSlot *int   `json:"execution_slot"`
 }
 
+// reverseWrongExecutionSlotCode is the gateway's 409 code for a connector that
+// dialed a controller slot that does not own its execution target; the body
+// names the slot to dial.
+const reverseWrongExecutionSlotCode = "wrong_execution_slot"
+
 // reverseAmbiguousOwnershipCode is the gateway's 409 code for an execution
 // target whose generators belong to more than one fleet pool. Only an
-// administrator can resolve it, so the connector logs an error and retries at
-// the maximum backoff (it never exits: like every other 409 before, the
-// generator joins on its own once the pools are fixed).
+// administrator can resolve it, so the connector exits with that reason.
 const reverseAmbiguousOwnershipCode = "ambiguous_fleet_pool_ownership"
 
 // parseReverseConflict reads a 409 body's machine-readable code and, for
@@ -166,7 +173,7 @@ func parseReverseConflict(resp *http.Response) (code string, slot int, slotOK bo
 	if err := json.Unmarshal(body, &hint); err != nil {
 		return "", 0, false
 	}
-	if hint.Code != "wrong_execution_slot" || hint.ExecutionSlot == nil || *hint.ExecutionSlot < 0 {
+	if hint.Code != reverseWrongExecutionSlotCode || hint.ExecutionSlot == nil || *hint.ExecutionSlot < 0 {
 		return hint.Code, 0, false
 	}
 	return hint.Code, *hint.ExecutionSlot, true
@@ -183,7 +190,6 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 	}
 	backoff := reverseConnectInitialBackoff
 	slotOverride := config.ExecutionSlot
-	ambiguousOwnership := 0
 	for {
 		nonceBytes := make([]byte, 32)
 		if _, err := rand.Read(nonceBytes); err != nil {
@@ -218,10 +224,10 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 			sleepDelay = reverseConnectInitialBackoff
 		} else if response != nil {
 			redirected := false
-			ambiguous := false
+			conflictCode := ""
 			if response.StatusCode == http.StatusConflict {
 				code, hintedSlot, ok := parseReverseConflict(response)
-				ambiguous = code == reverseAmbiguousOwnershipCode
+				conflictCode = code
 				if ok {
 					changed := slotOverride == nil || *slotOverride != hintedSlot
 					next := hintedSlot
@@ -234,20 +240,14 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 				}
 			}
 			_ = response.Body.Close()
-			if reverseEnrollmentRejectionIsPermanent(response.StatusCode) {
+			if reverseEnrollmentRejectionIsPermanent(response.StatusCode, conflictCode) {
+				if conflictCode == reverseAmbiguousOwnershipCode {
+					return fmt.Errorf("reverse generator enrollment rejected with HTTP %d: execution target %q has generators in more than one fleet pool; an administrator must fix the pool membership", response.StatusCode, strings.TrimSpace(config.ExecutionTargetID))
+				}
 				return fmt.Errorf("reverse generator enrollment rejected with HTTP %d", response.StatusCode)
 			}
-			if ambiguous {
-				ambiguousOwnership++
-				slog.Error("reverse generator enrollment refused: the execution target's generators belong to more than one fleet pool; an administrator must fix the pool membership; retrying at the maximum backoff",
-					"execution_target_id", strings.TrimSpace(config.ExecutionTargetID), "attempt", ambiguousOwnership, "retry_in", reverseConnectMaxBackoff)
-				backoff = reverseConnectMaxBackoff
-				sleepDelay = reverseConnectMaxBackoff
-			} else {
-				ambiguousOwnership = 0
-				if !redirected {
-					backoff = min(backoff*2, reverseConnectMaxBackoff)
-				}
+			if !redirected {
+				backoff = min(backoff*2, reverseConnectMaxBackoff)
 			}
 		} else {
 			backoff = min(backoff*2, reverseConnectMaxBackoff)

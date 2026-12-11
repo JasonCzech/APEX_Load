@@ -112,7 +112,11 @@ type generatorDiscovery struct {
 	backend    *distributedExecutionBackend
 	interval   time.Duration
 	shouldRun  func() bool
-	wake       chan struct{}
+	// vetAdded, set under scale-out, returns which of the keys a pass on a
+	// worker slot would add to the applied fleet must be withheld
+	// (Server.vetDiscoveredSlotTargets, R5 M1). Called without mu held.
+	vetAdded func(slot int, added []string) map[string]struct{}
+	wake     chan struct{}
 
 	mu             sync.Mutex
 	generation     uint64
@@ -278,6 +282,70 @@ func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generat
 		}
 	} else {
 		d.lastApplied = ""
+	}
+	return true
+}
+
+// narrowForSlot narrows the partition in force for slot without replacing it
+// (a failing slot bind, SO-43): static entries whose canonical key is not in
+// keepStatic are removed and exclude joins the exclusion set. The fleet last
+// applied is filtered alike and the backend narrowed at once, since an
+// incomplete DNS round never shrinks it. exclusionComplete is the failing
+// partition's: the exclusions in force now include its own. No-op unless a
+// partition for slot is in force; reports whether the targets or exclusions
+// changed.
+func (d *generatorDiscovery) narrowForSlot(slot int, keepStatic, exclude map[string]struct{}, exclusionComplete bool) bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.configuredOnce || d.slot != slot {
+		return false
+	}
+	d.exclusionComplete = exclusionComplete
+	removed := make(map[string]struct{})
+	static := make([]string, 0, len(d.static))
+	for _, entry := range d.static {
+		key := canonicalGeneratorTargetKey(entry)
+		_, keep := keepStatic[key]
+		_, excluded := exclude[key]
+		if keep && !excluded {
+			static = append(static, entry)
+			continue
+		}
+		removed[key] = struct{}{}
+	}
+	disallowed := make(map[string]struct{}, len(d.disallowed)+len(exclude))
+	for key := range d.disallowed {
+		disallowed[key] = struct{}{}
+	}
+	for key := range exclude {
+		disallowed[key] = struct{}{}
+	}
+	if len(removed) == 0 && len(disallowed) == len(d.disallowed) {
+		return false
+	}
+	d.static, d.disallowed = static, disallowed
+	// An in-flight pass resolved the old configuration: discard its result.
+	d.generation++
+	drop := func(key string) bool {
+		_, isRemoved := removed[key]
+		_, isExcluded := disallowed[key]
+		return isRemoved || isExcluded
+	}
+	if d.lastApplied != "" {
+		var lines []string
+		for _, line := range strings.Split(d.lastApplied, "\n") {
+			if line != "" && !drop(canonicalGeneratorTargetKey(line)) {
+				lines = append(lines, line)
+			}
+		}
+		d.lastApplied = strings.Join(lines, "\n")
+		d.lastResolved = len(lines)
+	}
+	if d.backend != nil {
+		d.backend.narrowSlotTargets(slot, drop)
 	}
 	return true
 }
@@ -450,9 +518,62 @@ func (d *generatorDiscovery) runOnce(ctx context.Context) {
 	if applied == d.lastApplied {
 		return
 	}
+	if d.vetAdded != nil && d.slot > 0 {
+		if added := generatorTargetKeysAdded(targets, d.lastApplied); len(added) > 0 {
+			// The check reads the store and DNS, so it runs unlocked; a pass
+			// or reconfiguration in between makes this pass stale.
+			slot, prior, vet := d.slot, d.lastApplied, d.vetAdded
+			d.mu.Unlock()
+			withheld := vet(slot, added)
+			d.mu.Lock()
+			if gen != d.generation || d.slot != slot || d.lastApplied != prior || (d.shouldRun != nil && !d.shouldRun()) {
+				return
+			}
+			if len(withheld) > 0 {
+				kept := targets[:0:0]
+				for _, entry := range targets {
+					if _, drop := withheld[generatorTargetLineKey(entry)]; !drop {
+						kept = append(kept, entry)
+					}
+				}
+				targets = kept
+				applied = strings.Join(targets, "\n")
+				d.lastResolved = len(targets)
+				if applied == d.lastApplied {
+					return
+				}
+			}
+		}
+	}
 	d.backend.SetTargets(targets)
 	d.lastApplied = applied
 	slog.Info("generator fleet updated via DNS discovery", "targets", len(targets))
+}
+
+// generatorTargetLineKey is the canonical key of a target line
+// ("address|metadata").
+func generatorTargetLineKey(line string) string {
+	return canonicalGeneratorTargetKey(strings.TrimSpace(strings.SplitN(line, "|", 2)[0]))
+}
+
+// generatorTargetKeysAdded lists the keys of targets the applied fleet (its
+// lines joined by newlines) does not have.
+func generatorTargetKeysAdded(targets []string, applied string) []string {
+	prior := make(map[string]struct{})
+	for _, line := range strings.Split(applied, "\n") {
+		if key := generatorTargetLineKey(line); key != "" {
+			prior[key] = struct{}{}
+		}
+	}
+	var added []string
+	for _, entry := range targets {
+		key := generatorTargetLineKey(entry)
+		if _, had := prior[key]; key != "" && !had {
+			added = append(added, key)
+			prior[key] = struct{}{}
+		}
+	}
+	return added
 }
 
 func (d *generatorDiscovery) loop(ctx context.Context) {

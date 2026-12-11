@@ -707,8 +707,11 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 	if s == nil {
 		return false
 	}
-	if s.leadership != nil && !s.leadership.IsAdmitted() {
-		// Keep a newly acquired slot until startup adoption/recovery admission settles.
+	if s.leadership != nil && !s.leadership.IsAdmitted() && !s.executionRecovery.waitingWithRunsHeld() {
+		// Keep a newly acquired slot until startup adoption/recovery admission
+		// settles. A recovery that waits for slot 0's generator names after
+		// holding the slot's runs (R6 M1) is not work itself: the held runs
+		// are, below, so a drained or retired slot is released once they end.
 		return true
 	}
 	if s.hostedSessionCount() > 0 || s.hasLocalRetainedSessionWork() {
@@ -1609,44 +1612,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			openSlots = append(openSlots, slot)
 		}
 
-		allOpenAboveScaleOut := len(openSlots) > 0
-		allOpenAbovePlacement := len(openSlots) > 0
-		allOpenBelowScaleIn := len(openSlots) > 0
-		lowThreshold := settings.PlacementThreshold - settings.ReleaseHysteresis
-		knownOpenSlots := 0
-		for _, slot := range openSlots {
-			inst, present := liveBySlot[slot]
-			if !present {
-				allOpenAboveScaleOut = false
-				allOpenAbovePlacement = false
-				allOpenBelowScaleIn = false
-				break
-			}
-			if unknownLoadSlots[slot] {
-				// A live slot holder whose registry row is briefly stale (or
-				// a brand-new holder before its first heartbeat) must not
-				// clear the sustained-load trigger of the other open slots,
-				// nor read as idle and start a scale-in (SO-48). It may have
-				// room for placements, so it clears the placement trigger.
-				allOpenAbovePlacement = false
-				allOpenBelowScaleIn = false
-				continue
-			}
-			knownOpenSlots++
-			score := float64(inst.LoadScoreMilli) / 1000.0
-			if score < settings.ScaleOutThreshold {
-				allOpenAboveScaleOut = false
-			}
-			if score < settings.PlacementThreshold && strings.TrimSpace(inst.State) != "saturated" {
-				allOpenAbovePlacement = false
-			}
-			if score >= lowThreshold {
-				allOpenBelowScaleIn = false
-			}
-		}
-		if knownOpenSlots == 0 {
-			allOpenAboveScaleOut = false
-		}
+		allOpenAboveScaleOut, allOpenAbovePlacement, allOpenBelowScaleIn := openSlotLoadSignals(openSlots, liveBySlot, unknownLoadSlots, settings)
 
 		hasDueUnboundQueuedRun := s.hasDueUnboundQueuedRun(now)
 		s.scaleOutDemandMu.Lock()
@@ -2513,6 +2479,58 @@ func (s *Server) hasPendingControllerCapacityTest() bool {
 	return false
 }
 
+// openSlotLoadSignals reports whether every open slot's live controller is at
+// or above the scale-out threshold, at or above the placement threshold (or
+// saturated), and below the scale-in threshold. A slot with no live
+// controller clears all three.
+//
+// unknownLoadSlots are live slot holders whose registry row is briefly stale
+// (or a brand-new holder before its first heartbeat): such a holder must not
+// clear the sustained-load trigger of the other open slots, nor read as idle
+// and start a scale-in (SO-48). It may have room for placements, so it clears
+// the placement trigger.
+//
+// A recovering worker (controllerStateRecovering) refuses every grant, so its
+// load score says nothing about capacity: it neither holds off scale-out nor
+// counts toward scale-in (R7).
+//
+// The scale-out trigger needs at least one open slot whose load is known.
+func openSlotLoadSignals(openSlots []int, liveBySlot map[int]storage.ControllerInstanceRecord, unknownLoadSlots map[int]bool, settings ControllerScalingSettings) (aboveScaleOut, abovePlacement, belowScaleIn bool) {
+	aboveScaleOut, abovePlacement, belowScaleIn = len(openSlots) > 0, len(openSlots) > 0, len(openSlots) > 0
+	lowThreshold := settings.PlacementThreshold - settings.ReleaseHysteresis
+	knownOpenSlots := 0
+	for _, slot := range openSlots {
+		inst, present := liveBySlot[slot]
+		if !present {
+			return false, false, false
+		}
+		if unknownLoadSlots[slot] {
+			abovePlacement = false
+			belowScaleIn = false
+			continue
+		}
+		state := strings.TrimSpace(inst.State)
+		if state == controllerStateRecovering {
+			continue
+		}
+		knownOpenSlots++
+		score := float64(inst.LoadScoreMilli) / 1000.0
+		if score < settings.ScaleOutThreshold {
+			aboveScaleOut = false
+		}
+		if score < settings.PlacementThreshold && state != "saturated" {
+			abovePlacement = false
+		}
+		if score >= lowThreshold {
+			belowScaleIn = false
+		}
+	}
+	if knownOpenSlots == 0 {
+		aboveScaleOut = false
+	}
+	return aboveScaleOut, abovePlacement, belowScaleIn
+}
+
 func (s *Server) controllerLifecycleStateForMetrics() string {
 	if s == nil {
 		return "standby"
@@ -2533,6 +2551,10 @@ func (s *Server) controllerLifecycleStateForMetrics() string {
 	}
 	if slot != nil && *slot >= 1 && s.isSlotDrainingOrRetired(*slot) {
 		return "draining"
+	}
+	if slot != nil && *slot >= 1 && s.leadership != nil && !s.leadership.IsAdmitted() {
+		// As published to the controller registry (registerControllerInstanceOnce).
+		return controllerStateRecovering
 	}
 	return snap.State
 }

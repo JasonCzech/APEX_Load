@@ -286,8 +286,10 @@ func TestSO56PartitionExcludesOtherSlotsResolvedAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("partition 1: %v", err)
 	}
-	if len(worker.conflicts) == 0 {
-		t.Fatal("SO-56: slot 1 must report the overlap with slot 0's dns:// fleet as a configuration conflict")
+	// SO-43: slot 0 keeps the generator; slot 1 reports the overlap and
+	// refuses its member instead of failing its whole bind.
+	if len(worker.yieldConflicts) == 0 || len(worker.staticTargets) != 0 {
+		t.Fatalf("SO-56/SO-43: slot 1 must report the overlap with slot 0's dns:// fleet and refuse the member (yielded=%v static=%v)", worker.yieldConflicts, worker.staticTargets)
 	}
 	if err := srv.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		t.Fatalf("bind slot 0: %v", err)
@@ -901,16 +903,16 @@ func TestGeneratorNameCacheLastGoodIsCappedAndNeverConflicts(t *testing.T) {
 	srv.generatorDiscovery.resolver = resolver
 	srv.rawGeneratorTargets = []string{"gen-old.gen.svc:9090"}
 	srv.store = workerPoolStore(srv.store, "p-r23b", 1, "10.0.0.7:9090")
-	conflicts := func() int {
+	conflicts := func() (failing, reported int, static []string) {
 		t.Helper()
 		partition, err := srv.computeSlotTargetPartition(1)
 		if err != nil {
 			t.Fatalf("partition: %v", err)
 		}
-		return len(partition.conflicts)
+		return len(partition.conflicts), len(partition.yieldConflicts), partition.staticTargets
 	}
-	if conflicts() == 0 {
-		t.Fatal("control: a fresh overlap must be a conflict")
+	if failing, reported, _ := conflicts(); failing != 0 || reported == 0 {
+		t.Fatal("control: a fresh overlap with slot 0 must be reported, not failing (the worker refuses it)")
 	}
 	previousTTL := generatorNameCacheTTL
 	generatorNameCacheTTL = 0
@@ -918,10 +920,12 @@ func TestGeneratorNameCacheLastGoodIsCappedAndNeverConflicts(t *testing.T) {
 	resolver.mu.Lock()
 	resolver.fail = true
 	resolver.mu.Unlock()
-	_ = conflicts()
+	_, _, _ = conflicts()
 	waitForLookups(t, srv, resolver, 2)
-	if n := conflicts(); n != 0 {
-		t.Fatalf("R2-3: an address only a failing name still reports raised %d conflict(s)", n)
+	// R2-3 / round-4 H1: an address only slot 0's failing name still reports
+	// never fails a bind, but the worker still refuses it and reports it.
+	if failing, reported, static := conflicts(); failing != 0 || reported == 0 || len(static) != 0 {
+		t.Fatalf("stale overlap with slot 0: failing=%d reported=%d static=%v; want none failing, reported, the member refused", failing, reported, static)
 	}
 	partition, err := srv.computeSlotTargetPartition(0)
 	if err != nil {

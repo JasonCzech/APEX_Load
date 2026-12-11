@@ -3356,17 +3356,61 @@ func (s *Server) sweepGrantPlacementCycle(ctx context.Context, immediate bool) {
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
 	if ownSlot == 0 {
-		if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
-			slog.Warn("failed to refresh slot 0 generator targets during placement sweep", "error", err)
-		}
+		s.logPlacementSweepBind(0, s.bindAndValidateSlotGeneratorTargets(0))
 		s.sweepExpiredPrimaryGrants(ctx)
 		return
 	}
-	if err := s.bindAndValidateSlotGeneratorTargets(ownSlot); err != nil {
-		slog.Warn("failed to refresh worker slot generator targets during placement sweep", "slot", ownSlot, "error", err)
-	}
+	s.logPlacementSweepBind(ownSlot, s.bindAndValidateSlotGeneratorTargets(ownSlot))
 	s.resumeRetainedWorkerShakeoutOutcomes(ownSlot)
 	s.pollPendingWorkerGrants(ctx, ownSlot, immediate)
+}
+
+// placementSweepBindLog rate-limits the placement sweep's log of the slot's
+// generator target bind, which it repeats every second (R10 L2): a failure
+// is logged at once, then again only when its error changes or every
+// slotTargetOverlapLogEvery while it lasts, and the bind's recovery once.
+type placementSweepBindLog struct {
+	mu      sync.Mutex
+	failing map[int]placementSweepBindFailure
+}
+
+type placementSweepBindFailure struct {
+	msg string
+	at  time.Time
+}
+
+// note records the bind result for slot and reports whether to log it as a
+// failure (warn) or as the end of one (recovered).
+func (l *placementSweepBindLog) note(slot int, err error) (warn, recovered bool) {
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	last, failing := l.failing[slot]
+	if err == nil {
+		delete(l.failing, slot)
+		return false, failing
+	}
+	msg := err.Error()
+	if failing && last.msg == msg && now.Sub(last.at) < slotTargetOverlapLogEvery {
+		return false, false
+	}
+	if l.failing == nil {
+		l.failing = make(map[int]placementSweepBindFailure)
+	}
+	l.failing[slot] = placementSweepBindFailure{msg: msg, at: now}
+	return true, false
+}
+
+func (s *Server) logPlacementSweepBind(slot int, err error) {
+	warn, recovered := s.placementSweepBindLog.note(slot, err)
+	switch {
+	case warn && slot == 0:
+		slog.Warn("failed to refresh slot 0 generator targets during placement sweep", "error", err, "repeated_every", slotTargetOverlapLogEvery)
+	case warn:
+		slog.Warn("failed to refresh worker slot generator targets during placement sweep", "slot", slot, "error", err, "repeated_every", slotTargetOverlapLogEvery)
+	case recovered:
+		slog.Info("placement sweep generator target refresh succeeded again", "slot", slot)
+	}
 }
 
 type retainedWorkerShakeoutCandidate struct {

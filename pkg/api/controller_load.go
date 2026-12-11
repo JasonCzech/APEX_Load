@@ -30,6 +30,15 @@ const (
 	// precedes the registry upsert inside controllerHeartbeatTimeout.
 	controllerHeartbeatStateReadTimeout = time.Second
 	distributedFanoutGateCadenceMs      = 1000.0
+	// controllerStateRecovering is the published state of a worker slot's
+	// holder that is not admitted yet: neither placement nor session routing
+	// treats it as accepting.
+	controllerStateRecovering = "recovering"
+	// executionAdmissionClosedComponent is the internal load component (1) a
+	// worker slot's holder that is not admitted publishes in every state,
+	// draining included, so placement skips it whatever its state shows
+	// (R8 L5). publicLoadComponents drops it.
+	executionAdmissionClosedComponent = "execution_admission_closed"
 )
 
 type controllerInstanceStore interface {
@@ -679,6 +688,20 @@ func (s *Server) withFanoutHealthComponents(components map[string]float64) map[s
 	return out
 }
 
+// withAdmissionClosedComponent adds executionAdmissionClosedComponent to a
+// copy of components when closed.
+func withAdmissionClosedComponent(components map[string]float64, closed bool) map[string]float64 {
+	if !closed {
+		return components
+	}
+	out := make(map[string]float64, len(components)+1)
+	for k, v := range components {
+		out[k] = v
+	}
+	out[executionAdmissionClosedComponent] = 1
+	return out
+}
+
 func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 	if s == nil || s.store == nil {
 		return nil
@@ -703,10 +726,20 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		}
 	}
 	retiring := slot == nil && s.isRetiringController()
+	admissionClosed := slot != nil && *slot >= 1 && s.leadership != nil && !s.leadership.IsAdmitted()
 	if retiring {
 		snap.State = "retiring"
 	} else if slot != nil && *slot >= 1 && s.isSlotDrainingOrRetired(*slot) {
+		// Draining takes precedence over recovering (R7): the slot is on its
+		// way out either way. Placement still learns it is not admitted
+		// from executionAdmissionClosedComponent (R8 L5).
 		snap.State = "draining"
+	} else if admissionClosed {
+		// A worker slot's holder that is not admitted (acquisition recovery,
+		// for example while slot 0's generator names do not resolve) refuses
+		// every grant, so it must not look like placement capacity (R6 M1).
+		// Slot 0, and every controller with scale-out off, keeps its state.
+		snap.State = controllerStateRecovering
 	}
 	s.reconcileRetiringPodDeletionCost(ctx, retiring)
 	_, err := registry.UpsertControllerInstanceContext(ctx, storage.ControllerInstanceRecord{
@@ -719,7 +752,7 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		State:             snap.State,
 		WrappingKeyStatus: s.controllerWrappingKeyStatus(),
 		LoadScoreMilli:    int64(math.Round(snap.Score * 1000)),
-		LoadComponents:    s.heartbeatLoadComponents(s.withFanoutHealthComponents(snap.Components)),
+		LoadComponents:    withAdmissionClosedComponent(s.heartbeatLoadComponents(s.withFanoutHealthComponents(snap.Components)), admissionClosed),
 	}, controllerInstanceTTL)
 	if s.scaleOutEnabled && err == nil {
 		s.maybeReleaseRetiredWorkerSlot()

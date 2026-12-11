@@ -79,11 +79,15 @@ func (tr *TestRunner) holdInterruptedDistributedRun(test *ManagedTest, detail st
 // errInterruptedHoldDeferred means the hold's detail asked not to write now.
 var errInterruptedHoldDeferred = errors.New("the interrupted hold is written another way now")
 
+// interruptedHoldDetailMaxBytes bounds the detail a held run's stored reason
+// keeps ahead of interruptedDistributedStopReason.
+const interruptedHoldDetailMaxBytes = 1024
+
 // interruptedDistributedHoldMessage is the stored reason of a run held as
 // interrupted with detail.
 func interruptedDistributedHoldMessage(detail string) string {
 	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
-		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + "; " + interruptedDistributedStopReason
+		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), interruptedHoldDetailMaxBytes) + "; " + interruptedDistributedStopReason
 	}
 	return interruptedDistributedStopReason
 }
@@ -714,7 +718,8 @@ type resolveInterruptedRunRequest struct {
 // cannot all prove the run stopped (for example a generator that is gone for
 // good). It is audited and requires an explicit attestation.
 func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.isExecutionLeader() && !s.recoveringSlotHolderMayResolve(r.PathValue("id")) {
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	var request resolveInterruptedRunRequest
@@ -795,6 +800,32 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 	s.recordAuditEvent(r, "test.interrupted_run.resolve", "success", "test", id, projectID, map[string]any{"note_present": strings.TrimSpace(request.Note) != "", "evacuation": evacuation})
 	got, _ := s.runner.GetTest(id)
 	writeJSON(w, http.StatusOK, maskManagedTest(got))
+}
+
+// recoveringSlotHolderMayResolve reports whether this replica, which holds
+// its slot's lease while acquisition recovery waits for slot 0's generator
+// names, may take an operator attestation for idOrRef (R7 M-a): only for a run
+// of its own slot that such a recovery held (slotTargetsUnverifiedHoldPhrase).
+// The run cannot get stop proof until the names resolve, and owner routing
+// sends its attestation here, so refusing it would leave the operator no way
+// out. Any other request waits for admission, as does every request to slot
+// 0 and with scale-out off (R8 L3).
+func (s *Server) recoveringSlotHolderMayResolve(idOrRef string) bool {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil || s.leadership == nil || !s.leadership.IsLeader() || s.leadership.IsAdmitted() {
+		return false
+	}
+	if active, _, _ := s.executionRecovery.snapshot(); !active {
+		return false
+	}
+	slot := s.runner.runnerExecutionSlot()
+	if slot < 1 {
+		return false
+	}
+	s.runner.mu.RLock()
+	defer s.runner.mu.RUnlock()
+	test := s.runner.tests[s.runner.resolveRefKeyLocked(strings.TrimSpace(idOrRef))]
+	return test != nil && test.executionSlot == slot && interruptedDistributedRunLocked(test) &&
+		!interruptedEvacuationAwaitingProofLocked(test) && strings.Contains(test.Error, slotTargetsUnverifiedHoldPhrase)
 }
 
 var executionRecoveryAPIRouteCatalog = apiRouteCatalog{

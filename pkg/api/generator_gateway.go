@@ -217,9 +217,10 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	}
 	poolID, err := s.dynamicPoolForExecutionTarget(targetID)
 	if errors.Is(err, errAmbiguousFleetPoolOwnership) {
-		// A machine-readable code: the connector logs an error and keeps
-		// retrying at its maximum backoff until an administrator fixes the
-		// pools (unlike a wrong-slot redirect, also a 409, which it follows).
+		// A machine-readable code: the connector ends with an error naming
+		// the cause, as before scale-out, since only an administrator can fix
+		// the pools (unlike a wrong-slot redirect, also a 409, which it
+		// follows and retries).
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{"error":"generator enrollment target has ambiguous fleet-pool ownership","code":"ambiguous_fleet_pool_ownership"}` + "\n"))

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -118,8 +119,13 @@ func TestR5PostgresQ3FixedModeRebindAndSO43DBPoolQuarantine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("computeSlotTargetPartition(1): %v", err)
 	}
-	if len(part1.conflicts) == 0 {
-		t.Fatal("SO-43: expected worker slot 1 partition to report conflict against slot 0 env target")
+	// The worker refuses the overlapping member (reported, not failing its
+	// bind) and excludes it.
+	if len(part1.conflicts) != 0 || len(part1.yieldConflicts) == 0 || slices.Contains(part1.staticTargets, "10.73.0.5:9090") {
+		t.Fatalf("SO-43: worker slot 1 partition conflicts=%v reported=%v static=%v; want the overlap with slot 0's env target reported and the member refused", part1.conflicts, part1.yieldConflicts, part1.staticTargets)
+	}
+	if _, excluded := part1.otherSlotAddresses["10.73.0.5:9090"]; !excluded {
+		t.Fatal("SO-43: worker slot 1 must exclude slot 0's 10.73.0.5:9090")
 	}
 
 	// SO-30 H2: Primary (slot 0) handles POST/PATCH/DELETE notes over HTTP on a vacant

@@ -94,6 +94,8 @@ export interface ExecutionTarget {
   standing_owner: 'apex' | 'external'
   burst_owner: 'apex' | 'disabled'
   archive_mode: 'controller_pull' | 'object_direct'
+  /** Controller execution slot that owns this target (scale-out); omitted keeps the stored slot. */
+  execution_slot?: number
   enrollment_token?: string
   enrollment_token_configured: boolean
   enrollment_token_expires_at?: string

@@ -169,8 +169,13 @@ func TestR5SO21MemberSlotValidationAndSO43AsymmetricQuarantine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("computeSlotTargetPartition(1): %v", err)
 	}
-	if len(part1.conflicts) == 0 {
-		t.Fatal("SO-43: expected worker slot 1 partition to report conflict against slot 0 env target")
+	if len(part1.conflicts) != 0 || len(part1.yieldConflicts) == 0 {
+		t.Fatalf("SO-43: worker slot 1 must report, not fail on, its overlap with slot 0's target: conflicts=%v reported=%v", part1.conflicts, part1.yieldConflicts)
+	}
+	for _, target := range part1.staticTargets {
+		if canonicalGeneratorTargetKey(target) == canonicalGeneratorTargetKey("10.73.0.1:9090") {
+			t.Fatalf("SO-43: worker slot 1 must refuse the generator slot 0 keeps, got %v", part1.staticTargets)
+		}
 	}
 }
 
@@ -413,14 +418,21 @@ func TestR5Section5TwoSlotGeneratorClaimConflictAndAcquisitionOverlap(t *testing
 	}
 
 	// Section 5 (Generators): bindAndValidateSlotGeneratorTargets overlap check at slot acquisition:
-	// overlapping target blocks slot 1 bind, while slot 0 logs and keeps the target (SO-43).
+	// slot 1 refuses the target it shares with slot 0 and binds (SO-43), while slot 0 logs and keeps it.
 	srv, _ := newTimeslotServer(t)
 	srv.scaleOutEnabled = true
 	srv.scaleOutMaxSlots = 3
 	srv.rawGeneratorTargets = []string{"10.75.0.{slot}:9090", "10.75.0.1:9090"}
 	srv.runner.setLiveSlotForTest(1)
-	if err := srv.bindAndValidateSlotGeneratorTargets(1); err == nil {
-		t.Fatal("expected bindAndValidateSlotGeneratorTargets(1) to fail when overlapping slot 0 at acquisition")
+	if err := srv.bindAndValidateSlotGeneratorTargets(1); err != nil {
+		t.Fatalf("SO-43: slot 1 must refuse the target it shares with slot 0 and bind, got %v", err)
+	}
+	part1, err := srv.computeSlotTargetPartition(1)
+	if err != nil {
+		t.Fatalf("computeSlotTargetPartition(1): %v", err)
+	}
+	if len(part1.staticTargets) != 0 || len(part1.yieldConflicts) == 0 {
+		t.Fatalf("SO-43: slot 1 must refuse 10.75.0.1:9090 (slot 0 keeps it): targets=%v reported=%v", part1.staticTargets, part1.yieldConflicts)
 	}
 	srv.runner.setLiveSlotForTest(0)
 	if err := srv.bindAndValidateSlotGeneratorTargets(0); err != nil {

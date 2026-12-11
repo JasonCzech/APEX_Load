@@ -48,7 +48,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/execution_plan_orchestrator.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global execution plan orchestration on slot 0. |
 | `pkg/api/execution_plan_recovery.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `primary` | Execution plan recovery on slot 0. |
 | `pkg/api/execution_plan_scheduler.go` | `executionLeaseName` | `primary` | Scheduled execution plan dispatches fenced by slot 0. |
-| `pkg/api/execution_recovery.go` | `isExecutionLeader` | `infra` / `slot` | Slot-scoped takeover test and capacity sweep recovery (`WP3.1`/`WP3.3`). |
+| `pkg/api/execution_recovery.go` | `isExecutionLeader`, `holdsExecutionLeadership` | `infra` / `slot` | Slot-scoped takeover test and capacity sweep recovery (`WP3.1`/`WP3.3`). The hold of a slot's runs while slot 0's generator names are unverified requires the held slot's lease. |
 | `pkg/api/generator_gateway.go` | `holdsExecutionLeadership` | `slot` | Reverse generator gateway validates `target.ExecutionSlot == ownSlot`, `pool.ExecutionSlot == ownSlot`, and `ClaimReverseGeneratorIdentityIfTargetExists` (`WP3.4`). |
 | `pkg/api/generator_pod_watcher.go` | `isExecutionLeader` | `primary` / `slot` | Pod termination watcher checks slot leadership under held execution slot. |
 | `pkg/api/handlers.go` | `holdsExecutionLeadership`, `isExecutionLeader`, `requireExecutionLeader`, `requirePrimaryExecutionLeader`, `requireScaleOutPrimaryLeader` | `primary` / `slot` | `handleCreateTest` -> `primary` (`requirePrimaryExecutionLeader`); scale-out system settings -> `requireScaleOutPrimaryLeader`; per-run controls -> `slot` (`run` route class). |
@@ -79,7 +79,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/handlers_test_notes.go` | `executionLeaseName`, `requireExecutionLeader` | `slot` | Test note mutations fenced to active-window slot or slot 0 post-window (`WP3.3`). |
 | `pkg/api/handlers_timeslots.go` | `requirePrimaryExecutionLeader` | `primary` | Reserved timeslot CRUD on slot 0. |
 | `pkg/api/import_draft_attestation.go` | `isPrimaryExecutionLeader` | `primary` | Internal import-draft attestation attach/discard RPCs replicated to Primary slot 0 when no shared KeyWrapper is configured. |
-| `pkg/api/interrupted_run_resolution.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Interrupted run resolution gated by slot ownership. |
+| `pkg/api/interrupted_run_resolution.go` | `isExecutionLeader` | `slot` | Interrupted run resolution gated by slot ownership. A worker slot's lease holder still in recovery takes the attestation only for runs its unverified-names recovery held (scale-out on, slot ≥ 1). |
 | `pkg/api/interval_row_retention.go` | `isPrimaryExecutionLeader` | `primary` | Global interval metric row retention on slot 0. |
 | `pkg/api/leased_job_runner.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` | RCA v2 & Eval async job runners on slot 0. |
 | `pkg/api/live_tables_runtime.go` | `executionLeaseName` | `slot` | Per-run live table flush fenced by owning slot. |
