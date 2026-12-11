@@ -95,7 +95,7 @@ func (tr *TestRunner) validateSelectedMonitorRules(bindings *storage.MonitorBind
 }
 
 func (tr *TestRunner) validateProviderSharedArtifacts(sources []storage.MonitorSource, bindings *storage.MonitorBindings) error {
-	if tr.leadership == nil || currentArchiveBackend().Backend != archiveBackendFilesystem {
+	if !tr.hasExecutionPeers() || currentArchiveBackend().Backend != archiveBackendFilesystem {
 		return nil
 	}
 	for _, binding := range bindings.Sources {

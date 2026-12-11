@@ -197,3 +197,5 @@ docs/qa/ha-audit/evidence/batch-*.log
 docs/qa/ha-audit/.discarded-overload/
 docs/qa/ha-audit/evidence/**/*.lock/
 docs/qa/ha-audit/evidence/**/*.lock.*/
+# Local certification-matrix tests (scripts/cert-local): meta.json and verdicts.json are tracked.
+docs/qa/cert-local/evidence/**/raw/

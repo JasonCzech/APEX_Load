@@ -1870,7 +1870,8 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 // the other controllers seal, and they could open nothing it seals. Its
 // adoptable runs are handed off to a successor.
 func (s *Server) stepDownForWrappingKeyMismatch() {
-	if s.leadership == nil || !s.leadership.IsLeader() {
+	// A standalone term has no successor to step down to.
+	if s.leadership == nil || s.leadership.standalone || !s.leadership.IsLeader() {
 		return
 	}
 	_, generation := s.leadership.executionLeaseTerm()

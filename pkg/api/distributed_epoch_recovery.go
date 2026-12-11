@@ -184,6 +184,10 @@ func (tr *TestRunner) recoverAheadGeneratorEpoch(ctx context.Context, generation
 		return false
 	}
 	clusterMaxGen, err := reader.MaxExecutionLeaseGenerationContext(ctx)
+	// A generation above every lease this store issued may belong to another
+	// installation that still owns the generator, so it is never overtaken,
+	// also not by a standalone term: a store restored behind its generators is
+	// an operator reset (ENTERPRISE_PLATFORM_RUNBOOK.md), not a takeover.
 	if err != nil || clusterMaxGen == 0 || highestCurrent > clusterMaxGen {
 		return false
 	}

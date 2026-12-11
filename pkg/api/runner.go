@@ -3154,7 +3154,7 @@ func (tr *TestRunner) refreshForeignSlotProjectionIfNeeded(id string) string {
 	resolvedID := tr.resolveRefKeyLocked(id)
 	cur := tr.tests[resolvedID]
 	ownSlot := tr.runnerExecutionSlot()
-	needRefresh := tr.leadership != nil && tr.testStore != nil &&
+	needRefresh := tr.hasExecutionPeers() && tr.testStore != nil &&
 		(cur == nil ||
 			managedTestEffectiveOwnerSlot(cur) != ownSlot ||
 			cur.executionSlot != ownSlot ||
@@ -3167,7 +3167,7 @@ func (tr *TestRunner) refreshForeignSlotProjectionIfNeeded(id string) string {
 }
 
 func (tr *TestRunner) checkTestExecutionSlot(id string) error {
-	if tr == nil || tr.leadership == nil {
+	if tr == nil || !tr.hasExecutionPeers() {
 		return nil
 	}
 	resolvedID := tr.refreshForeignSlotProjectionIfNeeded(id)
@@ -3842,3 +3842,11 @@ func cloneStringPtr(value *string) *string {
 }
 
 var normalizeProjectID = importreview.NormalizeProjectID
+
+// hasExecutionPeers reports whether other controller replicas may share this
+// controller's store and change it behind its back: true under HA leadership,
+// false for the one-replica standalone execution term (and without leadership),
+// whose in-memory state is authoritative and needs no per-request refresh.
+func (tr *TestRunner) hasExecutionPeers() bool {
+	return tr != nil && tr.leadership != nil && !tr.leadership.standalone
+}

@@ -195,8 +195,20 @@ func adjustCapacityAdvisoryForAssignment(advisory *CapacityAdvisory, assignment 
 	if selected == 0 {
 		cloned := cloneCapacityAdvisory(advisory)
 		cloned.RequiresOverride = true
+		// Nothing the assignment can use is available: report that, not the
+		// fleet-wide count, so the advisory's numbers agree with its warning.
+		// ShortfallGenerators is left alone: capacity approvals recorded before
+		// this report changed compare it (capacityStartAuthorizationAllows).
+		cloned.AvailableGenerators = 0
+		cloned.ConfiguredAvailableGenerators = 0
+		cloned.LiveAvailableGenerators = nil
 		if assignment.Mode == generatorAssignmentModeRegionWeighted || assignment.Mode == generatorAssignmentModeLoadZoneWeighted {
-			cloned.Warnings = append(cloned.Warnings, "No configured generators match the requested "+assignmentWeightLabel(assignment)+" weights on this controller.")
+			label := assignmentWeightLabel(assignment)
+			if missing := missingWeightedRegions(targetSpecs, effectiveRegionWeights(assignment)); len(missing) > 0 {
+				cloned.Warnings = append(cloned.Warnings, fmt.Sprintf("No configured generators are in the requested %s%s %s on this controller.", label, pluralSuffix(len(missing)), strings.Join(missing, ", ")))
+			} else {
+				cloned.Warnings = append(cloned.Warnings, "No configured generators match the requested "+label+" weights on this controller.")
+			}
 		}
 		return cloned
 	}

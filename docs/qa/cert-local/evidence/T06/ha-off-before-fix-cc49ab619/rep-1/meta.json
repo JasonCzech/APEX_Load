@@ -1,0 +1,46 @@
+{
+  "test": "T06",
+  "variant": "ha-off",
+  "rep": 1,
+  "started_utc": "2026-12-10T17:43:30.675+00:00",
+  "build": {
+    "commit": "cc49ab61926cb064f9316f8bff985e1a71314217",
+    "tracked_changes": true
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 7.7,
+    "docker_version": "29.8.0",
+    "arch": "aarch64"
+  },
+  "ready_s": 3.2,
+  "images": {
+    "controller-1": {
+      "image": "apexload-halab-controller:cc49ab619",
+      "id": "sha256:3a2d9d5a024cdeed9abc4348bc23ac4585f29f4f3f9e35c7fecb9de5a43f9674"
+    },
+    "generator-1": {
+      "image": "apexload-halab-generator:cc49ab619",
+      "id": "sha256:c76cc03d401db8f5e183265a97e5e65f57265cfe16a96e0fc967bd904480932a"
+    }
+  },
+  "test_id": "57f6760b-605a-4474-84f6-4981312eb78f",
+  "generator_supervision_expired_at": [
+    1796924745.4567282
+  ],
+  "restart_ready_s": 1.0,
+  "run_status_after_restart": {
+    "status": "STOPPING",
+    "reason": "controller failover: pending FAILED cleanup proof:; controller execution ownership was interrupted; the run is held STOPPING until every generator it reached confirms its work stopped, or a system administrator attests that they are stopped (POST /api/v1/tests/{id}/interrupted-stop/resolve)"
+  },
+  "environment_health": {
+    "docker_api_p95_s": 0.039,
+    "docker_api_max_s": 0.047,
+    "observer_worst_late_s": 0.0,
+    "samples": 441,
+    "valid": true
+  },
+  "finished_utc": "2026-12-10T17:51:07.486+00:00",
+  "seconds": 456.1,
+  "result": "FAIL"
+}

@@ -3072,11 +3072,11 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
 	if slot == 0 {
-		if err := tr.repairCapacityReservationBindings(); err != nil {
-			return fmt.Errorf("repair capacity timeslot bindings: %w", err)
+		if err := tr.standaloneBestEffort("repair capacity timeslot bindings", tr.repairCapacityReservationBindings()); err != nil {
+			return err
 		}
-		if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
-			return fmt.Errorf("recover runtime credential provisioning: %w", err)
+		if err := tr.standaloneBestEffort("recover runtime credential provisioning", tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC())); err != nil {
+			return err
 		}
 		tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
 	}
@@ -3102,12 +3102,12 @@ func (tr *TestRunner) reloadAndReconcile() error {
 			}
 		}
 		tr.noteAcquireRecoveryStep("ci_snapshot_cleanup")
-		if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
-			return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
+		if err := tr.standaloneBestEffort("clean up leaked CI script snapshots", tr.cleanupLeakedCIScriptSnapshots()); err != nil {
+			return err
 		}
 		tr.noteAcquireRecoveryStep("ci_recovery")
-		if err := tr.recoverQueuedCIRuns(); err != nil {
-			return fmt.Errorf("recover queued CI runs: %w", err)
+		if err := tr.standaloneBestEffort("recover queued CI runs", tr.recoverQueuedCIRuns()); err != nil {
+			return err
 		}
 	}
 	if err := tr.reloadStoredScenarios(); err != nil {
@@ -3119,6 +3119,23 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	}
 	tr.noteAcquireRecoveryStep("pending_promotion")
 	return tr.reconcilePendingTestsDuringAcquire()
+}
+
+// standaloneBestEffort wraps a recovery step that a single controller has
+// always run best-effort at boot (runner.go): under a standalone execution
+// term its failure is logged and recovery continues, because no other replica
+// could take over while it retries. Under HA it stays a hard step, so the
+// replica hands over instead. Steps that decide whether load may still be
+// running (reloading and adopting active runs) never go through here.
+func (tr *TestRunner) standaloneBestEffort(step string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if tr != nil && tr.leadership != nil && tr.leadership.standalone {
+		slog.Warn("execution recovery step failed; continuing (standalone execution term)", "step", step, "error", err)
+		return nil
+	}
+	return fmt.Errorf("%s: %w", step, err)
 }
 
 func (tr *TestRunner) reconcileStaleMaterializedScheduleOccurrences() {

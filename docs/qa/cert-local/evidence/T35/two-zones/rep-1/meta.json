@@ -1,0 +1,38 @@
+{
+  "test": "T35",
+  "variant": "two-zones",
+  "rep": 1,
+  "started_utc": "2026-12-11T02:55:00.104+00:00",
+  "build": {
+    "commit": "0a6f30458d55018afebe9be2da138a6673b1eb72",
+    "tracked_changes": true
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 7.7,
+    "docker_version": "29.8.0",
+    "arch": "aarch64"
+  },
+  "leader_at_start": "controller-1",
+  "images": {
+    "controller-1": {
+      "image": "apexload-halab-controller:0a6f30458-standalone",
+      "id": "sha256:66700a6d16b55f5f8f048ea082ce454175c4e4ed036da5357b47f61893045849"
+    },
+    "generator-1": {
+      "image": "apexload-halab-generator:0a6f30458-standalone",
+      "id": "sha256:a37881ebd24a80399fda25188c4615541c7696fc82c606d61ef8c3c73cd2241b"
+    }
+  },
+  "generators_env": "gen-1:9091|region=east|labels=zone:east,gen-2:9092|region=east|labels=zone:east,gen-3:9093|region=west|labels=zone:west,gen-4:9094|region=west|labels=zone:west",
+  "environment_health": {
+    "docker_api_p95_s": 0.05,
+    "docker_api_max_s": 0.057,
+    "observer_worst_late_s": 0.0,
+    "samples": 172,
+    "valid": true
+  },
+  "finished_utc": "2026-12-11T02:58:02.653+00:00",
+  "seconds": 182.4,
+  "result": "PASS"
+}

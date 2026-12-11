@@ -230,6 +230,7 @@ func runController() (runErr error) {
 		K8sRestart:                     k8sRestartSettings,
 		KubeRestarter:                  restarter,
 		HAExecutionLeadership:          haLeaderElection,
+		StandaloneExecutionTerm:        standaloneExecutionTermEnabled(os.Getenv, haLeaderElection, scaleOutConfig.Enabled, len(generatorTargets) > 0, storeBackendIsPostgres(storeConfig)),
 		ScaleOutEnabled:                scaleOutConfig.Enabled,
 		ScaleOutAutoscaling:            scaleOutConfig.Autoscaling,
 		ScaleOutMaxSlots:               scaleOutConfig.MaxSlots,
@@ -289,6 +290,35 @@ func runController() (runErr error) {
 		runErr = errors.Join(runErr, fmt.Errorf("controller background workers did not stop within 30s"))
 	}
 	return runErr
+}
+
+// storeBackendIsPostgres reports whether the metadata store is PostgreSQL,
+// spelled as StoreConfigFromEnv accepts it.
+func storeBackendIsPostgres(config storage.StoreConfig) bool {
+	switch strings.ToLower(strings.TrimSpace(config.Backend)) {
+	case storage.StoreBackendPostgres, "postgresql":
+		return true
+	}
+	return false
+}
+
+// standaloneExecutionTermEnabled decides whether a controller without HA takes
+// its own durable execution lease (api.ServerConfig.StandaloneExecutionTerm).
+// It applies only when the controller dispatches to generators. It is on by
+// default with PostgreSQL. SQLite serves every query on one connection, so a
+// slow query can delay a lease renewal past its TTL and stop runs; there it
+// takes APEXLOAD_CONTROLLER_STANDALONE_TERM=true. =false turns it off anywhere.
+func standaloneExecutionTermEnabled(getenv func(string) string, ha, scaleOut, staticGenerators, postgres bool) bool {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if ha || scaleOut || !(staticGenerators || dynamicGeneratorsEnabled(getenv)) {
+		return false
+	}
+	if raw := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_STANDALONE_TERM")); raw != "" {
+		return envIsTruthy(raw)
+	}
+	return postgres
 }
 
 func dynamicGeneratorsEnabled(getenv func(string) string) bool {

@@ -1,19 +1,54 @@
 # Multi-controller scale-out plan
 
-Status: Phase 1 (WP1.1–WP1.4, including migration 103) implemented; Phases 2–5 planned.
-Date: 2026-12-02.
+Status: Phases 1–4, most of Phase 5 and remediation PRs R1–R3 are merged to `main` (PRs #496,
+#497, #498, #509, #512, #534, #535, #536, #537), all without CI. A re-audit on 2026-12-09 found
+21 of the 54 earlier findings fixed, 16 partly fixed and 17 open, plus 1 Critical, 5 High and
+16 Medium new ones. Phase 5 is about half met and nothing has been qualified against `main`.
+Not ready for production use: keep `APEXLOAD_CONTROLLER_SCALE_OUT` off.
+Date: 2026-12-02; status revised 2026-12-09 against `main` at `463f40d7d`.
 Baseline: `origin/main` at `f478e6e06`. File and line references in section 2 are to that commit; the symbol
 names are the durable reference.
 Owner decisions: D1–D5 accepted on 2026-12-02 (section 3).
 Review: three independent design review rounds against baseline `f478e6e06` plus resolved owner
 decisions Q1–Q10 (section 11). Sections 4.3 and 4.4 state requirements whose transaction-level
-designs are separate design notes (WP2.4 and WP3.2) reviewed before coding.
+designs are separate design notes (WP2.4 and WP3.2) reviewed before coding. The implementation
+reviews are [review-2026-12-06.md](review-2026-12-06.md) (SO-01 to SO-54) and
+[review-2026-12-09.md](review-2026-12-09.md) (their status, and SO-55 to SO-76); the finding IDs
+are used below.
 
 This plan extends [HA controller behavior](../../ENTERPRISE_PLATFORM_RUNBOOK.md#ha-controller-behavior)
 from "one controller executes, one stands by" to "several controllers execute at once". It does
 not change run continuity or worker-loss recovery, which stay governed by the runbook and the
 [node-failure readiness plan](../../NODE_FAILURE_READINESS_PLAN.md). The audit this plan must not
 regress is `docs/qa/reviews/ha-leadership-failover-audit-2026-11-27.md`.
+
+## Status on 2026-12-09
+
+| Phase | Delivered in | CI | State |
+| --- | --- | --- | --- |
+| 1 Instrument and measure | #496 (2026-12-03) | Not run | Implemented. The CPU component now measures CPU used, but a single raw sample still marks a controller saturated (SO-76). The WP1.4 calibration gate is still not met (SO-51). |
+| 2 Safeguards, slots, forwarding, sessions | #497, #498 (2026-12-03/04) | Not run | Implemented. Lease renewal is decoupled from the primary's row; rotation and idle release are not (SO-09). Peer security is stronger but key rotation misbehaves (SO-59). A stopped recording on a worker still loses its lease (SO-24). |
+| 3 Tests on workers | #509 (2026-12-06) | Not run | Implemented. Generator ownership is the weakest area: SO-55 (Critical), SO-56, SO-57. Quota still has two ceiling functions (SO-02, SO-14). Archive findings are untouched (SO-22, SO-29 to SO-31). |
+| 4 Automatic scale-out and scale-in | #512 (2026-12-06) | Not run | Implemented. A missing signal can still scale controllers down (SO-12); rolling updates can deadlock (SO-13). |
+| 5 Qualification and documentation | #534 (2026-12-08) | Not run | About half met. The multi-slot lab is real and all 24 scenarios ran once, on commits that predate most of #534's production change and all of R1 to R3. The soak is a short scripted test. #534 also carried about 20,000 lines of production change. |
+| R Remediation | R1 #535, R2 #536, R3 #537 (2026-12-09) | Not run | R1 to R3 merged; R4 was in progress in another worktree on 2026-12-09; R5 to R7 not started. The table in section 5 has the state of each. |
+
+Verification so far:
+
+- CI has not run on any of the nine PRs (the GitHub Actions budget refused every job).
+- A local run on 2026-12-09 passed the build, `go vet`, the storage tests on SQLite and
+  PostgreSQL, the route and contract guards, and the render tests. Three `pkg/api` tests fail
+  (SO-60); no data race was reported.
+- The lab ran each scenario once with images that are not ancestors of `main`. Nothing has been
+  qualified against `main`.
+- Most Go tests for multi-controller behavior still run every role in one process over in-memory
+  store doubles. Treat the exit criteria in section 5 as unproven where the reviews say so.
+
+Installs that never enable scale-out are still affected, against invariant 9: with an
+object-store archive, saved browser login states are copied to it (SO-58); admission counts a goal's maximum and
+queues launch-window conflicts (SO-64); a start during a deployment lease now writes a durable
+deferred reason and retries every second (SO-63); every term loss disconnects reverse generators (SO-70);
+HA installs keep the 30-second recording lease (SO-04).
 
 ## 1. Objective and scope
 
@@ -40,7 +75,10 @@ Out of scope:
 - SQLite. Scale-out requires PostgreSQL for the same reason HA does (`validateHAStoreStartup`,
   `cmd/controller/main.go:415`).
 
-## 2. Current state
+## 2. Baseline before this program
+
+This section describes `f478e6e06`, before any phase landed. The current state is in the status
+section above and in the review.
 
 | Area | Fact on the baseline | Reference |
 | --- | --- | --- |
@@ -376,7 +414,31 @@ Qualification (Phase 5) must demonstrate each of these.
 ## 5. Work packages
 
 Each package lists what changes, where, the tests that prove it, and its exit condition. Sizes
-are relative (S, M, L, XL).
+are relative (S, M, L, XL). The rows of Phases 1–4 are the specification as written before
+implementation; their state on 2026-12-09 is in this table.
+
+| WP | PR | State against the plan | Open findings (2026-12-09) |
+| --- | --- | --- | --- |
+| 1.1–1.3 | #496, #534 | Implemented; CPU source corrected | SO-48, SO-76 |
+| 1.4 | #496 | Partial: no component reached saturation; thresholds not derived; table predates the CPU fix | SO-51 |
+| 2.1 | #497, #536 | Implemented; worker liveness moved to a guard row (migration 115) | SO-09 (rotation and idle release), SO-62 |
+| 2.2 | #498, #534, #536 | Implemented; adoption mark per slot; fixed mode keeps standbys | SO-52, SO-53, SO-61 |
+| 2.3 | #498, #535 | Implemented; flag-off renders restored; still no golden render | SO-67 |
+| 2.4 | #498, #537 | Implemented; envelope v3, responder signatures, role allowlist | SO-15, SO-17, SO-32, SO-34, SO-36, SO-59, SO-66 |
+| 2.5 | #498, #534, #535 | Implemented; recorder state now replicated across controllers | SO-04, SO-24, SO-38 to SO-40, SO-58, SO-72 |
+| 2.6 | #498 | Implemented | — |
+| 2.7, 4.5 | #498, #512 | Implemented; dashboard conventions still not followed | Review 2026-12-09 section 3, Low items |
+| 3.1 | #509 | Implemented; no audited loop list | SO-61, SO-65 |
+| 3.2 | #509, #534, #535 | Implemented; queue loop fixed; two ceiling functions remain | SO-02, SO-14, SO-27, SO-63, SO-64, SO-73 |
+| 3.3 | #509 | Mostly implemented; archive findings untouched | SO-22, SO-29 to SO-31 |
+| 3.4 | #509, #534 | Implemented; reverse connector and DNS fleets fixed; ownership conflicts handled wrongly | SO-20, SO-21, SO-41, SO-43, SO-44, SO-55 to SO-57, SO-68 to SO-71 |
+| 3.5, 3.6 | #509, #534 | Implemented; no two-slot test for plan stop, scenario groups, goal control or notifications | SO-15 |
+| 3.7 | — | Skipped by design (WP1.4) | — |
+| 4.1–4.4 | #512, #534, #536 | Implemented; vacant-slot signal and retiring checks fixed | SO-12, SO-13, SO-46, SO-49, SO-50, SO-74, SO-75 |
+| 5.1 | #534 | Half: 24 lab scenarios, one stale run each, 14 with weak assertions | Review 2026-12-09 section 5 |
+| 5.2 | #534 | A third: scripted functional test at the D5 counts, no recorded result | Review 2026-12-09 section 5 |
+| 5.3 | #534 | Half: one mixed-version lab run; no ordered procedure | Review 2026-12-09 section 5 |
+| 5.4 | #534 | Half: short additions with some wrong details; design notes stale | Review 2026-12-09 section 5 |
 
 ### Phase 1 — Instrument and measure (no behavior change)
 
@@ -430,7 +492,58 @@ scenarios pass for fixed slots.
 | 4.4 Slot fleet lifecycle (M) | A vacant slot's fleet scales to its floor: the primary publishes zero demand for vacant slots, so a missing signal does not hold generators up. | `pkg/api/fleet_autoscaling.go`; KEDA templates | A vacant slot's fleet reaches its floor; an occupied slot's fleet is unaffected. |
 | 4.5 Controls and copy (M) | Settings for maximum slots, standbys and thresholds; a drain action on the Controllers page; the queue reason and the owning controller shown on a test. | `dashboard/src`; `pkg/api/settings.go` | Unit tests and browser checks in both auth profiles. |
 
+### Phase R — Remediation (added 2026-12-06)
+
+Phase R fixes the defects the implementation review found and replaces the tests that cannot
+fail. R1 ships first and on its own, because it affects every install. R2 to R6 can proceed in
+parallel once R1 is merged; each fixes the listed findings plus the Medium and Low findings of
+its area in the review. Each fix comes with a test that fails before the fix.
+
+| WP | Change | Findings | Exit |
+| --- | --- | --- | --- |
+| R1 Restore the baseline and a green `main` (M) | Fix the four failing guard tests. Gate start quota enforcement on scale-out (or use one ceiling function in memory and in the database) and defer a refused start instead of retrying it. Restore debug delivery on the shared socket with scale-out off. Install the browser-recording lease reserver only under scale-out. Gate the mirror cadence and the readiness change on scale-out, and remove the base-manifest changes from flag-off renders. Ignore peer headers with scale-out off. | SO-25, SO-02, SO-03, SO-04, SO-05, SO-06, SO-07 | Golden render tests for every flag-off manifest. A test where the database refuses a start the memory admits, on SQLite. Playwright `workflow-runtime-state` passes. Full CI green. |
+| R2 Lease and slot safety (L) | Key the adoption-done mark by term. Move worker liveness to a row that fenced writes never lock. Keep the configured standbys in fixed mode. Allow takeover of draining and retired slots while they own work, and publish zero fleet demand only for slots with none. Re-declare slot awareness after a savepoint rollback. | SO-08, SO-09, SO-10, SO-11, SO-45, SO-26, SO-52 | Two real controller processes on PostgreSQL: worker renewal while the primary holds a fenced write; an instance moving between slots adopts before claiming; a worker restarted mid-drain is taken over. |
+| R3 Peer security (M) | Clear the peer transport's proxy and add timeouts. Sign the body hash, target instance and a nonce. Fence internal commands by the sender's term, allowlist sender roles per command, and audit them with the causing user. Block `/internal/` at the ingress. Map a peer 401 to a retryable 503 and document key rotation. Bound forwarded bodies. Drive fan-out health from a ping and an owner beacon. | SO-15, SO-16, SO-17, SO-32 to SO-36 | Replay, tampered-body, wrong-target, stale-term and proxy-environment tests. A Redis outage test where the per-test stream falls back to forwarding. A trusted-header test whose forwarder is not itself trusted. |
+| R4 Admission and quota (L) | One ceiling function, persisted at admission and used by the primary for every reservation, including slot-0 starts and traffic-profile peaks. Run the project and pool check in `reserve-run-quota`. Retry retained worker shakeout outcomes. Compare status at grant acceptance. Refuse grants of rows bound to another slot in the database. | SO-14, SO-27, review 4.5 admission items | Concurrent `reserve-run-quota` from two workers on PostgreSQL (scenario 23). Scenario 22 end to end. WP3.2 tests rewritten against the real store. |
+| R5 Load generators and archives (L) | Rebind only when the partition changes and never push static-only targets. A slot-aware reverse connector. Fast-forward slot 0 on rebind; allow rebinding to or from a held slot only when both slots are idle. Check pool members against the pool's slot. Write archive holds under the slot fleet. Fix finalization ownership at the window's end, stranded rows on vacant slots, unfenced archive writes, and pod-capacity rows of deleted worker tests. | SO-18 to SO-22, SO-28 to SO-31, SO-41 to SO-44 | Two-slot generator claim test with DNS discovery. Real connector enrolling on a worker slot. Rebind 0→1→0 with claims accepted. |
+| R6 Scale-in, load score and sessions (L) | Measure CPU used. Remove the KEDA fallbacks and limit scale-down to one pod per period. Count only current-ReplicaSet running and pending pods as surplus. Verify the deletion-cost annotation; require restart controls for controller autoscaling. Clamp `max_slots` to the deployed maximum. Version the scale state. Fix proxy-recorder save routing, browser-recording stop retention, recorder discovery, retained sessions in emptiness, stream close on transient errors and session placement refusal. Re-run WP1.4 to saturation with recorded hardware and commit, and derive the thresholds. | SO-01, SO-12, SO-13, SO-23, SO-24, SO-37 to SO-40, SO-46 to SO-51, SO-53, SO-54 | Cool-down and flapping tests with non-zero cool-downs. A removal test with a busy instance deliberately not ready. Playwright coverage of the per-session stream in both auth profiles. A calibration table with saturation points. |
+| R7 Documentation (S) | Bring the WP2.2 classification to per-call-site, and update the WP2.4 and WP3.2 design notes to match the code. Helm creates or requires the peer Secret at render time. | Review 4.5 documentation items | `scripts/check-docs.py` passes; notes match the code. |
+
+Phase R exit: no open Critical or High finding; a fresh review of the changed areas finds none;
+CI is green on the merged result.
+
+State of Phase R on 2026-12-09 (`main` at `463f40d7d`):
+
+| WP | PR | State | Left to do |
+| --- | --- | --- | --- |
+| R1 | #535 | Mostly done: SO-03, SO-05, SO-06, SO-07 and SO-25 fixed; the queue loop of SO-02 fixed | Use one ceiling function with scale-out on (SO-02). Remove the reason prefix (SO-63). Drop the recording lease for HA without scale-out (SO-04). Golden flag-off renders. Undo the baseline changes #534 made (SO-58, SO-64, SO-70). Fix the three failing tests (SO-60). |
+| R2 | #536 | Mostly done: SO-10, SO-11, SO-26, SO-45 fixed (SO-08 by #534) | Decouple worker rotation and idle release from the primary's row (SO-09). A holder with no slot must not report slot 0 (SO-61). A follow-up migration for SO-62. SO-52 remainder. Two-process tests. |
+| R3 | #537 | Half done: SO-16, SO-33, SO-35 fixed | Sign responses with the key that verified the request, and document rotation (SO-59, SO-32). Verify the signature before reading the body (SO-66). Prove sender identity with the owner token and exact generation, fence the remaining commands, write audit events (SO-15). Serve `/internal/` on its own port (SO-67). Fan-out hysteresis and owner heartbeats (SO-17). The rest of SO-34 and SO-36. |
+| R4 | In progress | Not on `main` | As planned, plus SO-65 (primary reclaim of a worker's row), SO-73 and the admission items of the 2026-12-09 review. |
+| R5 | — | Not started; #534 fixed SO-18, SO-19, SO-28 and SO-42 | **First: SO-55**, then SO-56 and SO-57. Then SO-20 to SO-22, SO-29 to SO-31, SO-41, SO-43, SO-44, SO-68 to SO-71. |
+| R6 | — | Not started; #534 and #536 fixed SO-01's source, SO-23, SO-37, SO-47 and SO-54 | SO-12 and SO-13 first. Then SO-24, SO-38 to SO-40, SO-46, SO-48 to SO-51, SO-53, SO-72, SO-74 to SO-76. Wire in the scale-state compare-and-swap that migration 115 added. |
+| R7 | — | Not started | As planned, plus the runbook corrections in the 2026-12-09 review, a README for the `*-scaleout` overlays, and this plan's own status. |
+
+Two rules for the rest of Phase R, from what the re-audit found:
+
+- A fix PR updates or removes the tests it invalidates. #535 and #537 merged with tests they had
+  broken.
+- A qualification PR carries no production change. #534 carried about 20,000 lines of it, most
+  of it added after most of its lab evidence was recorded.
+
 ### Phase 5 — Qualification and documentation
+
+About half met by #534 (see the table at the top of this section and the 2026-12-09 review).
+What remains, after Phase R:
+
+- Re-run all 24 scenarios, and the single-slot matrix, against the merged result, with more than
+  one repetition, and record which invariant each run demonstrates.
+- Strengthen the 14 scenarios that assert less than section 12 states (3, 4, 5, 6, 7, 8, 11, 12,
+  15, 16, 17, 19, 20, 22), and fix the checker rules that cannot fail.
+- Show the scale-in removal (scenario 8, invariant 7) on Kubernetes; the lab is Docker Compose.
+- Run a real soak: hours, emergent load scores and scale decisions, a recorded result.
+- An ordered upgrade procedure, and a mixed-version run that pairs the previous release with the
+  new one.
 
 | WP | Change | Exit |
 | --- | --- | --- |
@@ -441,41 +554,55 @@ scenarios pass for fixed slots.
 
 ## 6. Schema migrations
 
-Each is one migration, following the sealed-baseline rules in [AGENTS.md](../../../AGENTS.md). Use the
-next free version at implementation time; 101–103 are taken (103 is Phase 1 `controller-instances`; next free is 104).
+Each is one migration, following the sealed-baseline rules in [AGENTS.md](../../../AGENTS.md).
+All of the program's migrations so far have shipped; they are never edited again. Further fixes
+that change the schema or the guard functions (SO-62 among them) add new migrations from 116.
 
-| Phase | Migration | Notes |
-| --- | --- | --- |
-| 1 | Instance registry table (`103`, implemented) | `controller_instances` table; no boolean columns, DB-clock TTL/prune, read-only admin endpoint. |
-| 2 | `tests.execution_slot` | Integer, default 0. Not an authored column, and not part of the full-row write. |
-| 2 | Guards on `tests` and on the lease table, with the slot-awareness mark on lease rows | The first migration-declared triggers. The migration runner, repair mode and the drift report learn about them in the same change, and the runner and repair mode declare a bypass for their own writes. On SQLite the `tests` guard refuses any non-zero slot. |
-| 2 | Slot column on the session lease table | Existing rows are slot 0. |
-| 3 | Placement state and grant term on `tests` | After WP3.2's design note. Changes must reach the run change log, whose tracked columns are sealed. |
-| 3 | Quota reservation table | Primary-owned rows. |
-| 3 | `fleet_pools.execution_slot` and a slot on execution targets | Integer, default 0. |
-| 3 | Slot on capacity intents and any other slot-owned row found by WP2.2 | One migration per table group. |
-| 4 | Scale state row | Desired slot count, drain and retired marks, fenced by slot 0's term. |
+| Phase | Version | Migration | Notes |
+| --- | --- | --- | --- |
+| 1 | 103 | `controller-instances` | Instance registry; no boolean columns; database-clock expiry. |
+| 2 | 104 | `tests-execution-slot` | Integer, default 0; not an authored column and not part of the full-row write. |
+| 2 | 105 | `slot-aware-ownership-guards` | The first migration-declared triggers: the `tests` guard and the lease-table guard with the slot-awareness mark. The runner, repair mode and the drift report know them, and the runner and repair mode declare a bypass. On SQLite the `tests` guard refuses any non-zero slot. |
+| 2 | 106 | `replay-session-leases-execution-slot` | Existing rows are slot 0. |
+| 3 | 108 | `tests-placement-and-grant` | Placement state and grant term; also re-declares the `tests` guard. |
+| 3 | 109 | `test-quota-reservations` | Primary-owned reservation rows. |
+| 3 | 110 | `fleet-pools-and-targets-execution-slot` | Integer, default 0. |
+| 3 | 111 | `capacity-intents-execution-slot` | Slot on capacity intents. |
+| 4 | 112 | `controller-scale-state` | Desired slot count, drain and retired marks; re-declares the lease guard. |
+| 5 | 114 | `scaleout-phase5-hardening` | Guards for live tables and related rows. |
+| R2 | 115 | `scaleout-slot-guard-and-scale-revision` | The singleton `controller_slot_guard_state` row that worker lease writes read instead of locking the primary's lease row; a revision column on the scale state. The compare-and-swap it enables is not used yet (SO-50). |
 
-## 7. Configuration surface (proposed names)
+Migrations 107 (`retire-scenario-data-pool-bindings`) and 113 (`report-definitions`) belong to
+other programs.
+
+## 7. Configuration surface (as implemented)
 
 | Setting | Meaning |
 | --- | --- |
-| `APEXLOAD_CONTROLLER_SCALE_OUT` | Enables slots, forwarding and placement. Requires `APEXLOAD_CONTROLLER_HA`, PostgreSQL and Redis/Valkey; refused otherwise at startup. |
-| `APEXLOAD_CONTROLLER_MAX_SLOTS` | Upper bound on slots. Matches the number of rendered slot fleets and slot Services. |
-| `APEXLOAD_CONTROLLER_STANDBYS` | Warm standbys kept beyond the occupied slots. Default 1. |
-| `APEXLOAD_CONTROLLER_PEER_KEY_FILE` | The key that authenticates controller-to-controller forwarding and internal commands. |
-| `APEXLOAD_GENERATORS` slot placeholder | Generator targets per slot. |
-| Helm `controller.scaleOut.*`, `keda.controller.*` | The same settings plus the mode (KEDA or fixed) and the ScaledObject. |
-| System settings | Placement, scale-out and shed thresholds; cool-downs. |
+| `APEXLOAD_CONTROLLER_SCALE_OUT` | Enables slots, forwarding and placement. Requires `APEXLOAD_CONTROLLER_HA`, PostgreSQL, Redis/Valkey and a peer key; refused on SQLite and the PaaS targets. |
+| `APEXLOAD_CONTROLLER_AUTOSCALING` | KEDA mode: the primary emits the desired controller replica count. Without it the install runs in fixed mode. |
+| `APEXLOAD_CONTROLLER_MAX_SLOTS` | Upper bound on slots, 1–64; process default 8; Helm default 2 in fixed mode and 8 with autoscaling. Must match the rendered slot fleets and Services; the `controller_scaling.max_slots` system setting can currently exceed it (SO-49). |
+| `APEXLOAD_CONTROLLER_STANDBYS` | Warm standbys beyond the occupied slots; default 1. Kept in KEDA and fixed mode (SO-10, fixed in #536). The `controller_scaling.standbys` system setting can lower it (SO-74). |
+| `APEXLOAD_CONTROLLER_PEER_KEY_FILE` | Active and previous HMAC keys, hot-reloaded. |
+| `APEXLOAD_CONTROLLER_PEER_SCHEME`, `APEXLOAD_CONTROLLER_PEER_CA_FILE`, `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` | HTTP or HTTPS between controllers, the CA used to verify peers, and the server name expected in their certificates. |
+| `APEXLOAD_CONTROLLER_INTERNAL_ADDR` | The address other controllers forward to; falls back to the pod IP, then `127.0.0.1`. |
+| `APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT` | How long a forward waits for the owner's response headers; default 45 s. |
+| `APEXLOAD_GENERATORS` slot placeholder | `{slot}` in a target, resolved after an instance acquires a slot. |
+| `APEXLOAD_EXECUTION_SLOT` (load generator) | The slot a reverse-enrolled generator connects to. Without it the generator learns its slot from slot 0 (SO-71). |
+| Helm `controller.scaleOut.*`, `controller.scaleOut.autoscaling.*` | The same settings, plus the controller ScaledObject in `controller-keda.yaml`. The Kustomize `*-scaleout` overlays are fixed mode only. |
+| System settings `controller_scaling` | Placement and scale-out thresholds, hysteresis, per-slot stream and session limits, cool-downs, maximum slots. |
 
 ## 8. Compatibility and rollout
 
 - Flag off is the default. With it off there is one lease with today's name, followers refuse as
-  today, and the manifests render as on the baseline.
+  today, and the manifests render as on the baseline. R1 restored most of this. On `main` at
+  `463f40d7d` it still does not hold for SO-04 (under HA), SO-58, SO-63, SO-64 and SO-70, and for the
+  baseline Low items in section 4.4 of the 2026-12-09 review.
 - The safeguards of WP2.1 are not behind the flag. Once the slot column exists, no instance
   reconciles a row of another slot, whatever its flag says.
 - Turning the flag off is refused while a worker slot is held, a worker-owned test or session is
-  active, or a waiting test is bound to a slot ≥ 1.
+  active, or a waiting test is bound to a slot ≥ 1. The implementation also refuses it while an
+  unfinished provisioning request or capacity intent names a worker slot (SO-54, fixed in #534).
 - The migration ledger is checked only at start, so it does not stop an older instance that is
   already running. The database guards do: an older build declares no slot awareness, so it
   cannot write a worker-owned row and cannot take slot 0 while workers hold slots
@@ -519,6 +646,9 @@ next free version at implementation time; 101–103 are taken (103 is Phase 1 `c
 | The primary is a single point for admission and quota decisions. | Same exposure as today for starts; workers' runs no longer depend on it to keep running. |
 | Database connections and Redis fan-out grow with instances. | Sizing guide; conditional WP3.7. |
 | Rolling upgrades disturb more runs than today. | Drain-first procedure (WP5.3). |
+| Code merged without CI or multi-process tests looks proven but is not. | Phase R replaces the in-process store doubles with real two-process PostgreSQL tests; CI must be green before Phase 5 is re-run. |
+| Fixes add defects of their own (SO-55, SO-58, SO-59, SO-63 came from fix and hardening PRs). | Small fix PRs, each reviewed against the invariants in section 4.9; no production change in qualification PRs. |
+| Scale-out work changes behavior for installs that never enable it. | Golden flag-off renders and flag-off regression tests in R1; invariant 9 is checked in every later review. |
 
 ## 11. Open questions (resolved)
 
@@ -527,7 +657,7 @@ next free version at implementation time; 101–103 are taken (103 is Phase 1 `c
 | Q1 | D5: the target scale. | Resolved: 50–100 concurrent tests, 4–8 max slots (`APEXLOAD_CONTROLLER_MAX_SLOTS=8`), ~100 interactive users. |
 | Q2 | Which mechanism removes exactly the retiring instance? | Resolved: `Deployment` + coordinated `retiring` state. The retiring standby sets `controller.kubernetes.io/pod-deletion-cost: "-2147483647"` (`pods: patch` RBAC) and flips `/api/v1/system/readiness` to `503` (`reason: "retiring"`). Primary lowers the desired replica count only after observing `PodReady == False` on the retiring pod and zero `Pending`/unassigned controller pods. |
 | Q3 | How should a pool be rebound to another slot before the lineage-aware epoch exists? | Resolved: Fast-forward the target slot's `scheduler_leases.generation` in PostgreSQL to `GREATEST(target_gen, source_max_gen) + 1` inside the primary-fenced idle-pool rebind transaction (verifying zero active/bound tests, no active `capacityTakeoverSweep`, and no open provisioning/capacity intents). |
-| Q4 | Can runs on workers use project-scoped live tables and prepared starts, or do they stay on slot 0? | Resolved: Prepared starts (`/preparation`) and project-scoped live tables stay on slot 0 in R1; requesting `/preparation` on a row or pool bound to `slot >= 1` returns `409 Conflict`. |
+| Q4 | Can runs on workers use project-scoped live tables and prepared starts, or do they stay on slot 0? | Resolved: Prepared starts (`/preparation`) and project-scoped live tables stay on slot 0 in the first release; requesting `/preparation` on a row or pool bound to `slot >= 1` returns `409 Conflict`. |
 | Q5 | Should the per-test live stream be forwarded to the owner or served locally from fan-out? | Resolved: Serve `/api/v1/tests/{id}/stream` locally from Redis fan-out when Redis fan-out is healthy, falling back to 1-hop forwarding to the owning slot when Redis is degraded. |
 | Q6 | Should `MaxConcurrentTests` stay one installation-wide number, with its default of 10 raised by the operator, or gain a per-slot budget? | Resolved: Keep `MaxConcurrentTests` installation-wide alongside per-slot load saturation. |
 | Q7 | Does the authenticated hop also need mutual TLS between controllers, and how is the peer key rotated? | Resolved: HMAC-SHA256 authenticated peer envelope with hot-reloaded `active` + `previous` keys from `APEXLOAD_CONTROLLER_PEER_KEY_FILE`, over HTTPS/TLS when configured on the controller listener (HTTP allowed in-cluster behind NetworkPolicy / dev). |
@@ -535,7 +665,26 @@ next free version at implementation time; 101–103 are taken (103 is Phase 1 `c
 | Q9 | A test waiting in the queue stays bound to its slot (P8), for example while a shakeout awaits review. Should a draining slot wait for it, or is the placement epoch needed in this program? | Resolved: Draining slots wait for bound queued tests (`SHAKEOUT_REVIEW`, stamped `QUEUED`/`PENDING`) unless canceled, deleted, or recreated. |
 | Q10 | What may a worker's run do while the primary is failing over and no quota decision is available? | Resolved: Ramps and goal control run inside admission ceiling reservations; manual scale-up or resume beyond the held reservation returns retryable `503` (`Retry-After: 2`, `code: "primary_controller_unavailable"`). |
 
+Implementation deviations from these decisions, found on 2026-12-06 and 2026-12-09:
+
+- **Q2:** the deletion-cost annotation is never read back, the gate ignores other not-ready pods,
+  and surplus detection counts surge and evicted pods (SO-13, SO-46).
+- **Q3:** slot 0 is never fast-forwarded in the rebind transaction; since #534 a term rotation
+  does it afterwards, which is unsafe between live slots (SO-55, SO-57). Rebinding is refused
+  while either slot is held (SO-20).
+- **Q5:** a watchdog now clears fan-out health, so the per-test stream falls back to forwarding.
+  The shared WebSocket answers 503 on every controller during a Redis outage (SO-17).
+- **Q7:** the envelope is now `apexload-peer-v3`. A response is signed with the responder's
+  active key, so a staggered rotation makes requests run and still report 503 (SO-59).
+- **Q10:** ramps and goal control run inside the admission reservation as decided, but the
+  fallback ceiling formula still reads traffic-profile fields that are never serialized (SO-14).
+
 ## 12. Qualification scenarios
+
+Each scenario has a lab implementation (`scripts/ha-lab/scenarios.py`, S01 to S24) and one
+recorded passing run under `docs/qa/ha-audit/evidence`, on images that predate `main`. Ten assert
+the outcome stated here; fourteen assert less (3, 4, 5, 6, 7, 8, 11, 12, 15, 16, 17, 19, 20, 22).
+None has run against `main` (2026-12-09).
 
 | No. | Scenario | Proves |
 | --- | --- | --- |
