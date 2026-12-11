@@ -471,7 +471,10 @@ type Server struct {
 	fanoutSubscribed           atomic.Bool
 	fanoutLossMu               sync.Mutex
 	fanoutLossTimer            *time.Timer
+	fanoutResyncPending        bool        // a scale-out subscription loss awaits a client resync
+	fanoutResyncRetry          *time.Timer // retries a resync the full hub queue refused
 	fanoutLossGrace            time.Duration
+	interfaceAddrs             func() ([]net.Addr, error) // host interface lookup; nil = net.InterfaceAddrs (tests inject)
 	peerTransportOnce          sync.Once
 	peerTransport              *http.Transport
 	peerTransportErr           error
@@ -3290,6 +3293,7 @@ func (s *Server) noteFanoutSubscriptionLost() {
 	}
 	s.fanoutLossMu.Lock()
 	defer s.fanoutLossMu.Unlock()
+	s.fanoutResyncPending = true
 	if s.fanoutLossTimer != nil {
 		return
 	}
@@ -3324,6 +3328,36 @@ func (s *Server) setFanoutSubscribed(active bool) {
 		s.fanoutLossTimer = nil
 	}
 	s.applyFanoutSubscribedLocked(active)
+	// Scale-out only (the flag is set only there): events published while
+	// the subscription was gone are lost, so clients refetch their views.
+	if active {
+		s.deliverFanoutResyncLocked()
+	}
+}
+
+// fanoutResyncRetryDelay spaces retries of a resync the hub queue refused.
+const fanoutResyncRetryDelay = 250 * time.Millisecond
+
+// deliverFanoutResyncLocked sends a pending resync while fan-out is
+// subscribed. The flag clears only once the hub accepted the message; a full
+// queue is retried. The caller holds fanoutLossMu.
+func (s *Server) deliverFanoutResyncLocked() {
+	if !s.fanoutResyncPending || !s.fanoutSubscribed.Load() || s.hub == nil {
+		return
+	}
+	if s.hub.NotifyFanoutResync() {
+		s.fanoutResyncPending = false
+		return
+	}
+	if s.fanoutResyncRetry != nil {
+		return
+	}
+	s.fanoutResyncRetry = time.AfterFunc(fanoutResyncRetryDelay, func() {
+		s.fanoutLossMu.Lock()
+		defer s.fanoutLossMu.Unlock()
+		s.fanoutResyncRetry = nil
+		s.deliverFanoutResyncLocked()
+	})
 }
 
 // applyFanoutSubscribedLocked publishes the state; the caller holds

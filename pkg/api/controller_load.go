@@ -574,7 +574,7 @@ func (s *Server) controllerInternalAddress() string {
 				}
 			}
 			inKubernetesScaleOut := s.scaleOutEnabled && strings.TrimSpace(os.Getenv("APEXLOAD_K8S_NAMESPACE")) != ""
-			if nonLoopback := firstNonLoopbackUnicastIP(); nonLoopback != "" {
+			if nonLoopback := firstNonLoopbackUnicastIP(s.interfaceAddrs); nonLoopback != "" {
 				return net.JoinHostPort(nonLoopback, port)
 			}
 			if inKubernetesScaleOut {
@@ -587,8 +587,13 @@ func (s *Server) controllerInternalAddress() string {
 	return addr
 }
 
-func firstNonLoopbackUnicastIP() string {
-	addrs, err := net.InterfaceAddrs()
+// firstNonLoopbackUnicastIP returns the first usable unicast address that
+// interfaceAddrs lists (net.InterfaceAddrs when nil), preferring IPv4.
+func firstNonLoopbackUnicastIP(interfaceAddrs func() ([]net.Addr, error)) string {
+	if interfaceAddrs == nil {
+		interfaceAddrs = net.InterfaceAddrs
+	}
+	addrs, err := interfaceAddrs()
 	if err != nil {
 		return ""
 	}

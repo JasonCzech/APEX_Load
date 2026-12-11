@@ -3093,9 +3093,19 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
 	if slot == 0 {
+		// Scale-out: runs a scale-out-off controller started carry no quota
+		// ledger row; write them before any start is admitted below.
+		if tr.scaleOutEnabled {
+			tr.noteAcquireRecoveryStep("quota_ledger_backfill")
+			if err := tr.backfillSlotZeroQuotaLedger(); err != nil {
+				return fmt.Errorf("backfill slot-0 quota ledger: %w", err)
+			}
+		}
+		tr.noteAcquireRecoveryStep("ci_snapshot_cleanup")
 		if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
 			return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
 		}
+		tr.noteAcquireRecoveryStep("ci_recovery")
 		if err := tr.recoverQueuedCIRuns(); err != nil {
 			return fmt.Errorf("recover queued CI runs: %w", err)
 		}
@@ -3107,6 +3117,7 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	if slot == 0 {
 		tr.reconcileStaleMaterializedScheduleOccurrences()
 	}
+	tr.noteAcquireRecoveryStep("pending_promotion")
 	return tr.reconcilePendingTestsDuringAcquire()
 }
 
@@ -9034,7 +9045,11 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 			pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			tr.mu.Unlock()
-			slog.Warn("pending test promotion lost execution leadership", "test_id", pending.ID, "error", err)
+			if errors.Is(err, errNotExecutionLeader) {
+				slog.Warn("pending test promotion lost execution leadership", "test_id", pending.ID, "error", err)
+			} else {
+				slog.Warn("pending test promotion could not mark the run INITIALIZING", "test_id", pending.ID, "error", err)
+			}
 			return err
 		}
 		// A new start attempt replaces an earlier quota-ledger refusal; the

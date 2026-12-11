@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -60,6 +61,22 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 		service.ReplicateBrowserStorageState = s.replicateBrowserStorageState
 		service.ListSharedBrowserStorageStates = s.listSharedBrowserStorageStates
 		service.MaterializeBrowserStorageState = s.materializeBrowserStorageState
+	}
+	if s.store != nil {
+		// A listing error keeps the legacy login-state directory unread.
+		service.ListProjectIDs = func(context.Context) ([]string, error) {
+			projects, err := s.store.ListProjects()
+			if err != nil {
+				return nil, err
+			}
+			ids := make([]string, 0, len(projects))
+			for _, project := range projects {
+				if project != nil {
+					ids = append(ids, project.ID)
+				}
+			}
+			return ids, nil
+		}
 	}
 	if s.replayArtifacts != nil {
 		service.RetainedReplay = s.replayArtifacts

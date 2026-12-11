@@ -90,6 +90,10 @@ type Service struct {
 	// ShowPeerControllerIDs reports whether a request may see the internal
 	// controller IDs of peers that did not answer; without it they are hidden.
 	ShowPeerControllerIDs func(*http.Request) bool
+	// ListProjectIDs lists every existing project ID. Saved login states in a
+	// pre-hash legacy directory are read only when it is set and the project
+	// is the only one that maps to that directory name.
+	ListProjectIDs func(ctx context.Context) ([]string, error)
 }
 
 func (s *Service) availability() BrowserRecordingAvailability {

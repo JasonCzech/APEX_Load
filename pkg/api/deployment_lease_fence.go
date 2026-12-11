@@ -152,6 +152,7 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 		} else {
 			if snapshot.record != nil {
 				snapshot.record.EnforceQuotaOnStart = tr.scaleOutEnabled
+				snapshot.record.SkipQuotaLedgerOnStart = !tr.scaleOutEnabled
 				snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
 			}
 			saved, err = store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
@@ -172,6 +173,7 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 	}
 	if snapshot.inlineShakeoutLaunch == nil && snapshot.grantAcceptance == nil && snapshot.record != nil {
 		snapshot.record.EnforceQuotaOnStart = tr.scaleOutEnabled
+		snapshot.record.SkipQuotaLedgerOnStart = !tr.scaleOutEnabled
 		snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
 	}
 	err := store.SaveTestStartIfNoDeploymentLease(

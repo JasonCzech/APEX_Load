@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import LiveTablesPanel, { type LiveTableSummary } from './LiveTablesPanel'
 const { request, apiFetch, downloadBlob } = vi.hoisted(() => ({ request: vi.fn(), apiFetch: vi.fn(), downloadBlob: vi.fn() }))
 const socket = vi.hoisted(() => ({ state: 'connected', options: {} as { onOpen?: () => void; onMessage?: (message: { type: string; test_id?: string; event_index?: number }) => void } }))
-vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: (options: typeof socket.options) => { socket.options = options; return { connectionState: socket.state } } }))
+vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: (options: typeof socket.options) => { socket.options = options; return { connectionState: socket.state, connected: socket.state === 'connected' } } }))
 vi.mock('../hooks/apiClient', () => ({ request, apiFetch }))
 vi.mock('../utils/fileUtils', () => ({ downloadBlob }))
 let container: HTMLDivElement; let root: Root
@@ -30,6 +30,19 @@ it('refreshes the scoped authoritative view on notifications, sequence gaps and 
   await act(async () => socket.options.onOpen?.())
   expect(request).toHaveBeenCalledTimes(4)
   expect(container.querySelector('table')).toBeNull()
+})
+it('refetches the authoritative view after a resync of lost live events', async () => {
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    request.mockResolvedValue({ tables: [table], updated_at: '2026-10-12T12:00:00Z' }); await render()
+    expect(request).toHaveBeenCalledTimes(1)
+    await act(async () => socket.options.onMessage?.({ type: 'resync' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally {
+    random.mockRestore()
+  }
 })
 it('finishes slow reads during continuous notifications and coalesces their follow-up', async () => {
   const responses: ((value: unknown) => void)[] = []

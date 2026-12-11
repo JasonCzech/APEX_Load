@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useTestApi } from '../hooks/api/useTestApi'
-import { useWebSocket } from '../hooks/useWebSocket'
+import { useResyncingWebSocket } from '../hooks/useResyncingWebSocket'
 import { LiveMetrics, MetricsHistoryPoint, NetworkLatency, TelemetryHealth, TestStatus, WSMessage } from '../types'
 import { isCompletedTestStatus } from '../utils/testStatusUtils'
 import { recordClientTelemetryReceipt } from './clientTelemetryReceipt'
@@ -159,16 +159,11 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
     setLocalMetricsHistory((prev) => [...prev, applyLatencyTargets(point, msg.data?.latency)].slice(-EXECUTION_STREAM_HISTORY_LIMIT))
   }, [])
 
-  // Pull a bounded history seed on first open, then only the missed window on
-  // reconnect. The normal test poll intentionally stays history-free.
-  const handleStreamOpen = useCallback(() => {
-    if (!testId) return
-    const isReconnect = hasConnectedRef.current
-    hasConnectedRef.current = true
+  const backfillHistory = useCallback((since?: string) => {
     void getTest(testId, {
       includeHistory: true,
       limit: EXECUTION_STREAM_HISTORY_LIMIT,
-      since: isReconnect ? lastSeenTimestampRef.current : undefined,
+      since,
     })
       .then((test) => {
         if (!mountedRef.current || activeTestIdRef.current !== testId) return
@@ -183,11 +178,31 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
       })
   }, [getTest, testId])
 
-  useWebSocket({
+  // Pull a bounded history seed on first open, then only the missed window on
+  // reconnect. The normal test poll intentionally stays history-free.
+  const handleStreamOpen = useCallback(() => {
+    if (!testId) return
+    const isReconnect = hasConnectedRef.current
+    hasConnectedRef.current = true
+    backfillHistory(isReconnect ? lastSeenTimestampRef.current : undefined)
+  }, [backfillHistory, testId])
+
+  // A resync means live events were lost while the socket stayed open. Newer
+  // events may already have moved the `since` cursor past the hole, so refetch
+  // the bounded window without it; the merge drops points already held. Cost:
+  // each resync refetches that whole window for every open metrics view (the
+  // server keeps at most 3,600 points), and a hole older than the window
+  // (about an hour at one point per second) is not refilled.
+  const handleStreamResync = useCallback(() => {
+    if (testId) backfillHistory()
+  }, [backfillHistory, testId])
+
+  useResyncingWebSocket({
     testId,
     enabled: shouldStreamExecutionMetrics(status),
     onMessage: handleTestWSMessage,
     onOpen: handleStreamOpen,
+    onResync: handleStreamResync,
   })
 
   return { localMetricsHistory, latestMetrics, liveRetention }

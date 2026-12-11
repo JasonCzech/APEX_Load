@@ -1594,6 +1594,10 @@ type TestRecord struct {
 	EnforceQuotaOnStart      bool `json:"-"`
 	GlobalMaxConcurrentTests int  `json:"-"`
 	PrecomputedQuotaCeiling  int  `json:"-"`
+	// SkipQuotaLedgerOnStart keeps a slot-0 start from writing its
+	// test_quota_reservations row. Set with scale-out off, where nothing reads
+	// the ledger and the pre-scale-out start wrote no such row.
+	SkipQuotaLedgerOnStart bool `json:"-"`
 }
 
 // TestCapacityBindingState is the lightweight durable projection used by HA

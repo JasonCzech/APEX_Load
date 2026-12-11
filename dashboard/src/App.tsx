@@ -96,7 +96,7 @@ import { useNavigationGuardRunner } from "./hooks/NavigationGuardProvider";
 import { NavigationGuardProvider } from "./hooks/NavigationGuardRoot";
 import { isEffectiveOperationAllowed } from "./utils/authAccessUtils";
 import { isRunReportEnabled } from "./utils/featureFlags";
-import { isCompletedTestStatus } from "./utils/testStatusUtils";
+import { isCompletedTestStatus, resolveTestStatus } from "./utils/testStatusUtils";
 import {
   readStoredString,
   removeStoredItem,
@@ -2508,15 +2508,20 @@ function AppShell({
     const sourceView = viewRef.current;
     void testApi.getTest(id).then(test => {
       if (request !== openRunRequestRef.current || sourceView !== viewRef.current) return;
-      const status = testStatusesRef.current[id] || test.status;
+      // A fetched terminal status beats a live entry left stale by a lost
+      // terminal event (resolveTestStatus never rolls a run backward).
+      const status = resolveTestStatus({ id, status: test.status }, testStatusesRef.current);
       if (isCompletedTestStatus(status)) openCompletedRun(id, projectID);
       else navigateToCommandCenter(id, projectID);
     }).catch(() => {
       if (request === openRunRequestRef.current && sourceView === viewRef.current) navigateToCommandCenter(id, projectID);
     });
   }, [activeProject?.id, navigateToCommandCenter, openCompletedRun, testApi]);
+  const routeScopeTest = routeTestScopeResolution?.test;
   const terminalRouteStatus = routeTestScopeResolution?.key === routeTestScopeKey
-    ? testStatuses[routeTestID || ""] || routeTestScopeResolution?.test?.status || ""
+    ? routeScopeTest
+      ? resolveTestStatus({ id: routeTestID || "", status: routeScopeTest.status }, testStatuses)
+      : testStatuses[routeTestID || ""] || ""
     : "";
   useEffect(() => {
     if (routeAssetScopeBlocked) return;

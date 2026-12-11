@@ -446,6 +446,15 @@ func (o *sqliteStoreOverlay) BackendInfo() storage.StoreBackendInfo {
 	return o.base().BackendInfo()
 }
 
+func (o *sqliteStoreOverlay) BackfillSlotZeroQuotaReservationsIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 map[string]int) (bool, int, error) {
+	if fake, ok := o.fake.(interface {
+		BackfillSlotZeroQuotaReservationsIfLeaseHeld(context.Context, string, uint64, map[string]int) (bool, int, error)
+	}); ok {
+		return fake.BackfillSlotZeroQuotaReservationsIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().BackfillSlotZeroQuotaReservationsIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) BeginAnalysisUploadWriter(a0 context.Context, a1 storage.AnalysisUploadRequest) (*storage.AnalysisUploadWriter, error) {
 	if fake, ok := o.fake.(interface {
 		BeginAnalysisUploadWriter(context.Context, storage.AnalysisUploadRequest) (*storage.AnalysisUploadWriter, error)

@@ -458,6 +458,7 @@ type TestRunner struct {
 	// goroutines while a test installs or clears them.
 	reconcilePendingPassHook atomic.Pointer[func(pass int)]
 	promotePendingPassHook   atomic.Pointer[func()]
+	acquireRecoveryStepHook  func(step string) // test hook: slot-0 acquisition recovery steps, in order
 	// scriptShakeoutFingerprintKey authenticates exact executable inputs only
 	// inside this controller process. Durable evidence receives a separately
 	// disclosure-safe digest so low-entropy credentials never become a public

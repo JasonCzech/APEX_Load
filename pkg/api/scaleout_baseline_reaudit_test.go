@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -393,5 +394,77 @@ func TestReauditCloudConnectionTestIgnoresHealthWriteFailureWithScaleOutOff(t *t
 	server.handleTestCloudConnection(rec, newPathRequest(http.MethodPost, "/api/v1/system/cloud-connections/cloud-reverse/test", "cloud-reverse"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cloud connection test with a failing health write = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+// Baseline Low: with scale-out OFF a start writes no test_quota_reservations
+// row and leaves tests.reserved_vusers at 0 (the pre-scale-out start wrote
+// neither, and nothing reads them without scale-out), on the non-HA path and
+// on the HA execution-leader path. The start itself still persists. With
+// scale-out ON the same start writes the row (control).
+func TestReauditFlagOffStartWritesNoQuotaLedgerRow(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		haLeader bool
+		scaleOut bool
+	}{
+		{name: "single controller", haLeader: false},
+		{name: "HA execution leader", haLeader: true},
+		{name: "HA execution leader with scale-out (control)", haLeader: true, scaleOut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sqlStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "ledger.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sqlStore.Close() })
+			runner := NewTestRunner(10, NewHub(), sqlStore)
+			runner.scaleOutEnabled = tc.scaleOut
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			test := &ManagedTest{
+				ID: "t-flagoff-ledger", RefKey: "ref-flagoff-ledger", ProjectID: storage.DefaultProjectID,
+				Name: "Flag-off ledger", Status: "PENDING", CreatedAt: now, Duration: time.Minute, TotalVUsers: 4,
+				placementState: "unbound",
+				Groups:         []TestGroup{{Name: "g1", VUsers: 4}},
+			}
+			if err := sqlStore.SaveTest(buildManagedTestRecord(test)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.haLeader {
+				leader := newExecutionLeadership(sqlStore, "flagoff-ledger-leader")
+				leader.tick()
+				t.Cleanup(leader.relinquish)
+				runner.leadership = leader
+				runner.durableExecutionFence = true
+				if err := runner.claimTestExecutionFence(test); err != nil || test.executionFence == "" {
+					t.Fatalf("claim the execution fence: %v (fence %q)", err, test.executionFence)
+				}
+			}
+			test.Status = "INITIALIZING"
+			test.placementState = "in_window"
+			runner.mu.Lock()
+			runner.tests[test.ID] = test
+			runner.mu.Unlock()
+			if err := runner.saveManagedTestStartRecord(test); err != nil {
+				t.Fatalf("saveManagedTestStartRecord: %v", err)
+			}
+			rec, err := sqlStore.GetTest(test.ID)
+			if err != nil || rec.Status != "INITIALIZING" {
+				t.Fatalf("stored start = (%+v, %v), want INITIALIZING", rec, err)
+			}
+			q, qErr := sqlStore.GetTestQuotaReservation(context.Background(), test.ID)
+			if tc.scaleOut {
+				if qErr != nil || q == nil || q.ReservedVUsers != 4 || rec.ReservedVUsers != 4 {
+					t.Fatalf("scale-out start ledger = (%+v, %v), reserved_vusers %d; want a 4-VUser row", q, qErr, rec.ReservedVUsers)
+				}
+				return
+			}
+			if !errors.Is(qErr, sql.ErrNoRows) {
+				t.Fatalf("scale-out off start quota ledger lookup = (%+v, %v), want no row", q, qErr)
+			}
+			if rec.ReservedVUsers != 0 {
+				t.Fatalf("scale-out off start tests.reserved_vusers = %d, want 0", rec.ReservedVUsers)
+			}
+		})
 	}
 }
