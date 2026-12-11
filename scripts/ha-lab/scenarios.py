@@ -32,6 +32,11 @@ OVERRIDES = (
     "HALAB_ALLOW_BOOTSTRAP_ADMIN", "HALAB_BOOTSTRAP_SUBJECT", "HALAB_PROXY_SECRET",
 )
 SURVIVES = {"terminal": ["COMPLETE", "COMPLETED"], "load": "continuous"}
+# A controller with APEXLOAD_CONTROLLER_SCALE_OUT=true and APEXLOAD_CONTROLLER_AUTOSCALING=true
+# refuses to start without an in-cluster Kubernetes pod client and namespace (SO-46): it could
+# neither annotate a retiring standby nor verify the annotation. The Compose lab has neither.
+KUBERNETES_ONLY = ("Kubernetes-only: controller autoscaling needs an in-cluster pod client, and a controller with "
+                   "autoscaling on refuses to start without one; evidence for this scenario must come from a Kubernetes run")
 FAILS = {"terminal": ["FAILED"], "load": "stops"}
 ORPHAN_GRACE = 45
 
@@ -56,6 +61,9 @@ class Scenario:
     extra_wait: float = 170
     headline: bool = False
     prepare: Callable | None = None
+    # Set for a scenario this lab cannot run: run_scenario.py records the reason
+    # (<out>/<id>/skipped.json) instead of starting the stack.
+    skip_reason: str = ""
 
     def before_up(self, run) -> None:
         # Start every repetition from the default stack: no scenario inherits another's
@@ -2073,7 +2081,7 @@ def s07_autoscaler_scale_out(run) -> None:
 register(Scenario(
     "S07", "Saturate slot 0: autoscaler opens slot 1, waiting run starts there, standby arrives",
     s07_autoscaler_scale_out, policies=("continue",), reps=1, needs_run=False, custom_up=_s07_up, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, autoscaling=True, standbys=1, controllers=3),
+    prepare=prepare_scaleout(max_slots=2, autoscaling=True, standbys=1, controllers=3), skip_reason=KUBERNETES_ONLY,
     load={"duration": 30, "fault_at": 10, "quiet": 5},
     expect={"scaleout": True, "leader_loss": False, "load": "any", "watched_slot": 1, "docker_heavy": True,
             "terminal": ["COMPLETE", "COMPLETED"]},
@@ -2154,7 +2162,7 @@ def s08_drain_and_q2_retiring(run) -> None:
 register(Scenario(
     "S08", "Drain slot 1 while active: stays held until empty, releases, sets retiring 503",
     s08_drain_and_q2_retiring, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, autoscaling=True, standbys=1, controllers=3),
+    prepare=prepare_scaleout(max_slots=2, autoscaling=True, standbys=1, controllers=3), skip_reason=KUBERNETES_ONLY,
     load={"duration": 25, "fault_at": 8, "quiet": 5},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,

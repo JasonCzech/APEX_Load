@@ -174,8 +174,13 @@ func (s *Server) effectiveMaxSlots() int {
 				configured = 64
 			}
 			if deployedCap >= 1 && configured > deployedCap {
+				if s.maxSlotsClampWarned.CompareAndSwap(false, true) {
+					slog.Warn("controller_scaling.max_slots exceeds the deployed scale-out maximum; clamped (SO-49)",
+						"configured_max_slots", configured, "deployed_max_slots", deployedCap)
+				}
 				return deployedCap
 			}
+			s.maxSlotsClampWarned.Store(false)
 			return configured
 		}
 	}
@@ -183,6 +188,22 @@ func (s *Server) effectiveMaxSlots() int {
 		return deployedCap
 	}
 	return 8
+}
+
+// configuredMaxSlotsClamp reports the stored controller_scaling.max_slots and
+// the deployed maximum when the stored value exceeds the deployment (for
+// example after a Helm upgrade lowered controller.scaleOut.maxSlots), so the
+// clamp effectiveMaxSlots applies is visible to operators.
+func (s *Server) configuredMaxSlotsClamp() (configured, deployed int, clamped bool) {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil {
+		return 0, 0, false
+	}
+	configured = s.runner.GetSystemSettings().ControllerScaling.MaxSlots
+	deployed = min(s.scaleOutMaxSlots, scaleOutMaxSlotsCap)
+	if configured < 1 || deployed < 1 {
+		return configured, deployed, false
+	}
+	return configured, deployed, min(configured, scaleOutMaxSlotsCap) > deployed
 }
 
 func (s *Server) effectiveStandbys() int {

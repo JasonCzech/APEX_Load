@@ -73351,14 +73351,21 @@ export interface operations {
       "200": {
         content: {
           "application/json": ({
+            "configured_max_slots"?: number;
+            "deployed_max_slots"?: number;
             "desired_replicas": number;
             "desired_slots": number;
             "draining_slots": Array<number>;
             "held_desired_replicas": number;
+            "hold_frozen_reason"?: string;
+            "hold_reason_authoritative": boolean;
+            "hold_reason_observed_at"?: (string) | null;
             "last_scale_in_at"?: (string) | null;
             "last_scale_out_at"?: (string) | null;
             "manual_drain_slots": Array<number>;
             "max_slots": number;
+            "max_slots_clamped"?: boolean;
+            "pod_list_error"?: string;
             "retired_slots": Array<number>;
             "retiring_instance_id"?: string;
             "standbys": number;
@@ -140798,14 +140805,21 @@ export interface operations {
             "generated_at": string;
             "scale_out_enabled": boolean;
             "scale_state"?: ({
+              "configured_max_slots"?: number;
+              "deployed_max_slots"?: number;
               "desired_replicas": number;
               "desired_slots": number;
               "draining_slots": Array<number>;
               "held_desired_replicas": number;
+              "hold_frozen_reason"?: string;
+              "hold_reason_authoritative": boolean;
+              "hold_reason_observed_at"?: (string) | null;
               "last_scale_in_at"?: (string) | null;
               "last_scale_out_at"?: (string) | null;
               "manual_drain_slots": Array<number>;
               "max_slots": number;
+              "max_slots_clamped"?: boolean;
+              "pod_list_error"?: string;
               "retired_slots": Array<number>;
               "retiring_instance_id"?: string;
               "standbys": number;
@@ -202360,14 +202374,21 @@ export interface operations {
       "200": {
         content: {
           "application/json": ({
+            "configured_max_slots"?: number;
+            "deployed_max_slots"?: number;
             "desired_replicas": number;
             "desired_slots": number;
             "draining_slots": Array<number>;
             "held_desired_replicas": number;
+            "hold_frozen_reason"?: string;
+            "hold_reason_authoritative": boolean;
+            "hold_reason_observed_at"?: (string) | null;
             "last_scale_in_at"?: (string) | null;
             "last_scale_out_at"?: (string) | null;
             "manual_drain_slots": Array<number>;
             "max_slots": number;
+            "max_slots_clamped"?: boolean;
+            "pod_list_error"?: string;
             "retired_slots": Array<number>;
             "retiring_instance_id"?: string;
             "standbys": number;

@@ -520,8 +520,24 @@ type Server struct {
 	readinessProbeRuns         map[*readinessProbeFlight]struct{}
 	scaleOutSlotInstanceMu     sync.Mutex
 	scaleOutLastSlotInstances  map[int]storage.ControllerInstanceRecord
-	pendingSweptTombstonesMu   sync.Mutex
-	pendingSweptTombstones     map[string]storage.SweptReplaySessionTombstone
+	scaleOutLastSlotSeenAt     map[int]time.Time
+	// lastControllerAutoscalingSignal is the primary's last complete
+	// desired-replicas observation, served for a bounded window when a
+	// later scrape cannot read the registry or scale state (SO-12).
+	lastControllerAutoscalingSignalMu sync.Mutex
+	lastControllerAutoscalingSignal   controllerAutoscalingSignal
+	maxSlotsClampWarned               atomic.Bool
+	retireNoPodClientWarned           atomic.Bool
+	scaleHoldFrozenMu                 sync.Mutex
+	scaleHoldFrozenReason             string
+	scaleHoldFrozenDetail             string
+	scaleHoldFrozenAt                 time.Time
+	scaleHoldFrozenWarnedAt           time.Time
+	// autoscalingSignalWithheldLogAt rate-limits the withheld-signal
+	// warning (Unix nanoseconds of the last log).
+	autoscalingSignalWithheldLogAt atomic.Int64
+	pendingSweptTombstonesMu       sync.Mutex
+	pendingSweptTombstones         map[string]storage.SweptReplaySessionTombstone
 
 	// peerRecordingDiscoveryWarnAt rate-limits the partial recorder
 	// discovery warning (unix nanoseconds of the last one).

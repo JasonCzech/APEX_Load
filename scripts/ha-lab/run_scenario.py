@@ -318,6 +318,15 @@ class Run:
                 subprocess.run(["docker", "logs", "--timestamps", halab.container(service)], stdout=handle, stderr=subprocess.STDOUT, timeout=120, check=False)
 
 
+def record_skip(out: Path, scenario) -> Path:
+    """Record why the lab does not run a scenario, in place of its repetitions."""
+    path = out / scenario.id / "skipped.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"scenario": scenario.id, "title": scenario.title, "reason": scenario.skip_reason},
+                               indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
 def read_result(rep_dir: Path) -> str:
     try:
         return json.loads((rep_dir / "verdicts.json").read_text(encoding="utf-8")).get("result", "")
@@ -486,6 +495,10 @@ def main(argv: list[str] | None = None) -> int:
     if scenario is None:
         print(f"unknown scenario {args.scenario!r}; known: {' '.join(sorted(scenarios.REGISTRY))}", file=sys.stderr)
         return 2
+    if scenario.skip_reason:
+        record_skip(Path(args.out), scenario)
+        print(f"{halab.utc_iso()} {scenario.id} SKIPPED: {scenario.skip_reason}", flush=True)
+        return 0
     policies = [p for p in scenario.policies if args.policy in ("both", p)]
     reps = args.reps or scenario.reps
     failed = 0
@@ -501,6 +514,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.skip_existing and read_result(rep_dir) not in ("", "INVALID"):
                 release(rep_dir)
                 continue
+            # The scenario runs again: a skip recorded earlier no longer applies, and
+            # the summary would otherwise keep superseding its repetitions.
+            (Path(args.out) / scenario.id / "skipped.json").unlink(missing_ok=True)
             verdicts = {}
             try:
                 for attempt in range(1, 4):

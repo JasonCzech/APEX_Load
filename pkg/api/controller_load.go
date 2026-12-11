@@ -23,10 +23,13 @@ import (
 )
 
 const (
-	controllerHeartbeatInterval    = 5 * time.Second
-	controllerInstanceTTL          = 20 * time.Second
-	controllerHeartbeatTimeout     = 3 * time.Second
-	distributedFanoutGateCadenceMs = 1000.0
+	controllerHeartbeatInterval = 5 * time.Second
+	controllerInstanceTTL       = 20 * time.Second
+	controllerHeartbeatTimeout  = 3 * time.Second
+	// controllerHeartbeatStateReadTimeout bounds the scale-state read that
+	// precedes the registry upsert inside controllerHeartbeatTimeout.
+	controllerHeartbeatStateReadTimeout = time.Second
+	distributedFanoutGateCadenceMs      = 1000.0
 )
 
 type controllerInstanceStore interface {
@@ -676,7 +679,7 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		return nil
 	}
 	if s.scaleOutEnabled {
-		_, _ = s.refreshScaleOutStateCache(ctx)
+		s.refreshScaleOutStateForHeartbeat(ctx)
 	}
 	registry, ok := s.store.(controllerInstanceStore)
 	if !ok {
@@ -717,6 +720,32 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		s.maybeReleaseRetiredWorkerSlot()
 	}
 	return err
+}
+
+// refreshScaleOutStateForHeartbeat refreshes the cached scale state with one
+// bounded read before the registry upsert. It skips the multi-statement
+// highest-active-slot scan, which every autoscaler tick runs (followers
+// through refreshScaleOutStateCache; the primary notes the scan inside its
+// tick, or rescans with a bounded deadline when the tick fails before it),
+// and leaves most of the heartbeat budget to the upsert: under database pool
+// saturation a slow pre-read must not make a live slot holder miss its
+// heartbeat and drop out of the registry (SO-48). On failure the cached state
+// stays in use.
+func (s *Server) refreshScaleOutStateForHeartbeat(ctx context.Context) {
+	if s == nil || s.store == nil {
+		return
+	}
+	reader, ok := s.store.(controllerScaleStateReader)
+	if !ok {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, controllerHeartbeatStateReadTimeout)
+	defer cancel()
+	state, err := reader.GetControllerScaleStateContext(readCtx)
+	if err != nil {
+		return
+	}
+	s.setCachedScaleOutStateIfNewer(state)
 }
 
 func (s *Server) triggerControllerInstanceHeartbeat() {

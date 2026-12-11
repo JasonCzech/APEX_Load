@@ -463,14 +463,17 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 		t.Fatalf("refreshScaleOutStateCache overwrote newer cache with stale DB state: (%+v, %v)", refreshed, err)
 	}
 
-	// Medium #3 metrics fail-safe: transient ListLiveControllerInstances error omits apexload_controller_autoscaling rather than risking undercounting extraHeld.
+	// Medium #3 metrics fail-safe: a transient ListLiveControllerInstances error never publishes a
+	// recomputed (possibly undercounted) value. Within the staleness bound the primary serves its last
+	// complete observation (SO-12); without one it omits apexload_controller_autoscaling.
 	fakeStore.mu.Lock()
 	fakeStore.listControllersErr = context.DeadlineExceeded
 	fakeStore.mu.Unlock()
+	srv.rememberControllerAutoscalingSignal(controllerAutoscalingSignal{})
 	recErr := httptest.NewRecorder()
 	srv.handlePrometheusMetrics(recErr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if strings.Contains(recErr.Body.String(), `apexload_controller_autoscaling{`) {
-		t.Fatalf("metrics must omit apexload_controller_autoscaling on live controller lookup error, got:\n%s", recErr.Body.String())
+		t.Fatalf("metrics must omit apexload_controller_autoscaling on live controller lookup error without a recent observation, got:\n%s", recErr.Body.String())
 	}
 	fakeStore.mu.Lock()
 	fakeStore.listControllersErr = nil
@@ -945,6 +948,12 @@ func TestWP4ManualDrainRetiresInFixedAndAutoscalingModes(t *testing.T) {
 			{ID: "ctrl-sb", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(2 * time.Second)},
 		},
 	}
+	// Retiring a standby under autoscaling needs a pod client (SO-46).
+	autoKube := &wp4FakeKubeRestarter{pods: []KubePodRef{
+		{Name: "ctrl-0", Phase: "Running", Ready: true},
+		{Name: "ctrl-1", Phase: "Running", Ready: true},
+		{Name: "ctrl-sb", Phase: "Running", Ready: true},
+	}}
 	primaryAuto := NewServer(ServerConfig{
 		Addr:                  "127.0.0.1:0",
 		Store:                 fakeAuto,
@@ -953,6 +962,8 @@ func TestWP4ManualDrainRetiresInFixedAndAutoscalingModes(t *testing.T) {
 		ScaleOutAutoscaling:   true,
 		ScaleOutMaxSlots:      2,
 		ScaleOutStandbys:      1,
+		KubeRestarter:         autoKube,
+		K8sRestart:            K8sRestartSettings{Enabled: true, Namespace: "apexload"},
 	})
 	primaryAuto.controllerID = "ctrl-0"
 	cs := primaryAuto.runner.GetSystemSettings()

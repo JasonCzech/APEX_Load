@@ -471210,6 +471210,12 @@ paths:
                   scale_state:
                     type: object
                     properties:
+                      configured_max_slots:
+                        type: integer
+                        format: int64
+                      deployed_max_slots:
+                        type: integer
+                        format: int64
                       desired_replicas:
                         type: integer
                         format: int64
@@ -471224,6 +471230,14 @@ paths:
                       held_desired_replicas:
                         type: integer
                         format: int64
+                      hold_frozen_reason:
+                        type: string
+                      hold_reason_authoritative:
+                        type: boolean
+                      hold_reason_observed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       last_scale_in_at:
                         type: string
                         format: date-time
@@ -471240,6 +471254,10 @@ paths:
                       max_slots:
                         type: integer
                         format: int64
+                      max_slots_clamped:
+                        type: boolean
+                      pod_list_error:
+                        type: string
                       retired_slots:
                         type: array
                         items:
@@ -471258,6 +471276,7 @@ paths:
                       - desired_slots
                       - draining_slots
                       - held_desired_replicas
+                      - hold_reason_authoritative
                       - manual_drain_slots
                       - max_slots
                       - retired_slots
@@ -471309,6 +471328,12 @@ paths:
               schema:
                 type: object
                 properties:
+                  configured_max_slots:
+                    type: integer
+                    format: int64
+                  deployed_max_slots:
+                    type: integer
+                    format: int64
                   desired_replicas:
                     type: integer
                     format: int64
@@ -471323,6 +471348,14 @@ paths:
                   held_desired_replicas:
                     type: integer
                     format: int64
+                  hold_frozen_reason:
+                    type: string
+                  hold_reason_authoritative:
+                    type: boolean
+                  hold_reason_observed_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   last_scale_in_at:
                     type: string
                     format: date-time
@@ -471339,6 +471372,10 @@ paths:
                   max_slots:
                     type: integer
                     format: int64
+                  max_slots_clamped:
+                    type: boolean
+                  pod_list_error:
+                    type: string
                   retired_slots:
                     type: array
                     items:
@@ -471357,6 +471394,7 @@ paths:
                   - desired_slots
                   - draining_slots
                   - held_desired_replicas
+                  - hold_reason_authoritative
                   - manual_drain_slots
                   - max_slots
                   - retired_slots
@@ -471421,6 +471459,12 @@ paths:
               schema:
                 type: object
                 properties:
+                  configured_max_slots:
+                    type: integer
+                    format: int64
+                  deployed_max_slots:
+                    type: integer
+                    format: int64
                   desired_replicas:
                     type: integer
                     format: int64
@@ -471435,6 +471479,14 @@ paths:
                   held_desired_replicas:
                     type: integer
                     format: int64
+                  hold_frozen_reason:
+                    type: string
+                  hold_reason_authoritative:
+                    type: boolean
+                  hold_reason_observed_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   last_scale_in_at:
                     type: string
                     format: date-time
@@ -471451,6 +471503,10 @@ paths:
                   max_slots:
                     type: integer
                     format: int64
+                  max_slots_clamped:
+                    type: boolean
+                  pod_list_error:
+                    type: string
                   retired_slots:
                     type: array
                     items:
@@ -471469,6 +471525,7 @@ paths:
                   - desired_slots
                   - draining_slots
                   - held_desired_replicas
+                  - hold_reason_authoritative
                   - manual_drain_slots
                   - max_slots
                   - retired_slots

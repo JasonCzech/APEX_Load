@@ -179,6 +179,9 @@ func runController() (runErr error) {
 			Namespace:         k8sRestartConfig.Namespace,
 			GeneratorSelector: k8sRestartConfig.GeneratorSelector,
 		})
+		if podClientErr := requireControllerAutoscalingPodClient(scaleOutConfig.Enabled && scaleOutConfig.Autoscaling, k8sRestartConfig.Namespace, err); podClientErr != nil {
+			return podClientErr
+		}
 		if err != nil {
 			slog.Warn("Kubernetes controller pod client requested but unavailable", "err", err)
 		} else {
@@ -851,6 +854,24 @@ func kubePodRefFromClient(pod kubeops.PodRef) api.KubePodRef {
 func (a kubeRestarterAdapter) PodByIP(ctx context.Context, namespace string, selector string, ip string) (api.KubePodRef, error) {
 	pod, err := a.client.PodByIP(ctx, namespace, selector, ip)
 	return kubePodRefFromClient(pod), err
+}
+
+// requireControllerAutoscalingPodClient refuses to start controller
+// autoscaling without a Kubernetes pod client: the primary could then neither
+// set nor verify pod-deletion-cost, nor lower its replica hold (SO-46). It
+// detects a missing namespace or in-cluster config; an RBAC denial only shows
+// on the first pod list and is reported at runtime (hold_frozen_reason).
+func requireControllerAutoscalingPodClient(autoscaling bool, namespace string, clientErr error) error {
+	if !autoscaling {
+		return nil
+	}
+	if strings.TrimSpace(namespace) == "" {
+		return errors.New("APEXLOAD_CONTROLLER_AUTOSCALING=true requires the controller namespace (APEXLOAD_K8S_NAMESPACE or the service account namespace file)")
+	}
+	if clientErr != nil {
+		return fmt.Errorf("APEXLOAD_CONTROLLER_AUTOSCALING=true requires an in-cluster Kubernetes pod client: %w", clientErr)
+	}
+	return nil
 }
 
 func (a kubeRestarterAdapter) ListPods(ctx context.Context, namespace string, selector string) ([]api.KubePodRef, error) {

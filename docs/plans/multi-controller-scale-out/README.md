@@ -434,7 +434,7 @@ scenarios pass for fixed slots.
 
 | WP | Change | Exit |
 | --- | --- | --- |
-| 5.1 Lab scenarios (XL) | Extend the HA lab (`scripts/ha-lab`, `deployments/docker/ha-lab`) to several slots and run section 12. | Every invariant in section 4.9 demonstrated with recorded evidence; the existing single-slot scenarios still pass. |
+| 5.1 Lab scenarios (XL) | Extend the HA lab (`scripts/ha-lab`, `deployments/docker/ha-lab`) to several slots and run section 12. | Every invariant in section 4.9 demonstrated with recorded evidence; the existing single-slot scenarios still pass. Section 12 rows 7 and 8 (lab `S07`, `S08`) need controller autoscaling, which refuses to start without an in-cluster Kubernetes pod client: the Compose lab records them as skipped, and their evidence must come from a Kubernetes run, so they cannot meet this exit criterion until a Kubernetes harness exists. Follow-up, not implemented: the drain half of row 8 does not need autoscaling and could run on Compose in fixed mode. |
 | 5.2 Soak (L) | A multi-slot soak at the D5 target with scale-out and scale-in cycles. | No orphaned run, no leaked slot, no generator claimed by two slots. |
 | 5.3 Upgrade path (M) | Rolling upgrade across slots, including an older build left running (invariant 10). | Documented procedure; a mixed-version lab run. |
 | 5.4 Documentation (M) | Runbook section, sizing guide, [CLUSTERS_AND_CLOUD.md](../../CLUSTERS_AND_CLOUD.md), the AKS and EKS READMEs, the architecture summary in [AGENTS.md](../../../AGENTS.md), and the generated API and data-model artifacts. | `scripts/check-docs.py` passes. |
