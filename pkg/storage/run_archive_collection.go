@@ -103,8 +103,15 @@ func (s *SQLiteStore) RecordRunArchiveCollectionReplacedSources(testID, token st
 	query := `SELECT sources_json FROM run_archive_collection_intents WHERE test_id = ? AND intent_token = ? AND resolved = 0 AND exhausted = 0`
 	queryArgs := []any{testID, token}
 	if expectedSlot != nil {
+		// The primary may write the collection of a worker row whose slot
+		// term has ended, which adopts the row onto slot 0 (SO-30); every
+		// other caller only its own slot's rows.
+		rowSlot, allowed, err := archiveWorkRowSlotTx(tx, testID, *expectedSlot)
+		if err != nil || !allowed {
+			return false, err
+		}
 		query += ` AND EXISTS (SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.execution_slot = ?)`
-		queryArgs = append(queryArgs, *expectedSlot)
+		queryArgs = append(queryArgs, rowSlot)
 	}
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
@@ -466,8 +473,15 @@ func (s *SQLiteStore) ClaimRunArchiveCollectionAttempt(testID, token string, att
 	slotCond := ""
 	var slotArgs []any
 	if expectedSlot != nil {
+		// The primary may retry the collection of a worker row whose slot term
+		// has ended, which adopts the row onto slot 0 (SO-30); every other
+		// caller only its own slot's rows.
+		rowSlot, allowed, err := archiveWorkRowSlotTx(tx, testID, *expectedSlot)
+		if err != nil || !allowed {
+			return false, err
+		}
 		slotCond = ` AND t.execution_slot = ?`
-		slotArgs = []any{*expectedSlot}
+		slotArgs = []any{rowSlot}
 	}
 	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET attempts = attempts + 1, updated_at = ?
  WHERE test_id = ? AND intent_token = ? AND attempts = ? AND exhausted = 0 AND resolved = 0
@@ -482,10 +496,15 @@ func (s *SQLiteStore) ClaimRunArchiveCollectionAttempt(testID, token string, att
 	if err != nil {
 		return false, err
 	}
+	if count != 1 {
+		// Nothing claimed: the primary's adoption of a worker row in this
+		// transaction (archiveWorkRowSlotTx) is not committed without it.
+		return false, nil
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	return count == 1, nil
+	return true, nil
 }
 
 func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts int, leaseName, owner string) (bool, error) {
@@ -512,6 +531,11 @@ func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts
 	slotCond := ""
 	var slotArgs []any
 	if expectedSlot != nil {
+		// Lock order as in completion: the run's project (key share) before
+		// the test row.
+		if err := keyShareRunProjectFirst(tx, testID); err != nil {
+			return false, err
+		}
 		testQuery := `SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
 		if s.db.dialect == storeDialectPostgres {
 			testQuery += ` FOR UPDATE`
@@ -524,18 +548,26 @@ func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts
 			}
 			return false, err
 		}
-		if *expectedSlot >= 1 {
-			if currentSlot != *expectedSlot || placementState != "in_window" {
-				return false, nil
+		// A worker row's collection is exhausted by its own slot while the row
+		// is in its window or closed with archive work left (the rule
+		// finalization applies to an initial job), or by the primary once the
+		// slot's term has ended, which adopts the row onto slot 0 (SO-30).
+		if currentSlot >= 1 && placementState != "in_window" && placementState != "completed" {
+			return false, nil
+		}
+		if currentSlot != *expectedSlot {
+			rowSlot, allowed, err := archiveWorkRowSlotTx(tx, testID, *expectedSlot)
+			if err != nil || !allowed {
+				return false, err
 			}
-			slotCond = ` AND t.execution_slot = ? AND COALESCE(t.placement_state, 'unbound') = 'in_window'`
+			currentSlot = rowSlot
+		}
+		if currentSlot >= 1 {
+			slotCond = ` AND t.execution_slot = ? AND (t.placement_state = 'in_window' OR t.placement_state = 'completed')`
 		} else {
-			if currentSlot != 0 {
-				return false, nil
-			}
 			slotCond = ` AND t.execution_slot = ?`
 		}
-		slotArgs = []any{*expectedSlot}
+		slotArgs = []any{currentSlot}
 	}
 	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET exhausted = 1, updated_at = ? WHERE test_id = ? AND intent_token = ? AND attempts = ? AND exhausted = 0 AND resolved = 0 AND EXISTS(SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.start_time = run_archive_collection_intents.test_start_time
  AND t.project_id = run_archive_collection_intents.project_id`+slotCond+` AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
@@ -561,10 +593,15 @@ func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts
 			return false, err
 		}
 	}
+	if count != 1 {
+		// Nothing exhausted: the primary's adoption of a worker row in this
+		// transaction (archiveWorkRowSlotTx) is not committed without it.
+		return false, nil
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	return count == 1, nil
+	return true, nil
 }
 
 // ReconcileExhaustedRunArchiveFailures upgrades terminal rows exhausted by an

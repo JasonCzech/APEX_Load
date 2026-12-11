@@ -348,7 +348,7 @@ func (tr *TestRunner) openCollectionSourceCache(ctx context.Context, test *Manag
 	if !ok {
 		return nil, errors.New("archive collection cache was fenced")
 	}
-	archiveRoot := tr.runnerArchiveRoot()
+	archiveRoot := tr.remoteArchiveRootFor(test)
 	rootPath, err := resolveArchiveDirectoryRoot(archiveRoot, true)
 	if err != nil {
 		return nil, err

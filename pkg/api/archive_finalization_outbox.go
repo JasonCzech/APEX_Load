@@ -211,11 +211,65 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderFence(ctx context.Contex
 	if job == nil {
 		return nil
 	}
-	sourceRoot := tr.runnerArchiveRoot()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ownRoot := tr.runnerArchiveRoot()
+	sourceRoot := ownRoot
 	if strings.TrimSpace(job.ArchiveRecord.ArchivePath) != "" {
 		sourceRoot = archiveSlotRootForPath(job.ArchiveRecord.ArchivePath)
 	}
-	release, err := lockArchivePublicationSourceInRoot(ctx, sourceRoot, job.TestID)
+	foreignRoot := sourceRoot != ownRoot
+	skip := func() error {
+		if test != nil {
+			return errNotExecutionLeader
+		}
+		return nil
+	}
+	// Every controller lists every job, and taking a root's source fence
+	// creates that root. A job this controller may not process is left before
+	// its fence is taken, so a pass never makes another slot's directories on
+	// this controller's volume (round 3, M1) and never waits on a fence for a
+	// job that is not its own: with scale-out every job is gated here, wherever
+	// its source is, so a slot's next holder does not queue behind the
+	// primary's upload of a run adopted from that slot (round 4, L-1). The gate
+	// is applied again under the fence. A job in another root whose row cannot
+	// be read takes that root's fence only if the root exists (L-4).
+	rowRead := false
+	if tr.testStore != nil && (foreignRoot || tr.scaleOutEnabled) {
+		if row, err := tr.testStore.GetTest(job.TestID); err == nil && row != nil {
+			rowRead = true
+			if allowed, _ := tr.archiveFinalizationJobGate(ctx, job, row); !allowed {
+				return skip()
+			}
+		}
+	}
+	// With scale-out a busy source waits a second and is then left for the
+	// next pass, as collection does: its holder can be a frozen worker whose
+	// term has ended, or the primary uploading an adopted run (L-1).
+	lockCtx, lockCancel := ctx, context.CancelFunc(func() {})
+	if tr.scaleOutEnabled {
+		lockCtx, lockCancel = context.WithTimeout(ctx, time.Second)
+	}
+	var release func()
+	var err error
+	if foreignRoot && !rowRead {
+		release, err = lockArchivePublicationSourceInExistingRoot(lockCtx, sourceRoot, job.TestID)
+	} else {
+		release, err = lockArchivePublicationSourceInRoot(lockCtx, sourceRoot, job.TestID)
+	}
+	lockCancel()
+	if foreignRoot && !rowRead && errors.Is(err, os.ErrNotExist) {
+		return skip()
+	}
+	if tr.scaleOutEnabled && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// The lock wait reports its deadline from the clock, so it can expire
+		// just before the caller's own timer: that is the caller's expiry.
+		if deadline, ok := ctx.Deadline(); ok && !deadline.After(time.Now()) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -273,25 +327,22 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		if normalizeProjectID(durableTest.ProjectID) != normalizeProjectID(job.ProjectID) {
 			return fmt.Errorf("archive finalization project %q does not match test project %q", job.ProjectID, durableTest.ProjectID)
 		}
-		ownSlot := tr.runnerExecutionSlot()
-		ps := recordEffectivePlacementState(durableTest)
-		fromProducer := test != nil
-		if ownSlot == 0 {
-			if durableTest.ExecutionSlot != 0 {
-				allowedCompleted := ps == "completed" && (strings.TrimSpace(job.RefreshToken) != "" || !tr.isRemoteWorkerInWindowLeaseActive(ctx, durableTest.ExecutionSlot))
-				allowedVacantWindow := ps == "in_window" && strings.TrimSpace(job.RefreshToken) == "" && isTerminalTestStatus(durableTest.Status) && !tr.isRemoteWorkerInWindowLeaseActive(ctx, durableTest.ExecutionSlot)
-				if !allowedCompleted && !allowedVacantWindow {
-					if fromProducer {
-						return errNotExecutionLeader
-					}
-					return nil
-				}
-			}
-		} else if durableTest.ExecutionSlot != ownSlot || strings.TrimSpace(job.RefreshToken) != "" || (ps != "in_window" && ps != "completed") {
-			if fromProducer {
+		allowed, adopt := tr.archiveFinalizationJobGate(ctx, job, durableTest)
+		if !allowed {
+			if test != nil {
 				return errNotExecutionLeader
 			}
 			return nil
+		}
+		if adopt {
+			// The run moves onto slot 0 before anything here waits on it
+			// (round 3, L3): slot 0 polls the direct monitor jobs only of its
+			// own runs and of closed ones, and accepts collector batches only
+			// of its own runs, so the monitoring of a dead worker's run still
+			// in its window stays pending until the run is the primary's.
+			if adopted, err := tr.adoptWorkerArchiveRunForFinalization(job.TestID); err != nil || !adopted {
+				return err
+			}
 		}
 		if !isTerminalTestStatus(durableTest.Status) {
 			return fmt.Errorf("test %s is not durably terminal yet", job.TestID)
@@ -417,7 +468,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 	}
 	if outbox != nil {
 		tr.populateRunArchiveTrendPoint(record)
-		current, err := outbox.UpdateArchiveFinalizationRecordIfToken(job.TestID, job.IntentToken, record)
+		current, err := tr.updateArchiveFinalizationRecord(outbox, job, record)
 		if err != nil {
 			return fmt.Errorf("persist archive publication version: %w", err)
 		}
@@ -463,6 +514,212 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 	}
 	tr.attachFinalizedRunArchive(job.TestID, record, finalizationIdentity)
 	return nil
+}
+
+// archiveFinalizationJobGate decides from the job's durable row whether this
+// controller processes the job now. A worker processes the initial job of its
+// own slot's row while the row is in its window or closed. The primary
+// processes the jobs of its own rows, refresh jobs on closed worker rows, and
+// the initial job of a terminal worker row once that slot's term has ended
+// (SO-30, archiveAdoptionWorkerTermEnded: expired past the fence headroom, then
+// terminated, so the old holder cannot renew in place and process the same
+// job alongside the primary). That last job is adopted (adopt).
+func (tr *TestRunner) archiveFinalizationJobGate(ctx context.Context, job *storage.ArchiveFinalizationJob, durableTest *storage.TestRecord) (allowed, adopt bool) {
+	ps := recordEffectivePlacementState(durableTest)
+	refresh := strings.TrimSpace(job.RefreshToken) != ""
+	if ownSlot := tr.runnerExecutionSlot(); ownSlot != 0 {
+		return durableTest.ExecutionSlot == ownSlot && !refresh && (ps == "in_window" || ps == "completed"), false
+	}
+	if durableTest.ExecutionSlot == 0 {
+		return true, false
+	}
+	if refresh {
+		return ps == "completed", false
+	}
+	if ps != "completed" && (ps != "in_window" || !isTerminalTestStatus(durableTest.Status)) {
+		return false, false
+	}
+	if !tr.archiveAdoptionWorkerTermEnded(ctx, durableTest.ExecutionSlot) {
+		return false, false
+	}
+	return true, true
+}
+
+type workerArchiveRunAdoptionStore interface {
+	AdoptWorkerArchiveRunIfLeaseHeld(testID, leaseName, leaseOwner string) (held, adopted bool, err error)
+}
+
+// adoptWorkerArchiveRunForFinalization moves a dead worker slot's terminal run
+// whose initial finalization the primary adopts onto slot 0, under the
+// primary's lease, before the finalization waits on anything (round 3, L3).
+// It is the move the primary's first fenced write on the run's archive work
+// makes anyway (H1), made earlier. adopted is false when the run is not the
+// primary's to adopt any more (the job is done, or the row changed); the job is
+// then left for the next pass. A store without the fenced move, or a
+// controller without a durable fence, leaves the move to that first write.
+func (tr *TestRunner) adoptWorkerArchiveRunForFinalization(testID string) (bool, error) {
+	store, ok := tr.testStore.(workerArchiveRunAdoptionStore)
+	if !ok || store == nil || !tr.durableExecutionFence {
+		return true, nil
+	}
+	leaseOwner, err := tr.requireCurrentExecutionFenceToken()
+	if err != nil {
+		return false, err
+	}
+	var held, adopted bool
+	if err := tr.trackDurableWrite(func() error {
+		var adoptErr error
+		held, adopted, adoptErr = store.AdoptWorkerArchiveRunIfLeaseHeld(testID, tr.executionLeaseName(), leaseOwner)
+		return adoptErr
+	}); err != nil {
+		return false, err
+	}
+	if !held {
+		return false, errNotExecutionLeader
+	}
+	return adopted, nil
+}
+
+type fencedArchiveFinalizationRecordStore interface {
+	UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld(testID, intentToken string, record *storage.RunArchiveRecord, leaseName, leaseOwner string) (bool, bool, error)
+}
+
+// updateArchiveFinalizationRecord persists the publication pointer under the
+// job's token. With scale-out it is fenced like the job's other writes by the
+// execution lease and the job's slot ownership (SO-31), so a holder that lost
+// its lease or a slot that does not own the job cannot rewrite it (that is
+// lease loss, not a superseded token, so nothing is queued for cleanup).
+// Without scale-out the write is the baseline token-only one.
+func (tr *TestRunner) updateArchiveFinalizationRecord(outbox archiveFinalizationOutbox, job *storage.ArchiveFinalizationJob, record *storage.RunArchiveRecord) (bool, error) {
+	if tr != nil && tr.scaleOutEnabled && tr.durableExecutionFence {
+		if fenced, ok := outbox.(fencedArchiveFinalizationRecordStore); ok {
+			leaseOwner, err := tr.requireCurrentExecutionFenceToken()
+			if err != nil {
+				return false, err
+			}
+			held, updated, err := fenced.UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld(job.TestID, job.IntentToken, record, tr.executionLeaseName(), leaseOwner)
+			if err != nil {
+				return false, err
+			}
+			if !held {
+				return false, errNotExecutionLeader
+			}
+			return updated, nil
+		}
+	}
+	return outbox.UpdateArchiveFinalizationRecordIfToken(job.TestID, job.IntentToken, record)
+}
+
+// archiveAdoptionWorkerTermEnded reports whether the primary may adopt the
+// archive work (collection, orphan recovery, initial finalization) of a
+// terminal row left on worker slot (SO-30). The slot's lease term must have
+// ended (no lease row, or an owner cleared by termination or by a rebind) and
+// the old holder's expiry, which both ways of ending a term keep, must be a
+// fence headroom in the past (L1), so the holder has stopped every fenced
+// write before the primary starts. A term that has only expired is ended here
+// once it is past the headroom (TerminateExpiredSchedulerLeaseTerm), but only
+// while the slot runs nothing (L2): a holder with runs that are not terminal
+// may only be stalled and can still renew in place, and ending its term would
+// make it step down for all of them, so its archive work waits for that holder
+// to come back or for the slot's next holder, which resolves the slot's
+// interrupted runs when it takes the slot over (plan section 4.6).
+//
+// The other two primary sweeps over a dead worker's rows differ on purpose.
+// endDeadWorkerPreExecutionTerms ends a term behind in-window rows still in
+// SHAKEOUT or INITIALIZING that never started: they generated no load and the
+// primary reclaims them to run again, so it does not wait for the slot's other
+// runs. sweepVacantWorkerTerminalPlacements (run by sweepExpiredPrimaryGrants)
+// ends no term at all: it only closes the window of a terminal row with no
+// archive work left, a write the old holder could not race. Archive adoption
+// is the only one that takes over work the old holder could still be doing
+// for a run that generated load.
+//
+// Every clock comparison uses the database clock the lease row was read with
+// (ObservedAt), as TerminateExpiredSchedulerLeaseTerm does, never this host's.
+// Storage applies the same ended-term rule (workerSlotTermEndedInTx) whether
+// or not scale-out is enabled, and so does this check (L3); worker rows exist
+// only where scale-out ran, so single-controller and HA-only deployments never
+// reach it.
+func (tr *TestRunner) archiveAdoptionWorkerTermEnded(ctx context.Context, slot int) bool {
+	if tr == nil || slot < 1 || slot == tr.runnerExecutionSlot() || tr.testStore == nil {
+		return false
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+	if err != nil || leaseName == "" {
+		return false
+	}
+	type leaseReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
+	reader, ok := tr.testStore.(leaseReader)
+	if !ok || reader == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	read := func() (storage.SchedulerLeaseState, bool, error) {
+		var (
+			state   storage.SchedulerLeaseState
+			found   bool
+			readErr error
+		)
+		_ = tr.trackDurableWrite(func() error {
+			state, found, readErr = reader.SchedulerLeaseStateContext(ctx, leaseName)
+			return readErr
+		})
+		return state, found, readErr
+	}
+	state, found, err := read()
+	if err != nil {
+		return false
+	}
+	if !found {
+		return true
+	}
+	headroom := 2 * time.Second
+	if tr.leadership != nil {
+		headroom = tr.leadership.fenceHeadroom()
+	}
+	observedAt := state.ObservedAt
+	if observedAt.IsZero() {
+		observedAt = time.Now().UTC()
+	}
+	pastHeadroom := !state.ExpiresAt.IsZero() && !observedAt.Before(state.ExpiresAt.Add(headroom))
+	if strings.TrimSpace(state.OwnerID) == "" {
+		return pastHeadroom
+	}
+	if !state.Expired || !pastHeadroom || state.Generation == 0 {
+		return false
+	}
+	busyStore, ok := tr.testStore.(interface {
+		WorkerSlotHasNonTerminalRunsContext(ctx context.Context, slot int) (bool, error)
+	})
+	if !ok || busyStore == nil {
+		return false
+	}
+	var busy bool
+	if err := tr.trackDurableWrite(func() error {
+		var busyErr error
+		busy, busyErr = busyStore.WorkerSlotHasNonTerminalRunsContext(ctx, slot)
+		return busyErr
+	}); err != nil || busy {
+		return false
+	}
+	termStore, ok := tr.testStore.(expiredLeaseTerminationStore)
+	if !ok || termStore == nil {
+		return false
+	}
+	if err := tr.trackDurableWrite(func() error {
+		_, termErr := termStore.TerminateExpiredSchedulerLeaseTerm(ctx, leaseName, state.OwnerID, state.Generation, headroom)
+		return termErr
+	}); err != nil {
+		return false
+	}
+	// The term may have been renewed, ended by someone else, or taken by a
+	// new holder meanwhile: only an owner-less row is an ended term.
+	state, found, err = read()
+	return err == nil && (!found || strings.TrimSpace(state.OwnerID) == "")
 }
 
 func (tr *TestRunner) preferredArchiveFinalizationTestSnapshot(testID string, durable *storage.TestRecord, fallback *ManagedTest) *ManagedTest {

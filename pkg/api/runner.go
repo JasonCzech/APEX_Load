@@ -1101,6 +1101,10 @@ type distributedTestRuntime struct {
 	// remoteThroughputCaps is each generator's last accepted throughput-cap
 	// share by "target\x00group", so unchanged shares are not re-sent.
 	remoteThroughputCaps map[string]float64
+	// remoteArchiveRoot, set only on a collection retry's own snapshot of a
+	// terminal run, is the archive root that retry collects in
+	// (archiveCollectionRoot). Empty means this controller's slot root.
+	remoteArchiveRoot string
 	// remoteArchiveClientsByTarget retains positively stopped evacuation
 	// sources for the final archive merge. They are deliberately excluded from
 	// active topology and every mutable-control fan-out.

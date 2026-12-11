@@ -597,3 +597,48 @@ func TestArchiveFinalizationRejectsStaleCrossProjectReplicaSnapshot(t *testing.T
 		t.Fatalf("same-identity live snapshot was not safely cloned: %#v", selected)
 	}
 }
+
+// l4UnreadableTestStore fails every read of a test row.
+type l4UnreadableTestStore struct {
+	SQLiteStore *storage.SQLiteStore
+}
+
+func (s *l4UnreadableTestStore) GetTest(string) (*storage.TestRecord, error) {
+	return nil, errors.New("test row unreadable")
+}
+
+// Round 4, L-4: a finalization job whose source is in another slot's root
+// and whose row cannot be read is left for a later pass without creating that
+// root: its source fence is taken only where the root exists.
+func TestArchiveFinalizationLeavesAnAbsentSlotRootOfAnUnreadableRow(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", root)
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	_, record := createArchiveFinalizationTest(t, store, "l4-unreadable", root)
+	record.ArchivePath = filepath.Join(root, "_slots", "slot-5", record.TestID)
+	record.ManifestPath = filepath.Join(record.ArchivePath, runArchiveManifestFileName)
+	job := &storage.ArchiveFinalizationJob{TestID: record.TestID, ProjectID: storage.DefaultProjectID, ArchiveRecord: *record}
+	if err := store.SaveArchiveFinalizationJob(job); err != nil {
+		t.Fatal(err)
+	}
+	tr := NewTestRunner(10, NewHub(), store)
+	tr.scaleOutEnabled = true
+	tr.testStore = sqliteOverlay(&l4UnreadableTestStore{SQLiteStore: store})
+	if err := tr.processArchiveFinalizationJob(context.Background(), job); err != nil {
+		t.Fatalf("finalization of an unreadable row in an absent slot root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "_slots")); !os.IsNotExist(err) {
+		t.Fatalf("L-4: finalization created another slot's directories: %v", err)
+	}
+	if current, err := store.GetArchiveFinalizationJob(job.TestID); err != nil || current.IntentToken != job.IntentToken || current.Attempts != 0 {
+		t.Fatalf("job after the pass = %+v, %v; want left queued", current, err)
+	}
+}

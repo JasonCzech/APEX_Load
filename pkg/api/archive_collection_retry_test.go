@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -552,5 +553,111 @@ func TestArchiveCollectionRetryDialAdmissionAndCancellation(t *testing.T) {
 	}
 	if peak.Load() != remoteArchiveFetchConcurrency || closed.Load() != remoteArchiveFetchConcurrency || active.Load() != 0 {
 		t.Fatalf("peak=%d closed=%d active=%d", peak.Load(), closed.Load(), active.Load())
+	}
+}
+
+// refusedCollectionPublicationStore refuses every collection publication, as
+// the fence does for a controller that lost the run to another slot.
+type refusedCollectionPublicationStore struct{ *storage.SQLiteStore }
+
+func (refusedCollectionPublicationStore) SaveArchiveFinalizationJobIfOrphanForRun(*storage.ArchiveFinalizationJob, time.Time, string, string, string) (bool, error) {
+	return false, nil
+}
+
+// M-a: with scale-out, a collection retry whose publication is refused
+// removes the merged source it staged (nothing would publish or retire it);
+// without scale-out the copy stays, as it always has.
+func TestArchiveCollectionRetryRemovesRefusedStagedSourceWithScaleOut(t *testing.T) {
+	for _, scaleOut := range []bool{true, false} {
+		t.Run(map[bool]string{true: "scale-out", false: "flag off"}[scaleOut], func(t *testing.T) {
+			tr, store, run, _ := collectionCacheFixture(t, "a")
+			source := run.remoteClientsByTarget["a"]
+			now := time.Now().UTC()
+			if _, err := store.UpdateTestStatusIfActive(run.ID, "FAILED", &now, ""); err != nil {
+				t.Fatal(err)
+			}
+			tr.archiveStore = refusedCollectionPublicationStore{store}
+			tr.scaleOutEnabled = scaleOut
+			var reads, closes atomic.Int32
+			tr.setExecutionBackend(newDistributedExecutionBackend(nil, time.Second, func(context.Context, string) (generatorClient, error) {
+				return &collectionRetryArchiveClient{source: source, reads: &reads, closes: &closes}, nil
+			}))
+			err := tr.retryRunArchiveCollections(context.Background(), now)
+			if err == nil || !strings.Contains(err.Error(), "collection publication was fenced") {
+				t.Fatalf("refused publication = %v", err)
+			}
+			if reads.Load() == 0 {
+				t.Fatal("collection never staged")
+			}
+			root, err := resolveArchiveDirectoryRoot(tr.runnerArchiveRoot(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, statErr := os.Lstat(filepath.Join(root, "remote", run.ID))
+			if scaleOut && !os.IsNotExist(statErr) {
+				t.Fatalf("M-a: refused staged source kept: %v", statErr)
+			}
+			if !scaleOut && statErr != nil {
+				t.Fatalf("flag off: refused staged source removed: %v", statErr)
+			}
+		})
+	}
+}
+
+// Round 3, M1, L1 and L4: the primary's collection root for a run comes from
+// configuration and the run's adopted slot, never from what exists on disk. A
+// slot-2 directory exists here throughout. Only with scale-out on and shared
+// archive staging does the primary collect an adopted run in the worker
+// slot's root; a slot-0 row whose intended slot was never adopted (it ended
+// before its window) is collected in the primary's own root.
+func TestArchiveCollectionRootFollowsConfigurationAndAdoption(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", root)
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+	if err := os.MkdirAll(resolveSlottedArchiveRoot(2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ended := time.Now().UTC()
+	adopted := &storage.TestRecord{ID: "adopted", Status: "COMPLETE", EndTime: &ended, ExecutionSlot: 0, IntendedSlot: 2, PlacementState: "in_window"}
+	closedAdopted := &storage.TestRecord{ID: "closed-adopted", Status: "COMPLETE", EndTime: &ended, ExecutionSlot: 0, IntendedSlot: 2, PlacementState: "completed"}
+	worker := &storage.TestRecord{ID: "worker", Status: "COMPLETE", EndTime: &ended, ExecutionSlot: 2, IntendedSlot: 2, PlacementState: "in_window"}
+	ownRoot, slotRoot := resolveSlottedArchiveRoot(0), resolveSlottedArchiveRoot(2)
+	// Round 4, L-3: a staging directory outside the archive directory is not
+	// on the shared claim, so staging counts as per-pod.
+	outside := filepath.Join(t.TempDir(), "_object_staging")
+	tr := &TestRunner{}
+	// Rows that end before their window are built through real status
+	// transitions in TestPostgresScaleOutRunEndedBeforeItsWindowIsNotAdopted
+	// (round 4, L-2): worker slots need PostgreSQL.
+	for _, tc := range []struct {
+		name     string
+		scaleOut bool
+		staging  string
+		row      *storage.TestRecord
+		want     string
+	}{
+		{"shared adopted", true, "inside", adopted, slotRoot},
+		{"shared adopted closed", true, "inside", closedAdopted, slotRoot},
+		{"shared worker row", true, "inside", worker, slotRoot},
+		{"per-pod adopted", true, "", adopted, ownRoot},
+		{"per-pod worker row", true, "", worker, ownRoot},
+		{"scale-out off adopted", false, "inside", adopted, ownRoot},
+		{"scale-out off worker row", false, "inside", worker, ownRoot},
+		{"staging outside adopted", true, "outside", adopted, ownRoot},
+		{"staging outside adopted closed", true, "outside", closedAdopted, ownRoot},
+		{"staging outside worker row", true, "outside", worker, ownRoot},
+	} {
+		tr.scaleOutEnabled = tc.scaleOut
+		staging := ""
+		switch tc.staging {
+		case "inside":
+			staging = filepath.Join(root, "_object_staging")
+		case "outside":
+			staging = outside
+		}
+		t.Setenv("APEXLOAD_ARCHIVE_STAGING_DIR", staging)
+		if got := tr.archiveCollectionRoot(tc.row); got != tc.want {
+			t.Errorf("%s: collection root = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

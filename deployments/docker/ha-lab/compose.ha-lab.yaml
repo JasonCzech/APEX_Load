@@ -53,6 +53,10 @@ x-controller: &controller
     # One archive root shared by every controller: the lab's stand-in for the
     # shared object store / ReadWriteMany staging volume of the HA contract.
     APEXLOAD_ARCHIVE_DIR: /data/archives
+    # Declares that staging is shared, as the Helm chart does with
+    # archiveStaging.persistence.enabled (same path relative to the archive
+    # dir; it is also the default staging dir of object backends).
+    APEXLOAD_ARCHIVE_STAGING_DIR: /data/archives/_object_staging
     APEXLOAD_EXPORT_DIR: /data/exports
     APEXLOAD_ARCHIVE_READER_CACHE_DIR: /tmp/apexload-archive-read-cache
     # Makes the admitted leader export fleet demand (the KEDA signal) on /metrics.

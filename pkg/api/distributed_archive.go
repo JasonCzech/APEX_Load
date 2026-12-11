@@ -96,6 +96,47 @@ func (b *distributedExecutionBackend) stageRemoteArchiveWithTargetHistoryContext
 	return b.stageRemoteArchiveUnderSourceFence(sourceCtx, tr, test, finalStatus, finalError, completedAt, requireAll, targetHistory, false)
 }
 
+// remoteArchiveRootFor is the archive root a run's generator archives are
+// cached and merged in: the root a collection retry chose for the run
+// (archiveCollectionRoot), else this controller's own slot root.
+func (tr *TestRunner) remoteArchiveRootFor(test *ManagedTest) string {
+	if test != nil && test.remoteArchiveRoot != "" {
+		return test.remoteArchiveRoot
+	}
+	return tr.runnerArchiveRoot()
+}
+
+type fencedEvidenceReceiptResetStore interface {
+	ResetAcceptedRunEvidenceReceiptsIfLeaseHeld(testID string, executionGeneration uint64, leaseName, leaseOwner string) (bool, int64, error)
+}
+
+// resetAcceptedRunEvidenceReceipts forgets a staging attempt's accepted
+// receipt claims. With scale-out the reset is fenced like the run's other
+// archive work writes, by the execution lease and the slot that owns the run,
+// so a controller that lost its lease or a slot that no longer owns the run
+// cannot forget the claims of the attempt that does. Without scale-out it is
+// the baseline unfenced reset.
+func (tr *TestRunner) resetAcceptedRunEvidenceReceipts(store storage.RunEvidenceReceiptStore, testID string, generation uint64) error {
+	if tr != nil && tr.scaleOutEnabled && tr.durableExecutionFence {
+		if fenced, ok := store.(fencedEvidenceReceiptResetStore); ok {
+			leaseOwner, err := tr.requireCurrentExecutionFenceToken()
+			if err != nil {
+				return err
+			}
+			held, _, err := fenced.ResetAcceptedRunEvidenceReceiptsIfLeaseHeld(testID, generation, tr.executionLeaseName(), leaseOwner)
+			if err != nil {
+				return err
+			}
+			if !held {
+				return errNotExecutionLeader
+			}
+			return nil
+		}
+	}
+	_, err := store.ResetAcceptedRunEvidenceReceipts(testID, generation)
+	return err
+}
+
 // The caller owns the source fence and operation deadline. Recovery uses a
 // detached durable terminal snapshot and never overwrites an unconfirmed source.
 func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceCtx context.Context, tr *TestRunner, test *ManagedTest, finalStatus, finalError string, completedAt time.Time, requireAll bool, targetHistory []remoteArchiveTargetSnapshot, recovered bool) (*storage.RunArchiveRecord, error) {
@@ -105,7 +146,7 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 	if tr != nil && !tr.isExecutionLeader() {
 		return nil, errNotExecutionLeader
 	}
-	archiveRoot, err := resolveArchiveDirectoryRoot(tr.runnerArchiveRoot(), true)
+	archiveRoot, err := resolveArchiveDirectoryRoot(tr.remoteArchiveRootFor(test), true)
 	if err != nil {
 		return nil, fmt.Errorf("prepare distributed archive root: %w", err)
 	}
@@ -119,8 +160,7 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 		generation := test.executionGeneration
 		tr.mu.RUnlock()
 		if err := tr.trackDurableWrite(func() error {
-			_, err := store.ResetAcceptedRunEvidenceReceipts(test.ID, generation)
-			return err
+			return tr.resetAcceptedRunEvidenceReceipts(store, test.ID, generation)
 		}); err != nil {
 			return nil, fmt.Errorf("reset evidence receipts: %w", err)
 		}

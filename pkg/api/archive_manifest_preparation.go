@@ -12,6 +12,34 @@ type archiveManifestPreparationStore interface {
 	PrepareArchiveFinalizationManifestIfToken(string, string, *storage.RunArchiveRecord, string) (bool, error)
 }
 
+type fencedArchiveManifestPreparationStore interface {
+	PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld(testID, intentToken string, record *storage.RunArchiveRecord, manifest, leaseName, leaseOwner string) (bool, bool, error)
+}
+
+// prepareArchiveFinalizationManifest commits the next manifest under the job's
+// token. With scale-out it is also fenced by the execution lease and the job's
+// slot ownership (SO-31), like the job's other writes; a refused fence is lease
+// loss. Without scale-out it is the baseline token-only write.
+func (tr *TestRunner) prepareArchiveFinalizationManifest(preparer archiveManifestPreparationStore, job *storage.ArchiveFinalizationJob, record *storage.RunArchiveRecord, manifest string) (bool, error) {
+	if tr != nil && tr.scaleOutEnabled && tr.durableExecutionFence {
+		if fenced, ok := preparer.(fencedArchiveManifestPreparationStore); ok {
+			leaseOwner, err := tr.requireCurrentExecutionFenceToken()
+			if err != nil {
+				return false, err
+			}
+			held, updated, err := fenced.PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld(job.TestID, job.IntentToken, record, manifest, tr.executionLeaseName(), leaseOwner)
+			if err != nil {
+				return false, err
+			}
+			if !held {
+				return false, errNotExecutionLeader
+			}
+			return updated, nil
+		}
+	}
+	return preparer.PrepareArchiveFinalizationManifestIfToken(job.TestID, job.IntentToken, record, manifest)
+}
+
 func (tr *TestRunner) persistArchiveFinalizationArtifacts(ctx context.Context, job *storage.ArchiveFinalizationJob, test *ManagedTest) error {
 	budget, err := newArchiveAdjunctBudgetForRecord(ctx, &job.ArchiveRecord)
 	if err != nil {
@@ -32,7 +60,7 @@ func (tr *TestRunner) persistArchiveFinalizationArtifacts(ctx context.Context, j
 		}
 		prepared := job.ArchiveRecord
 		prepared.ManifestSHA256 = sha256BytesHex(data)
-		current, err := preparer.PrepareArchiveFinalizationManifestIfToken(job.TestID, job.IntentToken, &prepared, string(data))
+		current, err := tr.prepareArchiveFinalizationManifest(preparer, job, &prepared, string(data))
 		if err != nil {
 			return fmt.Errorf("prepare archive manifest: %w", err)
 		}

@@ -450,8 +450,12 @@ func advanceWorkerSlotLeaseGenerationWithModeTx(ctx context.Context, tx *storeTx
 			WHERE name = ? AND owner_id = ?`, newGen, prep.now, true, state.leaseName, state.owner)
 		return err
 	}
+	// Ending an expired holder's term keeps that holder's own expiry, so a
+	// reader can tell how long ago the holder lost its fence: the primary
+	// adopts an ended worker term's archive work only a fence headroom past it
+	// (SO-30). The WHERE clause already requires that expiry to be past.
 	_, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
-		SET generation = ?, owner_id = '', expires_at = ?, updated_at = ?, slot_aware = ?
+		SET generation = ?, owner_id = '', expires_at = CASE WHEN COALESCE(owner_id, '') = '' THEN ? ELSE expires_at END, updated_at = ?, slot_aware = ?
 		WHERE name = ? AND (COALESCE(owner_id, '') = '' OR expires_at <= ?)`,
 		newGen, prep.pastExpiry, prep.now, true, state.leaseName, prep.now)
 	return err

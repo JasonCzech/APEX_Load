@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -211,7 +212,26 @@ func (s *Server) pruneSupersededArchiveVersion(ctx context.Context, record *stor
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	releaseSource, err := lockArchivePublicationSourceInRoot(ctx, archiveSlotRootForPath(record.ArchivePath), record.TestID)
+	sourceRoot := archiveSlotRootForPath(record.ArchivePath)
+	ownRoot := resolveArchiveRoot()
+	if s.runner != nil {
+		ownRoot = s.runner.runnerArchiveRoot()
+	}
+	// The source fence of another slot's root is taken only if that root
+	// exists on this volume (round 4, L-4). Where it does not, no source of
+	// this version is here to fence or remove: the version's objects are
+	// still pruned, and nothing local is touched.
+	localSource := true
+	var releaseSource func()
+	var err error
+	if sourceRoot != ownRoot {
+		releaseSource, err = lockArchivePublicationSourceInExistingRoot(ctx, sourceRoot, record.TestID)
+		if errors.Is(err, os.ErrNotExist) {
+			localSource, releaseSource, err = false, func() {}, nil
+		}
+	} else {
+		releaseSource, err = lockArchivePublicationSourceInRoot(ctx, sourceRoot, record.TestID)
+	}
 	if err != nil {
 		return err
 	}
@@ -249,7 +269,7 @@ func (s *Server) pruneSupersededArchiveVersion(ctx context.Context, record *stor
 	if err := deleteArchiveBackendObjects(ctx, record); err != nil {
 		return err
 	}
-	if (current == nil || !sameArchiveLocalPath(current.ArchivePath, record.ArchivePath)) && (pending == nil || !sameArchiveLocalPath(pending.ArchiveRecord.ArchivePath, record.ArchivePath)) {
+	if localSource && (current == nil || !sameArchiveLocalPath(current.ArchivePath, record.ArchivePath)) && (pending == nil || !sameArchiveLocalPath(pending.ArchiveRecord.ArchivePath, record.ArchivePath)) {
 		if err := removeLocalArchiveDirectory(record.ArchivePath); err != nil {
 			return err
 		}
