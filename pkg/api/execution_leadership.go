@@ -165,6 +165,7 @@ type executionLeadership struct {
 	leaseExpiresAt     time.Time // database-authored expiry retained as term metadata
 	localLeaseDeadline time.Time // conservative deadline anchored before the DB call
 	durableGeneration  uint64    // database-authored monotonic fencing generation
+	termAcquiredAt     time.Time // database-authored acquired_at of the term's row (inPlaceGenerationAdvanceLocked)
 	generation         uint64    // incremented on every leader/follower transition
 	pendingLoss        uint64    // queued or running loss callbacks blocking admission
 	lossDone           *sync.Cond
@@ -1225,25 +1226,56 @@ func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Tim
 // generation, the token itself as the row's previous owner, on SQLite and
 // PostgreSQL alike), and takes it over only once it expired in the database
 // under another owner (generation advanced, that owner reported as the
-// previous one). A store that reports no generation (zero) or no previous
-// owner is judged on what it does report. An HA-20 rotation installs its new
-// term itself (rotateExecutionTerm), so the next renewal continues that one.
-// l.mu must be held.
+// previous one). The token itself as the previous owner with the generation
+// moved is an earlier takeover by this token whose answer was lost. A store
+// that reports no generation (zero) or no previous owner is judged on what
+// it does report. An HA-20 rotation installs its new term itself
+// (rotateExecutionTerm), so the next renewal continues that one. Under
+// scale-out a Q3 pool rebind may also advance the generation in place
+// (inPlaceGenerationAdvanceLocked), which continues the term. l.mu must be
+// held.
 func (l *executionLeadership) renewalFollowsAnotherTermLocked(leaseOwnerID string, leaseTerm *storage.SchedulerLease) bool {
-	if leaseTerm.PreviousOwnerKnown {
-		if leaseTerm.PreviousOwnerID != leaseOwnerID {
-			return true
-		}
-		if l.durableGeneration != 0 && leaseTerm.Generation != 0 && leaseTerm.Generation < l.durableGeneration {
-			return true
-		}
+	if leaseTerm.PreviousOwnerKnown && leaseTerm.PreviousOwnerID != leaseOwnerID {
+		return true
+	}
+	if l.durableGeneration == 0 || leaseTerm.Generation == 0 || leaseTerm.Generation == l.durableGeneration {
 		return false
 	}
-	return l.durableGeneration != 0 && leaseTerm.Generation != 0 && leaseTerm.Generation != l.durableGeneration
+	return !leaseTerm.PreviousOwnerKnown || !l.inPlaceGenerationAdvanceLocked(leaseTerm.Generation, leaseTerm.AcquiredAt)
+}
+
+// inPlaceGenerationAdvanceLocked reports whether the term's own row, found
+// under the term's token at a generation above the term's, was advanced in
+// place by a Q3 pool rebind (storage's rebind preparation; scale-out only):
+// that UPDATE keeps the row's owner and acquired_at, while a takeover under
+// the token, whose answer was lost, stamps a new acquired_at (it comes a
+// database expiry or another controller's term after the term's own, far
+// beyond the lease clock's resolution: microseconds on PostgreSQL, which
+// worker slots and so Q3 advances require; milliseconds on SQLite). Without
+// an acquired_at on both sides it is not one. The renewal
+// (renewalFollowsAnotherTermLocked) and both in-memory adoptions
+// (withFastForwardedPrimaryLease, syncFastForwardedLeaseGeneration) decide by
+// it, so neither adoption can hide a takeover from the next renewal. A
+// controller running without scale-out after a downgrade can still find a
+// slot-0 Q3 advance made by an execution target update while worker slot
+// leases remain (storage's rebind preparation); it steps down once and
+// acquires afresh, the safe direction. l.mu must be held.
+func (l *executionLeadership) inPlaceGenerationAdvanceLocked(generation uint64, acquiredAt time.Time) bool {
+	if !l.scaleOutEnabled || l.durableGeneration == 0 || generation <= l.durableGeneration {
+		return false
+	}
+	if acquiredAt.IsZero() || l.termAcquiredAt.IsZero() {
+		return false
+	}
+	return acquiredAt.Equal(l.termAcquiredAt)
 }
 
 // withFastForwardedPrimaryLease runs fn while holding tickMu so Primary's in-memory
 // durableGeneration is updated atomically with any Q3 slot-0 fast-forward commit.
+// It adopts an in-place advance (inPlaceGenerationAdvanceLocked) whatever fn
+// returned: a commit whose answer was lost still advanced the row, and slot 0's
+// fenced writes would be refused until the next renewal. Any other moved
+// generation is left for that renewal to judge.
 func (l *executionLeadership) withFastForwardedPrimaryLease(ctx context.Context, fn func(ownerID string, generation uint64) error) error {
 	if l == nil {
 		return fn("", 0)
@@ -1275,7 +1307,7 @@ func (l *executionLeadership) withFastForwardedPrimaryLease(ctx context.Context,
 			cancel()
 			if readErr == nil && found && state.OwnerID == ownerID && state.Generation > generation {
 				l.mu.Lock()
-				if l.leader.Load() && l.leaseOwnerID == ownerID && state.Generation > l.durableGeneration {
+				if l.leader.Load() && l.leaseOwnerID == ownerID && l.inPlaceGenerationAdvanceLocked(state.Generation, state.AcquiredAt) {
 					l.durableGeneration = state.Generation
 				}
 				l.mu.Unlock()
@@ -1287,8 +1319,16 @@ func (l *executionLeadership) withFastForwardedPrimaryLease(ctx context.Context,
 
 // syncFastForwardedLeaseGeneration refreshes in-memory durableGeneration from the
 // database when Q3 rebind fast-forwards an idle worker slot's generation in place.
+// It adopts only an in-place advance (inPlaceGenerationAdvanceLocked); any
+// other moved generation is left for the next renewal to judge. Without
+// scale-out there is no Q3 advance to adopt, so it returns before tickMu: an
+// admin's execution target edit or delete (dropPoolTargetsForCurrentSlot)
+// then never delays a renewal, as before scale-out existed. Under scale-out
+// its wait for tickMu and its lease read are each bounded (2 s): a sync that
+// cannot get tickMu in time (a renewal or contention scan holds it) skips, and
+// the next renewal judges the generation.
 func (l *executionLeadership) syncFastForwardedLeaseGeneration(ctx context.Context) bool {
-	if l == nil || l.store == nil {
+	if l == nil || l.store == nil || !l.scaleOutEnabled {
 		return false
 	}
 	if ctx == nil {
@@ -1300,7 +1340,10 @@ func (l *executionLeadership) syncFastForwardedLeaseGeneration(ctx context.Conte
 	if !ok {
 		return false
 	}
-	if err := lockMutexWithContext(ctx, &l.tickMu); err != nil {
+	lockCtx, cancelLock := context.WithTimeout(ctx, 2*time.Second)
+	lockErr := lockMutexWithContext(lockCtx, &l.tickMu)
+	cancelLock()
+	if lockErr != nil {
 		return false
 	}
 	defer l.tickMu.Unlock()
@@ -1314,13 +1357,15 @@ func (l *executionLeadership) syncFastForwardedLeaseGeneration(ctx context.Conte
 	prevGen := l.durableGeneration
 	l.mu.Unlock()
 
-	state, found, err := reader.SchedulerLeaseStateContext(ctx, leaseName)
+	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	state, found, err := reader.SchedulerLeaseStateContext(readCtx, leaseName)
+	cancel()
 	if err != nil || !found || state.OwnerID != ownerID || state.Generation <= prevGen {
 		return false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.leader.Load() && l.leaseOwnerID == ownerID && state.Generation > l.durableGeneration {
+	if l.leader.Load() && l.leaseOwnerID == ownerID && l.inPlaceGenerationAdvanceLocked(state.Generation, state.AcquiredAt) {
 		l.durableGeneration = state.Generation
 		return true
 	}
@@ -1349,6 +1394,7 @@ func (l *executionLeadership) installLeaseTermLocked(leaseOwnerID string, leaseT
 	l.localDeadlineRevoked = false
 	l.relinquished = false
 	l.durableGeneration = leaseTerm.Generation
+	l.termAcquiredAt = leaseTerm.AcquiredAt
 	// The row names this replica's token now: the lease row's last owner is
 	// its own, and no earlier token's predecessor matters any more.
 	l.lastOwnerOwn = true

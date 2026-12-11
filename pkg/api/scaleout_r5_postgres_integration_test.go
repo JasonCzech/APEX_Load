@@ -53,7 +53,7 @@ func TestR5PostgresQ3FixedModeRebindAndSO43DBPoolQuarantine(t *testing.T) {
 	slot1GenAfter := worker.srv.leadership.generationSnapshot()
 	slot1LeaseName, _ := storage.ExecutionLeaseNameForSlot(1)
 	slot1DB, _, _ := store.SchedulerLeaseStateContext(ctx, slot1LeaseName)
-	if slot1GenAfter <= term0.generation || slot1GenAfter != uint64(slot1DB.Generation) {
+	if slot1GenAfter <= term0.generation || slot1GenAfter != slot1DB.Generation {
 		t.Fatalf("expected worker in-memory generation %d synced to DB generation %d (> %d)", slot1GenAfter, slot1DB.Generation, term0.generation)
 	}
 
@@ -71,7 +71,7 @@ func TestR5PostgresQ3FixedModeRebindAndSO43DBPoolQuarantine(t *testing.T) {
 	}
 	slot0GenAfter := primary.srv.leadership.generationSnapshot()
 	slot0DB, _, _ := store.SchedulerLeaseStateContext(ctx, storage.ExecutionLeaseName)
-	if slot0GenAfter <= slot1GenAfter || slot0GenAfter != uint64(slot0DB.Generation) {
+	if slot0GenAfter <= slot1GenAfter || slot0GenAfter != slot0DB.Generation {
 		t.Fatalf("expected slot 0 in-memory generation %d synced to DB %d (> %d)", slot0GenAfter, slot0DB.Generation, slot1GenAfter)
 	}
 

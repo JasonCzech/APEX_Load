@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -318,6 +320,98 @@ func TestHAStandbyBackfillsLegacyTestRefKeyWithoutExecutionEpoch(t *testing.T) {
 	runner.mu.RUnlock()
 	if managed == nil || managed.RefKey != durable.RefKey {
 		t.Fatalf("in-memory ref key = %#v, durable ref key = %q", managed, durable.RefKey)
+	}
+}
+
+// A booting standby server backfills a legacy run's empty reference key
+// unless scale-out is on, where only the slot-0 primary does (scale-out
+// Phase 3 finding 10). Without scale-out the controller configuration still
+// carries the default max slots (config.LoadControllerScaleOutConfig returns
+// it before its disabled early return), which must not count as scale-out.
+func TestHAStandbyServerBackfillsLegacyTestRefKeyOnlyWithoutScaleOut(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		scaleOut   bool
+		backfilled bool
+	}{
+		{"scale-out off with the default max slots", false, true},
+		{"scale-out on", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			store := newMultiSlotMemoryLeaseStore(t, "standby-refkey.db")
+			endedAt := time.Now().UTC()
+			if err := store.SaveTest(&storage.TestRecord{
+				ID: "standby-unkeyed", ProjectID: storage.DefaultProjectID, Name: "Unkeyed",
+				Status: "COMPLETE", StartTime: endedAt.Add(-time.Minute), EndTime: &endedAt, Groups: []any{},
+			}); err != nil {
+				t.Fatalf("SaveTest: %v", err)
+			}
+			var srv *Server
+			if c.scaleOut {
+				keyPath := filepath.Join(t.TempDir(), "peer.json")
+				writeWP24KeyRingFile(t, keyPath, bytes.Repeat([]byte{0x31}, 32), bytes.Repeat([]byte{0x42}, 32))
+				srv = startWP24ControllerNode(t, store, "ctrl-standby-refkey", keyPath).srv
+			} else {
+				srv = NewServer(ServerConfig{
+					Store:                 store,
+					HAExecutionLeadership: true,
+					ScaleOutMaxSlots:      config.DefaultControllerScaleOutMaxSlots,
+				})
+				t.Cleanup(srv.leadership.relinquish)
+			}
+			if srv.isExecutionLeader() {
+				t.Fatal("the server booted as the execution leader, not a standby")
+			}
+			durable, err := store.GetTest("standby-unkeyed")
+			if err != nil {
+				t.Fatalf("GetTest: %v", err)
+			}
+			if got := strings.TrimSpace(durable.RefKey) != ""; got != c.backfilled {
+				t.Fatalf("standby backfilled the legacy reference key: %v (%q), want %v", got, durable.RefKey, c.backfilled)
+			}
+		})
+	}
+}
+
+// With scale-out on, a runner holding no execution leadership writes no
+// reference key even when the run backfill itself is called (it runs from
+// slot-0 recovery, past backfillBootRefKeys' slot-0 gate): the backfill's own
+// leadership check stops it.
+func TestScaleOutTestRefKeyBackfillWithoutLeadershipWritesNothing(t *testing.T) {
+	store := testCanaryStore(t)
+	endedAt := time.Now().UTC()
+	if err := store.SaveTest(&storage.TestRecord{
+		ID: "scale-out-unkeyed", ProjectID: storage.DefaultProjectID, Name: "Unkeyed",
+		Status: "COMPLETE", StartTime: endedAt.Add(-time.Minute), EndTime: &endedAt, Groups: []any{},
+	}); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+	leadership := newExecutionLeadership(store, "scale-out-standby-refkey")
+	runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(leadership), WithScaleOut(true, config.DefaultControllerScaleOutMaxSlots))
+	if leadership.IsLeader() {
+		t.Fatal("the runner acquired leadership during construction")
+	}
+	// The run passes every filter before the leadership check: loaded,
+	// unkeyed, not a draft, owned by the runner's slot.
+	runner.mu.RLock()
+	managed := runner.tests["scale-out-unkeyed"]
+	runner.mu.RUnlock()
+	if managed == nil || managed.RefKey != "" || managed.Status == "DRAFT" {
+		t.Fatalf("the run is not loaded unkeyed: %+v", managed)
+	}
+	if own, owner := runner.runnerExecutionSlot(), managedTestEffectiveOwnerSlot(managed); own != 0 || owner != own {
+		t.Fatalf("runner slot %d, run owner slot %d; want both 0", own, owner)
+	}
+	runner.backfillTestRefKeys()
+	durable, err := store.GetTest("scale-out-unkeyed")
+	if err != nil {
+		t.Fatalf("GetTest: %v", err)
+	}
+	runner.mu.RLock()
+	managedRefKey := managed.RefKey
+	runner.mu.RUnlock()
+	if durable.RefKey != "" || managedRefKey != "" {
+		t.Fatalf("a scale-out runner without leadership backfilled the reference key: durable %q, in memory %q", durable.RefKey, managedRefKey)
 	}
 }
 
