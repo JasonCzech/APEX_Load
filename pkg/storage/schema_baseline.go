@@ -726,7 +726,11 @@ var errBaselineBuiltConcurrently = errors.New("the baseline was built by a concu
 // write lock. On SQLite that is BEGIN IMMEDIATE on a pinned connection, which
 // waits out busy_timeout for a concurrent writer instead of failing a
 // deferred transaction's lock upgrade; on PostgreSQL the transaction runs on
-// the session that holds the initialization lock.
+// the session that holds the initialization lock, at READ COMMITTED whatever
+// the database's default_transaction_isolation: schema steps and migrations
+// are written for it, and a step that reads after taking a lock (migration
+// 118's worker check) must see what committed before the lock, not a snapshot
+// from the transaction's first statement.
 func (s *SQLiteStore) beginBaselineBuild(ctx context.Context) (*schemaBuildTx, error) {
 	if s.db.dialect == storeDialectSQLite {
 		conn, err := s.db.db.Conn(ctx)
@@ -749,7 +753,7 @@ func (s *SQLiteStore) beginBaselineBuild(ctx context.Context) (*schemaBuildTx, e
 		}
 		return &schemaBuildTx{runner: strictBuildRunner{conn}, commit: end(`COMMIT`), rollback: end(`ROLLBACK`)}, nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, err
 	}

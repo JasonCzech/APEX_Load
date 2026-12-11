@@ -3007,6 +3007,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 		if err := s.runner.waitRunAdoptionHoldRetries(ctx); err != nil && shutdownErr == nil {
 			shutdownErr = err
 		}
+		if err := s.runner.waitPromotePendingReruns(ctx); err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
 	}
 	s.closeElasticOnShutdown(ctx, shutdownSlot)
 	s.clearBoundAddrs()

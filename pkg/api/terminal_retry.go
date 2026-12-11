@@ -92,6 +92,16 @@ func shakeoutOutcomePersistRetryable(err error) bool {
 	if strings.Contains(strings.ToLower(err.Error()), "no longer applies") {
 		return false
 	}
+	// A closed connection is a write that did not land, not a verdict on the
+	// outcome (SO-27). Dropping the retained outcome would leave the run in
+	// SHAKEOUT holding its reservation, with nothing left to resume it, so keep
+	// it: the retry loop stops at shutdown or term end, and the next placement
+	// sweep or term resumes it. A closed database stays non-retryable: the
+	// store closes only after the runner shuts down and never reopens, so a
+	// retry could only spin until the process exits (L6).
+	if errors.Is(err, sql.ErrConnDone) {
+		return true
+	}
 	return durableBackgroundRetryable(err)
 }
 

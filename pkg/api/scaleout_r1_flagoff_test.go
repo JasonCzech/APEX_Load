@@ -354,7 +354,7 @@ func TestR1FlagOffOverlappedStagesStartAndReconcilePendingCoalesces(t *testing.T
 	pass1Entered := make(chan struct{})
 	allowPass1Finish := make(chan struct{})
 	var pass2Ran atomic.Bool
-	coalRunner.reconcilePendingPassHook = func(pass int) {
+	setReconcilePendingPassHook(coalRunner, func(pass int) {
 		switch pass {
 		case 1:
 			close(pass1Entered)
@@ -367,7 +367,7 @@ func TestR1FlagOffOverlappedStagesStartAndReconcilePendingCoalesces(t *testing.T
 			}
 			coalRunner.mu.Unlock()
 		}
-	}
+	})
 	var pass1Done sync.WaitGroup
 	pass1Done.Add(1)
 	go func() {
@@ -454,7 +454,7 @@ func TestR1ReconcilePendingTestsCoalescesConcurrentCallers(t *testing.T) {
 	pass1Entered := make(chan struct{})
 	allowPass1Finish := make(chan struct{})
 	var pass2Ran atomic.Bool
-	coalRunner.reconcilePendingPassHook = func(pass int) {
+	setReconcilePendingPassHook(coalRunner, func(pass int) {
 		switch pass {
 		case 1:
 			close(pass1Entered)
@@ -467,7 +467,7 @@ func TestR1ReconcilePendingTestsCoalescesConcurrentCallers(t *testing.T) {
 			}
 			coalRunner.mu.Unlock()
 		}
-	}
+	})
 	var pass1Done sync.WaitGroup
 	pass1Done.Add(1)
 	go func() {

@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -3382,7 +3381,7 @@ func checkSetTestExecutionSlotAllowed(inTest bool) error {
 // SetTestExecutionSlot sets tests.execution_slot directly for test slot
 // ownership fixtures, keeping intended_slot and placement_state aligned.
 func (s *SQLiteStore) SetTestExecutionSlot(ctx context.Context, id string, slot int) (bool, error) {
-	if err := checkSetTestExecutionSlotAllowed(testing.Testing()); err != nil {
+	if err := checkSetTestExecutionSlotAllowed(runningUnderGoTest()); err != nil {
 		return false, err
 	}
 	id = strings.TrimSpace(id)

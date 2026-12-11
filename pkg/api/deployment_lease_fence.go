@@ -33,7 +33,7 @@ type managedTestStartPersistenceSnapshot struct {
 	inlineShakeoutLaunch          *storage.TestStartInlineShakeoutLaunch
 }
 
-func newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartPersistenceSnapshot {
+func (tr *TestRunner) newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartPersistenceSnapshot {
 	ownerID, tokenHash := deploymentLeaseAuthorizationForCITest(test)
 	snapshot := managedTestStartPersistenceSnapshot{
 		record:                        buildManagedTestRecord(test),
@@ -54,9 +54,11 @@ func newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartP
 		}
 		if snapshot.record != nil {
 			// The fenced Start commit stamps this term on the durable row and carries
-			// the time-overlapped VUser ceiling so storage ledger rows match admission.
+			// the VUser figure admission decided on (SO-14), so the ledger row and
+			// the start's quota check use exactly the number memory admitted, not a
+			// storage-side estimate from the serialized profile.
 			snapshot.record.ExecutionGeneration = test.executionGeneration
-			snapshot.record.PrecomputedQuotaCeiling = admissionVUserCeiling(test)
+			snapshot.record.PrecomputedQuotaCeiling = tr.admissionQuotaVUsers(test)
 		}
 	}
 	return snapshot
@@ -85,7 +87,7 @@ func classifyStartTransitionPersistenceError(err error) error {
 // that run without tr.mu held build a snapshot under tr.mu and call
 // saveManagedTestStartSnapshot directly.
 func (tr *TestRunner) saveManagedTestStartRecord(test *ManagedTest) error {
-	snapshot := newManagedTestStartPersistenceSnapshot(test)
+	snapshot := tr.newManagedTestStartPersistenceSnapshot(test)
 	snapshot.globalMaxConcurrentTests = tr.settings.General.MaxConcurrentTests
 	if err := tr.saveManagedTestStartSnapshot(snapshot); err != nil {
 		return err

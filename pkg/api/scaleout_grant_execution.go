@@ -872,7 +872,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 		}
 
 		// Snapshot grant inputs under lock and stage in-flight capacity reservation.
-		ceiling := admissionVUserCeiling(test)
+		ceiling := tr.admissionQuotaVUsers(test)
 		poolID := testAssignedPoolID(test)
 		startAt := calendarTestStart(test)
 		if startAt.IsZero() {
@@ -1141,7 +1141,11 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 			cause:   err,
 		}
 	}
-	if (status < http.StatusOK || status >= http.StatusMultipleChoices) && !resp.CommittedInWindow && !resp.RefusedPreWindow {
+	// Only a 2xx answer is the worker's verdict. The worker handler answers
+	// every outcome with 200; a non-2xx answer came from the peer layer or a
+	// rejected request, and its JSON body is never read as a commit or a
+	// verified refusal (which would void the grant).
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
 		tr.sendBestEffortGrantWake(req.GrantSlot, req.TestID, req.GrantID)
 		tr.refreshTestProjectionFromStore(req.TestID)
 		return false, &remoteGrantAdmissionUnavailableError{
@@ -1327,8 +1331,11 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "test_id and grant_id are required")
 		return
 	}
-	if peer, verified := verifiedPeerFromContext(r.Context()); verified && peer.HasSenderSlot {
-		if req.GrantSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.GrantGeneration != peer.SenderGeneration) {
+	if peer, verified := verifiedPeerFromContext(r.Context()); verified {
+		// A verified sender that reports no slot holds no grant to refuse.
+		// Defense in depth: routing already refuses a worker-scoped command
+		// from a sender without a worker slot (owner_routing.go).
+		if !peer.HasSenderSlot || req.GrantSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.GrantGeneration != peer.SenderGeneration) {
 			writeError(w, http.StatusForbidden, "grant refusal identity does not match authenticated peer slot term")
 			return
 		}

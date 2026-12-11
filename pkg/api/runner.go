@@ -441,7 +441,23 @@ type TestRunner struct {
 	reconcilePendingMu          sync.Mutex
 	reconcilePendingActive      bool
 	reconcilePendingDirty       bool
-	reconcilePendingPassHook    func(pass int)
+	// promotePendingMu guards the scale-out single-flight state of
+	// promotePendingTests: one pass runs at a time and a call that arrives
+	// during it asks for one more pass.
+	promotePendingMu     sync.Mutex
+	promotePendingActive bool
+	promotePendingDirty  bool
+	// promotePendingReruns counts the goroutines that run coalesced
+	// promotion passes (launchPromotePendingReruns); server shutdown waits
+	// for them (waitPromotePendingReruns) before the store closes.
+	promotePendingReruns sync.WaitGroup
+	// reconcilePendingPassHook and promotePendingPassHook, when set (tests
+	// only, through setReconcilePendingPassHook and
+	// setPromotePendingPassHook), run at the start of every reconcile and
+	// promotion pass. They are atomic because passes run on background
+	// goroutines while a test installs or clears them.
+	reconcilePendingPassHook atomic.Pointer[func(pass int)]
+	promotePendingPassHook   atomic.Pointer[func()]
 	// scriptShakeoutFingerprintKey authenticates exact executable inputs only
 	// inside this controller process. Durable evidence receives a separately
 	// disclosure-safe digest so low-entropy credentials never become a public
