@@ -1,0 +1,48 @@
+{
+  "result": "FAIL",
+  "verdicts": [
+    {
+      "check": "load_before_fault",
+      "verdict": "PASS",
+      "detail": "2740 requests from the generator in the first 60 s"
+    },
+    {
+      "check": "load_stops_by_itself",
+      "verdict": "PASS",
+      "detail": "load stopped 60.4 s after the kill, 60.4 s after the last supervision renewal (from the generator expiry record)",
+      "stop_after_kill_s": 60.4,
+      "stop_after_renewal_s": 60.4
+    },
+    {
+      "check": "run_failed_after_restart",
+      "verdict": "FAIL",
+      "detail": "run status 180 s after restart: STOPPING; reason: controller failover: pending FAILED cleanup proof:; controller execution ownership was interrupted; the run is held STOPPING until every generator it reached confirms its work stopped, or a system administrator attests t"
+    },
+    {
+      "check": "new_run_completes",
+      "verdict": "FAIL",
+      "detail": "new run: start refused: {'error': 'internal server error', 'ref': '3e9db843f85af832'} (start HTTP 500); 0 requests from the generator"
+    },
+    {
+      "check": "generator_not_restarted",
+      "verdict": "PASS",
+      "detail": "generator started_at 2026-12-10T17:59:01.466050958Z -> 2026-12-10T17:59:01.466050958Z, restarts 0 -> 0"
+    },
+    {
+      "check": "nothing_stuck_after_5min",
+      "verdict": "FAIL",
+      "detail": "still active: [('4a875f6e-84b6-46bb-bcab-e3b061f73258', 'STOPPING')]"
+    },
+    {
+      "check": "admin_resolve",
+      "verdict": "INFO",
+      "detail": "POST interrupted-stop/resolve -> HTTP 200; run now FAILED",
+      "http": 200
+    },
+    {
+      "check": "new_run_after_resolve",
+      "verdict": "INFO",
+      "detail": "start refused: {'error': 'internal server error', 'ref': '513a9d0a2b28f693'} (start HTTP 500); 0 requests"
+    }
+  ]
+}

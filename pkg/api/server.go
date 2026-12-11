@@ -719,6 +719,16 @@ type ServerConfig struct {
 	// performs test execution. Requires a store that supports scheduler leases
 	// (SQLite or PostgreSQL). Off by default (single-active controller).
 	HAExecutionLeadership bool
+	// StandaloneExecutionTerm gives a controller that runs WITHOUT HA its own
+	// durable execution lease from the store: one replica, no contenders. Each
+	// process start takes a new, higher execution generation, so generator
+	// epoch claims fence the previous process's work, a run it left behind is
+	// resolved from generator proof (interrupted_run_resolution.go), and
+	// generators never see generation-zero supervision, whose expiry fences all
+	// later generation-zero work. HA-only behaviour (haExecution) stays off.
+	// Ignored when HAExecutionLeadership or scale-out is on, or when the store
+	// has no scheduler leases.
+	StandaloneExecutionTerm bool
 	// ScaleOutEnabled enables multi-controller execution slots, request
 	// forwarding, and worker session hosting when HA + PostgreSQL + Redis/Valkey
 	// + peer authentication key are configured.
@@ -820,6 +830,15 @@ func NewServer(cfg ServerConfig) *Server {
 			runnerOpts = append(runnerOpts, WithExecutionLeadership(leadership))
 		} else {
 			slog.Warn("HA execution leadership requested but the store does not support scheduler leases; running single-active")
+		}
+	} else if cfg.StandaloneExecutionTerm && !cfg.ScaleOutEnabled {
+		if leaseStore, ok := cfg.Store.(executionLeaseStore); ok && leaseStore != nil {
+			leadership = newMultiSlotExecutionLeadership(leaseStore, controllerID, 1)
+			leadership.standalone = true
+			runnerOpts = append(runnerOpts, WithExecutionLeadership(leadership))
+			slog.Info("standalone execution term enabled: this controller takes a durable execution lease and a new execution generation on every start")
+		} else {
+			slog.Warn("standalone execution term requested but the store does not support scheduler leases; generators will see generation-zero supervision")
 		}
 	}
 	rawGeneratorTargets := append([]string(nil), cfg.GeneratorTargets...)
@@ -3709,7 +3728,10 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 	// installation uses one. The check proves the key is one the installation
 	// accepted, not that it opens every sealed item: data sealed under an
 	// older key that is no longer configured stays unreadable.
-	if !s.awaitInstallationWrappingKey(ctx) {
+	// A standalone term (one controller, HA off) has no peer that could hold
+	// data under a different key, and HA-off controllers have never gated
+	// execution on the key: skip the check, as before the term existed.
+	if !s.leadership.standalone && !s.awaitInstallationWrappingKey(ctx) {
 		return
 	}
 	var activeEndpointDone chan struct{}

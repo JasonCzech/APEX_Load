@@ -34,7 +34,7 @@ type archiveCatalogIdentity struct {
 // Only single-run terminal reads consult the shared catalog. List polling retains
 // its bounded snapshot scan instead of issuing a catalog query per row.
 func (tr *TestRunner) attachTerminalArchiveCatalog(test *ManagedTest) {
-	if test == nil || tr.leadership == nil || tr.testStore == nil || tr.archiveStore == nil || !isTerminalTestStatus(test.Status) {
+	if test == nil || !tr.hasExecutionPeers() || tr.testStore == nil || tr.archiveStore == nil || !isTerminalTestStatus(test.Status) {
 		return
 	}
 	prior := test.Archive

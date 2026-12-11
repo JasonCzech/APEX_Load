@@ -1124,7 +1124,7 @@ func (tr *TestRunner) getScenarioForMutation(id string) (*StoredScenario, bool) 
 }
 
 func (tr *TestRunner) refreshScenariosForHARead(force ...bool) {
-	if tr == nil || tr.leadership == nil {
+	if tr == nil || !tr.hasExecutionPeers() {
 		return
 	}
 	tr.haScenarioRefreshMu.Lock()
@@ -1238,7 +1238,7 @@ func (tr *TestRunner) refreshScenariosAfterDurableMismatch() {
 	if tr == nil {
 		return
 	}
-	if tr.leadership != nil {
+	if tr.hasExecutionPeers() {
 		tr.forgetScenarioContentToken()
 		tr.refreshScenariosForHARead(true)
 		return
@@ -1254,7 +1254,7 @@ func (tr *TestRunner) refreshScenariosAfterDurableMismatch() {
 // when no replica has touched the script/scenario/schedule tables. Stores
 // without the probe keep the conservative forced refresh.
 func (tr *TestRunner) refreshScenarioScheduleContentForHARead() {
-	if tr == nil || tr.leadership == nil {
+	if tr == nil || !tr.hasExecutionPeers() {
 		return
 	}
 	if _, versioned := tr.scriptStore.(schedulerContentVersionPersistence); !versioned {

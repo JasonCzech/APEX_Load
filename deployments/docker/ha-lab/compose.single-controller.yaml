@@ -1,0 +1,19 @@
+# Overlay for the local certification tests of workstream 1 (scripts/cert-local):
+# controller-1 alone on the lab's PostgreSQL and Redis, HA off by default
+# (CERT_CONTROLLER_HA=true runs the same single replica with HA on, as on AKS).
+# It keeps the lab's toxiproxy in controller-1's path (to cut the generator link)
+# and the lab's counting target (the ground truth for "is load flowing?").
+#
+# Supervision settings are those of the developer stack (compose.yaml), so the
+# result describes the single-controller E1 configuration.
+services:
+  controller-1:
+    environment:
+      APEXLOAD_CONTROLLER_HA: "${CERT_CONTROLLER_HA:-false}"
+      APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL: "60s"
+      APEXLOAD_GENERATOR_RUN_SUPERVISION_RENEW_INTERVAL: "10s"
+
+  generator-1:
+    environment:
+      APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL: "60s"
+      APEXLOAD_GENERATOR_ABANDON_DRAIN: "5s"

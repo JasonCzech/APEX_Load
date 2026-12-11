@@ -430,7 +430,8 @@ func (tr *TestRunner) resolveInterruptedDistributedRuns(ctx context.Context, gen
 // resolveInterruptedDistributedRun proves, per generator, that the run's load
 // from the lost term is gone and then finalizes the run FAILED. It needs HA
 // execution generations; a single-controller deployment that restarts during
-// a distributed run has no newer term to prove against and relies on the
+// a distributed run without an execution lease (standalone term disabled, or a
+// store without leases) has no newer term to prove against and relies on the
 // operator override.
 //
 // The run's archive-collection intent is its participant journal: every target

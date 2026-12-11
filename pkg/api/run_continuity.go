@@ -200,7 +200,7 @@ func decodeRunContinuityCheckpoint(raw string) (runContinuityCheckpoint, bool, e
 func (tr *TestRunner) runContinuityUnavailableReasons(distributed bool) []string {
 	var reasons []string
 	if tr == nil || tr.leadership == nil || !tr.durableExecutionFence {
-		reasons = append(reasons, "the controller is not running in HA mode (APEXLOAD_CONTROLLER_HA with a shared PostgreSQL store)")
+		reasons = append(reasons, "the controller holds no durable execution lease (run HA with APEXLOAD_CONTROLLER_HA and a shared PostgreSQL store, or a single controller with generators and the standalone execution term)")
 	}
 	if !distributed {
 		reasons = append(reasons, "the run executes on the controller's local backend, whose virtual users stop with the controller")

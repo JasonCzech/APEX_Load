@@ -120,6 +120,9 @@ type leadershipCallbackEvent struct {
 // test default, so behavior is unchanged unless HA election is explicitly
 // enabled.
 type executionLeadership struct {
+	// standalone marks the one-replica lease of a controller running without
+	// HA (ServerConfig.StandaloneExecutionTerm): it never has peers.
+	standalone      bool
 	store           executionLeaseStore
 	leaseName       string
 	leaseNameValue  atomic.Value

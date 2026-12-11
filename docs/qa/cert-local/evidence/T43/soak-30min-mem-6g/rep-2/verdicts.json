@@ -1,0 +1,31 @@
+{
+  "result": "PASS",
+  "verdicts": [
+    {
+      "check": "four_vusers_full_duration",
+      "verdict": "PASS",
+      "detail": "run COMPLETE; 0 browser admission refusals; 6670 page requests at the target; no summary metrics in run record"
+    },
+    {
+      "check": "generator_not_restarted",
+      "verdict": "PASS",
+      "detail": "restarts 0 -> 0, oom_killed=False"
+    },
+    {
+      "check": "memory_under_browser_limit",
+      "verdict": "PASS",
+      "detail": "peak 887 MiB = 16.0% of the browser memory limit (5530 MiB); 'room to spare' taken as under 50%",
+      "peak_share_pct": 16.0
+    },
+    {
+      "check": "five_vusers_accepted",
+      "verdict": "PASS",
+      "detail": "start HTTP 200; run COMPLETE"
+    },
+    {
+      "check": "six_vusers_blocked",
+      "verdict": "PASS",
+      "detail": "start HTTP 409, code browser_density_release_gate: Browser VUsers exceed the diagnostic canary envelope of 5 VUsers/generator; attach benchmark evidence and set APEXLOAD_BROWSER_DENSITY_OVERRIDE=true before using the bounded real-browser-load tier."
+    }
+  ]
+}

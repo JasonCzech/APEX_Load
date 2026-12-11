@@ -1,0 +1,56 @@
+{
+  "test": "T08",
+  "variant": "ha-off",
+  "rep": 1,
+  "started_utc": "2026-12-11T02:47:33.253+00:00",
+  "build": {
+    "commit": "0a6f30458d55018afebe9be2da138a6673b1eb72",
+    "tracked_changes": true
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 7.7,
+    "docker_version": "29.8.0",
+    "arch": "aarch64"
+  },
+  "ready_s": 2.0,
+  "images": {
+    "controller-1": {
+      "image": "apexload-halab-controller:0a6f30458-standalone",
+      "id": "sha256:66700a6d16b55f5f8f048ea082ce454175c4e4ed036da5357b47f61893045849"
+    },
+    "generator-1": {
+      "image": "apexload-halab-generator:0a6f30458-standalone",
+      "id": "sha256:a37881ebd24a80399fda25188c4615541c7696fc82c606d61ef8c3c73cd2241b"
+    }
+  },
+  "restarts": [
+    {
+      "label": "after-incident-1",
+      "ready_s": 1.0
+    },
+    {
+      "label": "after-incident-2",
+      "ready_s": 1.0
+    }
+  ],
+  "incident_1_entry": {
+    "test_id": "0e4cec3f-4aa1-4ce2-a92e-dc3d1ff132c9",
+    "execution_generation": 1,
+    "lifecycle_state": "FAILED",
+    "reason": "execution_fence_unquiesced",
+    "requested_at": "2026-12-11T02:48:27.389871512Z",
+    "outstanding_executions": 1,
+    "generator": "halab-generator-1"
+  },
+  "environment_health": {
+    "docker_api_p95_s": 0.051,
+    "docker_api_max_s": 0.067,
+    "observer_worst_late_s": 0.0,
+    "samples": 139,
+    "valid": true
+  },
+  "finished_utc": "2026-12-11T02:50:03.345+00:00",
+  "seconds": 149.4,
+  "result": "PASS"
+}

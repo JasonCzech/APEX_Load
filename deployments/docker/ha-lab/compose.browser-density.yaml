@@ -1,0 +1,13 @@
+# Overlay for the local certification test T43 (scripts/cert-local/t43_browser_density.py):
+# use with compose.single-controller.yaml. generator-1 runs the browser generator image
+# (Dockerfile.browser-generator) under an AKS-like resource limit.
+#
+# T43's card asks for 4 CPUs and 8 GiB. The memory limit is a variable because
+# Docker Desktop must have more memory than the limit; the driver records the value used.
+services:
+  generator-1:
+    image: ${T43_BROWSER_GENERATOR_IMAGE:?build Dockerfile.browser-generator first}
+    cpus: 4
+    mem_limit: ${T43_GENERATOR_MEM_LIMIT:-8g}
+    memswap_limit: ${T43_GENERATOR_MEM_LIMIT:-8g}
+    shm_size: 1g

@@ -185,7 +185,7 @@ func (tr *TestRunner) attachStoredTerminalHistoryContext(ctx context.Context, te
 			}
 			return err
 		}
-		if tr.leadership != nil && !snapshot.LoadedAt.IsZero() && time.Since(snapshot.LoadedAt) >= storedTestHistoryHARevalidateInterval {
+		if tr.hasExecutionPeers() && !snapshot.LoadedAt.IsZero() && time.Since(snapshot.LoadedAt) >= storedTestHistoryHARevalidateInterval {
 			tr.storedHistoryCache.deleteTestIfRevision(test.ID, revision)
 			continue
 		}
