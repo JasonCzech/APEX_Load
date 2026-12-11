@@ -79,7 +79,7 @@ func (s *SQLiteStore) BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx context.C
 		windowStart               time.Time
 		windowEnd                 *time.Time
 	}
-	query := `SELECT t.id, COALESCE(t.project_id, ''), COALESCE(t.total_vusers, 0),
+	query := `SELECT t.id, t.project_id, COALESCE(t.total_vusers, 0),
 		COALESCE(t.groups_json, ''), COALESCE(t.goal_config_json, ''), COALESCE(t.traffic_profile_json, ''),
 		COALESCE(t.assignment_json, ''), COALESCE(t.reserved_vusers, 0),
 		t.capacity_window_start_at, t.capacity_window_end_at, t.started_at, t.start_time
@@ -222,7 +222,7 @@ func lockProjectRowForLedgerBackfillTx(ctx context.Context, tx *storeTx, dialect
 }
 
 func slotZeroLedgerBackfillProjectsTx(ctx context.Context, tx *storeTx) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT COALESCE(t.project_id, '') FROM tests t WHERE `+slotZeroLedgerBackfillWhere)
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.project_id FROM tests t WHERE `+slotZeroLedgerBackfillWhere)
 	if err != nil {
 		return nil, fmt.Errorf("select projects of slot-0 runs without a quota reservation: %w", err)
 	}

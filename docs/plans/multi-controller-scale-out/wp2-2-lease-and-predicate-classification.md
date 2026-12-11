@@ -17,6 +17,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/archive_collection_retry.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Retry loop checks slot ownership per run. |
 | `pkg/api/archive_finalization_identity.go` | `executionLeaseName` | `slot` | Fenced finalization identity write. |
 | `pkg/api/archive_finalization_outbox.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Active-slot outbox worker processes own active-window archives; delete/fail helpers pass `tr.executionLeaseName()`. |
+| `pkg/api/archive_manifest_preparation.go` | `executionLeaseName` | `slot` | With scale-out, the archive finalization manifest preparation is fenced by the held slot's lease (`tr.executionLeaseName()`) and the job's slot ownership, like the job's other writes (`SO-31`); a refused fence is lease loss. Without scale-out it stays the token-only write. |
 | `pkg/api/archive_orphan_recovery.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Orphan archive recovery scoped to held slot (`WP3.3`). |
 | `pkg/api/archive_producer_intent.go` | `executionLeaseName` | `slot` | Producer archive finalization intent fenced under held execution slot (`SO-31`). |
 | `pkg/api/archive_published_recovery.go` | `isExecutionLeader` | `slot` | Published archive recovery scoped to held slot. |
@@ -28,7 +29,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/ci_recovery.go` | `holdsExecutionLeadership` | `slot` | Queued CI recovery scoped to own slot in `WP3.1`. |
 | `pkg/api/ci_runs.go` | `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | `POST /api/v1/ci/runs` is `primary`; `POST /api/v1/ci/runs/{id}/abort` is `run` (`slot` via test). |
 | `pkg/api/deployment_lease_fence.go` | `executionLeaseName` | `slot` | Fenced deployment/test writes carry held slot lease name. |
-| `pkg/api/distributed_archive.go` | `isExecutionLeader` | `slot` | Distributed generator archive collection scoped to owning slot. |
+| `pkg/api/distributed_archive.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Distributed generator archive collection scoped to owning slot (`isExecutionLeader`); with scale-out, the reset of a failed staging attempt's accepted evidence receipts is fenced by the held slot's lease (`tr.executionLeaseName()`) and the run's archive-work slot (its own slot's rows, or for slot 0 a dead worker's terminal rows it adopts). |
 | `pkg/api/distributed_control.go` | `isExecutionLeader` | `slot` | Distributed run control gated by active slot leadership. |
 | `pkg/api/distributed_execution_backend.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Generator capacity/control under owning slot term. |
 | `pkg/api/distributed_resilience.go` | `executionLeaseName` | `slot` | Generator resilience checkpoint fenced by held slot. |
@@ -99,6 +100,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/recordbridge_conversion.go` | `requireExecutionLeader` | `session` | Recorder conversion port gated by active slot leadership. |
 | `pkg/api/refkeys.go` | `holdsExecutionLeadership` | `primary` / `slot` | `backfillTestRefKeys` requires `holdsExecutionLeadership()` and checks `ownsExecutionSlot(0)` when scale-out is enabled (`WP3.1`). |
 | `pkg/api/replay_artifact_cleanup.go` | `isPrimaryExecutionLeader` | `primary` | Global replay artifact storage sweep on slot 0. |
+| `pkg/api/report_auto_outputs.go` | `isExecutionLeader` | `primary` | Run-end report template output queue drained only by the execution leader at slot 0 (`isExecutionLeader` plus `runnerExecutionSlot() == 0`); leadership is re-checked before each claim and stale-claim ending, so a controller that loses the lease stops. |
 | `pkg/api/run_adoption_intent.go` | `executionLeaseName` | `slot` | Run adoption intent records fenced by owning slot. |
 | `pkg/api/run_archive_collection.go` | `executionLeaseName` | `slot` | Run archive collection state fenced by owning slot. |
 | `pkg/api/run_archive_failure.go` | `executionLeaseName` | `slot` | Run archive failure metadata fenced by owning slot. |
@@ -130,6 +132,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/storage/deployment_lease.go` | `executionLeaseName` | `infra` | Slot-matching parameter for fenced storage mutations. |
 | `pkg/storage/live_tables.go` | `ExecutionLeaseName` | `slot` | Live table `ClaimLiveTable` dead-worker slot-0 adoption & revived-worker reclaim. |
 | `pkg/storage/preparations.go` | `ExecutionLeaseName` | `primary` | Preparations explicitly fence on slot `0` (`execution_slot = 0` check + update). |
+| `pkg/storage/scaleout_slot0_ledger_backfill.go` | `ExecutionLeaseName` | `primary` | Slot-0 quota ledger backfill (`BackfillSlotZeroQuotaReservationsIfLeaseHeld`) runs in one transaction fenced by the Primary slot-0 lease term (`ExecutionLeaseName`): a primary acquiring slot 0 with scale-out on writes the missing `test_quota_reservations` rows of load-generating slot-0 runs before it admits work. |
 | `pkg/storage/scheduler_lease_state.go` | `ExecutionLeaseName` | `infra` | Read-only listing of live execution-slot lease generations (`LiveExecutionLeaseGenerationsContext`) used by generator ownership checks (SO-55). |
 | `pkg/storage/sqlite.go` | `ExecutionLeaseName` | `infra` | Canonical constant definition and reserved `leaseDB` routing. |
 | `pkg/storage/sqlite_cloud_connections.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced cloud connection create/update/health/delete (`CreateCloudConnectionIfLeaseHeld`, `UpdateCloudConnectionIfUnchangedIfLeaseHeld`, `UpdateCloudConnectionHealthIfLeaseHeld`, `DeleteCloudConnectionIfUnreferencedIfLeaseHeld`). |

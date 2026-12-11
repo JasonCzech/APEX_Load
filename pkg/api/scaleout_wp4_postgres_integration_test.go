@@ -39,6 +39,20 @@ func TestScaleOutWP4PostgresAutoscalerDrainRetireAndStandbyLifecycle(t *testing.
 	primary.srv.scaleOutAutoscaling = true
 	worker.srv.scaleOutAutoscaling = true
 	standby.srv.scaleOutAutoscaling = true
+	// The primary picks a standby to retire, and Q2 releases its hold, only
+	// with a working controller pod list (SO-46), as an autoscaling
+	// controller has in a cluster. Its pods carry the controller IDs as
+	// names, one per running controller.
+	kube := &wp4FakeKubeRestarter{pods: []KubePodRef{
+		{Name: primary.srv.controllerID, Phase: "Running", Ready: true},
+		{Name: worker.srv.controllerID, Phase: "Running", Ready: true},
+		{Name: standby.srv.controllerID, Phase: "Running", Ready: true},
+	}}
+	primary.srv.kubeRestarter = kube
+	primary.srv.k8sRestart.Namespace = "apexload"
+	if !primary.srv.controllerKubePodsListable() {
+		t.Fatal("primary has no controller pod client")
+	}
 
 	// Ensure standby registration is fresh.
 	if err := standby.srv.registerControllerInstanceOnce(ctx); err != nil {
@@ -168,7 +182,29 @@ func TestScaleOutWP4PostgresAutoscalerDrainRetireAndStandbyLifecycle(t *testing.
 		t.Fatalf("retiring readiness = %+v, want not_ready/retiring", readinessResp)
 	}
 
-	// Primary Q2 check observes retiring instance flipped to "retiring" -> releases HeldDesiredReplicas to 2!
+	// Q2 goes by the pod list, not the registry: while the retiring pod is
+	// still Ready and carries no deletion cost, the hold stays.
+	st, err = primary.srv.evaluateScaleOutOnce(ctx, now.Add(22*time.Second))
+	if err != nil {
+		t.Fatalf("eval Q2 while the retiring pod is still ready: %v", err)
+	}
+	if st.RetiringInstanceID != retiringSrv.controllerID || st.HeldDesiredReplicas < 3 {
+		t.Fatalf("expected the hold kept while the retiring pod is still ready, got %+v", st)
+	}
+
+	// The kubelet sees /readiness fail (the pod is not Ready) and the retiring
+	// pod's lowest deletion cost is set, as the retiring controller does on
+	// its own pod.
+	kube.mu.Lock()
+	for i := range kube.pods {
+		if kube.pods[i].Name == retiringSrv.controllerID {
+			kube.pods[i].Ready = false
+			kube.pods[i].Annotations = map[string]string{podDeletionCostAnnotationKey: podDeletionCostRetiringValue}
+		}
+	}
+	kube.mu.Unlock()
+
+	// Primary Q2 check observes the retiring pod not ready with its deletion cost -> releases HeldDesiredReplicas to 2!
 	st, err = primary.srv.evaluateScaleOutOnce(ctx, now.Add(25*time.Second))
 	if err != nil {
 		t.Fatalf("eval Q2 release: %v", err)

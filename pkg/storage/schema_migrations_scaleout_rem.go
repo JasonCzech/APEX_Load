@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 const (
@@ -16,17 +18,21 @@ const (
 )
 
 // The SQL migration 117's data step runs. dataStepWithSQL folds it into the
-// step's name, so the migration's fingerprint covers it.
-const (
-	quotaResizeLedgerV117SQL = `SELECT applied_at FROM schema_migrations WHERE version = 109`
-	quotaResizeSelectV117SQL = `SELECT r.test_id, r.reserved_vusers, r.created_at, COALESCE(t.total_vusers, 0),
+// step's name, so the migration's fingerprint covers it: the status list is
+// rendered from the registry (as migrations 108 and 109 do), and a change to
+// runcontract.LoadGeneratingRunStatuses that would change what this shipped
+// migration selects fails its pinned fingerprint.
+var quotaResizeSelectV117SQL = `SELECT r.test_id, r.reserved_vusers, r.created_at, COALESCE(t.total_vusers, 0),
 		COALESCE(t.groups_json, ''), COALESCE(t.goal_config_json, ''), COALESCE(t.traffic_profile_json, ''),
 		COALESCE(t.assignment_json, '')
 		FROM test_quota_reservations r
 		JOIN tests t ON t.id = r.test_id
 		WHERE r.state = 'active' AND r.grant_id = '' AND r.updated_at = r.created_at
 		  AND t.placement_state = 'in_window'
-		  AND t.status IN ('INITIALIZING', 'STARTING', 'SHAKEOUT', 'RUNNING', 'PAUSED', 'STOPPING')`
+		  AND t.status IN ` + sqlLiteralIn(runcontract.LoadGeneratingRunStatuses)
+
+const (
+	quotaResizeLedgerV117SQL     = `SELECT applied_at FROM schema_migrations WHERE version = 109`
 	quotaResizeRaiseV117SQLite   = `UPDATE test_quota_reservations SET reserved_vusers = ?, updated_at = CURRENT_TIMESTAMP WHERE test_id = ? AND state = 'active' AND grant_id = '' AND reserved_vusers = ? AND updated_at = created_at`
 	quotaResizeRaiseV117Postgres = `UPDATE test_quota_reservations SET reserved_vusers = $1, updated_at = CURRENT_TIMESTAMP WHERE test_id = $2 AND state = 'active' AND grant_id = '' AND reserved_vusers = $3 AND updated_at = created_at`
 	quotaResizeTestV117SQLite    = `UPDATE tests SET reserved_vusers = ? WHERE id = ? AND COALESCE(reserved_vusers, 0) < ?`
