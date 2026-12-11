@@ -404,6 +404,63 @@ Generators are replaceable workers. The controller and metadata store own intent
 | Run archives | Archive writer/store | Test run | Immutable once finalized; metadata points to manifest path |
 | Audit events | Controller API and metadata store | Global/project | Persisted with actor, action, target, and outcome |
 
+### Single Controller: Standalone Execution Term
+
+A controller that runs without HA (`APEXLOAD_CONTROLLER_HA` unset, as on the
+PaaS orchestrator) but dispatches to generators takes its own durable execution
+lease from its store on every start: one replica, no contenders, a new and
+higher execution generation each time. It is on by default with PostgreSQL.
+With SQLite it is off unless `APEXLOAD_CONTROLLER_STANDALONE_TERM=true`: SQLite
+serves every query on one connection, so a long query (a backup, a large
+retention purge or import) can delay a lease renewal past its 30-second TTL.
+
+The term gives a single controller the restart behavior of a one-replica HA
+deployment:
+
+- A run interrupted by a controller restart is finalized FAILED automatically
+  once every generator it reached proves its work stopped, instead of staying
+  STOPPING until an administrator attests.
+- Generators never see generation-zero run supervision, whose expiry fences all
+  later generation-zero work on that generator.
+- Continue-policy runs can be adopted by the restarted controller when a
+  wrapping key is configured.
+
+Differences from HA: there is no wrapping-key contention gate and no follower
+refresh of shared state. Recovery never steps down, because there is no
+successor. Its housekeeping steps (generator drain states, script-recording,
+capacity-binding and credential-attempt repair, CI snapshot cleanup and queued
+CI recovery) log a warning and continue on failure, as a single controller's
+boot always did. Reloading and adopting active runs must succeed.
+
+Operational consequences:
+
+- After a crash the new process waits for its predecessor's lease to expire
+  (up to 30 seconds) before admitting work. Execution endpoints answer 503 and
+  fleet autoscaling metrics are absent until then.
+- If the store cannot answer a renewal within the lease TTL, the term is lost
+  and active runs are stopped, as on an HA leader. Generators stop their load at
+  the same deadline.
+- **A generator fleet belongs to one controller (or one HA cluster). Never
+  point two installations at the same generators.** Generators remember the
+  highest execution generation they have accepted and refuse anything lower
+  ("fenced by generation N"). A controller never fast-forwards past a
+  generation higher than any lease its own store issued, because it cannot
+  tell another installation's live term from its own past. But generations are
+  only compared as numbers: an installation whose term is already higher is
+  accepted by the generator and fences the other one's runs. A database
+  restored, recreated or migrated behind its generators is refused the same
+  way; reset those generators' state volumes as described in the next item.
+- **Turning the term off is one-way for the generators it reached.** With
+  `APEXLOAD_CONTROLLER_STANDALONE_TERM=false`, or after rolling back to a
+  release without the term, the controller dispatches generation zero, which
+  every generator that accepted a positive generation refuses ("legacy
+  generation 0 is fenced"). Reset those generators' state volumes (their
+  execution-epoch state under `APEXLOAD_GENERATOR_STATE_DIR`) first; this also
+  clears their safety-exit journal.
+
+The term is never used with HA or scale-out, which have their own leases, or by
+a controller without generators.
+
 ### HA Controller Behavior
 
 APEX Load can run multiple controller API replicas when they share PostgreSQL,

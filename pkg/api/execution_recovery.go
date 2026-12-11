@@ -69,7 +69,9 @@ func (s *Server) recoverExecutionLeadership() {
 			return
 		}
 		slog.Warn("execution leadership recovery failed; admission remains closed", "error", err)
-		if time.Since(started) >= giveUpAfter {
+		// A standalone term has no other replica to take over: stepping down
+		// would only add a cooldown before it recovers again, so it keeps retrying.
+		if time.Since(started) >= giveUpAfter && !leadership.standalone {
 			handedOff := runner.markContinuityHandoff(generation)
 			s.executionRecovery.finish()
 			slog.Error("execution leadership recovery did not complete; stepping down so another replica can take over",
@@ -99,11 +101,11 @@ func (s *Server) runExecutionRecoverySteps() error {
 			return err
 		}
 	}
-	if err := s.reloadGeneratorDrainStatesOnLeadershipAcquire(); err != nil {
-		return fmt.Errorf("generator drain-state refresh: %w", err)
+	if err := s.runner.standaloneBestEffort("generator drain-state refresh", s.reloadGeneratorDrainStatesOnLeadershipAcquire()); err != nil {
+		return err
 	}
-	if err := s.repairScriptRecordingsOnLeadershipAcquire(); err != nil {
-		return fmt.Errorf("script recording repair: %w", err)
+	if err := s.runner.standaloneBestEffort("script recording repair", s.repairScriptRecordingsOnLeadershipAcquire()); err != nil {
+		return err
 	}
 	if err := s.runner.reloadAndReconcile(); err != nil {
 		return err

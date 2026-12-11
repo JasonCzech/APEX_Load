@@ -44,8 +44,9 @@ type ExecutionReadinessResponse struct {
 	GeneratorOwnershipFaults int    `json:"generator_ownership_faults,omitempty"`
 	Message                  string `json:"message"`
 	// ExecutionLease names the lease's holder and generation as the lease
-	// store records them, on every replica (HA-13); omitted when HA execution
-	// leadership is off. A store that cannot be read within its bound is
+	// store records them, on every replica (HA-13); omitted when the
+	// controller holds no execution lease (neither HA nor a standalone term).
+	// A store that cannot be read within its bound is
 	// reported as state unavailable and changes nothing else in the answer.
 	ExecutionLease *ExecutionLeaseObservation `json:"execution_lease,omitempty"`
 }

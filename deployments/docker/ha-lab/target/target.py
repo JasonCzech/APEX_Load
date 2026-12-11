@@ -9,6 +9,9 @@ network). It knows nothing about controllers, leases or runs.
 Endpoints:
   GET /__healthz            -> 204
   GET /__stats[?since=N]    -> {"now": <unix>, "seconds": {"<unix second>": {"<source>": count}}}
+  GET /__hold?ms=N          -> counted like any request, but answered only after N ms
+                               (at most 10 minutes); later requests on the same
+                               connection wait behind it, as HTTP/1.1 requires
   anything else             -> 200 {"ok":true}, counted
 
 Counts are also appended to --journal once per second as a plain record of
@@ -39,6 +42,7 @@ NO_CONTENT = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 MAX_HEADER_BYTES = 16384
 MAX_RETAINED_SECONDS = 6 * 3600
+MAX_HOLD_MS = 600_000
 
 
 class Counters:
@@ -95,6 +99,7 @@ class TargetProtocol(asyncio.Protocol):
         self.skip = 0
         self.source = "unknown"
         self.transport: asyncio.Transport | None = None
+        self.holding = False
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport  # type: ignore[assignment]
@@ -110,7 +115,10 @@ class TargetProtocol(asyncio.Protocol):
             if not data:
                 return
         self.buffer += data
-        while True:
+        self._process()
+
+    def _process(self) -> None:
+        while not self.holding:
             end = self.buffer.find(b"\r\n\r\n")
             if end < 0:
                 if len(self.buffer) > MAX_HEADER_BYTES:
@@ -131,6 +139,9 @@ class TargetProtocol(asyncio.Protocol):
             self._respond(method, path)
             if self.transport is None or not self.buffer:
                 return
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self.transport = None
 
     def _respond(self, method: str, path: str) -> None:
         assert self.transport is not None
@@ -153,7 +164,24 @@ class TargetProtocol(asyncio.Protocol):
             )
             return
         self.counters.record(self.source)
+        if route == "/__hold":
+            hold_ms = 0
+            for pair in query.split("&"):
+                key, _, value = pair.partition("=")
+                if key == "ms" and value.isdigit():
+                    hold_ms = min(int(value), MAX_HOLD_MS)
+            if hold_ms:
+                self.holding = True
+                asyncio.get_running_loop().call_later(hold_ms / 1000, self._release)
+                return
         self.transport.write(RESPONSE)
+
+    def _release(self) -> None:
+        self.holding = False
+        if self.transport is None:
+            return
+        self.transport.write(RESPONSE)
+        self._process()
 
     def _close(self, payload: bytes) -> None:
         if self.transport is not None:

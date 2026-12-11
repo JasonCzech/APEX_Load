@@ -319,7 +319,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	// project, so a cached hit is not a sufficient authorization identity. HA
 	// single-object reads revalidate the one durable row below; list reads keep
 	// using the bounded snapshot refresh and do not regain the former N+1 scan.
-	if ok && (tr.leadership == nil || tr.testStore == nil) {
+	if ok && (!tr.hasExecutionPeers() || tr.testStore == nil) {
 		cloned := tr.cloneTestSnapshotLocked(t, includeHistory)
 		tr.mu.RUnlock()
 		if includeHistory {
@@ -339,7 +339,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	if err != nil || record == nil {
 		return nil, false
 	}
-	if tr.leadership != nil {
+	if tr.hasExecutionPeers() {
 		tr.mu.Lock()
 		current := tr.tests[record.ID]
 		ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
@@ -471,7 +471,7 @@ func (tr *TestRunner) refreshTestsForHARead() {
 }
 
 func (tr *TestRunner) refreshTestsForHAReadMode(force bool) {
-	if tr == nil || tr.leadership == nil || tr.testStore == nil {
+	if tr == nil || !tr.hasExecutionPeers() || tr.testStore == nil {
 		return
 	}
 	// A follower list/read used to reload every test, history, and archive for
@@ -1783,7 +1783,7 @@ func (tr *TestRunner) LookupRunArchiveContext(ctx context.Context, id string) (*
 	// In HA, another controller may have replaced the durable archive pointer
 	// and scheduled this cached version for retirement. Re-read shared storage on
 	// every request so this replica cannot serve an indefinitely stale URI.
-	if ok && tr.leadership == nil {
+	if ok && !tr.hasExecutionPeers() {
 		return cloned, true, nil
 	}
 	record, ok, err := tr.loadRunArchiveFromStore(id)
@@ -1810,7 +1810,7 @@ func (tr *TestRunner) LookupRunArchiveContext(ctx context.Context, id string) (*
 	// tenant's catalog pointer. Bind the manifest back to the current durable test
 	// identity before exposing any artifact through the general archive routes.
 	var durableArchiveTest *storage.TestRecord
-	if tr.leadership != nil && tr.testStore != nil {
+	if tr.hasExecutionPeers() && tr.testStore != nil {
 		durable, loadErr := tr.testStore.GetTest(id)
 		if loadErr != nil || durable == nil {
 			tr.forgetCachedRunArchive(id)

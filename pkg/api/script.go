@@ -1115,7 +1115,7 @@ func (tr *TestRunner) GetScript(id string) (*StoredScript, bool) {
 }
 
 func (tr *TestRunner) refreshScriptsForHARead(force ...bool) {
-	if tr == nil || tr.leadership == nil {
+	if tr == nil || !tr.hasExecutionPeers() {
 		return
 	}
 	// A forced refresh drops the staleness window, so a sequential caller always

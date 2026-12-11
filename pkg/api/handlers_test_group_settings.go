@@ -448,7 +448,7 @@ func requireTestGroupSettingsRevision(expected string, runtimeSettings *RuntimeS
 }
 
 func (tr *TestRunner) durableTestGroupSettingsSnapshotForHARead(id string) (*ManagedTest, bool, error) {
-	if tr == nil || tr.leadership == nil || tr.testStore == nil {
+	if tr == nil || !tr.hasExecutionPeers() || tr.testStore == nil {
 		return nil, false, nil
 	}
 	tr.mu.RLock()
