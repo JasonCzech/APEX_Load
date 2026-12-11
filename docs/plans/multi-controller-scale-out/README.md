@@ -3,9 +3,12 @@
 Status: Phases 1–4, most of Phase 5 and remediation PRs R1–R3 are merged to `main` (PRs #496,
 #497, #498, #509, #512, #534, #535, #536, #537), all without CI. A re-audit on 2026-12-09 found
 21 of the 54 earlier findings fixed, 16 partly fixed and 17 open, plus 1 Critical, 5 High and
-16 Medium new ones. Phase 5 is about half met and nothing has been qualified against `main`.
-Not ready for production use: keep `APEXLOAD_CONTROLLER_SCALE_OUT` off.
-Date: 2026-12-02; status revised 2026-12-09 against `main` at `463f40d7d`.
+16 Medium new ones. Since then R4 to R6 (#539, #541, #542) and #543 are merged, and the fixes
+on `fix/scaleout-reaudit-remainders` are pending in a PR. Section 6 of
+[review-2026-12-09.md](review-2026-12-09.md) gives the status of each finding. Phase 5
+qualification has not been re-run against current code: the HA lab scenarios and a real soak
+are still owed. Not ready for production use: keep `APEXLOAD_CONTROLLER_SCALE_OUT` off.
+Date: 2026-12-02; status revised 2026-12-11.
 Baseline: `origin/main` at `f478e6e06`. File and line references in section 2 are to that commit; the symbol
 names are the durable reference.
 Owner decisions: D1–D5 accepted on 2026-12-02 (section 3).
