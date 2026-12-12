@@ -251,7 +251,10 @@ func TestReauditSO15SenderLeaseTermMustMatchExactly(t *testing.T) {
 		t.Fatalf("slot 0 lease row: found=%v err=%v", found, err)
 	}
 	gen := strconv.FormatUint(state.Generation, 10)
-	holder, _, _ := strings.Cut(state.OwnerID, "/")
+	holder := executionLeaseHolderIdentity(state.OwnerID)
+	if holder == "" {
+		t.Fatalf("slot 0 lease owner %q names no controller", state.OwnerID)
+	}
 
 	cases := []struct {
 		name string

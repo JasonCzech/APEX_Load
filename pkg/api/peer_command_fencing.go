@@ -58,7 +58,9 @@ func (s *Server) verifyPeerSenderHoldsLease(ctx context.Context, slot int, peer 
 		return false
 	}
 	rowOwner := strings.TrimSpace(state.OwnerID)
-	holder, _, _ := strings.Cut(rowOwner, "/")
+	// The controller ID may contain "/" (without APEXLOAD_CONTROLLER_ID it is
+	// "<hostname>/<uuid>"), so the holder is the token without its last two parts.
+	holder := executionLeaseHolderIdentity(rowOwner)
 	if rowOwner != owner || holder == "" || holder != strings.TrimSpace(peer.SourceController) {
 		return false
 	}

@@ -1519,6 +1519,10 @@ SCALEOUT_3SLOT_GEN_SLOTS = {
 }
 
 
+# standbys is the fixed-mode standby reserve (APEXLOAD_CONTROLLER_STANDBYS).
+# Since #536 a reserved standby takes only slot 0, or a worker slot that still
+# has work, so a scenario whose standby must fill an emptied worker slot runs
+# with standbys=0.
 def prepare_scaleout(*, max_slots: int = 2, autoscaling: bool = False, standbys: int = 1,
                      controllers: int = 3, generators: str = SCALEOUT_DEFAULT_GENS, **extra: str) -> Callable:
     def _prepare(_run) -> None:
@@ -2309,7 +2313,7 @@ def s10_worker_session_loss(run) -> None:
 register(Scenario(
     "S10", "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
     s10_worker_session_loss, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
     load={"duration": 65, "fault_at": 10, "quiet": 8},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "any", "leader_loss": False, "dual_loss": True},
@@ -2430,7 +2434,7 @@ def s12_mixed_version_trigger_guard(run) -> None:
 register(Scenario(
     "S12", "Mixed-version upgrade (68daa63d6 left running + upgraded controllers): Invariant 10 DB guard blocks legacy slot-0 takeover",
     s12_mixed_version_trigger_guard, policies=("continue",), reps=1, needs_run=False, custom_up=_s12_up, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
     load={"duration": 70, "fault_at": 12, "quiet": 8},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS, "docker_heavy": True,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,
@@ -2705,7 +2709,7 @@ def s16_kill_at_grant_boundary(run) -> None:
 register(Scenario(
     "S16", "Worker SIGKILL around start grant: single start execution, no duplicate run",
     s16_kill_at_grant_boundary, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
     load={"duration": 45, "fault_at": 1, "quiet": 5},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"],
@@ -2871,7 +2875,7 @@ def s20_worker_generation_ahead(run) -> None:
 register(Scenario(
     "S20", "Worker lease generation exceeds primary: slot 0 Service and generators remain isolated",
     s20_worker_generation_ahead, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
     load={"duration": 30, "fault_at": 10, "quiet": 5},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False, "watched_slot": 0},
@@ -2975,7 +2979,7 @@ def s22_grant_term_rotation(run) -> None:
 register(Scenario(
     "S22", "Worker rotates term during start grant: stale grant refused/voided, test runs once",
     s22_grant_term_rotation, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
     load={"duration": 30, "fault_at": 1, "quiet": 5},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "any", "leader_loss": False,

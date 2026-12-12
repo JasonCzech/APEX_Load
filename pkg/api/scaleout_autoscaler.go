@@ -594,16 +594,18 @@ func (s *Server) readFixedModeReserveInputs(registry controllerInstanceStore) fi
 			if ownerID == "" {
 				return true
 			}
-			if s.controllerID != "" && (ownerID == s.controllerID || strings.HasPrefix(ownerID, s.controllerID+"/")) {
+			// A controller ID may itself contain "/", so the holder is the
+			// token without its last two parts, never a "/" prefix: ID
+			// "ctrl" must not claim the lease of controller "ctrl/<uuid>".
+			holder := executionLeaseHolderIdentity(ownerID)
+			if s.controllerID != "" && (ownerID == s.controllerID || holder == s.controllerID) {
 				return true
 			}
 			for _, rec := range seenControllers {
 				if rec.ID == "" {
 					continue
 				}
-				if ownerID == rec.ID ||
-					(rec.ProcessNonce != "" && strings.HasPrefix(ownerID, rec.ID+"/"+rec.ProcessNonce+"/")) ||
-					strings.HasPrefix(ownerID, rec.ID+"/") {
+				if ownerID == rec.ID || holder == rec.ID {
 					return true
 				}
 			}
