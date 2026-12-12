@@ -1,0 +1,25 @@
+{
+  "result": "FAIL",
+  "verdicts": [
+    {
+      "check": "route_is_leader_only",
+      "verdict": "PASS",
+      "detail": "/api/v1/system/execution-readiness: leader HTTP 200, follower HTTP 503"
+    },
+    {
+      "check": "slice_never_stale",
+      "verdict": "PASS",
+      "detail": "143 slice samples; 1 empty; stale owner samples: none"
+    },
+    {
+      "check": "publishes_after_listener_bound",
+      "verdict": "PASS",
+      "detail": "connection-refused answers after the new leader was published: 0 []"
+    },
+    {
+      "check": "error_windows_recorded",
+      "verdict": "FAIL",
+      "detail": "client errors before the fault: 1; crash: {'requests': 305, 'errors': 5, 'first_error_s': 0.1, 'window_s': 1.0, 'kinds': [(0, 'AbortError'), (0, 'ECONNREFUSED')]}; graceful stop: {'requests': 305, 'errors': 5, 'first_error_s': 0.11, 'window_s': 1.0, 'kinds': [(0, 'AbortError'), (0, 'ECONNREFUSED')]}"
+    }
+  ]
+}

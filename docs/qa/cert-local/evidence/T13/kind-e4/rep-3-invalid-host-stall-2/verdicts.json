@@ -1,0 +1,35 @@
+{
+  "result": "INVALID",
+  "verdicts": [
+    {
+      "check": "load_before_fault",
+      "verdict": "PASS",
+      "detail": "target requests before the fault: {'fail': 22004, 'continue': 21960}"
+    },
+    {
+      "check": "one_leader_generation_rises",
+      "verdict": "PASS",
+      "detail": "lease generation 2 -> 4, never decreasing: True; most addresses ever published on the active EndpointSlice at once: 1"
+    },
+    {
+      "check": "timings",
+      "verdict": "INFO",
+      "detail": "after the node stopped: {'takeover_s': 34.1, 'node_not_ready_s': 49.1, 'old_pod_evicted_s': None, 'replacement_ready_on_returned_node_s': None}"
+    },
+    {
+      "check": "fail_policy_failed_load_stopped",
+      "verdict": "PASS",
+      "detail": "fail-policy run FAILED; its load stopped 25.8 s after the node stopped; reason: controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped"
+    },
+    {
+      "check": "continue_policy_completed",
+      "verdict": "PASS",
+      "detail": "continue-policy run COMPLETE; 90093 requests; reason: None"
+    },
+    {
+      "check": "no_stale_write_after_return",
+      "verdict": "PASS",
+      "detail": "run states changed after the node returned: none; duplicate generation overlap {'fail': None, 'continue': None}; target requests after the node returned: {'fail': [], 'continue': []}"
+    }
+  ]
+}

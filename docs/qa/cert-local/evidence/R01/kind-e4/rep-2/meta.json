@@ -1,0 +1,38 @@
+{
+  "test": "R01",
+  "variant": "kind-e4",
+  "rep": 2,
+  "started_utc": "2026-12-12T14:29:26.849+00:00",
+  "build": {
+    "commit": "de160966100bc9e85034060ce5627cfbfcc10b34",
+    "tracked_changes": true
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 7.7,
+    "docker_version": "29.8.0",
+    "arch": "aarch64"
+  },
+  "seed": {
+    "seeded": true,
+    "qualified": false,
+    "run_id": "d1b596c962606506",
+    "namespace_uid": "3cf3c907-61fb-410f-8619-d83e96ea9938",
+    "controller_uid": "9ebd7eaa-1a6a-4405-9dd9-9d31277686a1",
+    "execution_generation": "2",
+    "project_id": "8c897ab9-d530-4da9-81a9-4be829735c63",
+    "script_id": "ae1fdd30-cbfc-495e-93af-f5841180d0c7",
+    "scenario_id": "af3d547d-7fe5-4d2c-8bfe-9e5ebb4bc8ae",
+    "scope": "Saved scenario only; no test was created or started"
+  },
+  "environment_health": {
+    "docker_api_p95_s": 0.034,
+    "docker_api_max_s": 0.061,
+    "observer_worst_late_s": 0.0,
+    "samples": 201,
+    "valid": true
+  },
+  "finished_utc": "2026-12-12T14:34:37.614+00:00",
+  "seconds": 310.1,
+  "result": "PASS"
+}
