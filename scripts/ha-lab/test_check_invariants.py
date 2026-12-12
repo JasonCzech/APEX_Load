@@ -464,6 +464,38 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(verdicts["I7"]["status"], "PASS")
         self.assertEqual(verdicts["I7"]["metrics"]["observed_unobserved_seconds"], 29.0)
 
+    def test_gap_that_runs_into_the_end_of_the_run_counts(self):
+        # The run's load finished during the gap: once adopted it goes terminal
+        # without advancing again, so no progress sample closes the gap.
+        events = [mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 65, status="COMPLETE")]
+        progress = lambda s: {"http": 200, "status": "RUNNING", "run_total_requests": s * 80, "live_timestamp": s}
+        timeline = [sample(T0 + s, 1, 1, test=progress(s)) for s in range(0, 30)]
+        timeline += [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 65)]
+        timeline += [sample(T0 + 65, 2, 2, test={"http": 200, "status": "COMPLETE", "run_total_requests": 2400, "live_timestamp": 65})]
+        final = {"status": "COMPLETE", "continuity": {"failovers": [{"generation": 2, "gap_seconds": 35.0, "adopted_generators": 2,
+                                                                      "last_observed_at": "2026-11-27T00:00:00Z"}]}}
+        verdicts, _ = self.verdicts(timeline=timeline, events=events, expect=self.continue_expect(), target=load_series(80, end=65),
+                                    final_test=final, load={"duration": 65},
+                                    report=self.REPORT.format(count=5200, extra="controller_failover,,failovers,1\n"))
+        self.assertEqual(verdicts["I7"]["metrics"]["observed_unobserved_seconds"], 36.0)
+        self.assertEqual(verdicts["I7"]["status"], "PASS", verdicts["I7"]["detail"])
+
+    def test_wind_down_after_a_closed_gap_is_not_counted(self):
+        # The failover gap (30-58) closes with progress; the run then shows RUNNING
+        # with frozen metrics and STOPPING for a long time before it ends. Only the
+        # failover gap is the unobserved window.
+        kwargs = self.failover_rep(gap=29.0)
+        frozen = {"http": 200, "status": "RUNNING", "run_total_requests": 89 * 80, "live_timestamp": 89}
+        stopping = {"http": 200, "status": "STOPPING", "run_total_requests": 89 * 80, "live_timestamp": 89}
+        timeline = [r for r in kwargs["timeline"] if r["t"] < T0 + 90]
+        timeline += [sample(T0 + s, 2, 2, test=frozen) for s in range(90, 120)]
+        timeline += [sample(T0 + s, 2, 2, test=stopping) for s in range(120, 160)]
+        kwargs.update(timeline=timeline, load={"duration": 160},
+                      events=[mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 160, status="COMPLETE")])
+        verdicts, _ = self.verdicts(**kwargs)
+        self.assertEqual(verdicts["I7"]["metrics"]["observed_unobserved_seconds"], 29.0)
+        self.assertEqual(verdicts["I7"]["status"], "PASS", verdicts["I7"]["detail"])
+
     def test_report_gap_far_from_the_observed_gap_fails(self):
         verdicts, _ = self.verdicts(**self.failover_rep(gap=58.0))
         self.assertEqual(verdicts["I7"]["status"], "FAIL")

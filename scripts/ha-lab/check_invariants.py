@@ -504,29 +504,55 @@ def load_numbers(ev: Evidence) -> dict:
     return out
 
 
+# How long after the leader-loss mark the last progress may be for a gap that runs
+# into the end of the run to count as the failover gap (observer sampling lag).
+# Limit: a holder that keeps advancing its view more than this long after the mark
+# (a graceful term with a long grace, or a database cut it serves through) ends a
+# trailing gap that is not counted, so I7 under-measures it. No S scenario does this.
+UNOBSERVED_TAIL_SLACK_SECONDS = 5.0
+
+
 def unobserved_window(ev: Evidence) -> float | None:
     """Longest stretch during the run in which no controller's view of it advanced."""
     duration = float((ev.meta.get("load") or {}).get("duration") or 0)
     if not ev.t0 or not duration:
         return None
     terminal = ev.mark_time("terminal") or (ev.t0 + duration)
+    loss = ev.mark_time("leader_loss")
     last_seen: dict[str, object] = {}
     last_progress = None
+    last_sample = None
+    tail_end = None
     longest = 0.0
     for sample in ev.timeline:
         t = sample["t"]
         if t < ev.t0 + 10 or t > terminal:
             continue
+        last_sample = t
         progressed = False
+        left_running = False
         for name, view in (sample.get("tests") or {}).items():
             stamp = (view.get("run_total_requests"), view.get("live_timestamp"))
             if view.get("http") == 200 and view.get("status") in ("RUNNING", "PAUSED") and stamp != (None, None) and stamp != last_seen.get(name):
                 progressed = True
+            if view.get("http") == 200 and view.get("status") and view.get("status") not in ("RUNNING", "PAUSED"):
+                left_running = True
             last_seen[name] = stamp
         if progressed:
             if last_progress is not None:
                 longest = max(longest, t - last_progress)
             last_progress = t
+            tail_end = None
+        elif left_running and last_progress is not None and tail_end is None:
+            tail_end = t
+    # A gap that began at the leader loss and ran into the end of the run counts
+    # too: an adopted run whose load finished during the gap goes terminal without
+    # advancing again. A run's ordinary wind-down (STOPPING, frozen final metrics)
+    # does not start at the fault, so it is not counted.
+    if last_progress is not None and loss is not None and last_progress <= loss + UNOBSERVED_TAIL_SLACK_SECONDS:
+        end = tail_end if tail_end is not None else last_sample
+        if end is not None:
+            longest = max(longest, end - last_progress)
     return round(longest, 1) if last_progress is not None else None
 
 

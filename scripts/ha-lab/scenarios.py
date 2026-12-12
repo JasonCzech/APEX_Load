@@ -14,7 +14,9 @@ from __future__ import annotations
 import base64
 import json
 import os
+import socket
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -1521,8 +1523,9 @@ SCALEOUT_3SLOT_GEN_SLOTS = {
 
 # standbys is the fixed-mode standby reserve (APEXLOAD_CONTROLLER_STANDBYS).
 # Since #536 a reserved standby takes only slot 0, or a worker slot that still
-# has work, so a scenario whose standby must fill an emptied worker slot runs
-# with standbys=0.
+# has work: an emptied worker slot is refilled once the replica count is back.
+# Scenarios restart a killed controller, as a Deployment would, before they
+# wait for an emptied worker slot. S12 and S20 run with standbys=0.
 def prepare_scaleout(*, max_slots: int = 2, autoscaling: bool = False, standbys: int = 1,
                      controllers: int = 3, generators: str = SCALEOUT_DEFAULT_GENS, **extra: str) -> Callable:
     def _prepare(_run) -> None:
@@ -1535,6 +1538,24 @@ def prepare_scaleout(*, max_slots: int = 2, autoscaling: bool = False, standbys:
         for k, v in extra.items():
             os.environ[k] = v
     return _prepare
+
+
+def _slot_generation(slot: int) -> int:
+    rows = {r["slot"]: r for r in lab.slot_leases()}
+    return int((rows.get(slot) or {}).get("generation") or 0)
+
+
+def _wait_new_slot_term(run, slot: int, after_generation: int, timeout: float = 90) -> str | None:
+    """Holder of `slot` once its lease is live at a generation above `after_generation`, whichever controller took it."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for row in lab.slot_leases():
+            if (row["slot"] == slot and row.get("expires_in", 0) > 0 and row.get("holder")
+                    and int(row.get("generation") or 0) > after_generation):
+                run.mark("new_slot_holder", slot=slot, holder=row["holder"])
+                return row["holder"]
+        time.sleep(0.5)
+    return None
 
 
 def _wait_slot_holders(run, slots: tuple[int, ...], timeout: float = 90) -> dict[int, str]:
@@ -2284,20 +2305,39 @@ def s10_worker_session_loss(run) -> None:
         run.notes["s10_debug_after_primary_failover"] = {"get": st_get, "step": st_step}
         if st_get != 200 or st_step != 200:
             run.failures.append(f"slot 1 script-debug session lost after primary failover: get={st_get}({str(b_get)[:120]}) step={st_step}({str(b_step)[:120]})")
-    # Now kill worker holding slot 1 -> before sweep (<=5s) controller returns 410 session_host_lost; once swept, DB has 0 active rows (404).
+    # Now kill worker holding slot 1 -> its sessions are swept (0 active rows) and the
+    # controller answers 410 session_host_lost, or 404 once swept.
+    gen1_before = _slot_generation(1)
     faults.kill(worker)
-    new_worker = run.wait_new_slot_holder(1, worker, timeout=90)
-    if not new_worker:
-        run.failures.append("slot 1 did not recover after worker kill")
-    check_via = new_primary or halab.active_controllers()[0]
-    st_gone, b_gone = run.api("GET", f"/api/v1/script-debug/sessions/{debug_ids[0]}", via=check_via, timeout=10)
-    deadline = time.time() + 35
+    deadline = time.time() + 45
     remaining = "-1"
     while time.time() < deadline:
         remaining = halab.psql("SELECT count(*) FROM replay_session_leases WHERE state = 'active'")
         if remaining == "0":
             break
         time.sleep(1)
+    check_via = new_primary or halab.active_controllers()[0]
+    st_gone, b_gone = run.api("GET", f"/api/v1/script-debug/sessions/{debug_ids[0]}", via=check_via, timeout=10)
+    # Standby reserve (#536): slot 1 held only sessions, so the reserved standby must not
+    # take it while the controller count is short. Wait for the dead worker's lease to
+    # lapse, then watch slot 1 for 15 s, longer than one 10 s contention tick of the
+    # standby, and fail if any controller takes it.
+    lapse_deadline = time.time() + 45
+    while time.time() < lapse_deadline and any(r["slot"] == 1 and r.get("expires_in", 0) > 0 for r in lab.slot_leases()):
+        time.sleep(0.5)
+    held1: list = []
+    watch_until = time.time() + 15
+    while time.time() < watch_until and not held1:
+        held1 = [r for r in lab.slot_leases() if r["slot"] == 1 and r.get("expires_in", 0) > 0 and r.get("holder")]
+        time.sleep(0.5)
+    run.notes["s10_slot1_while_short"] = held1
+    if held1:
+        run.failures.append(f"reserved standby took empty worker slot 1 while a controller was missing: {held1}")
+    # A Deployment restarts the killed pod; with the replica count back, slot 1 is held again.
+    faults.start(worker)
+    new_worker = _wait_new_slot_term(run, 1, gen1_before, timeout=90)
+    if not new_worker:
+        run.failures.append("slot 1 was not held again after the killed worker restarted")
     run.notes["replay_session_leases_after"] = remaining
     run.notes["s10_debug_after_worker_kill"] = {"http": st_gone, "body": str(b_gone)[:160]}
     if remaining != "0":
@@ -2311,9 +2351,9 @@ def s10_worker_session_loss(run) -> None:
 
 
 register(Scenario(
-    "S10", "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
+    "S10", "Kill worker hosting replay/debug sessions: leases swept and freed cleanly; the reserved standby leaves the emptied slot",
     s10_worker_session_loss, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
     load={"duration": 65, "fault_at": 10, "quiet": 8},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "any", "leader_loss": False, "dual_loss": True},
@@ -2443,6 +2483,22 @@ register(Scenario(
 
 
 # S13: Redis outage with multiple slots -> runs continue, forwarding unaffected.
+def _ws_handshake_status(service: str, path: str = "/api/v1/ws", timeout: float = 5) -> int:
+    """Status of a WebSocket opening handshake against one controller (101 when it upgrades); 0 when it gives no answer."""
+    parsed = urllib.parse.urlsplit(halab.controller_url(service))
+    key = base64.b64encode(os.urandom(16)).decode()
+    request = (f"GET {path} HTTP/1.1\r\nHost: {parsed.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    try:
+        with socket.create_connection((parsed.hostname, parsed.port or 80), timeout=timeout) as sock:
+            sock.sendall(request.encode())
+            line = sock.makefile("rb").readline(256).decode("latin-1")
+    except OSError:
+        return 0
+    parts = line.split()
+    return int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+
+
 def s13_multi_slot_redis_outage(run) -> None:
     holders = _wait_slot_holders(run, (0, 1))
     run.script_id = run.seed_script()
@@ -2459,19 +2515,33 @@ def s13_multi_slot_redis_outage(run) -> None:
     run.notes["forward_during_redis_outage"] = st_fwd
     if st_fwd != 200:
         run.failures.append(f"1-hop owner forward during Redis outage returned HTTP {st_fwd}, want 200")
-    # Non-owner WebSocket/stream endpoint must detect mid-run Redis outage via heartbeat and flip to 503.
+    # SO-17: with scale-out the shared /api/v1/ws stays open on a non-owner during the
+    # outage (it serves that controller's own events until fan-out resumes) instead of
+    # refusing with 503. Per-test streams are forwarded to the owning controller.
+    ws_statuses = []
     ws_deadline = time.time() + 8.0
-    ws_503_seen = False
-    last_ws_status = None
     while time.time() < ws_deadline:
-        last_ws_status, _ = run.api("GET", "/api/v1/ws", via=standby, timeout=5)
-        if last_ws_status == 503:
-            ws_503_seen = True
-            break
-        time.sleep(0.5)
-    run.notes["ws_during_redis_outage"] = {"seen_503": ws_503_seen, "last_status": last_ws_status}
-    if not ws_503_seen:
-        run.failures.append(f"non-owner GET /api/v1/ws did not return 503 within 8s of Redis stop (last={last_ws_status})")
+        ws_statuses.append(_ws_handshake_status(standby))
+        time.sleep(1.0)
+    run.notes["ws_during_redis_outage"] = {"handshake_statuses": ws_statuses}
+    if not ws_statuses or any(code != 101 for code in ws_statuses):
+        run.failures.append(f"non-owner /api/v1/ws did not upgrade during the Redis outage (statuses {ws_statuses}, want 101)")
+    # Fan-out outage detection: a non-owner must not serve a per-test stream from the dead
+    # fan-out. Eight seconds into the outage it has noticed, so owner routing forwards the
+    # stream to the owning controller and frames keep arriving. A 503 here is a failed
+    # forward ("slot peer unavailable"), not detection, so it fails like any other error.
+    try:
+        frame = _read_ws_test_frame(halab.controller_url(standby), t1_id, timeout=10.0)
+        stream_result = {"bytes": len(frame)}
+        if not frame:
+            run.failures.append("non-owner per-test stream sent no frames during the Redis outage")
+    except LabError as err:
+        stream_result = {"error": str(err)[:200]}
+        run.failures.append(f"non-owner per-test stream failed during the Redis outage: {err}")
+    except OSError as err:
+        stream_result = {"error": str(err)[:200]}
+        run.failures.append(f"non-owner per-test stream gave no answer during the Redis outage: {err}")
+    run.notes["stream_during_redis_outage"] = stream_result
     time.sleep(10)
     faults.redis_start()
     if run.wait_terminal(120, t0_id) not in ("COMPLETE", "COMPLETED") or run.wait_terminal(120, t1_id) not in ("COMPLETE", "COMPLETED"):
@@ -2627,14 +2697,17 @@ def s16_kill_at_grant_boundary(run) -> None:
             kill1_state = row_state
             break
         time.sleep(0.015)
+    gen1_before = _slot_generation(1)
     run.mark("leader_loss", controller=worker1, slot=1, at=f"phase1_granted:{kill1_state or 'timeout'}")
     faults.kill(worker1)
     faults.heal(primary)
+    # The requeue clears the grant, so slot 1 is empty and the reserved standby leaves
+    # it until the replica count is back: restart the killed pod, as a Deployment would.
+    faults.start(worker1)
     th1.join(25)
     if not kill1_state.endswith(":granted"):
         run.failures.append(f"s16 phase1 did not catch :granted state before kill: got {kill1_state!r}")
-    worker2 = run.wait_new_slot_holder(1, worker1, timeout=90)
-    faults.start(worker1)
+    worker2 = _wait_new_slot_term(run, 1, gen1_before, timeout=90)
     if not worker2:
         run.failures.append("no replacement worker took slot 1 after phase1 grant kill")
     if run.test(t1_id).get("status") in ("QUEUED", "PENDING"):
@@ -2709,7 +2782,7 @@ def s16_kill_at_grant_boundary(run) -> None:
 register(Scenario(
     "S16", "Worker SIGKILL around start grant: single start execution, no duplicate run",
     s16_kill_at_grant_boundary, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
     load={"duration": 45, "fault_at": 1, "quiet": 5},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"],
@@ -2949,10 +3022,12 @@ def s22_grant_term_rotation(run) -> None:
         time.sleep(0.015)
     run.mark("fault_begin", service=worker, slot=1, at=f"grant_term_rotate:granted={saw_granted}")
     faults.term(worker, grace=2)
+    # The requeue clears the grant, so slot 1 is empty and the reserved standby leaves
+    # it until the replica count is back: restart the pod, as a Deployment would.
+    faults.start(worker)
     th.join(25)
     faults.heal(primary)
-    new_w = run.wait_new_slot_holder(1, worker, timeout=90)
-    faults.start(worker)
+    new_w = _wait_new_slot_term(run, 1, gen_before, timeout=90)
     gen_after_raw = halab.psql("SELECT COALESCE(generation, 0) FROM scheduler_leases WHERE name = 'controller-execution-slot-1'").strip()
     gen_after = int(gen_after_raw or "0")
     if not saw_granted:
@@ -2979,7 +3054,7 @@ def s22_grant_term_rotation(run) -> None:
 register(Scenario(
     "S22", "Worker rotates term during start grant: stale grant refused/voided, test runs once",
     s22_grant_term_rotation, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
-    prepare=prepare_scaleout(max_slots=2, controllers=3, standbys=0),
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
     load={"duration": 30, "fault_at": 1, "quiet": 5},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "any", "leader_loss": False,
