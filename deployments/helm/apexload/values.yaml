@@ -129,16 +129,43 @@ controller:
     peerSecretName: apexload-controller-peer
     peerSecretKey: peer.key
     peerScheme: ""
-    # Optional Secret holding the PEM CA certificate used to verify HTTPS peer
-    # forwarding requests (APEXLOAD_CONTROLLER_PEER_CA_FILE).
+    # Peer transport security (SO-36). The chart runs controllers with
+    # APEXLOAD_ENV=production, where scale-out requires TLS on the peer hop:
+    # rendering fails unless peerMeshMTLS is true, or peerCASecretName is set
+    # together with peerListenerTLSSecretName (recommended) or
+    # peerTLSSecretName. See "Controller peer transport security" in
+    # docs/ENTERPRISE_PLATFORM_RUNBOOK.md for creating the certificates.
+    #
+    # Secret holding the PEM CA certificate peers verify the peer listener's
+    # certificate against (APEXLOAD_CONTROLLER_PEER_CA_FILE). It is the only
+    # trust anchor for the peer hop.
     peerCASecretName: ""
     peerCASecretKey: ca.crt
-    # Optional Secret holding tls.crt and tls.key for the controller pod HTTPS
-    # listener (APEXLOAD_CONTROLLER_TLS_CERT_FILE / APEXLOAD_CONTROLLER_TLS_KEY_FILE).
+    # Recommended: Secret holding tls.crt and tls.key served by the dedicated
+    # peer listener only (APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE /
+    # APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE). The public API listener, its
+    # probes and the ingress backend stay plain HTTP. The certificate needs a
+    # DNS SAN equal to peerTLSServerName. Mutually exclusive with
+    # peerTLSSecretName.
+    peerListenerTLSSecretName: ""
+    # Controller-wide TLS: Secret holding tls.crt and tls.key for the
+    # controller pod HTTPS listener (APEXLOAD_CONTROLLER_TLS_CERT_FILE /
+    # APEXLOAD_CONTROLLER_TLS_KEY_FILE). The API port serves HTTPS (probes use
+    # HTTPS; an NGINX ingress gets backend-protocol HTTPS) and the dedicated
+    # peer listener serves the same certificate. Mutually exclusive with
+    # peerListenerTLSSecretName.
     peerTLSSecretName: ""
-    # Optional TLS ServerName override verified by peers connecting to Pod IPs
-    # (defaults to apexload-controller.<namespace>.svc.cluster.local when peerTLSSecretName is set).
+    # TLS server name peers verify when they dial a controller's Pod IP
+    # (APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME; defaults to
+    # apexload-controller.<namespace>.svc.cluster.local when
+    # peerListenerTLSSecretName or peerTLSSecretName is set). With either TLS
+    # Secret, peerScheme defaults to https and "http" fails rendering.
     peerTLSServerName: ""
+    # Set true only when a service mesh (Istio, Linkerd, ...) enforces mutual
+    # TLS between controller pods on the peer port
+    # (APEXLOAD_CONTROLLER_PEER_MESH_MTLS). This attestation replaces the TLS
+    # Secrets and peerCASecretName; the chart cannot verify it.
+    peerMeshMTLS: false
     # Dedicated controller-to-controller port (APEXLOAD_CONTROLLER_PEER_ADDR).
     # Internal commands and forwarded requests travel only on this port, which
     # no Service exposes and the NetworkPolicy opens only to controller pods;

@@ -53,6 +53,8 @@ chart default while explicit false values remain false.
       "peerCASecretKey" "ca.crt"
       "peerTLSSecretName" ""
       "peerTLSServerName" ""
+      "peerListenerTLSSecretName" ""
+      "peerMeshMTLS" false
       "peerPort" 8090 -}}
 {{- range $key := keys $effective -}}
 {{- if hasKey $configured $key -}}

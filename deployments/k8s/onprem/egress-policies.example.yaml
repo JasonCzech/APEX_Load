@@ -92,8 +92,8 @@ spec:
         - protocol: TCP
           port: 9090
     # Controller peers (1-hop forwarding & internal commands). 8090 is the
-    # dedicated peer listener (APEXLOAD_CONTROLLER_PEER_ADDR) used by the
-    # scale-out overlays; 8080 covers controllers without a peer listener.
+    # dedicated peer listener (APEXLOAD_CONTROLLER_PEER_ADDR, the scale-out
+    # default); 8080 covers controllers with APEXLOAD_CONTROLLER_PEER_ADDR=api.
     - to:
         - podSelector:
             matchLabels:

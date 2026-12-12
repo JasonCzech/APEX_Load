@@ -560,40 +560,65 @@ func (s *Server) sampleControllerLoadWith(sampler *controllerLoadSampler) contro
 }
 
 func (s *Server) controllerInternalAddress() string {
-	if configured := strings.TrimSpace(os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); configured != "" {
-		return configured
-	}
 	if s == nil {
-		return ""
+		return strings.TrimSpace(os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR"))
 	}
 	addr := strings.TrimSpace(s.BoundAddr())
 	if s.peerListenerEnabled() {
 		// Peers reach this controller on its dedicated peer listener (SO-67).
 		addr = strings.TrimSpace(s.PeerBoundAddr())
 	}
+	advertised, loopbackRefused := controllerAdvertisedAddress(addr, s.scaleOutEnabled, os.Getenv, s.interfaceAddrs)
+	if loopbackRefused {
+		slog.Warn("controller internal address has no non-loopback interface in Kubernetes scale-out mode; refusing 127.0.0.1 peer advertisement", "controller_id", s.controllerID, "bound_addr", addr)
+	}
+	return advertised
+}
+
+// ControllerAdvertisedAddress returns the address a controller listening on
+// listenAddr advertises to its peers, as controllerInternalAddress derives it
+// from the bound address. The startup certificate check uses it so that it
+// verifies the host peers dial.
+func ControllerAdvertisedAddress(listenAddr string, scaleOutEnabled bool, getenv func(string) string) string {
+	advertised, _ := controllerAdvertisedAddress(listenAddr, scaleOutEnabled, getenv, nil)
+	return advertised
+}
+
+// controllerAdvertisedAddress is APEXLOAD_CONTROLLER_INTERNAL_ADDR when set,
+// else listenAddr with an empty or unspecified host replaced by
+// APEXLOAD_POD_IP / POD_IP, then the first non-loopback interface address,
+// then 127.0.0.1. In Kubernetes scale-out it returns "" and true instead of a
+// loopback address.
+func controllerAdvertisedAddress(listenAddr string, scaleOutEnabled bool, getenv func(string) string, interfaceAddrs func() ([]net.Addr, error)) (string, bool) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if configured := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); configured != "" {
+		return configured, false
+	}
+	addr := strings.TrimSpace(listenAddr)
 	if addr == "" {
-		return ""
+		return "", false
 	}
 	if host, port, err := net.SplitHostPort(addr); err == nil && port != "" {
 		ip := net.ParseIP(host)
 		if host == "" || (ip != nil && ip.IsUnspecified()) {
 			for _, envKey := range []string{"APEXLOAD_POD_IP", "POD_IP"} {
-				if podIP := strings.TrimSpace(os.Getenv(envKey)); podIP != "" {
-					return net.JoinHostPort(podIP, port)
+				if podIP := strings.TrimSpace(getenv(envKey)); podIP != "" {
+					return net.JoinHostPort(podIP, port), false
 				}
 			}
-			inKubernetesScaleOut := s.scaleOutEnabled && strings.TrimSpace(os.Getenv("APEXLOAD_K8S_NAMESPACE")) != ""
-			if nonLoopback := firstNonLoopbackUnicastIP(s.interfaceAddrs); nonLoopback != "" {
-				return net.JoinHostPort(nonLoopback, port)
+			inKubernetesScaleOut := scaleOutEnabled && strings.TrimSpace(getenv("APEXLOAD_K8S_NAMESPACE")) != ""
+			if nonLoopback := firstNonLoopbackUnicastIP(interfaceAddrs); nonLoopback != "" {
+				return net.JoinHostPort(nonLoopback, port), false
 			}
 			if inKubernetesScaleOut {
-				slog.Warn("controller internal address has no non-loopback interface in Kubernetes scale-out mode; refusing 127.0.0.1 peer advertisement", "controller_id", s.controllerID, "bound_addr", addr)
-				return ""
+				return "", true
 			}
-			return net.JoinHostPort("127.0.0.1", port)
+			return net.JoinHostPort("127.0.0.1", port), false
 		}
 	}
-	return addr
+	return addr, false
 }
 
 // firstNonLoopbackUnicastIP returns the first usable unicast address that

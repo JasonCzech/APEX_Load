@@ -339,6 +339,8 @@ type Server struct {
 	metricsServerStopped              bool
 	metricsBoundAddr                  string
 	peerListenAddr                    string
+	peerTLSCertFile                   string
+	peerTLSKeyFile                    string
 	peerServer                        *http.Server
 	peerGate                          *startupGateListener
 	peerServerStopped                 bool
@@ -777,8 +779,13 @@ type ServerConfig struct {
 	// serves the peer hop on a separate listener that no ingress-facing
 	// Service exposes. Empty keeps the peer hop on the API listener.
 	ScaleOutPeerListenAddr string
-	TLSCertFile            string
-	TLSKeyFile             string
+	// ScaleOutPeerTLSCertFile and ScaleOutPeerTLSKeyFile
+	// (APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE/_KEY_FILE) are served by the
+	// dedicated peer listener only. Unset, it serves TLSCertFile/TLSKeyFile.
+	ScaleOutPeerTLSCertFile string
+	ScaleOutPeerTLSKeyFile  string
+	TLSCertFile             string
+	TLSKeyFile              string
 	// ActiveEndpointPublisher maintains the selectorless Kubernetes Service used
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
@@ -1018,6 +1025,8 @@ func NewServer(cfg ServerConfig) *Server {
 		tlsKeyFile:                     strings.TrimSpace(cfg.TLSKeyFile),
 		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
 		peerListenAddr:                 strings.TrimSpace(cfg.ScaleOutPeerListenAddr),
+		peerTLSCertFile:                strings.TrimSpace(cfg.ScaleOutPeerTLSCertFile),
+		peerTLSKeyFile:                 strings.TrimSpace(cfg.ScaleOutPeerTLSKeyFile),
 		executionLeaseViews:            make(map[int]*executionLeaseObserver),
 		slotPeerCache:                  make(map[int]slotPeerCacheEntry),
 		authoring:                      make(map[string]*storage.AuthoringSession),

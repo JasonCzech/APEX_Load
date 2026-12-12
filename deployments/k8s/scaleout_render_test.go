@@ -241,6 +241,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			if envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value != "/var/run/secrets/apexload-peer/peer.key" {
 				t.Fatalf("APEXLOAD_CONTROLLER_PEER_KEY_FILE = %q", envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value)
 			}
+			assertScaleOutPeerTransportSecurity(t, doc, envs)
 			// SO-67: the peer hop listens on its own port.
 			if envs["APEXLOAD_CONTROLLER_PEER_ADDR"].Value != fmt.Sprintf(":%d", scaleOutPeerPort) {
 				t.Fatalf("APEXLOAD_CONTROLLER_PEER_ADDR = %q, want :%d", envs["APEXLOAD_CONTROLLER_PEER_ADDR"].Value, scaleOutPeerPort)
@@ -458,6 +459,59 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 	}
 }
 
+// assertScaleOutPeerTransportSecurity checks the SO-36 production rule on a
+// rendered scale-out controller (every renderer here runs it with
+// APEXLOAD_ENV=production): either mesh mTLS is attested, or the peer
+// listener serves a mounted certificate (the peer-only pair, or the
+// controller-wide pair it falls back to, never both), peers use https, and
+// they verify it against a mounted peer CA.
+func assertScaleOutPeerTransportSecurity(t *testing.T, doc scaleOutDoc, envs map[string]scaleOutEnv) {
+	t.Helper()
+	if envs["APEXLOAD_ENV"].Value != "production" {
+		t.Fatalf("scale-out controller APEXLOAD_ENV = %q, want production", envs["APEXLOAD_ENV"].Value)
+	}
+	_, peerOnly := envs["APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE"]
+	_, controllerWide := envs["APEXLOAD_CONTROLLER_TLS_CERT_FILE"]
+	if peerOnly && controllerWide {
+		t.Fatal("scale-out render sets both the peer-only and the controller-wide TLS certificate")
+	}
+	if envs["APEXLOAD_CONTROLLER_PEER_MESH_MTLS"].Value == "true" {
+		return
+	}
+	if envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value != "https" {
+		t.Fatalf("scale-out render without mesh attestation has APEXLOAD_CONTROLLER_PEER_SCHEME = %q, want https", envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value)
+	}
+	if envs["APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME"].Value == "" {
+		t.Fatal("scale-out render without mesh attestation has no APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME")
+	}
+	c := doc.Spec.Template.Spec.Containers[0]
+	certEnvs := []string{"APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE", "APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE"}
+	if controllerWide {
+		certEnvs = []string{"APEXLOAD_CONTROLLER_TLS_CERT_FILE", "APEXLOAD_CONTROLLER_TLS_KEY_FILE"}
+	}
+	for _, name := range append(certEnvs, "APEXLOAD_CONTROLLER_PEER_CA_FILE") {
+		file := envs[name].Value
+		if file == "" {
+			t.Fatalf("scale-out render without mesh attestation is missing %s", name)
+		}
+		mountedFrom := ""
+		for _, vm := range c.VolumeMounts {
+			if vm.ReadOnly && strings.HasPrefix(file, strings.TrimSuffix(vm.MountPath, "/")+"/") {
+				mountedFrom = vm.Name
+			}
+		}
+		secretVolume := false
+		for _, vol := range doc.Spec.Template.Spec.Volumes {
+			if vol.Name == mountedFrom && vol.Secret != nil && vol.Secret.SecretName != "" {
+				secretVolume = true
+			}
+		}
+		if !secretVolume {
+			t.Fatalf("%s=%q is not on a read-only Secret volume mount (mounts %+v)", name, file, c.VolumeMounts)
+		}
+	}
+}
+
 func stringFromEnvFrom(items []any) string {
 	raw, _ := yaml.Marshal(items)
 	return string(raw)
@@ -478,7 +532,9 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 			if overlay == "onprem-scaleout" {
 				wantSlot1GenReplicas = 2
 			}
-			assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, 2, 7, wantSlot1GenReplicas, "")
+			docs := decodeScaleOutDocs(t, out)
+			assertScaleOutRenderedDocs(t, docs, 3, 2, 7, wantSlot1GenReplicas, "https")
+			assertScaleOutOverlayPeerTLSSecretExample(t, overlay, docs)
 			raw := string(out)
 			if strings.Contains(raw, "minAvailable: 1") {
 				t.Fatalf("%s controller PDB must not keep minAvailable: 1", overlay)
@@ -555,6 +611,64 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 	})
 }
 
+// assertScaleOutOverlayPeerTLSSecretExample checks that an overlay's
+// peer-tls-secret.example.yaml documents the Secret, keys and SAN the
+// rendered controller mounts and verifies (SO-36).
+func assertScaleOutOverlayPeerTLSSecretExample(t *testing.T, overlay string, docs []scaleOutDoc) {
+	t.Helper()
+	raw, err := os.ReadFile(overlay + "/peer-tls-secret.example.yaml")
+	if err != nil {
+		t.Fatalf("read %s/peer-tls-secret.example.yaml: %v", overlay, err)
+	}
+	var example struct {
+		Kind     string `yaml:"kind"`
+		Metadata struct {
+			Name string `yaml:"name"`
+		} `yaml:"metadata"`
+		StringData map[string]string `yaml:"stringData"`
+	}
+	if err := yaml.Unmarshal(raw, &example); err != nil {
+		t.Fatalf("parse %s/peer-tls-secret.example.yaml: %v", overlay, err)
+	}
+	if example.Kind != "Secret" {
+		t.Fatalf("%s peer TLS example kind = %q, want Secret", overlay, example.Kind)
+	}
+	for _, key := range []string{"tls.crt", "tls.key", "ca.crt"} {
+		if _, ok := example.StringData[key]; !ok {
+			t.Fatalf("%s peer TLS example lacks key %s", overlay, key)
+		}
+	}
+	for _, doc := range docs {
+		if doc.Kind != "Deployment" || doc.Metadata.Name != "apexload-controller" {
+			continue
+		}
+		serverName := ""
+		for _, e := range doc.Spec.Template.Spec.Containers[0].Env {
+			if e.Name == "APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME" {
+				serverName = e.Value
+			}
+		}
+		if serverName == "" || !strings.Contains(string(raw), "DNS:"+serverName) || !strings.Contains(string(raw), "- "+serverName) {
+			t.Fatalf("%s peer TLS example does not issue the SAN %q peers verify", overlay, serverName)
+		}
+		for _, vol := range doc.Spec.Template.Spec.Volumes {
+			if vol.Name != "controller-peer-tls" {
+				continue
+			}
+			if vol.Secret == nil || vol.Secret.SecretName != example.Metadata.Name {
+				t.Fatalf("%s controller-peer-tls volume = %+v, want Secret %s", overlay, vol.Secret, example.Metadata.Name)
+			}
+			for _, item := range vol.Secret.Items {
+				if _, ok := example.StringData[item.Key]; !ok {
+					t.Fatalf("%s mounts key %s that the example Secret lacks", overlay, item.Key)
+				}
+			}
+			return
+		}
+	}
+	t.Fatalf("%s controller has no controller-peer-tls volume", overlay)
+}
+
 func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 	helm, err := exec.LookPath("helm")
 	if err != nil {
@@ -572,6 +686,16 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			"--set", "importAssets.persistence.existingClaim=apexload-import-assets",
 		}
 		return append(args, extra...)
+	}
+	// SO-36: the chart runs controllers with APEXLOAD_ENV=production, so a
+	// scale-out render needs peer TLS (certificate + CA) or mesh attestation.
+	peerTLSArgs := []string{
+		"--set", "controller.scaleOut.peerListenerTLSSecretName=apexload-controller-peer-tls",
+		"--set", "controller.scaleOut.peerCASecretName=apexload-controller-peer-tls",
+	}
+	meshArgs := []string{"--set", "controller.scaleOut.peerMeshMTLS=true"}
+	scaleOutArgs := func(security []string, extra ...string) []string {
+		return baseArgs(append(append([]string{}, security...), extra...)...)
 	}
 
 	t.Run("disabled by default matches HA baseline", func(t *testing.T) {
@@ -616,18 +740,18 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 	})
 
 	t.Run("enabled defaults to 3 replicas and unified ingress", func(t *testing.T) {
-		out, err := exec.Command(helm, baseArgs(
+		out, err := exec.Command(helm, scaleOutArgs(peerTLSArgs,
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
 		)...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("helm template: %v\n%s", err, out)
 		}
-		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, 2, 1, 0, "")
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, 2, 1, 0, "https")
 	})
 
 	t.Run("fixed maxSlots=4 standbys=1 sizes replicas=5 and 3 worker slots", func(t *testing.T) {
-		out, err := exec.Command(helm, baseArgs(
+		out, err := exec.Command(helm, scaleOutArgs(meshArgs,
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
 			"--set", "controller.scaleOut.maxSlots=4",
@@ -639,6 +763,100 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 5, 4, 3, 0, "")
 	})
 
+	t.Run("peerListenerTLSSecretName wires the peer-only certificate, CA, https and the default server name; the API listener stays HTTP", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.peerCASecretName=apexload-peer-ca",
+			"--set", "controller.scaleOut.peerCASecretKey=root.crt",
+			"--set", "controller.scaleOut.peerListenerTLSSecretName=apexload-controller-peer-tls",
+			"--set", "ingress.className=nginx",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		docs := decodeScaleOutDocs(t, out)
+		assertScaleOutRenderedDocs(t, docs, 3, 2, 1, 0, "https")
+		var (
+			sawCtrlTLSChecks bool
+			sawIngress       bool
+		)
+		for _, doc := range docs {
+			if doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller" {
+				// The API listener stays plain HTTP behind the ingress.
+				if proto, ok := doc.Metadata.Annotations["nginx.ingress.kubernetes.io/backend-protocol"]; ok {
+					t.Fatalf("peer TLS must not change the ingress backend protocol, got %q", proto)
+				}
+				sawIngress = true
+				continue
+			}
+			if doc.Kind != "Deployment" || doc.Metadata.Name != "apexload-controller" {
+				continue
+			}
+			c := doc.Spec.Template.Spec.Containers[0]
+			envs := make(map[string]scaleOutEnv, len(c.Env))
+			for _, e := range c.Env {
+				envs[e.Name] = e
+			}
+			if envs["APEXLOAD_CONTROLLER_PEER_CA_FILE"].Value != "/var/run/secrets/apexload-peer-ca/ca.crt" ||
+				envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value != "https" ||
+				envs["APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME"].Value != "apexload-controller.default.svc.cluster.local" ||
+				envs["APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE"].Value != "/var/run/secrets/apexload-controller-peer-tls/tls.crt" ||
+				envs["APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE"].Value != "/var/run/secrets/apexload-controller-peer-tls/tls.key" {
+				t.Fatalf("unexpected peer TLS/CA envs: %+v", envs)
+			}
+			if _, ok := envs["APEXLOAD_CONTROLLER_PEER_MESH_MTLS"]; ok {
+				t.Fatal("peer TLS render must not attest mesh mTLS")
+			}
+			for _, unwanted := range []string{"APEXLOAD_CONTROLLER_TLS_CERT_FILE", "APEXLOAD_CONTROLLER_TLS_KEY_FILE"} {
+				if _, ok := envs[unwanted]; ok {
+					t.Fatalf("peer-only TLS render sets %s, which turns the API listener into HTTPS", unwanted)
+				}
+			}
+			for name, probe := range map[string]*struct {
+				HTTPGet *struct {
+					Scheme string `yaml:"scheme"`
+				} `yaml:"httpGet"`
+			}{"startup": c.StartupProbe, "readiness": c.ReadinessProbe, "liveness": c.LivenessProbe} {
+				if probe == nil || probe.HTTPGet == nil {
+					t.Fatalf("missing %s probe", name)
+				}
+				if probe.HTTPGet.Scheme != "" && probe.HTTPGet.Scheme != "HTTP" {
+					t.Fatalf("%s probe scheme = %q; the API listener stays HTTP with a peer-only certificate", name, probe.HTTPGet.Scheme)
+				}
+			}
+			mounts := make(map[string]string)
+			for _, vm := range c.VolumeMounts {
+				if vm.ReadOnly {
+					mounts[vm.Name] = vm.MountPath
+				}
+			}
+			if mounts["controller-peer-ca"] != "/var/run/secrets/apexload-peer-ca" ||
+				mounts["controller-peer-tls"] != "/var/run/secrets/apexload-controller-peer-tls" {
+				t.Fatalf("missing readOnly peer TLS/CA mounts: %+v", mounts)
+			}
+			vols := make(map[string]string)
+			for _, v := range doc.Spec.Template.Spec.Volumes {
+				if v.Secret != nil {
+					vols[v.Name] = v.Secret.SecretName
+					if v.Name == "controller-peer-ca" && (len(v.Secret.Items) != 1 || v.Secret.Items[0].Key != "root.crt" || v.Secret.Items[0].Path != "ca.crt") {
+						t.Fatalf("peer CA volume items = %+v, want root.crt -> ca.crt", v.Secret.Items)
+					}
+				}
+			}
+			if vols["controller-peer-ca"] != "apexload-peer-ca" || vols["controller-peer-tls"] != "apexload-controller-peer-tls" {
+				t.Fatalf("missing peer TLS/CA secret volumes: %+v", vols)
+			}
+			sawCtrlTLSChecks = true
+		}
+		if !sawCtrlTLSChecks || !sawIngress {
+			t.Fatalf("missing controller (%v) or ingress (%v)", sawCtrlTLSChecks, sawIngress)
+		}
+	})
+
+	// Controller-wide TLS keeps its pre-SO-36 meaning: the API port serves
+	// HTTPS (probes, NGINX backend-protocol) and the peer listener falls back
+	// to the same certificate.
 	t.Run("peerCASecretName and peerTLSSecretName wire mounts, env, default https scheme, SAN override, backend-protocol, and HTTPS probes", func(t *testing.T) {
 		out, err := exec.Command(helm, baseArgs(
 			"--set", "controller.ha.enabled=true",
@@ -703,6 +921,11 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			if vols["controller-peer-ca"] != "apexload-peer-ca" || vols["controller-tls"] != "apexload-controller-tls" {
 				t.Fatalf("missing TLS/CA secret volumes: %+v", vols)
 			}
+			for _, unwanted := range []string{"APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE", "APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE", "APEXLOAD_CONTROLLER_PEER_MESH_MTLS"} {
+				if _, ok := envs[unwanted]; ok {
+					t.Fatalf("controller-wide TLS render sets %s", unwanted)
+				}
+			}
 			sawCtrlTLSChecks = true
 		}
 		if !sawCtrlTLSChecks || !sawIngressHTTPS {
@@ -710,8 +933,37 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		}
 	})
 
+	t.Run("peerMeshMTLS attests mesh mTLS without peer TLS secrets", func(t *testing.T) {
+		out, err := exec.Command(helm, scaleOutArgs(meshArgs,
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		docs := decodeScaleOutDocs(t, out)
+		assertScaleOutRenderedDocs(t, docs, 3, 2, 1, 0, "")
+		for _, doc := range docs {
+			if doc.Kind != "Deployment" || doc.Metadata.Name != "apexload-controller" {
+				continue
+			}
+			envs := make(map[string]string)
+			for _, e := range doc.Spec.Template.Spec.Containers[0].Env {
+				envs[e.Name] = e.Value
+			}
+			if envs["APEXLOAD_CONTROLLER_PEER_MESH_MTLS"] != "true" {
+				t.Fatalf("APEXLOAD_CONTROLLER_PEER_MESH_MTLS = %q, want true", envs["APEXLOAD_CONTROLLER_PEER_MESH_MTLS"])
+			}
+			for _, unwanted := range []string{"APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE", "APEXLOAD_CONTROLLER_PEER_CA_FILE", "APEXLOAD_CONTROLLER_PEER_SCHEME"} {
+				if _, ok := envs[unwanted]; ok {
+					t.Fatalf("mesh-only render sets %s", unwanted)
+				}
+			}
+		}
+	})
+
 	t.Run("preserves higher explicit replicas and peerScheme", func(t *testing.T) {
-		out, err := exec.Command(helm, baseArgs(
+		out, err := exec.Command(helm, scaleOutArgs(peerTLSArgs,
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.replicas=5",
 			"--set", "controller.scaleOut.enabled=true",
@@ -724,7 +976,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 	})
 
 	t.Run("autoscaling enabled omits replicas and renders controller ScaledObject", func(t *testing.T) {
-		out, err := exec.Command(helm, baseArgs(
+		out, err := exec.Command(helm, scaleOutArgs(meshArgs,
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
 			"--set", "controller.scaleOut.standbys=2",
@@ -759,7 +1011,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			}
 		}
 
-		out16, err := exec.Command(helm, baseArgs(
+		out16, err := exec.Command(helm, scaleOutArgs(meshArgs,
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
 			"--set", "controller.scaleOut.maxSlots=16",
@@ -777,7 +1029,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 	})
 
 	t.Run("controller autoscaling renders TriggerAuthentication when generator keda disabled", func(t *testing.T) {
-		out, err := exec.Command(helm, baseArgs(
+		out, err := exec.Command(helm, scaleOutArgs(meshArgs,
 			"--set", "keda.enabled=false",
 			"--set", "keda.azureMonitor.enabled=true",
 			"--set", "keda.azureMonitor.serverAddress=https://amw.eastus.prometheus.monitor.azure.com",
@@ -796,7 +1048,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 	})
 
 	t.Run("autoscaling with restartControls disabled renders Q2 pod RBAC and namespace env", func(t *testing.T) {
-		out, err := exec.Command(helm, baseArgs(
+		out, err := exec.Command(helm, scaleOutArgs(peerTLSArgs,
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
 			"--set", "controller.scaleOut.autoscaling.enabled=true",
@@ -849,7 +1101,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 	})
 
 	t.Run("custom controllerDeployment sets explicit APEXLOAD_K8S_CONTROLLER_SELECTOR", func(t *testing.T) {
-		out, err := exec.Command(helm, baseArgs(
+		out, err := exec.Command(helm, scaleOutArgs(meshArgs,
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
 			"--set", "controller.scaleOut.autoscaling.enabled=true",
@@ -898,6 +1150,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			args: []string{
 				"--set", "controller.ha.enabled=true",
 				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerMeshMTLS=true",
 				"--set", "controller.scaleOut.autoscaling.enabled=true",
 				"--set", "keda.prometheusServerAddress=",
 				"--set", "controller.scaleOut.autoscaling.prometheusServerAddress=",
@@ -927,10 +1180,22 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			args: []string{
 				"--set", "controller.ha.enabled=true",
 				"--set", "controller.scaleOut.enabled=true",
-				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-peer-tls",
+				"--set", "controller.scaleOut.peerCASecretName=apexload-controller-peer-tls",
 				"--set", "controller.scaleOut.peerScheme=http",
 			},
 			want: "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerTLSSecretName is set",
+		},
+		{
+			name: "rejects peerScheme=http when peerListenerTLSSecretName is set",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerListenerTLSSecretName=apexload-controller-peer-tls",
+				"--set", "controller.scaleOut.peerCASecretName=apexload-controller-peer-tls",
+				"--set", "controller.scaleOut.peerScheme=http",
+			},
+			want: "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerListenerTLSSecretName is set",
 		},
 		{
 			name: "rejects ingress HTTP backend-protocol when peerTLSSecretName is set",
@@ -938,9 +1203,73 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 				"--set", "controller.ha.enabled=true",
 				"--set", "controller.scaleOut.enabled=true",
 				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+				"--set", "controller.scaleOut.peerCASecretName=apexload-peer-ca",
 				"--set", "ingress.annotations.nginx\\.ingress\\.kubernetes\\.io/backend-protocol=HTTP",
 			},
 			want: "must be HTTPS when controller.scaleOut.peerTLSSecretName is set",
+		},
+		{
+			name: "rejects peerTLSSecretName together with peerListenerTLSSecretName",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+				"--set", "controller.scaleOut.peerListenerTLSSecretName=apexload-controller-peer-tls",
+				"--set", "controller.scaleOut.peerCASecretName=apexload-peer-ca",
+			},
+			want: "controller.scaleOut.peerTLSSecretName and controller.scaleOut.peerListenerTLSSecretName are mutually exclusive",
+		},
+		// SO-36: production (the chart's only APEXLOAD_ENV) refuses a peer hop
+		// without TLS + CA or mesh attestation.
+		{
+			name: "rejects scale-out without peer TLS or mesh attestation",
+			args: []string{"--set", "controller.ha.enabled=true", "--set", "controller.scaleOut.enabled=true"},
+			want: "controller.scaleOut.enabled requires TLS on the controller peer hop",
+		},
+		{
+			name: "rejects peer-only TLS certificate without a peer CA",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerListenerTLSSecretName=apexload-controller-peer-tls",
+			},
+			want: "set controller.scaleOut.peerCASecretName and controller.scaleOut.peerListenerTLSSecretName",
+		},
+		{
+			name: "rejects controller-wide TLS certificate without a peer CA",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+			},
+			want: "or controller.scaleOut.peerTLSSecretName (controller-wide TLS)",
+		},
+		{
+			name: "rejects peer CA without a peer TLS certificate",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerCASecretName=apexload-controller-peer-tls",
+			},
+			want: "or controller.scaleOut.peerMeshMTLS=true",
+		},
+		{
+			name: "rejects explicit peerMeshMTLS=false without peer TLS",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerMeshMTLS=false",
+			},
+			want: "docs/ENTERPRISE_PLATFORM_RUNBOOK.md",
+		},
+		{
+			name: "rejects a non-boolean peerMeshMTLS",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set-string", "controller.scaleOut.peerMeshMTLS=false",
+			},
+			want: "peerMeshMTLS",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

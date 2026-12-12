@@ -20,7 +20,7 @@ when upgrading from a tokenless release.
 | ephemeral-storage limits + bounded emptyDirs (no DiskPressure evictions) | deployment/statefulset |
 | PDBs for controller and generators | `pdb.yaml` |
 | Fail-closed production posture (`APEXLOAD_ENV=production`) | deployment/statefulset env |
-| Multi-controller HA (`../onprem-ha`) and horizontal scale-out (`../onprem-scaleout`) | `slot-controller-endpoints.yaml`, `slot-generators.yaml`, `peer-secret.example.yaml` |
+| Multi-controller HA (`../onprem-ha`) and horizontal scale-out (`../onprem-scaleout`) | `slot-controller-endpoints.yaml`, `slot-generators.yaml`, `peer-secret.example.yaml`, `peer-tls-secret.example.yaml` (peer TLS Secret `apexload-controller-peer-tls`) |
 
 ## Deployment order
 

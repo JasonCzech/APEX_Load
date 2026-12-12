@@ -525,9 +525,9 @@ When `APEXLOAD_CONTROLLER_SCALE_OUT=true` is enabled on top of HA (`APEXLOAD_CON
 
 - **Primary (slot `0`)** owns system settings, scenarios, scripts, projects, quota admissions (`max_vusers` / `max_concurrent_tests`), pool/target mutations, and autoscaling state (`controller_scale_state`). Only the slot `0` primary answers `200` on `/api/v1/system/execution-readiness` (workers and standbys answer `503`), so Kubernetes active-leader Services route primary traffic to slot `0`.
 - **Workers (slots `1..N-1`)** hold independent per-slot leases (`controller-execution-slot-<slot>`) with disjoint generator fleets and execute runs and interactive replay/recorder sessions placed on their slot.
-- **1-hop peer forwarding and authentication:** Non-owner controllers forward slot-scoped mutations 1 hop to the slot holder's `APEXLOAD_CONTROLLER_INTERNAL_ADDR` using HMAC-signed internal headers backed by `APEXLOAD_CONTROLLER_PEER_KEY_FILE` (and optional `APEXLOAD_CONTROLLER_PEER_SCHEME`, default `http`). Client requests still answer retryable `503` when no admitted owner exists or an in-flight handoff is underway.
+- **1-hop peer forwarding and authentication:** Non-owner controllers forward slot-scoped mutations 1 hop to the slot holder's `APEXLOAD_CONTROLLER_INTERNAL_ADDR` using HMAC-signed internal headers backed by `APEXLOAD_CONTROLLER_PEER_KEY_FILE`, over TLS in production (see [Controller peer transport security](#controller-peer-transport-security)). Client requests still answer retryable `503` when no admitted owner exists or an in-flight handoff is underway.
 - **Peer-signing upgrades (`apexload-peer-v4`):** Replicas require replay-protected `apexload-peer-v4` envelopes (request nonce, a named target controller, body SHA-256 on internal commands, host/header digests, and the sender's role, slot, lease generation and full lease owner token) and reject older envelope versions (`v1`-`v3`) with `401`, so builds on different envelope versions refuse each other. Responses are signed with the exact key that verified the request and carry `X-APEXLoad-Peer-Response-Key-ID`. During upgrades across peer-auth revisions or Phase 5 hardening (`v112 -> v113`, including worker-term-fenced quota RPCs requiring `worker_slot` + `execution_generation` and migration `113`'s `live_tables` worker-slot trigger guard), drain active worker slots (`POST /api/v1/system/controllers/slots/{slot}/drain` or set `max_slots = 1`) before rolling controllers, or deploy all controller replicas together before opening worker slots.
-- **Dedicated peer port (`APEXLOAD_CONTROLLER_PEER_ADDR`):** When set (Helm `controller.scaleOut.peerPort`, default `8090`; the Kustomize `*-scaleout` overlays set `:8090`), the controller serves internal commands and forwarded requests on that listener only and advertises it as its internal address. The API port then answers `404` for every `/internal/` path in any encoding and `421` for any other request that carries `X-APEXLoad-Peer-*` headers (a peer sent to the wrong port; nothing runs). The address must not be a loopback host, and an `APEXLOAD_CONTROLLER_INTERNAL_ADDR` override that names this controller itself (its pod IP, a local address, loopback, or an empty/wildcard host) must use the peer port or the controller refuses to start; an override naming another host (a NAT or proxy in front of the peer port) may use a different port and only logs a warning. The peer port accepts connections only once the controller has finished starting. No Service exposes the peer port, and the NetworkPolicy admits only controller pods to it. Without it, the API port carries the peer hop and refuses `/internal/` requests that lack a valid envelope. Moving a running fleet onto the peer port is an envelope-incompatible change in practice (old pods advertise the API port): deploy all controller replicas together. Internal commands that change state are written to the audit trail as `system.peer_command` (command, sending controller, role, slot, lease generation, outcome, and the causing user when the command carries one); high-frequency telemetry (`record-clock-observation`, `report-scaleout-demand`) is audited only when its sender is refused authorization (`403`); the handlers' own refusals of these two commands (`409` owner mismatch for a clock observation, `400` for an unsupported demand reason) are not audited. A receiver whose replay cache is full answers `503` with `X-APEXLoad-Peer-Busy: 1` before running anything; senders retry rather than treating it as a key or response failure.
+- **Dedicated peer port (`APEXLOAD_CONTROLLER_PEER_ADDR`):** With scale-out on, the controller serves internal commands and forwarded requests on a dedicated peer listener, `:8090` unless `APEXLOAD_CONTROLLER_PEER_ADDR` names another `host:port` (Helm `controller.scaleOut.peerPort`, default `8090`; the Kustomize `*-scaleout` overlays set `:8090`), and advertises it as its internal address. The peer port answers `404`, before reading the body, to every request (WebSocket upgrades included) that does not carry a peer envelope, and `401` to one whose envelope does not verify, so it never serves the API to anything but a verified peer. The controller refuses to start when the peer port is the API port (`APEXLOAD_ADDR`) or the metrics port (`APEXLOAD_METRICS_ADDR`); ports are compared, so `:8090`, `0.0.0.0:8090` and `[::]:8090` all collide. `APEXLOAD_CONTROLLER_PEER_ADDR=api` (any case) opts out: there is no peer listener and the API port carries the peer hop (the Docker Compose HA lab uses this). With scale-out off there is no peer listener whatever the variable says. The API port then answers `404` for every `/internal/` path in any encoding and `421` for any other request that carries `X-APEXLoad-Peer-*` headers (a peer sent to the wrong port; nothing runs). The address must not be a loopback host, and an `APEXLOAD_CONTROLLER_INTERNAL_ADDR` override that names this controller itself (its pod IP, a local address, loopback, or an empty/wildcard host) must use the peer port (or set `APEXLOAD_CONTROLLER_PEER_ADDR=api`) or the controller refuses to start; an override naming another host (a NAT or proxy in front of the peer port) may use a different port and only logs a warning. The peer port accepts connections only once the controller has finished starting. No Service exposes the peer port, and the NetworkPolicy admits only controller pods to it; that is defence in depth, not a substitute for peer TLS. With the `api` opt-out, the API port carries the peer hop and refuses `/internal/` requests that lack a valid envelope. Moving a running fleet onto the peer port (including a fleet that left `APEXLOAD_CONTROLLER_PEER_ADDR` unset, which now means `:8090`) is an envelope-incompatible change in practice (old pods advertise the API port): deploy all controller replicas together. Internal commands that change state are written to the audit trail as `system.peer_command` (command, sending controller, role, slot, lease generation, outcome, and the causing user when the command carries one); high-frequency telemetry (`record-clock-observation`, `report-scaleout-demand`) is audited only when its sender is refused authorization (`403`); the handlers' own refusals of these two commands (`409` owner mismatch for a clock observation, `400` for an unsupported demand reason) are not audited. A receiver whose replay cache is full answers `503` with `X-APEXLoad-Peer-Busy: 1` before running anything; senders retry rather than treating it as a key or response failure.
 - **Peer key rotation:** Every controller hot-reloads `APEXLOAD_CONTROLLER_PEER_KEY_FILE` (JSON `{"active": "<base64>", "previous": "<base64>"}`; a bare 32-byte key is an `active`-only ring), so rotation needs no restart. Rotate in three steps, waiting after each until every controller pod sees the new Secret content (the kubelet projects Secret updates within about a minute; check `kubectl exec` or the pod's mounted file):
   1. **Stage:** set `previous` to the NEW key and keep `active` as the current key everywhere. Every controller now accepts both keys and still signs with the current one.
   2. **Promote:** swap them: `active` = NEW key, `previous` = OLD key. Controllers start signing with the new key in whatever order they reload; each one still accepts the old key, and every response is signed with the key that verified its request, so a sender that has not reloaded yet still verifies the answer.
@@ -539,6 +539,152 @@ When `APEXLOAD_CONTROLLER_SCALE_OUT=true` is enabled on top of HA (`APEXLOAD_CON
 - **Peer clock skew:** Every envelope carries the sender's Unix time; a receiver refuses one more than 60 seconds away from its own clock (either direction) with the same `401`/`503` as a key mismatch, and remembers each accepted nonce for that window only. A controller whose clock drifts past 60 seconds therefore fails every forward and internal command in both directions, while its own API and its own slot keep working. To diagnose: when peer forwards fail with `503` but `GET /api/v1/system/controllers` shows every controller live and the key files match, compare clocks (`kubectl exec <pod> -- date -u +%s` on each controller pod, or the node's `chronyc tracking` / `timedatectl`). To fix: repair time synchronization on the node (NTP/chrony; on AKS and EKS nodes use the platform time source), or cordon the node and let the pod reschedule. No controller restart or key change is needed: envelopes are accepted again as soon as the clocks agree. Keep node clocks within a few seconds: the 60-second window is a ceiling, not a target.
 - **Operator inspection and manual slot drain/resume:** Query live slot holders, load scores, and `scale_state` via `GET /api/v1/system/controllers`. Drain a worker slot (`slot >= 1`) with `POST /api/v1/system/controllers/slots/{slot}/drain` (new placements stop immediately while in-flight runs finish to durable archive cleanup before retirement) and re-open it with `POST /api/v1/system/controllers/slots/{slot}/resume`.
 - **Archive work of a dead worker slot:** When a worker slot's lease term has ended (expired past the fence headroom, then terminated) while a terminal run on it still has archive work, the primary (slot `0`) takes that work over and the run moves to slot `0`, so the run reports `execution_slot` `0` from then on. With shared archive staging (`archiveStaging.persistence.enabled`, which sets `APEXLOAD_ARCHIVE_STAGING_DIR` inside the archive directory) the primary collects the run in the worker slot's archive directory, where the worker's cached sources are; with per-pod staging it collects in its own. A staging directory set outside the archive directory counts as per-pod, and the controller logs a warning once. With per-pod staging, a merged source the dead worker had already committed on its own volume (`_slots/slot-<n>/remote/<run id>`) is neither published nor removed automatically, even if that volume serves the slot again, because the run now belongs to the primary; delete it by hand once the run's archive is published.
+
+#### Controller peer transport security
+
+The peer hop carries forwarded user requests, with the user's credentials and
+bodies, and internal commands. The HMAC envelope proves the sender, but a
+controller sends the whole request before the receiver proves anything, so
+only TLS verified against a peer CA (or a mesh's mutual TLS) keeps a request
+from reaching whatever answers at a peer address. With scale-out on:
+
+- **Production rule:** with `APEXLOAD_ENV=production` (or `prod`) the
+  controller refuses to start unless `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true`,
+  or all of these hold: the listener that serves the peer hop serves TLS, the
+  peer scheme is `https`, and `APEXLOAD_CONTROLLER_PEER_CA_FILE` is set. The
+  Helm chart always runs with `APEXLOAD_ENV=production`, so it fails rendering
+  unless `controller.scaleOut.peerMeshMTLS=true`, or
+  `controller.scaleOut.peerCASecretName` is set together with one of the two
+  TLS values below. The Kustomize `*-scaleout`
+  overlays wire peer TLS from the Secret `apexload-controller-peer-tls`.
+  Outside production the controller starts over plain HTTP and logs one
+  warning. Plain HTTP between controllers is not allowed in production, even
+  behind the NetworkPolicy.
+- **Peer certificate:** `APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE` and
+  `APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE` (both or neither; the pair is loaded
+  at startup) are served by the dedicated peer listener only; the public API
+  listener and its probes stay plain HTTP behind the ingress. Without them the
+  peer listener serves the controller's own `APEXLOAD_CONTROLLER_TLS_CERT_FILE`,
+  if set. With the `api` opt-out the API listener serves the peer hop, so only
+  `APEXLOAD_CONTROLLER_TLS_CERT_FILE` applies and setting the peer-only pair is
+  a startup error. In Helm (set one, not both; both fails rendering):
+  - `controller.scaleOut.peerListenerTLSSecretName` (recommended) sets the
+    peer-only pair, so only the peer hop is secured and the API port, its
+    probes and the ingress backend stay plain HTTP.
+  - `controller.scaleOut.peerTLSSecretName` is controller-wide TLS, as in
+    earlier releases: it sets `APEXLOAD_CONTROLLER_TLS_CERT_FILE`, so the API
+    port serves HTTPS (the probes use HTTPS and an NGINX ingress gets
+    `backend-protocol: HTTPS`) and the peer listener serves the same
+    certificate.
+- **Scheme:** when the listener that serves the peer hop serves TLS, peers use
+  `https` by default and `APEXLOAD_CONTROLLER_PEER_SCHEME=http` is a startup
+  error. An `APEXLOAD_CONTROLLER_INTERNAL_ADDR` override does not change this.
+- **Verification:** peers verify the certificate against
+  `APEXLOAD_CONTROLLER_PEER_CA_FILE` only (not the system roots), under the
+  name `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME`, because they dial Pod IPs.
+  Helm defaults that name to `apexload-controller.<namespace>.svc.cluster.local`
+  when `peerListenerTLSSecretName` or `peerTLSSecretName` is set, and with
+  either it defaults the scheme to `https` and fails rendering on
+  `peerScheme: http`; the overlays set
+  `apexload-controller.apexload.svc.cluster.local`. A peer whose certificate
+  does not chain to the CA fails the handshake before any request byte is sent.
+- **Service mesh alternative:** when Istio, Linkerd or another mesh enforces
+  mutual TLS (STRICT mode) between controller pods on the peer port, set
+  `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true` (Helm
+  `controller.scaleOut.peerMeshMTLS=true`) instead. The controller cannot check
+  the mesh; the setting is the operator's attestation. Application TLS inside
+  the mesh also works.
+
+Create the certificates once per fleet; every controller serves the same
+certificate and trusts the same CA. The certificate needs the DNS SAN peers
+verify (`apexload-controller.<namespace>.svc.cluster.local`, or your
+`peerTLSServerName`) and the `serverAuth` extended key usage; no IP SANs are
+needed. With `openssl` and a private CA used only for this hop (namespace
+`apexload`):
+
+```bash
+openssl req -x509 -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -days 3650 -subj "/CN=apexload-controller-peer-ca" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt
+openssl req -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -subj "/CN=apexload-controller.apexload.svc.cluster.local" -keyout tls.key -out tls.csr
+cat > peer-ext.cnf <<'EOF'
+subjectAltName=DNS:apexload-controller.apexload.svc.cluster.local
+extendedKeyUsage=serverAuth
+keyUsage=critical,digitalSignature
+EOF
+openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+  -days 365 -extfile peer-ext.cnf -out tls.crt
+kubectl -n apexload create secret generic apexload-controller-peer-tls \
+  --from-file=tls.crt --from-file=tls.key --from-file=ca.crt
+```
+
+Keep `ca.key` out of the cluster. With cert-manager, issue a `Certificate`
+with `secretName: apexload-controller-peer-tls`, `dnsNames` set to the SAN
+above and `usages: [server auth]` from a CA `Issuer`; cert-manager writes
+`tls.crt`, `tls.key` and `ca.crt` into the Secret. For Helm, point both
+`controller.scaleOut.peerListenerTLSSecretName` and
+`controller.scaleOut.peerCASecretName` at that Secret (`peerCASecretKey`
+defaults to `ca.crt`), or use `peerTLSSecretName` instead of
+`peerListenerTLSSecretName` for controller-wide TLS. Each overlay's
+`peer-tls-secret.example.yaml` has the same recipes.
+
+At startup the controller refuses an `APEXLOAD_CONTROLLER_PEER_CA_FILE` it
+cannot read or that holds no certificate, and checks that the certificate it
+serves on the peer hop chains to that CA and covers
+`APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` (without a server name, the host
+of the address the controller advertises to its peers:
+`APEXLOAD_CONTROLLER_INTERNAL_ADDR`, else the host of the listener serving the
+peer hop, with an empty or unspecified host replaced by the pod IP). A
+mismatch refuses to start in production and logs a warning elsewhere. With
+`APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true`, a TLS peer listener without a peer
+CA file logs a warning: peers would then verify it against the system roots.
+
+The dedicated peer listener re-reads its certificate and key when the files
+change (checked at most once a second, on new connections), so a renewal by
+cert-manager or a Secret update reaches it without a restart. A pair that
+does not load, or that fails the startup check above against the peer CA
+read at startup, is not served: the previous pair stays in service and a
+warning is logged. The peer CA
+file, and the controller-wide certificate on the API port, are read at
+startup: after changing them, restart the controller Deployment. To change
+the CA, put both CAs in `ca.crt`, roll, replace the certificate, then drop the
+old CA and roll again.
+
+**Switching an existing scale-out fleet to peer TLS, or onto the dedicated
+peer port.** During a rolling update, controllers of both versions forward to
+each other. A new controller's `https` forward to an old plain-HTTP
+controller fails its handshake before sending anything (the client gets a
+retryable `503`), but an old controller's plain-HTTP forward to a new
+controller sends the request, with the user's credentials, before the new
+controller refuses it. The same mixed window occurs when an upgrade moves the
+peer hop from the API port to the `:8090` default (old controllers advertise
+the API port, which new controllers refuse for peer requests). As with
+[envelope upgrades](#multi-controller-horizontal-scale-out), keep the two versions from
+forwarding to each other:
+
+1. Set `controller_scaling.max_slots = 1` (`PUT /api/v1/system/settings` or
+   **Settings → Controllers**) and drain every worker slot
+   (`POST /api/v1/system/controllers/slots/{slot}/drain`); wait until
+   `GET /api/v1/system/controllers` shows them retired.
+2. Scale the controller Deployment to one replica
+   (`kubectl -n apexload scale deployment/apexload-controller --replicas=1`;
+   with controller autoscaling, pause the controller `ScaledObject` first with
+   the annotation `autoscaling.keda.sh/paused-replicas: "1"`). Once one
+   controller remains, it holds slot 0 and forwards no slot work. For no mixed window
+   at all, scale to zero instead and accept a short outage (the `Recreate`
+   pattern).
+3. Create the peer TLS Secret, then roll: `helm upgrade` (which restores the
+   replica count) or `kubectl apply -k` and scale back up. With a
+   `RollingUpdate` strategy (the Helm chart's HA default), the restored
+   replicas start before the remaining old controller is replaced, so for a
+   short time new TLS controllers run beside the old plain-HTTP primary: the
+   mutations they forward to it get retryable `503`s, and the old primary's
+   internal commands to them are refused. For no window at all, scale to
+   zero in step 2.
+4. When every replica runs the new configuration and is ready, remove the
+   pause annotation and restore `controller_scaling.max_slots`.
 
 #### Execution-plan runs that lose their lease part-way
 
@@ -735,7 +881,7 @@ Shared-dependency sizing, WP3.7 assessment, and Kubernetes overlay prerequisites
 
 - **PostgreSQL connection budget:** size `max_connections` above `(APEXLOAD_DATABASE_MAX_OPEN_CONNS + 2) * (controller_max_slots + standby_replicas) + headroom` (for the dedicated 2-connection execution lease pool alongside the primary pool; e.g., at default `APEXLOAD_DATABASE_MAX_OPEN_CONNS=20`, `8` active slots + `1` standby reserve up to `22 * 9 = 198` connections).
 - **Redis/Valkey single-channel fan-out (WP3.7 decision):** measured peak publish volume at `26` active runs per slot is `322.70 KiB/s` (`42.39 msg/s`, or `~12.41 KiB/s` per run over real Redis), projecting `1,241.15 KiB/s` (`~1.21 MiB/s`) across `100` concurrent runs (`~1%` of 1 Gbps pod networking). The single shared fan-out channel remains adequate through `50–100` concurrent runs across `4–8` slots; per-test Redis channels (WP3.7) are not needed.
-- **Peer HMAC Secret & Kustomize `*-scaleout` overlays:** Helm (`controller.scaleOut.enabled=true`) and Kustomize (`local-kind-scaleout`, `aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) do not generate the controller peer HMAC Secret so every replica shares one key; create `controller.scaleOut.peerSecretName` (default `apexload-controller-peer`, key `peer.key`) out-of-band before deploy/upgrade (Helm rendering fails closed if omitted). All Kustomize `*-scaleout` overlays are fixed-mode reference manifests (`APEXLOAD_CONTROLLER_AUTOSCALING=false`), and `onprem-scaleout` intentionally ships worker generator StatefulSets at `replicas: 0` without KEDA `ScaledObject`s so on-prem operators size static worker fleets explicitly.
+- **Peer HMAC Secret & Kustomize `*-scaleout` overlays:** Helm (`controller.scaleOut.enabled=true`) and Kustomize (`local-kind-scaleout`, `aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) do not generate the controller peer HMAC Secret so every replica shares one key; create `controller.scaleOut.peerSecretName` (default `apexload-controller-peer`, key `peer.key`) out-of-band before deploy/upgrade (Helm rendering fails closed if omitted). The same holds for the peer TLS Secret (`apexload-controller-peer-tls` in the overlays; `peerListenerTLSSecretName` or `peerTLSSecretName`, plus `peerCASecretName`, in Helm) unless a service mesh provides mutual TLS; see [Controller peer transport security](#controller-peer-transport-security). All Kustomize `*-scaleout` overlays are fixed-mode reference manifests (`APEXLOAD_CONTROLLER_AUTOSCALING=false`), and `onprem-scaleout` intentionally ships worker generator StatefulSets at `replicas: 0` without KEDA `ScaledObject`s so on-prem operators size static worker fleets explicitly.
 
 To re-run controller capacity calibration on updated hardware or target limits (adding `-redis-url` for real Redis Pub/Sub and `-isolate-generators=true` to keep generators out-of-process):
 
