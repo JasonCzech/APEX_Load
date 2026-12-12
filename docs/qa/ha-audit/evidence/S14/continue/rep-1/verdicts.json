@@ -22,14 +22,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.192,
-    "docker_api_p50": 0.044,
-    "docker_api_p95": 0.067,
+    "docker_api_max": 0.12,
+    "docker_api_p50": 0.045,
+    "docker_api_p95": 0.06,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 105,
-    "worst_clock_offset": 0.016
+    "worst_clock_offset": 0.015
    },
    "status": "PASS",
    "title": "Lab health"
@@ -92,7 +92,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 309,
+    "probes": 306,
     "violations": 0
    },
    "status": "PASS",
@@ -105,7 +105,7 @@
     "baseline_rps": 64,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796600492.324,
+    "loss_t": 1797043056.901,
     "low_seconds_near_freeze": 0,
     "min_ratio": 0.875,
     "sources": {
@@ -115,8 +115,8 @@
      "10.232.0.24": 71
     },
     "sources_lost": [],
-    "stop_delay": 75.7,
-    "tail_ratio": 0.997,
+    "stop_delay": 76.1,
+    "tail_ratio": 1.0,
     "unobserved_seconds": 46.0,
     "window_seconds": 71,
     "zero_seconds": 0
@@ -132,15 +132,15 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 5304 requests, the target received 5304 (0.0%); completeness needs_review 85",
+   "detail": "archive counts 5304 requests, the target received 5304 (0.0%); completeness needs_review 92",
    "id": "I6",
    "metrics": {
     "archive_requests": 5304,
-    "completeness_score": "85",
+    "completeness_score": "92",
     "completeness_status": "needs_review",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.4465916999999997",
+    "p95_ms": "0.6672647999999997",
     "reports_counted": 2,
     "target_requests": 5304
    },
@@ -153,11 +153,11 @@
    "metrics": {
     "failovers": [
      {
-      "adopted_at": "2026-12-06T23:42:17.805112752Z",
+      "adopted_at": "2026-12-12T02:38:22.345654301Z",
       "adopted_generators": 2,
-      "gap_seconds": 45.545112752,
+      "gap_seconds": 45.465654301,
       "generation": 3,
-      "last_observed_at": "2026-12-06T23:41:32.26Z",
+      "last_observed_at": "2026-12-12T02:37:36.88Z",
       "prior_generation": 2
      }
     ],
@@ -218,7 +218,7 @@
     "longest_unhealthy_seconds": {},
     "readiness_during_outage": {
      "postgres": {
-      "not_ready_fraction": 1.0,
+      "not_ready_fraction": 0.976,
       "samples": 42,
       "seconds": 36.1
      }
@@ -231,7 +231,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.3,
+    "convergence_seconds": 0.2,
     "leadership_changes_after": 0,
     "lease_terms": 2,
     "quiet_seconds_watched": 12.0
@@ -341,7 +341,7 @@
   "final_status": "COMPLETE",
   "lost_leader": "controller-2",
   "min_ratio": 0.875,
-  "stop_delay": 75.7,
+  "stop_delay": 76.1,
   "unobserved_seconds": 46.0,
   "zero_seconds": 0
  },

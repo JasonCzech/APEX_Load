@@ -17,9 +17,9 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.091,
-    "docker_api_p50": 0.047,
-    "docker_api_p95": 0.064,
+    "docker_api_max": 0.109,
+    "docker_api_p50": 0.043,
+    "docker_api_p95": 0.059,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
@@ -86,7 +86,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 72,
+    "probes": 70,
     "violations": 0
    },
    "status": "PASS",
@@ -115,7 +115,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.1360331499999996",
+    "p95_ms": "0.9553249999999992",
     "reports_counted": 1,
     "target_requests": 110
    },
@@ -185,7 +185,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.5,
+    "convergence_seconds": 0.4,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0

@@ -17,22 +17,22 @@
   ]
  },
  "extra_tests": [
-  "8ea1dbaf-8ae5-4dd5-9902-dded14857716"
+  "1230e633-1f2b-47b9-889e-178d9b6c96ed"
  ],
- "finished_utc": "2026-12-06T23:29:26.580+00:00",
+ "finished_utc": "2026-12-12T02:44:47.596+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T23:20:18.635749419Z",
-   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
-   "tag": "apexload-halab-controller:1743cd489"
+   "created": "2026-12-12T02:36:20.177477592Z",
+   "id": "sha256:ba15f934953072e5a637963870607b3c40ae52a7cd62645f35750be6017568c7",
+   "tag": "apexload-halab-controller:09e66c960"
   },
   "generator": {
-   "created": "2026-12-06T23:20:59.405494341Z",
-   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
-   "tag": "apexload-halab-generator:1743cd489"
+   "created": "2026-12-12T02:36:50.365147258Z",
+   "id": "sha256:3b0af2c53e38e661dfa06070b1a2d735c37bbf6f941dd354a9763baa39e92369",
+   "tag": "apexload-halab-generator:09e66c960"
   }
  },
- "instance": 2,
+ "instance": 1,
  "load": {
   "duration": 45,
   "fault_at": 10,
@@ -42,8 +42,8 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 2757,
-   "received": 2757
+   "archived": 2760,
+   "received": 2760
   },
   "forwarded_during_peer_cut": {
    "body": "{'code': 'owner_controller_unavailable', 'error': 'owning controller is temporarily unavailable; retry shortly'}",
@@ -51,7 +51,7 @@
   },
   "session_during_peer_cut": {
    "http": 200,
-   "session_id": "8d5b0089-fd22-42de-b069-67c3af43730a"
+   "session_id": "7b74ad53-cd39-4e81-a0f0-a4a47dc6ee50"
   }
  },
  "policy": "continue",
@@ -60,11 +60,11 @@
  "runner_error": "",
  "scenario": "S05",
  "seed": 20261127,
- "started_utc": "2026-12-06T23:28:11.856+00:00",
- "t0": 1796599703.123869,
- "test_id": "db53029f-7244-4444-b3da-f4248af8ff1f",
+ "started_utc": "2026-12-12T02:43:32.030+00:00",
+ "t0": 1797043424.083146,
+ "test_id": "2323add2-0629-4388-99ba-dba1755a0cba",
  "title": "Cut peer link between primary and worker: forwarding returns 503, runs continue, placement avoids unreachable worker",
- "tooling_commit": "1743cd489",
+ "tooling_commit": "6d082093b",
  "tooling_dirty": false,
- "tooling_sha256": "34a1c61c7badb243"
+ "tooling_sha256": "b85a42c36ea79300"
 }

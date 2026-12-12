@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.299,
-    "docker_api_p50": 0.093,
-    "docker_api_p95": 0.231,
+    "docker_api_max": 0.295,
+    "docker_api_p50": 0.046,
+    "docker_api_p95": 0.074,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 78,
-    "worst_clock_offset": 0.025
+    "ticks": 76,
+    "worst_clock_offset": 0.006
    },
    "status": "PASS",
    "title": "Lab health"
@@ -37,7 +37,7 @@
    "detail": "",
    "id": "FLT",
    "metrics": {
-    "faults": 4
+    "faults": 5
    },
    "status": "PASS",
    "title": "Faults took effect"
@@ -91,7 +91,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 155,
+    "probes": 166,
     "violations": 0
    },
    "status": "PASS",
@@ -112,17 +112,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 506 requests, the target received 507 (-0.197%); completeness complete 95",
+   "detail": "archive counts 508 requests, the target received 509 (-0.196%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 506,
-    "completeness_score": "95",
+    "archive_requests": 508,
+    "completeness_score": "100",
     "completeness_status": "complete",
-    "delta_pct": -0.197,
+    "delta_pct": -0.196,
     "errors": "0",
-    "p95_ms": "2.578624749999998",
+    "p95_ms": "0.7222817",
     "reports_counted": 1,
-    "target_requests": 507
+    "target_requests": 509
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -190,7 +190,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.5,
+    "convergence_seconds": 0.7,
     "leadership_changes_after": 0,
     "lease_terms": 2,
     "quiet_seconds_watched": 4.0
@@ -202,7 +202,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 13
+    "demand_samples": 15
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -211,7 +211,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 154,
+    "slot_lease_samples": 150,
     "slots_observed": [
      0,
      1
@@ -305,6 +305,6 @@
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 78,
+ "samples": 76,
  "scenario": "S10"
 }

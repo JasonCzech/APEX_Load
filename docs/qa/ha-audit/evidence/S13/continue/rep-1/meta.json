@@ -18,22 +18,22 @@
   ]
  },
  "extra_tests": [
-  "6fdde5d5-720d-42ae-a22d-931e97284e6a"
+  "d674598c-9c98-4d5e-8a15-c4ed3ba001c5"
  ],
- "finished_utc": "2026-12-06T23:41:06.452+00:00",
+ "finished_utc": "2026-12-12T03:29:48.928+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T23:20:18.635749419Z",
-   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
-   "tag": "apexload-halab-controller:1743cd489"
+   "created": "2026-12-12T02:36:20.177477592Z",
+   "id": "sha256:ba15f934953072e5a637963870607b3c40ae52a7cd62645f35750be6017568c7",
+   "tag": "apexload-halab-controller:09e66c960"
   },
   "generator": {
-   "created": "2026-12-06T23:20:59.405494341Z",
-   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
-   "tag": "apexload-halab-generator:1743cd489"
+   "created": "2026-12-12T02:36:50.365147258Z",
+   "id": "sha256:3b0af2c53e38e661dfa06070b1a2d735c37bbf6f941dd354a9763baa39e92369",
+   "tag": "apexload-halab-generator:09e66c960"
   }
  },
- "instance": 2,
+ "instance": 1,
  "load": {
   "duration": 45,
   "fault_at": 10,
@@ -43,13 +43,24 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 2897,
-   "received": 2897
+   "archived": 2909,
+   "received": 2909
   },
   "forward_during_redis_outage": 200,
+  "stream_during_redis_outage": {
+   "bytes": 12599
+  },
   "ws_during_redis_outage": {
-   "last_status": 503,
-   "seen_503": true
+   "handshake_statuses": [
+    101,
+    101,
+    101,
+    101,
+    101,
+    101,
+    101,
+    101
+   ]
   }
  },
  "policy": "continue",
@@ -58,11 +69,11 @@
  "runner_error": "",
  "scenario": "S13",
  "seed": 20261127,
- "started_utc": "2026-12-06T23:39:47.567+00:00",
- "t0": 1796600403.319084,
- "test_id": "3df96b51-f611-4a0f-8f63-d66b8b476ad5",
+ "started_utc": "2026-12-12T03:28:34.098+00:00",
+ "t0": 1797046125.811616,
+ "test_id": "a596d41e-2a78-43ef-8182-b7df59160607",
  "title": "Redis outage across multiple slots: runs continue and 1-hop forwarding works",
- "tooling_commit": "1743cd489",
+ "tooling_commit": "2bde382a9",
  "tooling_dirty": false,
- "tooling_sha256": "34a1c61c7badb243"
+ "tooling_sha256": "add9124415c4e61c"
 }

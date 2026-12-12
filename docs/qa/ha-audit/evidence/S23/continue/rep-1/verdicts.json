@@ -20,14 +20,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.116,
-    "docker_api_p50": 0.05,
-    "docker_api_p95": 0.069,
+    "docker_api_max": 0.125,
+    "docker_api_p50": 0.049,
+    "docker_api_p95": 0.08,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 66,
-    "worst_clock_offset": 0.006
+    "worst_clock_offset": 0.01
    },
    "status": "PASS",
    "title": "Lab health"
@@ -125,17 +125,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 5360 requests, the target received 5360 (0.0%); completeness complete 100",
+   "detail": "archive counts 5370 requests, the target received 5370 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 5360,
+    "archive_requests": 5370,
     "completeness_score": "100",
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.5329706499999998",
+    "p95_ms": "1.0568978499999993",
     "reports_counted": 2,
-    "target_requests": 5360
+    "target_requests": 5370
    },
    "status": "PASS",
    "title": "Result fidelity"
