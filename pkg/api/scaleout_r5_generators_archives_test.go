@@ -65,7 +65,7 @@ func TestR5SO21MemberSlotValidationAndSO43AsymmetricQuarantine(t *testing.T) {
 	srv.runner.liveInventoryAt = time.Now().UTC()
 	srv.runner.liveInventoryMu.Unlock()
 
-	if err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
+	if _, err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
 		{ID: "m1", PoolID: "p-s1", GeneratorID: "gen-slot0-disc", Status: "ready"},
 	}, "p-s1", ""); err == nil {
 		t.Fatal("SO-21: expected slot-1 pool citing slot-0 live generator ID to fail validation")
@@ -80,7 +80,7 @@ func TestR5SO21MemberSlotValidationAndSO43AsymmetricQuarantine(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateFleetPoolWithMembers(p-s0-rebind): %v", err)
 	}
-	if err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
+	if _, err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
 		{ID: "m-own-rebind", PoolID: "p-s0-rebind", GeneratorID: "gen-slot0-disc", Status: "ready"},
 	}, "p-s0-rebind", ""); err != nil {
 		t.Fatalf("SO-21 Medium 2: rebinding pool p-s0-rebind with its own existing member should succeed without generator_metadata.fleet_pool_id: %v", err)
@@ -107,18 +107,18 @@ func TestR5SO21MemberSlotValidationAndSO43AsymmetricQuarantine(t *testing.T) {
 	if claimed, err := st.ClaimReverseGeneratorIdentity("et-rev-s0", "rev-gen-s0"); err != nil || !claimed {
 		t.Fatalf("ClaimReverseGeneratorIdentity: (%v, %v)", claimed, err)
 	}
-	if err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
+	if _, err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
 		{ID: "m2", PoolID: "p-s1", GeneratorID: "rev-gen-s0", Status: "ready"},
 	}, "p-s1", ""); err == nil {
 		t.Fatal("SO-21: expected slot-1 pool referencing slot-0 reverse generator to fail")
 	}
-	if err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
+	if _, err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
 		{ID: "m2", PoolID: "p-s1", GeneratorID: "rev-gen-s0", Status: "ready"},
 	}, "p-s1", "et-rev-s0"); err != nil {
 		t.Fatalf("SO-21: co-migrating pool+target with excludeTargetID should succeed, got %v", err)
 	}
 	srv.scaleOutEnabled = false
-	if err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
+	if _, err := srv.validateCandidatePoolMembersForSlot(1, []*storage.FleetPoolMember{
 		{ID: "m1", PoolID: "p-s1", GeneratorID: "gen-slot0-disc", Status: "ready"},
 	}, "p-s1", ""); err != nil {
 		t.Fatalf("Invariant 9: validateCandidatePoolMembersForSlot must short-circuit when !scaleOutEnabled: %v", err)

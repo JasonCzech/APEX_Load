@@ -1237,13 +1237,42 @@ func (s *Server) clearBoundSlotGeneratorTargets() {
 // validateCandidateSlotTargetDisjointness checks that static targets proposed
 // for targetSlot in a fleet pool or execution target do not collide with any
 // other slot's bound pools, execution targets, or APEXLOAD_GENERATORS entries.
-func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candidateAddrs []string, excludePoolID, excludeTargetID string) error {
+// An error refuses the change. unverified lists, sorted, the host names the
+// change adds whose lookup failed outright (no resolver returned addresses):
+// the change is accepted with a warning instead (SO-56 decision 4, see
+// unverifiedGeneratorTargetWarnings). The candidates are in use (a pool's
+// members always are); an execution target's save uses
+// validateCandidateExecutionTargetDisjointness.
+func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candidateAddrs []string, excludePoolID, excludeTargetID string) (unverified []string, err error) {
+	return s.validateCandidateSlotTargets(targetSlot, candidateAddrs, excludePoolID, excludeTargetID, true)
+}
+
+// validateCandidateExecutionTargetDisjointness is
+// validateCandidateSlotTargetDisjointness for a created or updated execution
+// target: its static addresses, in use only while it is enabled and static.
+func (s *Server) validateCandidateExecutionTargetDisjointness(target *storage.ExecutionTarget) (unverified []string, err error) {
+	if target == nil {
+		return nil, nil
+	}
+	return s.validateCandidateSlotTargets(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID, executionTargetInUse(target))
+}
+
+// executionTargetInUse reports whether a slot binds target's static
+// addresses: it is enabled and of kind static.
+func executionTargetInUse(target *storage.ExecutionTarget) bool {
+	return executionTargetIsEnabled(target) && strings.EqualFold(strings.TrimSpace(target.Kind), "static")
+}
+
+// validateCandidateSlotTargets is validateCandidateSlotTargetDisjointness;
+// candidateInUse is whether the change puts the candidates into use (see
+// the execution target loop).
+func (s *Server) validateCandidateSlotTargets(targetSlot int, candidateAddrs []string, excludePoolID, excludeTargetID string, candidateInUse bool) (unverified []string, err error) {
 	if s == nil || !s.scaleOutEnabled || len(candidateAddrs) == 0 {
-		return nil
+		return nil, nil
 	}
 	maxSlots := s.effectiveMaxSlots()
 	if targetSlot < 0 || targetSlot >= maxSlots {
-		return fmt.Errorf("execution_slot %d is outside configured range [0, %d)", targetSlot, maxSlots)
+		return nil, fmt.Errorf("execution_slot %d is outside configured range [0, %d)", targetSlot, maxSlots)
 	}
 	// SO-56: compare resolved endpoints, not spellings: each candidate and
 	// each other-slot entry (static, dns:// fleet, pool, execution target)
@@ -1252,30 +1281,37 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 	defer cancelResolve()
 	endpoints := s.newGeneratorEndpointKeys(resolveCtx)
 	wanted := make(map[string]string)
-	// unresolvedCandidates are the candidate names that did not resolve, by
-	// canonical key: they can only be compared by spelling. A name only the
-	// system-resolver fallback answered is compared by those addresses too,
-	// but stays unresolved for the refusal below (the answer may be partial).
+	// unresolvedCandidates are the candidate names no lookup answered, by
+	// canonical key: they can only be compared by spelling. partialCandidates
+	// are those only the system-resolver fallback answered: compared by those
+	// addresses too, but the answer may be incomplete (see below).
 	unresolvedCandidates := make(map[string]string)
+	partialCandidates := make(map[string]string)
 	for _, raw := range candidateAddrs {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || strings.HasPrefix(trimmed, "reverse://") {
 			continue
 		}
-		keys, resolved := endpoints.keysResolved(trimmed)
+		keys, missing, partial := endpoints.keysAnswered(trimmed)
 		for _, key := range keys {
 			wanted[key] = trimmed
 		}
-		if !resolved && len(keys) > 0 {
-			unresolvedCandidates[keys[0]] = trimmed
+		if len(keys) > 0 {
+			switch {
+			case missing:
+				unresolvedCandidates[keys[0]] = trimmed
+			case partial:
+				partialCandidates[keys[0]] = trimmed
+			}
 		}
 	}
 	if len(wanted) == 0 {
-		return nil
+		return nil, nil
 	}
 	// existingOnSlot are the canonical keys the pool or execution target being
-	// changed already has on targetSlot: an unresolved one was accepted
-	// before, so it is not refused again (every later edit would fail).
+	// changed already has on targetSlot: one not resolved or answered only by
+	// the fallback was accepted before, so it is neither refused nor reported
+	// again (every later edit would fail or warn).
 	existingOnSlot := make(map[string]struct{})
 	overlap := func(entry string) (string, bool) {
 		for _, key := range endpoints.keys(entry) {
@@ -1292,7 +1328,7 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 		}
 		for _, entry := range resolveGeneratorTargetsForSlot(s.rawGeneratorTargets, other) {
 			if raw, ok := overlap(entry); ok {
-				return fmt.Errorf("generator target %q is already assigned to slot %d via APEXLOAD_GENERATORS", raw, other)
+				return nil, fmt.Errorf("generator target %q is already assigned to slot %d via APEXLOAD_GENERATORS", raw, other)
 			}
 		}
 	}
@@ -1300,11 +1336,11 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 		// Fail closed: an ownership that cannot be read cannot be disproved.
 		metadata, err := s.store.ListGeneratorMetadata(0, 0)
 		if err != nil {
-			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+			return nil, fmt.Errorf("cannot verify generator target ownership: %w", err)
 		}
 		pools, err := s.store.ListFleetPools(0, 0)
 		if err != nil {
-			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+			return nil, fmt.Errorf("cannot verify generator target ownership: %w", err)
 		}
 		for _, pool := range pools {
 			if pool == nil {
@@ -1318,17 +1354,24 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 			if poolCopy.Members == nil {
 				members, mErr := s.store.ListFleetPoolMembers(pool.ID)
 				if mErr != nil {
-					return fmt.Errorf("cannot verify generator target ownership: %w", mErr)
+					return nil, fmt.Errorf("cannot verify generator target ownership: %w", mErr)
 				}
 				poolCopy.Members = members
 			}
-			for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
+			poolTargets := fleetPoolTargets(&poolCopy, metadata)
+			if ownExisting {
+				// The pool's names as a save checks them
+				// (fleetPoolMemberTargetAddresses): a member listed by
+				// generator id also brings its generator metadata target.
+				poolTargets = append(poolTargets, poolMemberMetadataTargets(poolCopy.Members, metadata)...)
+			}
+			for _, addr := range poolTargets {
 				if ownExisting {
 					existingOnSlot[canonicalGeneratorTargetKey(addr)] = struct{}{}
 					continue
 				}
 				if raw, ok := overlap(addr); ok {
-					return fmt.Errorf("generator target %q is already bound to fleet pool %q on slot %d", raw, pool.ID, pool.ExecutionSlot)
+					return nil, fmt.Errorf("generator target %q is already bound to fleet pool %q on slot %d", raw, pool.ID, pool.ExecutionSlot)
 				}
 			}
 		}
@@ -1336,63 +1379,142 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 	if s.executionTargetStore != nil {
 		execTargets, err := s.executionTargetStore.ListExecutionTargets()
 		if err != nil {
-			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+			return nil, fmt.Errorf("cannot verify generator target ownership: %w", err)
 		}
 		for _, et := range execTargets {
-			if et == nil || !executionTargetIsEnabled(et) || !strings.EqualFold(strings.TrimSpace(et.Kind), "static") {
+			if et == nil {
 				continue
 			}
-			ownExisting := excludeTargetID != "" && et.ID == excludeTargetID && et.ExecutionSlot == targetSlot
-			if !ownExisting && (et.ID == excludeTargetID || et.ExecutionSlot == targetSlot) {
+			storedInUse := executionTargetInUse(et)
+			if excludeTargetID != "" && et.ID == excludeTargetID && et.ExecutionSlot == targetSlot {
+				// The target being changed: its stored addresses are already
+				// saved while it is in use as stored, or stays out of use
+				// (disabled, or not static) after the change. A change that
+				// puts it into use (enables it, or makes it static) checks
+				// them as new: a slot binds and dials them only from then on.
+				if storedInUse || !candidateInUse {
+					for _, addr := range parseStaticExecutionTargetAddresses(et) {
+						existingOnSlot[canonicalGeneratorTargetKey(addr)] = struct{}{}
+					}
+				}
+				continue
+			}
+			if !storedInUse || et.ID == excludeTargetID || et.ExecutionSlot == targetSlot {
 				continue
 			}
 			for _, addr := range parseStaticExecutionTargetAddresses(et) {
-				if ownExisting {
-					existingOnSlot[canonicalGeneratorTargetKey(addr)] = struct{}{}
-					continue
-				}
 				if raw, ok := overlap(addr); ok {
-					return fmt.Errorf("generator target %q is already bound to execution target %q on slot %d", raw, et.ID, et.ExecutionSlot)
+					return nil, fmt.Errorf("generator target %q is already bound to execution target %q on slot %d", raw, et.ID, et.ExecutionSlot)
 				}
 			}
 		}
 	}
-	// Fail closed (admin validation decision) for a name this change adds
-	// that did not resolve: compared by spelling only, an overlap with another
-	// slot's generator by address could not be ruled out. Another slot's name
-	// that did not resolve is compared by spelling (above): refusing on it
-	// would block every edit while it fails, with nothing an admin can fix
-	// here. With a single slot there is nothing to overlap.
+	// With a single slot there is nothing to overlap. Another slot's name
+	// that did not resolve is compared by spelling (above).
 	if maxSlots > 1 {
+		// Fail closed (admin validation decision, kept by SO-56 decision 4)
+		// for a name this change adds that only the system-resolver fallback
+		// answered: the name resolves for dialing (the controller dials
+		// generators through the system resolver) and a slot binds it at
+		// once, but the answer may lack an address another slot reaches the
+		// same generator through, so the overlap cannot be ruled out.
 		var refused []string
-		for key, raw := range unresolvedCandidates {
+		for key, raw := range partialCandidates {
 			if _, existing := existingOnSlot[key]; !existing {
 				refused = append(refused, raw)
 			}
 		}
 		if len(refused) > 0 {
 			sort.Strings(refused)
-			return unresolvedGeneratorTargetNameError(refused)
+			return nil, partialGeneratorTargetNameError(refused)
 		}
+		// A name this change adds whose lookup failed outright was compared
+		// by spelling only, so an overlap with another slot's generator by
+		// address could not be ruled out. Owner decision (SO-56 decision 4):
+		// accept the change and warn. The runtime stays the guard: no
+		// generator is reached through the name while no resolver answers it
+		// (generators are dialed by name), and every slot's bind resolves it
+		// again, dropping or failing on it once it reaches a generator
+		// another slot has.
+		for key, raw := range unresolvedCandidates {
+			if _, existing := existingOnSlot[key]; !existing {
+				unverified = append(unverified, raw)
+			}
+		}
+		sort.Strings(unverified)
 	}
-	return nil
+	return unverified, nil
 }
 
-// unresolvedGeneratorTargetNameError is the 409 an admin change gets under
-// scale-out when a generator host name it adds could not be resolved (a DNS
-// failure, or an answer only the system-resolver fallback gave, which may be
-// partial; a name that does not exist counts as resolved to nothing).
-func unresolvedGeneratorTargetNameError(names []string) error {
-	return fmt.Errorf("cannot verify that generator target(s) %s belong to no other controller slot: the host name could not be resolved (or only the system resolver answered, after a strict lookup failed); fix DNS or use an IP address, then retry",
+// poolMemberMetadataTargets are the generator metadata targets of the pool
+// members listed by generator id (reverse:// generators have none), the part
+// of fleetPoolMemberTargetAddresses fleetPoolTargets leaves out.
+func poolMemberMetadataTargets(members []*storage.FleetPoolMember, metadata []*storage.GeneratorMetadata) []string {
+	byGenerator := make(map[string]string, len(metadata))
+	for _, m := range metadata {
+		if m != nil {
+			byGenerator[strings.TrimSpace(m.GeneratorID)] = strings.TrimSpace(m.Target)
+		}
+	}
+	var out []string
+	for _, member := range members {
+		if member == nil {
+			continue
+		}
+		gid := strings.TrimSpace(member.GeneratorID)
+		if gid == "" || strings.HasPrefix(gid, "reverse://") {
+			continue
+		}
+		if target := byGenerator[gid]; target != "" {
+			out = append(out, target)
+		}
+	}
+	return out
+}
+
+// partialGeneratorTargetNameError is the 409 an admin change gets under
+// scale-out when a generator host name it adds was answered only by the
+// system-resolver fallback, after a strict lookup failed (the answer may be
+// partial).
+func partialGeneratorTargetNameError(names []string) error {
+	return fmt.Errorf("cannot verify that generator target(s) %s belong to no other controller slot: only the system resolver answered for the host name, after a strict DNS lookup failed, so the answer may be incomplete; fix DNS or use an IP address, then retry",
 		strings.Join(names, ", "))
+}
+
+// unverifiedGeneratorTargetWarnings is what an admin save under scale-out
+// reports when generator host names it adds could not be resolved at all (no
+// resolver returned addresses; a name that does not exist counts as resolved
+// to nothing, and one only the system-resolver fallback answered is refused):
+// the save is accepted with these response warnings, logged once at Warn
+// level.
+// unverified may repeat names (a save checks some names twice); nil when
+// there is none.
+func unverifiedGeneratorTargetWarnings(resource, id string, slot int, unverified ...[]string) []string {
+	var names []string
+	for _, list := range unverified {
+		for _, name := range list {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	slog.Warn("saved generator targets whose host names could not be resolved; cannot verify yet that they belong to no other controller slot",
+		"resource", resource, "id", id, "slot", slot, "targets", names)
+	return []string{fmt.Sprintf("Cannot verify yet that generator target(s) %s belong to no other controller slot: the host name could not be resolved. The change was saved. The controller does not use these generators until their names resolve, and then refuses any that belongs to another slot (see execution readiness). Fix DNS or use an IP address to verify them now.",
+		strings.Join(names, ", "))}
 }
 
 // validateCandidatePoolMembersForSlot verifies that proposed pool members do
 // not belong to another slot's discovered fleet, reverse target, or cached
-// inventory (SO-21).
-func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*storage.FleetPoolMember, excludePoolID, excludeTargetID string) error {
+// inventory (SO-21). unverified is validateCandidateSlotTargetDisjointness's
+// for the members' targets.
+func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*storage.FleetPoolMember, excludePoolID, excludeTargetID string) (unverified []string, err error) {
 	if s == nil || !s.scaleOutEnabled || len(members) == 0 {
-		return nil
+		return nil, nil
 	}
 	excludePoolID = strings.TrimSpace(excludePoolID)
 	excludeTargetID = strings.TrimSpace(excludeTargetID)
@@ -1413,8 +1535,9 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 			}
 		}
 	}
-	if err := s.validateCandidateSlotTargetDisjointness(targetSlot, addresses, excludePoolID, excludeTargetID); err != nil {
-		return err
+	unverified, err = s.validateCandidateSlotTargetDisjointness(targetSlot, addresses, excludePoolID, excludeTargetID)
+	if err != nil {
+		return nil, err
 	}
 	// SO-56: a member listed by address is checked against every slot's live
 	// inventory too (a generator another slot discovered through DNS is in its
@@ -1433,7 +1556,7 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 		cancelResolve()
 	}
 	if len(generatorIDs) == 0 {
-		return nil
+		return unverified, nil
 	}
 	maxSlots := s.effectiveMaxSlots()
 	s.scaleOutStateMu.RLock()
@@ -1500,7 +1623,7 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 			for _, gid := range generatorIDs {
 				for _, entry := range ownEntries {
 					if matchInventoryEntry(entry, gid) {
-						return fmt.Errorf("generator %q belongs to slot %d's live inventory, not slot %d", gid, ownSlot, targetSlot)
+						return nil, fmt.Errorf("generator %q belongs to slot %d's live inventory, not slot %d", gid, ownSlot, targetSlot)
 					}
 				}
 			}
@@ -1518,7 +1641,7 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 			for _, gid := range generatorIDs {
 				for _, entry := range entries {
 					if matchInventoryEntry(entry, gid) {
-						return fmt.Errorf("generator %q belongs to slot %d's inventory, not slot %d", gid, otherSlot, targetSlot)
+						return nil, fmt.Errorf("generator %q belongs to slot %d's inventory, not slot %d", gid, otherSlot, targetSlot)
 					}
 				}
 			}
@@ -1535,12 +1658,12 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 					continue
 				}
 				if et, etErr := s.executionTargetStore.GetExecutionTarget(targetID); etErr == nil && et != nil && executionTargetIsEnabled(et) && et.ExecutionSlot != targetSlot {
-					return fmt.Errorf("generator %q is reverse-owned by execution target %q on slot %d, not slot %d", gid, et.ID, et.ExecutionSlot, targetSlot)
+					return nil, fmt.Errorf("generator %q is reverse-owned by execution target %q on slot %d, not slot %d", gid, et.ID, et.ExecutionSlot, targetSlot)
 				}
 			}
 		}
 	}
-	return nil
+	return unverified, nil
 }
 
 func (s *Server) disconnectNonOwnedReverseGenerators(slot int) {

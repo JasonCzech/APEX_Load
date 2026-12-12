@@ -63,6 +63,21 @@ type fleetPoolCreateRequest struct {
 	ExecutionSlot *int `json:"execution_slot,omitempty"`
 }
 
+// fleetPoolSaveResponse is a created or updated fleet pool and the save's
+// warnings: under scale-out, generator host names it added that could not be
+// resolved, so not yet verified against other controller slots (SO-56).
+type fleetPoolSaveResponse struct {
+	*storage.FleetPool
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// generatorMetadataSaveResponse is patched generator metadata and the
+// patch's warnings, as for fleetPoolSaveResponse.
+type generatorMetadataSaveResponse struct {
+	*storage.GeneratorMetadata
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 	if !s.requirePrimaryExecutionLeader(w) {
 		return
@@ -128,12 +143,14 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.slotTopologyMu.Lock()
-	if err := s.validateCandidateSlotTargetDisjointness(req.ExecutionSlot, s.fleetPoolMemberTargetAddresses(req.ID, req.Members), req.ID, ""); err != nil {
+	unverifiedTargets, err := s.validateCandidateSlotTargetDisjointness(req.ExecutionSlot, s.fleetPoolMemberTargetAddresses(req.ID, req.Members), req.ID, "")
+	if err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if err := s.validateCandidatePoolMembersForSlot(req.ExecutionSlot, req.Members, req.ID, ""); err != nil {
+	unverifiedMembers, err := s.validateCandidatePoolMembersForSlot(req.ExecutionSlot, req.Members, req.ID, "")
+	if err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -176,6 +193,7 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "atomic fleet pool creation is not supported by this storage backend")
 		return
 	}
+	warnings := unverifiedGeneratorTargetWarnings("fleet_pool", req.ID, req.ExecutionSlot, unverifiedTargets, unverifiedMembers)
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after fleet pool creation", "pool_id", req.ID, "error", err)
 	}
@@ -191,7 +209,7 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, pool)
+	writeJSON(w, http.StatusCreated, fleetPoolSaveResponse{FleetPool: pool, Warnings: warnings})
 }
 
 func (s *Server) handleListFleetPools(w http.ResponseWriter, r *http.Request) {
@@ -390,7 +408,8 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.slotTopologyMu.Lock()
-	if err := s.validateCandidateSlotTargetDisjointness(existing.ExecutionSlot, memberTargets, existing.ID, excludeTargetID); err != nil {
+	unverifiedTargets, err := s.validateCandidateSlotTargetDisjointness(existing.ExecutionSlot, memberTargets, existing.ID, excludeTargetID)
+	if err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -403,7 +422,8 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 	if targetMovesWithPool {
 		memberCheckExcludeTargetID = oldTargetID
 	}
-	if err := s.validateCandidatePoolMembersForSlot(existing.ExecutionSlot, membersForSlotCheck, existing.ID, memberCheckExcludeTargetID); err != nil {
+	unverifiedMembers, err := s.validateCandidatePoolMembersForSlot(existing.ExecutionSlot, membersForSlotCheck, existing.ID, memberCheckExcludeTargetID)
+	if err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -470,6 +490,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	warnings := unverifiedGeneratorTargetWarnings("fleet_pool", existing.ID, existing.ExecutionSlot, unverifiedTargets, unverifiedMembers)
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after fleet pool update", "pool_id", existing.ID, "error", err)
 	}
@@ -483,7 +504,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, pool)
+	writeJSON(w, http.StatusOK, fleetPoolSaveResponse{FleetPool: pool, Warnings: warnings})
 }
 
 func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
@@ -883,8 +904,9 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 			}
 		}
 	}
+	var unverifiedTargets []string
+	effectiveSlot := 0
 	if effectivePoolID != "" {
-		effectiveSlot := 0
 		if s.runner != nil {
 			effectiveSlot = max(0, s.runner.runnerExecutionSlot())
 		}
@@ -892,17 +914,21 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 			effectiveSlot = pool.ExecutionSlot
 		}
 		if effectiveTarget != "" {
-			if err := s.validateCandidateSlotTargetDisjointness(effectiveSlot, []string{effectiveTarget}, effectivePoolID, ""); err != nil {
+			unverified, err := s.validateCandidateSlotTargetDisjointness(effectiveSlot, []string{effectiveTarget}, effectivePoolID, "")
+			if err != nil {
 				s.slotTopologyMu.Unlock()
 				writeError(w, http.StatusConflict, err.Error())
 				return
 			}
+			unverifiedTargets = append(unverifiedTargets, unverified...)
 		}
-		if err := s.validateCandidatePoolMembersForSlot(effectiveSlot, []*storage.FleetPoolMember{{GeneratorID: generatorID, Target: effectiveTarget}}, effectivePoolID, ""); err != nil {
+		unverified, err := s.validateCandidatePoolMembersForSlot(effectiveSlot, []*storage.FleetPoolMember{{GeneratorID: generatorID, Target: effectiveTarget}}, effectivePoolID, "")
+		if err != nil {
 			s.slotTopologyMu.Unlock()
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
+		unverifiedTargets = append(unverifiedTargets, unverified...)
 	}
 	previousState := "active"
 	liveApplied := false
@@ -952,6 +978,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		writeFleetMembershipError(w, err, http.StatusBadRequest)
 		return
 	}
+	warnings := unverifiedGeneratorTargetWarnings("generator", generatorID, effectiveSlot, unverifiedTargets)
 	if s.scaleOutEnabled && s.runner != nil && (metadataPatch.FleetPoolIDSet || metadataPatch.Target != nil) {
 		if err := s.bindAndValidateSlotGeneratorTargets(ownSlot); err != nil {
 			slog.Warn("failed to rebind generator targets after generator metadata patch", "generator_id", generatorID, "slot", ownSlot, "error", err)
@@ -961,7 +988,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		"cordoned": metadata.Cordoned,
 	})
 	s.broadcastFleetEvent("generator_metadata_updated", map[string]any{"generator_id": generatorID, "cordoned": metadata.Cordoned, "fleet_pool_id": metadata.FleetPoolID})
-	writeJSON(w, http.StatusOK, metadata)
+	writeJSON(w, http.StatusOK, generatorMetadataSaveResponse{GeneratorMetadata: metadata, Warnings: warnings})
 }
 
 // handleDeleteGeneratorMetadata removes metadata for a generator that is not

@@ -157,14 +157,16 @@ func TestSO43FailingBindSurfacedInReadiness(t *testing.T) {
 	}
 }
 
-// TestAdminDisjointnessRefusesUnresolvableNamesUnderScaleOut (admin
-// validation decision): with scale-out on, a generator name a change adds
-// that cannot be resolved is refused with 409 rather than compared by
-// spelling; a name that does not exist (NXDOMAIN) resolves to nothing and
-// passes. A name the pool already has on that slot, and another slot's name
-// that cannot be resolved, are compared by spelling (M2). One slot, or
-// scale-out off: no refusal.
-func TestAdminDisjointnessRefusesUnresolvableNamesUnderScaleOut(t *testing.T) {
+// TestAdminDisjointnessWarnsOnUnresolvableNamesUnderScaleOut (SO-56 owner
+// decision 4, replacing the admin validation refusal): with scale-out on, a
+// generator name a change adds that cannot be resolved is accepted and
+// reported as unverified rather than refused; a name that does not exist
+// (NXDOMAIN) resolves to nothing and is not reported. A name the pool already
+// has on that slot is not reported again, and another slot's name that
+// cannot be resolved is still compared by spelling (M2): the same spelling is
+// refused. One slot, or scale-out off: nothing reported. The handlers' 2xx
+// with warnings is TestSO56UnresolvedNameSavesWarnUnderScaleOut.
+func TestAdminDisjointnessWarnsOnUnresolvableNamesUnderScaleOut(t *testing.T) {
 	srv, _, _ := newScaleOutBindServer(t)
 	srv.generatorDiscovery.resolver = &fakeHostResolver{
 		hosts: map[string][]string{"gen-ok.gen.svc": {"10.96.0.1"}},
@@ -173,56 +175,40 @@ func TestAdminDisjointnessRefusesUnresolvableNamesUnderScaleOut(t *testing.T) {
 			"gen-missing.gen.svc": &net.DNSError{Err: "no such host", Name: "gen-missing.gen.svc", IsNotFound: true},
 		},
 	}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-flaky.gen.svc:9090"}, "", ""); err == nil || !strings.Contains(err.Error(), "could not be resolved") {
-		t.Fatalf("unresolvable candidate name = %v, want refused", err)
+	expectUnverified := func(label string, slot int, candidates []string, excludePoolID string, want ...string) {
+		t.Helper()
+		unverified, err := srv.validateCandidateSlotTargetDisjointness(slot, candidates, excludePoolID, "")
+		if err != nil || !slices.Equal(unverified, want) {
+			t.Fatalf("%s = %v, %v; want accepted with unverified %v", label, unverified, err, want)
+		}
 	}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-ok.gen.svc:9090"}, "", ""); err != nil {
-		t.Fatalf("resolvable candidate name refused: %v", err)
-	}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-missing.gen.svc:9090"}, "", ""); err != nil {
-		t.Fatalf("non-existent (NXDOMAIN) candidate name refused: %v", err)
-	}
+	expectUnverified("unresolvable candidate name", 1, []string{"gen-flaky.gen.svc:9090", "10.96.7.7:9090"}, "", "gen-flaky.gen.svc:9090")
+	expectUnverified("resolvable candidate name", 1, []string{"gen-ok.gen.svc:9090"}, "")
+	expectUnverified("non-existent (NXDOMAIN) candidate name", 1, []string{"gen-missing.gen.svc:9090"}, "")
 
 	// Another slot's name that cannot be resolved is compared by spelling:
 	// an IP candidate passes, the same spelling is still refused.
 	srv.rawGeneratorTargets = []string{"gen-flaky.gen.svc:9090"}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.96.9.9:9090"}, "", ""); err != nil {
-		t.Fatalf("M2: another slot's unresolvable name must not block an IP candidate: %v", err)
-	}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-flaky.gen.svc:9090"}, "", ""); err == nil || !strings.Contains(err.Error(), "slot 0") {
-		t.Fatalf("the same spelling as slot 0's entry = %v, want refused naming slot 0", err)
+	expectUnverified("M2: an IP candidate beside another slot's unresolvable name", 1, []string{"10.96.9.9:9090"}, "")
+	if unverified, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-flaky.gen.svc:9090"}, "", ""); err == nil || !strings.Contains(err.Error(), "slot 0") || unverified != nil {
+		t.Fatalf("the same spelling as slot 0's entry = %v, %v; want refused naming slot 0", unverified, err)
 	}
 	srv.rawGeneratorTargets = nil
 
-	// A name the pool already has on the same slot is not refused again; the
-	// same pool moving to another slot is.
+	// A name the pool already has on the same slot is not reported again; the
+	// same pool moving to another slot adds it there, so it is.
 	base := srv.store
 	srv.store = &partitionReadStore{Store: srv.store, workerPools: []*storage.FleetPool{{ID: "p-m2", Name: "p-m2", CloudProvider: "static", ExecutionSlot: 1, Status: "active",
 		Members: []*storage.FleetPoolMember{{ID: "m-m2", PoolID: "p-m2", GeneratorID: "g-m2", Target: "gen-flaky.gen.svc:9090", Status: "ready"}}}}}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-flaky.gen.svc:9090", "10.96.5.5:9090"}, "p-m2", ""); err != nil {
-		t.Fatalf("M2: an edit of a pool that already has the unresolvable name was refused: %v", err)
-	}
-	if err := srv.validateCandidateSlotTargetDisjointness(2, []string{"gen-flaky.gen.svc:9090"}, "p-m2", ""); err == nil || !strings.Contains(err.Error(), "could not be resolved") {
-		t.Fatalf("moving the pool's unresolvable name to another slot = %v, want refused", err)
-	}
-
-	body := `{"name":"unresolved","cloud_provider":"static","execution_slot":1,"members":[{"target":"gen-flaky.gen.svc:9090"}]}`
-	rec := httptest.NewRecorder()
-	srv.handleCreateFleetPool(rec, httptest.NewRequest(http.MethodPost, "/api/v1/fleet/pools", strings.NewReader(body)))
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "could not be resolved") {
-		t.Fatalf("pool create with an unresolvable member = %d %s, want 409", rec.Code, rec.Body.String())
-	}
+	expectUnverified("M2: an edit of a pool that already has the unresolvable name", 1, []string{"gen-flaky.gen.svc:9090", "10.96.5.5:9090"}, "p-m2")
+	expectUnverified("moving the pool's unresolvable name to another slot", 2, []string{"gen-flaky.gen.svc:9090"}, "p-m2", "gen-flaky.gen.svc:9090")
 
 	srv.store = base
 	srv.scaleOutMaxSlots = 1
-	if err := srv.validateCandidateSlotTargetDisjointness(0, []string{"gen-flaky.gen.svc:9090"}, "", ""); err != nil {
-		t.Fatalf("L5: with one slot there is nothing to overlap: %v", err)
-	}
+	expectUnverified("L5: with one slot there is nothing to overlap", 0, []string{"gen-flaky.gen.svc:9090"}, "")
 	srv.scaleOutMaxSlots = 3
 	srv.scaleOutEnabled = false
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-flaky.gen.svc:9090"}, "", ""); err != nil {
-		t.Fatalf("scale-out off must not validate: %v", err)
-	}
+	expectUnverified("scale-out off", 1, []string{"gen-flaky.gen.svc:9090"}, "")
 }
 
 // TestSO43WorkerDNSFleetNeverAdmitsSlotZeroGenerator (review H1): a worker
@@ -576,8 +562,10 @@ func TestSO43SlotZeroFleetNeverAdmitsAWorkersEnvMember(t *testing.T) {
 
 // TestAdminDisjointnessRefusesFallbackOnlyAnswers (review L3, round 3): a
 // name only the system-resolver fallback answered counts by those addresses
-// for overlaps and exclusions, but a change adding it is still refused as
-// unresolved (the answer may be partial).
+// for overlaps and exclusions, but a change adding it is still refused (the
+// answer may be partial, and unlike a name no resolver answers, the
+// controller dials it at once). SO-56 decision 4 accepts with a warning only
+// a name whose lookup failed outright.
 func TestAdminDisjointnessRefusesFallbackOnlyAnswers(t *testing.T) {
 	srv, _, _ := newScaleOutBindServer(t)
 	temporary := &net.DNSError{Err: "server misbehaving", Name: "gen-partial.gen.svc", IsTemporary: true}
@@ -585,11 +573,11 @@ func TestAdminDisjointnessRefusesFallbackOnlyAnswers(t *testing.T) {
 		strict:  func(context.Context, string) ([]string, error) { return nil, temporary },
 		lenient: func(context.Context, string) ([]string, error) { return []string{"10.95.13.1"}, nil },
 	}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-partial.gen.svc:9090"}, "", ""); err == nil || !strings.Contains(err.Error(), "could not be resolved") {
-		t.Fatalf("L3: a fallback-only answer must not count as resolved: %v", err)
+	if unverified, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-partial.gen.svc:9090"}, "", ""); err == nil || !strings.Contains(err.Error(), "only the system resolver answered") || unverified != nil {
+		t.Fatalf("L3: a fallback-only answer must not count as resolved: %v, %v", unverified, err)
 	}
 	srv.store = &partitionReadStore{Store: srv.store, workerPools: remainderPools("p-l3r3", map[int]string{2: "10.95.13.1:9090"})}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-partial.gen.svc:9090"}, "", ""); err == nil || !strings.Contains(err.Error(), "already bound") {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-partial.gen.svc:9090"}, "", ""); err == nil || !strings.Contains(err.Error(), "already bound") {
 		t.Fatalf("L3: the fallback's addresses must still find the overlap: %v", err)
 	}
 	srv.rawGeneratorTargets = []string{"gen-partial.gen.svc:9090"}

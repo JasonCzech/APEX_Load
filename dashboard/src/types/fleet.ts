@@ -104,6 +104,17 @@ export interface FleetPool {
   members?: FleetPoolMember[]
 }
 
+/** Warnings a save that checks generator targets may return with its
+ *  success: under controller scale-out with more than one slot, generator
+ *  host names it added that could not be resolved, so not yet verified to
+ *  belong to no other controller slot. Absent when there is none. */
+export interface GeneratorTargetSaveWarnings {
+  warnings?: string[]
+}
+
+/** A created or updated fleet pool. */
+export type FleetPoolSaveResponse = FleetPool & GeneratorTargetSaveWarnings
+
 export interface FleetPoolListResponse {
   fleet_pools: FleetPool[]
   count: number
@@ -123,6 +134,9 @@ export interface FleetGeneratorMetadata {
   created_at: string
   updated_at: string
 }
+
+/** Patched generator metadata. */
+export type FleetGeneratorMetadataSaveResponse = FleetGeneratorMetadata & GeneratorTargetSaveWarnings
 
 export interface FleetGeneratorMetadataListResponse {
   generators: FleetGeneratorMetadata[]

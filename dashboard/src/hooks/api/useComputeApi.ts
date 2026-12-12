@@ -8,6 +8,7 @@ import type {
   ExecutionTarget,
   ExecutionTargetCapacity,
   ExecutionTargetInput,
+  ExecutionTargetSaveResponse,
   ExecutionTargetTestResult,
 } from '../../types/compute'
 import { request } from '../apiClient'
@@ -29,9 +30,9 @@ export function useComputeApi() {
   const listExecutionTargets = useCallback(() =>
     request<{ execution_targets: ExecutionTarget[]; total: number }>('/system/execution-targets'), [])
   const createExecutionTarget = useCallback((body: ExecutionTargetInput) =>
-    request<ExecutionTarget>('/system/execution-targets', { method: 'POST', body: JSON.stringify(body) }), [])
+    request<ExecutionTargetSaveResponse>('/system/execution-targets', { method: 'POST', body: JSON.stringify(body) }), [])
   const updateExecutionTarget = useCallback((id: string, body: ExecutionTargetInput) =>
-    request<ExecutionTarget>(`/system/execution-targets/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }), [])
+    request<ExecutionTargetSaveResponse>(`/system/execution-targets/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }), [])
   const deleteExecutionTarget = useCallback((id: string) =>
     request<void>(`/system/execution-targets/${encodeURIComponent(id)}`, { method: 'DELETE' }), [])
   const testExecutionTarget = useCallback((id: string) =>

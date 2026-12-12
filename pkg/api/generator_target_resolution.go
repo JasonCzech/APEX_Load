@@ -331,18 +331,20 @@ func (k *generatorEndpointKeys) unresolved() bool {
 	return k != nil && k.anyMissing
 }
 
-// keysResolved is keys plus whether the entry's own name resolved through a
-// strict lookup (always true for an IP or a reverse target). A name only the
-// system-resolver fallback answered yields its addresses but is not resolved
-// (the answer may be partial); unresolved() still reports a missing name.
-func (k *generatorEndpointKeys) keysResolved(raw string) ([]string, bool) {
+// keysAnswered is keys plus how the entry's own name was answered: missing
+// when no lookup returned addresses (it never resolved), partial when only
+// the system-resolver fallback answered, after a strict lookup failed (its
+// addresses are in keys, but the answer may be incomplete). Both are false
+// for an IP, a reverse target, or a name a strict lookup answered;
+// unresolved() still reports a missing name.
+func (k *generatorEndpointKeys) keysAnswered(raw string) (keys []string, missing, partial bool) {
 	priorMissing, priorPartial := k.anyMissing, k.anyPartial
 	k.anyMissing, k.anyPartial = false, false
-	keys := k.keys(raw)
-	resolved := !k.anyMissing && !k.anyPartial
-	k.anyMissing = priorMissing || k.anyMissing
-	k.anyPartial = priorPartial || k.anyPartial
-	return keys, resolved
+	keys = k.keys(raw)
+	missing, partial = k.anyMissing, k.anyPartial
+	k.anyMissing = priorMissing || missing
+	k.anyPartial = priorPartial || partial
+	return keys, missing, partial
 }
 
 // keysCurrent is keys plus whether the entry's addresses are known now: an

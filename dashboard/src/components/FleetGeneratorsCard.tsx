@@ -11,6 +11,7 @@ import { FleetGeneratorMetadata, FleetPool } from '../types'
 import { listAllGeneratorMetadata, listAllFleetPools } from './fleetCatalogModel'
 import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
+import SaveWarningsNotice from './SaveWarningsNotice'
 
 interface Props {
   canManage?: boolean
@@ -162,6 +163,7 @@ export default function FleetGeneratorsCard({ canManage = false }: Props) {
   generatorsRef.current = generators
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [saveWarnings, setSaveWarnings] = useState<string[]>([])
   const [draft, setDraft] = useState<MetaDraft | null>(null)
   const [busy, setBusy] = useState(false)
   const loadRequestRef = useRef(0)
@@ -220,9 +222,11 @@ export default function FleetGeneratorsCard({ canManage = false }: Props) {
       actionInFlightRef.current = true
       setBusy(true)
       setError(null)
+      setSaveWarnings([])
       setLoadError(false)
       try {
-        const committed = await api.patchGeneratorMetadata(generatorId, body)
+        const { warnings, ...committed } = await api.patchGeneratorMetadata(generatorId, body)
+        setSaveWarnings(warnings ?? [])
         committedGeneratorsRef.current.set(committed.generator_id, committed)
         setGenerators(current => [
           ...current.filter(generator => generator.generator_id !== committed.generator_id),
@@ -252,6 +256,7 @@ export default function FleetGeneratorsCard({ canManage = false }: Props) {
       actionInFlightRef.current = true
       setBusy(true)
       setError(null)
+      setSaveWarnings([])
       setLoadError(false)
       try {
         let result
@@ -299,6 +304,7 @@ export default function FleetGeneratorsCard({ canManage = false }: Props) {
     if (!(await confirmAction(`Remove the metadata for generator “${generatorId}”? Use this for a mistyped or decommissioned generator; a connected or pooled generator cannot be removed.`, { title: 'Remove generator metadata', confirmLabel: 'Remove', destructive: true }))) return
     setBusy(true)
     setError(null)
+    setSaveWarnings([])
     try {
       await api.deleteGeneratorMetadata(generatorId)
       committedGeneratorsRef.current.delete(generatorId)
@@ -351,6 +357,8 @@ export default function FleetGeneratorsCard({ canManage = false }: Props) {
           )}
         </div>
       )}
+
+      <SaveWarningsNotice warnings={saveWarnings} onDismiss={() => setSaveWarnings([])} />
 
       {loading ? (
         <LoadingState what="generator metadata" className="pp-loading" />

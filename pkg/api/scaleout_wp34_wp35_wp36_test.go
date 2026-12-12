@@ -205,12 +205,12 @@ func TestScaleOutWP34GeneratorTargetSlotResolutionAndValidation(t *testing.T) {
 	// Static template resolving same address for both slot 0 and slot 1 must conflict.
 	server.rawGeneratorTargets = append(server.rawGeneratorTargets, "10.20.0.{slot}:9090")
 	// Check explicit conflict via validateCandidateSlotTargetDisjointness against slot 0 env/DB targets:
-	if err := server.validateCandidateSlotTargetDisjointness(1, []string{"10.20.0.99:9090"}, "", ""); err == nil {
+	if _, err := server.validateCandidateSlotTargetDisjointness(1, []string{"10.20.0.99:9090"}, "", ""); err == nil {
 		t.Fatal("expected validateCandidateSlotTargetDisjointness to reject slot 0 address reused on slot 1")
 	}
 	// Same env address across slot 0 and all slots via explicit conflicting env config:
 	server.rawGeneratorTargets = []string{"10.20.0.5:9090", "dns://apexload-generator.apexload.svc.cluster.local:9090"}
-	if err := server.validateCandidateSlotTargetDisjointness(1, []string{"10.20.0.5:9090"}, "", ""); err == nil {
+	if _, err := server.validateCandidateSlotTargetDisjointness(1, []string{"10.20.0.5:9090"}, "", ""); err == nil {
 		t.Fatal("expected validateCandidateSlotTargetDisjointness to reject slot 0 env address reused on slot 1")
 	}
 }

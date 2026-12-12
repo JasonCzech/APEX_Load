@@ -72,6 +72,10 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
   vi.clearAllMocks()
+  // clearAllMocks keeps queued ...Once values: a test that fails before using
+  // them must not hand them to the next test.
+  fleetApiMock.updateFleetPool.mockReset()
+  fleetApiMock.deleteFleetPool.mockReset()
   vi.useRealTimers()
 })
 
@@ -108,6 +112,15 @@ function members(count: number) {
     status: 'ready',
     joined_at: '',
   }))
+}
+
+// Opens the first pool's editor and saves it unchanged.
+async function savePoolEdit() {
+  const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')
+  await act(async () => edit?.click())
+  const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save')
+  await act(async () => save?.click())
+  await flush()
 }
 
 describe('FleetPoolsCard', () => {
@@ -617,6 +630,76 @@ describe('FleetPoolsCard', () => {
     expect(container.textContent).toContain('east-http-updated')
     expect(container.textContent).toContain('pool refresh unavailable')
     expect(container.textContent).toContain('Retry fleet data')
+  })
+
+  it('announces the warnings a pool save returns in a persistent live region until the next save or Dismiss', async () => {
+    const warning = 'Cannot verify yet that generator target(s) gen-flaky.gen.svc:9090 belong to no other controller slot.'
+    fleetApiMock.listFleetPools
+      .mockResolvedValueOnce({ fleet_pools: [pool({})], count: 1 })
+      .mockResolvedValue({ fleet_pools: [pool({ name: 'east-http-moved', updated_at: '2026-12-11T10:00:00Z' })], count: 1 })
+    fleetApiMock.updateFleetPool
+      .mockResolvedValueOnce({ ...pool({ name: 'east-http-moved', updated_at: '2026-12-11T10:00:00Z' }), warnings: [warning] })
+      .mockResolvedValueOnce(pool({ name: 'east-http-moved', updated_at: '2026-12-11T10:01:00Z' }))
+      .mockResolvedValueOnce({ ...pool({ name: 'east-http-moved', updated_at: '2026-12-11T10:02:00Z' }), warnings: [warning] })
+    await act(async () => root.render(<FleetPoolsCard canManage />))
+    await flush()
+    // The live region is mounted, empty, before there is anything to say.
+    const region = container.querySelector<HTMLElement>('[data-testid="save-warnings"]')
+    expect(region?.getAttribute('role')).toBe('status')
+    expect(region?.textContent).toBe('')
+    expect(region?.className).toBe('sr-only')
+
+    await savePoolEdit()
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(container.querySelector('[data-testid="save-warnings"]')).toBe(region)
+    expect(region?.className).toBe('pp-notice-warning')
+    expect(region?.textContent).toContain('Saved with a warning')
+    expect(region?.textContent).toContain(warning)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+
+    // The next save, without a Dismiss, replaces them: it returned none.
+    await savePoolEdit()
+    expect(fleetApiMock.updateFleetPool).toHaveBeenCalledTimes(2)
+    expect(region?.textContent).toBe('')
+    expect(region?.className).toBe('sr-only')
+
+    await savePoolEdit()
+    expect(region?.textContent).toContain(warning)
+    const dismiss = Array.from(region?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(button => button.textContent === 'Dismiss')
+    await act(async () => dismiss?.click())
+    expect(container.querySelector('[data-testid="save-warnings"]')).toBe(region)
+    expect(region?.textContent).toBe('')
+  })
+
+  it('clears save warnings when another pool action starts, even one that fails', async () => {
+    const warning = 'Cannot verify yet that generator target(s) gen-flaky.gen.svc:9090 belong to no other controller slot.'
+    fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [pool({})], count: 1 })
+    fleetApiMock.updateFleetPool.mockResolvedValueOnce({ ...pool({}), warnings: [warning] })
+    fleetApiMock.deleteFleetPool.mockRejectedValueOnce(new ApiError('pool delete refused', 409))
+    await act(async () => root.render(<FleetPoolsCard canManage />))
+    await flush()
+    await savePoolEdit()
+    const region = container.querySelector<HTMLElement>('[data-testid="save-warnings"]')
+    expect(region?.textContent).toContain(warning)
+
+    const remove = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Delete')
+    await act(async () => remove?.click())
+    const reason = container.querySelector<HTMLInputElement>('input[placeholder="Operational reason"]')
+    const confirmation = container.querySelector<HTMLInputElement>('input[placeholder="east-http"]')
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(reason, 'retire pool')
+      reason?.dispatchEvent(new Event('input', { bubbles: true }))
+      setter?.call(confirmation, 'east-http')
+      confirmation?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const confirm = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Delete pool')
+    await act(async () => confirm?.click())
+    await flush()
+
+    expect(fleetApiMock.deleteFleetPool).toHaveBeenCalledWith('pool-1')
+    expect(container.textContent).toContain('pool delete refused')
+    expect(region?.textContent).toBe('')
   })
 
   it('surfaces secondary fleet refresh failures without erasing pool data', async () => {

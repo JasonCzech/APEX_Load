@@ -237,15 +237,15 @@ func TestSO56DisjointnessComparesResolvedEndpoints(t *testing.T) {
 	srv.rawGeneratorTargets = []string{"dns://gen-headless.gen.svc:9090"}
 
 	// Slot 1 lists slot 0's discovered pod by IP.
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.0.5:9090"}, "", ""); err == nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.0.5:9090"}, "", ""); err == nil {
 		t.Fatal("SO-56: a slot-1 IP inside slot 0's dns:// fleet passed disjointness")
 	}
 	// Slot 1 lists it by its pod name.
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-1.gen.svc:9090"}, "", ""); err == nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-1.gen.svc:9090"}, "", ""); err == nil {
 		t.Fatal("SO-56: a slot-1 pod name resolving into slot 0's dns:// fleet passed disjointness")
 	}
 	// An unrelated address still passes.
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.9.9:9090"}, "", ""); err != nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.9.9:9090"}, "", ""); err != nil {
 		t.Fatalf("unrelated target refused: %v", err)
 	}
 
@@ -255,13 +255,13 @@ func TestSO56DisjointnessComparesResolvedEndpoints(t *testing.T) {
 		[]*storage.FleetPoolMember{{ID: "m-so56", PoolID: "p-so56-s0", GeneratorID: "g-so56", Target: "10.90.0.5:9090", Status: "ready"}}); err != nil {
 		t.Fatalf("create pool: %v", err)
 	}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err == nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err == nil {
 		t.Fatal("SO-56: a slot-1 name resolving to a slot-0 pool IP passed disjointness")
 	}
 
 	// Scale-out off: unchanged (no validation at all).
 	srv.scaleOutEnabled = false
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err != nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err != nil {
 		t.Fatalf("scale-out off must not validate: %v", err)
 	}
 }
@@ -312,7 +312,7 @@ func TestSO56PoolMemberAddressCheckedAgainstSlotInventory(t *testing.T) {
 	srv.runner.liveInventoryAt = time.Now().UTC()
 	srv.runner.liveInventoryMu.Unlock()
 	member := []*storage.FleetPoolMember{{ID: "m", PoolID: "p-new", Target: "gen-pod-1.gen.svc:9090", Status: "ready"}}
-	if err := srv.validateCandidatePoolMembersForSlot(1, member, "p-new", ""); err == nil {
+	if _, err := srv.validateCandidatePoolMembersForSlot(1, member, "p-new", ""); err == nil {
 		t.Fatal("SO-56: a member resolving to slot 0's inventory passed validation")
 	}
 
