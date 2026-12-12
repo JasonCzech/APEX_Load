@@ -190,8 +190,15 @@ delete of a finished test keep working after its slot is gone. The slot column s
   stamping worker term has ended. The reclaim never acts on a term that has merely expired: the
   primary first ends it with the exact-term operation of section 4.4 (after the TTL plus the
   fence headroom), then terminalizes the row in a transaction that verifies the term is ended,
-  without locking the worker's lease row. Edits of an in-window test, such as move and notes,
-  are run-class requests and commit on the slot. WP3.3 owns the list.
+  without locking the worker's lease row. Once that term is ended the primary may also take
+  over the terminal row's archive finalization: it first moves the row to slot 0, then
+  finalizes it as its own. A terminal row whose slot is vacant (its lease expired, ended or not)
+  may have its window closed (placement to completed) by the primary, and a move of such a row
+  commits on the primary; this ends no term. Quota reservation resizes, which change only the
+  reservation columns, are the primary's at any time, because quota decisions stay on the
+  primary. Other edits of an in-window test, such as move and notes, are run-class requests and
+  commit on the slot. WP3.3 owns the list; the HA lab's U1 scenario audits it with a row
+  trigger.
 - A slot's term may write a listed set of global rows on behalf of its run (capacity reservation
   bindings, schedule occurrences, timeslot release). WP3.3 owns that list and how each is fenced.
 - A test's `execution_generation` is stamped only by its owning slot (P8). The stamp gains a

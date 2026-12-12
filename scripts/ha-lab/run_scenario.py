@@ -479,6 +479,8 @@ def run_rep(scenario, policy: str, rep: int, seed: int, profile: str, out: Path,
 
 def main(argv: list[str] | None = None) -> int:
     import scenarios  # registry; imported late so `--help` works without it
+    import scenarios_scaleout_extra  # noqa: F401  registers S08F and SL1 in scenarios.REGISTRY
+    import scenarios_upgrade  # noqa: F401  registers U1 in scenarios.REGISTRY
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("scenario")

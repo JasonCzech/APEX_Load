@@ -1176,29 +1176,64 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
     s2 = verdict("S2", "Immutable test-to-slot affinity", "FAIL" if s2_problems else "PASS",
                  "; ".join(s2_problems[:5]), tracked_tests=len(stamped_slot))
 
-    # S3: Generator lineage belongs to at most one slot
+    # S3: Generator lineage belongs to at most one slot. The slot that claimed a generator is
+    # the slot whose lease row named the exact owner token in the generator's epoch file. The
+    # configured slot (expect generator_slots) is what that observed slot is held to; it is
+    # never used as the observation itself, which would compare the configuration with itself.
     s3_problems: list[str] = []
     gen_slot_seen: dict[str, int] = {}
-    inferred = dict(ev.expect.get("generator_slots") or {})
+    expected_slots = dict(ev.expect.get("generator_slots") or {})
     allow_disable = bool(ev.expect.get("allow_scaleout_disable"))
+    token_slots: dict[str, set[int]] = {}
+    for sample in ev.timeline:
+        for row in _scaleout_slot_leases(sample):
+            if isinstance(row, dict) and row.get("slot") is not None and row.get("owner"):
+                token_slots.setdefault(str(row["owner"]), set()).add(int(row["slot"]))
+    # One owner token is one slot's term: a token that two slot leases named is a single term in two
+    # slots, and a generator claimed under a token that no slot lease ever named carries a term the
+    # lab never saw held. Both readings are problems, not merely unattributed ones.
+    for token, slots in sorted(token_slots.items()):
+        if len(slots) > 1:
+            s3_problems.append(f"owner token {token} was named by the leases of slots {sorted(slots)}")
+    attributed = 0
+    unattributed = 0
+    unseen_reported: set[tuple[str, str]] = set()
     for sample in ev.timeline:
         slot_leases = {int(r["slot"]): r for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and r.get("slot") is not None}
         for gname, gstate in (sample.get("generators") or {}).items():
-            owner = gstate.get("owner") or ""
-            slot = inferred.get(gname)
-            if slot is None and owner:
-                slot = _infer_slot_from_leases(owner, slot_leases)
-            if slot is None:
+            owner = str(gstate.get("owner") or "")
+            if not owner:
                 continue
+            slots = token_slots.get(owner)
+            slot = next(iter(slots)) if slots is not None and len(slots) == 1 else None
+            if slot is None:
+                unattributed += 1
+                if slots is None and (gname, owner) not in unseen_reported:
+                    unseen_reported.add((gname, owner))
+                    s3_problems.append(f"{sample['utc']}: generator {gname} carries owner token {owner}, which no slot lease named")
+                continue
+            attributed += 1
+            disabled_to_slot0 = allow_disable and slot == 0 and _scaleout_disabled_to_slot0(sample, slot_leases, owner)
+            want = expected_slots.get(gname)
+            if want is not None and slot != want and not (want >= 1 and disabled_to_slot0):
+                s3_problems.append(f"{sample['utc']}: generator {gname} (configured for slot {want}) carries slot {slot}'s owner token")
             if gname in gen_slot_seen and gen_slot_seen[gname] != slot:
-                if allow_disable and gen_slot_seen[gname] >= 1 and slot == 0 and _scaleout_disabled_to_slot0(sample, slot_leases, owner):
+                if gen_slot_seen[gname] >= 1 and disabled_to_slot0:
                     gen_slot_seen[gname] = 0
                 else:
                     s3_problems.append(f"{sample['utc']}: generator {gname} switched slot {gen_slot_seen[gname]} -> {slot}")
+                    gen_slot_seen[gname] = slot
             else:
                 gen_slot_seen[gname] = slot
-    s3 = verdict("S3", "Single-slot generator lineage", "FAIL" if s3_problems else "PASS",
-                 "; ".join(s3_problems[:5]), generator_slots=gen_slot_seen)
+    if s3_problems:
+        s3_status = "FAIL"
+    elif attributed == 0:
+        s3_status = "INCONCLUSIVE"
+    else:
+        s3_status = "PASS"
+    s3 = verdict("S3", "Single-slot generator lineage", s3_status,
+                 "; ".join(s3_problems[:5]) or ("" if attributed else "no generator epoch named an observed slot lease owner"),
+                 generator_slots=gen_slot_seen, attributed_samples=attributed, unattributed_samples=unattributed)
 
     # S4: Quota reservations cleaned up cleanly + concurrent race checks
     s4_problems: list[str] = []
@@ -1247,7 +1282,8 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
 
     # S6: Fault isolation across primary/workers/deps
     s6_problems: list[str] = []
-    if ev.expect.get("leader_loss") and not ev.expect.get("dual_loss") and isinstance(wanted_slot, int):
+    s6_applies = bool(ev.expect.get("leader_loss") and not ev.expect.get("dual_loss") and isinstance(wanted_slot, int))
+    if s6_applies:
         slot_gens_seen: dict[int, set[int]] = {}
         for sample in ev.timeline:
             for row in _scaleout_slot_leases(sample):
@@ -1264,16 +1300,23 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
                 ex_failovers = ((extra_rec.get("continuity") or {}).get("failovers")) or []
                 if len(slot_gens_seen.get(ex_slot, set())) <= 1 and ex_failovers:
                     s6_problems.append(f"healthy slot {ex_slot} test {str(extra_rec.get('id',''))[:8]} recorded spurious failover")
-    s6 = verdict("S6", "Loss isolation across primary/workers/deps", "FAIL" if s6_problems else "PASS", "; ".join(s6_problems[:5]))
+    if s6_applies:
+        s6 = verdict("S6", "Loss isolation across primary/workers/deps", "FAIL" if s6_problems else "PASS", "; ".join(s6_problems[:5]))
+    else:
+        s6 = verdict("S6", "Loss isolation across primary/workers/deps", "NA",
+                     "no single-slot controller loss with a watched slot in this scenario")
 
     # S7: Safe scale-in: retired slots & retiring controllers never host active/bound work or hold slots
     s7_problems: list[str] = []
+    s7_applies = False
     for sample in ev.timeline:
         so = sample.get("scaleout") or {}
         st = so.get("scale_state") or {}
         retired = set(_parse_slot_list(st.get("retired_slots")))
         retiring_id = str(st.get("retiring_instance_id") or "")
         retiring_holder = retiring_id.split("/", 1)[0] if retiring_id else ""
+        if retired or retiring_id:
+            s7_applies = True
         if retired:
             for row in (so.get("tests") or []):
                 if isinstance(row, dict) and int(row.get("slot") or 0) in retired:
@@ -1286,27 +1329,46 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
                 row_holder = str(row.get("holder") or row_owner.split("/", 1)[0])
                 if row_owner == retiring_id or (retiring_holder and row_holder == retiring_holder):
                     s7_problems.append(f"{sample['utc']}: retiring controller {retiring_id} still holds slot {row.get('slot')}")
-    s7 = verdict("S7", "Safe scale-in emptiness gate", "FAIL" if s7_problems else "PASS", "; ".join(s7_problems[:5]))
+    if s7_applies:
+        s7 = verdict("S7", "Safe scale-in emptiness gate", "FAIL" if s7_problems else "PASS", "; ".join(s7_problems[:5]))
+    else:
+        s7 = verdict("S7", "Safe scale-in emptiness gate", "NA", "no retired slot or retiring controller observed")
 
     # S8: Authenticated internal commands
     i3_so = _i3_scaleout_internal_auth(ev)
-    s8 = verdict("S8", "One-hop forwarding & authenticated internal commands",
-                 "PASS" if i3_so["status"] in ("PASS", "NA") else i3_so["status"], i3_so["detail"])
+    s8 = verdict("S8", "One-hop forwarding & authenticated internal commands", i3_so["status"], i3_so["detail"])
 
     # S9 & S10: Baseline equivalence & mixed-version trigger assertions
     s9_problems: list[str] = []
-    if s1_problems:
-        s9_problems.extend(s1_problems[:2])
-    if ev.expect.get("s9_baseline_verified"):
+    s9_applies = bool(ev.expect.get("s9_baseline_verified"))
+    if s9_applies:
+        if s1_problems:
+            s9_problems.extend(s1_problems[:2])
         s15_note = (ev.meta.get("notes") or {}).get("s15_disable_cycle")
         if not isinstance(s15_note, dict):
             s9_problems.append("missing s15_disable_cycle note verifying clean disable & baseline run")
         else:
             if not s15_note.get("refused_rc"):
                 s9_problems.append(f"scale-out disable while active was not refused cleanly: {s15_note}")
+            if not s15_note.get("refused_while_running_rc"):
+                s9_problems.append(f"scale-out disable while a worker ran a test was not refused: {s15_note}")
             if s15_note.get("baseline_final") not in ("COMPLETE", "COMPLETED"):
                 s9_problems.append(f"post-disable baseline test failed: {s15_note}")
-    s9 = verdict("S9", "Baseline equivalence when scale-out disabled", "FAIL" if s9_problems else "PASS", "; ".join(s9_problems[:5]))
+            disabled_at = s15_note.get("disabled_at")
+            if isinstance(disabled_at, (int, float)):
+                for sample in ev.timeline:
+                    if sample.get("t", 0) < disabled_at:
+                        continue
+                    live = [r for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and int(r.get("slot") or 0) >= 1
+                            and isinstance(r.get("expires_in"), (int, float)) and r["expires_in"] > 0]
+                    if live:
+                        s9_problems.append(f"{sample['utc']}: worker slot lease live after scale-out was disabled: "
+                                           f"slot {live[0].get('slot')} held by {live[0].get('holder')}")
+                        break
+    if s9_applies:
+        s9 = verdict("S9", "Baseline equivalence when scale-out disabled", "FAIL" if s9_problems else "PASS", "; ".join(s9_problems[:5]))
+    else:
+        s9 = verdict("S9", "Baseline equivalence when scale-out disabled", "NA", "scale-out is not disabled in this scenario")
     s10_problems: list[str] = []
     excluded_slot0 = ev.expect.get("forbidden_slot0_controller")
     if excluded_slot0:
@@ -1316,6 +1378,22 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
                     # Only disallowed while worker slots/tests exist (checked after migration/worker start)
                     if any(int(r.get("slot") or 0) >= 1 for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and r.get("slot") is not None):
                         s10_problems.append(f"{sample['utc']}: legacy controller {excluded_slot0} acquired slot 0 while worker slot was active")
+        # No generator accepts a new claim from the earlier build once a worker slot has been live:
+        # a generator's epoch file must never change to an owner token of that controller.
+        workers_seen = False
+        last_owner: dict[str, str] = {}
+        for sample in ev.timeline:
+            if any(isinstance(r, dict) and int(r.get("slot") or 0) >= 1 and isinstance(r.get("expires_in"), (int, float))
+                   and r["expires_in"] > 0 for r in _scaleout_slot_leases(sample)):
+                workers_seen = True
+            for gname, gstate in (sample.get("generators") or {}).items():
+                owner = str(gstate.get("owner") or "")
+                if not owner:
+                    continue
+                changed = owner != last_owner.get(gname)
+                last_owner[gname] = owner
+                if changed and workers_seen and owner.split("/", 1)[0] == excluded_slot0:
+                    s10_problems.append(f"{sample['utc']}: generator {gname} accepted a claim from earlier-build controller {excluded_slot0}")
         legacy_row0 = (ev.meta.get("notes") or {}).get("slot0_lease_with_legacy_running")
         if isinstance(legacy_row0, dict):
             expires_in = float(legacy_row0.get("expires_in", 1) or 0)
@@ -1324,7 +1402,10 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
                 s10_problems.append(f"S12 checked slot-0 lease before TTL expiry (expires_in={expires_in})")
             if legacy_holder == excluded_slot0:
                 s10_problems.append(f"legacy controller {excluded_slot0} held slot-0 lease at expiry probe")
-    s10 = verdict("S10", "Mixed-version non-slot-aware DB trigger guard", "FAIL" if s10_problems else "PASS", "; ".join(s10_problems[:5]))
+    if excluded_slot0:
+        s10 = verdict("S10", "Mixed-version non-slot-aware DB trigger guard", "FAIL" if s10_problems else "PASS", "; ".join(s10_problems[:5]))
+    else:
+        s10 = verdict("S10", "Mixed-version non-slot-aware DB trigger guard", "NA", "no earlier-build controller in this scenario")
 
     return [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10]
 
@@ -1537,7 +1618,7 @@ def check(ev: Evidence) -> dict:
     failed = [i["id"] for i in invariants if i["status"] == "FAIL"]
     conclusive = set(MUST_BE_CONCLUSIVE)
     if ev.expect.get("scaleout"):
-        conclusive.add("S1")
+        conclusive.update(("S1", "S3"))
     if ev.final_status() in ("COMPLETE", "COMPLETED"):
         conclusive.add("I6")  # a run reported complete must have an archive to compare
     unproven = [i["id"] for i in invariants if i["status"] == "INCONCLUSIVE" and i["id"] in conclusive]
