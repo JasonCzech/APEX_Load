@@ -6,8 +6,9 @@ Status: Phases 1–4, most of Phase 5 and remediation PRs R1–R3 are merged to 
 16 Medium new ones. Since then R4 to R6 (#539, #541, #542) and #543 are merged, and the fixes
 on `fix/scaleout-reaudit-remainders` are pending in a PR, including the owner decisions of
 2026-12-11 (peer TLS required in production, dedicated peer port by default). Section 6 of
-[review-2026-12-09.md](review-2026-12-09.md) gives the status of each finding. Phase 5
-qualification has not been re-run against current code: the HA lab scenarios and a real soak
+[review-2026-12-09.md](review-2026-12-09.md) gives the status of each finding. On
+2026-12-11 the 22 Compose-runnable multi-controller lab scenarios ran once against that branch
+and passed (section 6.2 of the review); repetitions, the Kubernetes scenarios and a real soak
 are still owed. Not ready for production use: keep `APEXLOAD_CONTROLLER_SCALE_OUT` off.
 Date: 2026-12-02; status revised 2026-12-11.
 Baseline: `origin/main` at `f478e6e06`. File and line references in section 2 are to that commit; the symbol
@@ -540,8 +541,9 @@ Two rules for the rest of Phase R, from what the re-audit found:
 About half met by #534 (see the table at the top of this section and the 2026-12-09 review).
 What remains, after Phase R:
 
-- Re-run all 24 scenarios, and the single-slot matrix, against the merged result, with more than
-  one repetition, and record which invariant each run demonstrates.
+- 22 of the 24 scenarios ran once on 2026-12-11 against `fix/scaleout-reaudit-remainders` and
+  passed. Still owed: more than one repetition, the single-slot matrix, and a record of which
+  invariant each run demonstrates.
 - Strengthen the 14 scenarios that assert less than section 12 states (3, 4, 5, 6, 7, 8, 11, 12,
   15, 16, 17, 19, 20, 22), and fix the checker rules that cannot fail.
 - Show the scale-in removal (scenario 8, invariant 7) on Kubernetes; the lab is Docker Compose.
