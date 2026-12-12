@@ -98,6 +98,15 @@ Cards already in the draft display **In draft**, and saving confirms the target
 draft in place with an **Open report builder** action (or **Add & open builder**
 from the dialog). A draft holds at most 40 blocks.
 
+On **Performance**, the Synchronized timeline and the Load impact heatmap share
+one tabbed card, below the SLA scoreboard and Latency distribution; each tab has
+its own **Add to report** control (the heatmap's adds the **Load impact** card).
+A box selected on the heatmap narrows the on-screen Latency distribution to the
+box's VUser range (shown as a **Heatmap selection** chip with **Clear heatmap
+selection**). That selection is not part of a captured view: a Latency
+distribution block added to a report uses the Filters rail's scope. **Choose
+graphs** on each tab lists only the graphs relevant to that tab.
+
 Open the builder directly from **Report draft** on the Run Results toolbar (which
 shows the current block count, for example **Report draft (3)**), from **Export
 report** › **Build a report**, or, as someone

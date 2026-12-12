@@ -192,6 +192,16 @@ vi.mock('./runReport/SynchronizedTimeline', () => ({
     </section>
   },
 }))
+// The heatmap tells the page which box was selected.
+vi.mock('./LoadImpactHeatmap', () => ({
+  default: ({ onCellInspect }: { onCellInspect?: (detail: unknown) => void }) => (
+    <section data-testid="heatmap">
+      <h3>Load impact</h3>
+      <button type="button" onClick={() => onCellInspect?.({ cellKey: 'p95:40-60', points: [], cell: { bucket: { id: '40-60', label: '40-60 VUsers', minVusers: 40, maxVusers: 60, exact: false, sampleCount: 5 } } })}>Select 40–60 box</button>
+      <button type="button" onClick={() => onCellInspect?.(null)}>Deselect box</button>
+    </section>
+  ),
+}))
 vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
 vi.mock('./runReport/RunReportDiagnostics', () => ({ default: ({ error, part }: { error?: string; part: string }) => <section data-testid={`diagnostics-${part}`} data-report-focus={part === 'network' ? 'network-diagnostics' : 'load-generators'}>{error || ''}</section> }))
 vi.mock('./runReport/BusinessKeyLookup', () => ({
@@ -1844,6 +1854,62 @@ describe('RunReportPage', () => {
       } finally {
         mocks.archiveModel.selectedArchiveAction = ''
       }
+    })
+
+    it('orders Performance as scoreboard, latency distribution, then the timeline and heatmap card', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const scoreboard = container.querySelector('[data-testid="scoreboard"]')!
+      const distribution = container.querySelector('[data-testid="distribution-scope"]')!
+      const card = container.querySelector('[data-testid="timeline-heatmap-card"]')!
+      const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(follows(scoreboard, distribution)).toBe(true)
+      expect(follows(distribution, card)).toBe(true)
+      expect(Array.from(card.querySelectorAll('[role="tab"]')).map(tab => tab.textContent)).toEqual(['Synchronized timeline', 'Load impact heatmap'])
+      expect(card.querySelector('[data-testid="timeline"]')).not.toBeNull()
+      // The heatmap is no longer a collapsed section under the scalability curve.
+      expect(container.querySelector('details#load-impact')).toBeNull()
+    })
+
+    it('narrows the latency distribution to the selected heatmap box and clears it', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.hasArchive = true
+      mocks.archiveModel.archiveReport = sectionReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(container.querySelector('[data-testid="heatmap-selection-chip"]')).toBeNull()
+      await act(async () => buttonByText(container, 'Load impact heatmap')!.click())
+      await act(async () => buttonByText(container, 'Select 40–60 box')!.click())
+      expect(container.querySelector('[data-testid="heatmap-selection-chip"]')?.textContent).toContain('40-60 VUsers')
+      expect(container.querySelector('[data-testid="heatmap-selection-chip"]')?.textContent).not.toContain('VUsers VUsers')
+      expect(container.querySelector('[data-testid="distribution-scope"]')?.textContent).toContain('40–60 VUsers')
+      expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ vusers_min: 40, vusers_max: 60 }), expect.anything())
+      expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain('Latency distribution above now shows 40-60 VUsers.')
+      // Clearing from the chip, or deselecting the box, restores the page's range.
+      await act(async () => buttonByText(container, 'Clear heatmap selection')!.click())
+      expect(container.querySelector('[data-testid="heatmap-selection-chip"]')).toBeNull()
+      expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.not.objectContaining({ vusers_min: 40 }), expect.anything())
+      await act(async () => buttonByText(container, 'Select 40–60 box')!.click())
+      await act(async () => buttonByText(container, 'Deselect box')!.click())
+      expect(container.querySelector('[data-testid="heatmap-selection-chip"]')).toBeNull()
+    })
+
+    it('keeps the heatmap tab open after a load-impact link leaves the address, and drops the selected box when Performance is left', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      mocks.archiveModel.hasArchive = true
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const tab = (name: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(item => item.textContent === name)!
+      expect(tab('Load impact heatmap').getAttribute('aria-selected')).toBe('true')
+      await act(async () => buttonByText(container, 'Select 40–60 box')!.click())
+      // The link is consumed (a row click navigates without a focus): the reader stays on the heatmap.
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(tab('Load impact heatmap').getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('[data-testid="heatmap-selection-chip"]')).not.toBeNull()
+      // Leaving Performance unmounts the heatmap and its box: the narrowing goes with it.
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(container.querySelector('[data-testid="heatmap-selection-chip"]')).toBeNull()
     })
 
     it('lands every insight link on a real element', async () => {

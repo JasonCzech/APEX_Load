@@ -45,7 +45,7 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
       'Percentiles come from mergeable DurationSketch sketches within 0.5% rank accuracy across distributed load generators.',
       'Click any transaction row in the SLA scoreboard to inspect all percentiles and archived samples in Details; the Events card in Where time goes filters to it.',
       'Technical request errors are counted in error rate and excluded from response-time SLA compliance percentages.',
-      'The scalability curve plots throughput and P95 per load stage with the knee and the SLA crossing; View as table opens the load impact table.',
+      'The scalability curve plots throughput and P95 per load stage with the knee and the SLA crossing; View as table opens the Load impact heatmap tab.',
     ],
     relatedLinks: [
       { label: 'Results catalog', href: '#/results' },
@@ -243,6 +243,8 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Use Time window to bracket steady-state holds or isolate a ramp step.',
       'The time axis shows elapsed time from the run start. Switch it to clock time to read your local time; hover and CSV export carry elapsed time and the UTC timestamp either way.',
       'The graphs, transaction scope and time window you choose are part of the address, so a reload or Copy link shows the same view.',
+      'Choose graphs lists only the graphs relevant to the tab you are on (Performance, Errors, Where time goes or Infrastructure).',
+      'On Performance this card has a second tab, Load impact heatmap.',
       'Click any root-cause marker below the lanes to jump directly to its hypothesis in Where time goes.',
     ],
   },
@@ -251,7 +253,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Concurrency scaling',
     title: 'Load impact matrix',
     summary:
-      'Buckets interval summaries by active VUser concurrency so you can see where latency, error rate, or resource saturation inflects as load climbs.',
+      'Buckets interval summaries by active VUser concurrency so you can see where latency, error rate, or resource saturation inflects as load climbs. Select a box to narrow the Latency distribution above to that box\u2019s VUser range; Clear heatmap selection restores it.',
   },
   'sla-scoreboard': {
     id: 'sla-scoreboard',
@@ -356,7 +358,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Performance',
     title: 'Latency distribution',
     summary:
-      'How latency is distributed (histogram or percentile curve, with P50, P95, P99 and the limit) and how it changed over the run (heatmap), for the selected transaction and time window.',
+      'How latency is distributed (histogram or percentile curve, with P50, P95, P99 and the limit) and how it changed over the run (heatmap), for the selected transaction and time window. Selecting a box on the Load impact heatmap narrows it to that box\u2019s VUser range.',
   },
   scalability: {
     id: 'scalability',
@@ -364,7 +366,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Scalability curve',
     summary:
       'Throughput and P95 per load stage against VUsers, with the knee (where added VUsers stop adding throughput) and the stage where P95 crossed its limit.',
-    points: ['Hollow markers are partial stages and do not count toward the knee. View as table opens the load impact table.'],
+    points: ['Hollow markers are partial stages and do not count toward the knee. View as table opens the Load impact heatmap tab.'],
   },
   'time-anatomy-stack': {
     id: 'time-anatomy-stack',

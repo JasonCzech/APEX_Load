@@ -257,6 +257,27 @@ export function timelineSeriesName(series: Pick<TimelineSeries, 'key' | 'name'>,
 
 export const DEFAULT_TIMELINE_GRAPHS = ['vusers', 'throughput', 'latency', 'errors']
 
+/** The report tab a timeline's graph picker belongs to. */
+export type TimelinePickerSection = 'performance' | 'errors' | 'time' | 'infrastructure'
+
+/** The graphs each tab's picker offers (graph ids from TIMELINE_GRAPHS). */
+const PICKER_GRAPHS: Record<TimelinePickerSection, readonly string[]> = {
+  performance: ['vusers', 'throughput', 'latency', 'errors', 'slaMisses', 'p50', 'p90', 'p95', 'p99', 'messaging'],
+  errors: ['errors', 'errorTypes', 'slaMisses'],
+  time: ['networkPhases', 'latency', 'p95'],
+  infrastructure: ['cpu', 'memory', 'network', 'disk', 'cpuPressure', 'containerCPU', 'containerMemory', 'diskBusy', 'gc', 'networkHealth', 'throttling', 'oom'],
+}
+
+/**
+ * The graphs a tab's picker offers: the tab's own, plus any already shown (a
+ * link or saved view may carry one from another tab, and it must stay
+ * removable).
+ */
+export function timelineGraphsForSection(section: TimelinePickerSection, shown: ReadonlySet<string> = new Set()): TimelineGraph[] {
+  const own = new Set(PICKER_GRAPHS[section])
+  return TIMELINE_GRAPHS.filter(graph => own.has(graph.id) || shown.has(graph.id))
+}
+
 /** The graphs a section's timeline opens with (its `defaultGraphs`). */
 export function timelineGraphsDefaultIn(section: TimelineGraphSection): string[] {
   return TIMELINE_GRAPHS.filter(graph => graph.defaultIn?.includes(section)).map(graph => graph.id)

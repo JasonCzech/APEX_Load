@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import type { MetricsHistoryPoint } from '../../types'
 import { transactionChartSeriesKey } from '../transactionChartSeries'
-import { DEFAULT_TIMELINE_GRAPHS, graphHasData, graphSupportsTransactions, TIMELINE_GRAPHS, timelineGraphsDefaultIn, timelineMetricKeys } from './timelineGraphModel'
+import { DEFAULT_TIMELINE_GRAPHS, graphHasData, graphSupportsTransactions, TIMELINE_GRAPHS, timelineGraphsDefaultIn, timelineGraphsForSection, timelineMetricKeys, type TimelinePickerSection } from './timelineGraphModel'
+
+describe('timeline picker sections', () => {
+  const sections: TimelinePickerSection[] = ['performance', 'errors', 'time', 'infrastructure']
+
+  it('offers each tab its own graphs, all of them real catalog graphs', () => {
+    const ids = (section: TimelinePickerSection, shown?: string[]) => timelineGraphsForSection(section, new Set(shown)).map(graph => graph.id)
+    expect(ids('performance')).toEqual(['vusers', 'throughput', 'latency', 'errors', 'slaMisses', 'p50', 'p90', 'p95', 'p99', 'messaging'])
+    expect(ids('errors')).toEqual(['errors', 'slaMisses', 'errorTypes'])
+    expect(ids('time')).toEqual(['latency', 'p95', 'networkPhases'])
+    expect(ids('infrastructure')).toEqual(['cpu', 'memory', 'network', 'disk', 'cpuPressure', 'containerCPU', 'containerMemory', 'diskBusy', 'gc', 'networkHealth', 'throttling', 'oom'])
+    for (const section of sections) expect(ids(section).length).toBeGreaterThan(0)
+  })
+
+  it('keeps a graph that is already shown, wherever it comes from, and gives each tab\'s defaults a place', () => {
+    expect(timelineGraphsForSection('errors', new Set(['cpu'])).map(graph => graph.id)).toContain('cpu')
+    expect(timelineGraphsDefaultIn('time').every(id => timelineGraphsForSection('time').some(graph => graph.id === id))).toBe(true)
+    for (const id of ['errorTypes', 'errors']) expect(timelineGraphsForSection('errors').some(graph => graph.id === id)).toBe(true)
+    for (const id of ['cpu', 'memory', 'network', 'disk', 'gc']) expect(timelineGraphsForSection('infrastructure').some(graph => graph.id === id)).toBe(true)
+  })
+})
 
 describe('timeline graph catalog', () => {
   it('has unique IDs and valid defaults', () => {

@@ -120,6 +120,39 @@ describe('SynchronizedTimeline', () => {
     expect(lanes()).toEqual(['vusers', 'networkPhases'])
   })
 
+  it('offers only the tab\'s graphs in the picker, and keeps a graph already shown from another tab', async () => {
+    const data = [phasePoint(0, { txDnsMs: 2, txServerMs: 400 }), phasePoint(1, { txDnsMs: 3, txServerMs: 420 })]
+    const options = () => Array.from(container.querySelectorAll<HTMLInputElement>('.run-report-timeline-option input')).map(input => input.getAttribute('aria-label'))
+    const openPicker = async () => act(async () => Array.from(container.querySelectorAll('button')).find(item => item.textContent?.startsWith('Graphs'))!.click())
+
+    await act(async () => root.render(<SynchronizedTimeline key="infra" data={data} defaultGraphs={['cpu']} pickerSection="infrastructure" />))
+    await openPicker()
+    expect(options()).toContain('CPU Usage')
+    expect(options()).toContain('GC Pause')
+    expect(options()).not.toContain('VUsers')
+    expect(options()).not.toContain('Response time')
+    expect(Array.from(container.querySelectorAll('.run-report-timeline-catalog legend')).map(legend => legend.textContent)).toEqual(['Resources', 'Diagnostics'])
+
+    await act(async () => root.render(<SynchronizedTimeline key="errors" data={data} defaultGraphs={['errorTypes']} pickerSection="errors" />))
+    await openPicker()
+    expect(options()).toEqual(['Error rate', 'SLA Misses', 'Error Breakdown'])
+
+    await act(async () => root.render(<SynchronizedTimeline key="time" data={data} defaultGraphs={['networkPhases']} pickerSection="time" />))
+    await openPicker()
+    expect(options()).toEqual(['Response time', 'P95 response time', 'Network Timing'])
+
+    // A graph already shown (a link carried it) stays listed so it can be removed.
+    await act(async () => root.render(<SynchronizedTimeline key="carried" data={data} defaultGraphs={['networkPhases', 'cpu']} pickerSection="time" />))
+    await openPicker()
+    expect(options()).toContain('CPU Usage')
+
+    // Without a section, every graph is offered.
+    await act(async () => root.render(<SynchronizedTimeline key="all" data={data} defaultGraphs={['networkPhases']} />))
+    await openPicker()
+    expect(options()).toContain('VUsers')
+    expect(options()).toContain('CPU Usage')
+  })
+
   it('draws a stacked lane as stacked areas, unsplit last, with gaps for intervals without phase data', async () => {
     const data = [
       phasePoint(0, { txDnsMs: 2, txConnectMs: 78, txTlsMs: 83, txServerMs: 465, txDownloadMs: 12 }),
