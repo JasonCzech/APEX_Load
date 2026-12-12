@@ -17,7 +17,34 @@ type generatorScaleLimitCache struct {
 	namespace, workload string
 	value               kubeops.StatefulSetAutoscalingLimit
 	expiresAt           time.Time
+	err                 error
 	inFlight            chan struct{}
+}
+
+// cachedGeneratorScaleLimitError reports the failure the cached scale-limit
+// read recorded, while that failure is still the cached answer.
+func (s *Server) cachedGeneratorScaleLimitError() error {
+	if s == nil {
+		return nil
+	}
+	ns, name := s.generatorScaleLimitKey()
+	s.kubeScaleLimitMu.Lock()
+	defer s.kubeScaleLimitMu.Unlock()
+	cached := s.kubeScaleLimitCache
+	if cached.err == nil || cached.namespace != ns || cached.workload != name || !time.Now().Before(cached.expiresAt) {
+		return nil
+	}
+	return cached.err
+}
+
+// generatorScaleLimitKey names the StatefulSet whose autoscaler bounds this
+// replica's generator inventory reads.
+func (s *Server) generatorScaleLimitKey() (namespace, workload string) {
+	slot := 0
+	if s.scaleOutEnabled && s.runner != nil && s.isExecutionLeader() {
+		slot = s.runner.runnerExecutionSlot()
+	}
+	return s.k8sRestart.Namespace, s.generatorStatefulSetForSlot(slot)
 }
 
 // Cache success and unknown results; concurrent inventory requests share one
@@ -30,11 +57,7 @@ func (s *Server) cachedGeneratorScaleLimit(ctx context.Context) kubeops.Stateful
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	slot := 0
-	if s.scaleOutEnabled && s.runner != nil && s.isExecutionLeader() {
-		slot = s.runner.runnerExecutionSlot()
-	}
-	ns, name := s.k8sRestart.Namespace, s.generatorStatefulSetForSlot(slot)
+	ns, name := s.generatorScaleLimitKey()
 	for {
 		s.kubeScaleLimitMu.Lock()
 		cached := s.kubeScaleLimitCache
@@ -54,25 +77,45 @@ func (s *Server) cachedGeneratorScaleLimit(ctx context.Context) kubeops.Stateful
 		wait := make(chan struct{})
 		s.kubeScaleLimitCache.inFlight = wait
 		s.kubeScaleLimitMu.Unlock()
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-		value, err := reader.StatefulSetAutoscalingLimit(probe, ns, name)
-		cancel()
-		ttl := generatorPodInventoryCacheTTL
-		if err != nil {
-			value = kubeops.StatefulSetAutoscalingLimit{}
-			ttl = generatorPodInventoryFailureCacheTTL
+		return s.probeGeneratorScaleLimit(ctx, reader, ns, name, wait)
+	}
+}
+
+// probeGeneratorScaleLimit runs the one in-flight read and always releases
+// wait, even if the reader panics (a recovered panic must not leave every
+// later inventory read blocked on a probe that will never finish).
+func (s *Server) probeGeneratorScaleLimit(ctx context.Context, reader generatorScaleLimitReader, ns, name string, wait chan struct{}) (value kubeops.StatefulSetAutoscalingLimit) {
+	recorded := false
+	defer func() {
+		if recorded {
+			return
 		}
 		s.kubeScaleLimitMu.Lock()
-		// A caller cancellation is not evidence that the Kubernetes API failed.
-		if ctx.Err() == nil {
-			s.kubeScaleLimitCache = generatorScaleLimitCache{namespace: ns, workload: name, value: value, expiresAt: time.Now().Add(ttl)}
-		} else {
+		if s.kubeScaleLimitCache.inFlight == wait {
 			s.kubeScaleLimitCache.inFlight = nil
 		}
 		close(wait)
 		s.kubeScaleLimitMu.Unlock()
-		return value
+	}()
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	value, err := reader.StatefulSetAutoscalingLimit(probe, ns, name)
+	cancel()
+	ttl := generatorPodInventoryCacheTTL
+	if err != nil {
+		value = kubeops.StatefulSetAutoscalingLimit{}
+		ttl = generatorPodInventoryFailureCacheTTL
 	}
+	s.kubeScaleLimitMu.Lock()
+	// A caller cancellation is not evidence that the Kubernetes API failed.
+	if ctx.Err() == nil {
+		s.kubeScaleLimitCache = generatorScaleLimitCache{namespace: ns, workload: name, value: value, expiresAt: time.Now().Add(ttl), err: err}
+	} else {
+		s.kubeScaleLimitCache.inFlight = nil
+	}
+	recorded = true
+	close(wait)
+	s.kubeScaleLimitMu.Unlock()
+	return value
 }
 
 func attachGeneratorScaleLimit(placement *GeneratorPodPlacement, pods []KubePodRef, limit kubeops.StatefulSetAutoscalingLimit) {

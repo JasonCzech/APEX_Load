@@ -35,6 +35,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/secretstore"
 	"github.com/jasonczech/apexload/pkg/storage"
 	"github.com/jasonczech/apexload/pkg/telemetry"
+	"golang.org/x/sync/singleflight"
 )
 
 //go:embed static
@@ -324,39 +325,47 @@ type Server struct {
 	archiveReadinessMu                sync.Mutex
 	archiveReadiness                  archiveReadinessProbeState
 	archiveReadinessProbe             func() SystemReadinessCheck
-	restartMu                         sync.Mutex
-	restartInFlight                   map[string]struct{}
-	testNotesArchiveMu                sync.Mutex
-	testNotesArchiveLocks             map[string]*sync.Mutex
-	metricsAddr                       string
-	metricsToken                      string
-	metricsServerMu                   sync.Mutex
-	metricsServer                     *http.Server
-	metricsServerStopped              bool
-	metricsBoundAddr                  string
-	peerListenAddr                    string
-	peerServer                        *http.Server
-	peerGate                          *startupGateListener
-	peerServerStopped                 bool
-	peerBoundAddr                     string
-	desktopMode                       bool
-	desktopCapability                 string
-	desktopLocalSessionToken          string
-	desktopBootstrapMu                sync.Mutex
-	desktopBootstrapNonces            map[string]desktopBrowserBootstrap
-	desktopBrowserCapabilities        map[string]desktopBrowserCapability
-	desktopBrowserDownloads           map[string]desktopBrowserDownloadGrant
-	desktopOIDCStates                 map[string]desktopOIDCStateGrant
-	desktopGitHubStates               map[string]desktopGitHubStateGrant
-	bridgeMode                        bool
-	recordingRuntime                  *recordbridge.Bridge
-	desktopAppData                    string
-	desktopLogPath                    string
-	importAssetDir                    string
-	brunoImportMu                     sync.Mutex
-	brunoImportSessions               map[string]*brunoImportSession
-	brunoArtifactMu                   sync.Mutex
-	brunoArtifacts                    *importartifact.EncryptedStore
+	// generatorInventoryRefreshes coalesces on-demand inventory refreshes.
+	generatorInventoryRefreshes singleflight.Group
+	// objectStoreReadinessProbe replaces the object archive store reachability
+	// probe in tests (nil = probeArchiveObjectStore).
+	objectStoreReadinessProbe  func(context.Context) error
+	objectStoreReadinessMu     sync.Mutex
+	objectStoreReadinessAt     time.Time
+	objectStoreReadinessErr    error
+	restartMu                  sync.Mutex
+	restartInFlight            map[string]struct{}
+	testNotesArchiveMu         sync.Mutex
+	testNotesArchiveLocks      map[string]*sync.Mutex
+	metricsAddr                string
+	metricsToken               string
+	metricsServerMu            sync.Mutex
+	metricsServer              *http.Server
+	metricsServerStopped       bool
+	metricsBoundAddr           string
+	peerListenAddr             string
+	peerServer                 *http.Server
+	peerGate                   *startupGateListener
+	peerServerStopped          bool
+	peerBoundAddr              string
+	desktopMode                bool
+	desktopCapability          string
+	desktopLocalSessionToken   string
+	desktopBootstrapMu         sync.Mutex
+	desktopBootstrapNonces     map[string]desktopBrowserBootstrap
+	desktopBrowserCapabilities map[string]desktopBrowserCapability
+	desktopBrowserDownloads    map[string]desktopBrowserDownloadGrant
+	desktopOIDCStates          map[string]desktopOIDCStateGrant
+	desktopGitHubStates        map[string]desktopGitHubStateGrant
+	bridgeMode                 bool
+	recordingRuntime           *recordbridge.Bridge
+	desktopAppData             string
+	desktopLogPath             string
+	importAssetDir             string
+	brunoImportMu              sync.Mutex
+	brunoImportSessions        map[string]*brunoImportSession
+	brunoArtifactMu            sync.Mutex
+	brunoArtifacts             *importartifact.EncryptedStore
 	// brunoArtifactKeyCustody records which envelope key actually opened the
 	// store. Without it, caching the store would make every later custody
 	// report claim operator-managed custody regardless of the key in use.
@@ -1052,6 +1061,28 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.boundSlotCandidateProvider = s.listSlotPlacementCandidatesForBoundSlot
 	runner.scaleOutDemandHook = s.noteScaleOutDemand
 	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
+	runner.scaleLimitReadErrFn = s.cachedGeneratorScaleLimitError
+	runner.refreshGeneratorInventoryFn = func(ctx context.Context) {
+		// Starts released together share one fleet-wide probe; a waiter whose
+		// context ends stops waiting without cancelling the shared probe.
+		result := s.generatorInventoryRefreshes.DoChan("refresh", func() (any, error) {
+			// singleflight re-raises a panic in its own goroutine, where nothing
+			// can recover it; contain it here as the cadence refresh does.
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("on-demand generator inventory refresh panicked", "panic", r)
+				}
+			}()
+			probe, cancel := context.WithTimeout(context.Background(), generatorInventoryRefreshTimeout)
+			defer cancel()
+			s.systemInventory(probe)
+			return nil, nil
+		})
+		select {
+		case <-result:
+		case <-ctx.Done():
+		}
+	}
 	runner.peerCommandCaller = s.postInternalPeerCommand
 	if hub != nil {
 		runner.fanoutStateChanged = func() {

@@ -116,6 +116,16 @@ const (
 	notExecutionLeaderRetryAfterSeconds = 1
 )
 
+// closeConnectionOnNonLeader asks the client to drop its connection after a
+// non-leader refusal. A keep-alive connection through the active Service stays
+// with the pod it was opened to: when a crashed leader restarts in place it
+// keeps receiving that client's requests and refusing them, although the
+// EndpointSlice already names the successor (local certification test T14: a
+// minute of 503s). A new connection is routed to the current endpoint.
+func closeConnectionOnNonLeader(w http.ResponseWriter) {
+	w.Header().Set("Connection", "close")
+}
+
 // writeNotExecutionLeader answers a request this replica refuses because it
 // is not the admitted execution leader (HA-11): 503 with Retry-After and code
 // not_execution_leader, so a client can tell it from a server fault, plus
@@ -127,9 +137,31 @@ const (
 // can also happen on the leader) is logged at INFO, scrubbed, under the
 // request's ref, so the client's generic answer can be traced; otherwise the
 // line is DEBUG.
+// plainNotExecutionLeaderCause reports whether cause says only that this
+// controller does not lead: nil, errNotExecutionLeader (or an error with its
+// text), or a join of such errors. Anything wrapping it with more detail is a
+// fenced refusal, which the leader itself can give.
+func plainNotExecutionLeaderCause(cause error) bool {
+	if cause == nil || cause == errNotExecutionLeader || cause.Error() == errNotExecutionLeader.Error() {
+		return true
+	}
+	joined, ok := cause.(interface{ Unwrap() []error })
+	if !ok {
+		return false
+	}
+	parts := joined.Unwrap()
+	for _, part := range parts {
+		if part != nil && !plainNotExecutionLeaderCause(part) {
+			return false
+		}
+	}
+	return len(parts) > 0
+}
+
 func writeNotExecutionLeader(w http.ResponseWriter, testID string, cause error) {
 	ref := errorReferenceFor(w)
-	if cause != nil && cause.Error() != errNotExecutionLeader.Error() {
+	plain := plainNotExecutionLeaderCause(cause)
+	if !plain {
 		slog.Info("refused a request only the execution leader serves", "ref", ref, "code", notExecutionLeaderCode,
 			"detail", scrub.Value(cause.Error(), scrub.Policy{}))
 	} else {
@@ -137,6 +169,11 @@ func writeNotExecutionLeader(w http.ResponseWriter, testID string, cause error) 
 			"ref", ref, "code", notExecutionLeaderCode)
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(notExecutionLeaderRetryAfterSeconds))
+	if plain {
+		// A fenced write the leader itself refuses keeps its connection: the
+		// client is already talking to the right replica.
+		closeConnectionOnNonLeader(w)
+	}
 	body := map[string]string{"error": notExecutionLeaderMessage, "code": notExecutionLeaderCode}
 	if testID != "" {
 		body["test_id"] = testID

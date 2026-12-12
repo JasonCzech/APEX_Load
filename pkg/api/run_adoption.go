@@ -2229,8 +2229,10 @@ func (tr *TestRunner) failResumedAdoptedRunWithStopProof(b *distributedExecution
 
 func adoptedRunStopUncertaintyMessage(resume *adoptedRunResume, stopErr error) string {
 	message := "controller failover: pending " + resume.finishStatus + " cleanup proof: "
-	if resume.finishMessage != "" {
-		message += scrub.Value(resume.finishMessage, scrub.Policy{}) + "; "
+	// An earlier failover's reason may itself be only a pending-proof marker;
+	// carry its substance, not a second marker.
+	if finish := strings.TrimLeft(withoutPendingProofPrefixes(resume.finishMessage), "; "); finish != "" {
+		message += scrub.Value(finish, scrub.Policy{}) + "; "
 	}
 	message += scrub.Value(stopErr.Error(), scrub.Policy{})
 	return boundedtext.TruncateUTF8(message, maxAdoptedRunStopErrorBytes)

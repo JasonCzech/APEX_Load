@@ -12,6 +12,24 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
+// archiveFinalizeRetryMaxDelay caps the backoff of a run's archive
+// publication retry. Publication fails for as long as the object store is
+// unreachable; a one-second ceiling turned each such run into a steady upload
+// attempt, warning and database write every second (local certification test
+// T21: 243 attempts in a five-minute outage). The archive finalization outbox
+// sweep (archiveFinalizationRetryInterval) is the durable backstop.
+const archiveFinalizeRetryMaxDelay = 30 * time.Second
+
+// terminalRetryMaxDelay is the backoff ceiling for one kind of terminal
+// transition. State transitions keep the short execution-plan ceiling: the run's
+// visible outcome waits on them.
+func terminalRetryMaxDelay(transition string) time.Duration {
+	if transition == "archive_finalize" {
+		return archiveFinalizeRetryMaxDelay
+	}
+	return executionPlanRetryMaxDelay
+}
+
 // enqueueTerminalRetry keeps a single reconciliation worker per test. The
 // operation must be idempotent and re-check current in-memory state before
 // applying side effects; completeTestRun, failTestBeforeRun, and the scheduled
@@ -71,7 +89,7 @@ func (tr *TestRunner) enqueueTerminalRetryForTermsWithOnStop(
 					return
 				}
 			}
-			delay = min(delay*2, executionPlanRetryMaxDelay)
+			delay = min(delay*2, terminalRetryMaxDelay(transition))
 		}
 		if onAbortedRetry != nil {
 			onAbortedRetry()
