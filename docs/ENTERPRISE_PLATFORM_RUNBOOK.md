@@ -2293,6 +2293,16 @@ Secret stays as it is. Two things change:
   port to `:8090`. The previous release's `*-scaleout` overlays and Helm
   chart already set `:8090`.
 
+The previous release also misreads a sender's controller ID that contains
+`/` (the default, `<hostname>/<uuid>`, when `APEXLOAD_CONTROLLER_ID` is not
+set): it refuses internal commands from a controller of this release that
+holds a worker slot (`403`, logged as "internal peer command rejected …
+sender execution lease term has ended or been superseded"). Over plain HTTP
+the other direction works, so with an old primary and new workers, starts on
+worker slots still run, but the workers' wake-ups to the primary (for
+example `promotion-wake`) are lost, and a queued test may start late. This
+is one more reason to drain to one slot before the roll (step 2).
+
 Steps:
 
 1. Put peer TLS, or the mesh attestation, in place before the roll:
