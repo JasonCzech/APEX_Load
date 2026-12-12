@@ -121,13 +121,18 @@ controller:
       maxReplicaCount: null
       prometheusServerAddress: ""
     # Out-of-band Secret required when controller.scaleOut.enabled=true (key
-    # defaults to peer.key with a 32-byte key or a peer key ring JSON
-    # {"active": ..., "previous": ...}). The chart does not generate it, so
+    # defaults to peer.key with a key of at least 32 bytes, raw or base64, or
+    # a peer key ring JSON {"active": ..., "previous": ...}). The chart does not generate it, so
     # every controller replica reads the same key ring. Controllers hot-reload
     # the file, so keys rotate without a restart: see "Peer key rotation" in
     # docs/ENTERPRISE_PLATFORM_RUNBOOK.md.
     peerSecretName: apexload-controller-peer
     peerSecretKey: peer.key
+    # Scheme peers dial (APEXLOAD_CONTROLLER_PEER_SCHEME). Leave empty: with
+    # peerListenerTLSSecretName or peerTLSSecretName set the chart renders
+    # https ("http" fails rendering), and a controller also dials https
+    # whenever a peer CA or peerTLSServerName is set. Without TLS (the chart
+    # allows that only with peerMeshMTLS) the controller default is http.
     peerScheme: ""
     # Peer transport security (SO-36). The chart runs controllers with
     # APEXLOAD_ENV=production, where scale-out requires TLS on the peer hop:
@@ -168,9 +173,10 @@ controller:
     peerMeshMTLS: false
     # Dedicated controller-to-controller port (APEXLOAD_CONTROLLER_PEER_ADDR).
     # Internal commands and forwarded requests travel only on this port, which
-    # no Service exposes and the NetworkPolicy opens only to controller pods;
-    # the API port refuses /internal/ and ignores peer headers. Must differ
-    # from the controller.addr port and 9091 (metrics).
+    # no Service exposes and the NetworkPolicy opens only to controller pods.
+    # The API port answers 404 to /internal/ paths and 421 to any other
+    # request that carries peer headers. Must differ from the controller.addr
+    # port and 9091 (metrics).
     peerPort: 8090
   # Startup probe on /api/v1/system/health (the liveness endpoint). Until it
   # succeeds, Kubernetes runs neither the liveness nor the readiness probe.

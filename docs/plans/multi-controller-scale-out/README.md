@@ -671,19 +671,26 @@ other programs.
 | Q9 | A test waiting in the queue stays bound to its slot (P8), for example while a shakeout awaits review. Should a draining slot wait for it, or is the placement epoch needed in this program? | Resolved: Draining slots wait for bound queued tests (`SHAKEOUT_REVIEW`, stamped `QUEUED`/`PENDING`) unless canceled, deleted, or recreated. |
 | Q10 | What may a worker's run do while the primary is failing over and no quota decision is available? | Resolved: Ramps and goal control run inside admission ceiling reservations; manual scale-up or resume beyond the held reservation returns retryable `503` (`Retry-After: 2`, `code: "primary_controller_unavailable"`). |
 
-Implementation deviations from these decisions, found on 2026-12-06 and 2026-12-09:
+Implementation deviations from these decisions, found on 2026-12-06 and 2026-12-09. All are
+fixed as of 2026-12-12; section 6 of the 2026-12-09 review gives the status of each finding.
 
 - **Q2:** the deletion-cost annotation is never read back, the gate ignores other not-ready pods,
-  and surplus detection counts surge and evicted pods (SO-13, SO-46).
+  and surplus detection counts surge and evicted pods (SO-13, SO-46). Fixed in #542 and on
+  `fix/scaleout-reaudit-remainders`.
 - **Q3:** slot 0 is never fast-forwarded in the rebind transaction; since #534 a term rotation
   does it afterwards, which is unsafe between live slots (SO-55, SO-57). Rebinding is refused
-  while either slot is held (SO-20).
+  while either slot is held (SO-20). Fixed in #541, #543 and on `fix/scaleout-reaudit-remainders`;
+  moving a pool back to a busy slot 0 stays refused by owner decision (2026-12-11).
 - **Q5:** a watchdog now clears fan-out health, so the per-test stream falls back to forwarding.
-  The shared WebSocket answers 503 on every controller during a Redis outage (SO-17).
-- **Q7:** the envelope is now `apexload-peer-v3`. A response is signed with the responder's
-  active key, so a staggered rotation makes requests run and still report 503 (SO-59).
+  The shared WebSocket answered 503 on every controller during a Redis outage (SO-17). Fixed in
+  #543: it stays open and degrades. The resync after a fan-out gap is on
+  `fix/scaleout-reaudit-remainders`.
+- **Q7:** the envelope was `apexload-peer-v3`, and a response was signed with the responder's
+  active key, so a staggered rotation made requests run and still report 503 (SO-59). Fixed in
+  #543; the envelope is now `apexload-peer-v4`.
 - **Q10:** ramps and goal control run inside the admission reservation as decided, but the
-  fallback ceiling formula still reads traffic-profile fields that are never serialized (SO-14).
+  fallback ceiling formula read traffic-profile fields that are never serialized (SO-14). Fixed
+  in #539 and on `fix/scaleout-reaudit-remainders` (migration 117).
 
 ## 12. Qualification scenarios
 
