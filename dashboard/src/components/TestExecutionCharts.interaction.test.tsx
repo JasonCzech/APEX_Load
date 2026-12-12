@@ -1411,7 +1411,7 @@ describe('TestExecutionCharts context menu', () => {
     expect(chartTitles()).toContain('ART Under Load')
     expect(chartTitles()).toContain('TPS Under Load')
     expect(chartTitles()).toContain('Error rate Under Load')
-    expect(chartTitles()).toContain('Load Impact Heatmap')
+    expect(chartTitles()).toContain('Load impact heatmap')
     expect(chartTitles()).not.toContain('P Values Under Load')
     expect(chartTitles()).not.toContain('P99 Under Load')
     expect(artUnderLoad()?.querySelector('[data-testid="mock-x-axis"]')?.getAttribute('data-label')).toBe('')
@@ -1579,7 +1579,7 @@ describe('TestExecutionCharts context menu', () => {
     expect(cardLabels()).toContain('Show Response Time (ms)')
     expect(cardLabels()).toContain('Show P95 Response Time (ms)')
     expect(cardLabels()).not.toContain('Show ART Under Load')
-    expect(cardLabels()).not.toContain('Show Load Impact Heatmap')
+    expect(cardLabels()).not.toContain('Show Load impact heatmap')
     expect(cardLabels()).not.toContain('Show CPU Usage — Fleet (%)')
     expect(container.querySelector('.charts-config-panel-section span')?.textContent).toBe('Add or remove live metrics graph cards')
 
@@ -1591,7 +1591,7 @@ describe('TestExecutionCharts context menu', () => {
     // Switching pages re-scopes the list, and hidden cards stay listed so they
     // can be switched back on.
     expect(cardLabels()).toContain('Show ART Under Load')
-    expect(cardLabels()).toContain('Show Load Impact Heatmap')
+    expect(cardLabels()).toContain('Show Load impact heatmap')
     expect(cardLabels()).toContain('Show P Values Under Load')
     expect(cardLabels()).not.toContain('Show Response Time (ms)')
     expect(cardLabels()).not.toContain('Show P95 Response Time (ms)')
@@ -1649,7 +1649,7 @@ describe('TestExecutionCharts context menu', () => {
       underLoadTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(chartTitles()).toContain('Load Impact Heatmap')
+    expect(chartTitles()).toContain('Load impact heatmap')
     const heatmapCard = container.querySelector('.load-impact-card.load-impact-card-graph')
     expect(heatmapCard).not.toBeNull()
     expect(heatmapCard?.className).toContain('load-impact-graph-card-span-2')
@@ -1658,14 +1658,14 @@ describe('TestExecutionCharts context menu', () => {
       buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const heatmapToggle = container.querySelector<HTMLInputElement>('input[aria-label="Show Load Impact Heatmap"]')
+    const heatmapToggle = container.querySelector<HTMLInputElement>('input[aria-label="Show Load impact heatmap"]')
     expect(heatmapToggle?.checked).toBe(true)
 
     await act(async () => {
       heatmapToggle?.click()
     })
 
-    expect(chartTitles()).not.toContain('Load Impact Heatmap')
+    expect(chartTitles()).not.toContain('Load impact heatmap')
     expect(window.localStorage.getItem('apexload.execution.hiddenCharts')).toContain('load_impact_heatmap')
   })
 
@@ -1821,12 +1821,12 @@ describe('TestExecutionCharts context menu', () => {
     await renderUnderLoadMode('graphs')
 
     expect(chartTitles()).toContain('ART Under Load')
-    expect(chartTitles()).not.toContain('Load Impact Heatmap')
+    expect(chartTitles()).not.toContain('Load impact heatmap')
     expect(container.querySelector('.load-impact-card.load-impact-map-mode')).toBeNull()
 
     await renderUnderLoadMode('heatmap')
 
-    expect(chartTitles()).toEqual(['Load Impact Heatmap'])
+    expect(chartTitles()).toEqual(['Load impact heatmap'])
     const heatmapCard = container.querySelector('.load-impact-card.load-impact-map-mode')
     expect(heatmapCard).not.toBeNull()
     expect(heatmapCard?.className).toContain('load-impact-graph-card-span-3')

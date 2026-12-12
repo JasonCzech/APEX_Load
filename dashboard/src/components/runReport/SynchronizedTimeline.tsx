@@ -42,7 +42,9 @@ import {
   TIMELINE_GRAPHS,
   timelineLaneCounts,
   timelineMetricKeys,
+  timelineGraphsForSection,
   type TimelineGraph,
+  type TimelinePickerSection,
 } from './timelineGraphModel'
 
 import { nearestTimelineTick, sampleTimeline, timelineTimeBounds, timelineTimeWindow } from './timelineSampling'
@@ -101,6 +103,8 @@ interface Props {
    * run recorded them.
    */
   defaultGraphs?: readonly string[]
+  /** The report tab this timeline is on: its graph picker offers only that tab's graphs (graphs already shown stay listed). Without it, every graph is offered. */
+  pickerSection?: TimelinePickerSection
   /** Hover is shared between charts with the same id; every timeline shares 'metrics' unless told otherwise. */
   syncId?: string
   /**
@@ -566,6 +570,7 @@ export default function SynchronizedTimeline({
   viewState,
   onViewStateChange,
   defaultGraphs: defaultGraphsProp,
+  pickerSection,
   syncId = 'metrics',
   countBasis,
   breachWindows: serverWindows,
@@ -682,7 +687,7 @@ export default function SynchronizedTimeline({
   const filteredTransactions = transactionNames.filter((name) =>
     name.toLocaleLowerCase().includes(transactionSearch.trim().toLocaleLowerCase()),
   )
-  const filteredGraphs = TIMELINE_GRAPHS.filter((graph) =>
+  const filteredGraphs = (pickerSection ? timelineGraphsForSection(pickerSection, visibleLanes) : TIMELINE_GRAPHS).filter((graph) =>
     `${graph.title} ${graph.group} ${graph.series.map((series) => series.name).join(' ')}`
       .toLocaleLowerCase()
       .includes(graphSearch.trim().toLocaleLowerCase()),

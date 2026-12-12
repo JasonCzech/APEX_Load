@@ -400,7 +400,7 @@ export const chartConfigs: ChartConfig[] = [
 
 export const loadImpactHeatmapChart: ChartConfig = {
   id: LOAD_IMPACT_HEATMAP_CHART_ID,
-  title: 'Load Impact Heatmap',
+  title: 'Load impact heatmap',
   type: 'load-impact-heatmap',
 }
 

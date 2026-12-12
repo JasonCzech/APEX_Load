@@ -73,16 +73,48 @@ the page showed them. A server section carries no such line: it is the archive.
 
 ## Building a report
 
-**Add to report** sits on every card that has data in the run. It appends the
-card, with its current view (time window, selected transactions, graphs, sort,
-filter, mode), to the run's working draft and confirms in place ("Added — 3
-blocks in report"). A draft holds at most 40 blocks.
+**Add to report** sits on every card that has data in the run. Clicking it
+freezes the card's current view (time window, selected transactions, graphs,
+sort, filter, mode) and opens the **Add to report** dialog so you can see and
+configure the destination before saving:
 
-Open the builder from **Export report** › **Build a report**, or, as someone
+- **Destination report**: confirms that the block goes into this run's working
+  report draft, shows how many blocks it already holds, and lets you set the
+  **Report draft name** and **Audience base** (**Executive** or **Engineer**).
+- **Captured artifact view**: lists a read-only summary of the exact view state
+  being saved with the card.
+- **Block title and analyst note**: sets an optional custom heading (up to 512
+  bytes) and analyst annotation (up to 4 KiB, printed under the block in HTML,
+  PDF and Word, and in the block's speaker notes in PowerPoint).
+- **Placement in report**: when the draft already holds blocks, lets you append
+  to the end, insert at the top, or replace an existing block of the same card.
+- **Curated report finding**: project editors can optionally check **Also record
+  as a curated report finding** (with **Major**, **Minor** or **Info** severity)
+  to append the note and captured view context to the selected audience's
+  findings at the same time. Curated findings replace the generated findings
+  list for that audience once saved.
+
+Cards already in the draft display **In draft**, and saving confirms the target
+draft in place with an **Open report builder** action (or **Add & open builder**
+from the dialog). A draft holds at most 40 blocks.
+
+On **Performance**, the Synchronized timeline and the Load impact heatmap share
+one tabbed card, below the SLA scoreboard and Latency distribution; each tab has
+its own **Add to report** control (the heatmap's adds the **Load impact** card).
+A box selected on the heatmap narrows the on-screen Latency distribution to the
+box's VUser range (shown as a **Heatmap selection** chip with **Clear heatmap
+selection**). That selection is not part of a captured view: a Latency
+distribution block added to a report uses the Filters rail's scope. **Choose
+graphs** on each tab lists only the graphs relevant to that tab.
+
+Open the builder directly from **Report draft** on the Run Results toolbar (which
+shows the current block count, for example **Report draft (3)**), from **Export
+report** › **Build a report**, or, as someone
 who may edit the run's commentary, from the review drawer (**Review & sign-off**)
 › **Edit {Audience} commentary & findings** (for example **Edit Executive commentary &
 findings**). The left
-side is the report outline (the tray): drag a block to reorder it, show or hide
+side is the report outline (the tray): name the working draft, drag a block to
+reorder it, show or hide
 it, give a card a title and a note (printed under the block, up to 4 KiB), or
 remove it. The right side is the preview.
 

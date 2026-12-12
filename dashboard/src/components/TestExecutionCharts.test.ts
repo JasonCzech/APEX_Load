@@ -495,7 +495,7 @@ describe('chartStateForMonitorPreset', () => {
   it('keeps the load impact heatmap chart visible by default', () => {
     expect(loadImpactHeatmapChart).toMatchObject({
       id: 'load_impact_heatmap',
-      title: 'Load Impact Heatmap',
+      title: 'Load impact heatmap',
       type: 'load-impact-heatmap',
     })
     expect(chartMetricRows(loadImpactHeatmapChart, [], [], [])).toEqual([])

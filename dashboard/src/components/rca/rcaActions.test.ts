@@ -59,6 +59,10 @@ describe('appendReportFinding', () => {
       .mockRejectedValueOnce(unavailable)
     await expect(appendReportFinding('run-1', 'engineer', finding)).rejects.toThrow(`The finding was not added: ${reason}.`)
     expect(mocks.request).toHaveBeenCalledTimes(2)
+    // The error says nothing was saved, so callers do not treat it as an ambiguous failure.
+    mocks.request.mockReset()
+    mocks.request.mockResolvedValueOnce(annotations([])).mockRejectedValueOnce(unavailable)
+    await expect(appendReportFinding('run-1', 'engineer', finding)).rejects.toMatchObject({ status: 503, code: 'report_archive_unavailable' })
   })
 
   it('falls back to a fixed message for a 503 without the archive code', async () => {
@@ -79,6 +83,20 @@ describe('appendReportFinding', () => {
     expect(mocks.request).toHaveBeenCalledTimes(3)
   })
 
+  it('with checkExisting, returns a finding the server already holds without a second save (a retry after a lost answer)', async () => {
+    mocks.request.mockResolvedValueOnce(annotations([finding], '2026-10-09T12:01:00Z'))
+    const saved = await appendReportFinding('run-1', 'engineer', finding, undefined, { checkExisting: true })
+    expect(saved.findings).toEqual([finding])
+    expect(mocks.request).toHaveBeenCalledTimes(1)
+
+    mocks.request.mockReset()
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockResolvedValueOnce(annotations([finding]))
+    await appendReportFinding('run-1', 'engineer', finding, undefined, { checkExisting: true })
+    expect(mocks.request).toHaveBeenCalledTimes(2)
+  })
+
   it('expects the zero verdict revision when none was read, so a first sign-off saved meanwhile is not reverted', async () => {
     const verdictConflict = Object.assign(new Error('the analyst verdict changed'), { status: 409, code: 'verdict_conflict' })
     const signedOff = annotations([])
@@ -96,5 +114,35 @@ describe('appendReportFinding', () => {
     expect(retried.verdict_override).toBe('Pass')
     expect(retried.verdict_explanation).toBe('signed off')
     expect(retried.expected_verdict_updated_at).toBe('2026-10-09T12:00:30Z')
+  })
+
+  it('does not collide on 409 when two analyst card findings share the same card title without root_cause', async () => {
+    const firstTimelineFinding: ReportFinding = {
+      id: '',
+      title: 'Synchronized timeline',
+      severity: 'minor',
+      observed: 'Opening 2s ramp showed steady VUsers.',
+      evidence: 'Captured from Synchronized timeline (Window 0:00:00–0:00:02 elapsed).',
+    }
+    const secondTimelineFinding: ReportFinding = {
+      id: '',
+      title: 'Synchronized timeline',
+      severity: 'major',
+      observed: 'Closing 10s window showed throughput drop.',
+      evidence: 'Captured from Synchronized timeline (Window 0:01:50–0:02:00 elapsed).',
+    }
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockRejectedValueOnce(conflict())
+      .mockResolvedValueOnce(annotations([{ ...firstTimelineFinding, id: 'F-01' }], '2026-10-09T12:01:00Z'))
+      .mockResolvedValueOnce(annotations([{ ...firstTimelineFinding, id: 'F-01' }, { ...secondTimelineFinding, id: 'F-02' }], '2026-10-09T12:02:00Z'))
+
+    const saved = await appendReportFinding('run-1', 'engineer', secondTimelineFinding)
+    expect(mocks.request).toHaveBeenCalledTimes(4)
+    expect(saved.findings).toHaveLength(2)
+    expect(JSON.parse(mocks.request.mock.calls[3][1].body).findings).toEqual([
+      { ...firstTimelineFinding, id: 'F-01' },
+      secondTimelineFinding,
+    ])
   })
 })

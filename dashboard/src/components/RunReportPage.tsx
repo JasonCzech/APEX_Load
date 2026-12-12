@@ -24,7 +24,8 @@ import RunOutcomeSummary, { RunMetricPopulations } from './RunOutcomeSummary'
 import { defaultReportPopulation, reportPopulationActions, reportPopulationOverview, populationLabels, type MetricPopulation } from './runReport/reportPresentation'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
-import { useReportDraftPersistence } from './runReport/blocks/draftStore'
+import type { CapturedViewFilterContext } from './runReport/blocks/describeCapturedView'
+import { useReportDraft, useReportDraftPersistence } from './runReport/blocks/draftStore'
 import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
 import type { BlockContext, CardBlockId } from './runReport/blocks/types'
 import type { CardFrame } from './runReport/blocks/cardFrame'
@@ -73,6 +74,8 @@ import { ALL_RECORDED_ROWS_LABEL, COLLAPSED_POPULATION_LABELS, collapseTransacti
 import { stageSummaryKey } from './runReport/groupBreakdownModel'
 import RunReportVerdictBanner from './runReport/RunReportVerdictBanner'
 import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/SynchronizedTimeline'
+import TimelineHeatmapCard, { type TimelineHeatmapTab } from './runReport/TimelineHeatmapCard'
+import type { LoadImpactCellInspection } from './LoadImpactHeatmap'
 import ReleaseReadinessSummary from './runReport/ReleaseReadinessSummary'
 import ImportedDashboardPanels from './runReport/ImportedDashboardPanels'
 import TransactionSlaScoreboard from './runReport/TransactionSlaScoreboard'
@@ -387,6 +390,7 @@ export default function RunReportPage({
   const canSignOff = canSaveReport
   const reviewLabel = reviewDrawerLabel(canSignOff)
   useReportDraftPersistence(testId, canSaveReport, { reread: true })
+  const reportDraft = useReportDraft(testId, activeLens)
   const resolvedStatus = test ? resolveTestStatus(test, statusOverride ? { [test.id]: statusOverride } : {}) : ''
   const completed = isCompletedTestStatus(resolvedStatus)
   const archivedTest = useMemo(() => archiveReadyTest(test, resolvedStatus), [resolvedStatus, test])
@@ -1039,6 +1043,10 @@ export default function RunReportPage({
     selectedItems.length > 0 && archiveModel.selectedArchiveAction && !selectedItems.includes(archiveModel.selectedArchiveAction)
       ? ''
       : (scopedArchiveActionEntries.some(([name]) => name === archiveModel.selectedArchiveAction) ? archiveModel.selectedArchiveAction : '')
+  const scopedSelectedAnatomyAction =
+    selectedItems.length > 0 && archiveModel.selectedArchiveAction && !selectedItems.includes(archiveModel.selectedArchiveAction)
+      ? ''
+      : archiveModel.selectedArchiveAction
   const scopedTransactionCollapse = useMemo(() => collapseTransactions(scopedReport), [scopedReport])
   const pageCollapse = collapsingTransactions ? scopedTransactionCollapse : undefined
 
@@ -1400,6 +1408,13 @@ export default function RunReportPage({
   }), [discardVerdictDraft, testId])
   useNavigationGuard(verdictNavigationGuard, verdictDirty)
 
+  // The timeline card's tab: the reader's choice, else the heatmap for a load-impact link.
+  const [timelineTabChoice, setTimelineTabChoice] = useState<TimelineHeatmapTab | null>(() => (initialFocus === 'load-impact' ? 'heatmap' : null))
+  const timelineTab: TimelineHeatmapTab = timelineTabChoice ?? 'timeline'
+  const initialFocusRef = useRef(initialFocus)
+  initialFocusRef.current = initialFocus
+  // A later load-impact link (an in-app jump) opens the heatmap too; leaving the link does not close it again.
+  useEffect(() => { if (initialFocus === 'load-impact') setTimelineTabChoice('heatmap') }, [initialFocus, testId])
   const focusReport = archiveModel.archiveReport
   const focusAnalysis = rootCause.response?.analysis_id || rootCause.response?.state || ''
   useEffect(() => {
@@ -1410,7 +1425,8 @@ export default function RunReportPage({
     const key = `${testId}:${initialFocus}:${initialRootCause?.analysis || ''}`
     if (!focusReport || focusHandledRef.current === key) return
     const target = document.querySelector<HTMLElement>(`[data-report-focus="${initialFocus}"]`)
-    if (!target) return
+    // A hidden panel (the heatmap tab not yet open) cannot take focus: wait for its tab.
+    if (!target || target.closest('[hidden]')) return
     focusHandledRef.current = key
     if (target instanceof HTMLDetailsElement) target.open = true
     const parentDetails = target.closest('details')
@@ -1419,11 +1435,33 @@ export default function RunReportPage({
     const heading = target.querySelector<HTMLElement>('summary, h2, h3') || target
     if (heading && heading.tagName !== 'SUMMARY' && !heading.hasAttribute('tabindex')) heading.tabIndex = -1
     heading?.focus()
-  }, [area, setupSubView, initialFocus, initialRootCause?.analysis, focusAnalysis, focusReport, testId])
+  }, [area, setupSubView, initialFocus, initialRootCause?.analysis, focusAnalysis, focusReport, testId, timelineTab])
 
   const [pendingFocus, setPendingFocus] = useState('')
   const [iterationTarget, setIterationTarget] = useState<IterationReplayTarget | null>(null)
   const [exemplarFilterName, setExemplarFilterName] = useState('')
+  // The heatmap box the reader selected: it narrows the latency distribution to that load level.
+  const [heatmapSelection, setHeatmapSelection] = useState<{ minVusers: number; maxVusers: number; label: string } | null>(null)
+  const handleHeatmapCell = useCallback((detail: LoadImpactCellInspection | null) => {
+    if (!detail) {
+      setHeatmapSelection(null)
+      return
+    }
+    const { minVusers, maxVusers, label } = detail.cell.bucket
+    setHeatmapSelection({ minVusers, maxVusers, label })
+  }, [])
+  // The latency distribution's VUsers range: the Filters rail's, narrowed (never widened) to the selected box.
+  const heatmapRange = heatmapSelection
+    ? { min: Math.max(viewState.vusersMin ?? heatmapSelection.minVusers, heatmapSelection.minVusers), max: Math.min(viewState.vusersMax ?? heatmapSelection.maxVusers, heatmapSelection.maxVusers) }
+    : null
+  // A box outside the Filters range narrows nothing (an empty range is not a request).
+  const heatmapNarrows = heatmapRange !== null && heatmapRange.min <= heatmapRange.max
+  const latencyVusersMin = heatmapNarrows ? heatmapRange.min : viewState.vusersMin
+  const latencyVusersMax = heatmapNarrows ? heatmapRange.max : viewState.vusersMax
+  const scopedExemplarFilterName =
+    selectedItems.length > 0 && exemplarFilterName && !selectedItems.includes(exemplarFilterName)
+      ? ''
+      : exemplarFilterName
   // The Events card's source; null until the reader or a link chooses one.
   const [eventsSourceChoice, setEventsSourceChoice] = useState<EventSource | null>(null)
   const [areaPanel, setAreaPanel] = useState<HTMLElement | null>(null)
@@ -1432,7 +1470,7 @@ export default function RunReportPage({
   // them and without monitor evidence, Infrastructure says the system under
   // test was not observed.
   const [importedDashboardsPresent, setImportedDashboardsPresent] = useState<boolean | null>(null)
-  useEffect(() => { setIterationTarget(null); setExemplarFilterName(''); setEventsSourceChoice(null); setComparisonDetailRequest(null); setImportedDashboardsPresent(null) }, [testId])
+  useEffect(() => { setIterationTarget(null); setExemplarFilterName(''); setEventsSourceChoice(null); setComparisonDetailRequest(null); setImportedDashboardsPresent(null); setTimelineTabChoice(initialFocusRef.current === 'load-impact' ? 'heatmap' : null); setHeatmapSelection(null) }, [testId])
 
   const zoomFromMs = viewState.from
   const zoomToMs = viewState.to
@@ -1441,7 +1479,7 @@ export default function RunReportPage({
   useEffect(() => {
     if (!pendingFocus) return
     const target = document.querySelector<HTMLElement>(pendingFocus)
-    if (!target) return
+    if (!target || target.closest('[hidden]')) return
     setPendingFocus('')
     if (target instanceof HTMLDetailsElement) target.open = true
     const parentDetails = target.closest('details')
@@ -1450,7 +1488,7 @@ export default function RunReportPage({
     const heading = target.querySelector<HTMLElement>('h2, summary') || target
     if (heading.tagName !== 'SUMMARY' && !heading.hasAttribute('tabindex')) heading.tabIndex = -1
     heading.focus()
-  }, [area, setupSubView, pendingFocus, focusReport])
+  }, [area, setupSubView, pendingFocus, focusReport, timelineTab])
 
   const browserDecided = Boolean(archiveModel.archiveReport || archiveModel.archiveError || (test && !test.archive))
   const browserAvailable = test ? runHasBrowserArea(test, archiveModel.archiveReport) : false
@@ -1471,6 +1509,10 @@ export default function RunReportPage({
   const slaMarginEmpty = useMemo(() => slaMarginRows(scopedReport, pageChartCollapse).length === 0, [pageChartCollapse, scopedReport])
   const runShapeEmpty = useMemo(() => !runShapeHistoryAvailable(timelineHistory), [timelineHistory])
   const loadImpactEmpty = useMemo(() => !loadImpactHistoryAvailable(recordedTimelineHistory), [recordedTimelineHistory])
+  // Without load data there is no box to hold.
+  useEffect(() => { if (loadImpactEmpty) setHeatmapSelection(null) }, [loadImpactEmpty])
+  // The heatmap (and the box it holds) is gone when the reader leaves Performance.
+  useEffect(() => { if (area !== 'Performance') setHeatmapSelection(null) }, [area])
 
   if (testError) {
     return <div className="page run-report-page"><p className="run-report-error" role="alert">{testError}</p></div>
@@ -1501,6 +1543,7 @@ export default function RunReportPage({
       omitSoapPayloadTrend?: boolean
       omitMonitorEvidence?: boolean
       onDownloadBundle?: () => void
+      onLoadImpactCellInspect?: (detail: LoadImpactCellInspection | null) => void
     },
   ) => <TestExecutionArchive
     {...archiveModel}
@@ -1524,6 +1567,7 @@ export default function RunReportPage({
     omitSoapPayloadTrend={extra?.omitSoapPayloadTrend}
     omitMonitorEvidence={extra?.omitMonitorEvidence}
     onDownloadBundle={extra?.onDownloadBundle}
+    onLoadImpactCellInspect={extra?.onLoadImpactCellInspect}
     selectedAnalysisItem={
       inspectorSelection?.kind === 'analysis-node'
         ? { kind: 'node', id: inspectorSelection.node.id }
@@ -1805,7 +1849,7 @@ export default function RunReportPage({
     findingsNotEvaluated,
     distributionPopulation,
     rootCause,
-    selectedTransaction: archiveModel.selectedArchiveAction || undefined,
+    selectedTransaction: scopedSelectedAnatomyAction || undefined,
     reportLens: activeLens,
     test,
     manifest: manifestModel.manifest,
@@ -1853,22 +1897,63 @@ export default function RunReportPage({
     // The Filters rail's selection: the card names one item, or merges more.
     'card.latency_distribution': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, tx: viewStateRef.current.tx, mode: latencyModeRef.current }),
     'card.scalability': () => ({ mode: scalabilityModeRef.current }),
-    'card.anatomy_stack': () => ({ selected: archiveModel.selectedArchiveAction || undefined }),
-    'card.time_anatomy': () => ({ selected: archiveModel.selectedArchiveAction || undefined }),
+    'card.anatomy_stack': () => ({ selected: scopedSelectedAnatomyAction || undefined }),
+    'card.time_anatomy': () => ({ selected: scopedSelectedAnatomyAction || undefined }),
     'card.phases_timeline': () => viewStateRef.current,
     'card.errors_timeline': () => viewStateRef.current,
     'card.infrastructure_timeline': () => ({ ...viewStateRef.current, graphs: infrastructureGraphsRef.current }),
     // As the card is handed them: the Events filter's one name, else the rail's selection.
-    'card.exemplar_scatter': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, name: exemplarFilterName || undefined, names: !exemplarFilterName && viewStateRef.current.tx?.length ? viewStateRef.current.tx : undefined }),
+    'card.exemplar_scatter': () => {
+      const tx = viewStateRef.current.tx
+      const scopedName = tx?.length && exemplarFilterName && !tx.includes(exemplarFilterName) ? '' : exemplarFilterName
+      return {
+        from: viewStateRef.current.from,
+        to: viewStateRef.current.to,
+        name: scopedName || undefined,
+        names: !scopedName && tx?.length ? tx : undefined,
+      }
+    },
     'card.exemplars': () => exemplarsViewRef.current,
   }
+  const addToReportFilterContext: CapturedViewFilterContext = {
+    populationLabel,
+    selectedItems: selectedItems.map(name => catalogItems.find(item => item.name === name)?.displayName || name),
+    selectedItemKeys: selectedItems,
+    vusersMin: viewState.vusersMin,
+    vusersMax: viewState.vusersMax,
+    groups: selectionGroups.groups,
+    windowFromMs: viewState.from,
+    windowToMs: viewState.to,
+  }
+  const handleAnnotationsSaved = (saved: ReportAnnotations, profile: ReportLens) => {
+    if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
+    // The page shows its own audience's commentary.
+    if (profile === activeLens) {
+      setAnnotations(saved)
+      return
+    }
+    // The analyst assessment is shared by every audience: one saved under
+    // another audience is the page's too, and a later save from the drawer
+    // must expect its new revision.
+    setAnnotations(current => (current ? sharedVerdictFrom(current, saved) : current))
+  }
+  const draftBlockCount = reportDraft.definition.blocks.length
+  const draftDisplayTitle = reportDraft.definition.name.trim()
+    ? `“${reportDraft.definition.name.trim()}” (${REPORT_LENS_LABELS[reportDraft.definition.base_profile]} base)`
+    : `${REPORT_LENS_LABELS[reportDraft.definition.base_profile]} report draft`
   /** A card in its "Add to report" frame (EX3.5, EX6.1); `unavailable` adds to the card's own rule. */
   const frameCard: CardFrame = (block, node, options) => (
     <ReportBlockFrame
       testId={testId}
+      testName={test.name || test.id}
       block={block}
       label={CARD_LABELS[block]}
       base={activeLens}
+      canSave={canSaveReport}
+      population={annotationPopulation ?? undefined}
+      filterContext={addToReportFilterContext}
+      onOpenBuilder={openReportBuilder}
+      onAnnotationsSaved={handleAnnotationsSaved}
       unavailable={!report || Boolean(cardUnavailable[block]) || Boolean(options?.unavailable)}
       getView={options?.getView ?? cardView[block]}
     >
@@ -1901,7 +1986,10 @@ export default function RunReportPage({
     setArea('Performance')
   }
   // "View as table" on the scalability curve: the load impact heatmap, opened and focused.
-  const openLoadImpactTable = () => setPendingFocus('[data-report-focus="load-impact"]')
+  const openLoadImpactTable = () => {
+    setTimelineTabChoice('heatmap')
+    setPendingFocus('[data-report-focus="load-impact"]')
+  }
   // Decided once the report is in: not 'archived' for a moment before it arrives.
   const eventsSource: EventSource | 'auto' | null = eventsSourceChoice ?? (initialFocus === 'transaction-drilldown' ? 'archived' : report ? defaultEventSource(report) : null)
   const eventWindow = eventsOrigin !== undefined && (zoomFromMs !== undefined || zoomToMs !== undefined) ? {
@@ -1915,6 +2003,8 @@ export default function RunReportPage({
   const jumpToFinding = (jump: FindingJump) => {
     if (jump.transaction) selectActionInPopulation('transaction', jump.transaction, '', jump.section)
     else setArea(areaForSection(jump.section), jump.focus === 'telemetry' ? 'telemetry' : 'runtime')
+    // The heatmap lives in a tab: open it so the target is not in a hidden panel.
+    if (jump.focus === 'load-impact') setTimelineTabChoice('heatmap')
     if (jump.focus) setPendingFocus(`[data-report-focus="${jump.focus}"]`)
   }
   // The Events card in Where time goes, on archived events with errors only.
@@ -1986,6 +2076,20 @@ export default function RunReportPage({
               >
                 Export report
               </button>
+              {hasArchive && (
+                <button
+                  className="btn btn-secondary btn-sm"
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={showBuilder}
+                  data-help-topic="report-builder"
+                  data-testid="run-report-draft-button"
+                  title={`Open report builder · ${draftDisplayTitle} (${draftBlockCount} ${draftBlockCount === 1 ? 'block' : 'blocks'})`}
+                  onClick={openReportBuilder}
+                >
+                  {draftBlockCount > 0 ? `Report draft (${draftBlockCount})` : 'Report draft'}
+                </button>
+              )}
               {hasArchive && (
                 <button className="btn btn-secondary btn-sm" type="button" aria-haspopup="dialog" aria-expanded={showReview} onClick={() => setShowReview(true)}>
                   {reviewLabel}
@@ -2297,97 +2401,8 @@ export default function RunReportPage({
 
             {area === 'Performance' && hasArchive && (
               <>
-                {report && (
-                  <ReportBlockFrame testId={testId} block="card.kpi_scorecard" label="KPI scorecard" base={activeLens} unavailable={kpis.length === 0}>
-                    <RunReportKpiScorecard kpis={kpis} />
-                  </ReportBlockFrame>
-                )}
-                <div data-timeline="performance">
-                <ReportBlockFrame
-                  testId={testId}
-                  block="card.timeline"
-                  label="Synchronized timeline"
-                  base={activeLens}
-                  unavailable={!report || timelineHistory.length === 0}
-                  getView={() => viewStateRef.current}
-                >
-                <SynchronizedTimeline
-                  startedAt={test.started_at}
-                  key={testId}
-                  runId={testId}
-                  baselineId={primaryCompareId}
-                  data={timelineHistory}
-                  annotations={timelineAnnotations}
-                  overlays={timelineOverlays}
-                  onOverlaySelect={selectTimelineOverlay}
-                  goalConfig={goalConfig}
-                  slaPoliciesByGroup={slaPoliciesByGroup}
-                  slaResults={report?.transaction_response_time_sla_results}
-                  loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
-                  error={archiveSummaryError || archiveResourceError}
-                  showBaseline={timelineShowsBaseline}
-                  countBasis={timelineBasis}
-                  breachWindows={reportBreachWindows?.raw}
-                  viewState={viewState}
-                  onViewStateChange={changeViewState}
-                  hideWindowControls
-                  filterTransactions={timelineFilterTransactions}
-                  filterGroups={timelineFilterGroups}
-                  filterIsSubset={timelineFilterIsSubset}
-                  timeAxis={timeFormat}
-                  onTimeAxisChange={setTimeFormat}
-                />
-                </ReportBlockFrame>
-                </div>
-                {/* PT2.7: follows the global 1:N item scope, time window, and VUsers range. */}
-                {report && <div data-help-topic="latency-distribution">
-                  <p className="run-report-muted run-report-distribution-scope" data-testid="distribution-scope">
-                    Latency distribution for:{' '}
-                    <strong>
-                      {selectedItems.length === 1
-                        ? (catalogItems.find(i => i.name === selectedItems[0])?.displayName || selectedItems[0])
-                        : selectedItems.length > 1
-                          ? `${selectedItems.length} selected items`
-                          : distributionAll}
-                    </strong>
-                    {viewState.vusersMin !== undefined || viewState.vusersMax !== undefined
-                      ? ` · ${viewState.vusersMin ?? vuserHeatmap.minObservedVusers}–${viewState.vusersMax ?? vuserHeatmap.maxObservedVusers} VUsers`
-                      : ''}
-                  </p>
-                  {frameCard('card.latency_distribution', <LatencyDistribution
-                    testId={testId}
-                    population={distributionPopulation}
-                    itemsMeta={distributionItemsMeta}
-                    name={selectedItems.length === 1 ? selectedItems[0] : undefined}
-                    names={selectedItems.length > 1 ? selectedItems : undefined}
-                    from={eventWindow?.from}
-                    to={eventWindow?.to}
-                    vusersMin={viewState.vusersMin}
-                    vusersMax={viewState.vusersMax}
-                    vuserGroups={selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined}
-                    slaMs={
-                      (selectedItems.length === 1
-                        ? resolveTransactionSlaTooltipSummary(
-                            selectedItems[0],
-                            slaPoliciesByGroup,
-                            report?.transaction_response_time_sla_results,
-                          )?.thresholdMs
-                        : undefined) ?? goalConfig?.p95_latency_ms
-                    }
-                    runStartMs={scopeOriginMs}
-                    onLoaded={handleDistributionLoaded}
-                    onSelectTimeWindow={scopeOriginMs !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
-                    onModeChange={mode => { latencyModeRef.current = mode }}
-                  />)}
-                </div>}
-                <ReportBlockFrame
-                  testId={testId}
-                  block="card.sla_scoreboard"
-                  label="SLA scoreboard"
-                  base={activeLens}
-                  unavailable={!report}
-                  getView={() => viewStateRef.current}
-                >
+                {report && frameCard('card.kpi_scorecard', <RunReportKpiScorecard kpis={kpis} />)}
+                {frameCard('card.sla_scoreboard', (
                     <TransactionSlaScoreboard
                       rows={scoreboardRows}
                       actionsStats={reportPopulationActions(report, population) ?? undefined}
@@ -2411,7 +2426,93 @@ export default function RunReportPage({
                         setExemplarFilterName(name)
                       }}
                     />
-                </ReportBlockFrame>
+                ))}
+                {/* PT2.7: follows the global 1:N item scope, time window, and VUsers range. */}
+                {report && <div data-help-topic="latency-distribution">
+                  <p className="run-report-muted run-report-distribution-scope" data-testid="distribution-scope">
+                    Latency distribution for:{' '}
+                    <strong>
+                      {selectedItems.length === 1
+                        ? (catalogItems.find(i => i.name === selectedItems[0])?.displayName || selectedItems[0])
+                        : selectedItems.length > 1
+                          ? `${selectedItems.length} selected items`
+                          : distributionAll}
+                    </strong>
+                    {latencyVusersMin !== undefined || latencyVusersMax !== undefined
+                      ? ` · ${latencyVusersMin ?? vuserHeatmap.minObservedVusers}–${latencyVusersMax ?? vuserHeatmap.maxObservedVusers} VUsers`
+                      : ''}
+                  </p>
+                  {heatmapSelection && (
+                    <p className="run-report-muted run-report-distribution-scope" data-testid="heatmap-selection-chip">
+                      Heatmap selection: <strong>{heatmapSelection.label}</strong>{' '}
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHeatmapSelection(null)}>Clear heatmap selection</button>
+                    </p>
+                  )}
+                  {frameCard('card.latency_distribution', <LatencyDistribution
+                    testId={testId}
+                    population={distributionPopulation}
+                    itemsMeta={distributionItemsMeta}
+                    name={selectedItems.length === 1 ? selectedItems[0] : undefined}
+                    names={selectedItems.length > 1 ? selectedItems : undefined}
+                    from={eventWindow?.from}
+                    to={eventWindow?.to}
+                    vusersMin={latencyVusersMin}
+                    vusersMax={latencyVusersMax}
+                    vuserGroups={selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined}
+                    slaMs={
+                      (selectedItems.length === 1
+                        ? resolveTransactionSlaTooltipSummary(
+                            selectedItems[0],
+                            slaPoliciesByGroup,
+                            report?.transaction_response_time_sla_results,
+                          )?.thresholdMs
+                        : undefined) ?? goalConfig?.p95_latency_ms
+                    }
+                    runStartMs={scopeOriginMs}
+                    onLoaded={handleDistributionLoaded}
+                    onSelectTimeWindow={scopeOriginMs !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
+                    onModeChange={mode => { latencyModeRef.current = mode }}
+                  />)}
+                </div>}
+                <div data-timeline="performance">
+                  <TimelineHeatmapCard
+                    tab={timelineTab}
+                    onTabChange={setTimelineTabChoice}
+                    heatmapNote={heatmapSelection ? (heatmapNarrows ? `Latency distribution above now shows ${heatmapSelection.label}.` : `${heatmapSelection.label} is outside the Filters range, so Latency distribution above is not narrowed.`) : undefined}
+                    timeline={
+                      frameCard('card.timeline', (
+                                          <SynchronizedTimeline
+                                            startedAt={test.started_at}
+                                            key={testId}
+                                            runId={testId}
+                                            baselineId={primaryCompareId}
+                                            data={timelineHistory}
+                                            annotations={timelineAnnotations}
+                                            overlays={timelineOverlays}
+                                            onOverlaySelect={selectTimelineOverlay}
+                                            goalConfig={goalConfig}
+                                            slaPoliciesByGroup={slaPoliciesByGroup}
+                                            slaResults={report?.transaction_response_time_sla_results}
+                                            loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
+                                            error={archiveSummaryError || archiveResourceError}
+                                            showBaseline={timelineShowsBaseline}
+                                            countBasis={timelineBasis}
+                                            breachWindows={reportBreachWindows?.raw}
+                                            viewState={viewState}
+                                            onViewStateChange={changeViewState}
+                                            hideWindowControls
+                                            pickerSection="performance"
+                                            filterTransactions={timelineFilterTransactions}
+                                            filterGroups={timelineFilterGroups}
+                                            filterIsSubset={timelineFilterIsSubset}
+                                            timeAxis={timeFormat}
+                                            onTimeAxisChange={setTimeFormat}
+                                          />
+                                        ))
+                    }
+                    heatmap={frameCard('card.load_impact', renderEvidence('load-impact', { onLoadImpactCellInspect: handleHeatmapCell }))}
+                  />
+                </div>
                 <MetricSlaScoreboard
                   key={`metric-slas-${testId}`}
                   results={metricSlaResults}
@@ -2422,19 +2523,10 @@ export default function RunReportPage({
                   }}
                 />
                 {scalability?.points?.length ? (
-                  <>
                     <div data-report-focus="scalability" data-help-topic="scalability">
                       {frameCard('card.scalability', <ScalabilityCurve scalability={scalability} onViewTable={openLoadImpactTable} onModeChange={mode => { scalabilityModeRef.current = mode }} />)}
                     </div>
-                    {/* The heatmap is the curve's table view: collapsed under it, opened by "View as table" or a load-impact link. */}
-                    <details className="run-report-disclosure" id="load-impact" data-report-focus="load-impact" data-help-topic="load-impact">
-                      <summary><span className="rr-disclosure-title">Load impact by VUsers (table)</span></summary>
-                      <div className="rr-disclosure-body">{frameCard('card.load_impact', renderEvidence('load-impact'))}</div>
-                    </details>
-                  </>
-                ) : (
-                  <div id="load-impact" data-report-focus="load-impact">{frameCard('card.load_impact', renderEvidence('load-impact'))}</div>
-                )}
+                ) : null}
                 {hasProtocolActionBreakdowns && (() => {
                   const soapOpCount = Object.keys(report?.by_soap_operation || {}).length
                   const regionCount = Object.keys(report?.by_region || {}).length
@@ -2489,7 +2581,7 @@ export default function RunReportPage({
                       timeAnatomy={report?.time_anatomy}
                       networkPhases={report?.network_phases}
                       collapsed={chartCollapse}
-                      selected={archiveModel.selectedArchiveAction || undefined}
+                      selected={scopedSelectedAnatomyAction || undefined}
                       onSelect={name => selectActionInPopulation('transaction', name, '', 'time')}
                     />)}
                   </div>
@@ -2498,7 +2590,7 @@ export default function RunReportPage({
                   <TransactionTimeAnatomy
                     testId={testId}
                     anatomy={report.time_anatomy}
-                    selectedName={archiveModel.selectedArchiveAction}
+                    selectedName={scopedSelectedAnatomyAction}
                     lens={activeLens}
                     hideInlineRowPane={!rightRailCollapsed}
                     onSelectName={name => selectActionInPopulation('transaction', name, '', 'time')}
@@ -2581,8 +2673,8 @@ export default function RunReportPage({
                   {frameCard('card.exemplar_scatter', <ExemplarScatter
                     testId={testId}
                     population={population}
-                    name={exemplarFilterName || undefined}
-                    names={!exemplarFilterName && selectedItems.length > 0 ? selectedItems : undefined}
+                    name={scopedExemplarFilterName || undefined}
+                    names={!scopedExemplarFilterName && selectedItems.length > 0 ? selectedItems : undefined}
                     from={eventWindow?.from}
                     to={eventWindow?.to}
                     vusersMin={viewState.vusersMin}
@@ -3164,18 +3256,7 @@ export default function RunReportPage({
             getContext={blockContext}
             canSave={canSaveReport}
             canEditAssessment={canSignOff}
-            onAnnotationsSaved={(saved, profile) => {
-              if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
-              // The page shows its own audience's commentary.
-              if (profile === activeLens) {
-                setAnnotations(saved)
-                return
-              }
-              // The analyst assessment is shared by every audience: one saved
-              // under another audience is the page's too, and a later save
-              // from the drawer must expect its new revision.
-              setAnnotations(current => current ? sharedVerdictFrom(current, saved) : current)
-            }}
+            onAnnotationsSaved={handleAnnotationsSaved}
             onClose={() => { setShowBuilder(false); setBuilderCommentaryLens(undefined) }}
           />
         </Suspense>

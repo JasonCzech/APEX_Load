@@ -124,7 +124,7 @@ const GRAFANA_HELP_BY_TAB: Record<GraphGroupTabId, WorkspaceHelpTopic> = {
     summary:
       'Plot latency, throughput, error rate, and resource metrics against active VUsers to locate knee points and saturation thresholds.',
     points: [
-      'Use the Under Load toggle above this panel to switch between multi-metric Graphs and the Load Impact Heatmap.',
+      'Use the Under Load toggle above this panel to switch between multi-metric Graphs and the Load impact heatmap.',
       'When multiple groups are visible, each group renders its own colored curve on performance charts.',
       'Hover any load bucket while Details is open to compare exact values across visible Under Load cards.',
     ],
