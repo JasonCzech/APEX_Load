@@ -1,0 +1,45 @@
+{
+  "result": "PASS",
+  "verdicts": [
+    {
+      "check": "paused_start_accepted",
+      "verdict": "PASS",
+      "detail": "start HTTP 200 ; reached RUNNING"
+    },
+    {
+      "check": "paused_run_completed",
+      "verdict": "PASS",
+      "detail": "final COMPLETE; error None"
+    },
+    {
+      "check": "paused_archive_hold_recorded",
+      "verdict": "PASS",
+      "detail": "replica hold rows for the run: 1"
+    },
+    {
+      "check": "paused_fleet_unchanged",
+      "verdict": "PASS",
+      "detail": "StatefulSet replicas 4 -> 4 while paused"
+    },
+    {
+      "check": "paused_replicas_start_accepted",
+      "verdict": "PASS",
+      "detail": "start HTTP 200 ; reached RUNNING"
+    },
+    {
+      "check": "paused_replicas_run_completed",
+      "verdict": "PASS",
+      "detail": "final COMPLETE; error None"
+    },
+    {
+      "check": "paused_replicas_archive_hold_recorded",
+      "verdict": "PASS",
+      "detail": "replica hold rows for the run: 1"
+    },
+    {
+      "check": "paused_replicas_fleet_unchanged",
+      "verdict": "PASS",
+      "detail": "StatefulSet replicas 4 -> 4 while paused"
+    }
+  ]
+}

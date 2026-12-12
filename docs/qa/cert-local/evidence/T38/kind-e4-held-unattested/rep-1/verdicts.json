@@ -1,0 +1,30 @@
+{
+  "result": "INVALID",
+  "verdicts": [
+    {
+      "check": "runs_span_both_zones",
+      "verdict": "PASS",
+      "detail": "placement: {'fail': ['10.244.2.7:9090', '10.244.5.48:9090'], 'continue': ['10.244.2.8:9090', '10.244.5.49:9090']}; on the zone to be lost (zone-a): {'fail': ['10.244.5.48:9090'], 'continue': ['10.244.5.49:9090']}"
+    },
+    {
+      "check": "one_leader_generation_rises",
+      "verdict": "PASS",
+      "detail": "lease generation 3 -> 4; takeover 29.0 s after the zone was lost; most addresses published at once 1"
+    },
+    {
+      "check": "runs_fail_closed_while_zone_down",
+      "verdict": "PASS",
+      "detail": "4 min after the zone was lost: {'fail': ('STOPPING', 'controller failover: pending FAILED cleanup proof:; controller execution ownership was int'), 'continue': ('STOPPING', 'controller failover: pending FAILED cleanup proof: controller failover: the run could not ')}"
+    },
+    {
+      "check": "runs_end_failed_after_zone_returns",
+      "verdict": "FAIL",
+      "detail": "488 s after the zone returned: fail-policy None, continue-policy with generator-loss tolerance None (a generator lost while no controller leads fails the run, by design)"
+    },
+    {
+      "check": "report_names_lost_generators_and_zone",
+      "verdict": "FAIL",
+      "detail": "reasons naming the lost generator / its zone: {'fail_held': {'lost_generator': False, 'lost_zone': False}, 'continue_held': {'lost_generator': True, 'lost_zone': False}, 'fail': {'lost_generator': False, 'lost_zone': False}, 'continue': {'lost_generator': True, 'lost_zone': False}}; final reasons: {'fail': 'controller failover: pending FAILED cleanup proof:; controller execution ownership was interrupted; the run is held STOPPING until every generator it reached confirms its work stopped, or a system adm', 'continue': 'controller failover: pending FAILED cleanup proof: controller failover: pending FAILED cleanup proof: controller failover: the run could not be adopted by the new controller: 10.244.5.49:9090: rpc err'}"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "result": "FAIL",
+  "verdicts": [
+    {
+      "check": "runs_span_both_zones",
+      "verdict": "PASS",
+      "detail": "placement: {'fail': ['10.244.1.84:9090', '10.244.5.6:9090'], 'continue': ['10.244.1.85:9090', '10.244.5.7:9090']}; on the zone to be lost (zone-b): {'fail': ['10.244.1.84:9090'], 'continue': ['10.244.1.85:9090']}"
+    },
+    {
+      "check": "one_leader_generation_rises",
+      "verdict": "PASS",
+      "detail": "lease generation 3 -> 4; takeover 28.0 s after the zone was lost; most addresses published at once 1"
+    },
+    {
+      "check": "runs_fail_closed_or_continue",
+      "verdict": "FAIL",
+      "detail": "fail-policy run None; continue-policy run with generator-loss tolerance None (a generator lost while no controller leads fails the run by design)"
+    },
+    {
+      "check": "report_names_lost_generators_and_zone",
+      "verdict": "FAIL",
+      "detail": "run records name the lost generator / zone: {'fail': {'lost_generator': False, 'lost_zone': True}, 'continue': {'lost_generator': True, 'lost_zone': True}}; reasons: {'fail': 'controller failover: pending FAILED cleanup proof:; controller execution ownership was interrupted; the run is held STOPPING until every generator it reached co', 'continue': 'controller failover: pending FAILED cleanup proof: controller failover: the run could not be adopted by the new controller: 10.244.1.85:9090: rpc error: code = '}"
+    }
+  ]
+}

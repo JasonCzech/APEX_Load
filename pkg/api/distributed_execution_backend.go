@@ -1632,6 +1632,10 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	}
 	var shardNamespaceBase uint64
 	var redactionDroppedGroups []string
+	// One placement-settle budget covers every group, so a multi-group start
+	// never waits once per group while earlier groups' stages age.
+	// The budget starts at the first group that has to wait.
+	var archiveSettleDeadline time.Time
 	for index, group := range test.Groups {
 		if group.script == nil {
 			failStartup(fmt.Sprintf("group %q has no compiled script", group.Name))
@@ -1779,8 +1783,14 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		for _, shard := range shards {
 			archiveTargets = append(archiveTargets, shard.Target)
 		}
-		if err := tr.prepareRunArchiveSources(test, archiveTargets, executionGeneration, runSupervisionTokenBytes); err != nil {
+		if err := tr.prepareStartingRunArchiveSources(executionCtx, &archiveSettleDeadline, test, archiveTargets, executionGeneration, runSupervisionTokenBytes); err != nil {
 			failStartup(err.Error())
+			return
+		}
+		// The archive hold may have waited for a fresh inventory: recheck that
+		// the run is still to start before dispatching it.
+		if !distributedRunStartable(tr, test) {
+			cleanup(true)
 			return
 		}
 		if err := tr.bindRunArchiveSourcePlans(test, plans); err != nil {

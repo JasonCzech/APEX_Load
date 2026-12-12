@@ -1,0 +1,25 @@
+{
+  "result": "PASS",
+  "verdicts": [
+    {
+      "check": "run_failed_naming_lost_generator",
+      "verdict": "PASS",
+      "detail": "run FAILED 1 s after the node loss; 24049 requests before it; reason names the lost generator: True; reason: Generator apexload-generator-0 (10.244.2.7:9090; group on-lost) was lost 43s into the run: its metrics stream stopped: rpc error: code = Unavailable desc = error reading from server: EOF"
+    },
+    {
+      "check": "replacement_joins_fresh",
+      "verdict": "PASS",
+      "detail": "replacement apexload-generator-0 on apexload-fault-d1b596c962606506-worker at 10.244.5.200:9090; in inventory: True; no inherited safety exits: True; current lease generation 2; inventory fields: ['active_vusers', 'available_capacity', 'capacity_state', 'compatibility_state', 'compatible_features', 'container_cpu_usage_pct', 'container_memory_usage_pct', 'container_memory_working_set_mb', 'cpu_limit_cores', 'cpu_percent', 'cpu_system_pct', 'cpu_user_pct']"
+    },
+    {
+      "check": "new_run_on_replacement",
+      "verdict": "PASS",
+      "detail": "new run COMPLETE on ['10.244.5.200:9090']; 8770 requests; reason: "
+    },
+    {
+      "check": "old_run_not_revived",
+      "verdict": "PASS",
+      "detail": "old run FAILED; its requests after the replacement joined: 0 seconds with load"
+    }
+  ]
+}

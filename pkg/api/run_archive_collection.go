@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -140,6 +141,100 @@ func archiveReplicaHoldRequired() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv(generatorAutoscalingOwnerEnvVar)), "keda")
 }
 
+// archivePlacementPendingError is a hold refusal that a fresher generator
+// inventory can clear: the targets are valid, but the cached inventory does not
+// yet show their pods or their autoscaling workload.
+type archivePlacementPendingError struct {
+	message string
+	// workloadProof marks a refusal for missing autoscaler proof rather than
+	// missing pod placement.
+	workloadProof bool
+}
+
+func (e archivePlacementPendingError) Error() string { return e.message }
+
+const (
+	// archivePlacementSettleTimeout bounds how long a starting run waits for the
+	// inventory to show pods KEDA has just added. The pod inventory is cached
+	// for generatorPodInventoryCacheTTL, so a start right after a scale-up used
+	// to fail on a stale snapshot (local certification test T17).
+	archivePlacementSettleTimeout  = 20 * time.Second
+	archivePlacementSettleInterval = time.Second
+	// archivePlacementPersistentReadFailures is how many consecutive refreshes
+	// must see the same autoscaler read failure before a start stops waiting.
+	archivePlacementPersistentReadFailures = 3
+)
+
+// settledArchiveReplicaHoldForTargets is archiveReplicaHoldForTargets, but in a
+// KEDA-owned fleet (where every generator is a pod of the workload) a refusal a
+// fresher inventory can clear refreshes the inventory and retries until
+// *deadline, ctx ends, shutdown begins or this replica stops leading. Other
+// refusals return at once. A nil or zero *deadline starts the budget
+// (archivePlacementSettleTimeout) at this call's first wait and stores it, so
+// callers sharing one deadline across groups spend one budget. The first
+// refresh of every call runs to completion (it is bounded by the probe's own
+// timeout) even when the shared budget is already spent.
+func (tr *TestRunner) settledArchiveReplicaHoldForTargets(ctx context.Context, deadline *time.Time, targets []string) (*archiveReplicaHold, error) {
+	hold, err := tr.archiveReplicaHoldForTargets(targets)
+	var pending archivePlacementPendingError
+	if err == nil || !errors.As(err, &pending) || tr.refreshGeneratorInventoryFn == nil || !archiveReplicaHoldRequired() {
+		return hold, err
+	}
+	if deadline == nil {
+		deadline = new(time.Time)
+	}
+	if deadline.IsZero() {
+		*deadline = time.Now().Add(archivePlacementSettleTimeout)
+	}
+	settleCtx, cancel := context.WithDeadline(ctx, *deadline)
+	defer cancel()
+	readFailures, lastReadErr := 0, ""
+	for first := true; ; first = false {
+		if first {
+			tr.refreshGeneratorInventoryFn(ctx)
+		} else {
+			tr.refreshGeneratorInventoryFn(settleCtx)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		hold, err = tr.archiveReplicaHoldForTargets(targets)
+		if err == nil || !errors.As(err, &pending) || settleCtx.Err() != nil {
+			return hold, err
+		}
+		// The same autoscaler read failure across several fresh reads is not a
+		// pod still being placed, nor KEDA briefly recreating its HPA (after an
+		// unpause, say): waiting cannot produce the workload proof.
+		if pending.workloadProof && tr.scaleLimitReadErrFn != nil {
+			if readErr := tr.scaleLimitReadErrFn(); readErr != nil && (readFailures == 0 || readErr.Error() == lastReadErr) {
+				readFailures, lastReadErr = readFailures+1, readErr.Error()
+				if readFailures >= archivePlacementPersistentReadFailures {
+					return nil, fmt.Errorf("%s: autoscaler read failed: %w", pending.message, readErr)
+				}
+			} else if readErr != nil {
+				readFailures, lastReadErr = 1, readErr.Error()
+			} else {
+				readFailures, lastReadErr = 0, ""
+			}
+		}
+		timer := time.NewTimer(archivePlacementSettleInterval)
+		select {
+		case <-timer.C:
+		case <-settleCtx.Done():
+		case <-tr.shutdownDone():
+			timer.Stop()
+			return hold, err
+		}
+		timer.Stop()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !tr.executionSlotRetryAllowed() {
+			return hold, err
+		}
+	}
+}
+
 func (tr *TestRunner) archiveReplicaHoldForTargets(targets []string) (*archiveReplicaHold, error) {
 	baseFleet := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
 	fleet := baseFleet
@@ -155,7 +250,7 @@ func (tr *TestRunner) archiveReplicaHoldForTargets(targets []string) (*archiveRe
 	entries, at := tr.cachedGeneratorInventorySnapshot()
 	if at.IsZero() || len(entries) == 0 {
 		if archiveReplicaHoldRequired() {
-			return nil, errors.New("KEDA archive source hold requires fresh generator inventory")
+			return nil, archivePlacementPendingError{message: "KEDA archive source hold requires fresh generator inventory"}
 		}
 		return nil, nil
 	}
@@ -172,7 +267,7 @@ func (tr *TestRunner) archiveReplicaHoldForTargets(targets []string) (*archiveRe
 	}
 	if !autoscaled {
 		if archiveReplicaHoldRequired() {
-			return nil, errors.New("KEDA archive source hold requires identified autoscaling workload")
+			return nil, archivePlacementPendingError{message: "KEDA archive source hold requires identified autoscaling workload", workloadProof: true}
 		}
 		return nil, nil
 	}
@@ -181,11 +276,11 @@ func (tr *TestRunner) archiveReplicaHoldForTargets(targets []string) (*archiveRe
 	for _, target := range targets {
 		p := byTarget[target].PodPlacement
 		if p == nil || !p.Ready || p.Terminating || p.UID == "" || p.Name == "" {
-			return nil, fmt.Errorf("archive source %q lacks current Kubernetes placement", target)
+			return nil, archivePlacementPendingError{message: fmt.Sprintf("archive source %q lacks current Kubernetes placement", target)}
 		}
 		limit := p.scaleLimit
 		if limit.WorkloadUID == "" || limit.Namespace != p.Namespace || limit.MaximumReplicas <= 0 || limit.ObservedAt.IsZero() || limit.ObservedAt.After(time.Now()) || time.Since(limit.ObservedAt) > defaultGeneratorSnapshotTTL {
-			return nil, fmt.Errorf("archive source %q lacks current autoscaling workload proof", target)
+			return nil, archivePlacementPendingError{message: fmt.Sprintf("archive source %q lacks current autoscaling workload proof", target), workloadProof: true}
 		}
 		ordinal, err := strconv.Atoi(strings.TrimPrefix(p.Name, limit.Workload+"-"))
 		if err != nil || ordinal < 0 || ordinal >= limit.MaximumReplicas || p.Name != limit.Workload+"-"+strconv.Itoa(ordinal) {
@@ -196,6 +291,11 @@ func (tr *TestRunner) archiveReplicaHoldForTargets(targets []string) (*archiveRe
 		}
 		hold.namespace, hold.workloadUID = limit.Namespace, limit.WorkloadUID
 		hold.floor = max(hold.floor, ordinal+1)
+		// KEDA ignores the floor while paused, and a paused-replicas count
+		// below it would remove an archive source during the run.
+		if limit.Paused && limit.HasPausedReplicas && hold.floor > limit.PausedReplicas {
+			return nil, fmt.Errorf("archive source %q is above the %d replicas KEDA is paused at", target, limit.PausedReplicas)
+		}
 	}
 	return &hold, nil
 }
@@ -231,7 +331,22 @@ func (tr *TestRunner) runArchiveCollectionIntent(test *ManagedTest) (*storage.Ru
 
 // Record expected source identity before dispatch. The digest is tied to the
 // original assignment on each target, so a later adoption token cannot rebind it.
+// Evacuation uses it too: it holds archiveSourceIntentMu, which every run's
+// source bookkeeping shares, so it keeps the immediate hold refusal.
 func (tr *TestRunner) prepareRunArchiveSources(test *ManagedTest, targets []string, generation uint64, token []byte) error {
+	return tr.prepareRunArchiveSourcesWithHold(test, targets, generation, token, tr.archiveReplicaHoldForTargets)
+}
+
+// prepareStartingRunArchiveSources is prepareRunArchiveSources for a run being
+// started: a hold refusal a fresher generator inventory can clear waits for one
+// (settledArchiveReplicaHoldForTargets) until deadline, for as long as ctx lives.
+func (tr *TestRunner) prepareStartingRunArchiveSources(ctx context.Context, deadline *time.Time, test *ManagedTest, targets []string, generation uint64, token []byte) error {
+	return tr.prepareRunArchiveSourcesWithHold(test, targets, generation, token, func(targets []string) (*archiveReplicaHold, error) {
+		return tr.settledArchiveReplicaHoldForTargets(ctx, deadline, targets)
+	})
+}
+
+func (tr *TestRunner) prepareRunArchiveSourcesWithHold(test *ManagedTest, targets []string, generation uint64, token []byte, holdFor func([]string) (*archiveReplicaHold, error)) error {
 	store := tr.archiveCollectionStore()
 	if store == nil || len(token) == 0 {
 		if archiveReplicaHoldRequired() {
@@ -268,7 +383,7 @@ func (tr *TestRunner) prepareRunArchiveSources(test *ManagedTest, targets []stri
 	}
 	var hold *archiveReplicaHold
 	if canHold {
-		hold, err = tr.archiveReplicaHoldForTargets(targets)
+		hold, err = holdFor(targets)
 		if err != nil {
 			return err
 		}

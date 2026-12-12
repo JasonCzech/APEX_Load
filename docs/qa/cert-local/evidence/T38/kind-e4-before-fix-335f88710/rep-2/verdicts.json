@@ -1,0 +1,48 @@
+{
+  "result": "FAIL",
+  "verdicts": [
+    {
+      "check": "runs_span_both_zones",
+      "verdict": "PASS",
+      "detail": "placement: {'fail': ['10.244.2.38:9090', '10.244.5.11:9090'], 'continue': ['10.244.2.39:9090', '10.244.5.12:9090']}; on the zone to be lost (zone-a): {'fail': ['10.244.5.11:9090'], 'continue': ['10.244.5.12:9090']}"
+    },
+    {
+      "check": "one_leader_generation_rises",
+      "verdict": "PASS",
+      "detail": "lease generation 4 -> 5; takeover 36.0 s after the zone was lost; most addresses published at once 1"
+    },
+    {
+      "check": "runs_fail_closed_while_zone_down",
+      "verdict": "PASS",
+      "detail": "4 min after the zone was lost: {'fail': ('STOPPING', 'controller failover: pending FAILED cleanup proof:; controller execution ownership was int'), 'continue': ('STOPPING', 'controller failover: pending FAILED cleanup proof: controller failover: the run could not ')}"
+    },
+    {
+      "check": "returned_generators",
+      "verdict": "INFO",
+      "detail": "generators on apexload-fault-d1b596c962606506-worker ready again at ['10.244.5.3:9090', '10.244.5.4:9090']; recorded addresses no longer served: ['10.244.5.11:9090', '10.244.5.12:9090']",
+      "returned": [
+        "10.244.5.3:9090",
+        "10.244.5.4:9090"
+      ],
+      "readdressed": [
+        "10.244.5.11:9090",
+        "10.244.5.12:9090"
+      ]
+    },
+    {
+      "check": "runs_resolve_automatically_after_zone_returns",
+      "verdict": "FAIL",
+      "detail": "317 s after the zone returned: both still held; recorded generator addresses no longer served: ['10.244.5.11:9090', '10.244.5.12:9090']"
+    },
+    {
+      "check": "runs_end_failed_after_zone_returns",
+      "verdict": "PASS",
+      "detail": "fail-policy FAILED, continue-policy with generator-loss tolerance FAILED; automatic {}, attested {'fail': 200, 'continue': 200} (a generator lost while no controller leads fails the run, by design)"
+    },
+    {
+      "check": "report_names_lost_generators_and_zone",
+      "verdict": "FAIL",
+      "detail": "reasons naming the lost generator / its zone: {'fail_held': {'lost_generator': False, 'lost_zone': False}, 'continue_held': {'lost_generator': True, 'lost_zone': False}, 'fail': {'lost_generator': False, 'lost_zone': False}, 'continue': {'lost_generator': True, 'lost_zone': False}}; final reasons: {'fail': 'controller execution ownership was interrupted before the run completed; resolved by fault-d1b596c962606506, who attested that every generator process that could run it is stopped: T38: zone restored;', 'continue': 'controller failover: the run could not be adopted by the new controller: 10.244.5.12:9090: rpc error: code = Unavailable desc = connection error: desc = \"transport: Error while dialing: dial tcp 10.24'}"
+    }
+  ]
+}
