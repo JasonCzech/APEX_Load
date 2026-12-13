@@ -55,6 +55,9 @@ const (
 // attestation and a later term's adoption end the run alike.
 func reconciledInterruptedRunHoldReason(status, reason string) string {
 	outcome, message := interruptedRunDecidedOutcome(status, reason)
+	// A run held again by a later term already carries the marker: record it
+	// once (local certification test T38 saw it doubled).
+	message = withoutPendingProofPrefixes(message)
 	prefix := adoptedRunPendingFailedProofPrefix
 	if outcome == "ABORTED" {
 		prefix = adoptedRunPendingAbortedProofPrefix
@@ -63,6 +66,20 @@ func reconciledInterruptedRunHoldReason(status, reason string) string {
 		return strings.TrimSpace(prefix)
 	}
 	return prefix + boundedtext.TruncateUTF8(scrub.Value(message, scrub.Policy{}), 1024)
+}
+
+// withoutPendingProofPrefixes strips every leading pending-proof marker.
+func withoutPendingProofPrefixes(message string) string {
+	for {
+		trimmed := strings.TrimSpace(message)
+		for _, prefix := range []string{adoptedRunPendingFailedProofPrefix, adoptedRunPendingAbortedProofPrefix} {
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, strings.TrimSpace(prefix)))
+		}
+		if trimmed == strings.TrimSpace(message) {
+			return trimmed
+		}
+		message = trimmed
+	}
 }
 
 // holdInterruptedDistributedRun puts an active run that this term cannot adopt
@@ -87,7 +104,12 @@ const interruptedHoldDetailMaxBytes = 1024
 // interrupted with detail.
 func interruptedDistributedHoldMessage(detail string) string {
 	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
-		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), interruptedHoldDetailMaxBytes) + "; " + interruptedDistributedStopReason
+		separator := "; "
+		if strings.HasSuffix(detail, ":") {
+			// A bare pending-proof marker introduces the reason that follows.
+			separator = " "
+		}
+		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), interruptedHoldDetailMaxBytes) + separator + interruptedDistributedStopReason
 	}
 	return interruptedDistributedStopReason
 }
@@ -487,7 +509,7 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 	resume, offered := interruptedRunAdoptionProofLocked(test, generation, owner)
 	tr.mu.RUnlock()
 	finalizeResolved := func(message string) (bool, error) {
-		finErr := tr.finalizeInterruptedDistributedRun(ctx, test, message)
+		finErr := tr.finalizeInterruptedDistributedRun(ctx, test, message, false)
 		if errors.Is(finErr, errInterruptedRunNotEligible) {
 			tr.mu.RLock()
 			alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
@@ -507,6 +529,12 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 			tr.mu.RUnlock()
 			if alreadyTerminal {
 				return true, nil
+			}
+			var unconfirmed *adoptedStopUnconfirmed
+			if errors.As(err, &unconfirmed) {
+				if noteErr := tr.recordUnconfirmedGenerators(test, backend, unconfirmed.targets); noteErr != nil {
+					slog.Info("held run's unconfirmed generators not recorded", "test_id", test.ID, "error", noteErr)
+				}
 			}
 			return false, err
 		}
@@ -529,6 +557,7 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 	}
 	sort.Strings(targets)
 	var unproven []string
+	readdressed := make(map[string]string)
 	for _, target := range targets {
 		if proven[target] {
 			continue
@@ -536,13 +565,22 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 		dialCtx, cancel := context.WithTimeout(ctx, backend.timeout)
 		client, dialErr := backend.dial(dialCtx, target)
 		cancel()
-		if dialErr != nil {
-			unproven = append(unproven, target)
-			continue
+		claimErr := dialErr
+		if dialErr == nil {
+			claimErr = claimGeneratorExecutionEpoch(ctx, client, generation, owner, deadline, backend.generatorEpochKeeperTransit())
+			_ = client.Close()
 		}
-		claimErr := claimGeneratorExecutionEpoch(ctx, client, generation, owner, deadline, backend.generatorEpochKeeperTransit())
-		_ = client.Close()
 		if claimErr != nil {
+			// The recorded address no longer answers: the same generator
+			// process lineage may answer at a new one (LC-15).
+			if process, recorded := intent.SourceProcesses[target]; recorded {
+				if moved, moveErr := tr.proveReaddressedSource(ctx, backend, target, process, generation, owner, deadline); moveErr == nil {
+					// Not carried in proven: a later pass proves it again (one
+					// claim), so the final reason still names the move.
+					readdressed[target] = moved
+					continue
+				}
+			}
 			unproven = append(unproven, target)
 			continue
 		}
@@ -555,9 +593,19 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 		if alreadyTerminal {
 			return true, nil
 		}
+		if noteErr := tr.recordUnconfirmedGenerators(test, backend, unproven); noteErr != nil {
+			slog.Info("held run's unconfirmed generators not recorded", "test_id", test.ID, "error", noteErr)
+		}
 		return false, fmt.Errorf("%d of %d generators have not confirmed the run stopped: %s", len(unproven), len(targets), strings.Join(unproven, ", "))
 	}
 	message := "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped"
+	if len(readdressed) > 0 {
+		moved := make([]string, 0, len(readdressed))
+		for from := range readdressed {
+			moved = append(moved, from)
+		}
+		message += " (confirmed at a new address: " + tr.readdressedLabels(test, backend, moved, readdressed) + ")"
+	}
 	return finalizeResolved(message)
 }
 
@@ -565,7 +613,7 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 // the ordinary terminal path (capacity release, events, CI observers). The
 // archive is collected afterwards from the generators' retained sources by the
 // archive-collection retry worker.
-func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, test *ManagedTest, message string) error {
+func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, test *ManagedTest, message string, attested bool) error {
 	unlock, err := tr.lockTestLifecycleControl(ctx, test.ID)
 	if err != nil {
 		return err
@@ -587,8 +635,15 @@ func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, tes
 	if fenceErr != nil {
 		return fenceErr
 	}
+	// The unconfirmed-generators clause was the hold's progress: an automatic
+	// proof resolved it, and an attestation names them in its final reason.
+	unconfirmed := unconfirmedGeneratorsIn(prior)
+	prior = withoutUnconfirmedGenerators(prior)
 	if prior != "" {
 		message = boundedtext.TruncateUTF8(prior, 1024) + "; " + message
+	}
+	if attested && unconfirmed != "" {
+		message += "; " + unconfirmedGeneratorsFinal + unconfirmed
 	}
 	if err := tr.completeTestRun(test, status, time.Now().UTC(), message, nil); err != nil {
 		return err
@@ -780,7 +835,7 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 		}
 		err = s.runner.finalizeAttestedInterruptedEvacuation(r.Context(), test, proof+"; resolved by "+actor+note)
 	} else {
-		err = s.runner.finalizeInterruptedDistributedRun(r.Context(), test, "controller execution ownership was interrupted before the run completed; resolved by "+actor+", who attested that every generator process that could run it is stopped"+note)
+		err = s.runner.finalizeInterruptedDistributedRun(r.Context(), test, "controller execution ownership was interrupted before the run completed; resolved by "+actor+", who attested that every generator process that could run it is stopped"+note, true)
 	}
 	if err != nil {
 		s.recordAuditEvent(r, "test.interrupted_run.resolve", "failure", "test", id, projectID, map[string]any{"error": err.Error()})

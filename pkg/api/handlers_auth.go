@@ -769,7 +769,7 @@ func (s *Server) handleGetAuthEffectiveAccess(w http.ResponseWriter, r *http.Req
 	}
 
 	response.Authenticated = true
-	response.DomainID = effectiveAccessDomainID(s.store, resolution.User, requestedDomainID, repositoryID)
+	response.DomainID = effectiveAccessDomainID(s.store, resolution.User, requestedDomainID, repositoryID, projectID)
 	response.Resources = buildUserEffectiveAccess(s.store, authAccessMatrix, resolution.User, projectID, response.DomainID, repositoryID)
 	writeJSON(w, http.StatusOK, response)
 }
@@ -847,21 +847,28 @@ func (s *Server) handleGetAuthEffectiveAccessForPrincipal(w http.ResponseWriter,
 		return
 	}
 
-	response.DomainID = effectiveAccessDomainID(s.store, principal, requestedDomainID, repositoryID)
+	response.DomainID = effectiveAccessDomainID(s.store, principal, requestedDomainID, repositoryID, projectID)
 	response.Resources = buildUserEffectiveAccess(s.store, authAccessMatrix, principal, projectID, response.DomainID, repositoryID)
 	writeJSON(w, http.StatusOK, response)
 }
 
-func effectiveAccessDomainID(store storage.Store, user *AuthenticatedUser, domainID, repositoryID string) string {
-	if user == nil || !user.EntraIdentity || domainID != "" || repositoryID == "" {
+func effectiveAccessDomainID(store storage.Store, user *AuthenticatedUser, domainID, repositoryID, projectID string) string {
+	if user == nil || !user.EntraIdentity || domainID != "" || (repositoryID == "" && projectID == "") {
 		return normalizeDomainID(domainID)
 	}
 	if store != nil {
-		if repository, err := findApplicationRepositoryByID(store, repositoryID); err == nil && repository != nil {
-			return normalizeDomainID(repository.DomainID)
+		if repositoryID != "" {
+			if repository, err := findApplicationRepositoryByID(store, repositoryID); err == nil && repository != nil {
+				return normalizeDomainID(repository.DomainID)
+			}
+		} else if project, err := store.GetProject(normalizeProjectID(projectID)); err == nil && project != nil {
+			// Evaluate container reads (view_domains, view_application_repository)
+			// against the project's own domain, matching route authorization,
+			// rather than defaulting to the default domain.
+			return normalizeDomainID(project.DomainID)
 		}
 	}
-	// An unknown repository does not refer to the default domain.
+	// An unknown repository or project does not refer to the default domain.
 	return ""
 }
 
@@ -2651,6 +2658,57 @@ func (s *Server) handleListServiceAccounts(w http.ResponseWriter, _ *http.Reques
 	writeJSON(w, http.StatusOK, AuthServiceAccountListResponse{ServiceAccounts: accounts, Count: len(accounts)})
 }
 
+// errServiceAccountOutlivesCaller is returned when an expiring service-account
+// caller tries to create, rotate or edit a service account that would remain
+// valid after the caller's own key expires.
+const errServiceAccountOutlivesCaller = "a service account with an expiry cannot create, rotate or edit a service account that outlives it"
+
+// serviceAccountCallerExpiry returns the expiry of the calling service account,
+// or nil when the caller is a human or a non-expiring service account. A
+// time-limited key (notably the one-hour offline-recovery key) must not be able
+// to mint or revive a longer-lived credential, or its time limit is moot.
+func (s *Server) serviceAccountCallerExpiry(r *http.Request) (*time.Time, error) {
+	caller, ok := AuthenticatedServiceAccountFromContext(r.Context())
+	if !ok || caller == nil || strings.TrimSpace(caller.ID) == "" {
+		return nil, nil
+	}
+	account, err := s.store.GetServiceAccount(caller.ID)
+	if err != nil {
+		return nil, err
+	}
+	return account.ExpiresAt, nil
+}
+
+// serviceAccountOutlivesCaller reports whether a target account would stay
+// valid after the caller's expiry (a nil target expiry never expires).
+func serviceAccountOutlivesCaller(target *time.Time, ceiling *time.Time) bool {
+	return ceiling != nil && (target == nil || target.After(*ceiling))
+}
+
+// serviceAccountUpdateIsPureDeactivation reports whether an update only sets
+// active=false.
+func serviceAccountUpdateIsPureDeactivation(req AuthServiceAccountUpdateRequest) bool {
+	return req.Active != nil && !*req.Active &&
+		req.Name == nil && req.Description == nil && req.OwnerID == nil && req.ContactEmail == nil &&
+		req.GlobalRoles == nil && req.ProjectRoles == nil && req.DomainRoles == nil && req.RepositoryRoles == nil &&
+		req.Scopes == nil && req.ExpiresAt == nil && req.RotationIntervalDays == nil
+}
+
+// rejectServiceAccountOutlivingCaller writes a 403 and returns true when the
+// caller is an expiring service account and target would outlive it.
+func (s *Server) rejectServiceAccountOutlivingCaller(w http.ResponseWriter, r *http.Request, target *time.Time) bool {
+	ceiling, err := s.serviceAccountCallerExpiry(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "could not verify the calling service account")
+		return true
+	}
+	if serviceAccountOutlivesCaller(target, ceiling) {
+		writeError(w, http.StatusForbidden, errServiceAccountOutlivesCaller)
+		return true
+	}
+	return false
+}
+
 func (s *Server) handleCreateServiceAccount(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
@@ -2663,6 +2721,9 @@ func (s *Server) handleCreateServiceAccount(w http.ResponseWriter, r *http.Reque
 	account, apiKey, err := buildServiceAccount(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.rejectServiceAccountOutlivingCaller(w, r, account.ExpiresAt) {
 		return
 	}
 	if err := s.store.SaveServiceAccount(account); err != nil {
@@ -2699,6 +2760,15 @@ func (s *Server) handleUpdateServiceAccount(w http.ResponseWriter, r *http.Reque
 	before := serviceAccountAuditSummary(account)
 	expectedUpdatedAt := account.UpdatedAt
 	if !applyServiceAccountUpdate(w, account, req) {
+		return
+	}
+	// Checked on the resulting account, so an expiring caller can neither extend
+	// an account past its own expiry nor re-permission or re-enable a
+	// longer-lived one. A pure deactivation grants nothing, so it is exempt: the
+	// recovery key can still disable a compromised key. Any other field in the
+	// same request (roles, scopes, expiry…) keeps the check, so permissions
+	// cannot be staged on a disabled account for a later re-enable.
+	if !serviceAccountUpdateIsPureDeactivation(req) && s.rejectServiceAccountOutlivingCaller(w, r, account.ExpiresAt) {
 		return
 	}
 	account.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
@@ -2898,6 +2968,11 @@ func (s *Server) handleRotateServiceAccount(w http.ResponseWriter, r *http.Reque
 	account, err := s.store.GetServiceAccount(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "service account not found")
+		return
+	}
+	// Rotating returns the new key, so an expiring caller must not obtain the
+	// key of an account that outlives it.
+	if s.rejectServiceAccountOutlivingCaller(w, r, account.ExpiresAt) {
 		return
 	}
 	apiKey, err := generateAPIKey()

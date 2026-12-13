@@ -567,12 +567,12 @@ func TestRemQuotaPromotePendingRerunsStopAtShutdown(t *testing.T) {
 	}
 }
 
-// TestRemQuotaRuntimeFiguresBehindMigration117Cases (round-3 L3): the
-// reservations the migration 117 storage test seeds as written by the runtime
+// TestRemQuotaRuntimeFiguresBehindMigration118Cases (round-3 L3): the
+// reservations the migration 118 storage test seeds as written by the runtime
 // carry the figures the runtime admits and records, with scale-out on or off.
 // Static groups no mapping covers count only while they run together; a
 // profile's mappings are summed at their peaks.
-func TestRemQuotaRuntimeFiguresBehindMigration117Cases(t *testing.T) {
+func TestRemQuotaRuntimeFiguresBehindMigration118Cases(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		test *ManagedTest

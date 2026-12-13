@@ -2152,7 +2152,9 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 			// does, so the run ends the same however it is finalized: a stop
 			// that was in flight ABORTED, anything else FAILED
 			// (interruptedRunOutcome, stoppingRunAdoptionOutcome).
-			newError = reconciledInterruptedRunHoldReason(test.Status, newError) + "; " + reason
+			// interruptedDistributedHoldMessage joins a bare marker with a space,
+			// never "proof:; controller…" (LC-13).
+			newError = interruptedDistributedHoldMessage(reconciledInterruptedRunHoldReason(test.Status, newError))
 		}
 		if test.Status == "STOPPING" && test.Error == newError {
 			return nil

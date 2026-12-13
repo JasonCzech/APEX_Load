@@ -7195,6 +7195,15 @@ func (o *sqliteStoreOverlay) RecordRunArchiveCollectionReplacedSources(a0 string
 	return o.base().RecordRunArchiveCollectionReplacedSources(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) RecordRunArchiveSourceProcesses(a0 string, a1 string, a2 map[string]storage.RunArchiveSourceProcess, a3 string, a4 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RecordRunArchiveSourceProcesses(string, string, map[string]storage.RunArchiveSourceProcess, string, string) (bool, error)
+	}); ok {
+		return fake.RecordRunArchiveSourceProcesses(a0, a1, a2, a3, a4)
+	}
+	return o.base().RecordRunArchiveSourceProcesses(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RecordThresholdEvaluation(a0 string, a1 string, a2 string, a3 time.Time, a4 bool, a5 []storage.ThresholdIncident) error {
 	if fake, ok := o.fake.(interface {
 		RecordThresholdEvaluation(string, string, string, time.Time, bool, []storage.ThresholdIncident) error
@@ -7484,6 +7493,15 @@ func (o *sqliteStoreOverlay) RepairCapacityReservationBindingsIfLeaseHeld(a0 str
 		return fake.RepairCapacityReservationBindingsIfLeaseHeld(a0, a1)
 	}
 	return o.base().RepairCapacityReservationBindingsIfLeaseHeld(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) RepairEntraProfilePlaceholders(a0 context.Context) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		RepairEntraProfilePlaceholders(context.Context) (int64, error)
+	}); ok {
+		return fake.RepairEntraProfilePlaceholders(a0)
+	}
+	return o.base().RepairEntraProfilePlaceholders(a0)
 }
 
 func (o *sqliteStoreOverlay) RepairLegacyScriptRecordings() error {

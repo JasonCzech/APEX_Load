@@ -1738,21 +1738,6 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		}
 	}
 
-	// Remove service-account grants on the project in the same transaction
-	// as the project and role-binding rows. Their scope_id is polymorphic, so
-	// no foreign key cascades them: they are deleted by scope.
-	if tx.dialect == storeDialectPostgres {
-		if err := lockAuthMutationTables(tx); err != nil {
-			return err
-		}
-	}
-	if err := deleteDirectoryScopeGrants(tx, "project", id, time.Now().UTC()); err != nil {
-		return err
-	}
-	if err := deleteProjectServiceAccountGrants(tx, id); err != nil {
-		return err
-	}
-
 	// The project's scenarios are the rows whose project_id is this project
 	// (WP4.2), scripts or none. Every script of a scenario is in the
 	// scenario's project, so these are also every scenario naming one of
@@ -1884,16 +1869,18 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM object_archive_states WHERE (resource_type = 'script' AND resource_id IN (SELECT id FROM scripts WHERE project_id = ?)) OR (resource_type = 'scenario' AND resource_id IN (SELECT id FROM scenarios WHERE project_id = ?))`, []any{id, id}},
 		{`DELETE FROM scripts WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM folders WHERE project_id = ?`, []any{id}},
-		{`DELETE FROM user_role_bindings WHERE scope_type = 'project' AND scope_id = ?`, []any{id}},
 		// The scenarios go after everything that names them and before the
-		// project row their project_id references.
+		// project row their project_id references (deleted last, in
+		// deleteProjectAuthGrantsTx).
 		{`DELETE FROM scenarios WHERE project_id = ?`, []any{id}},
-		{`DELETE FROM projects WHERE id = ?`, []any{id}},
 	}
 	for _, deletion := range deletes {
 		if _, err := tx.Exec(deletion.query, deletion.args...); err != nil {
 			return err
 		}
+	}
+	if err := deleteProjectAuthGrantsTx(tx, id); err != nil {
+		return err
 	}
 	// A statement above may delete nothing, so the first revision-tracked
 	// event can be an admission-only one; both callers commit right after.
@@ -1908,6 +1895,35 @@ func lockProjectScenariosSQL(dialect storeDialect) string {
 		return `SELECT id FROM scenarios WHERE project_id = ? ORDER BY id FOR UPDATE`
 	}
 	return `SELECT id FROM scenarios WHERE project_id = ?`
+}
+
+// deleteProjectAuthGrantsTx removes every auth grant on the project (directory
+// mapping grants, service-account grants, direct role bindings) and
+// the project row itself. It runs last so that, on PostgreSQL, the
+// platform-wide auth mutation fence is held only for these few statements and
+// the commit rather than for the whole project graph delete: Entra sign-in and
+// every governed auth write wait on that fence. Lock order is unchanged — the
+// project row (taken by lockProjectDeletionRows) precedes the fence, as it does
+// for scope-anchored mapping and binding writers.
+func deleteProjectAuthGrantsTx(tx *storeTx, id string) error {
+	if tx.dialect == storeDialectPostgres {
+		if err := lockAuthMutationTables(tx); err != nil {
+			return err
+		}
+	}
+	if err := deleteDirectoryScopeGrants(tx, "project", id, time.Now().UTC()); err != nil {
+		return err
+	}
+	// Service-account grant scope_id is polymorphic, so no foreign key
+	// cascades them: they are deleted by scope.
+	if err := deleteProjectServiceAccountGrants(tx, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM user_role_bindings WHERE scope_type = 'project' AND scope_id = ?`, id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM projects WHERE id = ?`, id)
+	return err
 }
 
 func deleteProjectServiceAccountGrants(tx *storeTx, projectID string) error {

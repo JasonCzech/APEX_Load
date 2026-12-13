@@ -1,0 +1,25 @@
+{
+  "result": "PASS",
+  "verdicts": [
+    {
+      "check": "scaled_to_four_and_running",
+      "verdict": "PASS",
+      "detail": "4 ready generators 24.2 s after the run was queued; RUNNING; shards on ['10.244.2.196:9090', '10.244.2.199:9090', '10.244.5.157:9090', '10.244.5.158:9090']"
+    },
+    {
+      "check": "never_below_four_while_active",
+      "verdict": "PASS",
+      "detail": "while the run was active (758 s after the kill): lowest replica spec 4, lowest ready 4; seconds without a fresh demand metric: 7; run status 10 min after the kill: RUNNING, final COMPLETE"
+    },
+    {
+      "check": "no_shard_generator_terminated",
+      "verdict": "PASS",
+      "detail": "generators carrying the run that were terminated while it was active: none"
+    },
+    {
+      "check": "scales_back_to_floor",
+      "verdict": "PASS",
+      "detail": "back to 2 replicas 104.4 s after the run ended (COMPLETE)"
+    }
+  ]
+}

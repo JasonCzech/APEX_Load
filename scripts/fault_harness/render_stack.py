@@ -139,7 +139,10 @@ def application(inputs, controller_image, generator_image, replicas=4, pod_capac
                                 {'name': 'APEXLOAD_GENERATOR_ARCHIVE_BACKLOG_MAX_BYTES', 'value': str(768 * 1024**2)},
                                 {'name': 'APEXLOAD_GENERATOR_ARCHIVE_MAX_BYTES', 'value': str(256 * 1024**2)},
                                 {'name': 'APEXLOAD_GENERATOR_ARCHIVE_MIN_FREE_BYTES', 'value': str(64 * 1024**2)},
-                                {'name': 'SSL_CERT_FILE', 'value': '/etc/apexload/grpc-tls/ca.crt'}]
+                                {'name': 'SSL_CERT_FILE', 'value': '/etc/apexload/grpc-tls/ca.crt'},
+                                # Names the pod on epoch claims, as the product
+                                # manifests do (LC-15).
+                                {'name': 'APEXLOAD_POD_UID', 'valueFrom': {'fieldRef': {'fieldPath': 'metadata.uid'}}}]
             pod['topologySpreadConstraints'] = [{'maxSkew': 1, 'topologyKey': 'kubernetes.io/hostname',
                 'whenUnsatisfiable': 'DoNotSchedule', 'labelSelector': {'matchLabels': {'app.kubernetes.io/name': 'apexload-generator'}}}]
             spec['volumeClaimTemplates'] = [{'metadata': {'name': 'generator-state'}, 'spec': {

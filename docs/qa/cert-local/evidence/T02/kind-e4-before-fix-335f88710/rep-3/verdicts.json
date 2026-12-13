@@ -1,0 +1,55 @@
+{
+  "result": "FAIL",
+  "verdicts": [
+    {
+      "check": "healthy_ready_and_named",
+      "verdict": "PASS",
+      "detail": "both controllers ready: True; backends named: {'postgres_store': True, 'redis_cache': True, 'object_archive': True, 'secured_grpc': True}"
+    },
+    {
+      "check": "postgres_outage_reported",
+      "verdict": "PASS",
+      "detail": "check metadata_store during the outage: {'apexload-controller-75f8864796-lbf5q': ('not_ready', 'not_ready', 503), 'apexload-controller-75f8864796-st69q': ('not_ready', 'not_ready', 503)}; other non-ready checks: {'apexload-controller-75f8864796-lbf5q': [], 'apexload-controller-75f8864796-st69q': []}"
+    },
+    {
+      "check": "postgres_recovers_without_restart",
+      "verdict": "PASS",
+      "detail": "ready again 0.1 s after the dependency returned (outage 28 s); controller restarts {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} vs {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} before"
+    },
+    {
+      "check": "redis_outage_reported",
+      "verdict": "PASS",
+      "detail": "check cache_backend during the outage: {'apexload-controller-75f8864796-lbf5q': ('degraded', 'degraded', 200), 'apexload-controller-75f8864796-st69q': ('degraded', 'degraded', 200)}; other non-ready checks: {'apexload-controller-75f8864796-lbf5q': [], 'apexload-controller-75f8864796-st69q': []}"
+    },
+    {
+      "check": "redis_recovers_without_restart",
+      "verdict": "PASS",
+      "detail": "ready again 3.4 s after the dependency returned (outage 28 s); controller restarts {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} vs {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} before"
+    },
+    {
+      "check": "object_store_outage_reported",
+      "verdict": "FAIL",
+      "detail": "check archive_writer during the outage: {'apexload-controller-75f8864796-lbf5q': ('ready', 'ready', 200), 'apexload-controller-75f8864796-st69q': ('ready', 'ready', 200)}; other non-ready checks: {'apexload-controller-75f8864796-lbf5q': [], 'apexload-controller-75f8864796-st69q': []}"
+    },
+    {
+      "check": "object_store_recovers_without_restart",
+      "verdict": "PASS",
+      "detail": "ready again 0.1 s after the dependency returned (outage 39 s); controller restarts {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} vs {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} before"
+    },
+    {
+      "check": "generators_outage_reported",
+      "verdict": "PASS",
+      "detail": "check generator_rpc during the outage: {'apexload-controller-75f8864796-lbf5q': ('not_ready', 'not_ready', 503), 'apexload-controller-75f8864796-st69q': ('not_ready', 'not_ready', 503)}; other non-ready checks: {'apexload-controller-75f8864796-lbf5q': [], 'apexload-controller-75f8864796-st69q': []}"
+    },
+    {
+      "check": "generators_recovers_without_restart",
+      "verdict": "PASS",
+      "detail": "ready again 0.3 s after the dependency returned (outage 30 s); controller restarts {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} vs {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} before"
+    },
+    {
+      "check": "liveness_throughout",
+      "verdict": "PASS",
+      "detail": "132 liveness samples, 0 failures; restarts {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0} -> {'apexload-controller-75f8864796-lbf5q': 0, 'apexload-controller-75f8864796-st69q': 0}"
+    }
+  ]
+}

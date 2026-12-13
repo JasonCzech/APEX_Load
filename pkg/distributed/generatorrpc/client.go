@@ -589,6 +589,23 @@ type ExecutionEpochResult struct {
 	// they fence every lower-generation run regardless of Adoptions.
 	AdoptionSupported bool
 	Adoptions         []RunAdoptionResult
+	// Identity is the answering process; empty on generators that predate it.
+	Identity ExecutionIdentity
+}
+
+// ExecutionIdentity names the generator process that answered a process-epoch
+// claim (see ExecutionEpochAck).
+type ExecutionIdentity struct {
+	GeneratorID        string
+	ProcessIncarnation string
+	PodUID             string
+	RestoredGeneration uint64
+}
+
+// Complete reports whether the generator reported enough to be recognised at
+// another address: a generator ID, a process incarnation and a pod UID.
+func (id ExecutionIdentity) Complete() bool {
+	return id.GeneratorID != "" && id.ProcessIncarnation != "" && id.PodUID != ""
 }
 
 // RunAdoption asks a generator to carry one run into a higher execution
@@ -1115,6 +1132,12 @@ func (c *Client) claimExecutionEpoch(ctx context.Context, generation uint64, lea
 		ExpiresAt:         time.UnixMilli(ack.GetExpiresAtUnixMs()),
 		ErrorMessage:      ack.GetErrorMessage(),
 		AdoptionSupported: ack.GetAdoptionSupported(),
+		Identity: ExecutionIdentity{
+			GeneratorID:        ack.GetGeneratorId(),
+			ProcessIncarnation: ack.GetProcessIncarnation(),
+			PodUID:             ack.GetPodUid(),
+			RestoredGeneration: ack.GetRestoredGeneration(),
+		},
 	}
 	for _, adoption := range ack.GetAdoptions() {
 		var completed time.Duration

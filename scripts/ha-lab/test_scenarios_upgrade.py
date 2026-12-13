@@ -61,12 +61,12 @@ class OverrideTests(unittest.TestCase):
 class SampleParseTests(unittest.TestCase):
     def test_parses_a_full_row(self):
         line = "U\t" + "\t".join([OLD, "4", "1", "1", "1765533600.5", "RUNNING", "2026-12-12 10:00:00+00",
-                                  "4", "0", "0", "118", "0", "1", "1765533601.25"]) + "\n"
+                                  "4", "0", "0", "119", "0", "1", "1765533601.25"]) + "\n"
         got = upgrade.parse_sample(line, 100.0)
         self.assertEqual(got["owner"], OLD)
         self.assertEqual(got["generation"], 4)
         self.assertTrue(got["live"])
-        self.assertEqual(got["schema_version"], 118)
+        self.assertEqual(got["schema_version"], 119)
         self.assertEqual(got["guard_slot_aware"], 0)
         self.assertEqual(got["quota_reservations"], 1)
         self.assertEqual(got["t"], 100.0)
@@ -74,7 +74,7 @@ class SampleParseTests(unittest.TestCase):
     def test_rejects_other_lines(self):
         self.assertIsNone(upgrade.parse_sample("Sat Dec 12 10:00:00 2026 (every 1s)\n", 1.0))
         self.assertIsNone(upgrade.parse_sample("U\tshort\n", 1.0))
-        bad = "U\t" + "\t".join([OLD, "four", "1", "1", "1", "RUNNING", "", "4", "0", "0", "118", "0", "0", "1"])
+        bad = "U\t" + "\t".join([OLD, "four", "1", "1", "1", "RUNNING", "", "4", "0", "0", "119", "0", "0", "1"])
         self.assertIsNone(upgrade.parse_sample(bad, 1.0))
 
 
@@ -206,7 +206,7 @@ class PostgresLogTests(unittest.TestCase):
 
 class RollbackProbeTests(unittest.TestCase):
     REFUSAL = ('2026-12-12T10:00:00Z {"time":"2026-12-12T10:00:00Z","level":"ERROR","msg":"database refused",'
-               '"cause":"newer_build","detail":"database schema version 118 is newer than supported version 116; '
+               '"cause":"newer_build","detail":"database schema version 119 is newer than supported version 116; '
                'a later build created it"}')
 
     def test_classifies_each_outcome(self):
@@ -218,10 +218,10 @@ class RollbackProbeTests(unittest.TestCase):
 
 class TransitionTests(unittest.TestCase):
     def test_keeps_only_changes(self):
-        rows = [{"t": 1.0, "v": 116, "g": 1}, {"t": 2.0, "v": 116, "g": 1}, {"t": 3.0, "v": 118, "g": 0},
-                {"t": 4.0, "v": 118, "g": 1}, {"t": 5.0, "v": 118, "g": 1}]
+        rows = [{"t": 1.0, "v": 116, "g": 1}, {"t": 2.0, "v": 116, "g": 1}, {"t": 3.0, "v": 119, "g": 0},
+                {"t": 4.0, "v": 119, "g": 1}, {"t": 5.0, "v": 119, "g": 1}]
         got = upgrade.transitions(rows, ("v", "g"))
-        self.assertEqual([(r["t"], r["v"], r["g"]) for r in got], [(1.0, 116, 1), (3.0, 118, 0), (4.0, 118, 1)])
+        self.assertEqual([(r["t"], r["v"], r["g"]) for r in got], [(1.0, 116, 1), (3.0, 119, 0), (4.0, 119, 1)])
 
 
 

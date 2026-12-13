@@ -82,7 +82,7 @@ func TestEntraHostedOIDCPKCEAdmissionAndLogout(t *testing.T) {
 			t.Error("token exchange used the wrong PKCE verifier")
 		}
 	}
-	attempt := findResponseCookie(t, login.Result().Cookies(), entraBrowserCookie)
+	attempt := findResponseCookie(t, login.Result().Cookies(), entraCookie(settings, entraBrowserCookie))
 	callbackPath := oidcCallbackURL(query.Get("nonce"), query.Get("state"))
 	callbackRequest := httptest.NewRequest(http.MethodGet, callbackPath, nil)
 	callbackRequest.AddCookie(attempt)
@@ -91,7 +91,7 @@ func TestEntraHostedOIDCPKCEAdmissionAndLogout(t *testing.T) {
 	if callback.Code != http.StatusSeeOther || callback.Header().Get("Location") != "/#/access" {
 		t.Fatalf("callback = %d %s %s", callback.Code, callback.Header().Get("Location"), callback.Body.String())
 	}
-	session := findResponseCookie(t, callback.Result().Cookies(), entraSessionCookie)
+	session := findResponseCookie(t, callback.Result().Cookies(), entraCookie(settings, entraSessionCookie))
 	statusRequest := func(extra ...*http.Cookie) (AuthStatusResponse, []*http.Cookie) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
 		req.AddCookie(session)
@@ -114,15 +114,15 @@ func TestEntraHostedOIDCPKCEAdmissionAndLogout(t *testing.T) {
 		replay := httptest.NewRecorder()
 		server.mux.ServeHTTP(replay, callbackRequest)
 		for _, cookie := range replay.Result().Cookies() {
-			if cookie.Name == entraSessionCookie && cookie.MaxAge > 0 {
+			if cookie.Name == entraCookie(settings, entraSessionCookie) && cookie.MaxAge > 0 {
 				t.Fatal("replayed callback created a session")
 			}
 		}
-		return findResponseCookie(t, replay.Result().Cookies(), entraStatusCookie)
+		return findResponseCookie(t, replay.Result().Cookies(), entraCookie(settings, entraStatusCookie))
 	}
 	checkMarkerCleared := func(cookies []*http.Cookie) {
-		cleared := findResponseCookie(t, cookies, entraStatusCookie)
-		if cleared.MaxAge >= 0 || cleared.Value != "" || cleared.Path != "/api/v1/auth" || !cleared.Secure {
+		cleared := findResponseCookie(t, cookies, entraCookie(settings, entraStatusCookie))
+		if cleared.MaxAge >= 0 || cleared.Value != "" || cleared.Path != "/" || !cleared.Secure {
 			t.Fatalf("callback marker was not cleared: %v", cleared)
 		}
 	}

@@ -79,6 +79,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             # This pod has its own network namespace, so its UDP drop
             # counters are attributable to it in run reports.
             - name: APEXLOAD_UDP_COUNTER_SCOPE
@@ -280,6 +286,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             # This pod has its own network namespace, so its UDP drop
             # counters are attributable to it in run reports.
             - name: APEXLOAD_UDP_COUNTER_SCOPE
@@ -481,6 +493,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             # This pod has its own network namespace, so its UDP drop
             # counters are attributable to it in run reports.
             - name: APEXLOAD_UDP_COUNTER_SCOPE
@@ -682,6 +700,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             # This pod has its own network namespace, so its UDP drop
             # counters are attributable to it in run reports.
             - name: APEXLOAD_UDP_COUNTER_SCOPE
@@ -883,6 +907,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             # This pod has its own network namespace, so its UDP drop
             # counters are attributable to it in run reports.
             - name: APEXLOAD_UDP_COUNTER_SCOPE
@@ -1084,6 +1114,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             # This pod has its own network namespace, so its UDP drop
             # counters are attributable to it in run reports.
             - name: APEXLOAD_UDP_COUNTER_SCOPE
@@ -1285,6 +1321,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             # This pod has its own network namespace, so its UDP drop
             # counters are attributable to it in run reports.
             - name: APEXLOAD_UDP_COUNTER_SCOPE

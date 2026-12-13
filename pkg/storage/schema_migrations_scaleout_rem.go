@@ -17,12 +17,12 @@ const (
 	scaleoutSlotGuardResetMigrationName        = "scaleout-slot-guard-reset"
 )
 
-// The SQL migration 117's data step runs. dataStepWithSQL folds it into the
+// The SQL migration 118's data step runs. dataStepWithSQL folds it into the
 // step's name, so the migration's fingerprint covers it: the status list is
 // rendered from the registry (as migrations 108 and 109 do), and a change to
 // runcontract.LoadGeneratingRunStatuses that would change what this shipped
 // migration selects fails its pinned fingerprint.
-var quotaResizeSelectV117SQL = `SELECT r.test_id, r.reserved_vusers, r.created_at, COALESCE(t.total_vusers, 0),
+var quotaResizeSelectV118SQL = `SELECT r.test_id, r.reserved_vusers, r.created_at, COALESCE(t.total_vusers, 0),
 		COALESCE(t.groups_json, ''), COALESCE(t.goal_config_json, ''), COALESCE(t.traffic_profile_json, ''),
 		COALESCE(t.assignment_json, '')
 		FROM test_quota_reservations r
@@ -32,35 +32,35 @@ var quotaResizeSelectV117SQL = `SELECT r.test_id, r.reserved_vusers, r.created_a
 		  AND t.status IN ` + sqlLiteralIn(runcontract.LoadGeneratingRunStatuses)
 
 const (
-	quotaResizeLedgerV117SQL     = `SELECT applied_at FROM schema_migrations WHERE version = 109`
-	quotaResizeRaiseV117SQLite   = `UPDATE test_quota_reservations SET reserved_vusers = ?, updated_at = CURRENT_TIMESTAMP WHERE test_id = ? AND state = 'active' AND grant_id = '' AND reserved_vusers = ? AND updated_at = created_at`
-	quotaResizeRaiseV117Postgres = `UPDATE test_quota_reservations SET reserved_vusers = $1, updated_at = CURRENT_TIMESTAMP WHERE test_id = $2 AND state = 'active' AND grant_id = '' AND reserved_vusers = $3 AND updated_at = created_at`
-	quotaResizeTestV117SQLite    = `UPDATE tests SET reserved_vusers = ? WHERE id = ? AND COALESCE(reserved_vusers, 0) < ?`
-	quotaResizeTestV117Postgres  = `UPDATE tests SET reserved_vusers = $1 WHERE id = $2 AND COALESCE(reserved_vusers, 0) < $3`
+	quotaResizeLedgerV118SQL     = `SELECT applied_at FROM schema_migrations WHERE version = 109`
+	quotaResizeRaiseV118SQLite   = `UPDATE test_quota_reservations SET reserved_vusers = ?, updated_at = CURRENT_TIMESTAMP WHERE test_id = ? AND state = 'active' AND grant_id = '' AND reserved_vusers = ? AND updated_at = created_at`
+	quotaResizeRaiseV118Postgres = `UPDATE test_quota_reservations SET reserved_vusers = $1, updated_at = CURRENT_TIMESTAMP WHERE test_id = $2 AND state = 'active' AND grant_id = '' AND reserved_vusers = $3 AND updated_at = created_at`
+	quotaResizeTestV118SQLite    = `UPDATE tests SET reserved_vusers = ? WHERE id = ? AND COALESCE(reserved_vusers, 0) < ?`
+	quotaResizeTestV118Postgres  = `UPDATE tests SET reserved_vusers = $1 WHERE id = $2 AND COALESCE(reserved_vusers, 0) < $3`
 )
 
-// scaleoutBackfilledQuotaResizeMigration (117) is data only. Migration 109
+// scaleoutBackfilledQuotaResizeMigration (118) is data only. Migration 109
 // sized the quota reservations it backfilled from traffic-profile fields the
 // profile never serializes (phases/stages), so a profile-driven run was
-// recorded at its static group size (SO-14); 117 raises those rows
-// (resizeBackfilledQuotaReservationsV117). It locks only the reservation and
+// recorded at its static group size (SO-14); 118 raises those rows
+// (resizeBackfilledQuotaReservationsV118). It locks only the reservation and
 // run rows it raises, never a lease row: fenced writers lock slot 0's lease
 // row before a run's row, so taking them the other way round in one
-// transaction could deadlock (the slot guard reset is migration 118, a
+// transaction could deadlock (the slot guard reset is migration 119, a
 // transaction of its own).
 func scaleoutBackfilledQuotaResizeMigration() schemaMigration {
 	return schemaMigration{
-		version: 117,
+		version: 118,
 		name:    scaleoutBackfilledQuotaResizeMigrationName,
 		dataStep: dataStepWithSQL("raise 109-backfilled quota reservations to the runtime traffic profile",
-			quotaResizeLedgerV117SQL, quotaResizeSelectV117SQL,
-			quotaResizeRaiseV117SQLite, quotaResizeRaiseV117Postgres,
-			quotaResizeTestV117SQLite, quotaResizeTestV117Postgres),
-		data: resizeBackfilledQuotaReservationsV117,
+			quotaResizeLedgerV118SQL, quotaResizeSelectV118SQL,
+			quotaResizeRaiseV118SQLite, quotaResizeRaiseV118Postgres,
+			quotaResizeTestV118SQLite, quotaResizeTestV118Postgres),
+		data: resizeBackfilledQuotaReservationsV118,
 	}
 }
 
-// resizeBackfilledQuotaReservationsV117 raises each reservation migration 109
+// resizeBackfilledQuotaReservationsV118 raises each reservation migration 109
 // backfilled too small to the figure the runtime formula gives, reading the
 // profile as it is serialized (runtime_target and mappings). A row qualifies
 // only while it is still exactly as 109 wrote it: created no later than 109
@@ -80,9 +80,9 @@ func scaleoutBackfilledQuotaResizeMigration() schemaMigration {
 // later than 109 and are not raised (the state before this fix); a runtime
 // row written within a clock skew behind applied_at could still pass, as
 // long as it also holds 109's figure unchanged.
-func resizeBackfilledQuotaReservationsV117(ctx context.Context, tx schemaMigrationTx) error {
+func resizeBackfilledQuotaReservationsV118(ctx context.Context, tx schemaMigrationTx) error {
 	var appliedAt sql.NullTime
-	if err := tx.QueryRowContext(ctx, quotaResizeLedgerV117SQL).Scan(&appliedAt); err != nil {
+	if err := tx.QueryRowContext(ctx, quotaResizeLedgerV118SQL).Scan(&appliedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -91,7 +91,7 @@ func resizeBackfilledQuotaReservationsV117(ctx context.Context, tx schemaMigrati
 	if !appliedAt.Valid {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, quotaResizeSelectV117SQL)
+	rows, err := tx.QueryContext(ctx, quotaResizeSelectV118SQL)
 	if err != nil {
 		return fmt.Errorf("select in-window quota reservations: %w", err)
 	}
@@ -118,7 +118,7 @@ func resizeBackfilledQuotaReservationsV117(ctx context.Context, tx schemaMigrati
 		if backfilled, _ := computeMigrationQuotaCeilingAndPool(totalVUsers, groupsJSON, goalJSON, trafficJSON, assignJSON); reserved != backfilled {
 			continue
 		}
-		if want := quotaCeilingV117(totalVUsers, groupsJSON, goalJSON, trafficJSON, assignJSON); want > reserved {
+		if want := quotaCeilingV118(totalVUsers, groupsJSON, goalJSON, trafficJSON, assignJSON); want > reserved {
 			pending = append(pending, resize{testID: testID, backfilled: reserved, reserved: want})
 		}
 	}
@@ -129,9 +129,9 @@ func resizeBackfilledQuotaReservationsV117(ctx context.Context, tx schemaMigrati
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	reservationStmt, testStmt := quotaResizeRaiseV117SQLite, quotaResizeTestV117SQLite
+	reservationStmt, testStmt := quotaResizeRaiseV118SQLite, quotaResizeTestV118SQLite
 	if tx.Dialect() == storeDialectPostgres {
-		reservationStmt, testStmt = quotaResizeRaiseV117Postgres, quotaResizeTestV117Postgres
+		reservationStmt, testStmt = quotaResizeRaiseV118Postgres, quotaResizeTestV118Postgres
 	}
 	for _, item := range pending {
 		result, err := tx.ExecContext(ctx, reservationStmt, item.reserved, item.testID, item.backfilled)
@@ -153,13 +153,13 @@ func resizeBackfilledQuotaReservationsV117(ctx context.Context, tx schemaMigrati
 	return nil
 }
 
-// quotaCeilingV117 is migration 117's frozen copy of the runtime quota
+// quotaCeilingV118 is migration 118's frozen copy of the runtime quota
 // ceiling formula (computeRuntimeQuotaCeilingAndPool as of this migration):
 // the run's peak VUsers from its static groups and stages, goal max_vusers
 // plus observers, and the runtime traffic profile, plus the recovery spare.
 // It is frozen so later changes to the live formula never change what this
 // migration does.
-func quotaCeilingV117(totalVUsers int, groupsJSON, goalJSON, trafficJSON, assignmentJSON string) int {
+func quotaCeilingV118(totalVUsers int, groupsJSON, goalJSON, trafficJSON, assignmentJSON string) int {
 	var assign struct {
 		RecoverySpareVUsers int `json:"recovery_spare_vusers"`
 	}
@@ -269,7 +269,7 @@ func quotaCeilingV117(totalVUsers int, groupsJSON, goalJSON, trafficJSON, assign
 	return peak + max(0, assign.RecoverySpareVUsers)
 }
 
-// postgresSlotGuardResetV118SQL is migration 118's PostgreSQL slot-guard
+// postgresSlotGuardResetV119SQL is migration 119's PostgreSQL slot-guard
 // reset (SO-62). To clear worker_lease_until under its new trigger, migration
 // 115 updated the slot-0 lease row in a slot-aware session, which marked the
 // row slot-aware whoever held it, and copied that into
@@ -300,7 +300,7 @@ func quotaCeilingV117(totalVUsers int, groupsJSON, goalJSON, trafficJSON, assign
 // and, for a non-slot-aware write, refuse while worker-owned work (scale
 // state, worker quota rows) remains. Turning them off and on inside this
 // transaction is never visible to another session.
-const postgresSlotGuardResetV118SQL = `DO $body$
+const postgresSlotGuardResetV119SQL = `DO $body$
 BEGIN
 	LOCK TABLE scheduler_leases IN EXCLUSIVE MODE;
 	IF EXISTS (
@@ -320,13 +320,13 @@ BEGIN
 END
 $body$`
 
-// scaleoutSlotGuardResetMigration (118) resets the PostgreSQL slot guard that
-// migration 115 armed whoever held slot 0 (postgresSlotGuardResetV118SQL).
+// scaleoutSlotGuardResetMigration (119) resets the PostgreSQL slot guard that
+// migration 115 armed whoever held slot 0 (postgresSlotGuardResetV119SQL).
 // SQLite has no worker slots, so there it does nothing.
 func scaleoutSlotGuardResetMigration() schemaMigration {
 	return schemaMigration{
-		version:  118,
+		version:  119,
 		name:     scaleoutSlotGuardResetMigrationName,
-		postgres: []string{postgresSlotGuardResetV118SQL},
+		postgres: []string{postgresSlotGuardResetV119SQL},
 	}
 }

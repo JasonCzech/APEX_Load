@@ -31,6 +31,7 @@ describe("AuthGate", () => {
   beforeEach(() => {
     window.history.replaceState({}, "", "/");
     window.localStorage.clear();
+    window.sessionStorage.clear();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -103,6 +104,32 @@ describe("AuthGate", () => {
     await act(async () => root.render(<AuthGate state={readyState({ ...auth })}><div /></AuthGate>));
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("Sign in with Microsoft");
+  });
+
+  it("does not auto-redirect again on a fresh landing right after a redirect (cookies blocked)", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Sign-in unavailable"));
+    const auth: ReadyAuthState = {
+      enabled: true, mode: "oidc", provider: "entra", auto_redirect: true,
+      login_url: "/api/v1/auth/login", authenticated: false, session_status: "missing",
+    };
+    await act(async () => root.render(<AuthGate state={readyState(auth)}><div /></AuthGate>));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    // A brand-new landing (remount) within the window must not bounce again.
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<AuthGate state={readyState({ ...auth })}><div /></AuthGate>));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Sign in with Microsoft");
+  });
+
+  it("explains a failed Microsoft callback in Entra terms", async () => {
+    const auth: ReadyAuthState = {
+      enabled: true, mode: "oidc", provider: "entra", auto_redirect: false,
+      login_url: "/api/v1/auth/login", authenticated: false, session_status: "invalid",
+    };
+    await act(async () => root.render(<AuthGate state={readyState(auth)}><div /></AuthGate>));
+    expect(container.textContent).toContain("Microsoft sign-in did not complete");
+    expect(container.textContent).not.toContain("could not verify the local session cookie");
   });
 
   it.each([

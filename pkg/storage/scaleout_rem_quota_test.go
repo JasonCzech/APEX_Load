@@ -127,8 +127,8 @@ func remQuotaReserved(t *testing.T, store *SQLiteStore, id string) (ledger, test
 // remQuotaMixedRun has a mapped group (static 10, profile peak 60) that runs
 // throughout and two unmapped 50-VUser groups that run one after the other.
 // The runtime reserves 110 (the mapping's peak plus the unmapped groups that
-// run together, TestRemQuotaRuntimeFiguresBehindMigration117Cases), and 109's
-// figure is also 110 (the groups summed), while 117's formula gives 160 (it
+// run together, TestRemQuotaRuntimeFiguresBehindMigration118Cases), and 109's
+// figure is also 110 (the groups summed), while 118's formula gives 160 (it
 // sums the unmapped groups).
 func remQuotaMixedRun(runtimeWritten bool) remQuotaRun {
 	return remQuotaRun{
@@ -143,33 +143,33 @@ func remQuotaMixedRun(runtimeWritten bool) remQuotaRun {
 	}
 }
 
-// TestRemQuotaMigration117RaisesBackfilledReservationsToTrafficProfile
+// TestRemQuotaMigration118RaisesBackfilledReservationsToTrafficProfile
 // (SO-14): migration 109 sized backfilled reservations from traffic-profile
 // fields the profile never serializes, so an in-window profile-driven run
-// was recorded at its static group size. Migration 117 raises such a
+// was recorded at its static group size. Migration 118 raises such a
 // reservation to the profile peak, leaves larger, granted and finished ones
 // alone, and changes nothing when run again. It raises only rows still
 // exactly as 109 wrote them: a row the runtime wrote after 109 keeps its
-// figure even where 117's formula is larger (the runtime counts unmapped
+// figure even where 118's formula is larger (the runtime counts unmapped
 // static groups only while they run together), and so does a 109 row updated
 // since.
-func TestRemQuotaMigration117RaisesBackfilledReservationsToTrafficProfile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "rem-quota-117.db")
-	withSchemaMigrations(t, schemaMigrationsThrough(t, 116)...)
-	at116, err := NewSQLiteStore(path)
+func TestRemQuotaMigration118RaisesBackfilledReservationsToTrafficProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rem-quota-118.db")
+	withSchemaMigrations(t, schemaMigrationsThrough(t, 117)...)
+	at117, err := NewSQLiteStore(path)
 	if err != nil {
-		t.Fatalf("open store at 116: %v", err)
+		t.Fatalf("open store at 117: %v", err)
 	}
-	remQuotaSeedProfileReservation(t, at116, "rq-undersized", 10)
-	remQuotaSeedProfileReservation(t, at116, "rq-raised", 120)
-	remQuotaSeedReservation(t, at116, "rq-granted", "RUNNING", "grant-1", 10)
-	remQuotaSeedReservation(t, at116, "rq-finished", "COMPLETED", "", 10)
+	remQuotaSeedProfileReservation(t, at117, "rq-undersized", 10)
+	remQuotaSeedProfileReservation(t, at117, "rq-raised", 120)
+	remQuotaSeedReservation(t, at117, "rq-granted", "RUNNING", "grant-1", 10)
+	remQuotaSeedReservation(t, at117, "rq-finished", "COMPLETED", "", 10)
 	modified := remQuotaProfileRun
 	modified.modified = true
-	remQuotaSeedRun(t, at116, "rq-modified", "RUNNING", "", 10, modified)
+	remQuotaSeedRun(t, at117, "rq-modified", "RUNNING", "", 10, modified)
 	// 100 VUsers for the first 30 minutes, then 100 for the next 30: the
 	// runtime reserves 100 (109's figure is 200).
-	remQuotaSeedRun(t, at116, "rq-staggered", "RUNNING", "", 100, remQuotaRun{
+	remQuotaSeedRun(t, at117, "rq-staggered", "RUNNING", "", 100, remQuotaRun{
 		totalVUsers: 200,
 		groups: []any{
 			map[string]any{"name": "first", "vusers": 100, "target_duration": "30m"},
@@ -177,16 +177,16 @@ func TestRemQuotaMigration117RaisesBackfilledReservationsToTrafficProfile(t *tes
 		},
 		runtimeWritten: true,
 	})
-	remQuotaSeedRun(t, at116, "rq-mixed-runtime", "RUNNING", "", 110, remQuotaMixedRun(true))
-	remQuotaSeedRun(t, at116, "rq-mixed-backfilled", "RUNNING", "", 110, remQuotaMixedRun(false))
-	if err := at116.Close(); err != nil {
+	remQuotaSeedRun(t, at117, "rq-mixed-runtime", "RUNNING", "", 110, remQuotaMixedRun(true))
+	remQuotaSeedRun(t, at117, "rq-mixed-backfilled", "RUNNING", "", 110, remQuotaMixedRun(false))
+	if err := at117.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	withSchemaMigrations(t, schemaMigrationsThrough(t, 117)...)
+	withSchemaMigrations(t, schemaMigrationsThrough(t, 118)...)
 	store, err := NewSQLiteStore(path)
 	if err != nil {
-		t.Fatalf("upgrade to 117: %v", err)
+		t.Fatalf("upgrade to 118: %v", err)
 	}
 	defer store.Close()
 	want := map[string]int{
@@ -207,9 +207,9 @@ func TestRemQuotaMigration117RaisesBackfilledReservationsToTrafficProfile(t *tes
 			}
 		}
 	}
-	check("after 117")
-	if err := resizeBackfilledQuotaReservationsV117(context.Background(), migrationTx{runner: store.db.db, dialect: storeDialectSQLite}); err != nil {
-		t.Fatalf("rerun 117 data step: %v", err)
+	check("after 118")
+	if err := resizeBackfilledQuotaReservationsV118(context.Background(), migrationTx{runner: store.db.db, dialect: storeDialectSQLite}); err != nil {
+		t.Fatalf("rerun 118 data step: %v", err)
 	}
 	check("after a second run")
 }

@@ -23,9 +23,28 @@ const ensureSettingSequenceAtLeastQuery = `INSERT INTO app_settings (key, value,
 	RETURNING value`
 
 func (s *SQLiteStore) SaveSetting(key string, value string) error {
-	_, err := s.db.Exec(`INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`, key, value, time.Now())
-	return err
+	const upsert = `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`
+	if key != "system_settings" {
+		_, err := s.db.Exec(upsert, key, value, time.Now())
+		return err
+	}
+	// The Entra auth runtime mirrors the auth section of system_settings, so
+	// every writer of that key must update both in one transaction (as the
+	// fenced CAS and DeleteSetting do); otherwise requests follow a stale
+	// provider or generation.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(upsert, key, value, time.Now()); err != nil {
+		return err
+	}
+	if err := syncEntraAuthority(tx, value); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // EnsureSetting stores candidate under key only when the key is absent and
@@ -123,8 +142,33 @@ func (s *SQLiteStore) EnsureSettingSequenceAtLeast(key string, minimum int) (int
 // CompareAndSwapSetting replaces a setting only when its current value matches
 // expected. An empty expected value creates the row only when it is absent.
 func (s *SQLiteStore) CompareAndSwapSetting(key, expected, value string) (bool, error) {
+	if key == "system_settings" {
+		// Keep the Entra auth runtime in step with the auth section (see SaveSetting).
+		tx, err := s.db.Begin()
+		if err != nil {
+			return false, err
+		}
+		defer tx.Rollback()
+		swapped, err := compareAndSwapSettingExec(tx, key, expected, value)
+		if err != nil || !swapped {
+			return false, err
+		}
+		if err := syncEntraAuthority(tx, value); err != nil {
+			return false, err
+		}
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return compareAndSwapSettingExec(s.db, key, expected, value)
+}
+
+func compareAndSwapSettingExec(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, key, expected, value string) (bool, error) {
 	if expected == "" {
-		result, err := s.db.Exec(`INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+		result, err := db.Exec(`INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
 			ON CONFLICT(key) DO NOTHING`, key, value, time.Now())
 		if err != nil {
 			return false, err
@@ -132,7 +176,7 @@ func (s *SQLiteStore) CompareAndSwapSetting(key, expected, value string) (bool, 
 		rows, err := result.RowsAffected()
 		return rows == 1, err
 	}
-	result, err := s.db.Exec(`UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?`, value, time.Now(), key, expected)
+	result, err := db.Exec(`UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?`, value, time.Now(), key, expected)
 	if err != nil {
 		return false, err
 	}

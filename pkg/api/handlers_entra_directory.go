@@ -146,7 +146,7 @@ func (s *Server) directoryActor(r *http.Request, settings AuthSettings, now time
 	if err != nil {
 		return storage.EntraDirectoryActor{}
 	}
-	return storage.EntraDirectoryActor{UserID: user.ID, TokenHash: entraTokenHash(readEntraCookie(r, secret, entraSessionCookie, now))}
+	return storage.EntraDirectoryActor{UserID: user.ID, TokenHash: entraTokenHash(readEntraCookie(r, settings, secret, entraSessionCookie, now))}
 }
 
 func directoryGrantBinding(grant storage.DirectoryRoleGrant) *storage.UserRoleBinding {
@@ -180,9 +180,13 @@ func (s *Server) handleListEntraDirectoryMappings(w http.ResponseWriter, r *http
 		limit = value
 	}
 	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
-	if cursor != "" && canonicalEntraGUID(cursor) == "" {
-		writeError(w, http.StatusBadRequest, "invalid mapping cursor")
-		return
+	if cursor != "" {
+		// Use the canonical (lower-case) form: mapping IDs are stored lower-case
+		// and paged with id > cursor, so an upper-case cursor would replay rows.
+		if cursor = canonicalEntraGUID(cursor); cursor == "" {
+			writeError(w, http.StatusBadRequest, "invalid mapping cursor")
+			return
+		}
 	}
 	out := directoryMappingsResponse{Items: make([]storage.DirectoryRoleMapping, 0, limit)}
 	visibility := s.newUserVisibilityResolver(r)

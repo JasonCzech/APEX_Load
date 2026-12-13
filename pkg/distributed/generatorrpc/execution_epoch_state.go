@@ -55,6 +55,7 @@ func (manager *executionEpochManager) initialize(service *Service) {
 	}
 	manager.executionEpochState = state
 	manager.executionGeneration = generation
+	manager.restoredGeneration = generation
 	manager.executionLeaseOwner = leaseOwner
 	// A durable high-water loaded without an in-memory expiry means this is a
 	// replacement process, not an ordinarily expired live service. Permit one

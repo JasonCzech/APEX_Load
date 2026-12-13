@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 118,
-  "fingerprint": "757f2287fbcd23eea62387c0ce18d2e691d08f7b3822e1eec1d6143fd762b3c5",
+  "version": 119,
+  "fingerprint": "51e0b9c282aef32e5df7284d69ad1d32552ccd543db8d633a12b9a090bde5d75",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3302,6 +3302,7 @@
         {"name":"project_id","type":"text","not_null":true},
         {"name":"replaced_sources_json","type":"text"},
         {"name":"resolved","type":"bigint","not_null":true,"default":"0"},
+        {"name":"source_processes_json","type":"text"},
         {"name":"sources_json","type":"text","not_null":true},
         {"name":"test_id","type":"text","not_null":true},
         {"name":"test_start_time","type":"timestamp with time zone","not_null":true},

@@ -82,7 +82,7 @@ func TestHeldRunAttestationWorksAfterTheTermRotation(t *testing.T) {
 	runner.mu.RLock()
 	held := runner.tests["held-run"]
 	runner.mu.RUnlock()
-	if err := runner.finalizeInterruptedDistributedRun(context.Background(), held, "attested"); err != nil {
+	if err := runner.finalizeInterruptedDistributedRun(context.Background(), held, "attested", true); err != nil {
 		t.Fatalf("attestation under the rotated generation: %v", err)
 	}
 	if record := storedStatus(t, store, "held-run"); record.Status != "FAILED" {

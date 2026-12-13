@@ -322,7 +322,14 @@ type TestRunner struct {
 	boundSlotCandidateProvider       func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
 	scaleOutDemandHook               func(reason string)
 	rawGeneratorTargetsFn            func() []string
-	peerCommandCaller                func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
+	// refreshGeneratorInventoryFn runs one bounded inventory probe that
+	// refreshes the cached generator inventory, pod placement included.
+	refreshGeneratorInventoryFn func(context.Context)
+	// nodeZoneFn returns a node's zone, "" when unknown (see generatorNodeZone).
+	nodeZoneFn func(context.Context, string) string
+	// scaleLimitReadErrFn reports a failed autoscaler read still cached.
+	scaleLimitReadErrFn func() error
+	peerCommandCaller   func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
 	// that already hold mu, where reading the settings snapshot would deadlock.

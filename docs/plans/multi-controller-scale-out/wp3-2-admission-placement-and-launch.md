@@ -12,15 +12,15 @@ What shipped as designed:
 - the no-void-on-timeout rule;
 - the internal command set of section 8.
 
-Later scale-out migrations change the schema this note describes. Two migrations in that range are not part of scale-out: `113` `report-definitions` (the `report_definitions` table of a project's saved report templates) and `116` `report-auto-outputs` (the `report_auto_outputs` queue of reports a project template generates when a run's archive is first committed, drained by slot `0`).
+Later scale-out migrations change the schema this note describes. Three migrations in that range are not part of scale-out: `113` `report-definitions` (the `report_definitions` table of a project's saved report templates), `116` `report-auto-outputs` (the `report_auto_outputs` queue of reports a project template generates when a run's archive is first committed, drained by slot `0`) and `117` `archive-collection-source-processes` (the nullable `source_processes_json` column of `run_archive_collection_intents`, LC-15).
 
 | Migration | Name | What it changes relative to this note |
 | --- | --- | --- |
 | `112` | `controller-scale-state` | Adds `controller_scale_state` (autoscaling state on slot `0`, one row seeded at one desired slot) with a guard on it. On PostgreSQL, function `apexload_guard_controller_scale_state_slot` with trigger `apexload_controller_scale_state_slot_guard` refuses scale-out state (more than one desired slot, a held replica count, a draining, manual-drain or retired slot, a retiring instance) from a session that is not slot-aware. On SQLite, triggers `apexload_controller_scale_state_slot_guard_insert`, `_update` and `_delete` refuse that state outright, since scale-out needs PostgreSQL. Also gives `apexload_guard_scheduler_leases_slot_aware` a new body that counts that state as worker-owned work, so a build that is not slot-aware cannot take slot `0` while it exists. |
 | `114` | `scaleout-phase5-hardening` | Adds the `live_tables` worker-slot guard: PostgreSQL function `apexload_guard_live_tables_slot` with trigger `apexload_live_tables_slot_guard`, and SQLite triggers `apexload_live_tables_slot_guard_insert`, `_update` and `_delete`. Updates `apexload_guard_scheduler_leases_slot_aware` so that worker quota rows and open worker live tables block non-slot-aware slot-`0` writes. Also updates `apexload_guard_tests_slot` and the replay-session guard so that completed worker test rows and expired worker replay-session tombstones can be cleaned up. Its function bodies are labelled `V113` in the code, but they ship as migration `114`. |
 | `115` | `scaleout-slot-guard-and-scale-revision` | Adds `controller_slot_guard_state` and `controller_scale_state.revision` (compare-and-set, SO-50). Worker lease writes now take a shared (`FOR SHARE`) lock on `controller_slot_guard_state` instead of locking slot `0`'s `scheduler_leases` row (SO-09). A non-slot-aware slot-`0` acquisition takes that row exclusively. This changes Rank 2 of the lock hierarchy in section 4 and the release and rotation locks in section 7.2. |
-| `117` | `scaleout-backfilled-quota-resize` | Data only. Migration `109`'s backfill sized a profile-driven run's reservation from profile fields that are never serialized, so it recorded the static group size (SO-14; section 1.2's backfill formula). `117` raises those rows if they are still exactly as `109` wrote them, and never lowers one. |
-| `118` | `scaleout-slot-guard-reset` | PostgreSQL only. With no live worker lease, it marks `controller_slot_guard_state` and the slot-`0` lease row not slot-aware (SO-62). `115` had marked them slot-aware whoever held slot `0`. The next slot-aware renewal of slot `0` marks them again. To update the slot-`0` row it turns the two `scheduler_leases` slot guard triggers off and on again, which needs a login that owns the table. |
+| `118` | `scaleout-backfilled-quota-resize` | Data only. Migration `109`'s backfill sized a profile-driven run's reservation from profile fields that are never serialized, so it recorded the static group size (SO-14; section 1.2's backfill formula). `118` raises those rows if they are still exactly as `109` wrote them, and never lowers one. |
+| `119` | `scaleout-slot-guard-reset` | PostgreSQL only. With no live worker lease, it marks `controller_slot_guard_state` and the slot-`0` lease row not slot-aware (SO-62). `115` had marked them slot-aware whoever held slot `0`. The next slot-aware renewal of slot `0` marks them again. To update the slot-`0` row it turns the two `scheduler_leases` slot guard triggers off and on again, which needs a login that owns the table. |
 
 Other differences:
 
@@ -36,7 +36,7 @@ Other differences:
   - Promotion wake: `promotion-wake`.
 
   With HA, the sender's lease term is checked. `reserve-run-quota` and `release-run-quota` also require the body's `worker_slot` and `execution_generation` to match the envelope's sender slot and generation. A verified sender without a slot gets `403`. A non-`2xx` answer to `execute-start-grant` is never treated as a verdict, which extends section 7.1.
-- **Operations.** The runbook's [upgrade procedure](../../ENTERPRISE_PLATFORM_RUNBOOK.md#upgrading-an-existing-install-to-this-release) covers `117` and `118`.
+- **Operations.** The runbook's [upgrade procedure](../../ENTERPRISE_PLATFORM_RUNBOOK.md#upgrading-an-existing-install-to-this-release) covers `117`, `118` and `119`.
 
 ## 1. Scope & Phase 3 Schema Migrations (`108–111`)
 

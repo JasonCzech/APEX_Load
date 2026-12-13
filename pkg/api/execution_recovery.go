@@ -504,7 +504,9 @@ func (tr *TestRunner) endRunsHeldWhileSlotTargetsUnverified(ctx context.Context,
 	ended := 0
 	var errs []error
 	for _, test := range runs {
-		switch err := tr.finalizeInterruptedDistributedRun(ctx, test, message); {
+		// No generator proved the run stopped, so, as for an attestation, the
+		// final reason names any generators the hold was still awaiting.
+		switch err := tr.finalizeInterruptedDistributedRun(ctx, test, message, true); {
 		case err == nil:
 			ended++
 		case errors.Is(err, errInterruptedRunNotEligible):

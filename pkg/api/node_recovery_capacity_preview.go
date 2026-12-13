@@ -140,5 +140,5 @@ func capacityVectorEmpty(v protocol.CapacityVector) bool {
 }
 
 func recoveryScaleLimitFresh(limit kubeops.StatefulSetAutoscalingLimit) bool {
-	return limit.WorkloadUID != "" && limit.HPAUID != "" && limit.ScaledObjectUID != "" && limit.MaximumReplicas > 0 && limit.MaximumReplicas <= maxRecoveryCapacityPlanPods && !limit.ObservedAt.IsZero() && !limit.ObservedAt.After(time.Now()) && time.Since(limit.ObservedAt) <= defaultGeneratorSnapshotTTL
+	return !limit.Paused && limit.WorkloadUID != "" && limit.HPAUID != "" && limit.ScaledObjectUID != "" && limit.MaximumReplicas > 0 && limit.MaximumReplicas <= maxRecoveryCapacityPlanPods && !limit.ObservedAt.IsZero() && !limit.ObservedAt.After(time.Now()) && time.Since(limit.ObservedAt) <= defaultGeneratorSnapshotTTL
 }

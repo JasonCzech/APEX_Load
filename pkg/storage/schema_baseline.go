@@ -729,7 +729,7 @@ var errBaselineBuiltConcurrently = errors.New("the baseline was built by a concu
 // the session that holds the initialization lock, at READ COMMITTED whatever
 // the database's default_transaction_isolation: schema steps and migrations
 // are written for it, and a step that reads after taking a lock (migration
-// 118's worker check) must see what committed before the lock, not a snapshot
+// 119's worker check) must see what committed before the lock, not a snapshot
 // from the transaction's first statement.
 func (s *SQLiteStore) beginBaselineBuild(ctx context.Context) (*schemaBuildTx, error) {
 	if s.db.dialect == storeDialectSQLite {

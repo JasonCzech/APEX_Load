@@ -57,6 +57,7 @@ func testEntraLegacyWriteGeneration(t *testing.T, store *SQLiteStore) {
 		assertDenied("session revocation", err)
 		_, err = store.DeleteLegacyUser(ctx, 0, user.ID)
 		assertDenied("delete", err)
+		assertDenied("last seen", store.UpdateLegacyUserIdentitySeen(ctx, 0, user.ID, user.Subject, "unexpected update", "", now, now))
 	}
 	if unchanged, err := store.GetUser(user.ID); err != nil || !unchanged.Active || unchanged.SessionEpoch != 0 || unchanged.DisplayName != "" || len(unchanged.Bindings) != 1 {
 		t.Fatalf("legacy activity changed after cutover: %+v, %v", unchanged, err)
@@ -70,6 +71,15 @@ func testEntraLegacyWriteGeneration(t *testing.T, store *SQLiteStore) {
 	}
 	if changed, err := store.UpdateLegacyUserActive(ctx, generation, user.ID, false, now); err != nil || !changed {
 		t.Fatalf("legacy mutation under restored provider = %t, %v", changed, err)
+	}
+	if err := store.UpdateLegacyUserIdentitySeen(ctx, generation, user.ID, user.Subject, "Seen", "", now, now); err != nil {
+		t.Fatalf("last-seen update under restored provider: %v", err)
+	}
+	if err := store.UpdateLegacyUserIdentitySeen(ctx, generation, user.ID, "renamed-subject", "Seen", "", now, now); !errors.Is(err, ErrUserConcurrentChange) {
+		t.Fatalf("last-seen update for a changed subject = %v", err)
+	}
+	if seen, err := store.GetUser(user.ID); err != nil || seen.DisplayName != "Seen" {
+		t.Fatalf("last-seen update not persisted: %+v, %v", seen, err)
 	}
 }
 
@@ -224,9 +234,19 @@ func testEntraDelegatedGrants(t *testing.T, store *SQLiteStore, d EntraDirectory
 	if err := store.DeleteProject("checkout"); err != nil {
 		t.Fatal(err)
 	}
+	// The mapping's only grant was on the deleted project, so scope deletion
+	// removes the now-empty mapping rather than leaving one no scoped admin can
+	// see (404) or re-create (409).
 	mapping, err := store.GetDirectoryRoleMapping(ctx, d, mutation.Mapping.ID)
-	if err != nil || len(mapping.Grants) != 0 || mapping.Revision != 2 {
-		t.Fatalf("scope deletion failed to prune mapping: %+v, %v", mapping, err)
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("scope deletion left an empty mapping: %+v, %v", mapping, err)
+	}
+	if err := store.SaveProject(&Project{ID: "checkout", DomainID: "retail", CategoryID: "retail-category", Name: "Checkout", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	mutation.Mapping.ID, mutation.Event = "dept-map-again", &AuditEvent{ID: "dept-recreate", CreatedAt: now}
+	if _, err := store.MutateDirectoryRoleMapping(ctx, mutation); err != nil {
+		t.Fatalf("delegated admin could not map the source again after scope deletion: %v", err)
 	}
 }
 

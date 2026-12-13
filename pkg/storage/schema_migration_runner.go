@@ -118,6 +118,7 @@ var schemaMigrations = []schemaMigration{
 	scaleoutPhase5HardeningMigration(),
 	scaleoutSlotGuardAndScaleRevisionMigration(),
 	reportAutoOutputsMigration(),
+	archiveCollectionSourceProcessesMigration(),
 	scaleoutBackfilledQuotaResizeMigration(),
 	scaleoutSlotGuardResetMigration(),
 }

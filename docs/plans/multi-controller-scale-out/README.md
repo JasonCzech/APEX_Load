@@ -699,7 +699,7 @@ fixed as of 2026-12-12; section 6 of the 2026-12-09 review gives the status of e
   #543; the envelope is now `apexload-peer-v4`.
 - **Q10:** ramps and goal control run inside the admission reservation as decided, but the
   fallback ceiling formula read traffic-profile fields that are never serialized (SO-14). Fixed
-  in #539 and on `fix/scaleout-reaudit-remainders` (migration 117).
+  in #539 and on `fix/scaleout-reaudit-remainders` (migration 118).
 
 ## 12. Qualification scenarios
 

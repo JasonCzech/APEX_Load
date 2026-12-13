@@ -79,6 +79,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/handlers_test_notes.go` | `executionLeaseName`, `requireExecutionLeader` | `slot` | Test note mutations fenced to active-window slot or slot 0 post-window (`WP3.3`). |
 | `pkg/api/handlers_timeslots.go` | `requirePrimaryExecutionLeader` | `primary` | Reserved timeslot CRUD on slot 0. |
 | `pkg/api/import_draft_attestation.go` | `isPrimaryExecutionLeader` | `primary` | Internal import-draft attestation attach/discard RPCs replicated to Primary slot 0 when no shared KeyWrapper is configured. |
+| `pkg/api/interrupted_run_identity.go` | `executionLeaseName` | `slot` | Recording a run's archive source processes (LC-15) is fenced by the owning slot's execution lease under a durable execution fence. |
 | `pkg/api/interrupted_run_resolution.go` | `isExecutionLeader` | `slot` | Interrupted run resolution gated by slot ownership. A worker slot's lease holder still in recovery takes the attestation only for runs its unverified-names recovery held (scale-out on, slot ≥ 1). |
 | `pkg/api/interval_row_retention.go` | `isPrimaryExecutionLeader` | `primary` | Global interval metric row retention on slot 0. |
 | `pkg/api/leased_job_runner.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` | RCA v2 & Eval async job runners on slot 0. |

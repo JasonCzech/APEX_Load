@@ -1,0 +1,59 @@
+{
+  "test": "T02",
+  "variant": "kind-e4",
+  "rep": 1,
+  "started_utc": "2026-12-11T14:17:27.983+00:00",
+  "build": {
+    "commit": "335f88710bdd62e66c1135653935cfcc9b30f6c0",
+    "tracked_changes": false
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 7.7,
+    "docker_version": "29.8.0",
+    "arch": "aarch64"
+  },
+  "seed": {
+    "seeded": true,
+    "qualified": false,
+    "run_id": "d1b596c962606506",
+    "namespace_uid": "dcbbd6e4-fb97-4a33-bf00-10bb6d749cd4",
+    "controller_uid": "9078072a-f09a-4a89-8a40-df0d057509d3",
+    "execution_generation": "2",
+    "project_id": "1e29115f-8a2d-4855-9806-a9ca0b559727",
+    "script_id": "b76196c3-f265-4ad7-b40c-d335cd18b390",
+    "scenario_id": "4dd58590-b700-48f5-b2ae-c55d695ec702",
+    "scope": "Saved scenario only; no test was created or started"
+  },
+  "namespace_uid": "dcbbd6e4-fb97-4a33-bf00-10bb6d749cd4",
+  "cluster": "apexload-fault-d1b596c962606506",
+  "images": {
+    "controller": "docker.io/library/apexload-controller@sha256:374113d8575d2101fc1ef3ad239a9e10038090b18e7a9d18ebd73593e5f90594",
+    "generator": "docker.io/library/apexload-generator@sha256:10c949eab80b6486e120d5aff63c1d0e4f740c1d3b1786dfeed466138c905de8",
+    "target": "docker.io/library/apexload-fault-target@sha256:51b333bd07d98df5cf5100ff41635ae4efca634ba5e498c21a49fe59c589ee55",
+    "postgres": "docker.io/library/apexload-fault-postgres@sha256:c28d869539c4c01fb03cc31ce9a90d2f380128eee1ccb209aa20b0a52bf1fcf2",
+    "redis": "docker.io/library/apexload-fault-redis@sha256:dc5be4076bdf9b119b99c0be68d9cebc377c15c67715e29481f4aafefb0f2c08",
+    "s3": "docker.io/library/apexload-fault-seaweedfs@sha256:c3bcb5801dc54c67dff917947580772d93ced5e94861c3f24d69d32fbacc2fed",
+    "prometheus": "docker.io/library/apexload-fault-prometheus@sha256:62b09cdafcfdd5ac13f2980f484616969ebfcf162ca480e74880ece7a5ca37f5"
+  },
+  "leader": {
+    "pod": "apexload-controller-6db445d5b8-z6pq4",
+    "uid": "9078072a-f09a-4a89-8a40-df0d057509d3",
+    "node": "apexload-fault-d1b596c962606506-worker",
+    "generation": 2
+  },
+  "controller_restarts_before": {
+    "apexload-controller-6db445d5b8-8fl5f": 0,
+    "apexload-controller-6db445d5b8-z6pq4": 0
+  },
+  "environment_health": {
+    "docker_api_p95_s": 0.036,
+    "docker_api_max_s": 0.041,
+    "observer_worst_late_s": 0.0,
+    "samples": 135,
+    "valid": true
+  },
+  "finished_utc": "2026-12-11T14:20:44.812+00:00",
+  "seconds": 196.1,
+  "result": "FAIL"
+}

@@ -1311,11 +1311,13 @@ func (b *distributedExecutionBackend) connectEvacuationCandidates(parent context
 			cancel()
 			continue
 		}
-		if err := claimGeneratorExecutionEpoch(ctx, client, executionGeneration, executionLeaseOwnerID, claimDeadline, b.timeout); err != nil {
+		claimed, err := claimGeneratorExecutionEpochWithAdoptions(ctx, client, executionGeneration, executionLeaseOwnerID, claimDeadline, b.timeout, nil)
+		if err != nil {
 			cancel()
 			_ = client.Close()
 			continue
 		}
+		b.noteExecutionIdentity(candidate, claimed.Identity, executionGeneration)
 		snapshot := b.probeGeneratorLoad(ctx, candidate, client)
 		snapshot = standbyEvacuationLoad(snapshot, standbys[candidate], test.ID, executionGeneration)
 		cancel()
@@ -1594,6 +1596,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				if err := tr.extendRunArchiveSources(managedTest, []string{shard.Target}, executionGeneration, runSupervisionToken); err != nil {
 					return fail(err)
 				}
+				logRunArchiveSourceProcessRecordFailure(managedTest.ID, tr.recordRunArchiveSourceProcesses(context.Background(), managedTest, []string{shard.Target}, b.executionIdentitiesFor([]string{shard.Target}, executionGeneration), executionGeneration, true))
 				archiveSourceTarget, err := tr.archiveSourceTargetForRun(managedTest, shard.Target)
 				if err != nil {
 					return fail(err)

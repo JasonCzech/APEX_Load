@@ -288,6 +288,39 @@ ends with the outcome already recorded for it. The attestation works under the
 new term as before. Only a run with load the leader still commands on a
 generator that did not lapse makes the leader wait, as it always has.
 
+#### Generators that return at a new address
+
+A held run's generators can come back at new pod IP addresses: after a zone or
+node outage the kubelet recreates their pod sandboxes. The settle loop then
+proves the stop through the same generator at its new address when all of
+these hold:
+
+- the run recorded the generator's process at dispatch (its generator ID,
+  process incarnation and pod UID, from the epoch claim; runs started before
+  this change recorded none);
+- the inventory lists exactly one Ready pod with that pod UID, at an address
+  other than the recorded one;
+- the generator there reports the same generator ID and pod UID, and is
+  either the same process or a restart of it that restored the execution
+  generation the run was dispatched under; and
+- it accepts this term's epoch claim (for a run held by a failed adoption,
+  its replayed adoption finds no unfinished trace of the run).
+
+A pod UID belongs to one pod object; a forced deletion or a recreated pod has
+a new UID and still needs proof at the recorded address or the attestation, as
+do runs without a recorded process, generators that predate the identity
+fields, and fleets outside Kubernetes. The generator learns its pod UID from
+`APEXLOAD_POD_UID` (the downward API, `metadata.uid`), which every shipped
+generator manifest sets.
+
+While a run is held, its reason names each generator still unconfirmed, as
+`awaiting stop proof from generators: <generator> (zone <zone>, <address>)`;
+an attested run's final reason lists them as `unconfirmed generators: …`, and
+a run proven automatically notes any generator confirmed at a new address.
+The zone is the generator node's `topology.kubernetes.io/zone` label, which
+needs the opt-in node-read ClusterRole (`node-read.optional.yaml` in the AKS
+and EKS overlays); without it the zone reads `unknown`.
+
 Until the term is rebound, a start answers `503` with code `load_generators_unavailable`
 and `Retry-After: 5`. The test is unchanged and can be started again; it is not
 recorded as failed.
@@ -2019,10 +2052,10 @@ the baseline** above). Support for changing an installed database beyond running
 a migration's own statements (SQLite table rebuilds, retiring objects,
 statement-level validation, migration-declared triggers, functions and online
 indexes, and checks that make a rolling upgrade across a migration safe) is
-added with the first migration that needs it. Migrations `117` and `118`
-leave no schema object changed (`118` turns two triggers off and on again,
-which needs a login that owns the schema); the upgrade procedure below says
-how to roll across them.
+added with the first migration that needs it. Migration `117` adds one
+nullable column; migrations `118` and `119` leave no schema object changed
+(`119` turns two triggers off and on again, which needs a login that owns
+the schema); the upgrade procedure below says how to roll across them.
 
 The controller also refuses to start with `APEXLOAD_CONTROLLER_HA=true` unless
 `APEXLOAD_STORE=postgres`. The store backend is selected by `APEXLOAD_STORE`,
@@ -2120,28 +2153,35 @@ partial runtime override rows above.
 #### Upgrading an existing install to this release
 
 Use this procedure to move an install of the previous release (schema
-version `116`, the last migration on it) to this one. Pick the case that
+version `116`, the last migration on it; an install already at `117` runs
+only `118` and `119`) to this one. Pick the case that
 matches the install. Each case takes a backup before the roll, because a
 backup is the only way back (see **Rolling back** below).
 
 **What runs at the first start.** The first controller of this release that
-starts runs two migrations, `117` and `118`. Each runs in a transaction of
-its own under the initialization lock (see **Schema migrations after the
-baseline** above), so replicas that start together migrate once. The start
-log has one `applied schema migration` line for each. Neither migration
-leaves a table, column, index, trigger or function changed, although `118`
-turns two triggers off and on again while it runs (see below):
+starts runs three migrations, `117`, `118` and `119`. Each runs in a
+transaction of its own under the initialization lock (see **Schema
+migrations after the baseline** above), so replicas that start together
+migrate once. The start log has one `applied schema migration` line for
+each. Only `117` changes the schema (one added nullable column); `118` and
+`119` leave no table, column, index, trigger or function changed, although
+`119` turns two triggers off and on again while it runs (see below):
 
-- **`117` `scaleout-backfilled-quota-resize`** changes data only, on SQLite
+- **`117` `archive-collection-source-processes`** adds the nullable column
+  `source_processes_json` to `run_archive_collection_intents`, on SQLite and
+  PostgreSQL (LC-15). Rows written before it keep `NULL`, meaning no
+  generator process is known for the run's archive sources.
+
+- **`118` `scaleout-backfilled-quota-resize`** changes data only, on SQLite
   and PostgreSQL. Migration `109` backfilled the quota reservation of a
   profile-driven run too low (SO-14). For an in-window, load-generating run
   whose ledger row is `active` with no grant ID (a run never granted to a
-  worker slot), `117` raises `reserved_vusers` in `test_quota_reservations`
+  worker slot), `118` raises `reserved_vusers` in `test_quota_reservations`
   and on the run. It raises only a row that is
   still exactly as `109` wrote it: created before `109` was applied, and
   never updated since. It never lowers a figure and locks no lease row. If
   every active run started after `109` was applied, it changes nothing.
-- **`118` `scaleout-slot-guard-reset`** runs on PostgreSQL only; on SQLite
+- **`119` `scaleout-slot-guard-reset`** runs on PostgreSQL only; on SQLite
   it does nothing. It locks `scheduler_leases` in `EXCLUSIVE` mode for its
   short transaction, so lease renewals wait for it. If a worker-slot lease
   (`controller-execution-slot-<n>`) is live, it changes nothing. Otherwise
@@ -2151,7 +2191,7 @@ turns two triggers off and on again while it runs (see below):
   take a worker slot. With scale-out off this changes nothing that a
   controller relies on, because slot `0` renewals are not slot-aware then.
 
-  To change the slot `0` row, `118` turns the slot guard triggers on
+  To change the slot `0` row, `119` turns the slot guard triggers on
   `scheduler_leases` (`apexload_scheduler_leases_slot_guard` and
   `apexload_scheduler_leases_slot_after_guard`) off and on again inside its
   transaction. It does so only when no worker-slot lease is live and that
@@ -2159,18 +2199,20 @@ turns two triggers off and on again while it runs (see below):
   fleet drained to one slot (Case 3), not of an install that never ran
   scale-out. `ALTER TABLE ... DISABLE TRIGGER` needs the login to own
   `scheduler_leases`, so a login that writes rows but does not own the
-  schema fails `118`: it is rolled back, `117` stays applied, and the start
+  schema fails `119`: it is rolled back, `117` and `118` stay applied, and the start
   fails saying the login lacks a privilege. Start once with a login that
   owns the schema (see **Schema migrations after the baseline** above).
-  Until `118` has run, the previous release refuses the database as well,
-  since `117` is newer than it supports.
+  Until `119` has run, the previous release refuses the database as well,
+  since `117` and `118` are newer than it supports.
 
 **Controllers of the previous release after the migrations.**
 
 - A previous-release controller that is already running can keep going:
-  the tables, triggers and functions its statements use are unchanged.
+  the tables, triggers and functions its statements use are unchanged,
+  apart from `117`'s added nullable column, which its statements do not
+  name.
 - A previous-release controller that starts or restarts after the
-  migrations is refused (`database schema version 118 is newer than
+  migrations is refused (`database schema version 119 is newer than
   supported version 116; a later build created it`), and the database is
   left unchanged. This covers an old pod that crashes during the roll, and
   any rollback.
@@ -2256,7 +2298,8 @@ PostgreSQL, with `APEXLOAD_CONTROLLER_HA` unset.
 
 3. Start this release on the same database: apply this release's manifests
    or chart, and scale the Deployment back to one replica.
-4. Check that the start log shows migrations `117` and `118` and that
+4. Check that the start log shows migrations `117`, `118` and `119` (only
+   `118` and `119` on an install already at `117`) and that
    `/api/v1/system/readiness` answers `200`.
 
 Peer TLS does not apply here: with scale-out off there is no peer hop.
@@ -2381,7 +2424,7 @@ refuses the migrated database. To go back:
    first pause the controller `ScaledObject` at
    `autoscaling.keda.sh/paused-replicas: "0"` (or delete it): otherwise KEDA
    scales the Deployment back up to its minimum (by default
-   `max(2, 1 + standbys)`), and this release's pods run `117` and `118`
+   `max(2, 1 + standbys)`), and this release's pods run `117`, `118` and `119`
    again on the restored database, which the previous release then
    refuses. Keep the pause until the previous release is deployed. Then
    scale the Deployment to zero and wait until no controller pod is left.
@@ -2459,7 +2502,7 @@ Rollback expectations:
 
 - A database that a later build created or migrated cannot be opened by an
   earlier build: the earlier build refuses it at startup without changing it
-  (for this release's migrations, `database schema version 118 is newer than
+  (for this release's migrations, `database schema version 119 is newer than
   supported version 116`; across the baseline, `100 is newer than 98`).
   Rolling back means starting the earlier build on its own pre-upgrade
   database, or restoring the pre-upgrade backup; data written since the
