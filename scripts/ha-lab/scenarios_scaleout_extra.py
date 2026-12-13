@@ -1189,16 +1189,27 @@ def sl1_soak(run) -> None:
                 final = statuses[o["test_id"]]
                 o["status"] = final if final in TERMINAL else f"NOT_TERMINAL({final or 'unknown'})"
     target_items = []
+    judged, judge_started = 0, time.time()
+    to_judge = sum(1 for o in outcomes if o["test_id"])
     for outcome in outcomes:
         if not outcome["test_id"]:
             continue
+        one_started = time.time()
         record = read_record(run, outcome["test_id"])
+        record_s = time.time() - one_started
         outcome["record"] = record
         outcome["execution_slot"] = record.get("execution_slot")
         outcome["failovers"] = len(((record.get("continuity") or {}).get("failovers")) or []) if record else None
         outcome["error"] = str(record.get("error") or "")[:160]
         http_status, raw = _wait_archive_csv(run, outcome["test_id"], timeout=30)
         archive = parse_archive_sources(raw.decode("utf-8", "replace")) if http_status == 200 and raw else {}
+        judged += 1
+        one_s = time.time() - one_started
+        if one_s > 5 or judged % 50 == 0:
+            # Judging reads every run's record and archive one by one; a slow one is worth seeing.
+            print(f"{halab.utc_iso()} SL1 judged {judged}/{to_judge} in {time.time() - judge_started:.0f}s; "
+                  f"{outcome['test_id'][:8]} record {record_s:.1f}s ({'ok' if record else 'missing'}), "
+                  f"archive http {http_status} {one_s - record_s:.1f}s", flush=True)
         outcome["archive_sources"] = {t: e.get("generator_id") for t, e in archive.items()}
         target_items.append({"test_id": outcome["test_id"], "slot": outcome["slot"], "record": record, "archive": archive})
     end_state: dict = {}

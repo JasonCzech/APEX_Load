@@ -224,12 +224,24 @@ def down() -> None:
     stray = halab.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={halab.PROJECT}"]).stdout.split()
     if stray:
         halab.run(["docker", "rm", "-f", *stray], check=False)
+    unlabeled = unlabeled_lab_volumes()
+    volume_rm = halab.run(["docker", "volume", "rm", "-f", *unlabeled], check=False) if unlabeled else None
     for marker in halab.STATE_DIR.glob(f"netem-{halab.PROJECT}-controller-*"):  # this instance's only
         marker.unlink(missing_ok=True)
     halab.record_event("lab", action="down")
     left = leftovers(quiet=True)
     if left:
-        raise LabError(f"teardown left {len(left)} lab resources behind ({left[0]}, ...): {result.stderr.strip()[-300:]}")
+        stderr = "\n".join(r.stderr.strip() for r in (result, volume_rm) if r is not None and r.stderr.strip())
+        raise LabError(f"teardown left {len(left)} lab resources behind ({left[0]}, ...): {stderr[-300:]}")
+
+
+def unlabeled_lab_volumes() -> list[str]:
+    """Volumes named in this instance's Compose namespace (`<project>_...`) that Compose did not create."""
+    names = halab.run(["docker", "volume", "ls", "--format", "{{.Name}}"]).stdout.split()
+    prefix = f"{halab.PROJECT}_"
+    labeled = set(halab.run(["docker", "volume", "ls", "--filter", f"label=com.docker.compose.project={halab.PROJECT}",
+                             "--format", "{{.Name}}"]).stdout.split())
+    return [name for name in names if name.startswith(prefix) and name not in labeled]
 
 
 def leftovers(quiet: bool = False) -> list[str]:
@@ -238,6 +250,10 @@ def leftovers(quiet: bool = False) -> list[str]:
         names = halab.run(["docker", *args, "--filter", f"label=com.docker.compose.project={halab.PROJECT}",
                            "--format", "{{.Names}}" if kind == "container" else "{{.Name}}"]).stdout.split()
         found += [f"{kind}:{name}" for name in names]
+    # A volume made under the lab's name outside Compose (e.g. `docker run -v apexload-halab_x:/m`)
+    # has no project label, yet Compose reuses it on the next `up`: carried-over state would leak
+    # into a fresh lab.
+    found += [f"volume:{name}" for name in unlabeled_lab_volumes() if f"volume:{name}" not in found]
     if not quiet:
         print("\n".join(found) if found else "nothing left of the lab")
     return found
