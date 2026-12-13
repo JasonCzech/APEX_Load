@@ -85,7 +85,7 @@ func TestEntraOfflineRecoveryRetiresSessionsAndGrantsScopedAPIRecovery(t *testin
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	request.AddCookie(findResponseCookie(t, cookieResponse.Result().Cookies(), entraSessionCookie))
+	request.AddCookie(findResponseCookie(t, cookieResponse.Result().Cookies(), entraCookie(settings, entraSessionCookie)))
 	response := httptest.NewRecorder()
 	s.mux.ServeHTTP(response, request)
 	var auth AuthStatusResponse

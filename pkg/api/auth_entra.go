@@ -24,6 +24,20 @@ const (
 	entraStatusCookie  = "apexload_entra_status"
 )
 
+// entraCookie returns the wire name for an Entra cookie. Whenever auth cookies
+// are Secure (always in production) the name carries the __Host- prefix, which
+// browsers accept only for Secure, Path=/, host-only cookies: a sibling
+// subdomain therefore cannot plant its own session or browser-binding cookie
+// (session fixation / login CSRF). Plain-http development keeps the bare name,
+// since browsers reject __Host- cookies without Secure. All Entra cookies use
+// Path=/ for the same reason.
+func entraCookie(settings AuthSettings, base string) string {
+	if authCookieSecure(settings) {
+		return "__Host-" + base
+	}
+	return base
+}
+
 type entraLoginStore interface {
 	SaveEntraLoginAttempt(context.Context, storage.EntraLoginAttempt) error
 	ConsumeEntraLoginAttempt(context.Context, string, string, int64, time.Time) (storage.EntraLoginAttempt, error)
@@ -47,8 +61,11 @@ func entraTokenHash(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func readEntraCookie(r *http.Request, secret, name string, now time.Time) string {
-	cookie, err := r.Cookie(name)
+// readEntraCookie reads and verifies the Entra cookie with base name `name`
+// (wire name per entraCookie). The signed purpose stays the base name, so a
+// cookie of one kind can never be replayed as another.
+func readEntraCookie(r *http.Request, settings AuthSettings, secret, name string, now time.Time) string {
+	cookie, err := r.Cookie(entraCookie(settings, name))
 	if err != nil || len(cookie.Value) > 1024 {
 		return ""
 	}
@@ -59,26 +76,51 @@ func readEntraCookie(r *http.Request, secret, name string, now time.Time) string
 	return value.Value
 }
 
+// setEntraCookie sets the Entra cookie with base name `name`. Entra cookies are
+// always Path=/ (required by the __Host- prefix); path must be "/".
 func (s *Server) setEntraCookie(w http.ResponseWriter, settings AuthSettings, secret, name, value, path string, expires time.Time) error {
+	if path != "/" {
+		return errors.New("Entra cookies must use Path=/")
+	}
 	encoded, err := encodeSignedCookieValue(entraCookieValue{Purpose: name, Value: value, Expires: expires}, secret)
 	if err != nil {
 		return err
 	}
-	s.setSignedAuthCookie(w, settings, &http.Cookie{Name: name, Value: encoded, Path: path, HttpOnly: true,
+	s.setSignedAuthCookie(w, settings, &http.Cookie{Name: entraCookie(settings, name), Value: encoded, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Expires: expires, MaxAge: maxInt(1, int(time.Until(expires).Seconds()))})
 	return nil
 }
 
+func (s *Server) clearEntraCookie(w http.ResponseWriter, settings AuthSettings, name string) {
+	s.clearAuthCookie(w, settings, entraCookie(settings, name), "/")
+}
+
+// clearLegacyEntraCookies removes Entra cookies a browser still holds under
+// their names and paths from before the __Host- prefix: the session at "/" and
+// the browser binding and callback status at "/api/v1/auth". They are
+// ignored once the prefix is in use; clearing them on sign-in and sign-out just
+// stops browsers sending stale values until they expire.
+func (s *Server) clearLegacyEntraCookies(w http.ResponseWriter, r *http.Request, settings AuthSettings) {
+	if entraCookie(settings, entraSessionCookie) == entraSessionCookie {
+		return // No prefix in use, so the current names are the legacy names.
+	}
+	for name, path := range map[string]string{entraSessionCookie: "/", entraBrowserCookie: "/api/v1/auth", entraStatusCookie: "/api/v1/auth"} {
+		if _, err := r.Cookie(name); err == nil {
+			s.clearAuthCookie(w, settings, name, path)
+		}
+	}
+}
+
 func (s *Server) consumeEntraCallbackStatus(w http.ResponseWriter, r *http.Request, settings AuthSettings) string {
-	if _, err := r.Cookie(entraStatusCookie); err != nil {
+	if _, err := r.Cookie(entraCookie(settings, entraStatusCookie)); err != nil {
 		return ""
 	}
-	s.clearAuthCookie(w, settings, entraStatusCookie, "/api/v1/auth")
+	s.clearEntraCookie(w, settings, entraStatusCookie)
 	secret, err := authSessionSecret(settings)
 	if err != nil {
 		return ""
 	}
-	return readEntraCookie(r, secret, entraStatusCookie, time.Now().UTC())
+	return readEntraCookie(r, settings, secret, entraStatusCookie, time.Now().UTC())
 }
 
 func (s *Server) handleEntraLogin(w http.ResponseWriter, r *http.Request, settings AuthSettings, generation int64) {
@@ -87,7 +129,7 @@ func (s *Server) handleEntraLogin(w http.ResponseWriter, r *http.Request, settin
 		writeError(w, http.StatusServiceUnavailable, "Entra sign-in is unavailable")
 		return
 	}
-	if !s.allowOIDCLoginAttempt(w, r) {
+	if !s.allowOIDCLoginAttempt(w, r, settings) {
 		return
 	}
 	runtime, err := s.cachedOIDCRuntime(r.Context(), settings)
@@ -105,13 +147,22 @@ func (s *Server) handleEntraLogin(w http.ResponseWriter, r *http.Request, settin
 		writeError(w, http.StatusInternalServerError, "could not start sign-in")
 		return
 	}
-	browser, err := randomToken(32)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not start sign-in")
-		return
+	// Reuse this browser's existing binding secret when one is still valid, so
+	// two sign-ins started in the same browser (two tabs, or a repeated
+	// auto-redirect) stay bound to the same browser instead of the second one
+	// overwriting the cookie and invalidating the first. State and nonce remain
+	// unique per attempt.
+	now := time.Now().UTC()
+	browser := readEntraCookie(r, settings, runtime.sessionSecret, entraBrowserCookie, now)
+	if browser == "" {
+		browser, err = randomToken(32)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not start sign-in")
+			return
+		}
 	}
 	verifier := oauth2.GenerateVerifier()
-	expires := time.Now().UTC().Add(oidcStateTTL)
+	expires := now.Add(oidcStateTTL)
 	err = store.SaveEntraLoginAttempt(r.Context(), storage.EntraLoginAttempt{StateHash: entraTokenHash(state),
 		BrowserHash: entraTokenHash(browser), Nonce: nonce, Verifier: verifier, ReturnTo: sanitizeReturnTo(r.URL.Query().Get("return_to")),
 		Generation: generation, ExpiresAt: expires})
@@ -119,7 +170,7 @@ func (s *Server) handleEntraLogin(w http.ResponseWriter, r *http.Request, settin
 		writeError(w, http.StatusServiceUnavailable, "could not store sign-in request")
 		return
 	}
-	if err := s.setEntraCookie(w, settings, runtime.sessionSecret, entraBrowserCookie, browser, "/api/v1/auth", expires); err != nil {
+	if err := s.setEntraCookie(w, settings, runtime.sessionSecret, entraBrowserCookie, browser, "/", expires); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not start sign-in")
 		return
 	}
@@ -147,7 +198,7 @@ func (s *Server) handleEntraCallback(w http.ResponseWriter, r *http.Request, set
 		if audit {
 			s.recordOIDCCallbackFailure(r, reason, nil)
 		}
-		if err := s.setEntraCookie(w, settings, secret, entraStatusCookie, reason, "/api/v1/auth", time.Now().UTC().Add(2*time.Minute)); err != nil {
+		if err := s.setEntraCookie(w, settings, secret, entraStatusCookie, reason, "/", time.Now().UTC().Add(2*time.Minute)); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not finish sign-in")
 			return
 		}
@@ -155,7 +206,7 @@ func (s *Server) handleEntraCallback(w http.ResponseWriter, r *http.Request, set
 	}
 	now := time.Now().UTC()
 	state := r.URL.Query().Get("state")
-	browser := readEntraCookie(r, secret, entraBrowserCookie, now)
+	browser := readEntraCookie(r, settings, secret, entraBrowserCookie, now)
 	if len(state) != 43 || browser == "" {
 		fail("invalid", true)
 		return
@@ -165,7 +216,10 @@ func (s *Server) handleEntraCallback(w http.ResponseWriter, r *http.Request, set
 		fail("invalid", true)
 		return
 	}
-	s.clearAuthCookie(w, settings, entraBrowserCookie, "/api/v1/auth")
+	// The browser binding cookie is deliberately not cleared here: another
+	// sign-in started in this browser may still be pending on the same binding.
+	// It expires with the attempt TTL and authorizes nothing on its own; every
+	// attempt it binds is single-use and consumed above.
 	code := r.URL.Query().Get("code")
 	if code == "" || len(code) > 16384 {
 		fail("invalid", true)
@@ -215,7 +269,8 @@ func (s *Server) handleEntraCallback(w http.ResponseWriter, r *http.Request, set
 		fail("unavailable", true)
 		return
 	}
-	s.clearAuthCookie(w, settings, entraStatusCookie, "/api/v1/auth")
+	s.clearEntraCookie(w, settings, entraStatusCookie)
+	s.clearLegacyEntraCookies(w, r, settings)
 	http.Redirect(w, r, sanitizeReturnTo(attempt.ReturnTo), http.StatusSeeOther)
 }
 
@@ -289,10 +344,10 @@ func resolveEntraSession(r *http.Request, settings AuthSettings, generation int6
 		return storage.EntraSessionResult{}, "", err
 	}
 	now := time.Now().UTC()
-	value := readEntraCookie(r, secret, entraSessionCookie, now)
+	value := readEntraCookie(r, settings, secret, entraSessionCookie, now)
 	if value == "" {
 		status := "missing"
-		if _, err := r.Cookie(entraSessionCookie); err == nil {
+		if _, err := r.Cookie(entraCookie(settings, entraSessionCookie)); err == nil {
 			status = "invalid"
 		}
 		return storage.EntraSessionResult{Status: status}, "", nil
@@ -320,7 +375,7 @@ func (s *Server) handleEntraLogout(w http.ResponseWriter, r *http.Request, setti
 		writeError(w, http.StatusServiceUnavailable, "Entra sign-out is unavailable")
 		return
 	}
-	handle := readEntraCookie(r, secret, entraSessionCookie, time.Now().UTC())
+	handle := readEntraCookie(r, settings, secret, entraSessionCookie, time.Now().UTC())
 	if handle == "" {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
@@ -334,9 +389,10 @@ func (s *Server) handleEntraLogout(w http.ResponseWriter, r *http.Request, setti
 		writeError(w, http.StatusServiceUnavailable, "could not revoke Entra session")
 		return
 	}
-	s.clearAuthCookie(w, settings, entraSessionCookie, "/")
-	s.clearAuthCookie(w, settings, entraBrowserCookie, "/api/v1/auth")
-	s.clearAuthCookie(w, settings, entraStatusCookie, "/api/v1/auth")
+	s.clearEntraCookie(w, settings, entraSessionCookie)
+	s.clearEntraCookie(w, settings, entraBrowserCookie)
+	s.clearEntraCookie(w, settings, entraStatusCookie)
+	s.clearLegacyEntraCookies(w, r, settings)
 	s.recordAuditEvent(r, "auth.oidc.logout", "success", "auth_session", "", "", nil)
 	destination := "/?signed_out=1"
 	if settings.SingleSignOut != nil && *settings.SingleSignOut {

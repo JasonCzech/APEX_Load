@@ -98,6 +98,20 @@ func testEntraOfflineRecovery(t *testing.T, config StoreConfig) {
 	if err := store.RecoverEntraAuth(ctx, original, replacement, 2, account, audit); !errors.Is(err, ErrEntraGenerationChanged) {
 		t.Fatalf("recovery did not reject stale authority: %v", err)
 	}
+	// --controllers-stopped is verified: a live controller lease refuses recovery.
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
+		VALUES ('controller-execution-leader', 'live-replica', 1, ?, ?, ?)`, now, now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecoverEntraAuth(ctx, original, replacement, 1, account, audit); !errors.Is(err, ErrEntraRecoveryControllersRunning) {
+		t.Fatalf("recovery ran while a controller held a lease: %v", err)
+	}
+	if raw, err := store.GetSettingContext(ctx, "system_settings"); err != nil || raw != original {
+		t.Fatalf("refused recovery changed settings: %q, %v", raw, err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = ? WHERE name = 'controller-execution-leader'`, now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.RecoverEntraAuth(ctx, original, replacement, 1, account, audit); err != nil {
 		t.Fatal(err)
 	}

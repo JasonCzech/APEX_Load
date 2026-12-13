@@ -12,6 +12,28 @@ import (
 	"github.com/google/uuid"
 )
 
+// entraProfilePlaceholder is what an earlier release persisted for an absent
+// optional ID-token claim (fmt.Sprint(nil)). It is never a real profile value.
+const entraProfilePlaceholder = "<nil>"
+
+// RepairEntraProfilePlaceholders clears the "<nil>" placeholder an earlier
+// release wrote into Entra users' display name, email and UPN when the ID token
+// omitted those optional claims. It is idempotent and touches only Entra rows,
+// so it is safe to run on every startup.
+func (s *SQLiteStore) RepairEntraProfilePlaceholders(ctx context.Context) (int64, error) {
+	var total int64
+	for _, column := range []string{"display_name", "email", "user_principal_name"} {
+		res, err := s.db.ExecContext(ctx, `UPDATE users SET `+column+` = '' WHERE identity_provider = 'entra' AND `+column+` = ?`, entraProfilePlaceholder)
+		if err != nil {
+			return total, err
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			total += n
+		}
+	}
+	return total, nil
+}
+
 type EntraUserMutation struct {
 	Directory                 EntraDirectory
 	Actor                     EntraDirectoryActor
@@ -215,7 +237,7 @@ func checkEntraUserTarget(tx *storeTx, d EntraDirectory, oid string, restore boo
 	}
 	err = tx.QueryRow(`SELECT 1 FROM entra_offboarded_identities WHERE cloud = ? AND tenant_id = ? AND object_id = ?`, d.Cloud, d.TenantID, oid).Scan(&exists)
 	if err == nil {
-		return ErrDirectoryConflict
+		return ErrEntraIdentityOffboarded
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -252,6 +274,11 @@ func (s *SQLiteStore) LinkEntraUser(ctx context.Context, in EntraUserMutation) e
 	}
 	d := in.Directory
 	if err := checkEntraUserTarget(tx, d, in.ObjectID, false); err != nil {
+		// Linking cannot restore an offboarded identity, so report the plain
+		// conflict rather than the onboarding-only "restore it explicitly" text.
+		if errors.Is(err, ErrEntraIdentityOffboarded) {
+			return ErrDirectoryConflict
+		}
 		return err
 	}
 	subject := "entra:" + d.TenantID + ":" + in.ObjectID
@@ -471,9 +498,45 @@ func deleteDirectoryScopeGrants(tx *storeTx, scope, id string, now time.Time) er
 		(SELECT mapping_id FROM directory_role_mapping_grants WHERE scope_type = ? AND scope_id = ?)`, scope, id); err != nil {
 		return err
 	}
+	// Remember which mappings lose grants, so any left with none can be removed:
+	// a mapping must hold at least one grant, and an empty one is invisible to
+	// scoped admins (404) yet blocks them from mapping the same source again (409).
+	rows, err := tx.Query(`SELECT DISTINCT mapping_id FROM directory_role_mapping_grants WHERE scope_type = ? AND scope_id = ?`, scope, id)
+	if err != nil {
+		return err
+	}
+	var affected []string
+	for rows.Next() {
+		var mappingID string
+		if err := rows.Scan(&mappingID); err != nil {
+			rows.Close()
+			return err
+		}
+		affected = append(affected, mappingID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
 	if _, err := tx.Exec(`DELETE FROM directory_role_mapping_grants WHERE scope_type = ? AND scope_id = ?`, scope, id); err != nil {
 		return err
 	}
+	var emptied []string
+	for _, mappingID := range affected {
+		res, err := tx.Exec(`DELETE FROM directory_role_mappings WHERE id = ?
+			AND NOT EXISTS (SELECT 1 FROM directory_role_mapping_grants WHERE mapping_id = ?)`, mappingID, mappingID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			emptied = append(emptied, mappingID)
+		}
+	}
+	details := map[string]any{"grant_count": count}
+	if len(emptied) > 0 {
+		details["deleted_empty_mapping_ids"] = emptied
+	}
 	return saveEntraAudit(tx, &AuditEvent{ID: uuid.NewString(), Action: "auth.directory_mapping.scope_pruned", ActorType: "system", Status: "success",
-		ResourceType: scope, ResourceID: id, CreatedAt: now, Details: map[string]any{"grant_count": count}})
+		ResourceType: scope, ResourceID: id, CreatedAt: now, Details: details})
 }

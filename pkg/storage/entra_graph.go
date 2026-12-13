@@ -63,7 +63,12 @@ func entraGraphEligibleQuery(d EntraDirectory, now time.Time) (string, []any) {
 
 func (s *SQLiteStore) ListEntraGraphWork(ctx context.Context, d EntraDirectory, now time.Time, interval time.Duration, limit int) ([]EntraGraphUser, error) {
 	base, args := entraGraphEligibleQuery(d, now)
-	query := `SELECT u.id, u.entra_object_id` + base + ` AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= ?)
+	// A permanent error backs a user off for longer, but an operator's manual
+	// sync requested after that attempt (e.g. after granting admin consent)
+	// retries it immediately instead of waiting out the backoff.
+	query := `SELECT u.id, u.entra_object_id` + base + ` AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= ?
+			OR (q.requested_at IS NOT NULL AND q.completed_at IS NULL AND r.attempted_at < q.requested_at
+				AND r.error_code IN ('permission_denied', 'credential_unavailable', 'invalid_object_id')))
 		AND (` + entraGraphPendingUser + `
 		OR (? = 1 AND (o.observed_at IS NULL OR o.observed_at <= ?)))
 		ORDER BY COALESCE(r.attempted_at, u.created_at), u.id LIMIT ?`
@@ -144,6 +149,17 @@ func (s *SQLiteStore) PublishEntraGraphRefresh(ctx context.Context, in EntraGrap
 		in.Directory.Generation, in.User.ID, in.Observation.Sequence, in.Now, in.RetryAt, in.ErrorCode); err != nil {
 		return err
 	}
+	// A sign-in that refreshed concurrently may hold a newer sequence, which
+	// skips the upsert above. A successful scheduled read still counts as the
+	// leader's attempt for manual-sync completion, so advance attempted_at
+	// (forward only) without touching the newer row's other fields.
+	if in.ErrorCode == "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE entra_graph_refreshes SET attempted_at = ?
+			WHERE generation = ? AND user_id = ? AND attempted_at < ?`,
+			in.Now, in.Directory.Generation, in.User.ID, in.Now); err != nil {
+			return err
+		}
+	}
 	// The lease lock prevents takeover but does not extend expiration while
 	// this transaction waits for auth or observation rows.
 	if err := checkEntraGraphLease(ctx, tx, in.LeaseName, in.LeaseOwnerID, in.LeaseGeneration); err != nil {
@@ -165,8 +181,11 @@ func (s *SQLiteStore) RequestEntraGraphSync(ctx context.Context, generation int6
 	err = tx.QueryRowContext(ctx, `INSERT INTO entra_graph_sync_requests (generation, request_id, requested_at)
 		VALUES (?, ?, ?) ON CONFLICT(generation) DO UPDATE SET
 		request_id = CASE WHEN entra_graph_sync_requests.completed_at IS NOT NULL THEN excluded.request_id ELSE entra_graph_sync_requests.request_id END,
-		requested_at = CASE WHEN entra_graph_sync_requests.completed_at IS NOT NULL THEN excluded.requested_at ELSE entra_graph_sync_requests.requested_at END,
+		requested_at = excluded.requested_at,
 		completed_at = NULL RETURNING request_id`, generation, id, now).Scan(&result)
+	// A repeated request while one is still open keeps its request ID but moves
+	// requested_at forward, so users attempted before this press (for example a
+	// permission failure the operator has since fixed) are retried again.
 	if err != nil {
 		return "", err
 	}

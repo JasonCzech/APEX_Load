@@ -160,6 +160,9 @@ func (s *SQLiteStore) CompleteEntraLogin(ctx context.Context, in EntraLogin) (st
 	if err := replaceEntraObservations(ctx, tx, d, userID, in.Observations, in.Now); err != nil {
 		return "", err
 	}
+	if err := markEntraGraphRefreshedAtLogin(ctx, tx, d, userID, in.Observations, in.Now); err != nil {
+		return "", err
+	}
 	if !created && !sqlBool(active) {
 		return finishEntraLogin(ctx, tx, in, "disabled", userID, false)
 	}
@@ -182,8 +185,13 @@ func (s *SQLiteStore) CompleteEntraLogin(ctx context.Context, in EntraLogin) (st
 		return denyEntraLoginAfterObservations(ctx, tx, in, entraNoGrantStatus(in, reason), userID, created)
 	}
 	if !created {
-		_, err = tx.ExecContext(ctx, `UPDATE users SET display_name = COALESCE(NULLIF(?, ''), display_name),
-			email = COALESCE(NULLIF(?, ''), email), user_principal_name = ?, last_seen_at = ?, updated_at = ? WHERE id = ?`,
+		// An absent optional claim keeps the stored value. A stored "<nil>" is the
+		// placeholder an earlier release wrote for absent claims; treat it as empty.
+		_, err = tx.ExecContext(ctx, `UPDATE users SET
+			display_name = COALESCE(NULLIF(?, ''), NULLIF(display_name, '`+entraProfilePlaceholder+`'), ''),
+			email = COALESCE(NULLIF(?, ''), NULLIF(email, '`+entraProfilePlaceholder+`'), ''),
+			user_principal_name = COALESCE(NULLIF(?, ''), NULLIF(user_principal_name, '`+entraProfilePlaceholder+`'), ''),
+			last_seen_at = ?, updated_at = ? WHERE id = ?`,
 			in.Name, in.Email, in.UPN, in.Now, in.Now, userID)
 		if err != nil {
 			return "", err
@@ -394,7 +402,51 @@ func (s *SQLiteStore) PruneEntraAuth(ctx context.Context, now time.Time) error {
 		(SELECT state_hash FROM entra_login_attempts WHERE expires_at <= ? LIMIT ?)`, now, batch); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM entra_sessions WHERE token_hash IN
-		(SELECT token_hash FROM entra_sessions WHERE expires_at <= ? LIMIT ?)`, now, batch)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM entra_sessions WHERE token_hash IN
+		(SELECT token_hash FROM entra_sessions WHERE expires_at <= ? LIMIT ?)`, now, batch); err != nil {
+		return err
+	}
+	// Graph refresh bookkeeping is keyed by auth generation, and every generation
+	// bump strands the previous generation's rows. Prune them so the table stays
+	// bounded by the current generation's signed-in users; offboarding deletes
+	// from it by user_id while holding the auth fence.
+	const currentGeneration = `(SELECT generation FROM entra_auth_runtime WHERE id = '` + entraRuntimeID + `')`
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM entra_graph_refreshes WHERE (generation, user_id) IN
+		(SELECT generation, user_id FROM entra_graph_refreshes WHERE generation < `+currentGeneration+` LIMIT ?)`, batch); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM entra_graph_sync_requests WHERE generation < `+currentGeneration)
 	return err
+}
+
+// entraGraphNeverAttempted is the attempted_at recorded for a refresh row that
+// a sign-in created: the leader has not attempted this user, so any open manual
+// sync still counts them as pending.
+var entraGraphNeverAttempted = time.Unix(0, 0).UTC()
+
+// markEntraGraphRefreshedAtLogin records a successful sign-in Graph refresh in
+// the refresh bookkeeping:
+//   - it clears a previous scheduled failure, so diagnostics stop counting the
+//     user as failed;
+//   - it raises observation_sequence to the sign-in's, so an older scheduled
+//     attempt still in flight cannot publish a stale error over it;
+//   - it makes the user due now (next_attempt_at), so a manual sync is not
+//     held back by a permanent-error backoff the sign-in has cleared.
+//
+// attempted_at is never advanced here (a new row gets entraGraphNeverAttempted):
+// manual-sync completion stays defined by the leader's own refresh attempts.
+func markEntraGraphRefreshedAtLogin(ctx context.Context, tx *storeTx, d EntraDirectory, userID string, observations []EntraObservation, now time.Time) error {
+	for _, observation := range observations {
+		if observation.Kind != "graph_group" || !observation.Available || observation.Sequence == 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO entra_graph_refreshes (generation, user_id, observation_sequence, attempted_at, next_attempt_at, error_code)
+			VALUES (?, ?, ?, ?, ?, '') ON CONFLICT(generation, user_id) DO UPDATE SET observation_sequence = excluded.observation_sequence,
+			next_attempt_at = excluded.next_attempt_at, error_code = ''
+			WHERE entra_graph_refreshes.observation_sequence < excluded.observation_sequence`,
+			d.Generation, userID, observation.Sequence, entraGraphNeverAttempted, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -439,6 +439,12 @@ export default function AccessPage({
   }
   const onboardScopeTier = initialBindingScopeTier(projects, domains, activeProject, activeDomain, applicationRepository)
   const [userForm, setUserForm] = useState<UserForm>(EMPTY_USER_FORM)
+  // Set when onboarding an Entra object ID failed because that identity was
+  // offboarded; a system administrator can then explicitly restore it.
+  const [offboardedConflict, setOffboardedConflict] = useState(false)
+  const [restoreOffboarded, setRestoreOffboarded] = useState(false)
+  const onboardSubjectRef = useRef("")
+  onboardSubjectRef.current = userForm.subject.trim()
   const [editUserForm, setEditUserForm] = useState<UserForm>(EMPTY_USER_FORM)
   const [onboardDirty, setOnboardDirty] = useState({ subject: false, email: false })
   const [onboardTouched, setOnboardTouched] = useState({ subject: false, email: false })
@@ -1215,6 +1221,7 @@ export default function AccessPage({
       setUserActionMessage('')
       return false
     }
+    const submittedSubject = userForm.subject.trim()
     const tracker = {
       promise: Promise.resolve(false),
       fromGuard: Boolean(options?.fromGuard),
@@ -1227,6 +1234,7 @@ export default function AccessPage({
           try {
             const user = await api.onboardAuthUser({
               ...(entra ? { entra_object_id: userForm.subject.trim() } : { subject: userForm.subject.trim() }),
+              ...(entra && offboardedConflict && restoreOffboarded ? { restore_offboarded: true } : {}),
               email: userForm.email.trim() || undefined,
               display_name: userForm.displayName.trim() || undefined,
               bindings: initialBindings.map(binding => ({
@@ -1271,7 +1279,9 @@ export default function AccessPage({
             await loadCurrentUsers()
           } catch (error: unknown) {
             if (!tracker.cancelledByDiscard && mountedRef.current) {
-              setUserActionError(getErrorMessage(error, 'Unable to create user'))
+              const message = getErrorMessage(error, 'Unable to create user')
+              if (entra && canManageUserLifecycle && /offboarded/i.test(message) && onboardSubjectRef.current === submittedSubject) setOffboardedConflict(true)
+              setUserActionError(message)
               setUserActionMessage('')
             }
           }
@@ -2009,6 +2019,8 @@ export default function AccessPage({
     setOnboardTouched({ subject: false, email: false })
     setOnboardSubmitAttempted(false)
     setOnboardBindingDrafts(bindings)
+    setOffboardedConflict(false)
+    setRestoreOffboarded(false)
     setUserActionError('')
   }
 
@@ -3403,6 +3415,9 @@ export default function AccessPage({
                   {entra && authStatus?.graph_enabled && <EntraDirectorySearch kind="users" onSelect={item => {
                     setUserForm(previous => ({ ...previous, subject: item.id, displayName: item.display_name }))
                     setOnboardDirty(previous => ({ ...previous, subject: true }))
+                    // A restore applies only to the identity that was refused.
+                    setOffboardedConflict(false)
+                    setRestoreOffboarded(false)
                   }} />}
                   <FormField
                     label={entra ? "Entra object ID" : "Subject"}
@@ -3416,6 +3431,9 @@ export default function AccessPage({
                       onChange={event => {
                         setOnboardDirty(prev => ({ ...prev, subject: true }))
                         setUserForm(prev => ({ ...prev, subject: event.target.value }))
+                        // A restore applies only to the identity that was refused.
+                        setOffboardedConflict(false)
+                        setRestoreOffboarded(false)
                       }}
                       onBlur={event => {
                         if (onboardDirty.subject || event.currentTarget.value.trim()) {
@@ -3429,6 +3447,12 @@ export default function AccessPage({
                       aria-invalid={showOnboardSubjectError ? 'true' : 'false'}
                     />
                   </FormField>
+                  {entra && offboardedConflict && canManageUserLifecycle && (
+                    <label className="settings-checkbox-label">
+                      <input type="checkbox" checked={restoreOffboarded} onChange={event => setRestoreOffboarded(event.target.checked)} />
+                      <span>Restore this offboarded Microsoft identity and onboard it again</span>
+                    </label>
+                  )}
                   <FormField label="Email" htmlFor={newUserEmailId} dataSettingField="access.users.email" error={showOnboardEmailError ? 'Enter a valid email address.' : undefined}>
                     <input
                       type="email"

@@ -59,6 +59,13 @@ grant `User.Read.All` in place of `User.ReadBasic.All`. [Membership permissions]
 For AKS Workload Identity, configure the Graph application client ID and
 configure the controller's federated token and credential.
 
+Sign-in starts are rate limited per client IP (`APEXLOAD_OIDC_LOGIN_RATE_LIMIT_PER_MINUTE`,
+default 30). Behind an ingress, list the ingress or proxy addresses in
+`auth.trusted_proxy_cidrs` so the limit keys on the client address the proxy
+forwards in `X-Forwarded-For`; otherwise every user shares the proxy's single
+bucket. Over HTTPS the Entra cookies use the `__Host-` prefix, so the first
+deployment of that change signs Entra users in again once.
+
 Before migrating an existing deployment, back up the database, verify a
 break-glass service-account key with `system:read`, `settings:manage`,
 `service_accounts:manage`, and `audit:read` scopes, and
@@ -250,6 +257,11 @@ previous Entra sessions and writes an `auth.entra.offline_recovery` audit event.
    args: [recover-auth, --controllers-stopped, --incident, INC-1234, --key-file, /recovery/apexload-recovery.key]
    ```
 
+   The command verifies `--controllers-stopped`: it refuses to run while any
+   controller still holds an unexpired scheduler or execution lease. Leases
+   expire within 30 seconds of a replica stopping, so wait and retry if it
+   reports a live replica.
+
    The command creates a new owner-only file and prints the account ID, expiry,
    and auth generation. The key expires after one hour and has the four scopes
    in Path A. Its plaintext appears only in the key file. If the command cannot
@@ -270,7 +282,12 @@ previous Entra sessions and writes an `auth.entra.offline_recovery` audit event.
    Kustomize deployments use optional Entra Secret references. Restore the Secret
    and its keys when recovering to Entra.
 4. Start one production controller on the operator-restricted network path.
-   Use the key to restore normal administrator access as in Path A. Verify two
+   Use the key to restore normal administrator access as in Path A. The
+   recovery key cannot create, rotate or edit a service account that would
+   outlive its own one-hour expiry (the API returns `403`), so rotate or
+   re-create the break-glass key from a restored administrator session. It can
+   still disable a compromised key: an update that only sets `active` to `false`
+   is allowed. Verify two
    independent administrator sign-ins, then delete the temporary service account
    and remove the key file. Restart the remaining replicas and verify readiness
    before restoring public ingress.

@@ -99,6 +99,9 @@ func RecoverEntraAuthOffline(ctx context.Context, store *storage.SQLiteStore, in
 		if errors.Is(err, storage.ErrEntraRecoveryCommitUncertain) {
 			return result, err
 		}
+		if errors.Is(err, storage.ErrEntraRecoveryControllersRunning) {
+			return result, fmt.Errorf("stop every controller replica, wait about 30 seconds for its leases to expire, and retry: %w", err)
+		}
 		return result, errors.New("could not commit offline recovery to the database")
 	}
 	return OfflineAuthRecoveryResult{AccountID: account.ID, ExpiresAt: expiresAt, Generation: generation + 1}, nil

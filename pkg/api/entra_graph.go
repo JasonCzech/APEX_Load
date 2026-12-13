@@ -12,6 +12,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -83,6 +85,11 @@ type entraGraphClient struct {
 type entraGraphError struct {
 	code  string
 	retry time.Duration
+	// appWide marks a failure that applies to every user, not just this one:
+	// Graph back-pressure (429, or 503/504 with Retry-After) or a failure to
+	// obtain or use the shared application token (token request error, 401).
+	// Scheduled refresh then pauses for everyone instead of failing each user.
+	appWide bool
 }
 
 func (e *entraGraphError) Error() string { return e.code }
@@ -104,22 +111,22 @@ func (s *Server) entraGraphClient(settings AuthSettings, generation int64) (*ent
 	switch settings.GraphCredentialType {
 	case "client_secret":
 		if strings.TrimSpace(secret) == "" {
-			return nil, &entraGraphError{code: "credential_unavailable"}
+			return nil, &entraGraphError{code: "credential_unavailable", appWide: true}
 		}
 		credential, err = azidentity.NewClientSecretCredential(settings.EntraTenantID, settings.GraphClientID, secret,
 			&azidentity.ClientSecretCredentialOptions{ClientOptions: opts, DisableInstanceDiscovery: true})
 	case "workload_identity":
 		if file == "" {
-			return nil, &entraGraphError{code: "credential_unavailable"}
+			return nil, &entraGraphError{code: "credential_unavailable", appWide: true}
 		}
 		credential, err = azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{
 			ClientOptions: opts, TenantID: settings.EntraTenantID, ClientID: settings.GraphClientID, TokenFilePath: file, DisableInstanceDiscovery: true,
 		})
 	default:
-		return nil, &entraGraphError{code: "credential_unavailable"}
+		return nil, &entraGraphError{code: "credential_unavailable", appWide: true}
 	}
 	if err != nil {
-		return nil, &entraGraphError{code: "credential_unavailable"}
+		return nil, &entraGraphError{code: "credential_unavailable", appWide: true}
 	}
 	s.entraGraph = &entraGraphClient{base: base, credential: credential, http: httpClient}
 	s.entraGraphKey = key
@@ -131,7 +138,7 @@ func (g *entraGraphClient) request(ctx context.Context, method, path string, que
 	defer cancel()
 	token, err := g.credential.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{g.base + "/.default"}})
 	if err != nil {
-		return &entraGraphError{code: "credential_unavailable"}
+		return &entraGraphError{code: "credential_unavailable", appWide: true}
 	}
 	target := g.base + path
 	if len(query) > 0 {
@@ -153,10 +160,19 @@ func (g *entraGraphClient) request(ctx context.Context, method, path string, que
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		switch resp.StatusCode {
-		case http.StatusUnauthorized, http.StatusForbidden:
+		case http.StatusUnauthorized:
+			// The shared app token was rejected; this is not specific to one user.
+			return &entraGraphError{code: "credential_unavailable", appWide: true}
+		case http.StatusForbidden:
 			return &entraGraphError{code: "permission_denied"}
 		case http.StatusTooManyRequests:
-			return &entraGraphError{code: "throttled", retry: graphRetryAfter(resp.Header.Get("Retry-After"))}
+			return &entraGraphError{code: "throttled", retry: graphRetryAfter(resp.Header.Get("Retry-After")), appWide: true}
+		case http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			// Graph also signals service-wide throttling with 503/504 + Retry-After.
+			if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
+				return &entraGraphError{code: "unavailable", retry: graphRetryAfter(retryAfter), appWide: true}
+			}
+			return &entraGraphError{code: "unavailable"}
 		default:
 			return &entraGraphError{code: "unavailable"}
 		}
@@ -172,12 +188,17 @@ func (g *entraGraphClient) request(ctx context.Context, method, path string, que
 	return nil
 }
 
+// maxGraphRetryAfter caps how long one Retry-After can pause refresh. Graph
+// normally asks for seconds; an outsized value (up to a day was accepted) would
+// stop refresh for every user until their group evidence expired.
+const maxGraphRetryAfter = 10 * time.Minute
+
 func graphRetryAfter(value string) time.Duration {
 	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
-		return time.Duration(min(seconds, 86400)) * time.Second
+		return min(time.Duration(seconds)*time.Second, maxGraphRetryAfter)
 	}
 	if date, err := http.ParseTime(value); err == nil && date.After(time.Now()) {
-		return min(time.Until(date), 24*time.Hour)
+		return min(time.Until(date), maxGraphRetryAfter)
 	}
 	return time.Minute
 }
@@ -313,38 +334,153 @@ func (s *Server) refreshEntraGraph(parent context.Context, now time.Time) {
 		}
 		lease, owner, term = s.runner.executionLeaseName(), holder, sequence
 	}
+	if until := s.entraGraphBackoff(); time.Now().Before(until) {
+		return // Graph asked every caller to back off; skip this tick entirely.
+	}
 	directory := entraDirectory(settings, generation)
-	users, err := store.ListEntraGraphWork(ctx, directory, now, entraGraphInterval(settings), 100)
-	if err != nil {
+	interval := entraGraphInterval(settings)
+	seen := make(map[string]struct{})
+	for ctx.Err() == nil {
+		users, err := store.ListEntraGraphWork(ctx, directory, time.Now().UTC(), interval, entraGraphRefreshBatch)
+		if err != nil {
+			return
+		}
+		fresh := users[:0:0]
+		for _, user := range users {
+			if _, done := seen[user.ID]; !done {
+				seen[user.ID] = struct{}{}
+				fresh = append(fresh, user)
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		if stop := s.refreshEntraGraphBatch(ctx, store, settings, directory, fresh, lease, owner, term); stop {
+			return
+		}
+		if len(users) < entraGraphRefreshBatch {
+			break
+		}
+	}
+	if ctx.Err() != nil {
 		return
 	}
-	for _, user := range users {
-		if ctx.Err() != nil {
-			return
-		}
-		snapshot, err := s.observeEntraGraphGroups(ctx, store, settings, generation, user.ObjectID)
-		if snapshot.Sequence == 0 {
-			continue
-		}
-		refresh := storage.EntraGraphRefresh{Directory: directory, User: user, Observation: snapshot, Now: time.Now().UTC(),
-			LeaseName: lease, LeaseOwnerID: owner, LeaseGeneration: term}
-		if err != nil {
-			refresh.ErrorCode = "unavailable"
-			delay := time.Minute
-			var graphErr *entraGraphError
-			if errors.As(err, &graphErr) {
-				refresh.ErrorCode = graphErr.code
-				delay = max(delay, graphErr.retry)
-			}
-			refresh.RetryAt = refresh.Now.Add(delay)
-		} else {
-			refresh.RetryAt = refresh.Now
-		}
-		if err := store.PublishEntraGraphRefresh(ctx, refresh); errors.Is(err, storage.ErrEntraGenerationChanged) {
-			return
-		}
-	}
 	_ = store.FinishEntraGraphSync(ctx, directory, time.Now().UTC(), lease, owner, term)
+}
+
+const (
+	// One tick drains as many due users as fit in its budget, in batches, with a
+	// bounded number of concurrent Graph calls. A single sequential batch of 100
+	// capped refresh at ~100 users/minute, so group evidence expired mid-session
+	// for large signed-in populations even while Graph was healthy.
+	entraGraphRefreshBatch       = 100
+	entraGraphRefreshConcurrency = 8
+	// Per-user errors that retrying soon cannot fix (403 missing consent, a
+	// malformed object ID) back off longer so the leader does not call Graph for
+	// every affected user every minute. It stays well inside the group-evidence
+	// window (interval + 15 min) so a fixed consent still refreshes users before
+	// their evidence expires; a manual sync retries them immediately. Shared
+	// token failures are app-wide pauses instead (see entraGraphError.appWide).
+	entraGraphPermanentRetry = 5 * time.Minute
+)
+
+func entraGraphPermanentError(code string) bool {
+	switch code {
+	case "permission_denied", "invalid_object_id":
+		return true
+	}
+	return false
+}
+
+func (s *Server) entraGraphBackoff() time.Time {
+	s.entraGraphMu.Lock()
+	defer s.entraGraphMu.Unlock()
+	return s.entraGraphBackoffUntil
+}
+
+func (s *Server) extendEntraGraphBackoff(until time.Time) {
+	s.entraGraphMu.Lock()
+	defer s.entraGraphMu.Unlock()
+	if until.After(s.entraGraphBackoffUntil) {
+		s.entraGraphBackoffUntil = until
+	}
+}
+
+// refreshEntraGraphBatch refreshes users with at most entraGraphRefreshConcurrency
+// Graph calls in flight. It reports stop=true when the tick must end: the auth
+// generation or leadership changed, or Graph reported an application-wide
+// failure (throttling or a shared token failure), which also starts the
+// shared backoff.
+func (s *Server) refreshEntraGraphBatch(ctx context.Context, store entraGraphStore, settings AuthSettings, directory storage.EntraDirectory,
+	users []storage.EntraGraphUser, lease, owner string, term uint64) bool {
+	var (
+		wg sync.WaitGroup
+		// Graph reads run concurrently; publishes are serialized. They contend on
+		// the same auth fence anyway, and on SQLite concurrent write transactions
+		// that read first can fail with SQLITE_BUSY_SNAPSHOT and drop a refresh.
+		publishMu sync.Mutex
+		stopped   atomic.Bool
+		slots     = make(chan struct{}, entraGraphRefreshConcurrency)
+	)
+	for _, user := range users {
+		if ctx.Err() != nil || stopped.Load() {
+			break
+		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(user storage.EntraGraphUser) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if stopped.Load() {
+				return
+			}
+			snapshot, err := s.observeEntraGraphGroups(ctx, store, settings, directory.Generation, user.ObjectID)
+			if snapshot.Sequence == 0 {
+				return
+			}
+			// Record the attempt at the time the Graph read started, so a manual
+			// sync requested while this read was in flight is not marked complete
+			// with data fetched before the request.
+			refresh := storage.EntraGraphRefresh{Directory: directory, User: user, Observation: snapshot, Now: snapshot.IssuedAt,
+				LeaseName: lease, LeaseOwnerID: owner, LeaseGeneration: term}
+			refresh.RetryAt = refresh.Now
+			if err != nil {
+				refresh.ErrorCode = "unavailable"
+				delay := time.Minute
+				var graphErr *entraGraphError
+				if errors.As(err, &graphErr) {
+					refresh.ErrorCode = graphErr.code
+					delay = max(delay, graphErr.retry)
+					if entraGraphPermanentError(graphErr.code) {
+						delay = max(delay, entraGraphPermanentRetry)
+					}
+					if graphErr.appWide {
+						// Not this user's failure: pause everyone, and record nothing per
+						// user so the failure is not stamped on users who were never read
+						// (which would also make an open manual sync stop counting them).
+						s.extendEntraGraphBackoff(time.Now().UTC().Add(delay))
+						stopped.Store(true)
+						return
+					}
+				}
+				refresh.RetryAt = refresh.Now.Add(delay)
+			}
+			publishMu.Lock()
+			err = store.PublishEntraGraphRefresh(ctx, refresh)
+			publishMu.Unlock()
+			if errors.Is(err, storage.ErrEntraGenerationChanged) {
+				stopped.Store(true)
+			}
+		}(user)
+	}
+	wg.Wait()
+	return stopped.Load()
 }
 
 func (s *Server) handleSearchEntraGroups(w http.ResponseWriter, r *http.Request) {

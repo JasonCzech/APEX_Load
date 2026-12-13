@@ -204,13 +204,17 @@ type Server struct {
 	entraGraphMu             sync.Mutex
 	entraGraphKey            string
 	entraGraph               *entraGraphClient
-	entraGraphRefreshCancel  context.CancelFunc
-	oidcRuntimeKey           string
-	oidcRuntime              *oidcRuntime
-	ciAuthMu                 sync.Mutex
-	ciOIDCProviders          map[string]*ciOIDCProviderRuntime
-	ciOIDCExchanges          map[string]ciOIDCExchangeCacheEntry
-	ciChecksCancel           context.CancelFunc
+	// entraGraphBackoffUntil is the leader-local, application-wide Graph
+	// throttling backoff (guarded by entraGraphMu): after a 429, or a 503/504
+	// carrying Retry-After, scheduled refresh pauses for every user until then.
+	entraGraphBackoffUntil  time.Time
+	entraGraphRefreshCancel context.CancelFunc
+	oidcRuntimeKey          string
+	oidcRuntime             *oidcRuntime
+	ciAuthMu                sync.Mutex
+	ciOIDCProviders         map[string]*ciOIDCProviderRuntime
+	ciOIDCExchanges         map[string]ciOIDCExchangeCacheEntry
+	ciChecksCancel          context.CancelFunc
 	// selfHealMu serializes replay/debug self-heal write-back. Both the browser
 	// replay and script debug managers fire completion hooks into the shared
 	// persistSelfHealToRepository, whose read-modify-write of the whole objects
@@ -2208,6 +2212,7 @@ func (s *Server) Start() (startErr error) {
 		if err := s.seedEntraSettings(startupCtx); err != nil {
 			return err
 		}
+		s.repairEntraProfilePlaceholders(startupCtx)
 	}
 	if err := s.refreshReadinessSettingsForStartup(); err != nil {
 		return err

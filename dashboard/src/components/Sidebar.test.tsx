@@ -393,6 +393,34 @@ describe('Sidebar', () => {
     expect(container.textContent).toContain('Session expires in 3 min')
   })
 
+  it('lists Entra projects whose domain is not loaded under Other projects', async () => {
+    await act(async () => {
+      root.render(
+        <Sidebar
+          active="dashboard"
+          onNavigate={vi.fn()}
+          connectionState="connected"
+          authStatus={{ enabled: true, mode: 'oidc', provider: 'entra', authenticated: true, user: { subject: 'entra:t:o', global_roles: [] } }}
+          domains={[{ id: 'retail', name: 'Retail', created_at: '', updated_at: '' }]}
+          projects={[
+            { id: 'checkout', name: 'Checkout', domain_id: 'retail', created_at: '', updated_at: '' },
+            { id: 'billing', name: 'Billing', domain_id: 'finance', created_at: '', updated_at: '' },
+          ]}
+          activeProject={{ id: 'checkout', name: 'Checkout', domain_id: 'retail', created_at: '', updated_at: '' }}
+          onProjectChange={vi.fn()}
+        />,
+      )
+    })
+    await expandSidebar()
+    await openWorkspaceContext()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-controls="sidebar-project-options"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const menu = container.querySelector('#sidebar-project-options')
+    expect(menu?.querySelector('[role="group"][aria-label="Retail"]')?.textContent).toContain('Checkout')
+    expect(menu?.querySelector('[role="group"][aria-label="Other projects"]')?.textContent).toContain('Billing')
+  })
+
   it('renders the active project and switches projects from the selector', async () => {
     const onProjectChange = vi.fn()
 

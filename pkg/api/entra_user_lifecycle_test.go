@@ -64,7 +64,7 @@ func TestEntraUserDisableReauthorizesAnAdmittedActor(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/users/target/disable", nil)
 	req.SetPathValue("id", target.ID)
-	req.AddCookie(findResponseCookie(t, reply.Result().Cookies(), entraSessionCookie))
+	req.AddCookie(findResponseCookie(t, reply.Result().Cookies(), entraCookie(settings, entraSessionCookie)))
 	session, _, err := resolveEntraSession(req, settings, generation, store)
 	if err != nil || session.User == nil {
 		t.Fatalf("resolve first admission: %+v %v", session, err)
@@ -89,7 +89,7 @@ func TestEntraUserDisableReauthorizesAnAdmittedActor(t *testing.T) {
 		} {
 			patch := httptest.NewRequestWithContext(req.Context(), http.MethodPatch, "/api/v1/auth/users/"+profileID, strings.NewReader(scenario.body))
 			patch.SetPathValue("id", profileID)
-			patch.AddCookie(findResponseCookie(t, reply.Result().Cookies(), entraSessionCookie))
+			patch.AddCookie(findResponseCookie(t, reply.Result().Cookies(), entraCookie(settings, entraSessionCookie)))
 			out := httptest.NewRecorder()
 			server.handleUpdateUser(out, patch)
 			if out.Code != http.StatusOK {
