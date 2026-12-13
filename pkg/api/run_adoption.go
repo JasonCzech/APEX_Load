@@ -320,6 +320,8 @@ type runAdoptionTargetResult struct {
 	client   generatorClient
 	outcomes map[string]generatorrpc.RunAdoptionResult
 	err      error
+	// identity is the answering process (LC-15); empty on older generators.
+	identity generatorrpc.ExecutionIdentity
 }
 
 // adoptOrphanedRuns is Phase A. It returns an error only when this replica
@@ -1542,6 +1544,7 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 					// wait holds no slot: other generators' claims, which carry
 					// their adoptions, must not queue behind it.
 					claim = b.awaitFinalizingRunAdoptions(ctx, client, claim, adoptions, generation, ownerID, leaseDeadline)
+					result.identity = claim.Identity
 					result.outcomes = make(map[string]generatorrpc.RunAdoptionResult, len(claim.Adoptions))
 					for _, outcome := range claim.Adoptions {
 						result.outcomes[outcome.TestID] = outcome
@@ -1895,6 +1898,9 @@ func interruptedRunDecidedOutcome(status, reason string) (outcome, message strin
 	// after failing to adopt it: this term adopts it again.
 	held := hasInterruptedDistributedStopReason(reason)
 	reason = strings.TrimSpace(withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(reason)))
+	// The held run's progress clause names the generators an earlier term was
+	// waiting on; this term proves them again, so it is not kept.
+	reason = withoutUnconfirmedGenerators(reason)
 	if strings.HasPrefix(reason, strings.TrimSpace(adoptedRunPendingAbortedProofPrefix)) {
 		return "ABORTED", reason
 	}
@@ -1995,24 +2001,45 @@ func (tr *TestRunner) confirmAdoptedRunStopped(b *distributedExecutionBackend, t
 	stepCtx, cancelSteps := tr.runAdoptionStepContext(ctx, generation, ownerID)
 	defer cancelSteps()
 	var failures []error
+	var unconfirmed []string
+	fail := func(target string, err error) {
+		failures = append(failures, err)
+		unconfirmed = append(unconfirmed, target)
+	}
 	for _, target := range resume.finishTargets {
 		if slices.Contains(checkpoint.CompletedTargets, target) || slices.Contains(checkpoint.StoppedTargets, target) {
 			continue
 		}
 		result, present := results[target]
 		if !present || result.err != nil || result.client == nil {
-			failures = append(failures, fmt.Errorf("%s: adoption claim unavailable: %v", target, result.err))
+			// A held run's generator that no longer answers at its recorded
+			// address may answer, as the same process lineage, at a new one
+			// (LC-15); its proof is kept under the recorded target.
+			if resume.interruptedRunProof {
+				// On the step context: the claim pass may have spent ctx's
+				// deadline retrying the recorded address.
+				if newTarget, moved := tr.proveReaddressedAdoptedTarget(stepCtx, b, test, target, adoption, generation, ownerID, leaseDeadline, token[:]); moved {
+					slog.Info("held run's generator confirmed the run stopped at a new address", "test_id", test.ID, "recorded_target", target, "new_target", newTarget)
+					if err := tr.persistRunAdoptionStoppedTarget(test, target, generation, ownerID); err != nil {
+						fail(target, fmt.Errorf("%s: persist proof at its new address: %w", target, err))
+						continue
+					}
+					checkpoint.StoppedTargets = append(checkpoint.StoppedTargets, target)
+					continue
+				}
+			}
+			fail(target, fmt.Errorf("%s: adoption claim unavailable: %v", target, result.err))
 			continue
 		}
 		outcome, reported := result.outcomes[test.ID]
 		if !reported {
-			failures = append(failures, fmt.Errorf("%s: generator did not report the run", target))
+			fail(target, fmt.Errorf("%s: generator did not report the run", target))
 			continue
 		}
 		if (outcome.Outcome == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_COMPLETED && isTerminalRemoteLifecycle(outcome.TerminalState)) ||
 			(outcome.Outcome == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED && isTerminalRemoteLifecycle(outcome.TerminalState)) {
 			if err := tr.persistRunAdoptionStoppedTarget(test, target, generation, ownerID); err != nil {
-				failures = append(failures, fmt.Errorf("%s: persist retained terminal proof: %w", target, err))
+				fail(target, fmt.Errorf("%s: persist retained terminal proof: %w", target, err))
 				continue
 			}
 			checkpoint.StoppedTargets = append(checkpoint.StoppedTargets, target)
@@ -2024,31 +2051,31 @@ func (tr *TestRunner) confirmAdoptedRunStopped(b *distributedExecutionBackend, t
 			// assignment nor a retained outcome of the run: a replacement pod,
 			// or one whose fence already removed the run.
 			if err := tr.persistRunAdoptionStoppedTarget(test, target, generation, ownerID); err != nil {
-				failures = append(failures, fmt.Errorf("%s: persist absence proof: %w", target, err))
+				fail(target, fmt.Errorf("%s: persist absence proof: %w", target, err))
 				continue
 			}
 			checkpoint.StoppedTargets = append(checkpoint.StoppedTargets, target)
 			continue
 		}
 		if outcome.Outcome != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED && outcome.Outcome != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED {
-			failures = append(failures, fmt.Errorf("%s: adoption outcome %s does not prove stop", target, outcome.Outcome))
+			fail(target, fmt.Errorf("%s: adoption outcome %s does not prove stop", target, outcome.Outcome))
 			continue
 		}
 		stopCtx, stopCancel := context.WithTimeout(stepCtx, b.timeout)
 		stopped, stopErr := stopGeneratorTestWithToken(stopCtx, result.client, test.ID, false, generation, token[:])
 		stopCancel()
 		if stopErr != nil || !stopped.Acknowledged {
-			failures = append(failures, fmt.Errorf("%s: exact-generation stop was not acknowledged: %v", target, stopErr))
+			fail(target, fmt.Errorf("%s: exact-generation stop was not acknowledged: %v", target, stopErr))
 			continue
 		}
 		if err := tr.persistRunAdoptionStoppedTarget(test, target, generation, ownerID); err != nil {
-			failures = append(failures, fmt.Errorf("%s: persist confirmed force-stop proof: %w", target, err))
+			fail(target, fmt.Errorf("%s: persist confirmed force-stop proof: %w", target, err))
 			continue
 		}
 		checkpoint.StoppedTargets = append(checkpoint.StoppedTargets, target)
 	}
 	if len(failures) != 0 {
-		return errors.Join(failures...)
+		return &adoptedStopUnconfirmed{targets: unconfirmed, err: errors.Join(failures...)}
 	}
 	tr.mu.Lock()
 	if tr.tests[test.ID] == test && runAdoptionStatus(test.Status) {

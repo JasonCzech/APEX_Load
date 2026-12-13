@@ -1026,20 +1026,23 @@ type Service struct {
 	// now is the service's time source. Execution-epoch expiry reads it, so
 	// tests can drive lapse deterministically via WithClock. Always call
 	// nowTime() rather than this field directly; it may be nil.
-	now                                  func() time.Time
-	maxVUsers                            int32
-	maxAssignedTests                     int
-	maxAssignedGroups                    int
-	maxExecutions                        int
-	maxHeartbeatStreams                  int
-	activeHeartbeatStreams               int
-	podResources                         podResourceCapacity
-	scriptCache                          *scriptCacheManager
-	assignments                          map[string]assignedTest
-	podCapacityClaims                    map[string]*pb.PodCapacityClaim
-	finalizingRuns                       map[string]finalizingRun
-	archiveFinalizationGate              func(testID string)
-	podCapacityIncarnation               string
+	now                     func() time.Time
+	maxVUsers               int32
+	maxAssignedTests        int
+	maxAssignedGroups       int
+	maxExecutions           int
+	maxHeartbeatStreams     int
+	activeHeartbeatStreams  int
+	podResources            podResourceCapacity
+	scriptCache             *scriptCacheManager
+	assignments             map[string]assignedTest
+	podCapacityClaims       map[string]*pb.PodCapacityClaim
+	finalizingRuns          map[string]finalizingRun
+	archiveFinalizationGate func(testID string)
+	podCapacityIncarnation  string
+	// podUID is the Kubernetes pod UID (APEXLOAD_POD_UID, downward API);
+	// empty outside Kubernetes.
+	podUID                               string
 	executions                           map[string]map[string]*groupExecution
 	persistentJavaDrains                 map[uint64]javaVuserCapacityDrain
 	nextPersistentJavaDrain              uint64
@@ -1281,6 +1284,7 @@ func NewService(generatorID string, maxVUsers int, opts ...ServiceOption) *Servi
 	archiveManager := newArchiveManager(generatorID, archiveRecordMax, archiveTTL, 1024, defaultMaxArchiveTransfers, defaultMaxArchiveUnaryTransfers)
 	service := &Service{
 		podCapacityIncarnation:   newPodCapacityIncarnation(),
+		podUID:                   strings.TrimSpace(os.Getenv("APEXLOAD_POD_UID")),
 		generatorID:              generatorID,
 		now:                      time.Now,
 		maxVUsers:                int32(maxVUsers),

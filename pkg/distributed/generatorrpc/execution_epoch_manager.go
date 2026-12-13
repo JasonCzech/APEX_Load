@@ -30,9 +30,12 @@ type executionEpochManager struct {
 	executionEpochFencing    bool
 	executionFencePending    int
 	executionEpochState      *executionEpochStateStore
-	executionEpochStateErr   error
-	executionEpochStatePath  string
-	executionLeaseOwner      string
+	// restoredGeneration is the high-water loaded from durable state when this
+	// process started (0 for a first start or no state).
+	restoredGeneration      uint64
+	executionEpochStateErr  error
+	executionEpochStatePath string
+	executionLeaseOwner     string
 	// lastRenewedAt/lastGrantedTTL record the most recent accepted epoch claim.
 	// A live controller renews well within a third of the TTL; a lost one has
 	// been silent for most of it. expireTestExecutionLease uses this to tell
@@ -575,7 +578,24 @@ func (service *Service) ClaimExecutionEpoch(ctx context.Context, claim *pb.Execu
 	if err := validateRunAdoptions(claim.GetAdoptions()); err != nil {
 		return nil, err
 	}
-	return service.claimValidatedExecutionEpoch(ctx, generation, leaseOwner, expiresAt, claim.GetAdoptions()...)
+	ack, err := service.claimValidatedExecutionEpoch(ctx, generation, leaseOwner, expiresAt, claim.GetAdoptions()...)
+	if ack != nil {
+		service.stampExecutionIdentity(ack)
+	}
+	return ack, err
+}
+
+// stampExecutionIdentity reports which generator, process and pod answered a
+// process-epoch claim, and the generation high-water the process restored at
+// start, so a successor can tell this generator from another one at the same
+// or a new address.
+func (service *Service) stampExecutionIdentity(ack *pb.ExecutionEpochAck) {
+	ack.GeneratorId = service.generatorID
+	ack.ProcessIncarnation = service.podCapacityIncarnation
+	ack.PodUid = service.podUID
+	service.mu.Lock()
+	ack.RestoredGeneration = service.executionEpochManager.restoredGeneration
+	service.mu.Unlock()
 }
 
 func (service *Service) claimValidatedExecutionEpoch(ctx context.Context, generation uint64, leaseOwner string, expiresAt time.Time, adoptions ...*pb.RunAdoption) (*pb.ExecutionEpochAck, error) {

@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 116,
-  "fingerprint": "bffd1e2b10f9f26cdeb3cc088ed4df341321735275a81f754b9b03fd8993f739",
+  "version": 117,
+  "fingerprint": "47fba526a088d84c2b89920f30f426eb76253053770bb7bffdb55644566e7e92",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3311,6 +3311,7 @@
         {"name":"project_id","type":"TEXT","not_null":true},
         {"name":"replaced_sources_json","type":"TEXT"},
         {"name":"resolved","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"source_processes_json","type":"TEXT"},
         {"name":"sources_json","type":"TEXT","not_null":true},
         {"name":"test_id","type":"TEXT"},
         {"name":"test_start_time","type":"DATETIME","not_null":true},

@@ -286,6 +286,39 @@ ends with the outcome already recorded for it. The attestation works under the
 new term as before. Only a run with load the leader still commands on a
 generator that did not lapse makes the leader wait, as it always has.
 
+#### Generators that return at a new address
+
+A held run's generators can come back at new pod IP addresses: after a zone or
+node outage the kubelet recreates their pod sandboxes. The settle loop then
+proves the stop through the same generator at its new address when all of
+these hold:
+
+- the run recorded the generator's process at dispatch (its generator ID,
+  process incarnation and pod UID, from the epoch claim; runs started before
+  this change recorded none);
+- the inventory lists exactly one Ready pod with that pod UID, at an address
+  other than the recorded one;
+- the generator there reports the same generator ID and pod UID, and is
+  either the same process or a restart of it that restored the execution
+  generation the run was dispatched under; and
+- it accepts this term's epoch claim (for a run held by a failed adoption,
+  its replayed adoption finds no unfinished trace of the run).
+
+A pod UID belongs to one pod object; a forced deletion or a recreated pod has
+a new UID and still needs proof at the recorded address or the attestation, as
+do runs without a recorded process, generators that predate the identity
+fields, and fleets outside Kubernetes. The generator learns its pod UID from
+`APEXLOAD_POD_UID` (the downward API, `metadata.uid`), which every shipped
+generator manifest sets.
+
+While a run is held, its reason names each generator still unconfirmed, as
+`awaiting stop proof from generators: <generator> (zone <zone>, <address>)`;
+an attested run's final reason lists them as `unconfirmed generators: …`, and
+a run proven automatically notes any generator confirmed at a new address.
+The zone is the generator node's `topology.kubernetes.io/zone` label, which
+needs the opt-in node-read ClusterRole (`node-read.optional.yaml` in the AKS
+and EKS overlays); without it the zone reads `unknown`.
+
 Until the term is rebound, a start answers `503` with code `load_generators_unavailable`
 and `Retry-After: 5`. The test is unchanged and can be started again; it is not
 recorded as failed.

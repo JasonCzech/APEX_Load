@@ -316,6 +316,7 @@ type Server struct {
 	discoveryCancel                   context.CancelFunc
 	k8sRestart                        K8sRestartSettings
 	kubeRestarter                     KubeRestarter
+	nodeZones                         nodeZoneCache
 	kubeScaleLimitMu                  sync.Mutex
 	kubeScaleLimitCache               generatorScaleLimitCache
 	kubePodsCacheMu                   sync.Mutex
@@ -1062,6 +1063,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.scaleOutDemandHook = s.noteScaleOutDemand
 	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
 	runner.scaleLimitReadErrFn = s.cachedGeneratorScaleLimitError
+	runner.nodeZoneFn = s.generatorNodeZone
 	runner.refreshGeneratorInventoryFn = func(ctx context.Context) {
 		// Starts released together share one fleet-wide probe; a waiter whose
 		// context ends stops waiting without cancelling the shared probe.

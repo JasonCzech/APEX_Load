@@ -69,8 +69,78 @@ def configure_zones(kind: kindlab.Kind) -> dict[str, str]:
     raise LabError("controllers did not report the zoned generators")
 
 
+DNS_DISCOVERY = False
+
+# The opt-in node-read rule (deployments/k8s/aks/node-read.optional.yaml): the controller names a
+# generator's zone from its node's topology.kubernetes.io/zone label (LC-16).
+NODE_READ = f"""apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: apexload-fault-node-read
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: apexload-fault-node-read
+subjects:
+  - kind: ServiceAccount
+    name: apexload-controller
+    namespace: {kindlab.NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: apexload-fault-node-read
+"""
+
+
+def configure_dns_zones(kind: kindlab.Kind) -> dict[str, str]:
+    """Keep the profile's dns:// discovery (as a KEDA fleet runs), label the workers as zones and
+    grant node read; return each generator pod's address and zone. Runs are then pinned to one pod
+    per zone, because dns:// targets carry no region (LC-17)."""
+    kindlab.hold_fleet_at(kind, 4)
+    for suffix, zone in ZONES.items():
+        kind.kubectl("label", "node", kind.cluster + suffix, f"topology.kubernetes.io/zone={zone}", "--overwrite",
+                     namespaced=False)
+    kind.kubectl("apply", "-f", "-", namespaced=False, input_text=NODE_READ)
+    targets = {}
+    for pod in kind.pods("apexload-generator"):
+        ip, node = pod.get("status", {}).get("podIP"), pod["spec"].get("nodeName")
+        if ip and node and not pod["metadata"].get("deletionTimestamp"):
+            targets[f"{ip}:9090"] = zone_of(kind, node)
+    if set(targets.values()) != set(ZONES.values()):
+        raise LabError(f"need generators in both zones: {targets}")
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        try:
+            status, inventory = kind.api("GET", "system/inventory")
+            gens = {g.get("target"): g for g in (inventory.get("generators") or [])} if isinstance(inventory, dict) else {}
+            if all(t in gens and (gens[t].get("pod_placement") or {}).get("uid") for t in targets):
+                return targets
+        except Exception:
+            pass
+        time.sleep(5)
+    raise LabError("controllers did not place the discovered generators")
+
+
+def create_pinned_run(kind: kindlab.Kind, name: str, policy: str, hosts: list[str], tolerate: bool) -> str:
+    """A run with one group pinned to each of hosts (one per zone)."""
+    assignment = {"failover_policy": policy, **({"tolerate_generator_loss": True} if tolerate else {})}
+    body = {"name": name, "duration": "6m", "project_id": kind.config["project_id"], "assignment": assignment,
+            "groups": [{"name": f"g{i + 1}", "script_id": kind.config["script_id"], "vusers": 40, "ramp_up": "5s",
+                        "assignment": {"mode": "specific_hosts", "selected_targets": [host]}}
+                       for i, host in enumerate(hosts)]}
+    status, created = kind.api("POST", "tests", body)
+    if status not in (200, 201) or not isinstance(created, dict) or not created.get("id"):
+        raise LabError(f"create run failed: HTTP {status} {str(created)[:300]}")
+    return created["id"]
+
+
 def run_rep(config: dict, rep_no: int, reset: bool) -> str:
-    rep = certlab.Rep("T38", "kind-e4", rep_no)
+    rep = certlab.Rep("T38", "kind-e4-dns" if DNS_DISCOVERY else "kind-e4", rep_no)
     if reset:
         rep.meta["seed"] = kindlab.reset_stack(config, f"t38-rep{rep_no}")
     kind = kindlab.Kind(config)
@@ -78,7 +148,7 @@ def run_rep(config: dict, rep_no: int, reset: bool) -> str:
     sampler = None
     container = None
     try:
-        targets = configure_zones(kind)
+        targets = configure_dns_zones(kind) if DNS_DISCOVERY else configure_zones(kind)
         leader = kind.leader()
         lease_before = kind.lease()
         lost_node = leader["node"]
@@ -88,10 +158,15 @@ def run_rep(config: dict, rep_no: int, reset: bool) -> str:
                          "zones": targets, "leader": leader, "lease_before": lease_before,
                          "lost_node": lost_node, "lost_zone": lost_zone, "lost_targets": lost_targets})
         probe.start()
-        weighted = {"mode": "load_zone_weighted", "load_zone_weights": {"zone-a": 50, "zone-b": 50}}
-        fail_id = kind.create_run("t38-fail", 80, "6m", "fail", groups=2, extra_assignment=weighted)
-        cont_id = kind.create_run("t38-continue", 80, "6m", "continue", groups=2,
-                                  extra_assignment={**weighted, "tolerate_generator_loss": True})
+        if DNS_DISCOVERY:
+            by_zone = {z: sorted(t for t, tz in targets.items() if tz == z) for z in ZONES.values()}
+            fail_id = create_pinned_run(kind, "t38-fail", "fail", [by_zone["zone-a"][0], by_zone["zone-b"][0]], False)
+            cont_id = create_pinned_run(kind, "t38-continue", "continue", [by_zone["zone-a"][-1], by_zone["zone-b"][-1]], True)
+        else:
+            weighted = {"mode": "load_zone_weighted", "load_zone_weights": {"zone-a": 50, "zone-b": 50}}
+            fail_id = kind.create_run("t38-fail", 80, "6m", "fail", groups=2, extra_assignment=weighted)
+            cont_id = kind.create_run("t38-continue", 80, "6m", "continue", groups=2,
+                                      extra_assignment={**weighted, "tolerate_generator_loss": True})
         for test_id in (fail_id, cont_id):
             status, body = kind.start_run(test_id)
             if status not in (200, 202):
@@ -228,7 +303,11 @@ def main() -> int:
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--first-rep", type=int, default=1)
     parser.add_argument("--no-reset", action="store_true")
+    parser.add_argument("--discovery", choices=("static", "dns"), default="static",
+                        help="dns: keep dns:// discovery and pin one group per zone (variant kind-e4-dns)")
     args = parser.parse_args()
+    global DNS_DISCOVERY
+    DNS_DISCOVERY = args.discovery == "dns"
     config = kindlab.load_config()
     results = []
     for n in range(args.first_rep, args.first_rep + args.reps):
