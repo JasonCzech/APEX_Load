@@ -699,7 +699,7 @@ type testCapacityBindingListPersistence interface {
 // callers collapse onto one query, while a later sequential read performs a new
 // query and can immediately observe a cross-replica mutation.
 func (tr *TestRunner) refreshCapacityBindingsForHAListRead() {
-	if tr == nil || tr.leadership == nil || tr.testStore == nil {
+	if tr == nil || !tr.hasExecutionPeers() || tr.testStore == nil {
 		return
 	}
 	reader, ok := tr.testStore.(testCapacityBindingListPersistence)

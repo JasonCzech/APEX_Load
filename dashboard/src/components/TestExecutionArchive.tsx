@@ -32,7 +32,7 @@ import { BrowserDeviceLiveMetrics, BrowserEngineLiveMetrics, BrowserLiveMetrics,
 import BrowserBreakdownChart from './BrowserBreakdownChart'
 import BrowserUXAssessment from './BrowserUXAssessment'
 import { SortIndicator as ArchiveSortIndicator } from './SortIndicator'
-import LoadImpactHeatmap from './LoadImpactHeatmap'
+import LoadImpactHeatmap, { type LoadImpactCellInspection } from './LoadImpactHeatmap'
 import {
   BrowserBreakdown,
   buildBrowserBreakdownData,
@@ -135,6 +135,8 @@ interface Props {
   loadImpactData?: MetricsHistoryPoint[]
   loadImpactLoading?: boolean
   loadImpactError?: string
+  /** Told which heatmap box is selected (null when none), for views that react to it. */
+  onLoadImpactCellInspect?: (detail: LoadImpactCellInspection | null) => void
   onDownloadBrowserDiagnostics: () => void
   onDownloadArchiveArtifact: (artifactName: string) => void
   archiveActionEntries: Array<[string, RunArchiveActionStats]>
@@ -970,6 +972,7 @@ export default function TestExecutionArchive({
   loadImpactData = [],
   loadImpactLoading = false,
   loadImpactError = '',
+  onLoadImpactCellInspect,
   onDownloadBrowserDiagnostics,
   onDownloadArchiveArtifact,
   archiveActionEntries,
@@ -1575,6 +1578,7 @@ export default function TestExecutionArchive({
                 points={loadImpactData}
                 loading={loadImpactLoading}
                 error={loadImpactError}
+                onCellInspect={onLoadImpactCellInspect}
                 title="Load impact"
                 subtitle="Archived performance and resource response grouped by active VUser load."
                 emptyMessage="Load impact appears when archived interval summaries or resource samples include active VUser data."

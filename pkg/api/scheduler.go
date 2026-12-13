@@ -268,7 +268,7 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 	// overwrite the last leader sweep with a misleading successful timestamp;
 	// only advance the fixed-size readiness due-time index.
 	if !s.runner.isPrimaryExecutionLeader() {
-		if s.runner.leadership != nil {
+		if s.runner.hasExecutionPeers() {
 			if err := s.runner.refreshSchedulerContentForHASweep(); err != nil {
 				return fmt.Errorf("refresh standby scheduler content for readiness: %w", err)
 			}
@@ -326,7 +326,7 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 	// Schedule/scenario CRUD may be served by any HA replica. Refresh the
 	// leader's durable view before each sweep so follower writes and deletes are
 	// observed without requiring another leadership transition.
-	if s.runner.leadership != nil {
+	if s.runner.hasExecutionPeers() {
 		if err := s.runner.refreshSchedulerContentForHASweep(); err != nil {
 			return fmt.Errorf("refresh scheduler content before schedule sweep: %w", err)
 		}

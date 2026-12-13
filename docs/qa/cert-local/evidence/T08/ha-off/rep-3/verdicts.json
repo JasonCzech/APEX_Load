@@ -1,0 +1,55 @@
+{
+  "result": "PASS",
+  "verdicts": [
+    {
+      "check": "target_holds_requests",
+      "verdict": "PASS",
+      "detail": "/__hold?ms=1500 answered 200 after 1.51 s"
+    },
+    {
+      "check": "incident_1_expired_and_escalated",
+      "verdict": "PASS",
+      "detail": "controller loss seen as generator_execution_epoch_expired; escalation logged as generator_execution_drain_escalated"
+    },
+    {
+      "check": "incident_1_nonzero_exit",
+      "verdict": "PASS",
+      "detail": "generator die events after the cut: [{'t': 1796957606, 'exit_code': '1'}]"
+    },
+    {
+      "check": "incident_1_journal_after_restart",
+      "verdict": "PASS",
+      "detail": "inventory safety_exits for run 1: [{'test_id': 'ff87ccd1-aefc-4fad-8ebf-e366cd8b4e1a', 'execution_generation': 1, 'lifecycle_state': 'FAILED', 'reason': 'execution_fence_unquiesced', 'requested_at': '2026-12-11T02:53:24.094049594Z', 'outstanding_executions': 1, 'generator': 'halab-generator-1'}]"
+    },
+    {
+      "check": "incident_1_not_revived",
+      "verdict": "PASS",
+      "detail": "run 1 status FAILED; 0 target requests in 30 s after both restarts"
+    },
+    {
+      "check": "incident_2_expired_and_escalated",
+      "verdict": "PASS",
+      "detail": "controller loss seen as generator_execution_epoch_expired; escalation logged as generator_execution_drain_escalated"
+    },
+    {
+      "check": "incident_2_nonzero_exit",
+      "verdict": "PASS",
+      "detail": "generator die events after the cut: [{'t': 1796957689, 'exit_code': '1'}]"
+    },
+    {
+      "check": "both_entries_after_second_restart",
+      "verdict": "PASS",
+      "detail": "run 1 entry present=True, run 2 entry present=True; keys [\"('deb4c922-9487-4ea9-bf64-98be5f6a1db2', 3)\", \"('ff87ccd1-aefc-4fad-8ebf-e366cd8b4e1a', 1)\"]"
+    },
+    {
+      "check": "entry_1_unchanged",
+      "verdict": "PASS",
+      "detail": "run 1's entry is byte-for-byte the one first reported"
+    },
+    {
+      "check": "safety_counters",
+      "verdict": "INFO",
+      "detail": "apexload_generator_run_supervision_expirations_total{region=\"unassigned\",generator_id=\"halab-generator-1\",target=\"gen-1:9091\"} 0; apexload_generator_run_supervision_escalations_total{region=\"unassigned\",generator_id=\"halab-generator-1\",target=\"gen-1:9091\"} 0"
+    }
+  ]
+}

@@ -35,6 +35,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/secretstore"
 	"github.com/jasonczech/apexload/pkg/storage"
 	"github.com/jasonczech/apexload/pkg/telemetry"
+	"golang.org/x/sync/singleflight"
 )
 
 //go:embed static
@@ -328,39 +329,47 @@ type Server struct {
 	archiveReadinessMu                sync.Mutex
 	archiveReadiness                  archiveReadinessProbeState
 	archiveReadinessProbe             func() SystemReadinessCheck
-	restartMu                         sync.Mutex
-	restartInFlight                   map[string]struct{}
-	testNotesArchiveMu                sync.Mutex
-	testNotesArchiveLocks             map[string]*sync.Mutex
-	metricsAddr                       string
-	metricsToken                      string
-	metricsServerMu                   sync.Mutex
-	metricsServer                     *http.Server
-	metricsServerStopped              bool
-	metricsBoundAddr                  string
-	peerListenAddr                    string
-	peerServer                        *http.Server
-	peerGate                          *startupGateListener
-	peerServerStopped                 bool
-	peerBoundAddr                     string
-	desktopMode                       bool
-	desktopCapability                 string
-	desktopLocalSessionToken          string
-	desktopBootstrapMu                sync.Mutex
-	desktopBootstrapNonces            map[string]desktopBrowserBootstrap
-	desktopBrowserCapabilities        map[string]desktopBrowserCapability
-	desktopBrowserDownloads           map[string]desktopBrowserDownloadGrant
-	desktopOIDCStates                 map[string]desktopOIDCStateGrant
-	desktopGitHubStates               map[string]desktopGitHubStateGrant
-	bridgeMode                        bool
-	recordingRuntime                  *recordbridge.Bridge
-	desktopAppData                    string
-	desktopLogPath                    string
-	importAssetDir                    string
-	brunoImportMu                     sync.Mutex
-	brunoImportSessions               map[string]*brunoImportSession
-	brunoArtifactMu                   sync.Mutex
-	brunoArtifacts                    *importartifact.EncryptedStore
+	// generatorInventoryRefreshes coalesces on-demand inventory refreshes.
+	generatorInventoryRefreshes singleflight.Group
+	// objectStoreReadinessProbe replaces the object archive store reachability
+	// probe in tests (nil = probeArchiveObjectStore).
+	objectStoreReadinessProbe  func(context.Context) error
+	objectStoreReadinessMu     sync.Mutex
+	objectStoreReadinessAt     time.Time
+	objectStoreReadinessErr    error
+	restartMu                  sync.Mutex
+	restartInFlight            map[string]struct{}
+	testNotesArchiveMu         sync.Mutex
+	testNotesArchiveLocks      map[string]*sync.Mutex
+	metricsAddr                string
+	metricsToken               string
+	metricsServerMu            sync.Mutex
+	metricsServer              *http.Server
+	metricsServerStopped       bool
+	metricsBoundAddr           string
+	peerListenAddr             string
+	peerServer                 *http.Server
+	peerGate                   *startupGateListener
+	peerServerStopped          bool
+	peerBoundAddr              string
+	desktopMode                bool
+	desktopCapability          string
+	desktopLocalSessionToken   string
+	desktopBootstrapMu         sync.Mutex
+	desktopBootstrapNonces     map[string]desktopBrowserBootstrap
+	desktopBrowserCapabilities map[string]desktopBrowserCapability
+	desktopBrowserDownloads    map[string]desktopBrowserDownloadGrant
+	desktopOIDCStates          map[string]desktopOIDCStateGrant
+	desktopGitHubStates        map[string]desktopGitHubStateGrant
+	bridgeMode                 bool
+	recordingRuntime           *recordbridge.Bridge
+	desktopAppData             string
+	desktopLogPath             string
+	importAssetDir             string
+	brunoImportMu              sync.Mutex
+	brunoImportSessions        map[string]*brunoImportSession
+	brunoArtifactMu            sync.Mutex
+	brunoArtifacts             *importartifact.EncryptedStore
 	// brunoArtifactKeyCustody records which envelope key actually opened the
 	// store. Without it, caching the store would make every later custody
 	// report claim operator-managed custody regardless of the key in use.
@@ -723,6 +732,16 @@ type ServerConfig struct {
 	// performs test execution. Requires a store that supports scheduler leases
 	// (SQLite or PostgreSQL). Off by default (single-active controller).
 	HAExecutionLeadership bool
+	// StandaloneExecutionTerm gives a controller that runs WITHOUT HA its own
+	// durable execution lease from the store: one replica, no contenders. Each
+	// process start takes a new, higher execution generation, so generator
+	// epoch claims fence the previous process's work, a run it left behind is
+	// resolved from generator proof (interrupted_run_resolution.go), and
+	// generators never see generation-zero supervision, whose expiry fences all
+	// later generation-zero work. HA-only behaviour (haExecution) stays off.
+	// Ignored when HAExecutionLeadership or scale-out is on, or when the store
+	// has no scheduler leases.
+	StandaloneExecutionTerm bool
 	// ScaleOutEnabled enables multi-controller execution slots, request
 	// forwarding, and worker session hosting when HA + PostgreSQL + Redis/Valkey
 	// + peer authentication key are configured.
@@ -824,6 +843,15 @@ func NewServer(cfg ServerConfig) *Server {
 			runnerOpts = append(runnerOpts, WithExecutionLeadership(leadership))
 		} else {
 			slog.Warn("HA execution leadership requested but the store does not support scheduler leases; running single-active")
+		}
+	} else if cfg.StandaloneExecutionTerm && !cfg.ScaleOutEnabled {
+		if leaseStore, ok := cfg.Store.(executionLeaseStore); ok && leaseStore != nil {
+			leadership = newMultiSlotExecutionLeadership(leaseStore, controllerID, 1)
+			leadership.standalone = true
+			runnerOpts = append(runnerOpts, WithExecutionLeadership(leadership))
+			slog.Info("standalone execution term enabled: this controller takes a durable execution lease and a new execution generation on every start")
+		} else {
+			slog.Warn("standalone execution term requested but the store does not support scheduler leases; generators will see generation-zero supervision")
 		}
 	}
 	rawGeneratorTargets := append([]string(nil), cfg.GeneratorTargets...)
@@ -1037,6 +1065,28 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.boundSlotCandidateProvider = s.listSlotPlacementCandidatesForBoundSlot
 	runner.scaleOutDemandHook = s.noteScaleOutDemand
 	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
+	runner.scaleLimitReadErrFn = s.cachedGeneratorScaleLimitError
+	runner.refreshGeneratorInventoryFn = func(ctx context.Context) {
+		// Starts released together share one fleet-wide probe; a waiter whose
+		// context ends stops waiting without cancelling the shared probe.
+		result := s.generatorInventoryRefreshes.DoChan("refresh", func() (any, error) {
+			// singleflight re-raises a panic in its own goroutine, where nothing
+			// can recover it; contain it here as the cadence refresh does.
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("on-demand generator inventory refresh panicked", "panic", r)
+				}
+			}()
+			probe, cancel := context.WithTimeout(context.Background(), generatorInventoryRefreshTimeout)
+			defer cancel()
+			s.systemInventory(probe)
+			return nil, nil
+		})
+		select {
+		case <-result:
+		case <-ctx.Done():
+		}
+	}
 	runner.peerCommandCaller = s.postInternalPeerCommand
 	if hub != nil {
 		runner.fanoutStateChanged = func() {
@@ -3714,7 +3764,10 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 	// installation uses one. The check proves the key is one the installation
 	// accepted, not that it opens every sealed item: data sealed under an
 	// older key that is no longer configured stays unreadable.
-	if !s.awaitInstallationWrappingKey(ctx) {
+	// A standalone term (one controller, HA off) has no peer that could hold
+	// data under a different key, and HA-off controllers have never gated
+	// execution on the key: skip the check, as before the term existed.
+	if !s.leadership.standalone && !s.awaitInstallationWrappingKey(ctx) {
 		return
 	}
 	var activeEndpointDone chan struct{}

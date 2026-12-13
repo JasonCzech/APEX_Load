@@ -322,7 +322,12 @@ type TestRunner struct {
 	boundSlotCandidateProvider       func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
 	scaleOutDemandHook               func(reason string)
 	rawGeneratorTargetsFn            func() []string
-	peerCommandCaller                func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
+	// refreshGeneratorInventoryFn runs one bounded inventory probe that
+	// refreshes the cached generator inventory, pod placement included.
+	refreshGeneratorInventoryFn func(context.Context)
+	// scaleLimitReadErrFn reports a failed autoscaler read still cached.
+	scaleLimitReadErrFn func() error
+	peerCommandCaller   func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
 	// that already hold mu, where reading the settings snapshot would deadlock.
@@ -3133,7 +3138,7 @@ func (tr *TestRunner) refreshForeignSlotProjectionIfNeeded(id string) string {
 	resolvedID := tr.resolveRefKeyLocked(id)
 	cur := tr.tests[resolvedID]
 	ownSlot := tr.runnerExecutionSlot()
-	needRefresh := tr.leadership != nil && tr.testStore != nil &&
+	needRefresh := tr.hasExecutionPeers() && tr.testStore != nil &&
 		(cur == nil ||
 			managedTestEffectiveOwnerSlot(cur) != ownSlot ||
 			cur.executionSlot != ownSlot ||
@@ -3146,7 +3151,7 @@ func (tr *TestRunner) refreshForeignSlotProjectionIfNeeded(id string) string {
 }
 
 func (tr *TestRunner) checkTestExecutionSlot(id string) error {
-	if tr == nil || tr.leadership == nil {
+	if tr == nil || !tr.hasExecutionPeers() {
 		return nil
 	}
 	resolvedID := tr.refreshForeignSlotProjectionIfNeeded(id)
@@ -3821,3 +3826,11 @@ func cloneStringPtr(value *string) *string {
 }
 
 var normalizeProjectID = importreview.NormalizeProjectID
+
+// hasExecutionPeers reports whether other controller replicas may share this
+// controller's store and change it behind its back: true under HA leadership,
+// false for the one-replica standalone execution term (and without leadership),
+// whose in-memory state is authoritative and needs no per-request refresh.
+func (tr *TestRunner) hasExecutionPeers() bool {
+	return tr != nil && tr.leadership != nil && !tr.leadership.standalone
+}

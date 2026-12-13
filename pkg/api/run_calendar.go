@@ -437,7 +437,7 @@ func (tr *TestRunner) BuildRunCalendar(from time.Time, to time.Time, projectID s
 // Read-only; reuses the same reservation math as admission.
 func (tr *TestRunner) buildRunCalendarCapacity(from, to time.Time, projectID string, tz string) *RunCalendarCapacity {
 	var settings SystemSettings
-	if tr.leadership != nil || tr.scaleOutEnabled {
+	if tr.hasExecutionPeers() || tr.scaleOutEnabled {
 		settings = tr.GetSystemSettingsDurable()
 	} else {
 		settings = tr.GetSystemSettings()

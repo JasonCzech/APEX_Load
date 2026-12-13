@@ -44,7 +44,7 @@ export default function SectionTimeline({ section, lanes, viewState, onViewState
   }, [onViewStateChange])
   return (
     <div className="run-report-section-timeline" data-timeline={section}>
-      <SynchronizedTimeline {...timeline} runId={runId} defaultGraphs={lanes} viewState={sectionView} onViewStateChange={changeView} />
+      <SynchronizedTimeline {...timeline} runId={runId} defaultGraphs={lanes} pickerSection={section} viewState={sectionView} onViewStateChange={changeView} />
     </div>
   )
 }

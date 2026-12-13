@@ -1,0 +1,53 @@
+{
+  "result": "PASS",
+  "verdicts": [
+    {
+      "check": "zones_listed",
+      "verdict": "PASS",
+      "detail": "load zones: {'east': {'total': 2, 'eligible': 2}, 'west': {'total': 2, 'eligible': 2}}"
+    },
+    {
+      "check": "pinned_placement",
+      "verdict": "PASS",
+      "detail": "run COMPLETE; VUsers by group and zone: {'g-east': {'east': 8}, 'g-west': {'west': 8}}"
+    },
+    {
+      "check": "pinned_run_tail",
+      "verdict": "INFO",
+      "detail": "target requests 1-10 s after the pinned run reported COMPLETE: {'east': 0, 'west': 0, 'other': 0}",
+      "pinned_run_ended_at": "2026-12-11T03:02:04.236322Z"
+    },
+    {
+      "check": "pinned_traffic_ground_truth",
+      "verdict": "PASS",
+      "detail": "east-pinned run COMPLETE; target requests by zone: {'east': 924, 'west': 0, 'other': 0}"
+    },
+    {
+      "check": "weighted_split",
+      "verdict": "PASS",
+      "detail": "run COMPLETE; VUsers east/west 70/30 (70.0% east); target requests {'east': 12292, 'west': 5268, 'other': 0} (70.0% east)",
+      "east_pct": 70.0,
+      "traffic_east_pct": 70.0
+    },
+    {
+      "check": "weighted_single_group",
+      "verdict": "INFO",
+      "detail": "one group of 100 VUsers with 70/30 weights: run COMPLETE; VUsers by zone {'east': 100}"
+    },
+    {
+      "check": "empty_zone_refused",
+      "verdict": "PASS",
+      "detail": "start HTTP 409, code capacity_shortfall, names zone: True; run status afterwards QUEUED; message: capacity advisory recommends 1 load generators but none that this test can use are available: No configured generators are in the requested load zone north on this controller."
+    },
+    {
+      "check": "empty_zone_pinned_group",
+      "verdict": "INFO",
+      "detail": "group pinned to zone:north -> start HTTP 409, code generator_placement_conflict; names zone: True"
+    },
+    {
+      "check": "per_region_metrics",
+      "verdict": "PASS",
+      "detail": "archive report by_region keys: ['east', 'west']"
+    }
+  ]
+}

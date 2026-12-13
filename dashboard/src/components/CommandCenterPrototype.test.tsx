@@ -1768,12 +1768,12 @@ describe('CommandCenterPrototype', () => {
     expect(buttonWithin(underLoadDisplayPanel!, 'Graphs').getAttribute('aria-pressed')).toBe('true')
     expect(runtimeGraphs?.textContent).toContain('ART Under Load')
     expect(runtimeGraphs?.textContent).toContain('TPS Under Load')
-    expect(runtimeGraphs?.textContent).not.toContain('Load Impact Heatmap')
+    expect(runtimeGraphs?.textContent).not.toContain('Load impact heatmap')
 
     await click(buttonWithin(underLoadDisplayPanel!, 'Heatmap'))
 
     expect(buttonWithin(underLoadDisplayPanel!, 'Heatmap').getAttribute('aria-pressed')).toBe('true')
-    expect(runtimeGraphs?.textContent).toContain('Load Impact Heatmap')
+    expect(runtimeGraphs?.textContent).toContain('Load impact heatmap')
     expect(runtimeGraphs?.textContent).toContain('2D')
     expect(runtimeGraphs?.textContent).toContain('3D')
     expect(runtimeGraphs?.textContent).not.toContain('ART Under Load')

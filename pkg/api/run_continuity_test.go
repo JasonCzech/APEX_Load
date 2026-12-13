@@ -83,7 +83,7 @@ func TestRunContinuityLaunchWarning(t *testing.T) {
 	if warning == nil || warning.Severity != "warning" || warning.Code != "failover_continuity_unavailable" {
 		t.Fatalf("continue-policy warning = %+v", warning)
 	}
-	for _, want := range []string{"HA mode", "local backend", "key wrapper"} {
+	for _, want := range []string{"durable execution lease", "local backend", "key wrapper"} {
 		if !strings.Contains(warning.Message, want) {
 			t.Errorf("warning %q does not explain %q", warning.Message, want)
 		}

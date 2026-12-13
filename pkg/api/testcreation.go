@@ -811,7 +811,7 @@ func (tr *TestRunner) managedTestBuildSnapshotLocked(req CreateTestRequest) (*Te
 func (tr *TestRunner) buildManagedTestFromSnapshot(req CreateTestRequest, id, status string) (*ManagedTest, *TestRunner, managedTestBuildFence, error) {
 	// Ensure HA/scale-out controllers observe scripts and scenarios committed on
 	// sibling replicas before snapshotting in-memory catalogs for compilation.
-	if tr.leadership != nil {
+	if tr.hasExecutionPeers() {
 		tr.refreshScenariosForHARead(true)
 		tr.refreshScriptsForHARead(true)
 	}

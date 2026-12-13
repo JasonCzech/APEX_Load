@@ -6,15 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"gocloud.dev/blob"
+	"gocloud.dev/gcerrors"
 )
 
 const (
@@ -1351,11 +1355,139 @@ func (s *Server) probeArchiveWriterReadiness() SystemReadinessCheck {
 			}),
 		}
 	}
+	if backend.Backend == archiveBackendFilesystem {
+		return SystemReadinessCheck{
+			Name:    "archive_writer",
+			Status:  readinessStatusReady,
+			Message: "archive root is writable",
+			Details: backend.readinessDetails(),
+		}
+	}
+	// An object backend publishes every archive to the store; the local root
+	// only stages it. Report the store itself, so an outage is visible here
+	// rather than only when a finalization retries (local certification test
+	// T02). Degraded, not not-ready: runs continue and finalization retries
+	// until the store returns, so taking controllers out of service would make
+	// the outage worse.
+	if err := s.archiveObjectStoreReachable(backend); err != nil {
+		return SystemReadinessCheck{
+			Name:    "archive_writer",
+			Status:  readinessStatusDegraded,
+			Message: "archive staging is writable, but the object archive store is unreachable; completed runs stay staged and are published when it returns",
+			Details: mergeReadinessDetails(backend.readinessDetails(), map[string]any{
+				"object_store_reachable": false,
+				"object_store_reason":    objectStoreProbeReason(err),
+			}),
+		}
+	}
 	return SystemReadinessCheck{
 		Name:    "archive_writer",
 		Status:  readinessStatusReady,
-		Message: "archive root is writable",
-		Details: backend.readinessDetails(),
+		Message: "archive staging is writable and the object archive store is reachable",
+		Details: mergeReadinessDetails(backend.readinessDetails(), map[string]any{"object_store_reachable": true}),
+	}
+}
+
+const (
+	// The whole readiness answer has defaultSystemReadinessProbeTimeout; the
+	// store probe must leave room for the local checks and the response.
+	objectStoreReadinessProbeTimeout = 1500 * time.Millisecond
+	// The archive check is re-run up to once a second; the store is asked at
+	// most once per interval per controller.
+	objectStoreReadinessInterval = 10 * time.Second
+)
+
+var errObjectStoreBucketMissing = errors.New("object archive bucket does not exist or is not accessible")
+
+// archiveObjectStoreReachable returns the cached result of the last object
+// store probe, probing again once the interval has passed.
+func (s *Server) archiveObjectStoreReachable(backend archiveBackendRuntime) error {
+	s.objectStoreReadinessMu.Lock()
+	defer s.objectStoreReadinessMu.Unlock()
+	if !s.objectStoreReadinessAt.IsZero() && time.Since(s.objectStoreReadinessAt) < objectStoreReadinessInterval {
+		return s.objectStoreReadinessErr
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), objectStoreReadinessProbeTimeout)
+	defer cancel()
+	probe := s.objectStoreReadinessProbe
+	if probe == nil {
+		probe = func(ctx context.Context) error { return probeArchiveObjectStore(ctx, backend) }
+	}
+	err := probe(ctx)
+	if err != nil && (s.objectStoreReadinessErr == nil || s.objectStoreReadinessAt.IsZero()) {
+		slog.Warn("object archive store is unreachable", "backend", backend.Backend, "bucket", backend.Bucket, "error", err)
+	} else if err == nil && s.objectStoreReadinessErr != nil {
+		slog.Info("object archive store is reachable again", "backend", backend.Backend, "bucket", backend.Bucket)
+	}
+	s.objectStoreReadinessAt, s.objectStoreReadinessErr = time.Now(), err
+	return err
+}
+
+// archiveObjectStoreProber keeps one bucket client for the readiness probe, so
+// each probe does not open a client (for Azure, a new credential and token
+// fetch) that a short probe timeout could then fail.
+type archiveObjectStoreProber struct {
+	mu      sync.Mutex
+	backend archiveBackendRuntime
+	bucket  *blob.Bucket
+}
+
+var sharedArchiveObjectStoreProber archiveObjectStoreProber
+
+func probeArchiveObjectStore(ctx context.Context, backend archiveBackendRuntime) error {
+	return sharedArchiveObjectStoreProber.probe(ctx, backend)
+}
+
+// probe lists at most one object under the archive prefix: a policy that
+// grants listing only under that prefix (as the archive itself lists) must not
+// read as an unreachable store.
+func (p *archiveObjectStoreProber) probe(ctx context.Context, backend archiveBackendRuntime) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.bucket != nil && p.backend != backend {
+		_ = p.bucket.Close()
+		p.bucket = nil
+	}
+	if p.bucket == nil {
+		bucket, err := backend.openBucket(ctx)
+		if err != nil {
+			return err
+		}
+		if bucket == nil {
+			return nil
+		}
+		p.bucket, p.backend = bucket, backend
+	}
+	opts := &blob.ListOptions{}
+	if prefix := strings.Trim(backend.Prefix, "/"); prefix != "" {
+		opts.Prefix = prefix + "/"
+	}
+	_, _, err := p.bucket.ListPage(ctx, blob.FirstPageToken, 1, opts)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() == nil {
+		// A client that failed for a reason other than the probe deadline is
+		// opened afresh next time.
+		_ = p.bucket.Close()
+		p.bucket = nil
+	}
+	if gcerrors.Code(err) == gcerrors.NotFound {
+		return errObjectStoreBucketMissing
+	}
+	return err
+}
+
+// objectStoreProbeReason reports a fixed reason, never the raw error, which
+// may carry endpoints or request identifiers.
+func objectStoreProbeReason(err error) string {
+	switch {
+	case errors.Is(err, errObjectStoreBucketMissing):
+		return "bucket_not_accessible"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "probe_timeout"
+	default:
+		return "probe_failed"
 	}
 }
 

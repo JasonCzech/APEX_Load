@@ -55,6 +55,9 @@ const (
 // attestation and a later term's adoption end the run alike.
 func reconciledInterruptedRunHoldReason(status, reason string) string {
 	outcome, message := interruptedRunDecidedOutcome(status, reason)
+	// A run held again by a later term already carries the marker: record it
+	// once (local certification test T38 saw it doubled).
+	message = withoutPendingProofPrefixes(message)
 	prefix := adoptedRunPendingFailedProofPrefix
 	if outcome == "ABORTED" {
 		prefix = adoptedRunPendingAbortedProofPrefix
@@ -63,6 +66,20 @@ func reconciledInterruptedRunHoldReason(status, reason string) string {
 		return strings.TrimSpace(prefix)
 	}
 	return prefix + boundedtext.TruncateUTF8(scrub.Value(message, scrub.Policy{}), 1024)
+}
+
+// withoutPendingProofPrefixes strips every leading pending-proof marker.
+func withoutPendingProofPrefixes(message string) string {
+	for {
+		trimmed := strings.TrimSpace(message)
+		for _, prefix := range []string{adoptedRunPendingFailedProofPrefix, adoptedRunPendingAbortedProofPrefix} {
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, strings.TrimSpace(prefix)))
+		}
+		if trimmed == strings.TrimSpace(message) {
+			return trimmed
+		}
+		message = trimmed
+	}
 }
 
 // holdInterruptedDistributedRun puts an active run that this term cannot adopt
@@ -83,7 +100,12 @@ var errInterruptedHoldDeferred = errors.New("the interrupted hold is written ano
 // interrupted with detail.
 func interruptedDistributedHoldMessage(detail string) string {
 	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
-		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + "; " + interruptedDistributedStopReason
+		separator := "; "
+		if strings.HasSuffix(detail, ":") {
+			// A bare pending-proof marker introduces the reason that follows.
+			separator = " "
+		}
+		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + separator + interruptedDistributedStopReason
 	}
 	return interruptedDistributedStopReason
 }
@@ -430,7 +452,8 @@ func (tr *TestRunner) resolveInterruptedDistributedRuns(ctx context.Context, gen
 // resolveInterruptedDistributedRun proves, per generator, that the run's load
 // from the lost term is gone and then finalizes the run FAILED. It needs HA
 // execution generations; a single-controller deployment that restarts during
-// a distributed run has no newer term to prove against and relies on the
+// a distributed run without an execution lease (standalone term disabled, or a
+// store without leases) has no newer term to prove against and relies on the
 // operator override.
 //
 // The run's archive-collection intent is its participant journal: every target

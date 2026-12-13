@@ -44,8 +44,9 @@ type ExecutionReadinessResponse struct {
 	GeneratorOwnershipFaults int    `json:"generator_ownership_faults,omitempty"`
 	Message                  string `json:"message"`
 	// ExecutionLease names the lease's holder and generation as the lease
-	// store records them, on every replica (HA-13); omitted when HA execution
-	// leadership is off. A store that cannot be read within its bound is
+	// store records them, on every replica (HA-13); omitted when the
+	// controller holds no execution lease (neither HA nor a standalone term).
+	// A store that cannot be read within its bound is
 	// reported as state unavailable and changes nothing else in the answer.
 	ExecutionLease *ExecutionLeaseObservation `json:"execution_lease,omitempty"`
 }
@@ -113,6 +114,10 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request
 		status = http.StatusOK
 	} else if leader && configured {
 		response.Message = "execution leader has not published its active routing endpoint"
+	} else if !leader && (s == nil || s.leadership == nil || (s.scaleOutEnabled && s.leadership.slot() != 0) || !s.leadership.IsLeader()) {
+		// A slot-0 lease holder still recovering is about to lead: keep its
+		// clients. A holder of another slot never serves this route's work.
+		closeConnectionOnNonLeader(w)
 	}
 	if s != nil && s.leadership != nil && (!s.scaleOutEnabled || s.leadership.slot() == 0) && s.leadership.IsLeader() {
 		if recovering, startedAt, attempts := s.executionRecovery.snapshot(); recovering && !leader {
@@ -279,6 +284,18 @@ func (s *Server) setActiveExecutionEndpointStateForSlot(slot int, ownerID string
 	s.activeEndpointMu.Unlock()
 }
 
+// activeExecutionEndpointPublished reports whether exactly this term is the one
+// recorded as published for the slot.
+func (s *Server) activeExecutionEndpointPublished(slot int, ownerID string, generation uint64) bool {
+	if s == nil {
+		return false
+	}
+	s.activeEndpointMu.RLock()
+	defer s.activeEndpointMu.RUnlock()
+	state := s.activeEndpointSlots[slot]
+	return state != nil && state.published && state.ownerID == ownerID && state.generation == generation
+}
+
 func (s *Server) activeExecutionEndpointTerm() (string, uint64) {
 	return s.activeExecutionEndpointTermForSlot(0)
 }
@@ -320,8 +337,14 @@ func (s *Server) publishExecutionEndpoint(recovering bool) {
 	}
 	// Record the term before starting the request. If the Kubernetes API commits
 	// the patch but the response is lost, leadership-loss cleanup still knows
-	// which exact durable term it is allowed to clear.
-	s.setActiveExecutionEndpointStateForSlot(slot, ownerID, generation, false)
+	// which exact durable term it is allowed to clear. A periodic re-confirmation
+	// of the term already published keeps it published while the request is in
+	// flight: clearing it made execution-readiness answer 503 on the admitted
+	// leader for one API round trip every five seconds (local certification test
+	// T14). A failed or superseded re-confirmation still closes it below.
+	if !s.activeExecutionEndpointPublished(slot, ownerID, generation) {
+		s.setActiveExecutionEndpointStateForSlot(slot, ownerID, generation, false)
+	}
 	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), activeEndpointOperationTimeout)
 	defer timeoutCancel()
 	ctx, cancel := s.leadership.operationContext(timeoutCtx)

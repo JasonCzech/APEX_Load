@@ -51,28 +51,53 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
   await expect(timeline.locator('[data-lane]')).toHaveCount(2, { timeout: 30_000 })
 
+  await expect(page.getByRole('button', { name: 'Report draft', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Add Synchronized timeline to report', exact: true }).click()
-  await expect(page.getByText('Added — 1 block in report')).toBeVisible()
+  const addDialog = page.getByRole('dialog', { name: 'Add to report' })
+  await expect(addDialog).toBeVisible()
+  await expect(addDialog.getByText(/Destination: This run’s working report draft · .*tier0-report-builder/)).toBeVisible()
+  await expect(addDialog.getByRole('button', { name: 'Add & open builder', exact: true })).toBeEnabled()
+  await expect(addDialog.getByRole('checkbox', { name: /Also record as a curated report finding/ })).toBeEnabled()
+  await expect(addDialog.getByText('0:00:00–0:00:02 elapsed')).toBeVisible()
+  await addDialog.getByLabel('Report draft name').fill('Zoomed performance review')
+  await addDialog.getByLabel('Block title').fill('Opening two-second ramp')
+  await addDialog.getByLabel(/Analyst note/).fill('Throughput tracked VUsers over the opening two-second window.')
+  await addDialog.getByRole('button', { name: 'Add to report', exact: true }).click()
+  await expect(addDialog).toBeHidden()
+  await expect(page.getByText(/Added to “Zoomed performance review”/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open report builder', exact: true })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Export report', exact: true }).click()
-  await page.getByRole('button', { name: 'Build a report', exact: true }).click()
+  await page.getByRole('button', { name: 'Report draft (1)', exact: true }).click()
   const builder = page.getByRole('dialog', { name: 'Report builder' })
   await expect(builder).toBeVisible({ timeout: 30_000 })
+  await expect(builder.getByLabel('Report draft name')).toHaveValue('Zoomed performance review')
   await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(1)
 
   const composed = page.waitForResponse(response => response.url().includes(`/tests/${run.testId}/report/compose`) && response.request().method() === 'POST')
   await builder.getByRole('button', { name: 'Preview', exact: true }).click()
   const response = await composed
   expect(response.status()).toBe(200)
-  const posted = response.request().postDataJSON() as { definition: { blocks: Array<{ block: string; view?: { graphs?: string[]; window?: { mode: string; from_ms?: number; to_ms?: number } } }> }; snapshots: Array<{ figures?: unknown[] }> }
-  expect(posted.definition.blocks[0]).toMatchObject({ block: 'card.timeline', view: { graphs: ['vusers', 'throughput'], window: { mode: 'absolute', from_ms: 0, to_ms: 2000 } } })
+  const posted = response.request().postDataJSON() as { definition: { name: string; blocks: Array<{ block: string; title?: string; note?: string; view?: { graphs?: string[]; window?: { mode: string; from_ms?: number; to_ms?: number } } }> }; snapshots: Array<{ figures?: unknown[] }> }
+  expect(posted.definition.name).toBe('Zoomed performance review')
+  expect(posted.definition.blocks[0]).toMatchObject({
+    block: 'card.timeline',
+    title: 'Opening two-second ramp',
+    note: 'Throughput tracked VUsers over the opening two-second window.',
+    view: { graphs: ['vusers', 'throughput'], window: { mode: 'absolute', from_ms: 0, to_ms: 2000 } },
+  })
   expect(posted.snapshots[0].figures).toHaveLength(2)
 
-  const html = await response.text()
+  const previewFrame = builder.locator('iframe[title="Report preview"]')
+  await expect(previewFrame).toBeVisible({ timeout: 30_000 })
+  const html = (await previewFrame.getAttribute('srcdoc')) || (await response.text())
   // The window starts at the first sample, which can be up to a second after the run start.
   const scope = /Window 0:00:0[01]–0:00:02 from run start/
   expect(html).toMatch(scope)
+  expect(html).toContain('Opening two-second ramp')
+  expect(html).toContain('Throughput tracked VUsers over the opening two-second window.')
   // One captured figure per visible lane, embedded as the server's re-encoded PNGs.
   expect(html.match(/<img data-chart-id="captured-\d+-\d+"/g) ?? []).toHaveLength(2)
-  await expect(builder.frameLocator('iframe[title="Report preview"]').getByText(scope)).toBeVisible()
+  await expect(builder.frameLocator('iframe[title="Report preview"]').locator('.captured-scope', { hasText: scope })).toBeVisible()
+  await expect(builder.frameLocator('iframe[title="Report preview"]').getByRole('heading', { name: 'Opening two-second ramp' })).toBeVisible()
+  await expect(builder.frameLocator('iframe[title="Report preview"]').getByText('Throughput tracked VUsers over the opening two-second window.')).toBeVisible()
 })

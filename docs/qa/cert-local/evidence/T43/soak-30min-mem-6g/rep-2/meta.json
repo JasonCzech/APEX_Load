@@ -1,0 +1,46 @@
+{
+  "test": "T43",
+  "variant": "soak-30min-mem-6g",
+  "rep": 2,
+  "started_utc": "2026-12-10T19:18:21.285+00:00",
+  "build": {
+    "commit": "faef08e91c756d9728d916563f1fcacc4096b4a0",
+    "tracked_changes": true
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 7.7,
+    "docker_version": "29.8.0",
+    "arch": "aarch64"
+  },
+  "ready_s": 2.0,
+  "images": {
+    "controller-1": {
+      "image": "apexload-halab-controller:cc49ab619",
+      "id": "sha256:3a2d9d5a024cdeed9abc4348bc23ac4585f29f4f3f9e35c7fecb9de5a43f9674"
+    },
+    "generator-1": {
+      "image": "apexload-browser-generator:cc49ab619",
+      "id": "sha256:c9a10c4c9bd131b5ffc1163049e2de999b3f29734c56d0a0f86beb61f7823bc9"
+    }
+  },
+  "cpu_limit": 4,
+  "mem_limit": "6g",
+  "cgroup_memory_max": 6442450944,
+  "browser_memory_limit_bytes": 5798205849,
+  "soak_seconds": 1800,
+  "four_peak_mem_bytes_sampled": 876819251.2,
+  "four_cgroup_memory_peak": 929648640,
+  "four_cpu_pct_max": 118.17,
+  "four_cpu_pct_mean": 30.7,
+  "environment_health": {
+    "docker_api_p95_s": 0.089,
+    "docker_api_max_s": 1.727,
+    "observer_worst_late_s": 0.0,
+    "samples": 2116,
+    "valid": true
+  },
+  "finished_utc": "2026-12-10T19:53:47.846+00:00",
+  "seconds": 2125.8,
+  "result": "PASS"
+}

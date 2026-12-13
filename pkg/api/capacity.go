@@ -1054,10 +1054,19 @@ func buildCapacityShortfallStartError(id string, advisory *CapacityAdvisory, opt
 		return nil
 	}
 	cloned := cloneCapacityAdvisory(advisory)
+	message := fmt.Sprintf("capacity advisory recommends %d load generators but only %d are currently available", cloned.RecommendedGenerators, cloned.AvailableGenerators)
+	if cloned.AvailableGenerators == 0 && cloned.RecommendedGenerators > 0 {
+		message = fmt.Sprintf("capacity advisory recommends %d load generators but none that this test can use are available", cloned.RecommendedGenerators)
+	}
+	// The warnings say why (for example a load zone with no generators); a
+	// count alone cannot.
+	if len(cloned.Warnings) > 0 {
+		message += ": " + strings.Join(cloned.Warnings, " ")
+	}
 	return &CapacityShortfallError{
 		TestID:   id,
 		Advisory: cloned,
-		Message:  fmt.Sprintf("capacity advisory recommends %d load generators but only %d are currently available", cloned.RecommendedGenerators, cloned.AvailableGenerators),
+		Message:  message,
 	}
 }
 

@@ -40,9 +40,25 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
   }
 }
 
-// sameFinding says two findings record the same hypothesis: a generated
-// finding names its hypothesis and analysis in its root cause.
-const sameFinding = (a: ReportFinding, b: ReportFinding) => a.title === b.title && a.root_cause === b.root_cause
+// sameFinding checks whether an existing finding already records the exact
+// finding being appended: generated RCA findings match by title and their
+// analysis-pinned root_cause; analyst findings without a root_cause match all
+// content fields so two distinct observations from the same card never collide.
+const sameFinding = (a: ReportFinding, b: ReportFinding): boolean => {
+  if (a.id && b.id) return a.id === b.id
+  const aRoot = (a.root_cause || '').trim()
+  const bRoot = (b.root_cause || '').trim()
+  if (aRoot !== '' || bRoot !== '') {
+    return a.title.trim() === b.title.trim() && aRoot === bRoot
+  }
+  return (
+    a.title.trim() === b.title.trim()
+    && (a.severity || '') === (b.severity || '')
+    && (a.observed || '').trim() === (b.observed || '').trim()
+    && (a.evidence || '').trim() === (b.evidence || '').trim()
+    && (a.impact || '').trim() === (b.impact || '').trim()
+  )
+}
 
 /** What a finding save refused with 503 says when the server gave no reason of its own. */
 export const REPORT_ARCHIVE_UNAVAILABLE_MESSAGE = 'The finding was not added: the run\'s archived report could not be read just now. Try again shortly.'
@@ -69,12 +85,14 @@ function reportArchiveUnavailableMessage(error: unknown): string {
 // The verdict is resent as read (a combined save that omits it clears it)
 // with the revision it was read at, the zero revision when there was none, so
 // a verdict saved since conflicts and is read again instead of reverted.
-export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding, population?: string): Promise<ReportAnnotations> {
+// With checkExisting (a retry after a save whose answer was lost), a finding
+// the server already holds is returned as it stands instead of added again.
+export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding, population?: string, options: { checkExisting?: boolean } = {}): Promise<ReportAnnotations> {
   const path = `/tests/${encodeURIComponent(testId)}/report/annotations?profile=${encodeURIComponent(lens)}${population ? `&population=${encodeURIComponent(population)}` : ''}`
   let read = await request<ReportAnnotationsResponse>(path)
   let latest = read.annotations
   for (let attempt = 0; ; attempt += 1) {
-    if (attempt > 0 && (latest.findings || []).some(existing => sameFinding(existing, finding))) return latest
+    if ((attempt > 0 || options.checkExisting) && (latest.findings || []).some(existing => sameFinding(existing, finding))) return latest
     const body: ReportAnnotationsInput = {
       expected_updated_at: latest.updated_at,
       title: latest.title,
@@ -97,7 +115,8 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       const status = (error as { status?: number })?.status
       // The run's archive could not be read just now to tell the report's
       // generated text from the analyst's: nothing was saved.
-      if (status === 503) throw new Error(reportArchiveUnavailableMessage(error))
+      // Nothing was saved, and a caller must be able to tell (not an ambiguous failure).
+      if (status === 503) throw Object.assign(new Error(reportArchiveUnavailableMessage(error)), { status: 503, code: REPORT_ARCHIVE_UNAVAILABLE_CODE })
       if (status !== 409 || attempt >= 2) throw error
       read = await request<ReportAnnotationsResponse>(path)
       latest = read.annotations

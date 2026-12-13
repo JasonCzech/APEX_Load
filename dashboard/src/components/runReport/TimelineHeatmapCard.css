@@ -1,0 +1,9 @@
+.run-report-timeline-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.run-report-timeline-tabs-note {
+  margin: 0;
+}

@@ -1,0 +1,25 @@
+{
+  "result": "FAIL",
+  "verdicts": [
+    {
+      "check": "route_is_leader_only",
+      "verdict": "PASS",
+      "detail": "/api/v1/system/execution-readiness: leader HTTP 200, follower HTTP 503"
+    },
+    {
+      "check": "slice_never_stale",
+      "verdict": "FAIL",
+      "detail": "143 slice samples; 0 empty; stale owner samples: [{'t': 1797010040.73, 'published': [None], 'slice_generation': '2', 'lease_owner': 'apexload-controller-55b6bd6694-v7thp', 'lease_generation': 2}]"
+    },
+    {
+      "check": "publishes_after_listener_bound",
+      "verdict": "PASS",
+      "detail": "connection-refused answers after the new leader was published: 0 []"
+    },
+    {
+      "check": "error_windows_recorded",
+      "verdict": "PASS",
+      "detail": "client errors before the fault: 0; crash: {'requests': 306, 'errors': 5, 'first_error_s': 0.23, 'window_s': 1.0, 'kinds': [(0, 'AbortError')]}; graceful stop: {'requests': 305, 'errors': 6, 'first_error_s': 0.17, 'window_s': 50.93, 'kinds': [(0, 'AbortError'), (503, '')]}"
+    }
+  ]
+}

@@ -3,14 +3,20 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   addDraftBlock,
   clearReportDraftsForTest,
+  MAX_BLOCK_NOTE_BYTES,
+  MAX_BLOCK_TITLE_BYTES,
   MAX_DRAFT_BLOCKS,
+  MAX_DRAFT_NAME_BYTES,
   moveDraftBlock,
   nextDraftBlockId,
   readReportDraft,
   removeDraftBlock,
   resetReportDraft,
+  saveDraftBlock,
+  setDraftName,
   updateDraftBlock,
 } from './draftStore'
+import { utf8Bytes } from './snapshotText'
 
 afterEach(() => clearReportDraftsForTest())
 
@@ -28,6 +34,81 @@ describe('report draft store', () => {
     expect(draft.blocks[0].view).toEqual({ graphs: ['vusers'], from: 1000, to: 2000 })
     // Drafts are per run.
     expect(readReportDraft('run-2')).toBeUndefined()
+  })
+
+  it('atomically saves block title, note, placement, draft name and base profile', () => {
+    expect(saveDraftBlock('run-1', {
+      block: 'card.kpi_scorecard',
+      title: 'Headline KPIs',
+      note: 'Steady-state target met.',
+      draftName: 'Release 24.4 sign-off',
+      baseProfile: 'executive',
+    })).toEqual({ ok: true, count: 1, id: 'b1', position: 1, replaced: false })
+
+    // Prepend places the new block at index 0 while updating the base profile.
+    expect(saveDraftBlock('run-1', {
+      block: 'card.timeline',
+      view: { from: 0, to: 5000 },
+      title: 'Ramp-up window',
+      placement: { mode: 'prepend' },
+      baseProfile: 'engineer',
+    })).toEqual({ ok: true, count: 2, id: 'b2', position: 1, replaced: false })
+
+    const draft = readReportDraft('run-1')!
+    expect(draft.name).toBe('Release 24.4 sign-off')
+    expect(draft.base_profile).toBe('engineer')
+    expect(draft.blocks.map(block => ({ id: block.id, block: block.block, title: block.title, note: block.note }))).toEqual([
+      { id: 'b2', block: 'card.timeline', title: 'Ramp-up window', note: undefined },
+      { id: 'b1', block: 'card.kpi_scorecard', title: 'Headline KPIs', note: 'Steady-state target met.' },
+    ])
+  })
+
+  it('replaces an existing block in place, including at the 40-block cap, and refuses missing targets', () => {
+    for (let index = 0; index < MAX_DRAFT_BLOCKS; index += 1) {
+      addDraftBlock('run-1', index === 2 ? 'card.timeline' : 'card.kpi_scorecard', { step: index })
+    }
+    updateDraftBlock('run-1', 'b3', { hidden: true, title: 'Old title' })
+
+    // Replacing b3 at the 40-block cap succeeds, preserves its position, and unhides it.
+    expect(saveDraftBlock('run-1', {
+      block: 'card.timeline',
+      view: { from: 1000, to: 3000 },
+      title: 'Updated timeline',
+      note: 'Zoomed onto spike',
+      placement: { mode: 'replace', targetId: 'b3' },
+    })).toEqual({ ok: true, count: MAX_DRAFT_BLOCKS, id: 'b3', position: 3, replaced: true })
+
+    const replaced = readReportDraft('run-1')!.blocks[2]
+    expect(replaced).toEqual({
+      id: 'b3',
+      block: 'card.timeline',
+      title: 'Updated timeline',
+      note: 'Zoomed onto spike',
+      view: { from: 1000, to: 3000 },
+    })
+
+    const missing = saveDraftBlock('run-1', {
+      block: 'card.timeline',
+      placement: { mode: 'replace', targetId: 'b999' },
+    })
+    expect(missing.ok).toBe(false)
+  })
+
+  it('clips multi-byte UTF-8 draft names, block titles and notes to server byte caps', () => {
+    const emojiStream = '🔥'.repeat(2000)
+    saveDraftBlock('run-1', {
+      block: 'card.timeline',
+      title: emojiStream,
+      note: emojiStream,
+      draftName: emojiStream,
+    })
+    const draft = readReportDraft('run-1')!
+    expect(utf8Bytes(draft.name)).toBeLessThanOrEqual(MAX_DRAFT_NAME_BYTES)
+    expect(utf8Bytes(draft.blocks[0].title!)).toBeLessThanOrEqual(MAX_BLOCK_TITLE_BYTES)
+    expect(utf8Bytes(draft.blocks[0].note!)).toBeLessThanOrEqual(MAX_BLOCK_NOTE_BYTES)
+
+    setDraftName('run-1', 'Checkout load review ')
+    expect(readReportDraft('run-1')?.name).toBe('Checkout load review ')
   })
 
   it('moves, updates and removes blocks', () => {

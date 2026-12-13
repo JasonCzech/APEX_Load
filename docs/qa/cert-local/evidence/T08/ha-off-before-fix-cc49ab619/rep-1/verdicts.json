@@ -1,0 +1,35 @@
+{
+  "result": "FAIL",
+  "verdicts": [
+    {
+      "check": "target_holds_requests",
+      "verdict": "PASS",
+      "detail": "/__hold?ms=1500 answered 200 after 1.50 s"
+    },
+    {
+      "check": "incident_1_expired_and_escalated",
+      "verdict": "PASS",
+      "detail": "supervision_expired=True, abandon_escalated=True"
+    },
+    {
+      "check": "incident_1_nonzero_exit",
+      "verdict": "PASS",
+      "detail": "generator die events after the cut: [{'t': 1796926607, 'exit_code': '1'}]"
+    },
+    {
+      "check": "incident_1_journal_after_restart",
+      "verdict": "PASS",
+      "detail": "inventory safety_exits for run 1: [{'test_id': '3a6639b1-691e-42eb-b0be-a20eabaa62ce', 'execution_generation': 0, 'lifecycle_state': 'FAILED', 'reason': 'controller_supervision_lost', 'requested_at': '2026-12-10T18:16:45.762330757Z', 'outstanding_executions': 1, 'generator': 'halab-generator-1'}]"
+    },
+    {
+      "check": "incident_1_not_revived",
+      "verdict": "PASS",
+      "detail": "run 1 status FAILED; 0 target requests in 30 s after both restarts"
+    },
+    {
+      "check": "incident_2_started",
+      "verdict": "FAIL",
+      "detail": "start HTTP 500: {'error': 'internal server error', 'ref': '80bf776ff4d631cd'}"
+    }
+  ]
+}

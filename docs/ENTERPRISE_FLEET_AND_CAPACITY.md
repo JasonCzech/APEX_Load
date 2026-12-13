@@ -328,7 +328,9 @@ expiry keeps it armed even when cooperative cancellation succeeds. After a
 restart, an armed positive generation cannot be revalidated by its old owner; a
 higher HA generation is required. Generation zero has no owner epoch, so an
 armed generation-zero fence rejects new staging and commits until a positive
-generation is durably acquired. Already-active unrelated generation-zero runs
+generation is durably acquired (a single controller without HA claims
+positive generations through its standalone execution term; see the platform
+runbook). Already-active unrelated generation-zero runs
 in the original process may continue renewing while they quiesce normally.
 
 Helm includes the supervision values in the controller pod-template checksum,

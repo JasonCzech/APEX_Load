@@ -438,3 +438,39 @@ func TestResolveControllerScaleOutPeerScheme(t *testing.T) {
 		t.Fatalf("explicit separate internal addr should allow http: %v", err)
 	}
 }
+
+func TestStandaloneExecutionTermEnabled(t *testing.T) {
+	env := func(values map[string]string) func(string) string {
+		return func(key string) string { return values[key] }
+	}
+	cases := []struct {
+		name                                 string
+		values                               map[string]string
+		ha, scaleOut, staticTarget, postgres bool
+		want                                 bool
+	}{
+		{name: "static generators on PostgreSQL", staticTarget: true, postgres: true, want: true},
+		{name: "dynamic generators on PostgreSQL", values: map[string]string{"APEXLOAD_DYNAMIC_GENERATORS": "true"}, postgres: true, want: true},
+		{name: "PaaS orchestrator", values: map[string]string{"APEXLOAD_ENVIRONMENT": "azure_container_apps"}, postgres: true, want: true},
+		{name: "SQLite is opt-in", staticTarget: true, want: false},
+		{name: "SQLite opt-in", values: map[string]string{"APEXLOAD_CONTROLLER_STANDALONE_TERM": "true"}, staticTarget: true, want: true},
+		{name: "no generators", postgres: true, want: false},
+		{name: "no generators even when asked", values: map[string]string{"APEXLOAD_CONTROLLER_STANDALONE_TERM": "true"}, postgres: true, want: false},
+		{name: "HA has its own lease", ha: true, staticTarget: true, postgres: true, want: false},
+		{name: "scale-out has its own leases", scaleOut: true, staticTarget: true, postgres: true, want: false},
+		{name: "operator opt-out", values: map[string]string{"APEXLOAD_CONTROLLER_STANDALONE_TERM": "false"}, staticTarget: true, postgres: true, want: false},
+	}
+	for _, tc := range cases {
+		if got := standaloneExecutionTermEnabled(env(tc.values), tc.ha, tc.scaleOut, tc.staticTarget, tc.postgres); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestStoreBackendIsPostgres(t *testing.T) {
+	for backend, want := range map[string]bool{"postgres": true, "PostgreSQL": true, " Postgres ": true, "sqlite": false, "": false} {
+		if got := storeBackendIsPostgres(storage.StoreConfig{Backend: backend}); got != want {
+			t.Errorf("storeBackendIsPostgres(%q) = %v, want %v", backend, got, want)
+		}
+	}
+}

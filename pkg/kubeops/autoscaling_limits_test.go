@@ -106,6 +106,18 @@ func TestStatefulSetAutoscalingLimit(t *testing.T) {
 			})
 			before := time.Now()
 			got, err := client.StatefulSetAutoscalingLimit(context.Background(), "apex", "gen")
+			if mode == "paused" || mode == "paused zero" {
+				// A paused controller still identifies its workload; it is
+				// reported as paused so nobody plans on new replicas.
+				if err != nil || !got.Paused || got.WorkloadUID != "workload-uid" || got.MaximumReplicas != 4 ||
+					got.HasPausedReplicas != (mode == "paused zero") || got.PausedReplicas != 0 {
+					t.Fatalf("paused limit=%+v err=%v", got, err)
+				}
+				return
+			}
+			if got.Paused {
+				t.Fatalf("unpaused controller reported paused: %+v", got)
+			}
 			if good {
 				if err != nil || got.MaximumReplicas != 4 || got.WorkloadUID != "workload-uid" || got.ScaledObjectUID != "scale-uid" || got.HPAUID != "hpa-uid" || got.ObservedAt.Before(before) || got.ObservedAt.UnixNano() > firstRequestAt.Load() || calls != 3 {
 					t.Fatalf("limit=%+v err=%v calls=%d", got, err, calls)
@@ -114,6 +126,37 @@ func TestStatefulSetAutoscalingLimit(t *testing.T) {
 				t.Fatalf("unproven capacity was accepted: %+v %v", got, err)
 			}
 		})
+	}
+}
+
+func TestStatefulSetAutoscalingLimitPausedWithoutHPA(t *testing.T) {
+	max := 4
+	so := autoscalingObjectList{Items: []autoscalingObject{{}}}
+	so.Items[0].Metadata.Name, so.Items[0].Metadata.Namespace, so.Items[0].Metadata.UID, so.Items[0].Metadata.ResourceVersion = "gen-scaler", "apex", "scale-uid", "3"
+	so.Items[0].Metadata.Annotations = map[string]string{"autoscaling.keda.sh/paused": "true"}
+	so.Items[0].Spec.ScaleTargetRef.APIVersion, so.Items[0].Spec.ScaleTargetRef.Kind, so.Items[0].Spec.ScaleTargetRef.Name = "apps/v1", "StatefulSet", "gen"
+	so.Items[0].Spec.MaxReplicaCount = &max
+	for _, paused := range []bool{true, false} {
+		if !paused {
+			so.Items[0].Metadata.Annotations = nil
+		}
+		client := newResourceTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/apis/apps/v1/namespaces/apex/statefulsets/gen":
+				_, _ = w.Write([]byte(`{"metadata":{"name":"gen","namespace":"apex","uid":"workload-uid","resourceVersion":"9"}}`))
+			case "/apis/keda.sh/v1alpha1/namespaces/apex/scaledobjects":
+				_ = json.NewEncoder(w).Encode(so)
+			default:
+				_ = json.NewEncoder(w).Encode(autoscalingObjectList{})
+			}
+		})
+		got, err := client.StatefulSetAutoscalingLimit(context.Background(), "apex", "gen")
+		if paused && (err != nil || !got.Paused || got.HPAUID != "" || got.MaximumReplicas != 4 || got.WorkloadUID != "workload-uid") {
+			t.Fatalf("paused without HPA: %+v %v", got, err)
+		}
+		if !paused && (err == nil || got.MaximumReplicas != 0) {
+			t.Fatalf("missing HPA accepted while KEDA is active: %+v %v", got, err)
+		}
 	}
 }
 

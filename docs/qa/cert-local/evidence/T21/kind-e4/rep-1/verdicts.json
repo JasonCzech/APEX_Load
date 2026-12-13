@@ -1,0 +1,25 @@
+{
+  "result": "PASS",
+  "verdicts": [
+    {
+      "check": "terminal_while_store_down",
+      "verdict": "PASS",
+      "detail": "run status after 300 s without the object store: COMPLETE; pending finalization jobs 1 (attempts 23), catalog rows 0; 39096 requests reached the target before the outage"
+    },
+    {
+      "check": "not_left_stopping",
+      "verdict": "PASS",
+      "detail": "final run status COMPLETE"
+    },
+    {
+      "check": "finalization_retried_and_published_once",
+      "verdict": "PASS",
+      "detail": "finalization attempts while the store was down: 23; after it returned: 1 catalog record(s), 1 with a manifest, backend 's3', within 11.7 s"
+    },
+    {
+      "check": "archive_verifies_no_pending_intent",
+      "verdict": "PASS",
+      "detail": "verify HTTP 200 status 'verified'; pending finalization jobs 0; open collection intents 0"
+    }
+  ]
+}
