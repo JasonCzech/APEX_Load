@@ -117,6 +117,11 @@ func TestLoginGraphRefreshBookkeeping(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	d := EntraDirectory{Generation: 7}
 	failedAt, retryAt := now.Add(-time.Minute), now.Add(5*time.Minute)
+	for _, id := range []string{"failed", "fresh"} {
+		if err := store.SaveUser(&User{ID: id, Subject: id, Active: true, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := store.db.Exec(`INSERT INTO entra_graph_refreshes (generation, user_id, observation_sequence, attempted_at, next_attempt_at, error_code)
 		VALUES (7, 'failed', 1, ?, ?, 'permission_denied')`, failedAt, retryAt); err != nil {
 		t.Fatal(err)
