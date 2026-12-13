@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 119,
-  "fingerprint": "5648c1b61fdc01bcf05f549cbaa89be62ea1266923f0e83690a40c035774a09f",
+  "version": 120,
+  "fingerprint": "a2359dd733f4c2b8c28d9809508eb9081273055ac8f2471fcceabf78d9ed99bb",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -674,6 +674,7 @@
       ],
       "indexes": [
         {"name":"idx_capacity_instance_intents_execution_slot","columns":["execution_slot"],"origin":"index"},
+        {"name":"idx_capacity_instance_intents_state_execution_slot","columns":["state","execution_slot"],"predicate":"execution_slot > 0 AND state <> 'terminated'","origin":"index"},
         {"name":"sqlite_autoindex_capacity_instance_intents_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_capacity_instance_intents_2","columns":["execution_target_id","client_token"],"unique":true,"origin":"unique_constraint"}
       ],
@@ -2342,6 +2343,7 @@
         {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
+        {"name":"idx_live_tables_owner_lease_name","columns":["owner_lease_name"],"predicate":"owner_lease_name LIKE 'controller-execution-slot-%' AND state <> 'closed'","origin":"index"},
         {"name":"idx_live_tables_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_live_tables_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_live_tables_2","columns":["test_id","run_incarnation","alias"],"unique":true,"origin":"unique_constraint"}
@@ -2954,6 +2956,7 @@
         {"name":"idx_provisioning_requests_execution_slot","columns":["execution_slot"],"origin":"index"},
         {"name":"idx_provisioning_requests_pool","columns":["fleet_pool_id"],"origin":"index"},
         {"name":"idx_provisioning_requests_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"idx_provisioning_requests_status_execution_slot","columns":["status","execution_slot"],"predicate":"execution_slot > 0 AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('success','failed','not_configured','cancelled','timed_out')","origin":"index"},
         {"name":"sqlite_autoindex_provisioning_requests_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
       "checks": [
@@ -3158,6 +3161,7 @@
       ],
       "indexes": [
         {"name":"idx_replay_session_leases_execution_slot_expires_at","columns":["execution_slot","expires_at"],"origin":"index"},
+        {"name":"idx_replay_session_leases_expires_at_execution_slot","columns":["expires_at","execution_slot"],"predicate":"execution_slot >= 1 AND state = 'active'","origin":"index"},
         {"name":"idx_replay_session_leases_expiry","columns":["expires_at"],"origin":"index"},
         {"name":"idx_replay_session_leases_project_state_expiry","columns":["project_id","state","expires_at"],"origin":"index"},
         {"name":"idx_replay_session_leases_state_expiry","columns":["state","expires_at"],"origin":"index"},
@@ -4680,8 +4684,10 @@
       "indexes": [
         {"name":"idx_tests_application_id","columns":["application_id"],"origin":"index"},
         {"name":"idx_tests_browser_baseline_inventory_v2","columns":["project_id","","","status","id"],"expressions":["","COALESCE(application_id, '')","COALESCE(scenario_id, '')","",""],"origin":"index"},
+        {"name":"idx_tests_execution_slot","columns":["execution_slot"],"predicate":"execution_slot >= 1 AND placement_state <> 'completed'","origin":"index"},
         {"name":"idx_tests_execution_slot_placement_state","columns":["execution_slot","placement_state"],"origin":"index"},
         {"name":"idx_tests_folder_id","columns":["folder_id"],"origin":"index"},
+        {"name":"idx_tests_grant_slot","columns":["grant_slot"],"predicate":"grant_slot > 0 AND placement_state <> 'completed'","origin":"index"},
         {"name":"idx_tests_grant_slot_placement_state","columns":["grant_slot","placement_state"],"origin":"index"},
         {"name":"idx_tests_interval_rows_pruned_at_id","columns":["interval_rows_pruned_at","id"],"predicate":"interval_rows_pruned_at IS NOT NULL AND interval_rows_deleted_at IS NULL","origin":"index"},
         {"name":"idx_tests_placement_state_status","columns":["placement_state","status"],"origin":"index"},

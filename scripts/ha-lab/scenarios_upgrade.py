@@ -7,7 +7,7 @@ U1  From the previous release (main at de1609661: images tagged main-de1609661)
        controller_scaling.max_slots = 1, controllers 2..4 standbys;
     2. a long continue-policy run starts on slot 0;
     3. the standbys are replaced one at a time by new-image controllers. The
-       first one applies migrations 117-119 while the old primary leads the
+       first one applies migrations 117-120 while the old primary leads the
        run. The old primary must keep its lease (same owner token and
        generation, renewed after the migrations committed), the run must keep
        sending load, and PostgreSQL must log no error from an old controller;
@@ -106,7 +106,7 @@ OLD_TAG = "main-de1609661"
 OLD_CONTROLLER_IMAGE = f"apexload-halab-controller:{OLD_TAG}"
 OLD_GENERATOR_IMAGE = f"apexload-halab-generator:{OLD_TAG}"
 OLD_SCHEMA_VERSION = 116      # newest migration main has at de1609661
-NEW_MIGRATIONS = (117, 118, 119)  # archive-collection-source-processes, scaleout-backfilled-quota-resize, scaleout-slot-guard-reset
+NEW_MIGRATIONS = (117, 118, 119, 120)  # archive-collection-source-processes, scaleout-backfilled-quota-resize, scaleout-slot-guard-reset, scaleout-slot-guard-cost
 PEER_ADDR_ENV = "APEXLOAD_CONTROLLER_PEER_ADDR"
 PRIMARY = "controller-1"      # started first, so it takes slot 0
 STANDBYS = ("controller-2", "controller-3", "controller-4")
@@ -2108,7 +2108,7 @@ def _final_checks(run, ctx: dict) -> None:
 # by design, which U1 judges itself; the rollback probe exits at its schema check before it reaches a
 # lease or a generator, so naming it would make S10 pass without anything to contend.
 register(Scenario(
-    "U1", "Mixed-version rolling upgrade from main (de1609661): old primary leads through migrations 117-119, "
+    "U1", "Mixed-version rolling upgrade from main (de1609661): old primary leads through migrations 117-120, "
           "worker slots under the old primary (procedure violated, then drained), handoff to the new build, "
           "generators, three slots, old-image rollback probe",
     u1_rolling_upgrade, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, custom_up=_u1_up,

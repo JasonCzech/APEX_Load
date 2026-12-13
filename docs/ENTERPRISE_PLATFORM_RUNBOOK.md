@@ -2055,7 +2055,9 @@ indexes, and checks that make a rolling upgrade across a migration safe) is
 added with the first migration that needs it. Migration `117` adds one
 nullable column; migrations `118` and `119` leave no schema object changed
 (`119` turns two triggers off and on again, which needs a login that owns
-the schema); the upgrade procedure below says how to roll across them.
+the schema); migration `120` adds partial indexes, and on PostgreSQL
+statistics and a trigger function body with the same refusals; the upgrade
+procedure below says how to roll across them.
 
 The controller also refuses to start with `APEXLOAD_CONTROLLER_HA=true` unless
 `APEXLOAD_STORE=postgres`. The store backend is selected by `APEXLOAD_STORE`,
@@ -2154,18 +2156,19 @@ partial runtime override rows above.
 
 Use this procedure to move an install of the previous release (schema
 version `116`, the last migration on it; an install already at `117` runs
-only `118` and `119`) to this one. Pick the case that
+only `118`, `119` and `120`) to this one. Pick the case that
 matches the install. Each case takes a backup before the roll, because a
 backup is the only way back (see **Rolling back** below).
 
 **What runs at the first start.** The first controller of this release that
-starts runs three migrations, `117`, `118` and `119`. Each runs in a
+starts runs four migrations, `117`, `118`, `119` and `120`. Each runs in a
 transaction of its own under the initialization lock (see **Schema
 migrations after the baseline** above), so replicas that start together
 migrate once. The start log has one `applied schema migration` line for
-each. Only `117` changes the schema (one added nullable column); `118` and
-`119` leave no table, column, index, trigger or function changed, although
-`119` turns two triggers off and on again while it runs (see below):
+each. `117` adds one nullable column, and `120` adds partial indexes (and,
+on PostgreSQL, statistics and a new body for one trigger function); `118` and `119` leave no
+table, column, index, trigger or function changed, although `119` turns two
+triggers off and on again while it runs (see below):
 
 - **`117` `archive-collection-source-processes`** adds the nullable column
   `source_processes_json` to `run_archive_collection_intents`, on SQLite and
@@ -2204,15 +2207,44 @@ each. Only `117` changes the schema (one added nullable column); `118` and
   owns the schema (see **Schema migrations after the baseline** above).
   Until `119` has run, the previous release refuses the database as well,
   since `117` and `118` are newer than it supports.
+- **`120` `scaleout-slot-guard-cost`** matters on PostgreSQL; on SQLite it
+  only adds the same six partial indexes, which stay empty there. With scale-out off (or under an older build), every slot
+  `0` renewal on PostgreSQL ran all of the slot guard's checks for
+  worker-owned work and rewrote the guard row; on a database that kept
+  finished worker runs from a time scale-out was on, that read whole tables
+  (measured on PostgreSQL 16 with 20,000 finished worker runs: 11.3 ms per
+  renewal before, 0.47 ms after). `120` gives
+  `apexload_guard_scheduler_leases_slot_aware` a body that refuses the same
+  writes, apart from no longer reading `scheduler_leases.worker_lease_until`
+  (nothing writes it since `115`), and rewrites the guard row only when it
+  changes. It adds six partial indexes that hold only open worker-owned rows
+  (`idx_tests_execution_slot`, `idx_tests_grant_slot`,
+  `idx_replay_session_leases_expires_at_execution_slot`,
+  `idx_provisioning_requests_status_execution_slot`,
+  `idx_capacity_instance_intents_state_execution_slot` and
+  `idx_live_tables_owner_lease_name`), five extended statistics objects
+  (`apexload_stx_*`) and runs `ANALYZE` on `tests`, `replay_session_leases`,
+  `provisioning_requests` and `capacity_instance_intents`. The indexes are
+  built with plain `CREATE INDEX` in the migration's transaction, so writes
+  to those tables (and to `live_tables`) wait until the migration commits,
+  `ANALYZE` included: 261 ms on a test database with 50,000 runs, growing
+  with the size of `tests` and `live_tables`. On a large install, migrate in
+  a quiet window with no runs active; a controller of the previous release
+  that writes two of these tables in one transaction can also deadlock with
+  the migration, and if the migration is the one aborted, the new
+  controller's start fails and must be retried. Like `119`, it needs a
+  login that owns the schema; with one that does not, `119` already fails
+  before `120` runs.
 
 **Controllers of the previous release after the migrations.**
 
 - A previous-release controller that is already running can keep going:
   the tables, triggers and functions its statements use are unchanged,
   apart from `117`'s added nullable column, which its statements do not
-  name.
+  name, and `120`'s slot guard body, which refuses the writes the earlier
+  body refused.
 - A previous-release controller that starts or restarts after the
-  migrations is refused (`database schema version 119 is newer than
+  migrations is refused (`database schema version 120 is newer than
   supported version 116; a later build created it`), and the database is
   left unchanged. This covers an old pod that crashes during the roll, and
   any rollback.
@@ -2298,8 +2330,8 @@ PostgreSQL, with `APEXLOAD_CONTROLLER_HA` unset.
 
 3. Start this release on the same database: apply this release's manifests
    or chart, and scale the Deployment back to one replica.
-4. Check that the start log shows migrations `117`, `118` and `119` (only
-   `118` and `119` on an install already at `117`) and that
+4. Check that the start log shows migrations `117`, `118`, `119` and `120`
+   (only `118`, `119` and `120` on an install already at `117`) and that
    `/api/v1/system/readiness` answers `200`.
 
 Peer TLS does not apply here: with scale-out off there is no peer hop.
@@ -2424,7 +2456,7 @@ refuses the migrated database. To go back:
    first pause the controller `ScaledObject` at
    `autoscaling.keda.sh/paused-replicas: "0"` (or delete it): otherwise KEDA
    scales the Deployment back up to its minimum (by default
-   `max(2, 1 + standbys)`), and this release's pods run `117`, `118` and `119`
+   `max(2, 1 + standbys)`), and this release's pods run `117` to `120`
    again on the restored database, which the previous release then
    refuses. Keep the pause until the previous release is deployed. Then
    scale the Deployment to zero and wait until no controller pod is left.
@@ -2502,7 +2534,7 @@ Rollback expectations:
 
 - A database that a later build created or migrated cannot be opened by an
   earlier build: the earlier build refuses it at startup without changing it
-  (for this release's migrations, `database schema version 119 is newer than
+  (for this release's migrations, `database schema version 120 is newer than
   supported version 116`; across the baseline, `100 is newer than 98`).
   Rolling back means starting the earlier build on its own pre-upgrade
   database, or restoring the pre-upgrade backup; data written since the

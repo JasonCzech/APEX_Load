@@ -121,6 +121,7 @@ var schemaMigrations = []schemaMigration{
 	archiveCollectionSourceProcessesMigration(),
 	scaleoutBackfilledQuotaResizeMigration(),
 	scaleoutSlotGuardResetMigration(),
+	scaleoutSlotGuardCostMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data
