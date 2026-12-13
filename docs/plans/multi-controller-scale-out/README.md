@@ -6,11 +6,14 @@ Status: Phases 1–4, most of Phase 5 and remediation PRs R1–R3 are merged to 
 16 Medium new ones. Since then R4 to R6 (#539, #541, #542) and #543 are merged, and the fixes
 on `fix/scaleout-reaudit-remainders` are pending in a PR, including the owner decisions of
 2026-12-11 (peer TLS required in production, dedicated peer port by default). Section 6 of
-[review-2026-12-09.md](review-2026-12-09.md) gives the status of each finding. On
-2026-12-11 the 22 Compose-runnable multi-controller lab scenarios ran once against that branch
-and passed (section 6.2 of the review); repetitions, the Kubernetes scenarios and a real soak
-are still owed. Not ready for production use: keep `APEXLOAD_CONTROLLER_SCALE_OUT` off.
-Date: 2026-12-02; status revised 2026-12-11.
+[review-2026-12-09.md](review-2026-12-09.md) gives the status of each finding. On 2026-12-12 and
+2026-12-13 that branch passed the Compose-runnable qualification (section 6.3 of the review):
+the 22 multi-controller scenarios plus S08F and U1 three times each (72 of 72), the single-slot
+matrix (133 of 133) and a 2-hour fault-injection soak (648 of 648 runs complete). Still owed:
+the Kubernetes halves of scenarios 7 and 8, SO-51 calibration on real nodes, a soak at the D5
+scale, and the scenario 16 phase-2 decision. Not ready for production use: keep
+`APEXLOAD_CONTROLLER_SCALE_OUT` off.
+Date: 2026-12-02; status revised 2026-12-13.
 Baseline: `origin/main` at `f478e6e06`. File and line references in section 2 are to that commit; the symbol
 names are the durable reference.
 Owner decisions: D1–D5 accepted on 2026-12-02 (section 3).
@@ -35,7 +38,7 @@ regress is `docs/qa/reviews/ha-leadership-failover-audit-2026-11-27.md`.
 | 2 Safeguards, slots, forwarding, sessions | #497, #498 (2026-12-03/04) | Not run | Implemented. Lease renewal is decoupled from the primary's row; rotation and idle release are not (SO-09). Peer security is stronger but key rotation misbehaves (SO-59). A stopped recording on a worker still loses its lease (SO-24). |
 | 3 Tests on workers | #509 (2026-12-06) | Not run | Implemented. Generator ownership is the weakest area: SO-55 (Critical), SO-56, SO-57. Quota still has two ceiling functions (SO-02, SO-14). Archive findings are untouched (SO-22, SO-29 to SO-31). |
 | 4 Automatic scale-out and scale-in | #512 (2026-12-06) | Not run | Implemented. A missing signal can still scale controllers down (SO-12); rolling updates can deadlock (SO-13). |
-| 5 Qualification and documentation | #534 (2026-12-08) | Not run | About half met. The multi-slot lab is real and all 24 scenarios ran once, on commits that predate most of #534's production change and all of R1 to R3. The soak is a short scripted test. #534 also carried about 20,000 lines of production change. |
+| 5 Qualification and documentation | #534 (2026-12-08) | Not run | Compose-runnable part met on `fix/scaleout-reaudit-remainders` (2026-12-13): 72 of 72 multi-slot repetitions, 133 of 133 single-slot runs, a 2-hour soak, and a mixed-version upgrade run (U1). Kubernetes runs of scenarios 7 and 8 (scale-in removal), SO-51 calibration, a soak at D5 scale and the scenario 16 phase-2 decision remain. |
 | R Remediation | R1 #535, R2 #536, R3 #537 (2026-12-09) | Not run | R1 to R3 merged; R4 was in progress in another worktree on 2026-12-09; R5 to R7 not started. The table in section 5 has the state of each. |
 
 Verification so far:
@@ -545,18 +548,17 @@ Two rules for the rest of Phase R, from what the re-audit found:
 
 ### Phase 5 — Qualification and documentation
 
-About half met by #534 (see the table at the top of this section and the 2026-12-09 review).
-What remains, after Phase R:
+Compose-runnable part met on 2026-12-13 (section 6.3 of the 2026-12-09 review); evidence is under
+`docs/qa/ha-audit/evidence-2026-12-12/`. Done: three repetitions of every Compose-runnable scenario
+except SL1, the single-slot matrix, 12 of the 14 weaker scenarios strengthened (all but 7 and 8) and
+the checker rule that could not fail fixed, a 2-hour soak (SL1) with a random fault each round, the
+drain half of scenario 8 (S08F), the ordered upgrade procedure in the runbook, and a rolling upgrade
+from `main` (U1). What remains:
 
-- 22 of the 24 scenarios ran once on 2026-12-11 against `fix/scaleout-reaudit-remainders` and
-  passed. Still owed: more than one repetition, the single-slot matrix, and a record of which
-  invariant each run demonstrates.
-- Strengthen the 14 scenarios that assert less than section 12 states (3, 4, 5, 6, 7, 8, 11, 12,
-  15, 16, 17, 19, 20, 22), and fix the checker rules that cannot fail.
-- Show the scale-in removal (scenario 8, invariant 7) on Kubernetes; the lab is Docker Compose.
-- Run a real soak: hours, emergent load scores and scale decisions, a recorded result.
-- An ordered upgrade procedure, and a mixed-version run that pairs the previous release with the
-  new one.
+- Show the scale-in removal (scenario 8, invariant 7) and scenario 7 on Kubernetes.
+- Calibrate the load score on real deployment nodes (SO-51).
+- Soak at the D5 target scale; the lab soak runs three slots on one machine.
+- Decide scenario 16 phase 2 (see the note in section 12).
 
 | WP | Change | Exit |
 | --- | --- | --- |
@@ -701,10 +703,15 @@ fixed as of 2026-12-12; section 6 of the 2026-12-09 review gives the status of e
 
 ## 12. Qualification scenarios
 
-Each scenario has a lab implementation (`scripts/ha-lab/scenarios.py`, S01 to S24) and one
-recorded passing run under `docs/qa/ha-audit/evidence`, on images that predate `main`. Ten assert
-the outcome stated here; fourteen assert less (3, 4, 5, 6, 7, 8, 11, 12, 15, 16, 17, 19, 20, 22).
-None has run against `main` (2026-12-09).
+Each scenario has a lab implementation (`scripts/ha-lab/scenarios.py`, S01 to S24, plus S08F, SL1
+and U1). On 2026-12-12 every Compose-runnable scenario except the SL1 soak passed three times
+against `fix/scaleout-reaudit-remainders`, and 12 of the 14 that asserted less than stated here (all
+but 7 and 8) now assert the stated outcome; evidence is under `docs/qa/ha-
+audit/evidence-2026-12-12/`. Scenarios 7 and 8 need Kubernetes for their pod-removal half (S08F
+covers the drain half on Compose). Scenario 16 phase 2 is open: a worker killed after a test's first
+commit but before load starts ends the test FAILED ("could not be resumed"), as a single HA
+controller does; the lab accepts that outcome only with that cause and no load sent, until the owner
+decides between retrying and accepting it.
 
 | No. | Scenario | Proves |
 | --- | --- | --- |

@@ -1,0 +1,113 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "any",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T15:35:19.658+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 30,
+  "fault_at": 1,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "runs_once": {
+   "s22": {
+    "running_episodes": 1,
+    "started_at": "2026-12-12 15:34:42.450735+00",
+    "statuses": [
+     "QUEUED",
+     "RUNNING",
+     "COMPLETE"
+    ],
+    "test_id": "95900657-9eb0-4178-b5e8-5422daafb42d",
+    "watched_from": 1797089673.55
+   }
+  },
+  "s22_continuity": {
+   "armed": false,
+   "execution_generation": 3,
+   "policy": "continue"
+  },
+  "s22_grant_left": {
+   "execution_generation": 0,
+   "grant_generation": 0,
+   "lease_generation": 2,
+   "lease_live": false,
+   "lease_owner": "controller-3/54d757f3-7aa6-4ec7-9eb2-f5e758a51d06/980a92be525262eb/2",
+   "placement_state": "unbound",
+   "status": "QUEUED"
+  },
+  "s22_grant_seen": {
+   "execution_generation": 0,
+   "grant_generation": 2,
+   "grant_owner_id": "controller-3/54d757f3-7aa6-4ec7-9eb2-f5e758a51d06/980a92be525262eb/2",
+   "grant_slot": 1,
+   "placement_state": "granted",
+   "status": "QUEUED"
+  },
+  "s22_leaked_quota_reservations": "0",
+  "s22_primary_void_log": [],
+  "s22_start_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': '1bdb1138c1ba6450', 'test_id':",
+  "s22_term_change_log": [
+   "controller-3: 2026-12-12T15:34:33.807815470Z {\"time\":\"2026-12-12T15:34:33.807742095Z\",\"level\":\"INFO\",\"msg\":\"idle execution generation released to recover expired generators\",\"generation\":2}"
+  ],
+  "s22_terms": {
+   "after": {
+    "generation": 3,
+    "owner": "controller-2/6a644405-2278-4995-92a6-166821ea71c2/ce8e5729858ea1da/9"
+   },
+   "before": {
+    "generation": 2,
+    "owner": "controller-3/54d757f3-7aa6-4ec7-9eb2-f5e758a51d06/980a92be525262eb/2"
+   },
+   "cut_for_s": 36.1,
+   "new_holder": "controller-2",
+   "same_process": false
+  },
+  "s22_worker_refused_old_grant": [
+   "controller-1: 2026-12-12T15:34:39.591264625Z {\"time\":\"2026-12-12T15:34:39.59117525Z\",\"level\":\"ERROR\",\"msg\":\"internal server error\",\"ref\":\"1bdb1138c1ba6450\",\"status\":503,\"code\":\"start_admission_temporarily_unavailable\",\"test_id\":\"95900657-9eb0-4178-b5e8-5422daafb42d\",\"detail\":\"controller is not the a"
+  ]
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "S22",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:33:45.620+00:00",
+ "t0": 1797089673.5456939,
+ "test_id": "95900657-9eb0-4178-b5e8-5422daafb42d",
+ "title": "Live worker's term changes in place (generator-epoch lapse, the product's only trigger) while it holds a grant: refused in the term change and by the worker, granted again, starts once (gap: timing picks a same-process rotation or an idle release and reacquire; neither is forced)",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

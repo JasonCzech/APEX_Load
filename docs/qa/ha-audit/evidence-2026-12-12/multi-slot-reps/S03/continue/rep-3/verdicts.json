@@ -1,0 +1,352 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "dual_loss": true,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 0
+ },
+ "invariants": [
+  {
+   "detail": "",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 0.207,
+    "docker_api_p50": 0.048,
+    "docker_api_p95": 0.09,
+    "hiccups": 0,
+    "stalls": 0,
+    "stalls_tolerated": 0,
+    "ticks": 96,
+    "worst_clock_offset": 0.047
+   },
+   "status": "PASS",
+   "title": "Lab health"
+  },
+  {
+   "detail": "",
+   "id": "FLT",
+   "metrics": {
+    "faults": 6
+   },
+   "status": "PASS",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "final status COMPLETE; expected one of ['COMPLETE', 'COMPLETED']",
+   "id": "OUT",
+   "metrics": {
+    "error": "",
+    "final_status": "COMPLETE"
+   },
+   "status": "PASS",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1,
+     2
+    ]
+   },
+   "status": "PASS",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 2,
+     "generator-2": 2,
+     "generator-3": 3,
+     "generator-4": 3
+    },
+    "inferred_slots": {
+     "generator-1": 0,
+     "generator-2": 0,
+     "generator-3": 1,
+     "generator-4": 1
+    },
+    "max_generator_generation": 3
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "probes": 177,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Internal peer auth enforcement"
+  },
+  {
+   "detail": "0 zero-load seconds; lowest second was 75% of baseline; longest stretch below the floor 0 s",
+   "id": "I4",
+   "metrics": {
+    "baseline_rps": 64,
+    "dip_seconds": 0,
+    "longest_dip_seconds": 0,
+    "loss_t": 1797086025.618,
+    "low_seconds_near_freeze": 0,
+    "min_ratio": 0.75,
+    "sources": {
+     "10.231.0.21": 61,
+     "10.231.0.22": 61,
+     "10.231.0.23": 61
+    },
+    "sources_lost": [],
+    "stop_delay": 65.4,
+    "tail_ratio": 0.983,
+    "unobserved_seconds": 25.0,
+    "window_seconds": 61,
+    "zero_seconds": 0
+   },
+   "status": "PASS",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "archive counts 4664 requests, the target received 4664 (0.0%); completeness complete 95",
+   "id": "I6",
+   "metrics": {
+    "archive_requests": 4664,
+    "completeness_score": "95",
+    "completeness_status": "complete",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "1.0454815499999994",
+    "reports_counted": 2,
+    "target_requests": 4664
+   },
+   "status": "PASS",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "",
+   "id": "I7",
+   "metrics": {
+    "failovers": [
+     {
+      "adopted_at": "2026-12-12T14:34:10.116791667Z",
+      "adopted_generators": 2,
+      "gap_seconds": 24.987791667,
+      "generation": 2,
+      "last_observed_at": "2026-12-12T14:33:45.129Z",
+      "prior_generation": 1
+     }
+    ],
+    "final_lease_generation": 2,
+    "observed_unobserved_seconds": 25.0,
+    "report_failover_rows": 8
+   },
+   "status": "PASS",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "",
+   "id": "I9",
+   "metrics": {
+    "leftovers": {
+     "archive_finalization_jobs": 0,
+     "deployment_leases": 0,
+     "pod_capacity_reservations": 0,
+     "replay_session_leases": 0,
+     "test_quota_reservations": 0
+    },
+    "terminal_runs_holding_a_checkpoint": 2,
+    "test_statuses": [
+     "COMPLETE",
+     "COMPLETE"
+    ]
+   },
+   "status": "PASS",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 1.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {},
+    "readiness_during_outage": {}
+   },
+   "status": "PASS",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "",
+   "id": "I12",
+   "metrics": {
+    "convergence_seconds": 0.9,
+    "leadership_changes_after": 0,
+    "lease_terms": 2,
+    "quiet_seconds_watched": 12.0
+   },
+   "status": "PASS",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 15
+   },
+   "status": "PASS",
+   "title": "Scale-out metrics uniqueness"
+  },
+  {
+   "detail": "",
+   "id": "S1",
+   "metrics": {
+    "slot_lease_samples": 190,
+    "slots_observed": [
+     0,
+     1
+    ]
+   },
+   "status": "PASS",
+   "title": "Single active owner per slot & monotonic terms"
+  },
+  {
+   "detail": "",
+   "id": "S2",
+   "metrics": {
+    "tracked_tests": 2
+   },
+   "status": "PASS",
+   "title": "Immutable test-to-slot affinity"
+  },
+  {
+   "detail": "",
+   "id": "S3",
+   "metrics": {
+    "attributed_samples": 380,
+    "generator_slots": {
+     "generator-1": 0,
+     "generator-2": 0,
+     "generator-3": 1,
+     "generator-4": 1
+    },
+    "unattributed_samples": 0
+   },
+   "status": "PASS",
+   "title": "Single-slot generator lineage"
+  },
+  {
+   "detail": "",
+   "id": "S4",
+   "metrics": {
+    "quota_reservations_at_end": 0
+   },
+   "status": "PASS",
+   "title": "Primary-only quota reservations"
+  },
+  {
+   "detail": "",
+   "id": "S5",
+   "metrics": {},
+   "status": "PASS",
+   "title": "Slot-fenced row isolation"
+  },
+  {
+   "detail": "no single-slot controller loss with a watched slot in this scenario",
+   "id": "S6",
+   "metrics": {},
+   "status": "NA",
+   "title": "Loss isolation across primary/workers/deps"
+  },
+  {
+   "detail": "no retired slot or retiring controller observed",
+   "id": "S7",
+   "metrics": {},
+   "status": "NA",
+   "title": "Safe scale-in emptiness gate"
+  },
+  {
+   "detail": "",
+   "id": "S8",
+   "metrics": {},
+   "status": "PASS",
+   "title": "One-hop forwarding & authenticated internal commands"
+  },
+  {
+   "detail": "scale-out is not disabled in this scenario",
+   "id": "S9",
+   "metrics": {},
+   "status": "NA",
+   "title": "Baseline equivalence when scale-out disabled"
+  },
+  {
+   "detail": "no earlier-build controller in this scenario",
+   "id": "S10",
+   "metrics": {},
+   "status": "NA",
+   "title": "Mixed-version non-slot-aware DB trigger guard"
+  }
+ ],
+ "measurements": {
+  "admitted_successor": "controller-2",
+  "baseline_rps": 64,
+  "final_status": "COMPLETE",
+  "lease_takeover_seconds": 25.4,
+  "lost_leader": "controller-3",
+  "min_ratio": 0.75,
+  "stop_delay": 65.4,
+  "successor": "controller-2",
+  "takeover_seconds": 24.7,
+  "unobserved_seconds": 25.0,
+  "zero_seconds": 0
+ },
+ "policy": "continue",
+ "rep": 3,
+ "result": "PASS",
+ "samples": 96,
+ "scenario": "S03"
+}

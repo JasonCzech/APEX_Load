@@ -1,0 +1,60 @@
+{
+ "expect": {
+  "allowed_open_statuses": [
+   "QUEUED",
+   "PENDING"
+  ],
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "any",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "terminal": [
+   "FAILED",
+   "COMPLETE",
+   "QUEUED",
+   "PENDING"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T16:15:01.321+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "start_http": 200,
+  "status_at_kill": "RUNNING"
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "B5",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T16:11:53.204+00:00",
+ "t0": 1797091924.9280572,
+ "test_id": "7147d094-e2d2-4ac2-a9a5-f88dfc53f051",
+ "title": "Leader SIGKILL 0.15 s after the start request (staging / commit)",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

@@ -1,0 +1,97 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [
+  "dce4ad93-67c7-4195-88a8-a11928c52b6b"
+ ],
+ "finished_utc": "2026-12-12T15:01:59.467+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 25,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 760,
+   "received": 760
+  },
+  "dual_slot_generator": {
+   "generator_2_epoch": {
+    "generation": 1,
+    "owner": "controller-2/0db1f39e-3779-49d3-a76f-523ed2ab0101/c2e44b6577fa5acf/1"
+   },
+   "generator_2_epoch_end": {
+    "generation": 1,
+    "owner": "controller-2/0db1f39e-3779-49d3-a76f-523ed2ab0101/c2e44b6577fa5acf/1"
+   },
+   "since": 1797087684.005918,
+   "slot0_owner": "controller-2/0db1f39e-3779-49d3-a76f-523ed2ab0101/c2e44b6577fa5acf/1",
+   "slot0_pool_naming_it": {
+    "body": "{'error': 'generator target \"slot-0-b:19002\" is already assigned to slot 1 via APEXLOAD_GENERATORS'}",
+    "http": 409
+   },
+   "worker_log": [
+    "controller-1: 2026-12-12T15:01:21.632031631Z {\"time\":\"2026-12-12T15:01:21.631979089Z\",\"level\":\"ERROR\",\"msg\":\"generator target is configured for this worker slot and reached by slot 0; this slot refuses every entry that reaches it: remove it from this slot's pool, execution target or APEXLOAD_GENERATORS entry\",\"slot\":1,\"other_slot\":0,\"target\":\"10.232.1.20:19002\",\"conflict\":\"generator target 10.232.1.20:19002 is "
+   ],
+   "worker_slot1_readiness": {
+    "generator_ownership_faults": null,
+    "generator_target_bind_failing": null,
+    "generator_target_conflicts": 1,
+    "generator_targets_withheld": 1
+   }
+  },
+  "pool_overlap": {
+   "body": "{'error': 'generator target \"slot-0-a:19001\" is already assigned to slot 0 via APEXLOAD_GENERATORS'}",
+   "p0": 201,
+   "p1_dup": 409
+  },
+  "reverse_gateway_wrong_slot_http": {
+   "edge_slot1_wrong_target": 409,
+   "wrong_listener": 503,
+   "wrong_target": 409
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "S06",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:01:11.779+00:00",
+ "t0": 1797087684.635831,
+ "test_id": "229e3d9a-1908-43f5-add5-e6642b9c5575",
+ "title": "Overlapping generator across slots & wrong reverse gateway slot: one owner, conflict refused",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

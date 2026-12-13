@@ -1,0 +1,88 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "dual_loss": true,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "any",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T15:04:58.631+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 65,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "created_sessions": [
+   [
+    "replay",
+    "93833d6a-333b-4b76-9388-fccc33732b3a",
+    1
+   ],
+   [
+    "replay",
+    "9a97d140-91f5-4a4f-b7d6-63a08c2765fd",
+    1
+   ],
+   [
+    "debug",
+    "22745297-1052-4c95-97da-cb408cfa1398",
+    1
+   ],
+   [
+    "debug",
+    "358a50e4-6fdf-4758-93f1-0027cd029b52",
+    1
+   ]
+  ],
+  "replay_session_leases_after": "0",
+  "s10_debug_after_primary_failover": {
+   "get": 200,
+   "step": 200
+  },
+  "s10_debug_after_worker_kill": {
+   "body": "{'code': 'session_host_lost', 'error': 'session host controller was lost; start a new session'}",
+   "http": 410
+  },
+  "s10_slot1_while_short": []
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "S10",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:03:30.803+00:00",
+ "t0": 1797087823.964022,
+ "test_id": "a53b510c-6031-4517-baf5-42d154eaf86e",
+ "title": "Kill worker hosting replay/debug sessions: leases swept and freed cleanly; the reserved standby leaves the emptied slot",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

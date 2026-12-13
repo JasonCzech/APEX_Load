@@ -1,0 +1,79 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "ready_without_redis": true,
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [
+  "dd4b5053-ca47-4a9f-ad9d-9659848e63e5"
+ ],
+ "finished_utc": "2026-12-12T14:54:10.263+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 45,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 2909,
+   "received": 2909
+  },
+  "forward_during_redis_outage": 200,
+  "stream_during_redis_outage": {
+   "bytes": 12319
+  },
+  "ws_during_redis_outage": {
+   "handshake_statuses": [
+    101,
+    101,
+    101,
+    101,
+    101,
+    101,
+    101,
+    101
+   ]
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "S13",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T14:52:55.480+00:00",
+ "t0": 1797087186.845338,
+ "test_id": "8eda92b8-5c77-4945-8a2a-0f66335d7951",
+ "title": "Redis outage across multiple slots: runs continue and 1-hop forwarding works",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}
