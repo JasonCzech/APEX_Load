@@ -839,3 +839,31 @@ class LongRunLoadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StopAtCompose(Exception):
+    pass
+
+
+class NewImageNamingTests(unittest.TestCase):
+    """U1 names its new images the way the lab resolves them (lab.image_setting)."""
+
+    def test_new_images_follow_the_shell_over_lab_env(self):
+        import os
+        import tempfile
+        import types
+        from unittest import mock
+
+        lab_env = {"HALAB_CONTROLLER_IMAGE": "apexload-halab-controller:from-env-file",
+                   "HALAB_GENERATOR_IMAGE": "apexload-halab-generator:from-env-file"}
+        with tempfile.TemporaryDirectory() as raw, \
+                mock.patch.object(upgrade.halab, "load_env", return_value=dict(lab_env)), \
+                mock.patch.dict(os.environ, {"HALAB_CONTROLLER_IMAGE": "apexload-halab-controller:from-shell"}), \
+                mock.patch.object(upgrade, "_image_id", side_effect=lambda ref: "sha256:" + ref), \
+                mock.patch.object(upgrade, "_compose_with", side_effect=StopAtCompose):
+            run = types.SimpleNamespace(raw=Path(raw), notes={})
+            with self.assertRaises(StopAtCompose):  # the images are named before the stack is touched
+                upgrade._u1_up(run)
+        self.assertEqual(run.u1["new_controller"], "apexload-halab-controller:from-shell")
+        self.assertEqual(run.u1["new_generator"], "apexload-halab-generator:from-env-file")
+        self.assertEqual(run.notes["u1"]["images"]["new"]["controller"], "apexload-halab-controller:from-shell")

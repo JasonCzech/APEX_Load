@@ -1425,8 +1425,13 @@ class Sampler:
 
 def _u1_up(run) -> None:
     """Step 1: the whole fleet on the old images, slot 0 on controller-1, max_slots = 1."""
+    # The new images are named as the lab resolves them (lab.image_setting: the shell over lab.env),
+    # so the images U1 upgrades to are the ones images_under_test records.
     env = halab.load_env()
-    ctx = {"new_controller": env["HALAB_CONTROLLER_IMAGE"], "new_generator": env["HALAB_GENERATOR_IMAGE"]}
+    ctx = {"new_controller": lab.image_setting("HALAB_CONTROLLER_IMAGE", env),
+           "new_generator": lab.image_setting("HALAB_GENERATOR_IMAGE", env)}
+    if not ctx["new_controller"] or not ctx["new_generator"]:
+        raise LabError("U1 needs HALAB_CONTROLLER_IMAGE and HALAB_GENERATOR_IMAGE (shell or lab.env)")
     ids = {"old_controller_id": _image_id(OLD_CONTROLLER_IMAGE), "old_generator_id": _image_id(OLD_GENERATOR_IMAGE),
            "new_controller_id": _image_id(ctx["new_controller"]), "new_generator_id": _image_id(ctx["new_generator"])}
     missing = [k for k, v in ids.items() if not v]

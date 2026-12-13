@@ -12,7 +12,9 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -72,6 +74,11 @@ def write_rep(directory: Path, *, timeline, events=(), expect=None, final_test=N
     if report:
         (raw / "report.csv").write_text(report)
     return directory
+
+
+def log_stamp(t):
+    """A controller log timestamp (RFC 3339, UTC) for epoch seconds t."""
+    return datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def mark(name, t, **fields):
@@ -447,6 +454,62 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(bad["I6"]["status"], "FAIL")
         self.assertEqual(bad["I6"]["metrics"]["delta_pct"], -10.0)
 
+    # Completeness findings as the product exports them (report_sections.go / report_verdict.go).
+    RUN_ERROR = ("run error", "archive_writer", "The run ended with an error, so its evidence may stop short: ownership was interrupted", 25)
+    BEST_EFFORT = ("generator sources", "generator_sources", "All 4 known generator archive sources were collected on a best-effort basis; complete run evidence is not established.", 10)
+    TRUNCATED = ("artifact truncation", "artifact_truncation", "Transaction archive contains 90 of 100 expected events.", 20)
+    MISSING_SOURCE = ("generator sources", "generator_sources", "1 of 4 known generator archive sources were not collected: gen-2. Surviving measurements are partial evidence.", 30)
+    DROPPED = ("telemetry gaps", "telemetry_gaps", "Telemetry reported dropped collector or websocket samples during the run.", 10)
+
+    def coverage_report(self, count, findings, score=None):
+        score = 100 - sum(f[3] for f in findings) if score is None else score
+        status = "complete" if score >= 95 else "needs_review" if score >= 75 else "incomplete"
+        rows = ["section,key,metric,value", f"metric_populations,action,count,{count}",
+                f"overview,,completeness_score_pct,{score}", f"overview,,completeness_status,{status}"]
+        for index, (label, dimension, message, _penalty) in enumerate(findings, 1):
+            rows += [f"findings,F-{index:02d},title,Evidence coverage: {label}", f'findings,F-{index:02d},observed,"{message}"',
+                     f"completeness_finding,{dimension},severity,warning", f'completeness_finding,{dimension},message,"{message}"']
+        return "\n".join(rows) + "\n"
+
+    def test_incomplete_archive_passes_only_when_failover_explains_every_deduction(self):
+        target = load_series(80)
+        received = 80 * 100
+        cases = [
+            ("run error and best-effort sources", "FAILED", [self.RUN_ERROR, self.BEST_EFFORT], None, "PASS"),
+            ("aborted run, same deductions", "ABORTED", [self.RUN_ERROR, self.BEST_EFFORT], None, "PASS"),
+            ("run error and truncated transactions", "FAILED", [self.RUN_ERROR, self.TRUNCATED], None, "FAIL"),
+            ("run error and a missing source", "FAILED", [self.RUN_ERROR, self.MISSING_SOURCE], None, "FAIL"),
+            ("run error, best effort and dropped telemetry", "FAILED", [self.RUN_ERROR, self.BEST_EFFORT, self.DROPPED], None, "FAIL"),
+            # The findings explain 35 points but the score lost 50: a deduction the report does not name.
+            ("score below the named deductions", "FAILED", [self.RUN_ERROR, self.BEST_EFFORT], 50, "FAIL"),
+            ("failed run without the run-error finding", "FAILED", [self.BEST_EFFORT, self.TRUNCATED], None, "FAIL"),
+            ("completed run with the same deductions", "COMPLETE", [self.RUN_ERROR, self.BEST_EFFORT], None, "FAIL"),
+        ]
+        for i, (name, status, findings, score, want) in enumerate(cases):
+            with self.subTest(name):
+                self.dir = self.dir.with_name(f"rep-i6-{i}")
+                got, _ = self.verdicts(timeline=steady(), expect={"terminal": [status], "load": "continuous"}, target=target,
+                                       final_test={"status": status}, report=self.coverage_report(received, findings, score))
+                self.assertEqual(got["I6"]["status"], want, got["I6"]["detail"])
+
+    def test_extra_report_is_judged_by_its_own_runs_status(self):
+        # The watched run failed; the other run of the repetition completed, so its incomplete archive
+        # is not excused by a run error. Without the other run's record it is not excused either.
+        target = load_series(80)
+        half = 80 * 50
+        explained = [self.RUN_ERROR, self.BEST_EFFORT]
+        for i, (other_status, want) in enumerate((("COMPLETE", "FAIL"), ("FAILED", "PASS"), (None, "FAIL"))):
+            with self.subTest(other_status=other_status):
+                self.dir = self.dir.with_name(f"rep-i6x-{i}")
+                directory = write_rep(self.dir, timeline=steady(), expect={"terminal": ["FAILED"], "load": "continuous"}, target=target,
+                                      final_test={"status": "FAILED"}, report=self.coverage_report(half, explained))
+                other = "bbbbbbbb-0000-0000-0000-000000000002"
+                (directory / "raw" / f"report-{other}.csv").write_text(self.coverage_report(half, explained))
+                if other_status:
+                    (directory / "raw" / f"test-{other}.json").write_text(json.dumps({"id": other, "status": other_status}))
+                got = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+                self.assertEqual(got["I6"]["status"], want, got["I6"]["detail"])
+
     def failover_rep(self, gap, generation=2, with_section=True):
         events = [mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 100, status="COMPLETE")]
         progress = lambda s: {"http": 200, "status": "RUNNING", "run_total_requests": s * 80, "live_timestamp": s}
@@ -522,6 +585,28 @@ class CheckerTest(unittest.TestCase):
         self.dir = self.dir.with_name("rep-2")
         verdicts, _ = self.verdicts(timeline=steady(), expect={"sinks": {"teams": 1}}, sinks=calls[:1])
         self.assertEqual(verdicts["I8"]["status"], "PASS")
+
+    def test_side_effect_expectation_follows_the_final_status(self):
+        # J5c under the fail policy: the subscription has no test_aborted, so an ABORTED run sends
+        # nothing and a FAILED one sends exactly one call.
+        expect = {"sinks": {"teams": 1}, "sinks_by_status": {"ABORTED": {"teams": 0}, "FAILED": {"teams": 1}}}
+        cases = [("ABORTED", 0, "PASS"), ("ABORTED", 1, "FAIL"), ("FAILED", 1, "PASS"), ("FAILED", 0, "FAIL"),
+                 ("COMPLETE", 1, "PASS"), ("COMPLETE", 0, "FAIL")]  # a status not listed falls back to "sinks"
+        for index, (status, calls, wanted) in enumerate(cases):
+            self.dir = self.dir.with_name(f"rep-{index + 2}")
+            verdicts, _ = self.verdicts(timeline=steady(), expect=expect, final_test={"status": status},
+                                        sinks=[{"sink": "teams"}] * calls)
+            self.assertEqual(verdicts["I8"]["status"], wanted, (status, calls, verdicts["I8"]["detail"]))
+
+    def test_j5c_expects_no_call_for_an_aborted_fail_policy_run(self):
+        import scenarios
+        fail = scenarios.REGISTRY["J5c"].expectation("fail")
+        self.assertEqual(fail["sinks_by_status"]["ABORTED"], {"teams": 0})
+        self.assertEqual(fail["sinks_by_status"]["FAILED"], {"teams": 1})
+        self.assertEqual(set(fail["terminal"]), set(fail["sinks_by_status"]))
+        cont = scenarios.REGISTRY["J5c"].expectation("continue")
+        self.assertNotIn("sinks_by_status", cont)
+        self.assertEqual(cont["sinks"], {"teams": 1})
 
     def test_open_run_and_leaked_reservation_fail_hygiene(self):
         clean = {"tests": [["aaaaaaaa-1", "COMPLETE", "2", "0"]], "pod_capacity_reservations": [["0"]]}
@@ -629,6 +714,168 @@ class CheckerTest(unittest.TestCase):
         never = [sample(T0 + s, 1, 1, admitted=()) for s in range(0, 60)]
         verdicts, _ = self.verdicts(timeline=never, events=events)
         self.assertEqual(verdicts["I12"]["status"], "FAIL")
+
+    def test_leader_rebinding_its_own_lapsed_generators_is_not_a_leadership_change(self):
+        events = [mark("settle_begin", T0 + 10)]
+        # After the links come back the leader ends its own term (HA-20) and takes generation 2 itself.
+        rotated = steady(0, 30) + [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 33)] + steady(33, 60, generation=2)
+        stamp = log_stamp(T0 + 31.5)  # after the settle point, before the reading that shows generation 2
+        released = (f'{stamp} {{"time":"{stamp}","level":"INFO",'
+                    '"msg":"idle execution generation released to recover expired generators","generation":1}\n')
+        in_place = (f'{stamp} {{"time":"{stamp}","level":"INFO","msg":'
+                    '"execution generation rotated to rebind generators whose epoch lapsed","previous_generation":1,"generation":2}\n')
+        for rep, log in (("rep-1", released), ("rep-2", in_place)):
+            self.dir = self.dir.with_name(rep)
+            directory = write_rep(self.dir, timeline=rotated, events=events)
+            (directory / "raw" / "logs").mkdir()
+            (directory / "raw" / "logs" / "controller-1.log").write_text(log)
+            verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+            self.assertEqual(verdicts["I12"]["status"], "PASS", verdicts["I12"])
+            self.assertEqual(verdicts["I12"]["metrics"]["own_term_rotations_after"], 1)
+        # Without the replica's own log line the same timeline is still a change of term.
+        self.dir = self.dir.with_name("rep-3")
+        verdicts, _ = self.verdicts(timeline=rotated, events=events)
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        # A log line for another generation does not excuse this one.
+        self.dir = self.dir.with_name("rep-4")
+        directory = write_rep(self.dir, timeline=rotated, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(released.replace('"generation":1', '"generation":7'))
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        # Another replica taking the next generation is a change even if the old leader logged a release.
+        self.dir = self.dir.with_name("rep-5")
+        moved = steady(0, 30) + steady(30, 60, leader=2, generation=2)
+        directory = write_rep(self.dir, timeline=moved, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(released)
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        # A skipped generation could hide another holder: still a change.
+        self.dir = self.dir.with_name("rep-6")
+        skipped = steady(0, 30) + steady(30, 60, generation=3)
+        directory = write_rep(self.dir, timeline=skipped, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(released)
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+
+    def test_known_limitation_is_shown_without_changing_the_result(self):
+        directory = write_rep(self.dir, timeline=steady())
+        meta = json.loads((directory / "meta.json").read_text())
+        meta["notes"] = {"known_limitation_stale_inventory_409": [{"seconds_after_links_restored": 0.2}]}
+        (directory / "meta.json").write_text(json.dumps(meta))
+        result = ci.check_rep(directory)
+        by_id = {i["id"]: i for i in result["invariants"]}
+        self.assertEqual(by_id["KL"]["status"], "NA")
+        self.assertIn("0.2 s", by_id["KL"]["detail"])
+        self.dir = self.dir.with_name("rep-kl-none")
+        plain = ci.check_rep(write_rep(self.dir, timeline=steady()))
+        self.assertNotIn("KL", {i["id"] for i in plain["invariants"]})
+        self.assertEqual(result["result"], plain["result"])
+
+    def test_rotation_log_line_must_fall_inside_the_ended_term(self):
+        events = [mark("settle_begin", T0 + 10)]
+        rotated = steady(0, 30) + [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 33)] + steady(33, 60, generation=2)
+        line = ('{stamp} {{"time":"{stamp}","level":"INFO",'
+                '"msg":"idle execution generation released to recover expired generators","generation":1}}\n')
+        # Generation 1 is first seen at T0; the release may precede the settle mark (it reacts to the heal).
+        cases = [("before the term began", T0 - 5, "FAIL"), ("after the change was seen", T0 + 45, "FAIL"),
+                 ("in the term, just before the settle mark", T0 + 9.9, "PASS"), ("in between", T0 + 31.5, "PASS")]
+        for index, (name, at, want) in enumerate(cases):
+            with self.subTest(name):
+                self.dir = self.dir.with_name(f"rep-t{index}")
+                directory = write_rep(self.dir, timeline=rotated, events=events)
+                (directory / "raw" / "logs").mkdir()
+                (directory / "raw" / "logs" / "controller-1.log").write_text(line.format(stamp=log_stamp(at)))
+                verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+                self.assertEqual(verdicts["I12"]["status"], want, verdicts["I12"])
+
+    def test_rotation_log_line_window_allows_a_small_clock_tolerance(self):
+        events = [mark("settle_begin", T0 + 10)]
+        # Generation 2 is first read at T0 + 33.
+        rotated = steady(0, 30) + [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 33)] + steady(33, 60, generation=2)
+        line = ('{stamp} {{"time":"{stamp}","level":"INFO",'
+                '"msg":"idle execution generation released to recover expired generators","generation":1}}\n')
+        for index, (name, at, want) in enumerate((("1 s after the new-generation reading", T0 + 34, "PASS"),
+                                                  ("10 s after it", T0 + 43, "FAIL"),
+                                                  ("1 s before the term was first read", T0 - 1, "PASS"))):
+            with self.subTest(name):
+                self.dir = self.dir.with_name(f"rep-tol{index}")
+                directory = write_rep(self.dir, timeline=rotated, events=events)
+                (directory / "raw" / "logs").mkdir()
+                (directory / "raw" / "logs" / "controller-1.log").write_text(line.format(stamp=log_stamp(at)))
+                verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+                self.assertEqual(verdicts["I12"]["status"], want, verdicts["I12"])
+
+    def test_rotation_log_is_read_once_per_holder(self):
+        events = [mark("settle_begin", T0 + 10)]
+        # Two own-term rotations by the same leader: generation 1 -> 2 -> 3.
+        timeline = steady(0, 30) + steady(30, 45, generation=2) + steady(45, 60, generation=3)
+        lines = "".join(
+            f'{log_stamp(at)} {{"time":"{log_stamp(at)}","msg":"idle execution generation released to recover expired generators","generation":{g}}}\n'
+            for g, at in ((1, T0 + 29.5), (2, T0 + 44.5)))
+        # The scenario allows two rotations (the default is one: own_term_rotations_after_settle_loop).
+        directory = write_rep(self.dir, timeline=timeline, events=events, expect={"own_term_rotations_allowed": 2})
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(lines)
+        with mock.patch.object(ci, "own_term_rotations", wraps=ci.own_term_rotations) as reads:
+            verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "PASS", verdicts["I12"])
+        self.assertEqual(verdicts["I12"]["metrics"]["own_term_rotations_after"], 2)
+        self.assertEqual(reads.call_count, 1)
+
+    def test_rotation_log_tolerance_uses_the_median_clock_offset_capped(self):
+        import types
+
+        def ev(offsets):
+            return types.SimpleNamespace(timeline=[{"t": i, "lease": {"clock_offset": o}} for i, o in enumerate(offsets)])
+
+        self.assertEqual(ci.rotation_log_tolerance(ev([])), ci.ROTATION_LOG_TOLERANCE)
+        # One wild reading among small ones does not widen the window.
+        self.assertEqual(ci.rotation_log_tolerance(ev([0.1] * 9 + [30.0])), ci.ROTATION_LOG_TOLERANCE)
+        self.assertEqual(ci.rotation_log_tolerance(ev([4.0, 4.0, -4.0])), 4.0)
+        self.assertEqual(ci.rotation_log_tolerance(ev([9.0, 9.0])), ci.ROTATION_LOG_TOLERANCE_CAP)
+
+    def test_own_term_rotations_after_settle_loop(self):
+        """One own-term rotation after the heal rebinds the lapsed generators; a second one is a loop."""
+        events = [mark("settle_begin", T0 + 10)]
+        timeline = steady(0, 30) + steady(30, 45, generation=2) + steady(45, 60, generation=3)
+        lines = "".join(
+            f'{log_stamp(at)} {{"time":"{log_stamp(at)}","msg":"idle execution generation released to recover expired generators","generation":{g}}}\n'
+            for g, at in ((1, T0 + 29.5), (2, T0 + 44.5)))
+        directory = write_rep(self.dir, timeline=timeline, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(lines)
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL", verdicts["I12"])
+        self.assertIn("ended its own term 2 times", verdicts["I12"]["detail"])
+        # One rotation alone passes.
+        self.dir = self.dir.with_name("rep-2")
+        directory = write_rep(self.dir, timeline=steady(0, 30) + steady(30, 60, generation=2), events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(lines.splitlines(keepends=True)[0])
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "PASS", verdicts["I12"])
+
+    def test_log_record_time_reads_nanosecond_fractions_on_older_pythons(self):
+        """Go writes 9 fractional digits; fromisoformat before Python 3.11 reads only 3 or 6."""
+        real = datetime
+
+        class StrictDatetime(datetime):  # fromisoformat as Python 3.10 has it
+            @classmethod
+            def fromisoformat(cls, text):
+                import re
+                if "Z" in text or not re.fullmatch(r"[^.]*(\.(\d{3}|\d{6}))?([+-]\d\d:\d\d)?", text):
+                    raise ValueError(f"Invalid isoformat string: {text!r}")
+                return real.fromisoformat(text)
+
+        with mock.patch.object(ci, "datetime", StrictDatetime):
+            nanos = ci.log_record_time({"time": "2026-12-12T10:00:00.123456789Z"}, "")
+            docker = ci.log_record_time({}, "2026-12-12T10:00:01.5Z {}")
+        want = real(2026, 12, 12, 10, 0, 0, 123456, tzinfo=timezone.utc).timestamp()
+        self.assertAlmostEqual(nanos, want, places=6)
+        self.assertAlmostEqual(docker, want - 0.123456 + 1.5, places=6)
 
     def test_demand_exported_by_a_non_leader_fails(self):
         series = {"http": 200, "series": {'apexload_fleet_autoscaling{fleet="halab"}': "1"}}

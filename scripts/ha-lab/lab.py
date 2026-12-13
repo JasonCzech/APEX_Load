@@ -54,15 +54,43 @@ def _tooling_hash() -> str:
 TOOLING_SHA256 = _tooling_hash()
 
 
+# Services compose runs on their own image when the variable is set
+# (deployments/docker/ha-lab/compose.ha-lab.yaml: ${HALAB_CONTROLLER_IMAGE_N-...}).
+SERVICE_IMAGE_OVERRIDES = {
+    "controller-1": "HALAB_CONTROLLER_IMAGE_1", "controller-2": "HALAB_CONTROLLER_IMAGE_2",
+    "controller-3": "HALAB_CONTROLLER_IMAGE_3", "controller-4": "HALAB_CONTROLLER_IMAGE_4",
+    "generator-4": "HALAB_GENERATOR_IMAGE_4",
+}
+
+
+def image_setting(key: str, env: dict | None = None) -> str:
+    """The image a lab variable names: the shell environment over lab.env, as compose resolves it."""
+    if env is None:
+        env = halab.load_env()
+    return os.environ.get(key) or env.get(key, "")
+
+
 def images_under_test() -> dict:
-    """The exact images the stack runs: the tag names the commit they were built from."""
+    """The exact images the stack runs: the tag names the commit they were built from.
+
+    Compose lets the shell environment override the env file, so an image named there is the one
+    the stack runs and the one recorded. A service run on its own image (SERVICE_IMAGE_OVERRIDES)
+    is recorded under "overrides"."""
     env = halab.load_env()
-    out = {}
-    for role, key in (("controller", "HALAB_CONTROLLER_IMAGE"), ("generator", "HALAB_GENERATOR_IMAGE")):
-        tag = env.get(key, "")
+
+    def inspect(tag: str) -> dict:
         result = halab.run(["docker", "image", "inspect", "--format", "{{.Id}} {{.Created}}", tag], check=False)
         image_id, _, created = result.stdout.strip().partition(" ")
-        out[role] = {"tag": tag, "id": image_id, "created": created}
+        return {"tag": tag, "id": image_id, "created": created}
+
+    out: dict = {}
+    for role, key in (("controller", "HALAB_CONTROLLER_IMAGE"), ("generator", "HALAB_GENERATOR_IMAGE")):
+        out[role] = inspect(image_setting(key, env))
+    overrides = {}
+    for service, key in SERVICE_IMAGE_OVERRIDES.items():
+        if tag := image_setting(key, env):
+            overrides[service] = inspect(tag)
+    out["overrides"] = overrides
     return out
 
 

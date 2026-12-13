@@ -65,6 +65,19 @@ class Run:
         # run to its end, so the outcome, convergence and hygiene checks still have evidence.
         self.failures: list[str] = []
         self.observer: subprocess.Popen | None = None
+        # The images the stack runs (lab.images_under_test), taken once the scenario's preparation
+        # set its overrides and again whenever a scenario sets one (scenarios.set_image_override).
+        self.images_under_test: dict | None = None
+
+    def record_images(self) -> None:
+        """Record the images the stack runs. A failure to read them is recorded on the repetition
+        (images_under_test.error and a runner_error event) instead of aborting it."""
+        try:
+            self.images_under_test = lab.images_under_test()
+        except Exception as err:  # noqa: BLE001 - the repetition must not be lost over its image record
+            detail = f"{type(err).__name__}: {err}"
+            self.images_under_test = {"error": detail}
+            halab.record_event("runner_error", detail=f"images_under_test: {detail}"[:500])
 
     # --- time ---------------------------------------------------------------------
     def elapsed(self) -> float:
@@ -399,13 +412,14 @@ def run_rep(scenario, policy: str, rep: int, seed: int, profile: str, out: Path,
     meta = {
         "scenario": scenario.id, "title": scenario.title, "policy": policy, "rep": rep, "seed": seed,
         "profile": profile, "load": run.profile, "expect": scenario.expectation(policy),
-        "images_under_test": lab.images_under_test(), "tooling_commit": lab.commit(), "tooling_dirty": lab.dirty(),
+        "tooling_commit": lab.commit(), "tooling_dirty": lab.dirty(),
         "tooling_sha256": lab.TOOLING_SHA256,
         "instance": halab.INSTANCE, "started_utc": halab.utc_iso(),
     }
     error = ""
     try:
         scenario.before_up(run)
+        run.record_images()  # after before_up cleared the shell's overrides and the preparation set its own
         try:
             lab.down()
             if scenario.custom_up:
@@ -464,6 +478,9 @@ def run_rep(scenario, policy: str, rep: int, seed: int, profile: str, out: Path,
             run.collect()
         except Exception as err:
             error = error or f"collect failed: {type(err).__name__}: {err}"
+        if run.images_under_test is None:  # before_up failed: record what the environment names
+            run.record_images()
+        meta["images_under_test"] = run.images_under_test
         meta.update({"t0": run.t0, "test_id": run.test_id, "extra_tests": run.extra_tests, "notes": run.notes,
                      "runner_error": error, "finished_utc": halab.utc_iso()})
         (run.dir / "meta.json").write_text(json.dumps(meta, indent=1, sort_keys=True), encoding="utf-8")

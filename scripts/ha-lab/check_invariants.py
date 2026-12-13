@@ -24,8 +24,10 @@ import argparse
 import csv
 import io
 import json
+import re
 import statistics
 import sys
+from datetime import datetime
 from pathlib import Path
 
 LEASE_TTL = 30.0
@@ -113,6 +115,18 @@ class Evidence:
         if watched and isinstance(rows, list):
             for row in rows:
                 if len(row) >= 2 and row[0] == watched:
+                    return row[1]
+        return None
+
+    def run_status(self, test_id: str) -> str | None:
+        """The final status of another run of the repetition: its collected record, else its database row."""
+        for record in self.extra_tests:
+            if record.get("id") == test_id and record.get("status"):
+                return record["status"]
+        rows = self.database.get("tests")
+        if isinstance(rows, list):
+            for row in rows:
+                if len(row) >= 2 and row[0] == test_id:
                     return row[1]
         return None
 
@@ -621,15 +635,78 @@ def parse_report(text: str) -> dict[tuple[str, str, str], str]:
     return rows
 
 
+# Completeness deductions, as pkg/api/archive_report.go (buildRunArchiveCompletenessScoreFromCounts) and
+# archive_source_coverage.go make them. Each finding is exported twice in the report CSV: as a
+# "findings" row titled "Evidence coverage: <dimension label>" with the message as its observed text,
+# and as "completeness_finding,<dimension>,..." rows (keyed by dimension, so two findings of one
+# dimension collapse there). Penalties are not exported; they are matched by message here.
+COVERAGE_TITLE_PREFIX = "Evidence coverage: "
+RUN_ERROR_FINDING_PREFIX = "The run ended with an error, so its evidence may stop short"
+RUN_ERROR_PENALTY = 25.0
+# Deductions inherent to a run that failover cut short, that are not a data-loss signal:
+# - every known generator source was collected, on a best-effort basis (collection after a takeover
+#   cannot require sources the new leader never placed; a source that was not collected is a
+#   different, critical finding);
+# - a script's values that run-evidence redaction could not cover (penalty 0: hidden, not lost).
+FAILOVER_INHERENT_DEDUCTIONS = (
+    ("generator sources", "generator_sources", re.compile(r"All \d+ known generator archive sources were collected on a best-effort basis"), 10.0),
+    ("redaction", "redaction", re.compile(r"Run-evidence redaction of script values was not applied"), 0.0),
+)
+
+
+def coverage_findings(report: dict[tuple[str, str, str], str]) -> list[tuple[str, str]]:
+    """The report's completeness findings as (dimension label, message), from its findings rows."""
+    out = []
+    for (section, key, metric), title in sorted(report.items()):
+        if section == "findings" and metric == "title" and title.startswith(COVERAGE_TITLE_PREFIX):
+            out.append((title[len(COVERAGE_TITLE_PREFIX):], report.get(("findings", key, "observed"), "")))
+    return out
+
+
+def run_error_explains_incomplete(status: str | None, report: dict[tuple[str, str, str], str]) -> bool:
+    """An archive of a run that failover ended in error may score "incomplete".
+
+    The run error alone deducts 25 (75 is needs_review), so "incomplete" always means another
+    deduction. It is accepted only when the run did end FAILED or ABORTED, the report names the run
+    error, every other deduction is one inherent to a cut-short run (FAILOVER_INHERENT_DEDUCTIONS),
+    and the score is exactly 100 less those deductions: an unlisted deduction (a truncated or missing
+    interval archive, a source not collected, dropped telemetry, a missing output) fails it.
+    """
+    if status not in ("FAILED", "ABORTED"):
+        return False
+    try:
+        score = float(report.get(("overview", "", "completeness_score_pct"), "nan"))
+    except ValueError:
+        return False
+    allowed_dimensions = {"archive_writer"} | {dimension for _, dimension, _, _ in FAILOVER_INHERENT_DEDUCTIONS}
+    if any(section == "completeness_finding" and key not in allowed_dimensions for (section, key, _metric) in report):
+        return False
+    run_errors = 0
+    deducted = 0.0
+    for label, message in coverage_findings(report):
+        if label == "run error" and message.startswith(RUN_ERROR_FINDING_PREFIX):
+            run_errors += 1
+            deducted += RUN_ERROR_PENALTY
+            continue
+        for allowed_label, _dimension, pattern, penalty in FAILOVER_INHERENT_DEDUCTIONS:
+            if label == allowed_label and pattern.match(message):
+                deducted += penalty
+                break
+        else:
+            return False
+    return run_errors == 1 and abs(score + deducted - 100.0) < 0.01
+
+
 def i6_result_fidelity(ev: Evidence) -> dict:
     if not ev.expect.get("terminal") or "I6" in ev.expect.get("skip", []):
         return verdict("I6", "Result fidelity", "NA", "no archive expected")
-    reports: list[tuple[str, dict[tuple[str, str, str], str]]] = []
+    # Each report is judged by its own run's final status.
+    reports: list[tuple[str, str | None, dict[tuple[str, str, str], str]]] = []
     if primary_report := parse_report(ev.report_csv):
-        reports.append(("watched", primary_report))
+        reports.append(("watched", ev.final_status(), primary_report))
     for tid, csv_text in sorted(ev.extra_reports.items()):
         if parsed := parse_report(csv_text):
-            reports.append((tid[:8], parsed))
+            reports.append((tid[:8], ev.run_status(tid), parsed))
     if not reports:
         return verdict("I6", "Result fidelity", "INCONCLUSIVE" if ev.final_status() in ("COMPLETE", "COMPLETED") else "NA",
                        "no archive report was available")
@@ -639,8 +716,8 @@ def i6_result_fidelity(ev: Evidence) -> dict:
     bad_completeness: list[str] = []
     completeness = ""
     score = ""
-    first_report = reports[0][1]
-    for label, report in reports:
+    first_report = reports[0][2]
+    for label, run_status, report in reports:
         try:
             archived += int(float(report.get(("metric_populations", "action", "count"), "nan")))
         except ValueError:
@@ -649,8 +726,9 @@ def i6_result_fidelity(ev: Evidence) -> dict:
         if not completeness:
             completeness = comp
             score = report.get(("overview", "", "completeness_score_pct"), "")
-        if comp not in ("complete", "needs_review"):
-            bad_completeness.append(f"{label}={comp or 'unstated'}")
+        if comp not in ("complete", "needs_review") and not (comp == "incomplete" and run_error_explains_incomplete(run_status, report)):
+            # A report whose run's own status is unknown cannot be excused by a run error.
+            bad_completeness.append(f"{label}={comp or 'unstated'}" + ("" if run_status else " (run status unknown)"))
     delta = round(100.0 * (archived - received) / received, 3) if received else None
     ok = delta is not None and abs(delta) <= ARCHIVE_TOLERANCE_PCT and not bad_completeness
     detail = f"archive counts {archived} requests, the target received {received} ({delta}%); completeness {completeness or 'unstated'} {score}"
@@ -787,6 +865,11 @@ def i7_report_truth(ev: Evidence) -> dict:
 
 def i8_side_effects(ev: Evidence) -> dict:
     wanted = ev.expect.get("sinks")
+    # A subscription hears only the events it names: where the scenario allows more than one final
+    # status, the expected calls can depend on which one the run reached.
+    by_status = ev.expect.get("sinks_by_status") or {}
+    if ev.final_status() in by_status:
+        wanted = by_status[ev.final_status()]
     counts: dict[str, int] = {}
     for call in ev.sinks:
         counts[call.get("sink", "other")] = counts.get(call.get("sink", "other"), 0) + 1
@@ -936,6 +1019,90 @@ def i11_health(ev: Evidence) -> dict:
                    readiness_during_outage=readiness, longest_unhealthy_seconds=longest_unhealthy)
 
 
+# The two log lines with which a leader ends its own term to rebind generators whose epoch lapsed
+# (HA-20): an idle release followed by its own reacquisition, or an in-place rotation. Either takes
+# the lease one generation higher under a new owner token of the same replica.
+OWN_TERM_ROTATION_MESSAGES = {
+    "idle execution generation released to recover expired generators": "generation",
+    "execution generation rotated to rebind generators whose epoch lapsed": "previous_generation",
+}
+
+
+_ISO_FRACTION = re.compile(r"\.(\d+)")
+
+
+def _isoformat_for_python(text: str) -> str:
+    """An RFC 3339 time as every supported Python's fromisoformat reads it: "Z" as +00:00 and the
+    fraction as exactly 6 digits (Go and docker write 9; Python before 3.11 reads only 3 or 6)."""
+    text = text.replace("Z", "+00:00")
+    return _ISO_FRACTION.sub(lambda m: "." + m.group(1)[:6].ljust(6, "0"), text, count=1)
+
+
+def log_record_time(record: dict, line: str) -> float | None:
+    """Epoch seconds of a JSON log record: its own "time", else the docker timestamp prefixing the line."""
+    for text in (record.get("time"), line.split(" ", 1)[0]):
+        if not isinstance(text, str) or not text:
+            continue
+        try:
+            return datetime.fromisoformat(_isoformat_for_python(text)).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def own_term_rotations(ev: Evidence, holder: str) -> list[tuple[int, float]]:
+    """The generations `holder` logged ending itself to rebind lapsed generators, with when it did.
+
+    A line whose time cannot be read is left out: it could not be placed against the timeline."""
+    path = ev.logs / f"{holder}.log"
+    ended: list[tuple[int, float]] = []
+    if not path.exists():
+        return ended
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not any(message in line for message in OWN_TERM_ROTATION_MESSAGES):
+            continue
+        start = line.find("{")
+        try:
+            record = json.loads(line[start:]) if start >= 0 else {}
+        except ValueError:
+            continue
+        key = OWN_TERM_ROTATION_MESSAGES.get(record.get("msg", ""))
+        at = log_record_time(record, line)
+        if key and isinstance(record.get(key), int) and at is not None:
+            ended.append((record[key], at))
+    return ended
+
+
+# Slack on both ends of a rotation log line's window: the controller's log clock and the
+# observer's sampling clock are different clocks, and a reading is taken some time after the
+# change it shows. The observer's typical (median) measured clock offset widens it when that is
+# larger, up to ROTATION_LOG_TOLERANCE_CAP: one wild reading must not open the window wide.
+ROTATION_LOG_TOLERANCE = 2.0
+ROTATION_LOG_TOLERANCE_CAP = 5.0
+
+# Own-term rotations I12 accepts after the settle mark by default: one per heal of a cut.
+OWN_TERM_ROTATIONS_ALLOWED = 1
+
+
+def rotation_log_tolerance(ev: Evidence) -> float:
+    offsets = [abs(v) for s in ev.timeline for v in ((s.get("lease") or {}).get("clock_offset"), (s.get("target") or {}).get("clock_offset"))
+               if isinstance(v, (int, float))]
+    if not offsets:
+        return ROTATION_LOG_TOLERANCE
+    return max(ROTATION_LOG_TOLERANCE, min(ROTATION_LOG_TOLERANCE_CAP, statistics.median(offsets)))
+
+
+def first_reading_of_term(ev: Evidence, holder: str | None, generation: int | None) -> float | None:
+    """When the timeline first shows ``holder`` holding lease ``generation`` (any phase of the rep)."""
+    if not holder or generation is None:
+        return None
+    for sample in ev.timeline:
+        lease = sample.get("lease") or {}
+        if lease.get("present") and lease.get("holder") == holder and lease.get("generation") == generation:
+            return sample["t"]
+    return None
+
+
 def i12_convergence(ev: Evidence) -> dict:
     settle = ev.mark_time("settle_begin", last=True)
     if settle is None or not ev.timeline:
@@ -944,7 +1111,11 @@ def i12_convergence(ev: Evidence) -> dict:
     converged_at = None
     leader_after = None
     changes = 0
+    rotations = 0
     generation_after = None
+    holder_after = None
+    rotated_by: dict[str, list[tuple[int, float]]] = {}  # read once per holder
+    tolerance = rotation_log_tolerance(ev)
     for sample in ev.timeline:
         if sample["t"] < settle:
             continue
@@ -956,6 +1127,7 @@ def i12_convergence(ev: Evidence) -> dict:
                 leader_after = leaders[0]
                 if lease.get("present") and (lease.get("holder") == leader_after or ev.expect.get("identity_shared")):
                     generation_after = lease["generation"]  # otherwise taken from the first reading that names this leader
+                    holder_after = lease.get("holder")
             continue
         if len(leaders) == 1 and leaders[0] != leader_after:
             changes += 1
@@ -963,9 +1135,28 @@ def i12_convergence(ev: Evidence) -> dict:
         if lease.get("present") and generation_after is None:
             if lease.get("holder") == leader_after or ev.expect.get("identity_shared"):
                 generation_after = lease["generation"]  # the first reading that names the converged leader
+                holder_after = lease.get("holder")
         elif lease.get("present") and lease["generation"] != generation_after:
-            changes += 1
+            # The leader ending its own term to rebind generators whose epoch lapsed while they were cut
+            # off (HA-20) is recovery, not a change of leadership: the same replica holds the next
+            # generation, and its log names the generation it ended. Anything else is a change.
+            # The log line must fall inside the ended term: after the first reading that shows this
+            # replica holding that generation and before the reading that shows the next one. A line
+            # from another term (or another slot's counter) cannot excuse this change. The release
+            # may be logged a moment before the settle mark, since it reacts to the heal itself.
+            # Both ends allow rotation_log_tolerance for the clocks involved.
+            holder = lease.get("holder")
+            if holder and holder not in rotated_by:
+                rotated_by[holder] = own_term_rotations(ev, holder)
+            term_began = first_reading_of_term(ev, holder, generation_after)
+            if holder and holder == holder_after and lease["generation"] == generation_after + 1 and term_began is not None and \
+                    any(generation == generation_after and term_began - tolerance <= at <= sample["t"] + tolerance
+                        for generation, at in rotated_by[holder]):
+                rotations += 1
+            else:
+                changes += 1
             generation_after = lease["generation"]
+            holder_after = holder
     if converged_at is None:
         return verdict("I12", "Convergence", "FAIL", "no single admitted leader after every fault was healed")
     took = round(converged_at - settle, 1)
@@ -975,6 +1166,13 @@ def i12_convergence(ev: Evidence) -> dict:
         problems.append(f"took {took} s to return to one admitted leader (bound {bound} s)")
     if changes:
         problems.append(f"leadership changed {changes} time(s) in the {watched} s watched after convergence")
+    # One own-term rotation rebinds the generators the heal left lapsed; the term it starts holds
+    # them. Another one after it means the rebind did not hold (a rotation loop), unless the
+    # scenario expects more (expect own_term_rotations_allowed).
+    allowed_rotations = int(ev.expect.get("own_term_rotations_allowed", OWN_TERM_ROTATIONS_ALLOWED))
+    if rotations > allowed_rotations:
+        problems.append(f"the leader ended its own term {rotations} times in the {watched} s watched after convergence "
+                        f"(allowed {allowed_rotations}): the generator rebind did not hold")
     # A fault confined to one replica may cost that replica the lease. A replica the fault never
     # touched must keep a lease it holds: losing it to another replica means the fault spread.
     generations = [s["lease"]["generation"] for s in ev.timeline if (s.get("lease") or {}).get("present")]
@@ -998,7 +1196,8 @@ def i12_convergence(ev: Evidence) -> dict:
                 problems.append(f"{holder}, which the fault never touched, lost the lease it held at generation {generation}; "
                                 f"generation {next_generation} was held by {successor}{unseen}")
     return verdict("I12", "Convergence", "FAIL" if problems else "PASS", "; ".join(problems), convergence_seconds=took,
-                   quiet_seconds_watched=watched, leadership_changes_after=changes, lease_terms=terms)
+                   quiet_seconds_watched=watched, leadership_changes_after=changes, own_term_rotations_after=rotations,
+                   lease_terms=terms)
 
 
 def i13_leader_metrics(ev: Evidence) -> dict:
@@ -1606,6 +1805,14 @@ def check(ev: Evidence) -> dict:
     }
     if ev.meta.get("runner_error"):
         invariants.insert(0, verdict("RUN", "Scenario execution", "FAIL", ev.meta["runner_error"]))
+    known = (ev.meta.get("notes") or {}).get("known_limitation_stale_inventory_409")
+    if known:
+        # Not a pass or a fail: a pre-existing product limitation the scenario recorded instead of
+        # failing on (see scenarios.stale_inventory_refusal). Shown so a PASS does not hide it.
+        latest = max((a.get("seconds_after_links_restored") or 0) for a in known)
+        invariants.append(verdict("KL", "Known limitation", "NA",
+                                  f"{len(known)} start(s) got the known stale-inventory 409 generator_placement_conflict "
+                                  f"within {latest} s of the links returning (open product work)", count=len(known)))
     health = environment_health(ev)
     load = next((i for i in invariants if i["id"] == "I4"), None)
     if load and load["status"] == "FAIL" and load["metrics"].get("low_seconds_near_freeze"):
