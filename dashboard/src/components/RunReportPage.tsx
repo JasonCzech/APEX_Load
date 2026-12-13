@@ -74,6 +74,7 @@ import { ALL_RECORDED_ROWS_LABEL, COLLAPSED_POPULATION_LABELS, collapseTransacti
 import { stageSummaryKey } from './runReport/groupBreakdownModel'
 import RunReportVerdictBanner from './runReport/RunReportVerdictBanner'
 import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/SynchronizedTimeline'
+import PhaseTimeHistogram from './runReport/charts/PhaseTimeHistogram'
 import TimelineHeatmapCard, { type TimelineHeatmapTab } from './runReport/TimelineHeatmapCard'
 import type { LoadImpactCellInspection } from './LoadImpactHeatmap'
 import ReleaseReadinessSummary from './runReport/ReleaseReadinessSummary'
@@ -395,7 +396,7 @@ export default function RunReportPage({
   const completed = isCompletedTestStatus(resolvedStatus)
   const archivedTest = useMemo(() => archiveReadyTest(test, resolvedStatus), [resolvedStatus, test])
   const manifestModel = useExecutionTestManifest(archivedTest)
-  const { archiveSummaryHistory, archiveSummarySampled, archiveSummaryError, archiveSummariesLoading } = useExecutionArchiveSummaryHistory(archivedTest)
+  const { archiveSummaryHistory, archiveSummarySampled, archiveSummaryDownsampled, archiveSummaryError, archiveSummariesLoading } = useExecutionArchiveSummaryHistory(archivedTest)
   const { archiveResourceHistory, archiveResourceError, archiveResourcesLoading } = useExecutionArchiveResourceHistory(archivedTest)
   const [globalScopeGroupsState, setGlobalScopeGroupsState] = useState<{ settledFor: string; groups: string[] }>({ settledFor: '', groups: [] })
   const rawStartedAtMs = Date.parse(test?.started_at || '')
@@ -881,6 +882,16 @@ export default function RunReportPage({
       },
     ),
     [archiveResourceHistory, archiveSummaryHistory, selectionGroups.groups, viewState.vusersMax, viewState.vusersMin],
+  )
+
+  const phaseHistogramHistory = useMemo(
+    () => scopeTimelineHistory(archiveSummaryHistory, {
+      selectedNames: [],
+      selectedGroups: [],
+      vusersMin: viewState.vusersMin,
+      vusersMax: viewState.vusersMax,
+    }),
+    [archiveSummaryHistory, viewState.vusersMax, viewState.vusersMin],
   )
 
   const scopeWindowOrigin = scopeOriginMs ?? itemProjectedHistory.find(point => Number.isFinite(point.timestampMs))?.timestampMs
@@ -2575,6 +2586,21 @@ export default function RunReportPage({
 
             {area === 'Time' && hasArchive && (
               <>
+                <div data-help-topic="phase-time-histogram" data-testid="phase-time-histogram-card">
+                  <PhaseTimeHistogram
+                    key={testId}
+                    history={phaseHistogramHistory}
+                    unfilteredHistory={archiveSummaryHistory}
+                    originMs={scopeOriginMs}
+                    fromMs={viewState.from}
+                    toMs={viewState.to}
+                    sampled={Boolean(archiveSummaryDownsampled)}
+                    timeAxis={timeFormat}
+                    loading={archiveSummariesLoading}
+                    error={archiveSummaryError}
+                  />
+                  <p className="run-report-muted">All transactions: not narrowed by the selected transactions (follows the time window and VUsers filter).</p>
+                </div>
                 {(report?.time_anatomy?.transactions?.length || report?.network_phases?.overall) ? (
                   <div data-report-focus="time-anatomy" data-help-topic="time-anatomy-stack">
                     {frameCard('card.anatomy_stack', <TimeAnatomyStack

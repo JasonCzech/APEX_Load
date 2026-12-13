@@ -4,10 +4,17 @@ import { useTestApi } from '../hooks/api/useTestApi'
 import { MetricsHistoryPoint, ResourceSample, TestSummary } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { ARCHIVE_CHART_MAX_SAMPLES } from './archiveHistorySampling'
-import { mapArchiveResourceSamples } from './testExecutionMetricsModel'
+import { mapArchiveResourceSamples } from './testExecutionArchiveChartModel'
 
 function isTerminalStatus(status?: string): boolean {
   return status === 'COMPLETE' || status === 'FAILED' || status === 'ABORTED'
+}
+
+interface ArchiveResourceState {
+  testID: string
+  samples: ResourceSample[]
+  error: string
+  loading: boolean
 }
 
 export function useExecutionArchiveResourceHistory(test: TestSummary | null): {
@@ -16,9 +23,12 @@ export function useExecutionArchiveResourceHistory(test: TestSummary | null): {
   archiveResourcesLoading: boolean
 } {
   const { getTestArchiveResources } = useTestApi()
-  const [samples, setSamples] = useState<ResourceSample[]>([])
-  const [archiveResourceError, setArchiveResourceError] = useState('')
-  const [archiveResourcesLoading, setArchiveResourcesLoading] = useState(false)
+  const [resourceState, setResourceState] = useState<ArchiveResourceState>({
+    testID: '',
+    samples: [],
+    error: '',
+    loading: false,
+  })
 
   const testID = test?.id || ''
   const testStatus = test?.status
@@ -28,32 +38,34 @@ export function useExecutionArchiveResourceHistory(test: TestSummary | null): {
 
   useEffect(() => {
     if (!shouldLoadResources) {
-      setSamples([])
-      setArchiveResourceError('')
-      setArchiveResourcesLoading(false)
+      setResourceState({ testID: '', samples: [], error: '', loading: false })
       return
     }
 
     let cancelled = false
 
     const loadArchiveResources = async () => {
-      setArchiveResourcesLoading(true)
-      setArchiveResourceError('')
+      setResourceState(current => ({
+        testID,
+        samples: current.testID === testID ? current.samples : [],
+        error: '',
+        loading: true,
+      }))
       try {
         const response = await getTestArchiveResources(testID, { sample_limit: ARCHIVE_CHART_MAX_SAMPLES })
         const loaded = response.resources || []
 
         if (!cancelled) {
-          setSamples(loaded)
+          setResourceState({ testID, samples: loaded, error: '', loading: false })
         }
       } catch (error: unknown) {
         if (!cancelled) {
-          setSamples([])
-          setArchiveResourceError(getErrorMessage(error, 'Unable to load archive resource samples'))
-        }
-      } finally {
-        if (!cancelled) {
-          setArchiveResourcesLoading(false)
+          setResourceState({
+            testID,
+            samples: [],
+            error: getErrorMessage(error, 'Unable to load archive resource samples'),
+            loading: false,
+          })
         }
       }
     }
@@ -65,11 +77,15 @@ export function useExecutionArchiveResourceHistory(test: TestSummary | null): {
     }
   }, [archiveCompletedAt, getTestArchiveResources, resourceSampleCount, shouldLoadResources, testID])
 
-  const archiveResourceHistory = useMemo(() => mapArchiveResourceSamples(samples), [samples])
+  const stateMatchesTest = shouldLoadResources && resourceState.testID === testID
+  const archiveResourceHistory = useMemo(
+    () => mapArchiveResourceSamples(stateMatchesTest ? resourceState.samples : []),
+    [stateMatchesTest, resourceState.samples],
+  )
 
   return {
     archiveResourceHistory,
-    archiveResourceError,
-    archiveResourcesLoading,
+    archiveResourceError: stateMatchesTest ? resourceState.error : '',
+    archiveResourcesLoading: shouldLoadResources && (!stateMatchesTest || resourceState.loading),
   }
 }

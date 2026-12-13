@@ -11,6 +11,7 @@ import (
 	"time"
 
 	pb "github.com/jasonczech/apexload/api/proto"
+	"github.com/jasonczech/apexload/pkg/engine"
 )
 
 // archivePhaseGoldenRow is the HTTP window's archived row, minus its duration
@@ -147,11 +148,36 @@ func TestGeneratorArchiveIntervalSummaryRecordsNetworkPhases(t *testing.T) {
 		}
 	}
 
+	// The window's mergeable phase sketches are staged beside the averages so
+	// the controller can derive fleet percentiles; they survive the JSON
+	// round trip, and a window without them (an older peer) stages none.
+	rawSketches, ok := http["phase_sketches"]
+	if !ok {
+		t.Fatalf("HTTP window staged no phase_sketches: %v", http)
+	}
+	encoded, err := json.Marshal(rawSketches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged engine.PhaseSketches
+	if err := json.Unmarshal(encoded, &staged); err != nil {
+		t.Fatalf("staged phase_sketches do not decode: %v", err)
+	}
+	percentiles := staged.Percentiles()
+	for phase, samples := range map[string]int64{engine.PhaseDNS: 1, engine.PhaseConnect: 3, engine.PhaseTLS: 2, engine.PhaseServer: 2, engine.PhaseDownload: 2} {
+		if got := percentiles.Phase(phase); got == nil || got.Samples != samples {
+			t.Fatalf("staged %s percentiles = %+v, want %d samples", phase, got, samples)
+		}
+	}
+	if _, ok := older["phase_sketches"]; ok {
+		t.Fatalf("row without sketches invented phase_sketches: %v", older)
+	}
+
 	golden := map[string]any{}
 	for key, value := range http {
 		// The distributions are bulky and covered elsewhere; the timestamp is
 		// written in the machine's zone.
-		if key != "duration_digest" && key != "duration_sketch" && key != "timestamp" {
+		if key != "duration_digest" && key != "duration_sketch" && key != "phase_sketches" && key != "timestamp" {
 			golden[key] = value
 		}
 	}
@@ -272,5 +298,39 @@ func TestArchiveJSONEqual(t *testing.T) {
 				t.Fatalf("archiveJSONEqual() = %v, want %v", got, tc.ok)
 			}
 		})
+	}
+}
+
+func TestGeneratorParquetSummariesKeepNetworkPhases(t *testing.T) {
+	server := 55.0
+	snap := engine.NewDurationSketch().Snapshot()
+	sketches := &engine.PhaseSketches{Server: &snap}
+	observed := &engine.PhaseObservations{Connect: 2}
+	rows := toParquetSummaries([]archiveIntervalSummary{
+		{
+			Timestamp:     time.Date(2026, time.November, 10, 9, 0, 0, 0, time.UTC),
+			AvgConnectMs:  4.5,
+			AvgTTFBMs:     60,
+			PhaseObserved: observed,
+			AvgServerMs:   &server,
+			PhaseSketches: sketches,
+		},
+		{
+			Timestamp:     time.Date(2026, time.November, 10, 9, 0, 1, 0, time.UTC),
+			AvgResponseMs: 30,
+		},
+	})
+	if len(rows) != 2 {
+		t.Fatalf("toParquetSummaries = %d, want 2", len(rows))
+	}
+	if rows[1].NetworkPhasesJSON != "" {
+		t.Fatalf("bare interval invented network_phases_json: %s", rows[1].NetworkPhasesJSON)
+	}
+	var decoded parquetGeneratorNetworkPhases
+	if err := json.Unmarshal([]byte(rows[0].NetworkPhasesJSON), &decoded); err != nil {
+		t.Fatalf("unmarshal network_phases_json: %v", err)
+	}
+	if decoded.AvgConnectMs != 4.5 || decoded.AvgServerMs == nil || *decoded.AvgServerMs != 55 || decoded.PhaseObserved == nil || decoded.PhaseObserved.Connect != 2 || decoded.PhaseSketches == nil {
+		t.Fatalf("decoded generator network_phases_json = %+v", decoded)
 	}
 }

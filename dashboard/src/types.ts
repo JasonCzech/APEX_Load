@@ -1893,6 +1893,10 @@ export interface IntervalSummaryRecord {
   error_pct: number
   total_transactions: number
   total_errors: number
+  /** Single-interval transaction attempts (successes + errors), when recorded. */
+  interval_attempts?: number
+  /** How this interval's percentiles were obtained (set on distributed/filtered rows). */
+  percentile_quality?: string
   /** How many seconds the interval's counts cover, ending at `timestamp` (absent on older archives). */
   sample_window_seconds?: number
   sla_eligible?: number
@@ -1913,6 +1917,8 @@ export interface IntervalSummaryRecord {
   phase_observed?: PhaseObservations
   avg_server_ms?: number
   avg_no_response_ms?: number
+  /** Per-phase percentiles of the interval; absent when not recorded (older archives, filtered rows). */
+  phase_percentiles?: PhasePercentileSet
   groups?: Record<string, GroupLiveMetrics>
   transactions?: Record<string, IntervalTransactionMetrics>
   browser?: BrowserLiveMetrics
@@ -3971,6 +3977,29 @@ export interface MetricsHistoryPoint {
   txDownloadMs?: number
   /** Time after setup of samples that never got a first byte. */
   txNoResponseMs?: number
+  /** Per-interval transaction attempts (successes + errors), when known. */
+  intervalAttempts?: number
+  /** Per-phase percentiles of the interval, ms (txDnsP50Ms … txDownloadP99Ms); absent when not recorded. */
+  txDnsP50Ms?: number
+  txDnsP90Ms?: number
+  txDnsP95Ms?: number
+  txDnsP99Ms?: number
+  txConnectP50Ms?: number
+  txConnectP90Ms?: number
+  txConnectP95Ms?: number
+  txConnectP99Ms?: number
+  txTlsP50Ms?: number
+  txTlsP90Ms?: number
+  txTlsP95Ms?: number
+  txTlsP99Ms?: number
+  txServerP50Ms?: number
+  txServerP90Ms?: number
+  txServerP95Ms?: number
+  txServerP99Ms?: number
+  txDownloadP50Ms?: number
+  txDownloadP90Ms?: number
+  txDownloadP95Ms?: number
+  txDownloadP99Ms?: number
   // Error taxonomy counts per interval
   errTimeout?: number
   errConnection?: number

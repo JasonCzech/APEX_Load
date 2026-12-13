@@ -563,35 +563,40 @@ type ResourceSample struct {
 }
 
 type IntervalSummaryRecord struct {
-	LLM                      *LiveLLMMetrics                       `json:"llm,omitempty"`
-	JavaHTTP                 *protocol.JavaHTTPActions             `json:"java_http,omitempty"`
-	BrowserDocuments         *protocol.BrowserDocumentSummary      `json:"browser_documents,omitempty"`
-	MessagingProgress        *protocol.MessagingProgressSnapshot   `json:"messaging_progress,omitempty"`
-	Messaging                map[string]*protocol.MessagingSummary `json:"messaging,omitempty"`
-	ObservationState         string                                `json:"observation_state,omitempty"`
-	CompletedIterations      int64                                 `json:"completed_iterations,omitempty"`
-	Timestamp                time.Time                             `json:"timestamp"`
-	TestID                   string                                `json:"test_id"`
-	TestName                 string                                `json:"test_name"`
-	ActiveVUsers             int64                                 `json:"active_vusers"`
-	TPS                      float64                               `json:"tps"`
-	TargetTPS                float64                               `json:"target_tps,omitempty"`
-	ThroughputGapPct         float64                               `json:"throughput_gap_pct,omitempty"`
-	ThroughputTargetMissed   bool                                  `json:"throughput_target_missed,omitempty"`
-	AvgResponseMs            float64                               `json:"avg_response_ms"`
-	ErrorPct                 float64                               `json:"error_pct"`
-	TotalTx                  int64                                 `json:"total_transactions"`
-	TotalErrors              int64                                 `json:"total_errors"`
-	SLAEligible              *int64                                `json:"sla_eligible,omitempty"`
-	SLAMissed                *int64                                `json:"sla_missed,omitempty"`
-	P50Ms                    float64                               `json:"p50_ms"`
-	P90Ms                    float64                               `json:"p90_ms"`
-	P95Ms                    float64                               `json:"p95_ms"`
-	P99Ms                    float64                               `json:"p99_ms"`
-	LoadLevels               []ActiveLoadLevel                     `json:"load_levels,omitempty"`
-	ActiveRuntimeSeconds     *float64                              `json:"active_runtime_seconds,omitempty"`
-	SampleWindowSeconds      float64                               `json:"sample_window_seconds,omitempty"`
-	LoadLevelDurationDigests map[string]*engine.TDigestSnapshot    `json:"load_level_duration_digests,omitempty"`
+	LLM                    *LiveLLMMetrics                       `json:"llm,omitempty"`
+	JavaHTTP               *protocol.JavaHTTPActions             `json:"java_http,omitempty"`
+	BrowserDocuments       *protocol.BrowserDocumentSummary      `json:"browser_documents,omitempty"`
+	MessagingProgress      *protocol.MessagingProgressSnapshot   `json:"messaging_progress,omitempty"`
+	Messaging              map[string]*protocol.MessagingSummary `json:"messaging,omitempty"`
+	ObservationState       string                                `json:"observation_state,omitempty"`
+	CompletedIterations    int64                                 `json:"completed_iterations,omitempty"`
+	Timestamp              time.Time                             `json:"timestamp"`
+	TestID                 string                                `json:"test_id"`
+	TestName               string                                `json:"test_name"`
+	ActiveVUsers           int64                                 `json:"active_vusers"`
+	TPS                    float64                               `json:"tps"`
+	TargetTPS              float64                               `json:"target_tps,omitempty"`
+	ThroughputGapPct       float64                               `json:"throughput_gap_pct,omitempty"`
+	ThroughputTargetMissed bool                                  `json:"throughput_target_missed,omitempty"`
+	AvgResponseMs          float64                               `json:"avg_response_ms"`
+	ErrorPct               float64                               `json:"error_pct"`
+	TotalTx                int64                                 `json:"total_transactions"`
+	TotalErrors            int64                                 `json:"total_errors"`
+	// IntervalAttempts is this single interval window's attempted
+	// transactions (successes + errors), regardless of whether TotalTx /
+	// TotalErrors are window-scoped (local runs) or cumulative (distributed).
+	// Pointer so a measured zero interval differs from a legacy row without it.
+	IntervalAttempts         *int64                             `json:"interval_attempts,omitempty"`
+	SLAEligible              *int64                             `json:"sla_eligible,omitempty"`
+	SLAMissed                *int64                             `json:"sla_missed,omitempty"`
+	P50Ms                    float64                            `json:"p50_ms"`
+	P90Ms                    float64                            `json:"p90_ms"`
+	P95Ms                    float64                            `json:"p95_ms"`
+	P99Ms                    float64                            `json:"p99_ms"`
+	LoadLevels               []ActiveLoadLevel                  `json:"load_levels,omitempty"`
+	ActiveRuntimeSeconds     *float64                           `json:"active_runtime_seconds,omitempty"`
+	SampleWindowSeconds      float64                            `json:"sample_window_seconds,omitempty"`
+	LoadLevelDurationDigests map[string]*engine.TDigestSnapshot `json:"load_level_duration_digests,omitempty"`
 	// DurationDigest is an optional generator-archive staging field. Distributed
 	// finalization consumes it into fleet scalar percentiles; controller archives
 	// keep the existing scalar reporting contract.
@@ -615,6 +620,16 @@ type IntervalSummaryRecord struct {
 	PhaseObserved   *engine.PhaseObservations `json:"phase_observed,omitempty"`
 	AvgServerMs     *float64                  `json:"avg_server_ms,omitempty"`
 	AvgNoResponseMs *float64                  `json:"avg_no_response_ms,omitempty"`
+	// PhasePercentiles are the per-phase percentiles (DNS, connect, TLS,
+	// server, download; over the samples that spent time in each phase) of
+	// this interval. Absent means unknown, never zero: an archive written
+	// before they were recorded, a generator that sent no sketches, or a
+	// group/action-filtered row.
+	PhasePercentiles *engine.PhasePercentileSet `json:"phase_percentiles,omitempty"`
+	// PhaseSketches is a generator-archive staging field: the window's
+	// mergeable per-phase sketches, from which distributed finalization
+	// derives the fleet PhasePercentiles. Controller archives never keep it.
+	PhaseSketches *engine.PhaseSketches `json:"phase_sketches,omitempty"`
 	// PercentileQuality identifies how the interval percentile distribution was
 	// obtained. It is empty for legacy/local rows, "source_generator" for an
 	// unmerged generator row, "merged_sketch" when generator sketches were

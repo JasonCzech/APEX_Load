@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 
 	"github.com/xitongsys/parquet-go/parquet"
@@ -140,6 +141,7 @@ type parquetIntervalSummary struct {
 	ErrorPct               float64 `parquet:"name=error_pct, type=DOUBLE"`
 	TotalTx                int64   `parquet:"name=total_transactions, type=INT64"`
 	TotalErrors            int64   `parquet:"name=total_errors, type=INT64"`
+	IntervalAttempts       *int64  `parquet:"name=interval_attempts, type=INT64, repetitiontype=OPTIONAL"`
 	P50Ms                  float64 `parquet:"name=p50_ms, type=DOUBLE"`
 	P90Ms                  float64 `parquet:"name=p90_ms, type=DOUBLE"`
 	P95Ms                  float64 `parquet:"name=p95_ms, type=DOUBLE"`
@@ -155,6 +157,7 @@ type parquetIntervalSummary struct {
 	BrowserDeviceJSON      string  `parquet:"name=browser_by_device_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	TelemetryJSON          string  `parquet:"name=telemetry_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	TelemetryStatusJSON    string  `parquet:"name=telemetry_status_json, type=BYTE_ARRAY, convertedtype=UTF8"`
+	NetworkPhasesJSON      string  `parquet:"name=network_phases_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 }
 
 func writeArchiveParquetFiles(rootDir string, manifest *RunArchiveManifest, budgets ...*archiveOutputBudget) error {
@@ -426,6 +429,7 @@ func toParquetSummaries(items []IntervalSummaryRecord) []parquetIntervalSummary 
 			ErrorPct:               item.ErrorPct,
 			TotalTx:                item.TotalTx,
 			TotalErrors:            item.TotalErrors,
+			IntervalAttempts:       cloneInt64Ptr(item.IntervalAttempts),
 			P50Ms:                  item.P50Ms,
 			P90Ms:                  item.P90Ms,
 			P95Ms:                  item.P95Ms,
@@ -442,9 +446,39 @@ func toParquetSummaries(items []IntervalSummaryRecord) []parquetIntervalSummary 
 			BrowserDeviceJSON:      mustJSON(item.BrowserByDevice),
 			TelemetryJSON:          mustJSON(item.Telemetry),
 			TelemetryStatusJSON:    mustJSON(item.TelemetryStatus),
+			NetworkPhasesJSON:      parquetControllerNetworkPhasesJSON(item),
 		})
 	}
 	return rows
+}
+
+type parquetControllerNetworkPhases struct {
+	AvgDNSMs         float64                    `json:"avg_dns_ms,omitempty"`
+	AvgConnectMs     float64                    `json:"avg_connect_ms,omitempty"`
+	AvgTLSMs         float64                    `json:"avg_tls_ms,omitempty"`
+	AvgTTFBMs        float64                    `json:"avg_ttfb_ms,omitempty"`
+	AvgWaitMs        float64                    `json:"avg_wait_ms,omitempty"`
+	PhaseObserved    *engine.PhaseObservations  `json:"phase_observed,omitempty"`
+	AvgServerMs      *float64                   `json:"avg_server_ms,omitempty"`
+	AvgNoResponseMs  *float64                   `json:"avg_no_response_ms,omitempty"`
+	PhasePercentiles *engine.PhasePercentileSet `json:"phase_percentiles,omitempty"`
+}
+
+func parquetControllerNetworkPhasesJSON(item IntervalSummaryRecord) string {
+	if !archiveIntervalHasPhases(item) {
+		return ""
+	}
+	return mustJSON(parquetControllerNetworkPhases{
+		AvgDNSMs:         item.AvgDNSMs,
+		AvgConnectMs:     item.AvgConnectMs,
+		AvgTLSMs:         item.AvgTLSMs,
+		AvgTTFBMs:        item.AvgTTFBMs,
+		AvgWaitMs:        item.AvgWaitMs,
+		PhaseObserved:    item.PhaseObserved,
+		AvgServerMs:      item.AvgServerMs,
+		AvgNoResponseMs:  item.AvgNoResponseMs,
+		PhasePercentiles: item.PhasePercentiles,
+	})
 }
 
 func mustJSON(value any) string {

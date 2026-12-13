@@ -316,6 +316,9 @@ type IntervalNetworkPhasesRecord struct {
 	AvgServerMs     *float64        `json:"avg_server_ms,omitempty"`
 	AvgNoResponseMs *float64        `json:"avg_no_response_ms,omitempty"`
 	PhaseObserved   json.RawMessage `json:"phase_observed,omitempty"`
+	// PhasePercentiles is the engine's per-phase percentile set, kept
+	// verbatim. Absent means unknown, never zero.
+	PhasePercentiles json.RawMessage `json:"phase_percentiles,omitempty"`
 }
 
 // IntervalTransactionRecord is the bounded, chart-focused transaction

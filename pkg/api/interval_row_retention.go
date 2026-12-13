@@ -515,6 +515,7 @@ type archiveHistoryRow struct {
 	AvgTTFBMs           float64                                `json:"avg_ttfb_ms,omitempty"`
 	AvgWaitMs           float64                                `json:"avg_wait_ms,omitempty"`
 	PhaseObserved       *engine.PhaseObservations              `json:"phase_observed,omitempty"`
+	PhasePercentiles    *engine.PhasePercentileSet             `json:"phase_percentiles,omitempty"`
 	AvgServerMs         *float64                               `json:"avg_server_ms,omitempty"`
 	AvgNoResponseMs     *float64                               `json:"avg_no_response_ms,omitempty"`
 	Transactions        map[string]*IntervalTransactionMetrics `json:"transactions,omitempty"`
@@ -628,6 +629,7 @@ func archiveHistoryRowToLiveMetrics(row *archiveHistoryRow) *LiveMetrics {
 		AvgTTFBMs:           row.AvgTTFBMs,
 		AvgWaitMs:           row.AvgWaitMs,
 		PhaseObserved:       row.PhaseObserved,
+		PhasePercentiles:    row.PhasePercentiles,
 		AvgServerMs:         row.AvgServerMs,
 		AvgNoResponseMs:     row.AvgNoResponseMs,
 		SampleWindowSeconds: row.SampleWindowSeconds,

@@ -1912,6 +1912,22 @@ describe('RunReportPage', () => {
       expect(container.querySelector('[data-testid="heatmap-selection-chip"]')).toBeNull()
     })
 
+    it('puts the response-time-by-component card first on Where time goes, whole run', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      mocks.archiveModel.hasArchive = true
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const card = container.querySelector('[data-testid="phase-time-histogram-card"]')!
+      expect(card).not.toBeNull()
+      expect(card.getAttribute('data-help-topic')).toBe('phase-time-histogram')
+      expect(card.textContent).toContain('not narrowed by the selected transactions')
+      const panel = container.querySelector('[role="tabpanel"]:not([hidden])')!
+      expect(panel.contains(card)).toBe(true)
+      // First on the tab: nothing from this section precedes it.
+      const earlier = Array.from(panel.querySelectorAll('[data-help-topic]')).filter(element => !card.contains(element) && Boolean(element.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING))
+      expect(earlier.map(element => element.getAttribute('data-help-topic'))).toEqual([])
+    })
+
     it('lands every insight link on a real element', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       const insights = [

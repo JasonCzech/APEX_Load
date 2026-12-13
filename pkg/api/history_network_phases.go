@@ -22,6 +22,13 @@ func applyIntervalNetworkPhases(live *LiveMetrics, record *storage.IntervalNetwo
 	live.AvgTLSMs = record.AvgTLSMs
 	live.AvgTTFBMs = record.AvgTTFBMs
 	live.AvgWaitMs = record.AvgWaitMs
+	// Percentiles stand alone: an unreadable blob leaves them unknown.
+	if len(record.PhasePercentiles) > 0 {
+		var percentiles engine.PhasePercentileSet
+		if err := json.Unmarshal(record.PhasePercentiles, &percentiles); err == nil {
+			live.PhasePercentiles = &percentiles
+		}
+	}
 	if len(record.PhaseObserved) == 0 {
 		return
 	}

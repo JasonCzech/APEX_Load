@@ -19,6 +19,7 @@ import (
 type archiveIntervalPhaseMerge struct {
 	dnsSum, connectSum, tlsSum, ttfbSum, waitSum float64
 	observed                                     engine.PhaseObservationMerge
+	sketches                                     engine.PhaseSketchMerge
 	present, missing                             bool
 }
 
@@ -38,6 +39,13 @@ func (m *archiveIntervalPhaseMerge) add(record IntervalSummaryRecord, attempts i
 	m.ttfbSum += record.AvgTTFBMs * count
 	m.waitSum += record.AvgWaitMs * count
 	m.observed.Add(record.PhaseObserved, attempts)
+	// Sketches the observation counts do not vouch for are unknown, so one
+	// such row leaves the fleet percentiles absent (never a partial merge).
+	sketches := record.PhaseSketches
+	if !sketches.ConsistentWith(record.PhaseObserved, attempts) {
+		sketches = nil
+	}
+	m.sketches.Add(sketches, attempts)
 }
 
 // apply sets the merged phases on the fleet row. avgResponseMs must already
@@ -53,6 +61,7 @@ func (m *archiveIntervalPhaseMerge) apply(aggregate *IntervalSummaryRecord, atte
 	aggregate.AvgTLSMs = m.tlsSum / divisor
 	aggregate.AvgTTFBMs = m.ttfbSum / divisor
 	aggregate.PhaseObserved = m.observed.Result()
+	aggregate.PhasePercentiles = m.sketches.Result().Percentiles()
 	var download float64
 	var ok bool
 	aggregate.AvgServerMs, aggregate.AvgNoResponseMs, download, ok = phaseSplitFields(aggregate.PhaseObserved, attempts, aggregate.AvgResponseMs, aggregate.AvgDNSMs, aggregate.AvgConnectMs, aggregate.AvgTLSMs, aggregate.AvgTTFBMs)
@@ -72,7 +81,8 @@ func (m *archiveIntervalPhaseMerge) apply(aggregate *IntervalSummaryRecord, atte
 // any network-phase data.
 func archiveIntervalHasPhases(record IntervalSummaryRecord) bool {
 	return record.AvgDNSMs != 0 || record.AvgConnectMs != 0 || record.AvgTLSMs != 0 || record.AvgTTFBMs != 0 || record.AvgWaitMs != 0 ||
-		record.PhaseObserved != nil || record.AvgServerMs != nil || record.AvgNoResponseMs != nil
+		record.PhaseObserved != nil || record.PhasePercentiles != nil || record.PhaseSketches != nil ||
+		record.AvgServerMs != nil || record.AvgNoResponseMs != nil
 }
 
 // archiveRawPhaseSums accumulates the network phases of raw transaction
@@ -81,6 +91,7 @@ func archiveIntervalHasPhases(record IntervalSummaryRecord) bool {
 type archiveRawPhaseSums struct {
 	dnsMs, connectMs, tlsMs, ttfbMs float64
 	observed                        engine.PhaseObservations
+	sketches                        engine.PhaseSketchRecorder
 }
 
 func (s *archiveRawPhaseSums) observe(transaction TransactionEvent) {
@@ -89,6 +100,7 @@ func (s *archiveRawPhaseSums) observe(transaction TransactionEvent) {
 	s.tlsMs += transaction.TLSMs
 	s.ttfbMs += transaction.TTFBMs
 	s.observed.ObserveMs(transaction.DNSMs, transaction.ConnectMs, transaction.TLSMs, transaction.TTFBMs, transaction.DurationMs)
+	s.sketches.ObserveMs(transaction.DNSMs, transaction.ConnectMs, transaction.TLSMs, transaction.TTFBMs, transaction.DurationMs)
 }
 
 func (s *archiveRawPhaseSums) add(other archiveRawPhaseSums) {
@@ -97,6 +109,7 @@ func (s *archiveRawPhaseSums) add(other archiveRawPhaseSums) {
 	s.tlsMs += other.tlsMs
 	s.ttfbMs += other.ttfbMs
 	s.observed.Add(other.observed)
+	s.sketches.Merge(&other.sketches)
 }
 
 // archiveFleetPhaseCoverage says, for a whole distributed archive, whether
@@ -157,6 +170,7 @@ func (s *archiveRawPhaseSums) applyExact(record *IntervalSummaryRecord, attempts
 	}
 	record.AvgDNSMs, record.AvgConnectMs, record.AvgTLSMs, record.AvgTTFBMs, record.AvgWaitMs = 0, 0, 0, 0, 0
 	record.PhaseObserved, record.AvgServerMs, record.AvgNoResponseMs = nil, nil, nil
+	record.PhasePercentiles, record.PhaseSketches = nil, nil
 	reported := coverage.observed
 	if !coverage.phases || attempts <= 0 {
 		return
@@ -170,6 +184,9 @@ func (s *archiveRawPhaseSums) applyExact(record *IntervalSummaryRecord, attempts
 		// The raw events carry every timing the observations are built from.
 		observed := s.observed
 		record.PhaseObserved = &observed
+		// The same raw timings the observation counts are built from, so
+		// each sketch holds exactly the samples the counts say.
+		record.PhasePercentiles = s.sketches.Snapshot().Percentiles()
 	}
 	var download float64
 	var ok bool

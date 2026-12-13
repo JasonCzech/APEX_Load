@@ -2741,6 +2741,8 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 		}
 		aggregate.TotalTx = cumulativeTx
 		aggregate.TotalErrors = cumulativeErrors
+		intervalAttempts := attempts
+		aggregate.IntervalAttempts = &intervalAttempts
 		if attempts > 0 {
 			aggregate.AvgResponseMs = weightedResponse / float64(attempts)
 			aggregate.ErrorPct = float64(bucketErrors) / float64(bucketTx+bucketErrors) * 100
@@ -3611,6 +3613,8 @@ func writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPa
 			record.TotalErrors = exactCumulativeErrors
 			record.TPS = float64(interval.successes) / windowSeconds
 			attempts := interval.successes + interval.errors
+			intervalAttempts := attempts
+			record.IntervalAttempts = &intervalAttempts
 			if attempts > 0 {
 				record.AvgResponseMs = interval.totalDurationMs / float64(attempts)
 				record.ErrorPct = float64(interval.errors) / float64(attempts) * 100

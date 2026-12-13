@@ -4121,14 +4121,15 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 		Telemetry           *telemetryEnvelope                    `json:"telemetry,omitempty"`
 		// The fleet phase fields are pointers so a sample that carries none
 		// stores no phase record (read back as unknown) instead of zeros.
-		AvgDNSMs        *float64        `json:"avg_dns_ms,omitempty"`
-		AvgConnectMs    *float64        `json:"avg_connect_ms,omitempty"`
-		AvgTLSMs        *float64        `json:"avg_tls_ms,omitempty"`
-		AvgTTFBMs       *float64        `json:"avg_ttfb_ms,omitempty"`
-		AvgWaitMs       *float64        `json:"avg_wait_ms,omitempty"`
-		AvgServerMs     *float64        `json:"avg_server_ms,omitempty"`
-		AvgNoResponseMs *float64        `json:"avg_no_response_ms,omitempty"`
-		PhaseObserved   json.RawMessage `json:"phase_observed,omitempty"`
+		AvgDNSMs         *float64        `json:"avg_dns_ms,omitempty"`
+		AvgConnectMs     *float64        `json:"avg_connect_ms,omitempty"`
+		AvgTLSMs         *float64        `json:"avg_tls_ms,omitempty"`
+		AvgTTFBMs        *float64        `json:"avg_ttfb_ms,omitempty"`
+		AvgWaitMs        *float64        `json:"avg_wait_ms,omitempty"`
+		AvgServerMs      *float64        `json:"avg_server_ms,omitempty"`
+		AvgNoResponseMs  *float64        `json:"avg_no_response_ms,omitempty"`
+		PhaseObserved    json.RawMessage `json:"phase_observed,omitempty"`
+		PhasePercentiles json.RawMessage `json:"phase_percentiles,omitempty"`
 	}
 
 	payload, err := json.Marshal(metrics)
@@ -4215,7 +4216,7 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 		record.SLAEligible = &eligible
 		record.SLAMissed = &missed
 	}
-	record.NetworkPhases = intervalNetworkPhasesRecord(summary.AvgDNSMs, summary.AvgConnectMs, summary.AvgTLSMs, summary.AvgTTFBMs, summary.AvgWaitMs, summary.AvgServerMs, summary.AvgNoResponseMs, summary.PhaseObserved)
+	record.NetworkPhases = intervalNetworkPhasesRecord(summary.AvgDNSMs, summary.AvgConnectMs, summary.AvgTLSMs, summary.AvgTTFBMs, summary.AvgWaitMs, summary.AvgServerMs, summary.AvgNoResponseMs, summary.PhaseObserved, summary.PhasePercentiles)
 	if record.Timestamp.IsZero() {
 		record.Timestamp = timestamp
 	}
@@ -4241,12 +4242,16 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 // or nil when the sample carries no phase field at all. A present record
 // stores an absent average as 0: the live JSON omits a zero average, so within
 // a sample that has phases, absent means zero.
-func intervalNetworkPhasesRecord(dns, connect, tls, ttfb, wait, server, noResponse *float64, observed json.RawMessage) *IntervalNetworkPhasesRecord {
+func intervalNetworkPhasesRecord(dns, connect, tls, ttfb, wait, server, noResponse *float64, observed, percentiles json.RawMessage) *IntervalNetworkPhasesRecord {
 	trimmed := strings.TrimSpace(string(observed))
 	if trimmed == "null" {
 		trimmed = ""
 	}
-	if dns == nil && connect == nil && tls == nil && ttfb == nil && wait == nil && server == nil && noResponse == nil && trimmed == "" {
+	trimmedPercentiles := strings.TrimSpace(string(percentiles))
+	if trimmedPercentiles == "null" {
+		trimmedPercentiles = ""
+	}
+	if dns == nil && connect == nil && tls == nil && ttfb == nil && wait == nil && server == nil && noResponse == nil && trimmed == "" && trimmedPercentiles == "" {
 		return nil
 	}
 	value := func(v *float64) float64 {
@@ -4273,6 +4278,9 @@ func intervalNetworkPhasesRecord(dns, connect, tls, ttfb, wait, server, noRespon
 	}
 	if trimmed != "" {
 		record.PhaseObserved = json.RawMessage(trimmed)
+	}
+	if trimmedPercentiles != "" {
+		record.PhasePercentiles = json.RawMessage(trimmedPercentiles)
 	}
 	return record
 }
@@ -4374,16 +4382,17 @@ func mergeIntervalSummaryTransaction(destination map[string]*IntervalTransaction
 }
 
 type storedIntervalNetworkPhasesEnvelope struct {
-	AvgDNSMs        *float64        `json:"avg_dns_ms,omitempty"`
-	AvgConnectMs    *float64        `json:"avg_connect_ms,omitempty"`
-	AvgTLSMs        *float64        `json:"avg_tls_ms,omitempty"`
-	AvgTTFBMs       *float64        `json:"avg_ttfb_ms,omitempty"`
-	AvgWaitMs       *float64        `json:"avg_wait_ms,omitempty"`
-	AvgServerMs     *float64        `json:"avg_server_ms,omitempty"`
-	AvgNoResponseMs *float64        `json:"avg_no_response_ms,omitempty"`
-	PhaseObserved   json.RawMessage `json:"phase_observed,omitempty"`
-	SLAEligible     *int64          `json:"sla_eligible,omitempty"`
-	SLAMissed       *int64          `json:"sla_missed,omitempty"`
+	AvgDNSMs         *float64        `json:"avg_dns_ms,omitempty"`
+	AvgConnectMs     *float64        `json:"avg_connect_ms,omitempty"`
+	AvgTLSMs         *float64        `json:"avg_tls_ms,omitempty"`
+	AvgTTFBMs        *float64        `json:"avg_ttfb_ms,omitempty"`
+	AvgWaitMs        *float64        `json:"avg_wait_ms,omitempty"`
+	AvgServerMs      *float64        `json:"avg_server_ms,omitempty"`
+	AvgNoResponseMs  *float64        `json:"avg_no_response_ms,omitempty"`
+	PhaseObserved    json.RawMessage `json:"phase_observed,omitempty"`
+	PhasePercentiles json.RawMessage `json:"phase_percentiles,omitempty"`
+	SLAEligible      *int64          `json:"sla_eligible,omitempty"`
+	SLAMissed        *int64          `json:"sla_missed,omitempty"`
 }
 
 func marshalIntervalNetworkPhasesAndSLA(phases *IntervalNetworkPhasesRecord, slaEligible, slaMissed *int64) (any, error) {
@@ -4402,6 +4411,7 @@ func marshalIntervalNetworkPhasesAndSLA(phases *IntervalNetworkPhasesRecord, sla
 		env.AvgServerMs = phases.AvgServerMs
 		env.AvgNoResponseMs = phases.AvgNoResponseMs
 		env.PhaseObserved = phases.PhaseObserved
+		env.PhasePercentiles = phases.PhasePercentiles
 	}
 	if hasSLA {
 		eligible, missed := *slaEligible, *slaMissed
@@ -4428,7 +4438,9 @@ func unmarshalIntervalNetworkPhasesAndSLA(raw string) (*IntervalNetworkPhasesRec
 	}
 	trimmedObserved := strings.TrimSpace(string(env.PhaseObserved))
 	hasObserved := trimmedObserved != "" && trimmedObserved != "null"
-	hasPhases := env.AvgDNSMs != nil || env.AvgConnectMs != nil || env.AvgTLSMs != nil ||
+	trimmedPercentiles := strings.TrimSpace(string(env.PhasePercentiles))
+	hasPercentiles := trimmedPercentiles != "" && trimmedPercentiles != "null"
+	hasPhases := hasPercentiles || env.AvgDNSMs != nil || env.AvgConnectMs != nil || env.AvgTLSMs != nil ||
 		env.AvgTTFBMs != nil || env.AvgWaitMs != nil || env.AvgServerMs != nil ||
 		env.AvgNoResponseMs != nil || hasObserved
 	if !hasPhases {
@@ -4451,6 +4463,9 @@ func unmarshalIntervalNetworkPhasesAndSLA(raw string) (*IntervalNetworkPhasesRec
 	}
 	if hasObserved {
 		phases.PhaseObserved = env.PhaseObserved
+	}
+	if hasPercentiles {
+		phases.PhasePercentiles = env.PhasePercentiles
 	}
 	return phases, slaEligible, slaMissed, nil
 }

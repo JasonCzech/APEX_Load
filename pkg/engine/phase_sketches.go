@@ -192,6 +192,22 @@ func (r *PhaseSketchRecorder) ObserveMs(dnsMs, connectMs, tlsMs, ttfbMs, duratio
 	}
 }
 
+// Merge folds another recorder's samples into r.
+func (r *PhaseSketchRecorder) Merge(other *PhaseSketchRecorder) {
+	if r == nil || other == nil {
+		return
+	}
+	for i, sketch := range other.phases {
+		if sketch == nil || sketch.Count() == 0 {
+			continue
+		}
+		if r.phases[i] == nil {
+			r.phases[i] = NewDurationSketch()
+		}
+		r.phases[i].Merge(sketch)
+	}
+}
+
 // Snapshot returns the recorded sketches; phases with no sample stay nil.
 func (r *PhaseSketchRecorder) Snapshot() *PhaseSketches {
 	out := &PhaseSketches{}

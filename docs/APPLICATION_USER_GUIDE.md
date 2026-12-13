@@ -1806,7 +1806,11 @@ The report is arranged as questions, one section each:
   and time window), the SLA scoreboards, the **Scalability** curve (throughput and P95
   by VUsers, with the knee and the SLA crossing; **View as table** opens the load impact
   table), and protocol, journey, messaging and LLM panels.
-- **Where time goes** — the stacked **time anatomy** (one bar per transaction; select one
+- **Where time goes** — first **Response time by component over time** (continuous
+  stacked bars by DNS, connect, TLS, server and download across the run timeline
+  on the active time window and VUsers filter, switchable across Avg, P50, P90,
+  P95 and P99 with the interval total line),
+  followed by the stacked **time anatomy** (one bar per transaction; select one
   to set the transaction for the detail below), the per-transaction anatomy, the
   **Connections** card (reuse, new-connection cost, HTTP versions), the **Message size**
   chart for SOAP runs, root cause, the phases over time, the one **Iteration replay**,

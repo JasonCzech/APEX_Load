@@ -638,14 +638,16 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		bucket := buckets[index]
 		cumulativeTx += bucket.transactions
 		cumulativeErrors += bucket.errors
+		intervalAttempts := bucket.transactions
 		record := IntervalSummaryRecord{
-			Timestamp:    summary.Timestamp,
-			TestID:       summary.TestID,
-			TestName:     summary.TestName,
-			ActiveVUsers: archiveSummaryActiveVUsersForGroups(summary, groupSet, groupFilter.Explicit, configuredGroups),
-			TotalTx:      cumulativeTx,
-			TotalErrors:  cumulativeErrors,
-			Groups:       archiveSelectedSummaryGroups(summary.Groups, groupSet, groupFilter.Explicit),
+			Timestamp:        summary.Timestamp,
+			TestID:           summary.TestID,
+			TestName:         summary.TestName,
+			ActiveVUsers:     archiveSummaryActiveVUsersForGroups(summary, groupSet, groupFilter.Explicit, configuredGroups),
+			TotalTx:          cumulativeTx,
+			TotalErrors:      cumulativeErrors,
+			IntervalAttempts: &intervalAttempts,
+			Groups:           archiveSelectedSummaryGroups(summary.Groups, groupSet, groupFilter.Explicit),
 		}
 		// Progress is scoped to a processor group, never to a transaction action.
 		if action == "" {
