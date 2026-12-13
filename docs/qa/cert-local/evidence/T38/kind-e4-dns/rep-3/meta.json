@@ -1,0 +1,74 @@
+{
+  "test": "T38",
+  "variant": "kind-e4-dns",
+  "rep": 3,
+  "started_utc": "2026-12-13T15:44:55.561+00:00",
+  "build": {
+    "commit": "910f6ea94456ed8ff91782bd631da1cb4962f42b",
+    "tracked_changes": false
+  },
+  "host": {
+    "docker_cpus": "8",
+    "docker_mem_gib": 15.6,
+    "docker_version": "29.9.3",
+    "arch": "aarch64"
+  },
+  "seed": {
+    "seeded": true,
+    "qualified": false,
+    "run_id": "230694be29761184",
+    "namespace_uid": "cbfa117f-e60a-4b09-8d6a-688c73bc1033",
+    "controller_uid": "fb101eb5-9863-44c0-993a-41033b0f475a",
+    "execution_generation": "2",
+    "project_id": "1e1a745e-7e96-44d4-aad1-99e4ab522bb5",
+    "script_id": "fc49181b-f0da-428c-a02b-7c17b2d9d4af",
+    "scenario_id": "da655377-f410-45b4-bdb4-2699890c5ded",
+    "scope": "Saved scenario only; no test was created or started"
+  },
+  "namespace_uid": "cbfa117f-e60a-4b09-8d6a-688c73bc1033",
+  "cluster": "apexload-fault-230694be29761184",
+  "images": {
+    "controller": "docker.io/library/apexload-controller@sha256:82adb7c9681d7cbf3b8737a1988c0453c9c4dae26427a0c3bf74ec9fa7812543",
+    "generator": "docker.io/library/apexload-generator@sha256:cf03876e9f745e02017149d298e953691b2233c096fa33f14efa801c20efdb84",
+    "target": "docker.io/library/apexload-fault-target@sha256:3becfe98c38157ce208fe3a1540f45de408a474f58d1060518d9bff1cf0af732",
+    "postgres": "docker.io/library/apexload-fault-postgres@sha256:811f23493eaa8028b1ca06af9c809ed4a21b7fc73fa50f65c91752549da23d7a",
+    "redis": "docker.io/library/apexload-fault-redis@sha256:b0492433ccc34c5266685893158e3081e782c7e2de8e52a772b66da6f66ff0da",
+    "s3": "docker.io/library/apexload-fault-seaweedfs@sha256:e47bf066b39da90474f57ff3c17bc38a9590b7c573ce59e5bb97a912d37d544d",
+    "prometheus": "docker.io/library/apexload-fault-prometheus@sha256:edf14390f821ce04e6544c7e32624348af1e366f896774009b22ca626f8fc6e7"
+  },
+  "zones": {
+    "10.244.1.10:9090": "zone-a",
+    "10.244.2.22:9090": "zone-b",
+    "10.244.2.23:9090": "zone-b",
+    "10.244.1.11:9090": "zone-a"
+  },
+  "leader": {
+    "pod": "apexload-controller-6bd46dc78b-wjzpk",
+    "uid": "fb101eb5-9863-44c0-993a-41033b0f475a",
+    "node": "apexload-fault-230694be29761184-worker",
+    "generation": 2
+  },
+  "lease_before": {
+    "owner": "apexload-controller-6bd46dc78b-wjzpk/d24c5064-c92c-4d4e-a30e-cb61a16c901b/3d22238442f5e0a2/1",
+    "generation": 2,
+    "expires_in": 23.297
+  },
+  "lost_node": "apexload-fault-230694be29761184-worker",
+  "lost_zone": "zone-a",
+  "lost_targets": [
+    "10.244.1.10:9090",
+    "10.244.1.11:9090"
+  ],
+  "fail_test_id": "9ecf9527-e25b-4cef-a007-0f80875ecb17",
+  "continue_test_id": "82a19eef-0004-415d-97f8-5ff4069f69de",
+  "environment_health": {
+    "docker_api_p95_s": 0.033,
+    "docker_api_max_s": 0.124,
+    "observer_worst_late_s": 0.0,
+    "samples": 348,
+    "valid": true
+  },
+  "finished_utc": "2026-12-13T15:52:24.416+00:00",
+  "seconds": 448.1,
+  "result": "PASS"
+}

@@ -1,8 +1,8 @@
-# Local certification: LC-15 and LC-16 fixes (in progress)
+# Local certification: LC-15 and LC-16 fixes
 
 Date: 2026-12-12 to 2026-12-13. Follows [workstream 3](local-cert-workstream-3-2026-12-11.md), §4 (both decided 12/12: fix in a separate PR, verify by re-running T38). Branch `claude/cert-local-lc15-lc16`, on origin/main `4b3601929`.
 
-**Status:** code complete, unit-tested and reviewed (two rounds). The T38 lab re-run is **not done**: the first Mac ran out of Docker disk. The work moves to another Mac; see §4.
+**Status:** code complete, unit-tested and reviewed (two rounds). T38 re-run on a second arm64 Mac on 13 December: **PASS 3/3** with DNS discovery (§3).
 
 ## 1. What changed
 
@@ -46,7 +46,27 @@ T38 with `--discovery dns` (variant `kind-e4-dns`), rep 1, on images built befor
 
 Reps 2 and 3 never ran validly: the Docker VM disk filled and the stack's dependencies crash-looped. Their partial folders were deleted.
 
-## 4. Handoff: what is left
+**Re-run after the `ListNodes` fix** (`910f6ea94`, variant `kind-e4-dns`, three repetitions on a second arm64 Mac, Docker Desktop with 8 CPUs; images `lc15b`, digests in each `meta.json`). Evidence: `docs/qa/cert-local/evidence/T38/kind-e4-dns/rep-{1,2,3}/`.
+
+| Check | Rep 1 | Rep 2 | Rep 3 |
+|---|---|---|---|
+| runs_span_both_zones | PASS | PASS | PASS |
+| one_leader_generation_rises | PASS (3 → 4, 35.1 s) | PASS (3 → 4, 31.1 s) | PASS (2 → 3, 30.1 s) |
+| runs_fail_closed_while_zone_down | PASS | PASS | PASS |
+| runs_resolve_automatically_after_zone_returns | PASS (62 s) | PASS (57 s) | PASS (57 s) |
+| runs_end_failed_after_zone_returns | PASS, no attestation | PASS, no attestation | PASS, no attestation |
+| report_names_lost_generators_and_zone | PASS | PASS | PASS |
+| Docker API p95 (valid below 1 s) | 0.040 s | 0.032 s | 0.033 s |
+
+In every repetition both held reasons named the lost generator and `zone-a`, and the fail-policy run's final reason read `confirmed at a new address: apexload-generator-<n> (zone zone-a, <old> -> <new>)`.
+
+**Observation:** the continue-policy run's *final* reason is the adoption failure (`the run could not be adopted by the new controller: <address>: rpc error: … Unavailable …`). It names the generator's old address but not its zone. The check passes because that run's held reason names both; a follow-up could carry the zone into the adoption-failure text as well.
+
+**Lab notes for this re-run:** the dependency images (PostgreSQL 16.14, Redis 7.4.9, SeaweedFS `chrislusf/seaweedfs@sha256:186de7ef…`, Prometheus 3.17.0) were re-wrapped as single-platform local images (`FROM <upstream digest>`, no other layer), because `load_image.py` rejects a multi-platform index whose imported digest differs from the local image ID.
+
+## 4. Handoff (done 13 December)
+
+Steps 1–5 below were completed on the second Mac; the results are in §3. Kept for reference.
 
 1. **Build images** from this branch, after merging origin/main:
    - `docker build --provenance=false --sbom=false -f Dockerfile.controller -t docker.io/library/apexload-controller:lc15b .`
