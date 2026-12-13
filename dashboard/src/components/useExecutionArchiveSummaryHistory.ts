@@ -5,7 +5,7 @@ import { IntervalSummaryRecord, MetricsHistoryPoint, TestSummary } from '../type
 import { getErrorMessage } from '../utils/errorUtils'
 import { ARCHIVE_CHART_MAX_SAMPLES } from './archiveHistorySampling'
 import { routeLatencyTargetNamesByKey } from './latencySeries'
-import { mapArchiveSummarySamples } from './testExecutionMetricsModel'
+import { mapArchiveSummarySamples } from './testExecutionArchiveChartModel'
 
 function isTerminalStatus(status?: string): boolean {
   return status === 'COMPLETE' || status === 'FAILED' || status === 'ABORTED'
@@ -16,6 +16,8 @@ interface ArchiveSummaryState {
   summaries: IntervalSummaryRecord[]
   /** The server returned a downsampled selection of the intervals. */
   sampled: boolean
+  /** True when intervals were actually omitted by server downsampling (`total > summaries.length`). */
+  downsampled: boolean
   error: string
   loading: boolean
 }
@@ -26,6 +28,8 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
   archiveRouteLatencyTargetNames: ReadonlyMap<string, string>
   /** The history is a downsampled selection of the run's intervals: its spacing says nothing about lost intervals. */
   archiveSummarySampled: boolean
+  /** True when the server actually omitted intervals (`total > count`). */
+  archiveSummaryDownsampled?: boolean
   archiveSummaryError: string
   archiveSummariesLoading: boolean
 } {
@@ -34,6 +38,7 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
     testID: '',
     summaries: [],
     sampled: false,
+    downsampled: false,
     error: '',
     loading: false,
   })
@@ -46,7 +51,7 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
 
   useEffect(() => {
     if (!shouldLoadSummaries) {
-      setSummaryState({ testID: '', summaries: [], sampled: false, error: '', loading: false })
+      setSummaryState({ testID: '', summaries: [], sampled: false, downsampled: false, error: '', loading: false })
       return
     }
 
@@ -57,6 +62,7 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
         testID,
         summaries: current.testID === testID ? current.summaries : [],
         sampled: current.testID === testID ? current.sampled : false,
+        downsampled: current.testID === testID ? current.downsampled : false,
         error: '',
         loading: true,
       }))
@@ -67,7 +73,8 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
         if (!cancelled) {
           // An older server that does not say treats a full page as sampled.
           const sampled = typeof response.sampled === 'boolean' ? response.sampled : (response.total ?? loaded.length) > loaded.length
-          setSummaryState({ testID, summaries: loaded, sampled, error: '', loading: false })
+          const downsampled = typeof response.total === 'number' ? response.total > loaded.length : Boolean(response.sampled)
+          setSummaryState({ testID, summaries: loaded, sampled, downsampled, error: '', loading: false })
         }
       } catch (error: unknown) {
         if (!cancelled) {
@@ -75,6 +82,7 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
             testID,
             summaries: [],
             sampled: false,
+            downsampled: false,
             error: getErrorMessage(error, 'Unable to load archive interval summaries'),
             loading: false,
           })
@@ -104,6 +112,7 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
     archiveSummaryHistory,
     archiveRouteLatencyTargetNames,
     archiveSummarySampled: stateMatchesTest && summaryState.sampled,
+    archiveSummaryDownsampled: stateMatchesTest && summaryState.downsampled,
     archiveSummaryError: stateMatchesTest ? summaryState.error : '',
     archiveSummariesLoading: shouldLoadSummaries && (!stateMatchesTest || summaryState.loading),
   }

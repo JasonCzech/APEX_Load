@@ -11,9 +11,9 @@ import {
 import {
   buildExecutionChartData,
   filterExecutionChartData,
-  mapExecutionHistory,
   summarizeExecutionChartData,
-} from './testExecutionMetricsModel'
+} from './testExecutionArchiveChartModel'
+import { mapExecutionHistory } from './testExecutionMetricsModel'
 
 interface UseExecutionChartModelOptions {
   test: TestSummary | null

@@ -131,7 +131,7 @@ import {
   type ResponseTimeNetworkMode,
   type RouteLatencyMode,
 } from './testExecutionChartModel'
-import { carryForwardPositiveResponseTimes } from './testExecutionMetricsModel'
+import { carryForwardPositiveResponseTimes } from './testExecutionArchiveChartModel'
 import {
   isRouteLatencyTotalSeriesKey,
   latencySeriesKeyForTarget,

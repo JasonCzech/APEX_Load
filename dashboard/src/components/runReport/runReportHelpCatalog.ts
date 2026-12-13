@@ -389,6 +389,18 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Message size',
     summary: 'SOAP request and response size over the run, with the envelope overhead; a payload that never changed reads as one sentence.',
   },
+  'phase-time-histogram': {
+    id: 'phase-time-histogram',
+    eyebrow: 'Where time goes',
+    title: 'Response time by component over time',
+    summary:
+      'One bar per sampling interval, split into DNS, connect, TLS, server and download time. Choose Avg, P50, P90, P95 or P99; the line is the interval\u2019s own total at that statistic.',
+    points: [
+      'Percentiles do not add up: with P50-P99 selected, the stack can be taller than the total line.',
+      'Percentiles per component are only recorded for runs made after this feature; older runs show Avg.',
+      'This chart covers all transactions (not narrowed by the selected transactions) and follows the time window and VUsers filter.',
+    ],
+  },
   'phases-over-time': {
     id: 'phases-over-time',
     eyebrow: 'Where time goes',

@@ -33,7 +33,7 @@ func networkPhaseHistorySample(at time.Time, dns float64) map[string]any {
 // legacy row reads back as unknown.
 func exerciseNetworkPhaseHistory(t *testing.T, store *SQLiteStore, now time.Time) {
 	t.Helper()
-	for _, id := range []string{"run", "older"} {
+	for _, id := range []string{"run", "older", "percentiles-run"} {
 		if err := store.SaveTest(&TestRecord{ID: id, Name: id, Status: "RUNNING", StartTime: now}); err != nil {
 			t.Fatal(err)
 		}
@@ -99,6 +99,63 @@ func exerciseNetworkPhaseHistory(t *testing.T, store *SQLiteStore, now time.Time
 	if err != nil || len(limited) != 1 || limited[0].(IntervalSummaryRecord).NetworkPhases == nil {
 		t.Fatalf("GetHistoryLimit lost the phases: %+v, err=%v", limited, err)
 	}
+
+	// Per-phase percentiles ride inside the existing network_phases_json column:
+	// they round-trip verbatim, a row without them reads back with none
+	// (unknown, never zero), and a null blob counts as absent. Exercised here
+	// so both SQLite and PostgreSQL parity tests cover them.
+	const percentiles = `{"version":1,"dns":{"samples":3,"p50_ms":1,"p90_ms":2,"p95_ms":2.5,"p99_ms":3},"server":{"samples":9,"p50_ms":50,"p90_ms":80,"p95_ms":90,"p99_ms":99}}`
+	withPercentiles := networkPhaseHistorySample(now.Add(time.Second), 1.75)
+	withPercentiles["phase_percentiles"] = json.RawMessage(percentiles)
+	nullPercentiles := networkPhaseHistorySample(now.Add(2*time.Second), 1.75)
+	nullPercentiles["phase_percentiles"] = json.RawMessage(`null`)
+	percentilesOnly := map[string]any{"timestamp": now.Add(3 * time.Second), "phase_percentiles": json.RawMessage(percentiles)}
+	for index, sample := range []map[string]any{
+		networkPhaseHistorySample(now, 1.75), // averages without percentiles
+		withPercentiles, nullPercentiles, percentilesOnly,
+	} {
+		if err := store.SaveHistory("percentiles-run", now.Add(time.Duration(index)*time.Second), sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pctHistory, err := store.GetHistory("percentiles-run")
+	if err != nil || len(pctHistory) != 4 {
+		t.Fatalf("GetHistory(percentiles-run): %+v, err=%v", pctHistory, err)
+	}
+	pctTests := []struct {
+		name  string
+		index int
+		want  bool
+	}{
+		{"averages without percentiles", 0, false},
+		{"with percentiles", 1, true},
+		{"null percentiles", 2, false},
+		{"percentiles only", 3, true},
+	}
+	for _, tc := range pctTests {
+		t.Run(tc.name, func(t *testing.T) {
+			phases := pctHistory[tc.index].(IntervalSummaryRecord).NetworkPhases
+			if !tc.want {
+				if phases != nil && len(phases.PhasePercentiles) != 0 {
+					t.Fatalf("invented percentiles: %s", phases.PhasePercentiles)
+				}
+				return
+			}
+			if phases == nil {
+				t.Fatal("row lost its network phases")
+			}
+			var got, want map[string]any
+			if err := json.Unmarshal(phases.PhasePercentiles, &got); err != nil {
+				t.Fatalf("phase_percentiles %q: %v", phases.PhasePercentiles, err)
+			}
+			if err := json.Unmarshal([]byte(percentiles), &want); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(want) || got["version"] != want["version"] {
+				t.Fatalf("phase_percentiles = %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 func TestSQLiteNetworkPhaseHistoryRoundTrip(t *testing.T) {
@@ -108,4 +165,12 @@ func TestSQLiteNetworkPhaseHistoryRoundTrip(t *testing.T) {
 	}
 	defer store.Close()
 	exerciseNetworkPhaseHistory(t, store, time.Now().UTC().Truncate(time.Millisecond))
+}
+
+func TestSQLiteNetworkPhasePercentilesRoundTrip(t *testing.T) {
+	// Old rows (no percentiles key anywhere in the stored blob) still decode.
+	phases, _, _, err := unmarshalIntervalNetworkPhasesAndSLA(`{"avg_connect_ms":4.5}`)
+	if err != nil || phases == nil || len(phases.PhasePercentiles) != 0 {
+		t.Fatalf("old-format blob = %+v, err=%v", phases, err)
+	}
 }

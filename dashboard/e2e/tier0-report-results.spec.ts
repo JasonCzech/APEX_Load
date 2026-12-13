@@ -413,6 +413,19 @@ test('[U16] a finished run produces a report and stays findable in results', asy
       if (await expandRail.isVisible()) await expandRail.click()
       await expect(page.getByTestId('run-item-scope-filter')).toBeVisible()
     }
+    if (area === 'Where time goes') {
+      const histogramCard = page.getByTestId('phase-time-histogram-card')
+      await expect(histogramCard).toBeVisible()
+      await expect(histogramCard).toContainText('Response time by component over time')
+      await expect(histogramCard).toContainText('All transactions: not narrowed by the selected transactions (follows the time window and VUsers filter).')
+      await expect(histogramCard.locator('.rr-phase-bar').first()).toBeVisible({ timeout: 15_000 })
+      await expect(histogramCard.getByTestId('phase-histogram-total')).toBeVisible()
+      await expect(histogramCard).toContainText('Total average')
+      // Whole-iteration synthetic transactions carry unsplit No TTFB totals rather than component percentiles.
+      const p95Button = histogramCard.getByRole('button', { name: 'P95', exact: true })
+      await expect(p95Button).toBeDisabled()
+      await expect(p95Button).toHaveAttribute('title', /not recorded/)
+    }
   }
   await page.getByRole('button', { name: 'Export report', exact: true }).click()
   const exportOptions = page.getByRole('region', { name: 'Report export options' })
@@ -450,6 +463,33 @@ test('[U16] a finished run produces a report and stays findable in results', asy
   await expect(page.getByText(runName, { exact: false }).first()).toBeVisible({ timeout: 30_000 })
 })
 
+test('Where time goes draws response time by component over time across Avg and P95', async ({ request, page, seedLiveRun }) => {
+  test.setTimeout(TEST_TIMEOUT_MS)
+  await enableRunReport(page)
+
+  const run = await seedLiveRun({ label: 'tier0-phase-histogram', autoTransactions: 'per_action', readyTimeoutMs: READY_TIMEOUT_MS })
+  await page.waitForTimeout(1_500)
+  expect((await request.post(`/api/v1/tests/${run.testId}/stop`)).ok(), 'stop must be accepted').toBeTruthy()
+  const terminal = await waitForTerminal(request, run.testId)
+  expect(terminal, 'a deliberate stop must not terminalize as FAILED').not.toBe('FAILED')
+  await waitForReport(request, run.testId)
+
+  await page.goto(`/#/report/${run.testId}?section=time`)
+  const histogramCard = page.getByTestId('phase-time-histogram-card')
+  await expect(histogramCard).toBeVisible({ timeout: 30_000 })
+  await expect(histogramCard.locator('.rr-phase-bar rect').first()).toBeVisible({ timeout: 15_000 })
+  await expect(histogramCard).toContainText('Total average')
+  const p95Button = histogramCard.getByRole('button', { name: 'P95', exact: true })
+  await expect(p95Button).toBeEnabled()
+  await p95Button.click()
+  await expect(histogramCard).toContainText('Total P95')
+  await expect(histogramCard).toContainText('percentiles do not add up')
+  await expect(histogramCard.locator('.rr-phase-bar rect').first()).toBeVisible()
+  await histogramCard.getByRole('button', { name: 'View as table', exact: true }).click()
+  await expect(histogramCard.locator('table')).toContainText('Download (ms)')
+  await expect(histogramCard.locator('table')).toContainText('Total P95 (ms)')
+})
+
 test('[U16] every report lens renders the same run', async ({ request, page, seedLiveRun }) => {
   test.setTimeout(TEST_TIMEOUT_MS)
   await enableRunReport(page)
@@ -484,8 +524,8 @@ test('[U16] every report lens renders the same run', async ({ request, page, see
       ).toHaveText(/^[1-9][\d,]*$/)
       // Count, errors, error rate and average response time.
       await expect(wholeRun.locator('td').nth(1)).toHaveText(/^\d[\d,]*$/)
-      // A rate above zero but under 0.01% reads "<0.01%".
-      await expect(wholeRun.locator('td').nth(2)).toHaveText(/^<?\d[\d,.]*%/)
+      // A rate above zero but under 0.01% reads "<0.01" ("%" is in the column header).
+      await expect(wholeRun.locator('td').nth(2)).toHaveText(/^<?\d[\d,.]*$/)
       await expect(wholeRun.locator('td').nth(3)).toHaveText(/^\d[\d,.]*/)
       // P95, read without its approximation mark, whose description has digits of its own.
       const p95 = await wholeRun.locator('td').nth(5).evaluate(cell => {

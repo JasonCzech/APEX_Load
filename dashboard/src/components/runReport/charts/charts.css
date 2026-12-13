@@ -95,3 +95,8 @@
 circle.rr-payload-request { fill: var(--chart-5); }
 circle.rr-payload-response { fill: var(--chart-2); }
 circle.rr-payload-overhead { fill: var(--chart-3); }
+
+/* Response time by component over time: contiguous stacked bars and the interval total. */
+.rr-phase-total-line { stroke: var(--text-primary); }
+.rr-phase-total-dot { fill: var(--text-primary); }
+.rr-phase-total-swatch { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--text-primary); }

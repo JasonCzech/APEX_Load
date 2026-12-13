@@ -5,18 +5,20 @@ import {
   carryForwardPositiveResponseTimes,
   estimateSampleIntervalMs,
   filterExecutionChartData,
-  groupTransactionKey,
   mapArchiveResourceSamples,
   mapArchiveSummarySamples,
-  mapExecutionHistory,
-  mapExecutionMetricToHistoryPoint,
   markDataGaps,
   mergeArchiveResourceHistory,
+  summarizeExecutionChartData,
+} from './testExecutionArchiveChartModel'
+import {
+  groupTransactionKey,
+  mapExecutionHistory,
+  mapExecutionMetricToHistoryPoint,
   mergeMetricsHistory,
   recentGroupJourneyRates,
   recentMetricAverages,
   serverPhaseMs,
-  summarizeExecutionChartData,
 } from './testExecutionMetricsModel'
 import { latencySeriesKeyForTarget, routeLatencyDetailSeriesKeyForTarget } from './latencySeries'
 import { groupTransactionTpsSeriesKey, transactionChartSeriesKey, transactionChartSeriesNames } from './transactionChartSeries'
@@ -1045,5 +1047,111 @@ describe('missing values are gaps, not zeros', () => {
     // An interval with no response still delivered its (zero) throughput.
     expect(summarizeExecutionChartData([point(10, 100, 2), point(0, null, null)])).toEqual({ avgTps: 5, avgLatency: 100, avgError: 2, maxVusers: 1 })
     expect(summarizeExecutionChartData([point(0, null, null)])).toBeNull()
+  })
+
+  describe('per-phase percentiles', () => {
+    const percentiles = {
+      version: 1,
+      dns: { samples: 4, p50_ms: 1.04, p90_ms: 2, p95_ms: 3, p99_ms: 4 },
+      server: { samples: 9, p50_ms: 40, p90_ms: 80, p95_ms: 90.26, p99_ms: 120 },
+      // A phase with no samples is unknown, not zero.
+      tls: { samples: 0, p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 },
+    }
+
+    it('adds txDnsP50Ms … to an archived interval, leaving phases without samples or a missing set as gaps', () => {
+      const [point] = mapArchiveSummarySamples([{ timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 5, avg_response_ms: 100, total_transactions: 5, total_errors: 0, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1, avg_dns_ms: 2, phase_percentiles: percentiles } as never])
+      expect(point).toMatchObject({ txDnsP50Ms: 1, txDnsP90Ms: 2, txDnsP95Ms: 3, txDnsP99Ms: 4, txServerP50Ms: 40, txServerP95Ms: 90.3, txServerP99Ms: 120 })
+      expect(point.txTlsP50Ms).toBeUndefined()
+      expect(point.txConnectP95Ms).toBeUndefined()
+      expect(point.txDnsMs).toBe(2)
+      const [old] = mapArchiveSummarySamples([{ timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 5, avg_response_ms: 100, total_transactions: 5, total_errors: 0, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1, avg_dns_ms: 2 } as never])
+      expect(Object.keys(old).filter(key => /^tx\w+P\d\dMs$/.test(key))).toEqual([])
+    })
+
+    it('adds them to a live point as well', () => {
+      const point = mapExecutionMetricToHistoryPoint({ timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 5, request_rate: 5, avg_response_ms: 100, error_pct: 0, phase_percentiles: percentiles } as never)
+      expect(point).toMatchObject({ txDnsP95Ms: 3, txServerP99Ms: 120 })
+    })
+
+    it('keeps sub-50us positive loopback phase timings above zero', () => {
+      const [point] = mapArchiveSummarySamples([{
+        timestamp: '2026-05-12T20:00:01Z',
+        active_vusers: 2,
+        tps: 2,
+        avg_response_ms: 0.08,
+        total_transactions: 2,
+        total_errors: 0,
+        avg_dns_ms: 0,
+        avg_connect_ms: 0.032,
+        phase_percentiles: {
+          version: 1,
+          connect: { samples: 2, p50_ms: 0.032, p90_ms: 0.04, p95_ms: 0.045, p99_ms: 0.049 },
+        },
+      } as never])
+      expect(point.txDnsMs).toBe(0)
+      expect(point.txConnectMs).toBe(0.032)
+      expect(point.txConnectP50Ms).toBe(0.032)
+      expect(point.txConnectP95Ms).toBe(0.045)
+    })
+
+    it('derives intervalAttempts for explicit, local per-window, cumulative distributed, and downsampled rows', () => {
+      // Explicit interval_attempts takes precedence even on 0-attempt or 100%-error rows.
+      const explicit = mapArchiveSummarySamples([
+        { timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 0, avg_response_ms: 0, error_pct: 0, total_transactions: 500, total_errors: 0, interval_attempts: 0, p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 } as never,
+        { timestamp: '2026-05-12T20:00:02Z', active_vusers: 5, tps: 0, avg_response_ms: 120, error_pct: 100, total_transactions: 500, total_errors: 80, interval_attempts: 80, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+      ])
+      expect(explicit[0].avgMs).toBeNull()
+      expect(explicit[0].intervalAttempts).toBeUndefined()
+      expect(explicit[1].avgMs).toBe(120)
+      expect(explicit[1].intervalAttempts).toBe(80)
+
+      // Legacy local rows (no percentile_quality): steady, ramping up, and ramping down stay per-window.
+      const localLegacy = mapArchiveSummarySamples([
+        { timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 100, avg_response_ms: 10, error_pct: 0, total_transactions: 100, total_errors: 0, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+        { timestamp: '2026-05-12T20:00:02Z', active_vusers: 5, tps: 100, avg_response_ms: 10, error_pct: 0, total_transactions: 100, total_errors: 0, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+        { timestamp: '2026-05-12T20:00:03Z', active_vusers: 6, tps: 105, avg_response_ms: 10, error_pct: 0, total_transactions: 105, total_errors: 0, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+        { timestamp: '2026-05-12T20:00:04Z', active_vusers: 4, tps: 80, avg_response_ms: 10, error_pct: 0, total_transactions: 80, total_errors: 0, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+      ])
+      expect(localLegacy.map(p => p.intervalAttempts)).toEqual([100, 100, 105, 80])
+
+      // Legacy distributed contiguous rows (percentile_quality set) difference cumulative totals.
+      const distributedLegacy = mapArchiveSummarySamples([
+        { timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 5, avg_response_ms: 50, error_pct: 0, total_transactions: 5, total_errors: 0, sample_window_seconds: 1, percentile_quality: 'merged_sketch', p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+        { timestamp: '2026-05-12T20:00:02Z', active_vusers: 5, tps: 0, avg_response_ms: 120, error_pct: 100, total_transactions: 5, total_errors: 95, sample_window_seconds: 1, percentile_quality: 'merged_sketch', p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+      ])
+      expect(distributedLegacy.map(p => p.intervalAttempts)).toEqual([5, 95])
+
+      // Downsampled/gapped distributed row lacking sample_window_seconds must NOT attribute skipped cumulative jump to one bar.
+      const downsampledGapped = mapArchiveSummarySamples([
+        { timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 5, avg_response_ms: 50, error_pct: 0, total_transactions: 5, total_errors: 0, percentile_quality: 'merged_sketch', p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+        { timestamp: '2026-05-12T20:00:21Z', active_vusers: 5, tps: 5, avg_response_ms: 50, error_pct: 0, total_transactions: 105, total_errors: 0, percentile_quality: 'merged_sketch', p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 } as never,
+      ])
+      expect(downsampledGapped[0].intervalAttempts).toBe(5)
+      expect(downsampledGapped[1].intervalAttempts).toBeUndefined()
+
+      // Legacy distributed zero-attempt window (flat cumulative total_transactions, or groups summing to 0)
+      // must be marked unmeasured (null gaps), never 0 ms.
+      const zeroAttemptLegacy = mapArchiveSummarySamples([
+        { timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 50, avg_response_ms: 20, error_pct: 0, total_transactions: 50, total_errors: 0, sample_window_seconds: 1, percentile_quality: 'merged_sketch', p50_ms: 15, p90_ms: 30, p95_ms: 35, p99_ms: 40 } as never,
+        { timestamp: '2026-05-12T20:00:02Z', active_vusers: 5, tps: 0, avg_response_ms: 0, error_pct: 0, total_transactions: 50, total_errors: 0, sample_window_seconds: 1, percentile_quality: 'unavailable', p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 } as never,
+        { timestamp: '2026-05-12T20:00:03Z', active_vusers: 5, tps: 0, avg_response_ms: 0, error_pct: 0, total_transactions: 50, total_errors: 0, sample_window_seconds: 10, percentile_quality: 'unavailable', groups: { checkout: { name: 'checkout', vusers: 0, transactions: 0, errors: 0, tps: 0, avg_response_ms: 0, p50_ms: 0, p90_ms: 0, p99_ms: 0 } }, p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 } as never,
+      ])
+      expect(zeroAttemptLegacy[1]).toMatchObject({ avgMs: null, p50: null, p90: null, p95: null, p99: null, errorPct: null })
+      expect(zeroAttemptLegacy[2]).toMatchObject({ avgMs: null, p50: null, p90: null, p95: null, p99: null, errorPct: null })
+      expect(zeroAttemptLegacy[1].intervalAttempts).toBeUndefined()
+      expect(zeroAttemptLegacy[2].intervalAttempts).toBeUndefined()
+
+      // Downsampled (> 1.5*window), windowless, and post-drop idle legacy distributed rows
+      // must also mark zero-activity intervals as unmeasured (null gaps), never 0 ms.
+      const nonConsecutiveZero = mapArchiveSummarySamples([
+        { timestamp: '2026-05-12T20:00:01Z', active_vusers: 5, tps: 50, avg_response_ms: 20, error_pct: 0, total_transactions: 50, total_errors: 0, sample_window_seconds: 1, percentile_quality: 'merged_sketch', p50_ms: 15, p90_ms: 30, p95_ms: 35, p99_ms: 40 } as never,
+        { timestamp: '2026-05-12T20:00:10Z', active_vusers: 5, tps: 0, avg_response_ms: 0, error_pct: 0, total_transactions: 50, total_errors: 0, sample_window_seconds: 1, percentile_quality: 'unavailable', p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 } as never,
+        { timestamp: '2026-05-12T20:00:25Z', active_vusers: 5, tps: 0, avg_response_ms: 0, error_pct: 0, total_transactions: 65, total_errors: 0, sample_window_seconds: 1, percentile_quality: 'unavailable', p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 } as never,
+        { timestamp: '2026-05-12T20:00:40Z', active_vusers: 5, tps: 0, avg_response_ms: 0, error_pct: 0, total_transactions: 65, total_errors: 0, percentile_quality: 'unavailable', p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 } as never,
+      ])
+      expect(nonConsecutiveZero[1]).toMatchObject({ avgMs: null, p50: null, p90: null, p95: null, p99: null, errorPct: null })
+      expect(nonConsecutiveZero[2]).toMatchObject({ avgMs: null, p50: null, p90: null, p95: null, p99: null, errorPct: null })
+      expect(nonConsecutiveZero[3]).toMatchObject({ avgMs: null, p50: null, p90: null, p95: null, p99: null, errorPct: null })
+    })
   })
 })

@@ -572,6 +572,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		return w.flushErr
 	}
 	activeRuntimeSeconds := live.ActiveRuntimeSeconds
+	intervalAttempts := live.TotalTx + live.TotalErrors
 	record := IntervalSummaryRecord{
 		LLM:                      live.LLM.Clone(),
 		JavaHTTP:                 live.JavaHTTP.Retained(),
@@ -591,6 +592,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		ErrorPct:                 live.ErrorPct,
 		TotalTx:                  live.TotalTx,
 		TotalErrors:              live.TotalErrors,
+		IntervalAttempts:         &intervalAttempts,
 		SLAEligible:              cloneInt64Ptr(live.SLAEligible),
 		SLAMissed:                cloneInt64Ptr(live.SLAMissed),
 		P50Ms:                    live.P50Ms,
@@ -603,6 +605,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		AvgTTFBMs:                live.AvgTTFBMs,
 		AvgWaitMs:                live.AvgWaitMs,
 		PhaseObserved:            live.PhaseObserved.Clone(),
+		PhasePercentiles:         live.PhasePercentiles.Clone(),
 		AvgServerMs:              cloneFloat64Ptr(live.AvgServerMs),
 		AvgNoResponseMs:          cloneFloat64Ptr(live.AvgNoResponseMs),
 		LoadLevels:               append([]ActiveLoadLevel(nil), live.LoadLevels...),

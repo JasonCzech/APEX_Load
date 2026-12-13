@@ -87,6 +87,49 @@ describe('useExecutionArchiveResourceHistory', () => {
     expect(readTestId('count')).toBe('0')
   })
 
+  it('clears the previous run resources immediately while a newly selected run is loading', async () => {
+    apiMock.getTestArchiveResources.mockResolvedValueOnce({
+      resources: [buildResourceSample('2026-05-12T20:00:00Z', 11, 3)],
+      total: 1,
+      count: 1,
+      limit: 5000,
+      offset: 0,
+      sampled: false,
+    })
+
+    await act(async () => {
+      root.render(<ResourceHistoryHarness test={buildArchivedTest()} />)
+    })
+    await flushPromises()
+    expect(readTestId('count')).toBe('1')
+    expect(readTestId('cpu')).toBe('11')
+
+    let resolveNext!: (value: unknown) => void
+    apiMock.getTestArchiveResources.mockReturnValueOnce(new Promise(resolve => { resolveNext = resolve }))
+
+    await act(async () => {
+      root.render(<ResourceHistoryHarness test={{ ...buildArchivedTest(), id: 'test-2', archive: { ...buildArchivedTest().archive!, test_id: 'test-2' } }} />)
+    })
+    expect(readTestId('loading')).toBe('loading')
+    expect(readTestId('count')).toBe('0')
+    expect(readTestId('cpu')).toBe('none')
+
+    await act(async () => {
+      resolveNext({
+        resources: [buildResourceSample('2026-05-12T20:01:00Z', 42, 9)],
+        total: 1,
+        count: 1,
+        limit: 5000,
+        offset: 0,
+        sampled: false,
+      })
+    })
+    await flushPromises()
+    expect(readTestId('loading')).toBe('idle')
+    expect(readTestId('count')).toBe('1')
+    expect(readTestId('cpu')).toBe('42')
+  })
+
   function readTestId(testId: string) {
     return container.querySelector(`[data-testid="${testId}"]`)?.textContent
   }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -164,5 +165,37 @@ func TestApplyIntervalNetworkPhasesKeepsSplitUnknownWithoutObservations(t *testi
 	applyIntervalNetworkPhases(live, nil)
 	if live.AvgTTFBMs != 80 {
 		t.Fatal("a nil record changed the point")
+	}
+}
+
+// Stored phase percentiles are restored onto the live point; an unreadable
+// blob leaves them unknown without disturbing the averages, and a record
+// without them restores none.
+func TestApplyIntervalNetworkPhasesRestoresPercentiles(t *testing.T) {
+	good := json.RawMessage(`{"version":1,"dns":{"samples":3,"p50_ms":1,"p90_ms":2,"p95_ms":2.5,"p99_ms":3},"download":{"samples":4,"p50_ms":10,"p90_ms":20,"p95_ms":30,"p99_ms":40}}`)
+	tests := []struct {
+		name   string
+		record *storage.IntervalNetworkPhasesRecord
+		want   *engine.PhasePercentileSet
+	}{
+		{"restored", &storage.IntervalNetworkPhasesRecord{AvgTTFBMs: 80, PhasePercentiles: good}, &engine.PhasePercentileSet{
+			Version:  1,
+			DNS:      &engine.PhasePercentiles{Samples: 3, P50Ms: 1, P90Ms: 2, P95Ms: 2.5, P99Ms: 3},
+			Download: &engine.PhasePercentiles{Samples: 4, P50Ms: 10, P90Ms: 20, P95Ms: 30, P99Ms: 40},
+		}},
+		{"unreadable blob", &storage.IntervalNetworkPhasesRecord{AvgTTFBMs: 80, PhasePercentiles: json.RawMessage(`"bad"`)}, nil},
+		{"absent", &storage.IntervalNetworkPhasesRecord{AvgTTFBMs: 80}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			live := &LiveMetrics{}
+			applyIntervalNetworkPhases(live, tc.record)
+			if live.AvgTTFBMs != 80 {
+				t.Fatalf("averages lost: %+v", live)
+			}
+			if !reflect.DeepEqual(live.PhasePercentiles, tc.want) {
+				t.Fatalf("PhasePercentiles = %+v, want %+v", live.PhasePercentiles, tc.want)
+			}
+		})
 	}
 }

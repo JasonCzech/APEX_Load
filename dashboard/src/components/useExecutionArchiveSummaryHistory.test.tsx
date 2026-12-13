@@ -28,6 +28,7 @@ function SummaryHistoryHarness({ test }: { test: TestSummary | null }) {
       <span data-testid="art">{model.archiveSummaryHistory[0]?.avgMs ?? 'none'}</span>
       <span data-testid="p95">{model.archiveSummaryHistory[1]?.p95 ?? 'none'}</span>
       <span data-testid="transaction-tps">{model.archiveSummaryHistory[1]?.[transactionChartSeriesKey('Search', 'tps')] ?? 'none'}</span>
+      <span data-testid="downsampled">{String(Boolean(model.archiveSummaryDownsampled))}</span>
       <span data-testid="error">{model.archiveSummaryError || 'none'}</span>
     </div>
   )
@@ -77,6 +78,25 @@ describe('useExecutionArchiveSummaryHistory', () => {
     expect(readTestId('art')).toBe('120')
     expect(readTestId('p95')).toBe('180')
     expect(readTestId('transaction-tps')).toBe('3')
+    expect(readTestId('downsampled')).toBe('false')
+  })
+
+  it('marks archiveSummaryDownsampled true only when total exceeds returned summaries', async () => {
+    apiMock.getTestArchiveSummaries.mockResolvedValueOnce({
+      summaries: [buildSummary('2026-05-12T20:00:00Z', 120, 150)],
+      total: 120,
+      count: 1,
+      limit: 5000,
+      offset: 0,
+      sampled: true,
+    })
+
+    await act(async () => {
+      root.render(<SummaryHistoryHarness test={buildArchivedTest()} />)
+    })
+
+    await flushPromises()
+    expect(readTestId('downsampled')).toBe('true')
   })
 
   it('does not load summaries for non-terminal runs', async () => {

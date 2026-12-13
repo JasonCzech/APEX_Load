@@ -5,7 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { IntervalSummaryRecord, MetricsHistoryPoint } from '../types'
-import { mapArchiveSummarySamples } from './testExecutionMetricsModel'
+import { mapArchiveSummarySamples } from './testExecutionArchiveChartModel'
 import { transactionChartSeriesKey } from './transactionChartSeries'
 import { useExecutionChartModel } from './useExecutionChartModel'
 

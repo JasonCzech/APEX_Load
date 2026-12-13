@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { IntervalSummaryRecord, RunArchiveReport } from '../../../types'
-import { mapArchiveSummarySamples } from '../../testExecutionMetricsModel'
+import { mapArchiveSummarySamples } from '../../testExecutionArchiveChartModel'
 import { deriveSlaMissPercentages } from '../../transactionChartSeries'
 import fixture from '../__fixtures__/parityReport.json'
 import variants from '../__fixtures__/parityVariants.json'

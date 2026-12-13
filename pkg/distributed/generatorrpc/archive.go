@@ -285,6 +285,10 @@ type archiveIntervalSummary struct {
 	PhaseObserved   *engine.PhaseObservations `json:"phase_observed,omitempty"`
 	AvgServerMs     *float64                  `json:"avg_server_ms,omitempty"`
 	AvgNoResponseMs *float64                  `json:"avg_no_response_ms,omitempty"`
+	// PhaseSketches stages the window's mergeable per-phase distributions so
+	// the controller can derive fleet percentiles. Absent from an older
+	// generator or when the window's sketch budget ran out (unknown).
+	PhaseSketches *engine.PhaseSketches `json:"phase_sketches,omitempty"`
 }
 
 // setNetworkPhases copies a fleet aggregate's network phases onto the
@@ -300,6 +304,7 @@ func (summary *archiveIntervalSummary) setNetworkPhases(aggregate *MetricAggrega
 	summary.AvgTLSMs = aggregate.AvgTLSMs
 	summary.AvgTTFBMs = aggregate.AvgTTFBMs
 	summary.PhaseObserved = aggregate.PhaseObserved.Clone()
+	summary.PhaseSketches = aggregate.PhaseSketches.Clone()
 	if server, download, noResponse, ok := summary.PhaseObserved.ResponseSplit(aggregate.Count, aggregate.AvgMs, aggregate.AvgDNSMs, aggregate.AvgConnectMs, aggregate.AvgTLSMs, aggregate.AvgTTFBMs); ok {
 		summary.AvgServerMs, summary.AvgNoResponseMs = &server, &noResponse
 		summary.AvgWaitMs = download
@@ -933,6 +938,7 @@ type parquetIntervalSummary struct {
 	BrowserJSON           string  `parquet:"name=browser_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	BrowserDeviceJSON     string  `parquet:"name=browser_by_device_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	TelemetryJSON         string  `parquet:"name=telemetry_json, type=BYTE_ARRAY, convertedtype=UTF8"`
+	NetworkPhasesJSON     string  `parquet:"name=network_phases_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 }
 
 func newArchiveRecorder(generatorID string, testID string, testName string) (*archiveRecorder, error) {
@@ -2064,9 +2070,40 @@ func toParquetSummaries(items []archiveIntervalSummary) []parquetIntervalSummary
 			BrowserJSON:           mustJSON(item.Browser),
 			BrowserDeviceJSON:     mustJSON(item.BrowserByDevice),
 			TelemetryJSON:         mustJSON(item.Telemetry),
+			NetworkPhasesJSON:     parquetGeneratorNetworkPhasesJSON(item),
 		})
 	}
 	return rows
+}
+
+type parquetGeneratorNetworkPhases struct {
+	AvgDNSMs        float64                   `json:"avg_dns_ms,omitempty"`
+	AvgConnectMs    float64                   `json:"avg_connect_ms,omitempty"`
+	AvgTLSMs        float64                   `json:"avg_tls_ms,omitempty"`
+	AvgTTFBMs       float64                   `json:"avg_ttfb_ms,omitempty"`
+	AvgWaitMs       float64                   `json:"avg_wait_ms,omitempty"`
+	PhaseObserved   *engine.PhaseObservations `json:"phase_observed,omitempty"`
+	AvgServerMs     *float64                  `json:"avg_server_ms,omitempty"`
+	AvgNoResponseMs *float64                  `json:"avg_no_response_ms,omitempty"`
+	PhaseSketches   *engine.PhaseSketches     `json:"phase_sketches,omitempty"`
+}
+
+func parquetGeneratorNetworkPhasesJSON(item archiveIntervalSummary) string {
+	if item.AvgDNSMs == 0 && item.AvgConnectMs == 0 && item.AvgTLSMs == 0 && item.AvgTTFBMs == 0 && item.AvgWaitMs == 0 &&
+		item.PhaseObserved == nil && item.AvgServerMs == nil && item.AvgNoResponseMs == nil && item.PhaseSketches == nil {
+		return ""
+	}
+	return mustJSON(parquetGeneratorNetworkPhases{
+		AvgDNSMs:        item.AvgDNSMs,
+		AvgConnectMs:    item.AvgConnectMs,
+		AvgTLSMs:        item.AvgTLSMs,
+		AvgTTFBMs:       item.AvgTTFBMs,
+		AvgWaitMs:       item.AvgWaitMs,
+		PhaseObserved:   item.PhaseObserved,
+		AvgServerMs:     item.AvgServerMs,
+		AvgNoResponseMs: item.AvgNoResponseMs,
+		PhaseSketches:   item.PhaseSketches,
+	})
 }
 
 func mustJSON(value any) string {
