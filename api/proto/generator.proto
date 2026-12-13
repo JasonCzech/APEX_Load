@@ -529,6 +529,18 @@ message ExecutionEpochAck {
   // older generator leaves it false and fences every lower-generation run.
   bool adoption_supported = 6;
   repeated RunAdoptionResult adoptions = 7;
+  // Process identity, reported on process-epoch claims so a successor can
+  // recognise the same generator after its address changes (LC-15). Older
+  // generators leave them empty, which keeps the recorded address the only
+  // proof. generator_id is APEXLOAD_GENERATOR_ID or the hostname;
+  // process_incarnation is a per-process UUID; pod_uid is the Kubernetes pod
+  // UID from the downward API (APEXLOAD_POD_UID), empty outside Kubernetes;
+  // restored_generation is the execution-generation high-water this process
+  // loaded from its durable state when it started.
+  string generator_id = 8;
+  string process_incarnation = 9;
+  string pod_uid = 10;
+  uint64 restored_generation = 11;
 }
 
 message RedactionRule {

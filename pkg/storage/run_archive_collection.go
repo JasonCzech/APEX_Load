@@ -33,6 +33,9 @@ type RunArchiveCollectionIntent struct {
 	// (HA-17): a collection does not require their archives. Each is one of
 	// Sources. Empty for a row written before migration 102.
 	ReplacedSources []string
+	// SourceProcesses names the generator process behind each source, when
+	// the run recorded it (LC-15). Nil for a row written before migration 117.
+	SourceProcesses map[string]RunArchiveSourceProcess
 }
 
 func validateArchiveCollectionSources(sources map[string]string) error {
@@ -195,6 +198,7 @@ func (s *SQLiteStore) RetractRunArchiveCollectionSources(testID, token string, t
 			return false, errors.New("a cached archive collection source cannot be retracted")
 		}
 		delete(job.Sources, target)
+		delete(job.SourceProcesses, target)
 		changed = true
 	}
 	replaced := slices.Clone(job.ReplacedSources)
@@ -229,7 +233,16 @@ func (s *SQLiteStore) RetractRunArchiveCollectionSources(testID, token string, t
 	if err != nil {
 		return false, err
 	}
-	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET sources_json = ?, replaced_sources_json = ?, updated_at = ? WHERE test_id = ? AND intent_token = ? AND resolved = 0 AND exhausted = 0`, string(sourcesData), string(replacedData), time.Now().UTC(), testID, token)
+	// A retracted source's process record goes with it; NULL stays NULL.
+	var processesData any
+	if job.SourceProcesses != nil {
+		data, err := json.Marshal(job.SourceProcesses)
+		if err != nil {
+			return false, err
+		}
+		processesData = string(data)
+	}
+	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET sources_json = ?, replaced_sources_json = ?, source_processes_json = ?, updated_at = ? WHERE test_id = ? AND intent_token = ? AND resolved = 0 AND exhausted = 0`, string(sourcesData), string(replacedData), processesData, time.Now().UTC(), testID, token)
 	if err != nil {
 		return false, err
 	}
@@ -357,7 +370,7 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 	return job, true, nil
 }
 
-const archiveCollectionColumns = `c.test_id, c.project_id, c.test_start_time, c.intent_token, c.sources_json, c.cache_limit_bytes, c.cached_sources_json, c.attempts, c.exhausted, c.resolved, c.created_at, c.updated_at, c.replaced_sources_json`
+const archiveCollectionColumns = `c.test_id, c.project_id, c.test_start_time, c.intent_token, c.sources_json, c.cache_limit_bytes, c.cached_sources_json, c.attempts, c.exhausted, c.resolved, c.created_at, c.updated_at, c.replaced_sources_json, c.source_processes_json`
 const currentArchiveCollection = ` FROM run_archive_collection_intents c JOIN tests t ON t.id = c.test_id
  WHERE c.project_id = t.project_id AND c.test_start_time = t.start_time`
 
@@ -366,9 +379,9 @@ type collectionRowScanner interface{ Scan(...any) error }
 func scanRunArchiveCollection(row collectionRowScanner) (*RunArchiveCollectionIntent, error) {
 	var job RunArchiveCollectionIntent
 	var raw, cached string
-	var replaced sql.NullString
+	var replaced, processes sql.NullString
 	var exhausted, resolved int
-	if err := row.Scan(&job.TestID, &job.ProjectID, &job.StartTime, &job.IntentToken, &raw, &job.CacheLimitBytes, &cached, &job.Attempts, &exhausted, &resolved, &job.CreatedAt, &job.UpdatedAt, &replaced); err != nil {
+	if err := row.Scan(&job.TestID, &job.ProjectID, &job.StartTime, &job.IntentToken, &raw, &job.CacheLimitBytes, &cached, &job.Attempts, &exhausted, &resolved, &job.CreatedAt, &job.UpdatedAt, &replaced, &processes); err != nil {
 		return nil, err
 	}
 	if len(raw) > 512<<10 {
@@ -406,6 +419,11 @@ func scanRunArchiveCollection(row collectionRowScanner) (*RunArchiveCollectionIn
 			return nil, err
 		}
 	}
+	decoded, err := decodeRunArchiveSourceProcesses(processes, job.Sources)
+	if err != nil {
+		return nil, err
+	}
+	job.SourceProcesses = decoded
 	job.Exhausted = exhausted != 0
 	job.Resolved = resolved != 0
 	return &job, nil

@@ -325,6 +325,8 @@ type TestRunner struct {
 	// refreshGeneratorInventoryFn runs one bounded inventory probe that
 	// refreshes the cached generator inventory, pod placement included.
 	refreshGeneratorInventoryFn func(context.Context)
+	// nodeZoneFn returns a node's zone, "" when unknown (see generatorNodeZone).
+	nodeZoneFn func(context.Context, string) string
 	// scaleLimitReadErrFn reports a failed autoscaler read still cached.
 	scaleLimitReadErrFn func() error
 	peerCommandCaller   func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)

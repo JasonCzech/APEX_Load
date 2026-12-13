@@ -209,8 +209,14 @@ func newHAAuditAdoptionScenario(t *testing.T, g2Unreachable bool) *haAuditAdopti
 		t.Fatalf("successor term %d did not advance past %d", generation, lostGeneration)
 	}
 	runner.execution = newDistributedExecutionBackend([]string{s.g1.name, s.g2.name, s.g3.name}, time.Second, func(_ context.Context, target string) (generatorClient, error) {
-		// grpc.NewClient dials lazily: a direct target never fails here.
-		return generators[target], nil
+		// grpc.NewClient dials lazily: a direct target never fails here. An
+		// address the scenario has no generator at (a re-addressed pod a
+		// subtest adds) does not answer.
+		generator, ok := generators[target]
+		if !ok {
+			return nil, errors.New("no generator at " + target)
+		}
+		return generator, nil
 	})
 
 	orphan := func(id string, targets ...string) *ManagedTest {
@@ -508,6 +514,77 @@ func TestHAAuditUnadoptableContinueRunIsHeldAsAnInterruptedRun(t *testing.T) {
 			}
 		})
 	}
+
+	// LC-15: gen-2 never answers at its recorded address again, but its pod
+	// answers at a new one. The same pod UID and generator, restarted with
+	// the run's execution state, knowing nothing of the run, proves the stop;
+	// a different pod does not, and the held reason names gen-2 and its zone
+	// (LC-16).
+	for _, moved := range []struct {
+		name      string
+		podUID    string
+		reported  string
+		forgotten bool
+		proves    bool
+	}{
+		{name: "as the same pod at a new address", podUID: "gen-2-pod", reported: "gen-2-pod", forgotten: true, proves: true},
+		{name: "as the same pod at a new address still holding the run", podUID: "gen-2-pod", reported: "gen-2-pod", proves: true},
+		{name: "as a different pod at a new address", podUID: "other-pod", reported: "other-pod", forgotten: true, proves: false},
+		{name: "as another pod behind a stale inventory", podUID: "gen-2-pod", reported: "other-pod", forgotten: true, proves: false},
+	} {
+		t.Run("the settle loop "+map[bool]string{true: "finishes", false: "keeps holding"}[moved.proves]+" it when gen-2 answers "+moved.name, func(t *testing.T) {
+			s := failedAdoption(t)
+			record, err := s.store.GetTest(s.runA.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.runner.mu.Lock()
+			s.runA.CreatedAt, s.runA.ProjectID = record.StartTime, record.ProjectID
+			s.runner.mu.Unlock()
+			owner, generation := s.leader.executionLeaseTerm()
+			intent, err := s.store.GetRunArchiveCollection(s.runA.ID)
+			if err != nil || intent == nil {
+				var saved bool
+				intent, saved, err = s.store.PrepareRunArchiveCollection(s.runA.ID, record.ProjectID, record.StartTime, map[string]string{s.g1.name: strings.Repeat("a", 64), s.g2.name: strings.Repeat("b", 64)}, executionLeaseName, owner)
+				if err != nil || !saved {
+					t.Fatalf("prepare intent = %v, %v", saved, err)
+				}
+			}
+			process := storage.RunArchiveSourceProcess{GeneratorID: "gen-2", ProcessIncarnation: "inc-before", PodUID: "gen-2-pod", PodName: "gen-2", Namespace: "apexload", Zone: "zone-b", Generation: 1}
+			if saved, err := s.store.RecordRunArchiveSourceProcesses(s.runA.ID, intent.IntentToken, map[string]storage.RunArchiveSourceProcess{s.g2.name: process}, executionLeaseName, owner); err != nil || !saved {
+				t.Fatalf("record gen-2's process = %v, %v", saved, err)
+			}
+			const newAddress = "gen-2-moved:9091"
+			returned := &haAuditGenerator{name: newAddress}
+			returned.forgotten.Store(moved.forgotten)
+			answering := &identityAdoptionGenerator{haAuditGenerator: returned, identity: generatorrpc.ExecutionIdentity{GeneratorID: "gen-2", ProcessIncarnation: "inc-after", PodUID: moved.reported, RestoredGeneration: generation}}
+			generators := map[string]generatorClient{s.g1.name: s.g1, s.g2.name: s.g2, s.g3.name: s.g3, newAddress: answering}
+			s.runner.execution = newDistributedExecutionBackend([]string{s.g1.name, s.g2.name, s.g3.name}, time.Second, func(_ context.Context, target string) (generatorClient, error) {
+				return generators[target], nil
+			})
+			s.runner.setCachedGeneratorInventory([]GeneratorInventoryEntry{{Target: newAddress, PodPlacement: &GeneratorPodPlacement{UID: moved.podUID, Name: "gen-2", Namespace: "apexload", Ready: true}}}, time.Now())
+			s.leader.tick()
+			pending := s.runner.resolveInterruptedDistributedRuns(context.Background(), generation, nil)
+			s.g2.gone.Store(true)
+			returned.gone.Store(true)
+			final, err := s.store.GetTest(s.runA.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if moved.proves {
+				if pending != 0 || final.Status != "FAILED" || !strings.Contains(final.Error, "every generator it reached has confirmed") {
+					t.Fatalf("pending %d, run A = %s %q; want it finished on gen-2's proof at its new address", pending, final.Status, final.Error)
+				}
+				if !moved.forgotten && !returned.deliveredStop(s.runA.ID) {
+					t.Fatalf("gen-2 still held the run at its new address and was never stopped (stops %+v)", returned.calls(&returned.stopCalls))
+				}
+				return
+			}
+			if pending != 1 || final.Status != "STOPPING" || !strings.Contains(final.Error, unconfirmedGeneratorsClause+"gen-2 (zone zone-b, "+s.g2.name+")") {
+				t.Fatalf("pending %d, run A = %s %q; want it held, naming gen-2 and its zone", pending, final.Status, final.Error)
+			}
+		})
+	}
 }
 
 // HA-07, the same hold for a run that failed for a reason that leaves nothing
@@ -738,4 +815,23 @@ func TestHAAuditWrappingKeyThatCannotUnwrapDoesNotBlockRecovery(t *testing.T) {
 			t.Fatalf("run was not adopted through the previous key once it was reachable: %+v, offered %v", resume, gen.offeredRuns())
 		}
 	})
+}
+
+// identityAdoptionGenerator is a haAuditGenerator that names its process on
+// epoch claims (LC-15).
+type identityAdoptionGenerator struct {
+	*haAuditGenerator
+	identity generatorrpc.ExecutionIdentity
+}
+
+// ClaimExecutionEpoch is overridden too: the promoted haAuditGenerator method
+// would answer through the embedded value, without the identity.
+func (g *identityAdoptionGenerator) ClaimExecutionEpoch(ctx context.Context, generation uint64, owner string, ttl time.Duration) (generatorrpc.ExecutionEpochResult, error) {
+	return g.ClaimExecutionEpochWithAdoptions(ctx, generation, owner, ttl, nil)
+}
+
+func (g *identityAdoptionGenerator) ClaimExecutionEpochWithAdoptions(ctx context.Context, generation uint64, owner string, ttl time.Duration, adoptions []generatorrpc.RunAdoption) (generatorrpc.ExecutionEpochResult, error) {
+	result, err := g.haAuditGenerator.ClaimExecutionEpochWithAdoptions(ctx, generation, owner, ttl, adoptions)
+	result.Identity = g.identity
+	return result, err
 }

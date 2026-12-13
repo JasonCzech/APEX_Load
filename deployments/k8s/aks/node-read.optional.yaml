@@ -9,6 +9,9 @@
 #     schedule, rather than letting a pod sit Pending with no useful event.
 #   * The node-capacity read-out on GET /api/v1/system/clusters/{id}/capacity.
 #
+# It also lets a held run's reason name the zone of each generator whose stop
+# proof is missing (topology.kubernetes.io/zone of the generator's node).
+#
 # Without it, the connection test reports the `nodes` probe as a capability gap
 # (not a failure), the capacity response returns
 # `node_capacity: {available: false, unavailable_reason: "rbac_forbidden"}`,

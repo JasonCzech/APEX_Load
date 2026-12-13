@@ -895,6 +895,14 @@ func (a kubeRestarterAdapter) ListPods(ctx context.Context, namespace string, se
 	return out, nil
 }
 
+// ListNodes lets the controller name the zone of a lost generator's node
+// (LC-16); it needs the optional node-read ClusterRole.
+func (a kubeRestarterAdapter) ListNodes(ctx context.Context, labelSelector string) ([]kubeops.NodeRef, error) {
+	return a.client.ListNodes(ctx, labelSelector)
+}
+
+var _ api.GeneratorNodeLister = kubeRestarterAdapter{}
+
 func (a kubeRestarterAdapter) StatefulSetAutoscalingLimit(ctx context.Context, namespace, workload string) (kubeops.StatefulSetAutoscalingLimit, error) {
 	return a.client.StatefulSetAutoscalingLimit(ctx, namespace, workload)
 }

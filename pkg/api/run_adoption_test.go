@@ -70,6 +70,12 @@ func storedContinueRun(t *testing.T, runner *TestRunner, store *storage.SQLiteSt
 	if err := store.SaveTest(&storage.TestRecord{ID: id, Name: id, Status: "RUNNING", StartTime: time.Now().UTC(), Groups: []any{}}); err != nil {
 		t.Fatalf("save %s: %v", id, err)
 	}
+	// The in-memory run carries its stored start, as a loaded run does, so a
+	// later write of the run keeps the start its archive intent is keyed by.
+	saved, err := store.GetTest(id)
+	if err != nil {
+		t.Fatalf("read %s: %v", id, err)
+	}
 	token := bytes.Repeat([]byte{7}, generatorrpc.RunSupervisionTokenSize)
 	sealed, err := sealRunSupervisionToken(context.Background(), runner.continuityKeyWrapper, id, 0, token)
 	if err != nil {
@@ -80,7 +86,7 @@ func storedContinueRun(t *testing.T, runner *TestRunner, store *storage.SQLiteSt
 		RunSupervisionToken: sealed,
 		Shards:              map[string][]GeneratorShardSummary{"ga": {{Group: "ga", Target: "gen-a:9091", VUsers: 5}}},
 	})
-	test := &ManagedTest{ID: id, Name: id, Status: "RUNNING", Assignment: &GeneratorAssignmentSettings{FailoverPolicy: policy}}
+	test := &ManagedTest{ID: id, Name: id, Status: "RUNNING", CreatedAt: saved.StartTime, ProjectID: saved.ProjectID, Assignment: &GeneratorAssignmentSettings{FailoverPolicy: policy}}
 	setStoredAdoptionTestCheckpoint(t, runner, store, test, string(checkpoint))
 	return test
 }

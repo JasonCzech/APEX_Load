@@ -2969,8 +2969,20 @@ type ExecutionEpochAck struct {
 	// older generator leaves it false and fences every lower-generation run.
 	AdoptionSupported bool                 `protobuf:"varint,6,opt,name=adoption_supported,json=adoptionSupported,proto3" json:"adoption_supported,omitempty"`
 	Adoptions         []*RunAdoptionResult `protobuf:"bytes,7,rep,name=adoptions,proto3" json:"adoptions,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Process identity, reported on process-epoch claims so a successor can
+	// recognise the same generator after its address changes (LC-15). Older
+	// generators leave them empty, which keeps the recorded address the only
+	// proof. generator_id is APEXLOAD_GENERATOR_ID or the hostname;
+	// process_incarnation is a per-process UUID; pod_uid is the Kubernetes pod
+	// UID from the downward API (APEXLOAD_POD_UID), empty outside Kubernetes;
+	// restored_generation is the execution-generation high-water this process
+	// loaded from its durable state when it started.
+	GeneratorId        string `protobuf:"bytes,8,opt,name=generator_id,json=generatorId,proto3" json:"generator_id,omitempty"`
+	ProcessIncarnation string `protobuf:"bytes,9,opt,name=process_incarnation,json=processIncarnation,proto3" json:"process_incarnation,omitempty"`
+	PodUid             string `protobuf:"bytes,10,opt,name=pod_uid,json=podUid,proto3" json:"pod_uid,omitempty"`
+	RestoredGeneration uint64 `protobuf:"varint,11,opt,name=restored_generation,json=restoredGeneration,proto3" json:"restored_generation,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ExecutionEpochAck) Reset() {
@@ -3050,6 +3062,34 @@ func (x *ExecutionEpochAck) GetAdoptions() []*RunAdoptionResult {
 		return x.Adoptions
 	}
 	return nil
+}
+
+func (x *ExecutionEpochAck) GetGeneratorId() string {
+	if x != nil {
+		return x.GeneratorId
+	}
+	return ""
+}
+
+func (x *ExecutionEpochAck) GetProcessIncarnation() string {
+	if x != nil {
+		return x.ProcessIncarnation
+	}
+	return ""
+}
+
+func (x *ExecutionEpochAck) GetPodUid() string {
+	if x != nil {
+		return x.PodUid
+	}
+	return ""
+}
+
+func (x *ExecutionEpochAck) GetRestoredGeneration() uint64 {
+	if x != nil {
+		return x.RestoredGeneration
+	}
+	return 0
 }
 
 type RedactionRule struct {
@@ -11045,7 +11085,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x1acompleted_logical_duration\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\x18completedLogicalDuration\x12\x1e\n" +
 	"\n" +
 	"finalizing\x18\a \x01(\bR\n" +
-	"finalizing\"\xcd\x02\n" +
+	"finalizing\"\xeb\x03\n" +
 	"\x11ExecutionEpochAck\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12-\n" +
 	"\x12current_generation\x18\x02 \x01(\x04R\x11currentGeneration\x12+\n" +
@@ -11053,7 +11093,12 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\rerror_message\x18\x04 \x01(\tR\ferrorMessage\x12.\n" +
 	"\x13test_lease_accepted\x18\x05 \x01(\bR\x11testLeaseAccepted\x12-\n" +
 	"\x12adoption_supported\x18\x06 \x01(\bR\x11adoptionSupported\x12<\n" +
-	"\tadoptions\x18\a \x03(\v2\x1e.apexload.v1.RunAdoptionResultR\tadoptions\"_\n" +
+	"\tadoptions\x18\a \x03(\v2\x1e.apexload.v1.RunAdoptionResultR\tadoptions\x12!\n" +
+	"\fgenerator_id\x18\b \x01(\tR\vgeneratorId\x12/\n" +
+	"\x13process_incarnation\x18\t \x01(\tR\x12processIncarnation\x12\x17\n" +
+	"\apod_uid\x18\n" +
+	" \x01(\tR\x06podUid\x12/\n" +
+	"\x13restored_generation\x18\v \x01(\x04R\x12restoredGeneration\"_\n" +
 	"\rRedactionRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\apattern\x18\x02 \x01(\tR\apattern\x12 \n" +

@@ -103,6 +103,12 @@ spec:
               drop:
                 - ALL
           env:
+            # The pod UID lets a successor controller recognise this generator
+            # after its address changes (interrupted-run resolution, LC-15).
+            - name: APEXLOAD_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: APEXLOAD_ENV
               value: production
             - name: APEXLOAD_GENERATOR_MAX_VUSERS

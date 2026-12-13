@@ -320,11 +320,14 @@ type distributedExecutionBackend struct {
 	identityMu              sync.RWMutex
 	targetIDs               map[string]string
 	idTargets               map[string]string
-	placementMu             sync.Mutex
-	pendingTargetVUsers     map[string]int
-	evacuationMu            sync.Mutex
-	inventoryProbeOnce      sync.Once
-	inventoryProbeGate      chan struct{}
+	// executionIdentities is each target's process identity from its latest
+	// epoch claim on a dispatch path (LC-15); under identityMu.
+	executionIdentities map[string]notedExecutionIdentity
+	placementMu         sync.Mutex
+	pendingTargetVUsers map[string]int
+	evacuationMu        sync.Mutex
+	inventoryProbeOnce  sync.Once
+	inventoryProbeGate  chan struct{}
 	// epochFleet is the epoch keeper's latest renewal outcome (HA-20 start gate).
 	epochFleet generatorEpochFleetState
 	// ownershipFaults are generators held by another live slot's lineage; this
@@ -1338,6 +1341,9 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	// hash (see distributedStagedScriptID).
 	firstStagedScriptHash := make(map[string]string)
 	loadByTarget := make(map[string]generatorLoadSnapshot)
+	// identityByTarget is each generator's process identity from this term's
+	// epoch claim, recorded with the archive sources (LC-15).
+	identityByTarget := make(map[string]generatorrpc.ExecutionIdentity)
 	startedTargets := make(map[string]struct{})
 	// Startup stages generators concurrently, so attempted-target bookkeeping is
 	// written from worker goroutines. cleanup only reads it after every worker
@@ -1405,6 +1411,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		target   string
 		client   generatorClient
 		load     generatorLoadSnapshot
+		identity generatorrpc.ExecutionIdentity
 		err      error
 		fatalErr error
 	}
@@ -1432,7 +1439,8 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 					results <- discoveryResult{target: target, fatalErr: fmt.Errorf("execution leadership changed during generator discovery")}
 					continue
 				}
-				if claimErr := claimGeneratorExecutionEpoch(targetCtx, client, executionGeneration, executionLeaseOwnerID, claimDeadline, b.timeout); claimErr != nil {
+				claimed, claimErr := claimGeneratorExecutionEpochWithAdoptions(targetCtx, client, executionGeneration, executionLeaseOwnerID, claimDeadline, b.timeout, nil)
+				if claimErr != nil {
 					targetCancel()
 					_ = client.Close()
 					results <- discoveryResult{target: target, err: claimErr}
@@ -1445,7 +1453,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 					results <- discoveryResult{target: target, err: fmt.Errorf("generator heartbeat probe failed")}
 					continue
 				}
-				results <- discoveryResult{target: target, client: client, load: load}
+				results <- discoveryResult{target: target, client: client, load: load, identity: claimed.Identity}
 			}
 		}()
 	}
@@ -1508,6 +1516,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			}
 			clientsByTarget[result.target] = result.client
 			loadByTarget[result.target] = result.load
+			identityByTarget[result.target] = result.identity
 		}
 	}
 	discoveryCancel()
@@ -1787,6 +1796,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			failStartup(err.Error())
 			return
 		}
+		logRunArchiveSourceProcessRecordFailure(test.ID, tr.recordRunArchiveSourceProcesses(executionCtx, test, archiveTargets, identityByTarget, executionGeneration, false))
 		// The archive hold may have waited for a fresh inventory: recheck that
 		// the run is still to start before dispatching it.
 		if !distributedRunStartable(tr, test) {

@@ -58,6 +58,7 @@ func TestPostgresRunArchiveCollectionDurability(t *testing.T) {
 	checkDeleteRunArchiveCollectionSource(t, store.SQLiteStore)
 	checkRetractRunArchiveCollectionSources(t, store.SQLiteStore)
 	checkRetractRestoresReplacedSources(t, store.SQLiteStore)
+	checkRunArchiveSourceProcesses(t, store.SQLiteStore)
 	checkPostgresPrepareRunArchiveCollectionLocksTheIntent(t, store.SQLiteStore)
 }
 

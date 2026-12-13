@@ -30,6 +30,11 @@ type runArchiveReplacedSourceStore interface {
 	RecordRunArchiveCollectionReplacedSources(string, string, []string, string, string) (bool, error)
 }
 
+// runArchiveSourceProcessStore records each source's generator process (LC-15).
+type runArchiveSourceProcessStore interface {
+	RecordRunArchiveSourceProcesses(string, string, map[string]storage.RunArchiveSourceProcess, string, string) (bool, error)
+}
+
 // recordReplacedArchiveSources stores, with the run's collection intent, the
 // expected sources the run fenced and replaced (HA-17), so a collection retry
 // by any controller does not require them either. The stored set grows with
