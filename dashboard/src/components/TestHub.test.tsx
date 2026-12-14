@@ -7661,6 +7661,36 @@ describe('TestHub', () => {
     expect(container.querySelector<HTMLFieldSetElement>('fieldset.scenario-builder')?.disabled).toBe(false)
   })
 
+  it('a blank builder a link opens at a later step has no unsaved work until the author does something', async () => {
+    const proceed = vi.fn()
+    function GuardTrigger() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => runner.runGuarded(proceed)}>Leave builder via guard</button>
+    }
+    const render = () => act(async () => root.render(
+      <NavigationGuardProvider>
+        <GuardTrigger />
+        <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioStep="review" />
+      </NavigationGuardProvider>,
+    ))
+    // A reload at Review with nothing entered: leaving asks nothing.
+    await render()
+    await flushPromises()
+    expect(wizardStepButton('Review')?.getAttribute('aria-current')).toBe('step')
+    await clickButton('Leave builder via guard')
+    await flushPromises()
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).not.toContain('Scenario builder has unsaved changes')
+
+    // Something the author enters is still unsaved work.
+    proceed.mockClear()
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Linked then named'))
+    await clickButton('Leave builder via guard')
+    await flushPromises()
+    expect(proceed).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Scenario builder has unsaved changes')
+  })
+
   it('preserves initialScenarioStep on a bare builder deep link when activeProjectId resolves after mount', async () => {
     const originalProject = projectState.activeProject
     try {

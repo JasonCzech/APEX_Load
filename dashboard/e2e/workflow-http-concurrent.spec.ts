@@ -206,8 +206,16 @@ test('HTTP sequence authoring preserves children and steps a concurrent parent-s
     await expect(panel.getByLabel('Maximum concurrent requests', { exact: true })).toHaveValue('')
     await panel.getByLabel('Sequence execution mode', { exact: true }).selectOption('concurrent')
     await panel.getByLabel('Maximum concurrent requests', { exact: true }).fill('2')
-    await expect(panel).toContainText('Requests share the parent HTTP session.')
-    await expect(panel).toContainText('group boundary')
+    await expect(panel).toContainText('up to 2 requests in flight')
+    // The editor keeps field guidance in its Help rail rather than inline:
+    // the execution mode's help explains the parent session and join barrier.
+    const rail = page.locator('#script-details-panel')
+    await rail.getByRole('tab', { name: 'Help', exact: true }).click()
+    await panel.getByLabel('Sequence execution mode', { exact: true }).focus()
+    const fieldHelp = rail.getByTestId('contextual-help-focused-item')
+    await expect(fieldHelp).toContainText('params.execution_mode')
+    await expect(fieldHelp).toContainText('Concurrent requests share the parent HTTP session')
+    await expect(fieldHelp).toContainText('group boundary')
     await capturePanel(page, panel, info, 'concurrent-group-desktop.png')
     await page.setViewportSize({ width: 760, height: 1000 })
     await capturePanel(page, panel, info, 'concurrent-group-narrow.png')
