@@ -140,7 +140,7 @@ var dynamicDashboardCallRules = []dynamicCallRule{
 	{
 		File:           "useScriptApi.ts",
 		Callee:         "apiFetch",
-		ArgumentPrefix: "${endpoint}",
+		ArgumentPrefix: "canonicalImportURL(endpoint)",
 		Routes: []routeKey{
 			{Method: "POST", Path: "/api/v1/scripts/import/postman"},
 			{Method: "POST", Path: "/api/v1/scripts/import/postman/validate"},
