@@ -48,10 +48,10 @@ func TestContainerSmokeCrawlsDashboardAssetsForDeterministicMetadata(t *testing.
 			if err := os.WriteFile(indexPath, []byte(`<script src="/assets/main.js"></script>`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(assetDir, "main.js"), []byte(`import("./lazy.js")`), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(assetDir, "main.js"), []byte(`import("./lazy-Ab12_d-4.js"); const help = "pass --auth-settings ./recovery-auth.json"`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(assetDir, "lazy.js"), []byte(test.lazyContent), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(assetDir, "lazy-Ab12_d-4.js"), []byte(test.lazyContent), 0o600); err != nil {
 				t.Fatal(err)
 			}
 
@@ -811,5 +811,57 @@ exit 1
 		if strings.Contains(" "+string(kubectlCalls)+" ", forbidden) {
 			t.Fatalf("deployment invoked kubectl%safter rendering a Secret:\n%s", forbidden, kubectlCalls)
 		}
+	}
+}
+
+// The dashboard crawl must follow Vite's hashed asset names but ignore file
+// names that bundled Help articles quote in prose; those 404 on the image.
+func TestContainerSmokeAssetPatternFollowsOnlyHashedViteNames(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not installed")
+	}
+	script, err := os.ReadFile("ci/container-smoke.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pattern string
+	for _, line := range strings.Split(string(script), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `rb"(?:/assets/|\./)`) {
+			pattern = strings.TrimSuffix(trimmed, ",")
+			break
+		}
+	}
+	if pattern == "" {
+		t.Fatal("container smoke asset_reference pattern not found")
+	}
+	program := "import re, sys\n" +
+		"rx = re.compile(" + pattern + ")\n" +
+		"sample = sys.stdin.buffer.read()\n" +
+		"print(\"\\n\".join(m.decode() for m in rx.findall(sample)))\n"
+	cmd := exec.Command(python, "-I", "-c", program)
+	cmd.Stdin = strings.NewReader(strings.Join([]string{
+		`import("./AccessPage-ol-a4RuF.js")`,
+		`"/assets/index-BXq6ACc5.js"`,
+		`url(/assets/fonts-a_B-c9Z0.woff2)`,
+		`"./data-Ab12Cd34.json"`,
+		`pass --auth-settings ./recovery-auth.json to apexctl`,
+		`see ./README.md and ./config.js`,
+		`"./AccessPage-ol-a4RuF.json5"`,
+	}, "\n"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run pattern: %v\n%s", err, out)
+	}
+	got := strings.Fields(string(out))
+	want := []string{
+		"./AccessPage-ol-a4RuF.js",
+		"/assets/index-BXq6ACc5.js",
+		"/assets/fonts-a_B-c9Z0.woff2",
+		"./data-Ab12Cd34.json",
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("asset references = %q, want %q", got, want)
 	}
 }
