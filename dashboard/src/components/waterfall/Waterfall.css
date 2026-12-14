@@ -281,7 +281,10 @@ button.wf-sink:hover { background: var(--bg-hover); }
 /* Container queries last: they add no specificity, so they must follow the base rules. */
 /* Narrow docks: fold the status column (the dot keeps status visible and the
    text stays available to assistive technology) so rows fit without scrolling. */
-@container wf (max-width: 680px) {
+/* The drawer stays beside the grid only while the grid keeps its full row:
+   name 220 + status 84 + duration 78 + timeline 160 = 542px, plus border and a
+   scrollbar, beside a 300px drawer and the 10px gap. Narrower, it stacks. */
+@container wf (max-width: 880px) {
   .wf-layout.has-drawer { grid-template-columns: minmax(0, 1fr); }
   /* In the dock, a stacked drawer gets a bounded share so the grid keeps its rows. */
   .debug-execution-timeline .wf-layout.has-drawer { grid-template-rows: minmax(180px, 1fr) minmax(0, 45%); }

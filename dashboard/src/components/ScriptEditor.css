@@ -7282,7 +7282,10 @@ button.debugger-problem-row:hover {
   .editor-body.workspace-debug .script-pane-switch button { flex: 1; background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 10px; cursor: pointer; }
   .editor-body.workspace-debug .script-pane-switch button[aria-pressed="true"] { background: var(--bg-hover); border-color: var(--accent); }
   .editor-body.workspace-debug .debugger-resizer { display: none; }
-  .editor-body.workspace-debug .debugger-shell, .editor-body.workspace-debug .debugger-shell.debug-dock-collapsed { display: flex; flex-direction: column; min-height: 460px; height: auto; overflow: visible; }
+  /* Stacked panes keep their own heights, so the shell grows to hold them and
+     the debugger body scrolls; a shrinking shell would let the panes spill
+     over the status bar that follows it. */
+  .editor-body.workspace-debug .debugger-shell, .editor-body.workspace-debug .debugger-shell.debug-dock-collapsed { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 460px; height: auto; overflow: visible; }
   .editor-body.workspace-debug .debugger-shell > .debugger-rail, .editor-body.workspace-debug .debugger-shell > .debugger-code-center, .editor-body.workspace-debug .debugger-shell > .debugger-center { display: none; min-height: 320px; height: calc(60vh / var(--dashboard-zoom, 1)); flex: 0 0 auto; width: 100%; }
   .editor-body.workspace-debug .debugger-shell[data-narrow-pane="outline"] > .debugger-rail,
   .editor-body.workspace-debug .debugger-shell[data-narrow-pane="editor"] > .debugger-code-center,
@@ -7291,7 +7294,7 @@ button.debugger-problem-row:hover {
   .editor-body.workspace-debug .debugger-shell > .debugger-bottom { flex: 0 0 auto; height: 260px; min-height: 0; }
 }
 @container (max-width: 700px) {
-  .editor-body.workspace-debug .debugger-shell, .editor-body.workspace-debug .debugger-shell.debug-dock-collapsed { overflow: visible; }
+  .editor-body.workspace-debug .debugger-shell, .editor-body.workspace-debug .debugger-shell.debug-dock-collapsed { flex: 0 0 auto; overflow: visible; }
   .editor-body.workspace-debug .debugger-shell > .debugger-rail, .editor-body.workspace-debug .debugger-shell > .debugger-code-center, .editor-body.workspace-debug .debugger-shell > .debugger-center { min-height: 360px; height: calc(60vh / var(--dashboard-zoom, 1)); flex: 0 0 auto; width: 100%; }
   .editor-body.workspace-debug .debugger-shell > .debugger-bottom { flex: 0 0 auto; height: 260px; min-height: 0; }
 }
