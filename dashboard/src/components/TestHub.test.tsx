@@ -7691,6 +7691,31 @@ describe('TestHub', () => {
     expect(document.body.textContent).toContain('Scenario builder has unsaved changes')
   })
 
+  it('a run setting changed on a builder a link opened at Run settings is unsaved work', async () => {
+    const proceed = vi.fn()
+    function GuardTrigger() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => runner.runGuarded(proceed)}>Leave builder via guard</button>
+    }
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <GuardTrigger />
+        <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioStep="run" />
+      </NavigationGuardProvider>,
+    ))
+    await flushPromises()
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    // Nothing picked or named yet: only a run setting changes.
+    const vusers = findControlByLabel<HTMLInputElement>(container, 'VUsers', 'input[type="number"]')
+    expect(vusers).toBeTruthy()
+    if (!vusers) return
+    await act(async () => { setInputValue(vusers, '17') })
+    await clickButton('Leave builder via guard')
+    await flushPromises()
+    expect(proceed).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Scenario builder has unsaved changes')
+  })
+
   it('preserves initialScenarioStep on a bare builder deep link when activeProjectId resolves after mount', async () => {
     const originalProject = projectState.activeProject
     try {

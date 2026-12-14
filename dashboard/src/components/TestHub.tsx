@@ -969,6 +969,9 @@ function ScenarioModelPreviewPanel({
   )
 }
 
+// Compared against the form to tell a blank builder from an edited one.
+const blankScenarioFormJSON = JSON.stringify(emptyScenarioForm())
+
 function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, onOpenCommandCenter, onCreateTestFromScenario, onNavigate, onScenarioViewChange, onScenarioRouteChange, initialView = 'library', initialScenarioId, initialScenarioStep, initialScenarioRunTab, initialScenarioDraftId, returnTo, featurePolicySignal = 0, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, canCreateReleases: canCreateReleasesProp }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
@@ -4910,6 +4913,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     // A link to this draft's Run settings may name its tab.
     if (nextStep === 'run' && projectDraft?.id && currentRouteTargetRef.current.initialScenarioDraftId === projectDraft.id) chooseRunSettingsTab(routedRunSettingsTab(currentRouteTargetRef.current))
     setMaxVisitedWizardIndex(stepIndex >= 0 ? Math.max(draft.visited, stepIndex) : draft.visited)
+    // A resumed draft's visited steps are the author's, not a link's.
+    setLinkedWizardIndex(0)
     setInspectingScenario(false)
     setShowPlans(false)
     setShowForm(true)
@@ -5116,7 +5121,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const currentWizardIndex = scenarioWizardSteps.findIndex(step => step.id === wizardStep)
   const scenarioReleaseChanged = effectiveScenarioReleaseId !== scenarioReleaseLoadedRef.current
   const hasPendingFormDiff = formJsonPending && form !== cleanFormRef.current
-  const authoredVisitedWizardIndex = maxVisitedWizardIndex > linkedWizardIndex ? maxVisitedWizardIndex : 0
+  // A builder a link opened at a later step has only the link's visit to show,
+  // so any change from the blank form (run settings, data, groups) is the
+  // author's progress even before they pick a script or move on.
+  const linkedFormEdited = linkedWizardIndex > 0 && JSON.stringify(form) !== blankScenarioFormJSON
+  const authoredVisitedWizardIndex = maxVisitedWizardIndex > linkedWizardIndex || linkedFormEdited ? maxVisitedWizardIndex : 0
   const hasNewScenarioProgress = hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex: authoredVisitedWizardIndex }) || Boolean(effectiveScenarioReleaseId)
   const hasUnsavedFormEdits = editingId
     ? Boolean(editingBaselineFormRef.current) && (

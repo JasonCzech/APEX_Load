@@ -47,11 +47,19 @@ runs:
           df -h /mnt / || true
           exit 0
         fi
-        if ! sudo fallocate -l "${SWAP_SIZE_GB}G" "${swap_file}"; then
-          sudo dd if=/dev/zero of="${swap_file}" bs=1M count="$(( SWAP_SIZE_GB * 1024 ))" status=none
+        add_swap() {
+          sudo fallocate -l "${SWAP_SIZE_GB}G" "${swap_file}" \
+            || sudo dd if=/dev/zero of="${swap_file}" bs=1M count="$(( SWAP_SIZE_GB * 1024 ))" status=none
+          sudo chmod 600 "${swap_file}"
+          sudo mkswap "${swap_file}" >/dev/null
+          sudo swapon "${swap_file}"
+        }
+        # A runner that cannot enable swap (for example a container without
+        # CAP_SYS_ADMIN) keeps running; the compile may still fit there.
+        if ! add_swap; then
+          echo "::warning::Could not enable ${SWAP_SIZE_GB} GiB of swap at ${swap_file}; continuing without it."
+          sudo rm -f "${swap_file}" || true
+          exit 0
         fi
-        sudo chmod 600 "${swap_file}"
-        sudo mkswap "${swap_file}" >/dev/null
-        sudo swapon "${swap_file}"
         swapon --show
         free -h
