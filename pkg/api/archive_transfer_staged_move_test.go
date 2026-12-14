@@ -80,12 +80,7 @@ func TestMergeMovesStagedHAROutOfTheLeaseUnderTheCapacityLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceFileWithNewIdentity(t, marker, content)
 	staged = stagedHARInLease(t, lease, strings.Repeat("8", 32))
 	working = t.TempDir()
 	manifest = RunArchiveManifest{}
@@ -101,5 +96,32 @@ func TestMergeMovesStagedHAROutOfTheLeaseUnderTheCapacityLock(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(working, staged.entry.Name)); err != nil || !strings.Contains(string(got), `"entries"`) {
 		t.Fatalf("copied HAR = %q, %v", got, err)
+	}
+}
+
+// replaceFileWithNewIdentity replaces path with the same bytes under a new
+// file identity. It writes beside the file and renames over it, so the old
+// inode is still in use when the new one is allocated: deleting and recreating
+// in place can reuse the inode number on Linux (ext4), and os.SameFile would
+// then see the "replacement" as the original.
+func replaceFileWithNewIdentity(t *testing.T, path string, content []byte) {
+	t.Helper()
+	original, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := path + ".replacement"
+	if err := os.WriteFile(replacement, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(original, replaced) {
+		t.Fatalf("replacement of %s kept its file identity", path)
 	}
 }

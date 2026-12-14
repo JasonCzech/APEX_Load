@@ -539,12 +539,7 @@ func TestArchiveTransferLeaseRemoveStagedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceFileWithNewIdentity(t, marker, content)
 	if err := lease.removeStagedSource(dir); err == nil || !exists(dir) {
 		t.Fatalf("remove after the reservation was replaced = %v, source left=%v; want refusal", err, exists(dir))
 	}
@@ -606,12 +601,7 @@ func TestRemoveArchiveTransferFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceFileWithNewIdentity(t, marker, content)
 	if err := removeArchiveTransferFile(lease, path); err == nil || !exists(path) {
 		t.Fatalf("remove after the reservation was replaced = %v, left=%v; want refusal", err, exists(path))
 	}
@@ -668,12 +658,7 @@ func TestMoveArchiveTransferFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceFileWithNewIdentity(t, marker, content)
 	if err := moveArchiveTransferFile(lease, path, filepath.Join(archive, "refused.har"), os.Rename); err == nil || !exists(path) {
 		t.Fatalf("move after the reservation was replaced = %v, left=%v; want refusal", err, exists(path))
 	}
