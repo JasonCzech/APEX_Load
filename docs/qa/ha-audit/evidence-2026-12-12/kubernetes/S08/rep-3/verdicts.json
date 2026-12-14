@@ -1,0 +1,159 @@
+{
+ "expect": {
+  "autoscaling": true,
+  "max_slots": 2,
+  "q2_hold_min_s": 30,
+  "removal_bound_s": 150,
+  "retake_watch_s": 30,
+  "scaleout": true,
+  "standbys": 1,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "invariants": [
+  {
+   "detail": "",
+   "id": "K8.1",
+   "metrics": {
+    "http": 200
+   },
+   "status": "PASS",
+   "title": "Drain of slot 1 accepted"
+  },
+  {
+   "detail": "",
+   "id": "K8.2",
+   "metrics": {
+    "released_after_end_s": 5.1,
+    "watched_after_release_s": 280.1
+   },
+   "status": "PASS",
+   "title": "Slot 1 kept its term until its run ended, was released only then and never re-taken"
+  },
+  {
+   "detail": "",
+   "id": "K8.3",
+   "metrics": {
+    "readiness_503_probes": 14,
+    "readiness_probes_from_other_pods": 0,
+    "retiring_after_release_s": 6.3,
+    "retiring_pod": "apexload-controller-65787cfd5f-nflnp",
+    "retiring_pod_uid": "4f9cfedb-76e2-441c-b717-60c0d1a73cd3"
+   },
+   "status": "PASS",
+   "title": "A surplus standby became retiring: deletion cost set, readiness 503 (retiring) from that pod, not ready"
+  },
+  {
+   "detail": "",
+   "id": "K8.4",
+   "metrics": {
+    "first_post_release_after_s": 0.0,
+    "first_post_release_held": 3,
+    "first_post_release_replicas": 3,
+    "first_post_release_retiring_present": true,
+    "held_dropped_after_primary_ready_s": 6.0,
+    "hold_s": 45.1,
+    "min_held_in_hold": 3,
+    "min_replicas_in_hold": 3,
+    "samples_in_hold": 31
+   },
+   "status": "PASS",
+   "title": "Q2: with the busy primary not ready, the autoscaler held 3 replicas (held_desired_replicas), dropped the hold only after the primary was ready, and nothing was removed"
+  },
+  {
+   "detail": "",
+   "id": "K8.5",
+   "metrics": {
+    "removal_after_primary_ready_s": 10.5,
+    "removed": [
+     "apexload-controller-65787cfd5f-nflnp"
+    ],
+    "replicas_lowered_after_primary_ready_s": 10.5
+   },
+   "status": "PASS",
+   "title": "Scale-in removed exactly the retiring pod after the primary was ready again"
+  },
+  {
+   "detail": "",
+   "id": "K8.6",
+   "metrics": {
+    "slot0_generations": [
+     1
+    ]
+   },
+   "status": "PASS",
+   "title": "Invariant 7: the removed pod held no slot or run; slot 0 and its run were undisturbed"
+  },
+  {
+   "detail": "",
+   "id": "K8.7",
+   "metrics": {
+    "archive_action_count": 146,
+    "archive_completeness": "needs_review",
+    "archive_generators": [
+     "apexload-generator-slot-1-0",
+     "apexload-generator-slot-1-1"
+    ],
+    "archive_http": 200,
+    "archive_sources": 2,
+    "last_pending_archive_before_release_s": 5.1,
+    "max_slot1_pending_archives": 1,
+    "slot1_pending_archives_at_release": 0,
+    "slot_generators": 2,
+    "unread_samples_since_drain": 0
+   },
+   "status": "PASS",
+   "title": "The drained run's archive is complete (CSV, combined sources from every slot-1 generator) and slot 1 held no archive work at or after its release"
+  },
+  {
+   "detail": "",
+   "id": "OUT",
+   "metrics": {
+    "busy": "COMPLETE",
+    "drained": "COMPLETE"
+   },
+   "status": "PASS",
+   "title": "Run outcome"
+  }
+ ],
+ "measurements": {
+  "K8.1.http": 200,
+  "K8.2.released_after_end_s": 5.1,
+  "K8.2.watched_after_release_s": 280.1,
+  "K8.3.readiness_503_probes": 14,
+  "K8.3.readiness_probes_from_other_pods": 0,
+  "K8.3.retiring_after_release_s": 6.3,
+  "K8.4.first_post_release_after_s": 0.0,
+  "K8.4.first_post_release_held": 3,
+  "K8.4.first_post_release_replicas": 3,
+  "K8.4.held_dropped_after_primary_ready_s": 6.0,
+  "K8.4.hold_s": 45.1,
+  "K8.4.min_held_in_hold": 3,
+  "K8.4.min_replicas_in_hold": 3,
+  "K8.4.samples_in_hold": 31,
+  "K8.5.removal_after_primary_ready_s": 10.5,
+  "K8.5.replicas_lowered_after_primary_ready_s": 10.5,
+  "K8.7.archive_action_count": 146,
+  "K8.7.archive_http": 200,
+  "K8.7.archive_sources": 2,
+  "K8.7.last_pending_archive_before_release_s": 5.1,
+  "K8.7.max_slot1_pending_archives": 1,
+  "K8.7.slot1_pending_archives_at_release": 0,
+  "K8.7.slot_generators": 2,
+  "K8.7.unread_samples_since_drain": 0
+ },
+ "not_covered": [
+  "Q2's zero-Pending-pods branch: the lab uses preferred (not required) pod anti-affinity, so no controller pod is ever Pending and only the all-other-pods-Ready branch of retiringPodReadyToTerminateQ2 is exercised",
+  "automatic scale-in from sustained low load: S08's drain is manual (POST /system/controllers/slots/1/drain) and scale_in_cooldown_seconds is 3600",
+  "production Dockerfile images: the controller and generator are thin lab images (cross-compiled binaries on alpine), not the shipped Dockerfile builds",
+  "the not-ready primary is produced by a lab readiness gate (lab.apexload.io/ready), not by a real controller fault"
+ ],
+ "policy": "continue",
+ "rep": 3,
+ "result": "PASS",
+ "samples": 286,
+ "scenario": "S08"
+}

@@ -149,6 +149,15 @@ and it ships no controller `ScaledObject`.
   controller `ScaledObject` on `apexload_controller_autoscaling{signal="desired_replicas"}`,
   by default with `minReplicaCount` `max(2, 1 + standbys)` and
   `maxReplicaCount` `max(2, maxSlots + standbys)`. This overlay does not.
+- **Generator autoscaling:** this overlay sizes every slot's generator
+  StatefulSet statically and leaves `APEXLOAD_GENERATOR_AUTOSCALING_OWNER`
+  unset. If you set it to `keda` (for example by combining this overlay with
+  `deployments/k8s/onprem-ha-autoscaling`),
+  every active slot's generator StatefulSet also needs a KEDA `ScaledObject`,
+  as `deployments/k8s/aks-scaleout/slot-keda-scaledobjects.yaml` ships.
+  Without one, every run on that slot fails with "KEDA archive source hold
+  requires identified autoscaling workload", because the controller cannot
+  find the autoscaler it must hold while it collects the run's archive.
 
 ## Apply
 

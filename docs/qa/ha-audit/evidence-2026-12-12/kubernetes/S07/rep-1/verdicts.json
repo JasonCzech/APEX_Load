@@ -1,0 +1,144 @@
+{
+ "expect": {
+  "autoscaling": true,
+  "max_slots": 2,
+  "new_standby_bound_s": 120,
+  "renew_interval_s": 10.0,
+  "scaleout": true,
+  "standbys": 1,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "invariants": [
+  {
+   "detail": "",
+   "id": "K7.1",
+   "metrics": {
+    "desired_slots": 1,
+    "slot0_load_milli": 1000
+   },
+   "status": "PASS",
+   "title": "Slot 0 saturated and slot 1 closed when the waiting run was started"
+  },
+  {
+   "detail": "",
+   "id": "K7.2",
+   "metrics": {
+    "scale_out_after_waiting_start_s": 2.73,
+    "scale_out_at": 1797226722.659565,
+    "waiting_pending_before_scale_out": true,
+    "waiting_start_http": 200
+   },
+   "status": "PASS",
+   "title": "The waiting run was accepted and PENDING while slot 1 was closed; then the autoscaler opened slot 1 (desired_slots 1 -> 2)"
+  },
+  {
+   "detail": "",
+   "id": "K7.3",
+   "metrics": {
+    "renew_interval_s": 10.0,
+    "slot1_holder": "apexload-controller-7d59c6468c-wn67s",
+    "slot1_taken_after_scale_out_s": 5.17
+   },
+   "status": "PASS",
+   "title": "A standby took slot 1 within one lease renewal interval"
+  },
+  {
+   "detail": "",
+   "id": "K7.4",
+   "metrics": {
+    "final": "COMPLETE",
+    "running_after_slot1_sample_s": 0.0,
+    "slot": 1
+   },
+   "status": "PASS",
+   "title": "The waiting run started on slot 1 and completed"
+  },
+  {
+   "detail": "",
+   "id": "K7.5",
+   "metrics": {
+    "max_replicas": 3,
+    "new_pod": "apexload-controller-7d59c6468c-jvg72",
+    "pod_created_after_scale_out_s": 14.3,
+    "pod_ready_after_created_s": 4.1,
+    "standby_registered_after_created_s": 2.6
+   },
+   "status": "PASS",
+   "title": "KEDA scaled the controller Deployment to 3 and a new standby arrived"
+  },
+  {
+   "detail": "",
+   "id": "K7.6",
+   "metrics": {
+    "removed": 0,
+    "slot0_generations": [
+     2
+    ]
+   },
+   "status": "PASS",
+   "title": "No controller pod was removed and slot 0 kept its term"
+  },
+  {
+   "detail": "",
+   "id": "K7.7",
+   "metrics": {
+    "archive_action_count": 116,
+    "archive_completeness": "needs_review",
+    "archive_generators": [
+     "apexload-generator-slot-1-0",
+     "apexload-generator-slot-1-1"
+    ],
+    "archive_http": 200,
+    "archive_sources": 2,
+    "slot_generators": 2
+   },
+   "status": "PASS",
+   "title": "The waiting run's archive is complete: CSV, combined sources from every dispatched generator, every group covered"
+  },
+  {
+   "detail": "",
+   "id": "OUT",
+   "metrics": {
+    "saturating": "COMPLETE",
+    "waiting": "COMPLETE"
+   },
+   "status": "PASS",
+   "title": "Run outcome"
+  }
+ ],
+ "measurements": {
+  "K7.1.desired_slots": 1,
+  "K7.1.slot0_load_milli": 1000,
+  "K7.2.scale_out_after_waiting_start_s": 2.73,
+  "K7.2.scale_out_at": 1797226722.659565,
+  "K7.2.waiting_start_http": 200,
+  "K7.3.renew_interval_s": 10.0,
+  "K7.3.slot1_taken_after_scale_out_s": 5.17,
+  "K7.4.running_after_slot1_sample_s": 0.0,
+  "K7.4.slot": 1,
+  "K7.5.max_replicas": 3,
+  "K7.5.pod_created_after_scale_out_s": 14.3,
+  "K7.5.pod_ready_after_created_s": 4.1,
+  "K7.5.standby_registered_after_created_s": 2.6,
+  "K7.6.removed": 0,
+  "K7.7.archive_action_count": 116,
+  "K7.7.archive_http": 200,
+  "K7.7.archive_sources": 2,
+  "K7.7.slot_generators": 2
+ },
+ "not_covered": [
+  "Q2's zero-Pending-pods branch: the lab uses preferred (not required) pod anti-affinity, so no controller pod is ever Pending and only the all-other-pods-Ready branch of retiringPodReadyToTerminateQ2 is exercised",
+  "automatic scale-in from sustained low load: S08's drain is manual (POST /system/controllers/slots/1/drain) and scale_in_cooldown_seconds is 3600",
+  "production Dockerfile images: the controller and generator are thin lab images (cross-compiled binaries on alpine), not the shipped Dockerfile builds",
+  "the not-ready primary is produced by a lab readiness gate (lab.apexload.io/ready), not by a real controller fault"
+ ],
+ "policy": "continue",
+ "rep": 1,
+ "result": "PASS",
+ "samples": 110,
+ "scenario": "S07"
+}
