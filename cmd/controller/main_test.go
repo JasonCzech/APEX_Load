@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -420,23 +421,159 @@ func TestLoadControllerTLSConfig(t *testing.T) {
 }
 
 func TestResolveControllerScaleOutPeerScheme(t *testing.T) {
-	cfg := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: ""}
-	if err := resolveControllerScaleOutPeerScheme(&cfg, "/tls/tls.crt", ""); err != nil {
-		t.Fatalf("default empty PeerScheme with TLS failed: %v", err)
-	}
-	if cfg.PeerScheme != "https" {
-		t.Fatalf("PeerScheme = %q, want https", cfg.PeerScheme)
-	}
-
-	explicitHTTP := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: "http"}
-	if err := resolveControllerScaleOutPeerScheme(&explicitHTTP, "/tls/tls.crt", ""); err == nil || !strings.Contains(err.Error(), "conflicts") {
-		t.Fatalf("expected explicit http with shared TLS listener to fail, got: %v", err)
+	dedicated := func(mut func(*config.ControllerScaleOutConfig)) config.ControllerScaleOutConfig {
+		cfg := config.ControllerScaleOutConfig{Enabled: true, PeerListenAddr: ":8090"}
+		if mut != nil {
+			mut(&cfg)
+		}
+		return cfg
 	}
 
-	separateInternal := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: "http"}
-	if err := resolveControllerScaleOutPeerScheme(&separateInternal, "/tls/tls.crt", "127.0.0.1:8081"); err != nil {
-		t.Fatalf("explicit separate internal addr should allow http: %v", err)
-	}
+	t.Run("TLS listener defaults peers to https and refuses explicit http", func(t *testing.T) {
+		cfg := dedicated(nil)
+		if _, err := resolveControllerScaleOutPeerScheme(&cfg, "/tls/tls.crt", ""); err != nil || cfg.PeerScheme != "https" {
+			t.Fatalf("controller cert on the peer listener = (%q, %v), want https", cfg.PeerScheme, err)
+		}
+		peerOnly := dedicated(func(c *config.ControllerScaleOutConfig) {
+			c.PeerTLSCertFile, c.PeerTLSKeyFile = "/peer/tls.crt", "/peer/tls.key"
+		})
+		if _, err := resolveControllerScaleOutPeerScheme(&peerOnly, "", ""); err != nil || peerOnly.PeerScheme != "https" {
+			t.Fatalf("peer-only cert = (%q, %v), want https", peerOnly.PeerScheme, err)
+		}
+		optOut := config.ControllerScaleOutConfig{Enabled: true}
+		if _, err := resolveControllerScaleOutPeerScheme(&optOut, "/tls/tls.crt", ""); err != nil || optOut.PeerScheme != "https" {
+			t.Fatalf("api opt-out with a TLS API listener = (%q, %v), want https", optOut.PeerScheme, err)
+		}
+		for _, tc := range []struct {
+			cfg     config.ControllerScaleOutConfig
+			tlsCert string
+			want    string
+		}{
+			{dedicated(func(c *config.ControllerScaleOutConfig) { c.PeerScheme = "http" }), "/tls/tls.crt", "APEXLOAD_CONTROLLER_TLS_CERT_FILE"},
+			{dedicated(func(c *config.ControllerScaleOutConfig) {
+				c.PeerScheme, c.PeerTLSCertFile, c.PeerTLSKeyFile = "http", "/peer/tls.crt", "/peer/tls.key"
+			}), "", "APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE"},
+			{config.ControllerScaleOutConfig{Enabled: true, PeerScheme: "http"}, "/tls/tls.crt", "APEXLOAD_CONTROLLER_TLS_CERT_FILE"},
+		} {
+			cfg := tc.cfg
+			if _, err := resolveControllerScaleOutPeerScheme(&cfg, tc.tlsCert, ""); err == nil || !strings.Contains(err.Error(), "conflicts with "+tc.want) {
+				t.Fatalf("explicit http against a TLS listener (%+v) = %v, want a refusal naming %s", tc.cfg, err, tc.want)
+			}
+		}
+	})
+
+	t.Run("production requires peer TLS with a CA or mesh attestation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			cfg     config.ControllerScaleOutConfig
+			tlsCert string
+			missing string
+		}{
+			{"plain HTTP", dedicated(nil), "", "a certificate on the listener"},
+			{"plain HTTP on the API listener", config.ControllerScaleOutConfig{Enabled: true}, "", "a certificate on the listener"},
+			{"https scheme toward a plain listener", dedicated(func(c *config.ControllerScaleOutConfig) { c.PeerScheme, c.PeerCAFile = "https", "/ca.crt" }), "", "a certificate on the listener"},
+			{"TLS listener without a peer CA", dedicated(func(c *config.ControllerScaleOutConfig) {
+				c.PeerTLSCertFile, c.PeerTLSKeyFile = "/peer/tls.crt", "/peer/tls.key"
+			}), "", "a peer CA file"},
+		} {
+			for _, env := range []string{"production", "prod", " PRODUCTION "} {
+				cfg := tc.cfg
+				_, err := resolveControllerScaleOutPeerScheme(&cfg, tc.tlsCert, env)
+				if err == nil {
+					t.Fatalf("%s with APEXLOAD_ENV=%q started", tc.name, env)
+				}
+				for _, want := range []string{
+					tc.missing,
+					"APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE", "APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE", "APEXLOAD_CONTROLLER_PEER_CA_FILE",
+					"APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true",
+					"controller.scaleOut.peerListenerTLSSecretName", "controller.scaleOut.peerTLSSecretName", "controller.scaleOut.peerCASecretName", "controller.scaleOut.peerMeshMTLS=true",
+				} {
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("%s: err = %v, want substring %q", tc.name, err, want)
+					}
+				}
+			}
+		}
+		for _, tc := range []struct {
+			name    string
+			cfg     config.ControllerScaleOutConfig
+			tlsCert string
+		}{
+			{"peer-only cert and CA", dedicated(func(c *config.ControllerScaleOutConfig) {
+				c.PeerTLSCertFile, c.PeerTLSKeyFile, c.PeerCAFile = "/peer/tls.crt", "/peer/tls.key", "/peer/ca.crt"
+			}), ""},
+			{"controller cert and CA", dedicated(func(c *config.ControllerScaleOutConfig) { c.PeerCAFile = "/peer/ca.crt" }), "/tls/tls.crt"},
+			{"api opt-out with a TLS API listener and CA", config.ControllerScaleOutConfig{Enabled: true, PeerCAFile: "/peer/ca.crt"}, "/tls/tls.crt"},
+			{"mesh attestation over plain HTTP", dedicated(func(c *config.ControllerScaleOutConfig) { c.PeerMeshMTLS = true }), ""},
+		} {
+			cfg := tc.cfg
+			if warning, err := resolveControllerScaleOutPeerScheme(&cfg, tc.tlsCert, "production"); err != nil || warning != "" {
+				t.Fatalf("%s in production = (%q, %v), want a clean start", tc.name, warning, err)
+			}
+		}
+	})
+
+	t.Run("outside production a plain-HTTP hop starts with one warning", func(t *testing.T) {
+		for _, env := range []string{"", "development", "staging"} {
+			cfg := dedicated(nil)
+			warning, err := resolveControllerScaleOutPeerScheme(&cfg, "", env)
+			if err != nil || !strings.Contains(warning, "plain HTTP") || cfg.PeerScheme != "" {
+				t.Fatalf("plain HTTP with APEXLOAD_ENV=%q = (%q, %v, scheme %q), want a warning and http", env, warning, err, cfg.PeerScheme)
+			}
+		}
+		for _, tc := range []struct {
+			name    string
+			cfg     config.ControllerScaleOutConfig
+			tlsCert string
+		}{
+			{"mesh", dedicated(func(c *config.ControllerScaleOutConfig) { c.PeerMeshMTLS = true }), ""},
+			{"peer-only TLS with CA", dedicated(func(c *config.ControllerScaleOutConfig) {
+				c.PeerTLSCertFile, c.PeerTLSKeyFile, c.PeerCAFile = "/peer/tls.crt", "/peer/tls.key", "/peer/ca.crt"
+			}), ""},
+			{"controller TLS with CA", dedicated(func(c *config.ControllerScaleOutConfig) { c.PeerCAFile = "/peer/ca.crt" }), "/tls/tls.crt"},
+		} {
+			cfg := tc.cfg
+			if warning, err := resolveControllerScaleOutPeerScheme(&cfg, tc.tlsCert, "development"); err != nil || warning != "" {
+				t.Fatalf("%s outside production = (%q, %v), want no warning", tc.name, warning, err)
+			}
+		}
+	})
+
+	// L3: a TLS peer hop without a peer CA makes peers verify against the
+	// system roots; mesh attestation does not hide that.
+	t.Run("TLS without a peer CA warns, even with mesh attestation", func(t *testing.T) {
+		for _, env := range []string{"production", "development"} {
+			for _, tc := range []struct {
+				name    string
+				cfg     config.ControllerScaleOutConfig
+				tlsCert string
+			}{
+				{"mesh and a peer-only certificate", dedicated(func(c *config.ControllerScaleOutConfig) {
+					c.PeerMeshMTLS, c.PeerTLSCertFile, c.PeerTLSKeyFile = true, "/peer/tls.crt", "/peer/tls.key"
+				}), ""},
+				{"mesh and the controller certificate", dedicated(func(c *config.ControllerScaleOutConfig) { c.PeerMeshMTLS = true }), "/tls/tls.crt"},
+			} {
+				cfg := tc.cfg
+				warning, err := resolveControllerScaleOutPeerScheme(&cfg, tc.tlsCert, env)
+				if err != nil || !strings.Contains(warning, "APEXLOAD_CONTROLLER_PEER_CA_FILE is not set") {
+					t.Fatalf("%s with APEXLOAD_ENV=%q = (%q, %v), want a start with the CA warning", tc.name, env, warning, err)
+				}
+			}
+		}
+		cfg := dedicated(func(c *config.ControllerScaleOutConfig) {
+			c.PeerTLSCertFile, c.PeerTLSKeyFile = "/peer/tls.crt", "/peer/tls.key"
+		})
+		if warning, err := resolveControllerScaleOutPeerScheme(&cfg, "", "development"); err != nil || !strings.Contains(warning, "APEXLOAD_CONTROLLER_PEER_CA_FILE is not set") {
+			t.Fatalf("peer-only TLS without a CA outside production = (%q, %v), want the CA warning", warning, err)
+		}
+	})
+
+	t.Run("scale-out off changes nothing", func(t *testing.T) {
+		cfg := config.ControllerScaleOutConfig{PeerScheme: "http"}
+		if warning, err := resolveControllerScaleOutPeerScheme(&cfg, "/tls/tls.crt", "production"); err != nil || warning != "" || cfg.PeerScheme != "http" {
+			t.Fatalf("scale-out off = (%q, %v, scheme %q), want untouched", warning, err, cfg.PeerScheme)
+		}
+	})
 }
 
 func TestStandaloneExecutionTermEnabled(t *testing.T) {
@@ -472,5 +609,178 @@ func TestStoreBackendIsPostgres(t *testing.T) {
 		if got := storeBackendIsPostgres(storage.StoreConfig{Backend: backend}); got != want {
 			t.Errorf("storeBackendIsPostgres(%q) = %v, want %v", backend, got, want)
 		}
+	}
+}
+
+func writeControllerTestSelfSignedCert(t *testing.T, dir, name string, dnsNames []string) (string, string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: name},
+		DNSNames:     dnsNames,
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	// IP addresses go in the IP SANs.
+	tmpl.DNSNames = nil
+	for _, name := range dnsNames {
+		if ip := net.ParseIP(name); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else {
+			tmpl.DNSNames = append(tmpl.DNSNames, name)
+		}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(dir, name+".crt")
+	keyPath := filepath.Join(dir, name+".key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
+}
+
+// L2: a peer certificate that would fail its peers' verification stops a
+// production controller at startup and is logged elsewhere.
+func TestCheckServedPeerCertificate(t *testing.T) {
+	dir := t.TempDir()
+	const serverName = "apexload-controller.apexload.svc.cluster.local"
+	served, servedKey := writeControllerTestSelfSignedCert(t, dir, "served", []string{serverName})
+	other, _ := writeControllerTestSelfSignedCert(t, dir, "other", []string{serverName})
+	noEnv := func(string) string { return "" }
+	cfg := config.ControllerScaleOutConfig{Enabled: true, PeerListenAddr: ":8090", PeerTLSCertFile: served, PeerTLSKeyFile: servedKey, PeerCAFile: other, PeerTLSServerName: serverName}
+	if _, err := checkServedPeerCertificate(cfg, "", "", "production", noEnv); err == nil || !strings.Contains(err.Error(), "does not verify against APEXLOAD_CONTROLLER_PEER_CA_FILE") {
+		t.Fatalf("certificate outside the peer CA in production = %v, want a refusal", err)
+	}
+	if warning, err := checkServedPeerCertificate(cfg, "", "", "development", noEnv); err != nil || !strings.Contains(warning, "does not verify against APEXLOAD_CONTROLLER_PEER_CA_FILE") {
+		t.Fatalf("certificate outside the peer CA outside production = (%q, %v), want a warning", warning, err)
+	}
+	cfg.PeerCAFile = served
+	if warning, err := checkServedPeerCertificate(cfg, "", "", "production", noEnv); err != nil || warning != "" {
+		t.Fatalf("certificate from the peer CA = (%q, %v), want a clean start", warning, err)
+	}
+	// Without a server name, peers verify the host they dial.
+	cfg.PeerTLSServerName = ""
+	for key, host := range map[string]string{"APEXLOAD_CONTROLLER_INTERNAL_ADDR": "10.0.0.7:8090", "APEXLOAD_POD_IP": "10.0.0.8"} {
+		getenv := func(k string) string {
+			if k == key {
+				return host
+			}
+			return ""
+		}
+		wantHost := strings.TrimSuffix(host, ":8090")
+		if _, err := checkServedPeerCertificate(cfg, "", "", "production", getenv); err == nil || !strings.Contains(err.Error(), wantHost) {
+			t.Fatalf("certificate without the dialed host %s = %v, want a refusal naming it", wantHost, err)
+		}
+	}
+}
+
+// Review L-b: without a peer TLS server name, the startup check verifies the
+// host this controller will advertise, as controllerInternalAddress derives
+// it: an explicit APEXLOAD_CONTROLLER_PEER_ADDR host, the API listen host with
+// the api opt-out, a listen host name resolved as net.Listen resolves it, and
+// the pod IP only for an unspecified host.
+func TestCheckServedPeerCertificateVerifiesAdvertisedHost(t *testing.T) {
+	const podIP = "10.0.0.8"
+	for _, tc := range []struct {
+		name           string
+		peerListenAddr string
+		apiAddr        string
+		wantHost       string
+	}{
+		{name: "explicit peer listen host", peerListenAddr: "10.0.0.9:8090", wantHost: "10.0.0.9"},
+		{name: "api opt-out with an API listen host", apiAddr: "10.0.0.11:8080", wantHost: "10.0.0.11"},
+		{name: "listen host name", peerListenAddr: "localhost:8090", wantHost: "127.0.0.1"},
+		{name: "unspecified listen host", peerListenAddr: "0.0.0.0:8090", wantHost: podIP},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := func(key string) string {
+				switch key {
+				case "APEXLOAD_POD_IP":
+					return podIP
+				case "APEXLOAD_ADDR":
+					return tc.apiAddr
+				}
+				return ""
+			}
+			check := func(certFile, keyFile string) (string, error) {
+				cfg := config.ControllerScaleOutConfig{Enabled: true, PeerListenAddr: tc.peerListenAddr, PeerCAFile: certFile}
+				if tc.peerListenAddr == "" {
+					// The api opt-out serves the controller's own pair.
+					return checkServedPeerCertificate(cfg, certFile, keyFile, "production", getenv)
+				}
+				cfg.PeerTLSCertFile, cfg.PeerTLSKeyFile = certFile, keyFile
+				return checkServedPeerCertificate(cfg, "", "", "production", getenv)
+			}
+			cert, key := writeControllerTestSelfSignedCert(t, t.TempDir(), "served", []string{tc.wantHost})
+			if warning, err := check(cert, key); err != nil || warning != "" {
+				t.Fatalf("certificate for the advertised host %s = (%q, %v), want a clean start", tc.wantHost, warning, err)
+			}
+			if tc.wantHost == podIP {
+				return
+			}
+			podCert, podKey := writeControllerTestSelfSignedCert(t, t.TempDir(), "pod", []string{podIP})
+			if _, err := check(podCert, podKey); err == nil || !strings.Contains(err.Error(), `"`+tc.wantHost+`"`) {
+				t.Fatalf("certificate for the pod IP only = %v, want a refusal naming the advertised host %s", err, tc.wantHost)
+			}
+		})
+	}
+}
+
+// L5: the production peer-TLS refusal holds on the controller's real startup
+// path, before it connects to PostgreSQL or Redis.
+func TestRunControllerRefusesPlainHTTPPeerHopInProduction(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "peer.key")
+	if err := os.WriteFile(keyPath, []byte(strings.Repeat("ab", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"APEXLOAD_ENV":                             "production",
+		"APEXLOAD_ENVIRONMENT":                     "",
+		"WEBSITE_SITE_NAME":                        "",
+		"APEXLOAD_CONTROLLER_SCALE_OUT":            "true",
+		"APEXLOAD_CONTROLLER_HA":                   "true",
+		"APEXLOAD_CONTROLLER_AUTOSCALING":          "",
+		"APEXLOAD_CONTROLLER_MAX_SLOTS":            "",
+		"APEXLOAD_CONTROLLER_STANDBYS":             "",
+		"APEXLOAD_STORE":                           "postgres",
+		"APEXLOAD_DATABASE_URL":                    "postgres://apexload:unused@127.0.0.1:1/apexload?sslmode=disable",
+		"APEXLOAD_CACHE_BACKEND":                   "redis",
+		"APEXLOAD_REDIS_URL":                       "redis://127.0.0.1:1/0",
+		"APEXLOAD_CONTROLLER_PEER_KEY_FILE":        keyPath,
+		"APEXLOAD_ADDR":                            "",
+		"APEXLOAD_METRICS_ADDR":                    "",
+		"APEXLOAD_CONTROLLER_PEER_ADDR":            "",
+		"APEXLOAD_CONTROLLER_TLS_CERT_FILE":        "",
+		"APEXLOAD_CONTROLLER_TLS_KEY_FILE":         "",
+		"APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE":   "",
+		"APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE":    "",
+		"APEXLOAD_CONTROLLER_PEER_CA_FILE":         "",
+		"APEXLOAD_CONTROLLER_PEER_SCHEME":          "",
+		"APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME": "",
+		"APEXLOAD_CONTROLLER_PEER_MESH_MTLS":       "",
+		"APEXLOAD_CONTROLLER_INTERNAL_ADDR":        "",
+	} {
+		t.Setenv(k, v)
+	}
+	err := runController()
+	if err == nil || !strings.Contains(err.Error(), "requires TLS on the controller peer hop") {
+		t.Fatalf("runController with a plain-HTTP peer hop in production = %v, want the peer TLS refusal", err)
 	}
 }

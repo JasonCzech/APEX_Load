@@ -156,6 +156,7 @@ func (s *Server) updateCapacityIntentUnderExecutionTerm(store storage.CapacityIn
 	if len(owners) > 0 && owners[0] != nil {
 		return owners[0].updateIntent(intent, expected)
 	}
+	// Fenced under HA even with scale-out off: the owner path fenced these intent updates on the same term before scale-out; this only refuses a write under a lost term.
 	if s != nil && s.runner != nil && s.runner.durableExecutionFence {
 		fencedStore, ok := store.(interface {
 			UpdateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, time.Time, string, string, uint64) (bool, error)

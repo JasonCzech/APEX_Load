@@ -1,0 +1,129 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": true,
+  "load": "any",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T15:23:12.934+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 45,
+  "fault_at": 1,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "runs_once": {
+   "s16 phase 1": {
+    "running_episodes": 1,
+    "started_at": "2026-12-12 15:21:57.446799+00",
+    "statuses": [
+     "QUEUED",
+     "INITIALIZING",
+     "RUNNING",
+     "COMPLETE"
+    ],
+    "test_id": "381f5da4-2767-4432-9540-2c89745d18c1",
+    "watched_from": 1797088883.12
+   },
+   "s16 phase 2": {
+    "running_episodes": 0,
+    "started_at": "",
+    "statuses": [
+     "QUEUED",
+     "INITIALIZING",
+     "FAILED"
+    ],
+    "test_id": "f8b73504-6ccd-45df-b586-171097ae9fed",
+    "watched_from": 1797088948.41
+   }
+  },
+  "s16_kill1_state": "QUEUED:granted",
+  "s16_kill2_state": "INITIALIZING:in_window",
+  "s16_leaked_quota_reservations": "0",
+  "s16_phase1_after_new_term": {
+   "execution_generation": 0,
+   "execution_slot": 0,
+   "grant_generation": 0,
+   "grant_owner_id": "",
+   "grant_slot": 0,
+   "placement_state": "unbound",
+   "reservations": 0,
+   "started_at": "",
+   "status": "QUEUED"
+  },
+  "s16_phase1_continuity": {
+   "armed": false,
+   "execution_generation": 3,
+   "policy": "continue"
+  },
+  "s16_phase1_final": "COMPLETE",
+  "s16_phase1_grant_seen": {
+   "execution_generation": 0,
+   "grant_generation": 2,
+   "grant_owner_id": "controller-1/5f9a5129-9fbd-4f88-93b7-7069306c98b1/92f91eb228a76921/2",
+   "grant_slot": 1,
+   "placement_state": "granted",
+   "status": "QUEUED"
+  },
+  "s16_phase1_load": {
+   "after_end": {},
+   "queued": {},
+   "queued_window": [
+    1797088884.2,
+    1797088913.9
+   ],
+   "while_running": {
+    "10.232.0.23": 450,
+    "10.232.0.24": 450
+   }
+  },
+  "s16_phase1_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': 'e5533343ae92dce0', 'test_id':",
+  "s16_phase2_error": "controller execution ownership was interrupted before the run completed; this run could not be resumed",
+  "s16_phase2_final": "FAILED",
+  "s16_phase2_load": {},
+  "s16_phase2_outcome": "failed_not_resumed (accepted pending a product decision)",
+  "s16_phase2_outcome_decision": "pending",
+  "s16_phase2_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': 'ad4b7f47535642f5', 'test_id':",
+  "s16_phase2_slot": 1
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "S16",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:21:11.879+00:00",
+ "t0": 1797088883.1200159,
+ "test_id": "381f5da4-2767-4432-9540-2c89745d18c1",
+ "title": "Worker SIGKILL around start grant: single start execution, no duplicate run (phase 2: FAILED accepted, pending a product decision)",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

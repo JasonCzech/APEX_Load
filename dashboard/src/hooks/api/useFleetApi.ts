@@ -1,10 +1,11 @@
 import { useCallback, useMemo } from 'react'
 
 import {
-  FleetGeneratorMetadata,
   FleetGeneratorMetadataListResponse,
+  FleetGeneratorMetadataSaveResponse,
   FleetPool,
   FleetPoolListResponse,
+  FleetPoolSaveResponse,
   FleetProvisioningRequest,
   FleetProvisioningInstanceListResponse,
   FleetProvisioningRequestListResponse,
@@ -57,13 +58,13 @@ export function useFleetApi() {
 
   const createFleetPool = useCallback(
     (body: Partial<FleetPool>, options?: ApiCallOptions) =>
-      request<FleetPool>('/fleet/pools', withCallOptions({ method: 'POST', body: JSON.stringify(body) }, options)),
+      request<FleetPoolSaveResponse>('/fleet/pools', withCallOptions({ method: 'POST', body: JSON.stringify(body) }, options)),
     [],
   )
 
   const updateFleetPool = useCallback(
     (id: string, body: Partial<FleetPool>, options?: ApiCallOptions) =>
-      request<FleetPool>(`/fleet/pools/${id}`, withCallOptions({ method: 'PUT', body: JSON.stringify(body) }, options)),
+      request<FleetPoolSaveResponse>(`/fleet/pools/${id}`, withCallOptions({ method: 'PUT', body: JSON.stringify(body) }, options)),
     [],
   )
 
@@ -80,7 +81,7 @@ export function useFleetApi() {
 
   const patchGeneratorMetadata = useCallback(
     (generatorId: string, patch: GeneratorMetadataPatch, options?: ApiCallOptions) =>
-      request<FleetGeneratorMetadata>(`/fleet/generators/${generatorId}`, withCallOptions({
+      request<FleetGeneratorMetadataSaveResponse>(`/fleet/generators/${generatorId}`, withCallOptions({
         method: 'PATCH',
         body: JSON.stringify(patch),
       }, options)),

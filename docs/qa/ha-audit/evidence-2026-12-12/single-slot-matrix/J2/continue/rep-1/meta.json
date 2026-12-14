@@ -1,0 +1,72 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "continuous",
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T19:32:55.696+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "apexctl_unreachable_exit_code": 3,
+  "first_create": {
+   "http": 201,
+   "id": "9e355f8d-1b36-533a-92d7-1c066487a731"
+  },
+  "retries_http": [
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   201
+  ],
+  "retry_id": "9e355f8d-1b36-533a-92d7-1c066487a731",
+  "rows_named_halab_keyed": "1"
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "J2",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T19:29:46.191+00:00",
+ "t0": 1797103798.907797,
+ "test_id": "d64c3bc7-73af-4729-8da5-c2cc7517ac21",
+ "title": "Idempotency-Key run create retried across a failover; apexctl exit code on transport error",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

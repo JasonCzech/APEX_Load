@@ -503,16 +503,32 @@ var explicitRouteContractTypes = map[string]struct {
 		responseDescription: "Enumerates the provider resources an execution target can bind to.",
 	},
 	"POST /api/v1/system/execution-targets": {
-		requestType:   "ExecutionTargetRequest",
-		responseTypes: map[int]string{201: "storage.ExecutionTarget"},
+		requestType:         "ExecutionTargetRequest",
+		responseTypes:       map[int]string{201: "executionTargetSaveResponse"},
+		responseDescription: unverifiedTargetSaveResponseDescription("execution target"),
 	},
 	"GET /api/v1/system/execution-targets/{id}/capacity": {
 		responseTypes:       map[int]string{200: "ExecutionTargetCapacityResponse"},
 		responseDescription: "Reports the target's configured capacity envelope and its live provider instance inventory.",
 	},
 	"PUT /api/v1/system/execution-targets/{id}": {
-		requestType:   "ExecutionTargetRequest",
-		responseTypes: map[int]string{200: "storage.ExecutionTarget"},
+		requestType:         "ExecutionTargetRequest",
+		responseTypes:       map[int]string{200: "executionTargetSaveResponse"},
+		responseDescription: unverifiedTargetSaveResponseDescription("execution target"),
+	},
+	// Fleet pool and generator metadata saves: their response bodies are
+	// inferred; these entries add the warnings' description (SO-56).
+	"POST /api/v1/fleet/pools": {
+		responseTypes:       map[int]string{201: "fleetPoolSaveResponse"},
+		responseDescription: unverifiedTargetSaveResponseDescription("fleet pool"),
+	},
+	"PUT /api/v1/fleet/pools/{id}": {
+		responseTypes:       map[int]string{200: "fleetPoolSaveResponse"},
+		responseDescription: unverifiedTargetSaveResponseDescription("fleet pool"),
+	},
+	"PATCH /api/v1/fleet/generators/{id}": {
+		responseTypes:       map[int]string{200: "generatorMetadataSaveResponse"},
+		responseDescription: unverifiedTargetSaveResponseDescription("generator metadata"),
 	},
 	"GET /api/v1/generator-gateway/connect": {
 		responseTypes:       map[int]string{http.StatusSwitchingProtocols: "GeneratorGatewayConnectResponse"},
@@ -600,6 +616,13 @@ var explicitRouteContractTypes = map[string]struct {
 	"PUT /api/v1/data-pools/{id}/rows/{row_id}": {
 		responseTypes: map[int]string{http.StatusOK: "storage.SharedDataPoolRow"},
 	},
+}
+
+// unverifiedTargetSaveResponseDescription documents the optional warnings of
+// a save that checks generator targets against other controller slots
+// (SO-56 decision 4).
+func unverifiedTargetSaveResponseDescription(resource string) string {
+	return "The saved " + resource + ". warnings is present only under controller scale-out with more than one slot, when the save added generator host names whose lookup failed outright (no resolver returned addresses): the save is accepted, but those generators cannot yet be verified to belong to no other controller slot. The controller does not use them until their names resolve, and then refuses any that belongs to another slot. A name only the system-resolver fallback answered, after a strict DNS lookup failed, is refused with 409 instead."
 }
 
 func applyExplicitRouteContractTypes(route discoveredRoute, analysis *handlerContractAnalysis, typeDefinitions map[string]ast.Expr) {

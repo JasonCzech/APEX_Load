@@ -600,6 +600,11 @@ func TestR6SO53ReadinessProbeTimeoutGraceWindow(t *testing.T) {
 
 	srv := NewServer(ServerConfig{MaxConcurrent: 2, Addr: ":8080", Store: store})
 	srv.staticFS = readinessTestStaticFS()
+	// The grace window is a scale-out behavior (plan section 4.7); without
+	// scale-out readiness keeps the baseline (TestScaleOutRemSO53...).
+	srv.scaleOutEnabled = true
+	// The blocking backend holds its run until the run's context ends.
+	t.Cleanup(srv.cancelReadinessProbeFlights)
 
 	var block atomicBool
 	backend := &r6BlockingInventoryBackend{
@@ -631,11 +636,29 @@ func TestR6SO53ReadinessProbeTimeoutGraceWindow(t *testing.T) {
 		t.Fatalf("expected cached_grace=true on graced check, got %#v", gen.Details)
 	}
 
-	// Low 3: A canceled readiness scrape arriving via <-results (probe_canceled) must not evict
-	// the cached ready check used by subsequent timed-out probes within the grace window.
+	// Low 3: a canceled readiness scrape must neither evict the cached ready
+	// check nor cancel the shared background run it joined; the run is
+	// detached from every request.
+	srv.readinessCacheMu.Lock()
+	runBeforeCancel := srv.readinessProbeFlights["generator_rpc"]
+	srv.readinessCacheMu.Unlock()
+	if runBeforeCancel == nil {
+		t.Fatal("expected a generator_rpc background run in flight")
+	}
 	cancelCtx, cancelFn := context.WithCancel(context.Background())
 	time.AfterFunc(15*time.Millisecond, cancelFn)
 	_ = srv.systemReadinessWithin(cancelCtx, time.Second)
+	select {
+	case <-runBeforeCancel.done:
+		t.Fatal("canceling a readiness request ended the shared background run")
+	case <-time.After(50 * time.Millisecond):
+	}
+	srv.readinessCacheMu.Lock()
+	runAfterCancel := srv.readinessProbeFlights["generator_rpc"]
+	srv.readinessCacheMu.Unlock()
+	if runAfterCancel != runBeforeCancel {
+		t.Fatal("canceled readiness request replaced the shared background run")
+	}
 	afterCancel := srv.systemReadinessWithin(context.Background(), 30*time.Millisecond)
 	if afterCancel.Status == readinessStatusNotReady {
 		t.Fatalf("canceled probe evicted cached readiness grace: got %+v", afterCancel)
@@ -650,11 +673,6 @@ func TestR6SO53ReadinessProbeTimeoutGraceWindow(t *testing.T) {
 		again := srv.systemReadinessWithin(context.Background(), 20*time.Millisecond)
 		if again.Status == readinessStatusNotReady {
 			t.Fatalf("iteration %d: transient probe_timeout failed readiness unexpectedly: %+v", i, again)
-		}
-		if defaultKubernetesReadinessProbeTimeout != defaultSystemReadinessProbeTimeout ||
-			defaultMetadataReadinessProbeTimeout != defaultSystemReadinessProbeTimeout {
-			t.Fatalf("sub-probe timeouts (%v, %v) must match outer %v",
-				defaultKubernetesReadinessProbeTimeout, defaultMetadataReadinessProbeTimeout, defaultSystemReadinessProbeTimeout)
 		}
 	}
 

@@ -231,3 +231,50 @@ func TestSupersededCleanupPreservesPendingPublication(t *testing.T) {
 		})
 	}
 }
+
+// Round 4, L-4: pruning a superseded version whose source was in another
+// slot's root takes that root's source fence only where the root exists: the
+// primary never creates another slot's directories on its own volume. Where
+// the root exists, the version's local source is still removed.
+func TestSupersededCleanupDoesNotCreateAnAbsentSlotRoot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", root)
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	test, record := createArchiveFinalizationTest(t, store, "cleanup-absent-slot", root)
+	server := &Server{store: store}
+	absent := *record
+	absent.ArchivePath = filepath.Join(root, "_slots", "slot-4", test.ID)
+	absent.ManifestPath = filepath.Join(absent.ArchivePath, runArchiveManifestFileName)
+	if err := server.pruneSupersededArchiveVersion(context.Background(), &absent); err != nil {
+		t.Fatalf("prune a version in an absent slot root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "_slots")); !os.IsNotExist(err) {
+		t.Fatalf("L-4: pruning created another slot's directories: %v", err)
+	}
+	present := *record
+	present.ArchivePath = filepath.Join(root, "_slots", "slot-5", test.ID)
+	present.ManifestPath = filepath.Join(present.ArchivePath, runArchiveManifestFileName)
+	if err := os.MkdirAll(present.ArchivePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(present.ManifestPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.pruneSupersededArchiveVersion(context.Background(), &present); err != nil {
+		t.Fatalf("prune a version in an existing slot root: %v", err)
+	}
+	if _, err := os.Stat(present.ArchivePath); !os.IsNotExist(err) {
+		t.Fatalf("superseded source in an existing slot root not removed: %v", err)
+	}
+	if _, err := os.Stat(record.ManifestPath); err != nil {
+		t.Fatal("current source removed", err)
+	}
+}

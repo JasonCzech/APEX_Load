@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ApiError, request } from '../hooks/apiClient'
-import { useWebSocket } from '../hooks/useWebSocket'
+import { useResyncingWebSocket } from '../hooks/useResyncingWebSocket'
 import { bridgeRequest, type BrowserRecorderBridgeConnection } from '../hooks/api/browserRecorderBridge'
 import {
   type WSMessage,
@@ -212,7 +212,10 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
     [adoptSessionEvents, armInactivityTimer, complete, replaySessionId, reportFromMessage],
   )
 
-  useWebSocket({ projectId, onMessage: handleMessage, bridge })
+  // A resync (lost live events) restarts the status poll at once.
+  const [resyncSignal, setResyncSignal] = useState(0)
+  const handleResync = useCallback(() => setResyncSignal(n => n + 1), [])
+  useResyncingWebSocket({ projectId, onMessage: handleMessage, onResync: handleResync, bridge })
 
   const adoptSession = useCallback((session: BrowserReplaySession) => {
     if (completedRef.current || session.id !== replaySessionId) return
@@ -289,7 +292,7 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
       abortController.abort()
       if (pollTimer !== null) window.clearTimeout(pollTimer)
     }
-  }, [adoptSession, bridge, complete, replaySessionId])
+  }, [adoptSession, bridge, complete, replaySessionId, resyncSignal])
 
   const real = events.filter(Boolean)
   const passed = real.filter(e => e.success).length

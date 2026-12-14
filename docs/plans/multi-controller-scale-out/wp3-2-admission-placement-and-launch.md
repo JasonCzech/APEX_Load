@@ -1,6 +1,43 @@
 # WP3.2 Design Note: Admission, Placement, Quota Reservations, Transitions & Lock Order
 
-Status: Approved clean (`0 Critical / 0 High / 0 Medium / 0 Low` after `Model: "pro"` Rounds 1–7 adversarial design reviews; Phase 3 gating deliverable per [README.md](README.md#phase-3--tests-on-workers) Sections 4.4 and 5)
+Status: Shipped. This is the design as approved clean (`0 Critical / 0 High / 0 Medium / 0 Low` after `Model: "pro"` Rounds 1–7 adversarial design reviews; Phase 3 gating deliverable per [README.md](README.md#phase-3--tests-on-workers) Sections 4.4 and 5). Section 0 lists where the shipped code differs from it, checked against the code on 2026-12-12. Sections 1 to 9 are kept as the design record; where they disagree with section 0, section 0 is current.
+
+## 0. Current State (checked against the code, 2026-12-12)
+
+What shipped as designed:
+
+- migrations `108`–`111` under their numbers and names (`tests-placement-and-grant`, `test-quota-reservations`, `fleet-pools-and-targets-execution-slot`, `capacity-intents-execution-slot`);
+- the three ownership states and the grant acceptance modes;
+- primary admission of every start;
+- the no-void-on-timeout rule;
+- the internal command set of section 8.
+
+Later scale-out migrations change the schema this note describes. Three migrations in that range are not part of scale-out: `113` `report-definitions` (the `report_definitions` table of a project's saved report templates), `116` `report-auto-outputs` (the `report_auto_outputs` queue of reports a project template generates when a run's archive is first committed, drained by slot `0`) and `117` `archive-collection-source-processes` (the nullable `source_processes_json` column of `run_archive_collection_intents`, LC-15).
+
+| Migration | Name | What it changes relative to this note |
+| --- | --- | --- |
+| `112` | `controller-scale-state` | Adds `controller_scale_state` (autoscaling state on slot `0`, one row seeded at one desired slot) with a guard on it. On PostgreSQL, function `apexload_guard_controller_scale_state_slot` with trigger `apexload_controller_scale_state_slot_guard` refuses scale-out state (more than one desired slot, a held replica count, a draining, manual-drain or retired slot, a retiring instance) from a session that is not slot-aware. On SQLite, triggers `apexload_controller_scale_state_slot_guard_insert`, `_update` and `_delete` refuse that state outright, since scale-out needs PostgreSQL. Also gives `apexload_guard_scheduler_leases_slot_aware` a new body that counts that state as worker-owned work, so a build that is not slot-aware cannot take slot `0` while it exists. |
+| `114` | `scaleout-phase5-hardening` | Adds the `live_tables` worker-slot guard: PostgreSQL function `apexload_guard_live_tables_slot` with trigger `apexload_live_tables_slot_guard`, and SQLite triggers `apexload_live_tables_slot_guard_insert`, `_update` and `_delete`. Updates `apexload_guard_scheduler_leases_slot_aware` so that worker quota rows and open worker live tables block non-slot-aware slot-`0` writes. Also updates `apexload_guard_tests_slot` and the replay-session guard so that completed worker test rows and expired worker replay-session tombstones can be cleaned up. Its function bodies are labelled `V113` in the code, but they ship as migration `114`. |
+| `115` | `scaleout-slot-guard-and-scale-revision` | Adds `controller_slot_guard_state` and `controller_scale_state.revision` (compare-and-set, SO-50). Worker lease writes now take a shared (`FOR SHARE`) lock on `controller_slot_guard_state` instead of locking slot `0`'s `scheduler_leases` row (SO-09). A non-slot-aware slot-`0` acquisition takes that row exclusively. This changes Rank 2 of the lock hierarchy in section 4 and the release and rotation locks in section 7.2. |
+| `118` | `scaleout-backfilled-quota-resize` | Data only. Migration `109`'s backfill sized a profile-driven run's reservation from profile fields that are never serialized, so it recorded the static group size (SO-14; section 1.2's backfill formula). `118` raises those rows if they are still exactly as `109` wrote them, and never lowers one. |
+| `119` | `scaleout-slot-guard-reset` | PostgreSQL only. With no live worker lease, it marks `controller_slot_guard_state` and the slot-`0` lease row not slot-aware (SO-62). `115` had marked them slot-aware whoever held slot `0`. The next slot-aware renewal of slot `0` marks them again. To update the slot-`0` row it turns the two `scheduler_leases` slot guard triggers off and on again, which needs a login that owns the table. |
+| `120` | `scaleout-slot-guard-cost` | Six partial indexes on both dialects (empty on SQLite); the rest is PostgreSQL only. Gives `apexload_guard_scheduler_leases_slot_aware` a body with the same refusals that is cheap for a non-slot-aware slot-`0` renewal (scale-out off, or an older build), and adds five extended statistics objects so its existence checks use the new indexes. The guard no longer reads `scheduler_leases.worker_lease_until`, which nothing writes since `115`. A non-slot-aware slot-`0` write still takes the `controller_slot_guard_state` row lock exclusively (Rank 2 unchanged), but rewrites the row only when it changes. |
+
+Other differences:
+
+- **Quota ledger figures (SO-14).** With scale-out on, slot-`0` starts and worker grants record the figure the start was admitted on. The release floor uses the caller's admitted figure.
+- **Ledger with scale-out off.** With scale-out off, slot-`0` starts write no `test_quota_reservations` row, as on the single-controller baseline; the ledger is not "every granted and in-window run" there. When a primary acquires slot `0` with scale-out on, it first backfills ledger rows for active slot-`0` runs started without one, under its lease term. Only then does it admit a start, a queued CI run or a pending promotion.
+- **Routing (WP2.4/WP3.5).** These reclassifications shipped:
+  - `POST /api/v1/tests/{id}/start` and both comparison-baseline pin routes are `primary`.
+  - A `test_owner` request for an active run goes to the run's slot only while its placement state is `in_window`. Otherwise it goes to slot `0`.
+  - Run notes and the run controls use the in-window-slot-else-primary terminal policy, not `terminalTestRouteDefault` (section 2.4).
+- **Internal commands (section 8).** The commands travel on the dedicated peer listener under the `apexload-peer-v4` envelope. The envelope signs the body SHA-256 of every internal command, so the `actor` a command carries is covered (SO-15). Each command has a sender scope:
+  - Primary leader: `execute-start-grant`, `grant-wake`, `stop-test`, `slot-inventory`, `drop-pool-targets`, `set-generator-drain-state`, `sync-scale-state`.
+  - Worker leader: `reserve-run-quota`, `release-run-quota`, `void-refused-grant`.
+  - Promotion wake: `promotion-wake`.
+
+  With HA, the sender's lease term is checked. `reserve-run-quota` and `release-run-quota` also require the body's `worker_slot` and `execution_generation` to match the envelope's sender slot and generation. A verified sender without a slot gets `403`. A non-`2xx` answer to `execute-start-grant` is never treated as a verdict, which extends section 7.1.
+- **Operations.** The runbook's [upgrade procedure](../../ENTERPRISE_PLATFORM_RUNBOOK.md#upgrading-an-existing-install-to-this-release) covers `117`, `118`, `119` and `120`.
 
 ## 1. Scope & Phase 3 Schema Migrations (`108–111`)
 
@@ -48,27 +85,20 @@ Adds placement, grant-term fencing, and durable quota ceiling columns to `tests`
     - Block non-slot-aware acquisition on `slot 0` and disabling scale-out whenever any non-completed `tests` row has `execution_slot >= 1` or `grant_slot > 0` (so ordinary `slot 0` active runs in `'in_window'` and purely advisory `intended_slot` on `'unbound'` rows never block), **plus** any initial pending archive work on worker `execution_slot >= 1` (`placement_state = 'in_window'`, initial `archive_finalization_jobs` where `COALESCE(refresh_token, '') = ''`, and unresolved `run_archive_collection_intents`, never blocking on post-window `archive_refresh_jobs` for `placement_state = 'completed'` rows), **plus** (`110–111`) `fleet_pools.execution_slot > 0`, `execution_targets.execution_slot > 0`, `provisioning_requests.execution_slot > 0`, or non-terminated `capacity_instance_intents.execution_slot > 0`.
 
 ### 1.2 Migration `109` (`test-quota-reservations`)
-Primary-owned durable quota ledger matching every `'granted'` and `'in_window'` active/initializing run across all slots (with **both** `test_id` and `project_id` foreign keys per `schema_lint_test.go` `L4`/`R7`/`L6`/`L7`/`R6`, matching dialect parity without `rewriteSQL`; indexes declared exclusively in `schemaMigrations`):
-```sql
--- PostgreSQL (SQLite uses INTEGER for BIGINT, TEXT, DATETIME for TIMESTAMPTZ, and identical FOREIGN KEY / CHECK clauses):
-CREATE TABLE test_quota_reservations (
-    test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    execution_slot BIGINT NOT NULL DEFAULT 0 CHECK (execution_slot >= 0),
-    state TEXT NOT NULL CHECK (state IN ('granted', 'active')),
-    reserved_vusers BIGINT NOT NULL CHECK (reserved_vusers >= 0),
-    pool_id TEXT NOT NULL DEFAULT '',
-    recommended_generators_json TEXT NOT NULL DEFAULT '[]',
-    window_start_at TIMESTAMPTZ NOT NULL,
-    window_end_at TIMESTAMPTZ NULL,
-    grant_id TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_test_quota_reservations_project_id_state ON test_quota_reservations(project_id, state);
-CREATE INDEX idx_test_quota_reservations_execution_slot ON test_quota_reservations(execution_slot);
-```
-- **Upgrade Backfill**: Using `sqlLiteralIn(runcontract.LoadGeneratingRunStatuses)` (`pkg/storage/status_registry.go:62`, including `'STARTING'`), backfill `tests.reserved_vusers` (`GREATEST(total_vusers, peak goal/traffic ceiling)`) and insert `test_quota_reservations(state = 'active')` rows inside Migration `109` for every upgraded row where `placement_state = 'in_window'` and `status IN <sqlLiteralIn(LoadGeneratingRunStatuses)>`.
+Primary-owned durable quota ledger matching every `'granted'` and `'in_window'` active/initializing run across all slots (with **both** `test_id` and `project_id` foreign keys per `schema_lint_test.go` `L4`/`R7`/`L6`/`L7`/`R6`, matching dialect parity without `rewriteSQL`; indexes declared exclusively in `schemaMigrations`). *Now:* with scale-out off, slot-`0` starts write no row; see section 0.
+
+The table `test_quota_reservations` has one row per run, keyed by `test_id`. Both `test_id` and `project_id` reference their parents and cascade on delete. Its columns:
+
+- the run's `execution_slot`;
+- a `state` of `granted` or `active`;
+- the `reserved_vusers` ceiling;
+- the `pool_id` and the recommended generators;
+- the window start and an optional window end;
+- the `grant_id`;
+- `created_at` and `updated_at`.
+
+Two indexes are declared in `schemaMigrations`: `(project_id, state)` and `(execution_slot)`. SQLite uses its own integer and time types, with the same keys and checks. `pkg/storage/schema_migrations_scaleout_phase3.go` is the authoritative definition.
+- **Upgrade Backfill**: Using `sqlLiteralIn(runcontract.LoadGeneratingRunStatuses)` (`pkg/storage/status_registry.go:62`, including `'STARTING'`), backfill `tests.reserved_vusers` (`GREATEST(total_vusers, peak goal/traffic ceiling)`) and insert `test_quota_reservations(state = 'active')` rows inside Migration `109` for every upgraded row where `placement_state = 'in_window'` and `status IN <sqlLiteralIn(LoadGeneratingRunStatuses)>`. **Shipped with a defect (SO-14):** the backfill read the traffic-profile peak from fields the profile does not serialize, so a profile-driven run got its static group size. `109` is sealed. Migration `117` raises those rows (section 0).
 
 ### 1.3 Migration `110` (`fleet-pools-and-targets-execution-slot`)
 Adds `execution_slot` (`BIGINT/INTEGER NOT NULL DEFAULT 0 CHECK (execution_slot >= 0)`) + `R6`-named indexes declared in `schemaMigrations` + declared PG/SQLite slot-aware guards on `fleet_pools` and `execution_targets` (`WP3.4`), plus extends `apexload_guard_scheduler_leases_slot_aware` and `CheckScaleOutDisableBlockersContext` for `execution_slot > 0`.
@@ -135,7 +165,7 @@ Every `tests` row is governed by `placement_state`:
    - Primary (`slot 0`) owns:
      - `DELETE /api/v1/tests/{id}` via `evaluateTestDeletionAllowedTx` (`pkg/storage/sqlite_tests.go:2323-2358`, backing `DeleteTestIfLeaseHeld` and `CheckTestDeletionAllowedForSlot`): Primary (`expectedSlot == 0`) permits deletion when `placement_state != 'in_window'` **OR** (`terminalTestStatusForDeletion(testStatus) && currentSlot >= 1 && !schedulerLeaseUnexpiredInTx(tx, dialect, workerLease)`) — preserving cleanup of dead/retired-slot stuck-archive terminal runs! Returns `LeaseFencedDeleteActive` (mapped to `errWrongExecutionSlot` in `deleteTestDurable`) whenever `placement_state == 'in_window'` and non-terminal or worker lease unexpired.
      - `PATCH /api/v1/tests/{id}/move` (Primary-fenced `MoveTestIfLeaseHeld` requiring `slot == 0 && placement_state != 'in_window'`),
-     - Test notes (`routeClassTestOwner` with **`TerminalPolicy: terminalTestRouteDefault`**, `handlers_test_notes.go` adding `requireExecutionLeader` + `checkTestExecutionSlot` / `placement_state` checks, and lease-fenced `Create/Update/DeleteTestNoteAndArchiveRefreshIfLeaseHeld` enqueueing `archive_refresh_jobs` only when `placement_state = 'completed'` / `run_archives` exists),
+     - Test notes (`routeClassTestOwner` with **`TerminalPolicy: terminalTestRouteDefault`**; *shipped as `terminalTestInWindowPreferSlotFallbackPrimary`*, `handlers_test_notes.go` adding `requireExecutionLeader` + `checkTestExecutionSlot` / `placement_state` checks, and lease-fenced `Create/Update/DeleteTestNoteAndArchiveRefreshIfLeaseHeld` enqueueing `archive_refresh_jobs` only when `placement_state = 'completed'` / `run_archives` exists),
      - **`SetTestComparisonBaselineIfLeaseHeld` & `UpdateTestBaselines`** (reclassified to `routeClassPrimary`, Primary-fenced + enforcing `placement_state = 'completed'` on **both** Pin `pinnedAt != nil` and Unpin `pinnedAt == nil`, releasing `tr.mu` around store calls), retention, and project delete (`Scenario 24`).
    - **Complete `placement_state` Cutover List**:
      - Routing, mismatch headers & active-owner checks: `resolveRouteOwnerTarget`, `slotMismatchShouldStampHeader` (`pkg/api/owner_routing.go`), `testStatusForRoutingError`, `handleDeleteTest`, `handleMoveTest` (`pkg/api/handlers.go`), `handlers_test_notes.go`, `handlers_test_group_settings.go`, `UpdateTestGroupRuntimeSettings`, `UpdateTestGroupParameters`, `requireTestExecutionSlotLocked`, `interrupted_run_resolution.go`, `telemetry_policy_segments_handlers.go`, `LookupTestRoutingInfoContext`, `checkTestExecutionSlot`, `tests.go` (`checkTestDeletionAllowedBeforeExternalSync`, `deleteTestDurable`).
@@ -184,7 +214,7 @@ Every `tests` row is governed by `placement_state`:
      - Keep narrow `persistManagedTestVUserScale` (`UpdateTestVUserScaleIfLeaseHeld`, Rank 7 `tests` only, already tracked via `trackDurableWrite`) under `tr.mu` per the `WP5.4` invariant (`pkg/api/vuser_scale_lock_held_test.go`), and refactor all full-row `saveManagedTestRecord` writes in `AdjustDuration` (`pkg/api/testexecution.go`), **`ResumeTest`**, **`rollbackDurationReservation`**, **`failClosedUncertainDurationAdjustment`**, **`PauseTest`**, **`failClosedUncertainPauseControl`**, **`failClosedUncertainVUserScale`**, `ApplyRuntimeAdjustment` / `rollbackRuntimeAdjustment` & **`scheduleRuntimeGroupDeadline`** (`pkg/api/runtime_adjustment.go`), **`MoveTestDurable`** (`pkg/api/tests.go`), and `PinComparisonBaseline` / `UnpinComparisonBaseline` (`pkg/api/tests.go`) to deep-copy/marshal snapshot structs **before** releasing `tr.mu`, executing all full-row DB persistence and peer RPCs (`reserve-run-quota`, `release-run-quota`) strictly off-lock.
 2. **PostgreSQL Row-Lock Hierarchy (Global Total Order `1 -> 8`)**:
    1. `scheduler_leases(slot k >= 1)`
-   2. `scheduler_leases('controller-execution-leader')` (`slot 0`) *(enforced because `apexload_scheduler_leases_slot_after_guard` acquires `slot 0` whenever `slot k >= 1` is written, in BOTH live and expired branches)*
+   2. `scheduler_leases('controller-execution-leader')` (`slot 0`) *(enforced because `apexload_scheduler_leases_slot_after_guard` acquires `slot 0` whenever `slot k >= 1` is written, in BOTH live and expired branches)*. **Superseded by migration `115` (SO-09):** a worker-slot lease write now takes a shared lock on the single `controller_slot_guard_state` row instead of slot `0`'s lease row, and a non-slot-aware slot-`0` acquisition takes that row exclusively. Rank 2 is that row for worker writes; slot `0`'s own writers still lock slot `0`'s lease row.
    3. `deployment_leases`
    4. `fleet_pools` -> `execution_targets` -> `provisioning_requests` -> `capacity_instance_intents`
    5. `projects` (`FOR UPDATE` on Primary quota admission/scaling/`DeleteProject`; `FOR KEY SHARE` on Worker launch/requeue/`validateTestPlacement`/`createTestAndBindCapacityReservation*`/`SaveTestStart*`)
@@ -252,7 +282,7 @@ Every `tests` row is governed by `placement_state`:
 2. **Atomic In-TX Worker Pre-Change Grant Refusal**:
    - Consistently across in-memory and DB layers:
      - In memory (`pkg/api/distributed_epoch_recovery.go:128`): `fleetIdleForExecutionTermReleaseLocked` blocks idle lease release while local `in_window` runs or in-flight `execute-start-grant` calls exist in `tr.tests`.
-     - In DB: `ReleaseSchedulerLeaseTermIfTestsIdle` (`pkg/storage/sqlite_idle_execution_lease.go`) and `RotateSchedulerLeaseTerm` (`pkg/storage/sqlite_execution_lease_rotation.go`) BOTH lock `Rank 1 (scheduler_leases(k) FOR UPDATE) -> Rank 2 (SELECT slot_aware, worker_lease_until FROM scheduler_leases WHERE name = 'controller-execution-leader' FOR UPDATE)` **before** querying `tests` or calling `RefuseGrantedTestsForTerm` (`Rank 7 -> Rank 8`), atomically reverting unaccepted `'granted'` rows matching `(k, owner, gen)` to `'unbound'`/`'bound_idle'` (deleting `test_quota_reservations` and resetting `reserved_vusers = 0`), and then verifying **zero** remaining rows for `slot k` in `placement_state IN ('in_window', 'granted')` (blocking if any active work or another term's grant remains).
+     - In DB (*now, after migration `115`:* Rank 2 is a shared lock on `controller_slot_guard_state`, not slot `0`'s lease row): `ReleaseSchedulerLeaseTermIfTestsIdle` (`pkg/storage/sqlite_idle_execution_lease.go`) and `RotateSchedulerLeaseTerm` (`pkg/storage/sqlite_execution_lease_rotation.go`) BOTH lock `Rank 1 (scheduler_leases(k) FOR UPDATE) -> Rank 2 (SELECT slot_aware, worker_lease_until FROM scheduler_leases WHERE name = 'controller-execution-leader' FOR UPDATE)` **before** querying `tests` or calling `RefuseGrantedTestsForTerm` (`Rank 7 -> Rank 8`), atomically reverting unaccepted `'granted'` rows matching `(k, owner, gen)` to `'unbound'`/`'bound_idle'` (deleting `test_quota_reservations` and resetting `reserved_vusers = 0`), and then verifying **zero** remaining rows for `slot k` in `placement_state IN ('in_window', 'granted')` (blocking if any active work or another term's grant remains).
      - Archive idle checks in `sqlite_idle_execution_lease.go:47-68`: `slot >= 1` inspects **only** `t.execution_slot = ? AND t.placement_state = 'in_window'` (initial `archive_finalization_jobs` where `COALESCE(j.refresh_token, '') = ''` and unresolved `run_archive_collection_intents`, never `archive_refresh_jobs` on `'completed'` rows); `slot == 0` inspects `t.id IS NULL OR t.execution_slot = 0 OR t.placement_state = 'completed'`.
 3. **Term Change Void Proof & Exact-Term Expired Lease Termination (`TerminateExpiredSchedulerLeaseTerm`)**:
    - Async void on Primary verifies unlocked subquery `EXISTS (SELECT 1 FROM scheduler_leases sl WHERE sl.name = $3 AND (sl.owner_id <> tests.grant_owner_id OR sl.generation <> tests.grant_generation))`.
@@ -265,6 +295,8 @@ Every `tests` row is governed by `placement_state`:
 ---
 
 ## 8. Closed Internal Command Contracts & Synchronous Verdict Relay
+
+*Now:* every command below has a sender scope and, with HA, a sender lease-term check; the quota commands also match `worker_slot`/`execution_generation` against the envelope. See section 0.
 
 Inbound request bodies are capped at `internalCommandMaxBodyBytes` (`64 KiB`); outbound peer reads for `execute-start-grant` and `slot-inventory` allow up to `4 MiB` (`executeStartGrantMaxResponseBytes`):
 

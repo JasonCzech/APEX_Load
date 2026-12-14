@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LiveTableOperationStats } from '../types/dataPools'
 import type { ProjectLiveTableRunReference } from '../types/projectLiveTables'
 import { request } from './apiClient'
-import { useWebSocket } from './useWebSocket'
+import { useResyncingWebSocket } from './useResyncingWebSocket'
 
 // A run's live tables, kept current by value-free WebSocket hints with a
 // 2-second fallback refresh. Shared by the run page's panel and Command Center.
@@ -39,7 +39,8 @@ export function useLiveTablesSnapshot(testId: string, enabled = true) {
   const refreshRequest = useRef<(() => void) | null>(null)
   const retry = useCallback(() => refreshRequest.current?.(), [])
   const sequence = useRef<{ testId: string; value: number } | null>(null)
-  const { connectionState } = useWebSocket({
+  // A resync (lost live events) refetches like a reconnect, through onOpen.
+  const { connectionState } = useResyncingWebSocket({
     testId,
     enabled,
     onOpen: () => { sequence.current = null; retry() },

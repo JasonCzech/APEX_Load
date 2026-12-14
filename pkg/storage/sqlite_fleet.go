@@ -1932,14 +1932,19 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 	}
 
 	// Rank 7: Lock candidate non-terminal / in-window tests and inspect pool assignment / preparations / pod reservations / Q4.
+	// Only runs on the source and target slots, and unbound runs (which may
+	// be assigned to this pool), are read and locked: runs bound to any other
+	// slot are irrelevant to the move, and locking them would make a rebind
+	// between two idle slots wait on (and hold lease locks against) busy ones.
 	testsQuery := `SELECT id, project_id, COALESCE(status, ''), COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound'), COALESCE(grant_slot, 0), COALESCE(assignment_json, '')
 		FROM tests
 		WHERE (status IS NULL OR status NOT IN ` + terminalRunStatusIn + ` OR COALESCE(placement_state, 'unbound') = 'in_window')
+			AND ` + rebindInvolvedTestsPredicate + `
 		ORDER BY id`
 	if s.db.dialect == storeDialectPostgres {
 		testsQuery += ` FOR UPDATE`
 	}
-	testRows, err := tx.QueryContext(ctx, testsQuery, terminalRunStatusArgs...)
+	testRows, err := tx.QueryContext(ctx, testsQuery, joinArgs(terminalRunStatusArgs, rebindInvolvedTestsArgs(oldSlot, targetSlot, true))...)
 	if err != nil {
 		return false, false, err
 	}
@@ -2110,6 +2115,21 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 		return false, false, err
 	}
 	return true, true, nil
+}
+
+// rebindInvolvedTestsPredicate selects the runs a pool rebind or execution
+// target slot change must inspect: bound to the source or target slot, granted
+// to either, or (pool rebinds only) unbound. Arguments: rebindInvolvedTestsArgs.
+const rebindInvolvedTestsPredicate = `(COALESCE(execution_slot, 0) IN (?, ?)
+	OR (COALESCE(placement_state, 'unbound') = 'granted' AND COALESCE(grant_slot, 0) IN (?, ?))
+	OR (? = 1 AND COALESCE(placement_state, 'unbound') = 'unbound'))`
+
+func rebindInvolvedTestsArgs(oldSlot, targetSlot int, includeUnbound bool) []any {
+	unbound := 0
+	if includeUnbound {
+		unbound = 1
+	}
+	return []any{oldSlot, targetSlot, oldSlot, targetSlot, unbound}
 }
 
 func rebindTestUsesUnpooledSlot(status, placementState string, execSlot, grantSlot, oldSlot int) bool {

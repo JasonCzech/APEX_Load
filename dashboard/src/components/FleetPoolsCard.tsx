@@ -19,6 +19,7 @@ import { listAllFleetPools, listAllGeneratorMetadata, runtimePoolMemberCount } f
 import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
+import SaveWarningsNotice from './SaveWarningsNotice'
 
 // A pool's provider and a cluster's last test, as people read them.
 const POOL_PROVIDER_LABELS: Record<string, string> = {
@@ -207,6 +208,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
   const [generatorMetadata, setGeneratorMetadata] = useState<FleetGeneratorMetadata[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [saveWarnings, setSaveWarnings] = useState<string[]>([])
   const [draft, setDraft] = useState<PoolDraft | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<FleetPool | null>(null)
   const [provisionFor, setProvisionFor] = useState<{ pool: FleetPool; count: number; baselineCount: number } | null>(null)
@@ -481,6 +483,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
     actionInFlightRef.current = true
     setBusy(true)
     setError(null)
+    setSaveWarnings([])
     setLoadError(false)
     const body: Partial<FleetPool> = {
       name: draft.name.trim(),
@@ -500,9 +503,10 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
       capacity_admission: draft.capacity_admission,
     }
     try {
-      const committed = draft.id
+      const { warnings, ...committed } = draft.id
         ? await api.updateFleetPool(draft.id, body)
         : await api.createFleetPool(body)
+      setSaveWarnings(warnings ?? [])
       committedPoolsRef.current.set(committed.id, committed)
       deletedPoolIdsRef.current.delete(committed.id)
       setPools(current => [
@@ -527,6 +531,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
     actionInFlightRef.current = true
     setBusy(true)
     setError(null)
+    setSaveWarnings([])
     setLoadError(false)
     try {
       await api.deleteFleetPool(deleteTarget.id)
@@ -554,6 +559,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
     actionInFlightRef.current = true
     setBusy(true)
     setError(null)
+    setSaveWarnings([])
     setLoadError(false)
     try {
       const res = await api.createProvisionRequest({ fleet_pool_id: provisionFor.pool.id, desired_count: provisionFor.count })
@@ -578,6 +584,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
     actionInFlightRef.current = true
     setBusy(true)
     setError(null)
+    setSaveWarnings([])
     setLoadError(false)
     try {
       const result = action === 'cancel'
@@ -682,6 +689,8 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
           )}
         </div>
       )}
+
+      <SaveWarningsNotice warnings={saveWarnings} onDismiss={() => setSaveWarnings([])} />
 
       {loading ? (
         <LoadingState what="pools" className="pp-loading" />

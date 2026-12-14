@@ -697,6 +697,10 @@ func (s *SQLiteStore) resizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 // ReleaseTestQuotaReservationFloorIfLeaseHeld atomically rolls back unused
 // quota overhead down to max(targetReservedVUsers, floorVUsers) without ever
 // dropping below an active/ramping ceiling or increasing an existing ceiling.
+// floorVUsers is the admitted floor: the caller's admission figure for the
+// run's active and ramping ceiling, which is what a start or grant reserved.
+// Only a caller that has none (0) gets the floor computed here from the
+// stored run.
 func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
 	return s.releaseTestQuotaReservationFloorIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, 0, 0, false, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
 }
@@ -778,11 +782,13 @@ func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 		}
 	}
 
-	if !runcontract.TerminalRunStatuses.Contains(strings.ToUpper(strings.TrimSpace(testStatus))) {
-		durableFloor, _ := computeRuntimeQuotaCeilingAndPool(totalVUsers, groupsJSON, goalJSON, trafficJSON, assignmentJSONRaw)
-		if durableFloor > floorVUsers {
-			floorVUsers = durableFloor
-		}
+	if floorVUsers <= 0 && !runcontract.TerminalRunStatuses.Contains(strings.ToUpper(strings.TrimSpace(testStatus))) {
+		// The caller passed no admitted floor (it lost the run or leadership
+		// before computing one), so keep the run's peak from its stored
+		// definition. A caller's admitted floor is used as given, not raised to
+		// this formula, which knows nothing of amplitude, windows or sizing, so
+		// a raise rollback ends at what admission reserved (L5).
+		floorVUsers, _ = computeRuntimeQuotaCeilingAndPool(totalVUsers, groupsJSON, goalJSON, trafficJSON, assignmentJSONRaw)
 	}
 	effective := min(res.ReservedVUsers, max(0, max(targetReservedVUsers, floorVUsers)))
 	targetWindowEnd := res.WindowEndAt

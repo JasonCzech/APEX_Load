@@ -77752,6 +77752,7 @@ paths:
             application/json:
               schema:
                 type: object
+                description: 'The saved generator metadata. warnings is present only under controller scale-out with more than one slot, when the save added generator host names whose lookup failed outright (no resolver returned addresses): the save is accepted, but those generators cannot yet be verified to belong to no other controller slot. The controller does not use them until their names resolve, and then refuses any that belongs to another slot. A name only the system-resolver fallback answered, after a strict DNS lookup failed, is refused with 409 instead.'
                 properties:
                   cordoned:
                     type: boolean
@@ -77778,11 +77779,14 @@ paths:
                   updated_at:
                     type: string
                     format: date-time
+                  warnings:
+                    type: array
+                    items:
+                      type: string
                 required:
                   - created_at
                   - generator_id
                   - updated_at
-                nullable: true
         "400":
           description: Bad Request
           content:
@@ -78575,7 +78579,137 @@ paths:
           content:
             application/json:
               schema:
-                description: Operation-specific JSON response.
+                type: object
+                description: 'The saved fleet pool. warnings is present only under controller scale-out with more than one slot, when the save added generator host names whose lookup failed outright (no resolver returned addresses): the save is accepted, but those generators cannot yet be verified to belong to no other controller slot. The controller does not use them until their names resolve, and then refuses any that belongs to another slot. A name only the system-resolver fallback answered, after a strict DNS lookup failed, is refused with 409 instead.'
+                properties:
+                  allocation:
+                    type: object
+                    properties:
+                      cpu_limit:
+                        type: string
+                      cpu_request:
+                        type: string
+                      memory_limit:
+                        type: string
+                      memory_request:
+                        type: string
+                      node_pool:
+                        type: string
+                      node_pool_label:
+                        type: string
+                      node_selector:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      tolerations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            effect:
+                              type: string
+                            key:
+                              type: string
+                            operator:
+                              type: string
+                            value:
+                              type: string
+                      zone:
+                        type: string
+                    nullable: true
+                  capacity_admission:
+                    type: string
+                  cloud_provider:
+                    type: string
+                  cluster_id:
+                    type: string
+                  created_at:
+                    type: string
+                    format: date-time
+                  description:
+                    type: string
+                  desired_size:
+                    type: integer
+                    format: int64
+                  domain_id:
+                    type: string
+                  execution_slot:
+                    type: integer
+                    format: int64
+                  execution_target_id:
+                    type: string
+                  id:
+                    type: string
+                  idle_grace_seconds:
+                    type: integer
+                    format: int64
+                  lifecycle_mode:
+                    type: string
+                  max_size:
+                    type: integer
+                    format: int64
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        generator_id:
+                          type: string
+                        id:
+                          type: string
+                        joined_at:
+                          type: string
+                          format: date-time
+                        pool_id:
+                          type: string
+                        status:
+                          type: string
+                        target:
+                          type: string
+                      required:
+                        - generator_id
+                        - id
+                        - joined_at
+                        - pool_id
+                        - status
+                        - target
+                      nullable: true
+                  min_size:
+                    type: integer
+                    format: int64
+                  name:
+                    type: string
+                  readiness_timeout_seconds:
+                    type: integer
+                    format: int64
+                  region:
+                    type: string
+                  runtime_profile_id:
+                    type: string
+                  status:
+                    type: string
+                  tags:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  updated_at:
+                    type: string
+                    format: date-time
+                  warm_floor:
+                    type: integer
+                    format: int64
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+                required:
+                  - cloud_provider
+                  - created_at
+                  - execution_slot
+                  - id
+                  - name
+                  - status
+                  - updated_at
         "400":
           description: Bad Request
           content:
@@ -79007,7 +79141,137 @@ paths:
           content:
             application/json:
               schema:
-                description: Operation-specific JSON response.
+                type: object
+                description: 'The saved fleet pool. warnings is present only under controller scale-out with more than one slot, when the save added generator host names whose lookup failed outright (no resolver returned addresses): the save is accepted, but those generators cannot yet be verified to belong to no other controller slot. The controller does not use them until their names resolve, and then refuses any that belongs to another slot. A name only the system-resolver fallback answered, after a strict DNS lookup failed, is refused with 409 instead.'
+                properties:
+                  allocation:
+                    type: object
+                    properties:
+                      cpu_limit:
+                        type: string
+                      cpu_request:
+                        type: string
+                      memory_limit:
+                        type: string
+                      memory_request:
+                        type: string
+                      node_pool:
+                        type: string
+                      node_pool_label:
+                        type: string
+                      node_selector:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      tolerations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            effect:
+                              type: string
+                            key:
+                              type: string
+                            operator:
+                              type: string
+                            value:
+                              type: string
+                      zone:
+                        type: string
+                    nullable: true
+                  capacity_admission:
+                    type: string
+                  cloud_provider:
+                    type: string
+                  cluster_id:
+                    type: string
+                  created_at:
+                    type: string
+                    format: date-time
+                  description:
+                    type: string
+                  desired_size:
+                    type: integer
+                    format: int64
+                  domain_id:
+                    type: string
+                  execution_slot:
+                    type: integer
+                    format: int64
+                  execution_target_id:
+                    type: string
+                  id:
+                    type: string
+                  idle_grace_seconds:
+                    type: integer
+                    format: int64
+                  lifecycle_mode:
+                    type: string
+                  max_size:
+                    type: integer
+                    format: int64
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        generator_id:
+                          type: string
+                        id:
+                          type: string
+                        joined_at:
+                          type: string
+                          format: date-time
+                        pool_id:
+                          type: string
+                        status:
+                          type: string
+                        target:
+                          type: string
+                      required:
+                        - generator_id
+                        - id
+                        - joined_at
+                        - pool_id
+                        - status
+                        - target
+                      nullable: true
+                  min_size:
+                    type: integer
+                    format: int64
+                  name:
+                    type: string
+                  readiness_timeout_seconds:
+                    type: integer
+                    format: int64
+                  region:
+                    type: string
+                  runtime_profile_id:
+                    type: string
+                  status:
+                    type: string
+                  tags:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  updated_at:
+                    type: string
+                    format: date-time
+                  warm_floor:
+                    type: integer
+                    format: int64
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+                required:
+                  - cloud_provider
+                  - created_at
+                  - execution_slot
+                  - id
+                  - name
+                  - status
+                  - updated_at
         "400":
           description: Bad Request
           content:
@@ -471210,6 +471474,12 @@ paths:
                   scale_state:
                     type: object
                     properties:
+                      configured_max_slots:
+                        type: integer
+                        format: int64
+                      deployed_max_slots:
+                        type: integer
+                        format: int64
                       desired_replicas:
                         type: integer
                         format: int64
@@ -471224,6 +471494,14 @@ paths:
                       held_desired_replicas:
                         type: integer
                         format: int64
+                      hold_frozen_reason:
+                        type: string
+                      hold_reason_authoritative:
+                        type: boolean
+                      hold_reason_observed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       last_scale_in_at:
                         type: string
                         format: date-time
@@ -471240,6 +471518,10 @@ paths:
                       max_slots:
                         type: integer
                         format: int64
+                      max_slots_clamped:
+                        type: boolean
+                      pod_list_error:
+                        type: string
                       retired_slots:
                         type: array
                         items:
@@ -471258,6 +471540,7 @@ paths:
                       - desired_slots
                       - draining_slots
                       - held_desired_replicas
+                      - hold_reason_authoritative
                       - manual_drain_slots
                       - max_slots
                       - retired_slots
@@ -471309,6 +471592,12 @@ paths:
               schema:
                 type: object
                 properties:
+                  configured_max_slots:
+                    type: integer
+                    format: int64
+                  deployed_max_slots:
+                    type: integer
+                    format: int64
                   desired_replicas:
                     type: integer
                     format: int64
@@ -471323,6 +471612,14 @@ paths:
                   held_desired_replicas:
                     type: integer
                     format: int64
+                  hold_frozen_reason:
+                    type: string
+                  hold_reason_authoritative:
+                    type: boolean
+                  hold_reason_observed_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   last_scale_in_at:
                     type: string
                     format: date-time
@@ -471339,6 +471636,10 @@ paths:
                   max_slots:
                     type: integer
                     format: int64
+                  max_slots_clamped:
+                    type: boolean
+                  pod_list_error:
+                    type: string
                   retired_slots:
                     type: array
                     items:
@@ -471357,6 +471658,7 @@ paths:
                   - desired_slots
                   - draining_slots
                   - held_desired_replicas
+                  - hold_reason_authoritative
                   - manual_drain_slots
                   - max_slots
                   - retired_slots
@@ -471421,6 +471723,12 @@ paths:
               schema:
                 type: object
                 properties:
+                  configured_max_slots:
+                    type: integer
+                    format: int64
+                  deployed_max_slots:
+                    type: integer
+                    format: int64
                   desired_replicas:
                     type: integer
                     format: int64
@@ -471435,6 +471743,14 @@ paths:
                   held_desired_replicas:
                     type: integer
                     format: int64
+                  hold_frozen_reason:
+                    type: string
+                  hold_reason_authoritative:
+                    type: boolean
+                  hold_reason_observed_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   last_scale_in_at:
                     type: string
                     format: date-time
@@ -471451,6 +471767,10 @@ paths:
                   max_slots:
                     type: integer
                     format: int64
+                  max_slots_clamped:
+                    type: boolean
+                  pod_list_error:
+                    type: string
                   retired_slots:
                     type: array
                     items:
@@ -471469,6 +471789,7 @@ paths:
                   - desired_slots
                   - draining_slots
                   - held_desired_replicas
+                  - hold_reason_authoritative
                   - manual_drain_slots
                   - max_slots
                   - retired_slots
@@ -473508,6 +473829,7 @@ paths:
             application/json:
               schema:
                 type: object
+                description: 'The saved execution target. warnings is present only under controller scale-out with more than one slot, when the save added generator host names whose lookup failed outright (no resolver returned addresses): the save is accepted, but those generators cannot yet be verified to belong to no other controller slot. The controller does not use them until their names resolve, and then refuses any that belongs to another slot. A name only the system-resolver fallback answered, after a strict DNS lookup failed, is refused with 409 instead.'
                 properties:
                   archive_mode:
                     type: string
@@ -473694,6 +474016,10 @@ paths:
                   updated_at:
                     type: string
                     format: date-time
+                  warnings:
+                    type: array
+                    items:
+                      type: string
                 required:
                   - archive_mode
                   - burst_owner
@@ -474530,6 +474856,7 @@ paths:
             application/json:
               schema:
                 type: object
+                description: 'The saved execution target. warnings is present only under controller scale-out with more than one slot, when the save added generator host names whose lookup failed outright (no resolver returned addresses): the save is accepted, but those generators cannot yet be verified to belong to no other controller slot. The controller does not use them until their names resolve, and then refuses any that belongs to another slot. A name only the system-resolver fallback answered, after a strict DNS lookup failed, is refused with 409 instead.'
                 properties:
                   archive_mode:
                     type: string
@@ -474716,6 +475043,10 @@ paths:
                   updated_at:
                     type: string
                     format: date-time
+                  warnings:
+                    type: array
+                    items:
+                      type: string
                 required:
                   - archive_mode
                   - burst_owner

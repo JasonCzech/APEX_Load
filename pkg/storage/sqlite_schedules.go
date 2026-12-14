@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"testing"
 	"time"
 )
 
@@ -1657,7 +1656,7 @@ func ExecutionSlotForLeaseName(name string) (int, bool) {
 }
 
 func resolveFencedExecutionSlot(leaseName string) (int, error) {
-	return resolveFencedExecutionSlotForMode(leaseName, testing.Testing())
+	return resolveFencedExecutionSlotForMode(leaseName, runningUnderGoTest())
 }
 
 func resolveFencedExecutionSlotForMode(leaseName string, allowTestSyntheticSlotZero bool) (int, error) {

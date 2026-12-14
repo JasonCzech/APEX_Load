@@ -178,18 +178,10 @@ func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.
 		return
 	}
 
-	var (
-		hasTerm bool
-		term    executionLeaseTerm
-	)
-	if s.runner != nil && s.runner.durableExecutionFence {
-		var termErr error
-		term, termErr = s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
-			return
-		}
-		hasTerm = true
+	hasTerm, term, termErr := s.fleetAllocationLeaseTerm()
+	if termErr != nil {
+		writeNotExecutionLeader(w, "", termErr)
+		return
 	}
 
 	client, err := s.clusterClients.ClientFor(ctx, conn)
@@ -384,6 +376,21 @@ func (s *Server) loadClusterForAllocation(clusterID string) (*storage.ClusterCon
 		return nil, fmt.Errorf("cluster connection %q is %s", conn.Name, conn.Status)
 	}
 	return conn, nil
+}
+
+// fleetAllocationLeaseTerm is the Primary lease term an allocation write is
+// fenced by: only under scale-out. With scale-out off the write is the
+// unfenced CAS it was before scale-out (invariant 9); the leader check at the
+// top of the handler still answers 503 on a follower.
+func (s *Server) fleetAllocationLeaseTerm() (bool, executionLeaseTerm, error) {
+	if !s.scaleOutPrimaryFencingEnabled() {
+		return false, executionLeaseTerm{}, nil
+	}
+	term, err := s.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		return false, executionLeaseTerm{}, err
+	}
+	return true, term, nil
 }
 
 // updateFleetPoolAllocation persists the pool under its CAS token and Primary lease term.

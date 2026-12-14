@@ -3,7 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -118,13 +120,11 @@ func TestR1FlagOffOverlappedStagesStartAndReconcilePendingCoalesces(t *testing.T
 		t.Fatal("timed out waiting for non-overlapping staged test start")
 	}
 
-	// Verify storage recorded the overlapped ceiling (8), not the flat sum (16), and a concurrent
-	// 2-VUser test fits within project MaxVUsers=10 (8 + 2 <= 10).
-	if storedFirst, getErr := store.GetTest(created.ID); getErr != nil || storedFirst == nil || storedFirst.ReservedVUsers != 8 {
-		t.Fatalf("stored first test ReservedVUsers = %+v (err=%v), want 8", storedFirst, getErr)
-	}
-	if resFirst, resErr := store.GetTestQuotaReservation(context.Background(), created.ID); resErr != nil || resFirst == nil || resFirst.ReservedVUsers != 8 {
-		t.Fatalf("stored first test quota reservation = %+v (err=%v), want ReservedVUsers=8", resFirst, resErr)
+	// With scale-out off the start writes no quota ledger row (baseline: the
+	// pre-scale-out start wrote none), and a concurrent 2-VUser test fits
+	// within project MaxVUsers=10 (overlapped peak 8 + 2 <= 10).
+	if resFirst, resErr := store.GetTestQuotaReservation(context.Background(), created.ID); !errors.Is(resErr, sql.ErrNoRows) {
+		t.Fatalf("scale-out off start quota reservation = %+v (err=%v), want none", resFirst, resErr)
 	}
 	concurrent2, err := runner.CreateTest(CreateTestRequest{
 		Name:      "Concurrent 2 VUsers",
@@ -354,7 +354,7 @@ func TestR1FlagOffOverlappedStagesStartAndReconcilePendingCoalesces(t *testing.T
 	pass1Entered := make(chan struct{})
 	allowPass1Finish := make(chan struct{})
 	var pass2Ran atomic.Bool
-	coalRunner.reconcilePendingPassHook = func(pass int) {
+	setReconcilePendingPassHook(coalRunner, func(pass int) {
 		switch pass {
 		case 1:
 			close(pass1Entered)
@@ -367,7 +367,7 @@ func TestR1FlagOffOverlappedStagesStartAndReconcilePendingCoalesces(t *testing.T
 			}
 			coalRunner.mu.Unlock()
 		}
-	}
+	})
 	var pass1Done sync.WaitGroup
 	pass1Done.Add(1)
 	go func() {
@@ -454,7 +454,7 @@ func TestR1ReconcilePendingTestsCoalescesConcurrentCallers(t *testing.T) {
 	pass1Entered := make(chan struct{})
 	allowPass1Finish := make(chan struct{})
 	var pass2Ran atomic.Bool
-	coalRunner.reconcilePendingPassHook = func(pass int) {
+	setReconcilePendingPassHook(coalRunner, func(pass int) {
 		switch pass {
 		case 1:
 			close(pass1Entered)
@@ -467,7 +467,7 @@ func TestR1ReconcilePendingTestsCoalescesConcurrentCallers(t *testing.T) {
 			}
 			coalRunner.mu.Unlock()
 		}
-	}
+	})
 	var pass1Done sync.WaitGroup
 	pass1Done.Add(1)
 	go func() {

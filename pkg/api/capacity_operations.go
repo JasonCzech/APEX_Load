@@ -759,6 +759,7 @@ func (s *Server) ensureRunCapacity(ctx context.Context, test *ManagedTest) (runE
 			ProvisioningRequestID: request.ID, ClientToken: fmt.Sprintf("%s-%d", request.ID, index),
 			LaunchNonce: uuid.NewString(), GeneratorID: uuid.NewString(), CleanupDeadline: &cleanupDeadline,
 		}
+		// Fenced under HA even with scale-out off: this launch's other writes were fenced on the same term before scale-out; this only refuses launching under a lost term.
 		if s.runner != nil && s.runner.durableExecutionFence {
 			fencedIntentStore, ok := s.store.(interface {
 				CreateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, string, string, string, string, uint64) (bool, error)

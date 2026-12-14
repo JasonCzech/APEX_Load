@@ -86,18 +86,42 @@ type controllerInstanceReader interface {
 // ControllerScaleStateView summarizes the durable scale-out, draining, and
 // standby target state surfaced on /api/v1/system/controllers.
 type ControllerScaleStateView struct {
-	DesiredSlots        int        `json:"desired_slots"`
-	DesiredReplicas     int        `json:"desired_replicas"`
-	HeldDesiredReplicas int        `json:"held_desired_replicas"`
-	Standbys            int        `json:"standbys"`
-	MaxSlots            int        `json:"max_slots"`
-	DrainingSlots       []int      `json:"draining_slots"`
-	ManualDrainSlots    []int      `json:"manual_drain_slots"`
-	RetiredSlots        []int      `json:"retired_slots"`
-	RetiringInstanceID  string     `json:"retiring_instance_id,omitempty"`
-	LastScaleOutAt      *time.Time `json:"last_scale_out_at,omitempty"`
-	LastScaleInAt       *time.Time `json:"last_scale_in_at,omitempty"`
-	UpdatedAt           time.Time  `json:"updated_at,omitempty"`
+	DesiredSlots        int `json:"desired_slots"`
+	DesiredReplicas     int `json:"desired_replicas"`
+	HeldDesiredReplicas int `json:"held_desired_replicas"`
+	Standbys            int `json:"standbys"`
+	MaxSlots            int `json:"max_slots"`
+	// ConfiguredMaxSlots and DeployedMaxSlots are set only when the stored
+	// controller_scaling.max_slots exceeds the deployed maximum and MaxSlots
+	// is clamped to the deployment (SO-49).
+	ConfiguredMaxSlots int        `json:"configured_max_slots,omitempty"`
+	DeployedMaxSlots   int        `json:"deployed_max_slots,omitempty"`
+	MaxSlotsClamped    bool       `json:"max_slots_clamped,omitempty"`
+	DrainingSlots      []int      `json:"draining_slots"`
+	ManualDrainSlots   []int      `json:"manual_drain_slots"`
+	RetiredSlots       []int      `json:"retired_slots"`
+	RetiringInstanceID string     `json:"retiring_instance_id,omitempty"`
+	LastScaleOutAt     *time.Time `json:"last_scale_out_at,omitempty"`
+	LastScaleInAt      *time.Time `json:"last_scale_in_at,omitempty"`
+	UpdatedAt          time.Time  `json:"updated_at,omitempty"`
+	// HoldFrozenReason is set by the primary while it holds replicas above
+	// the required count and cannot lower the hold: pod_client_unavailable,
+	// or pod_list_failed with the error in PodListError (for example an
+	// RBAC denial).
+	HoldFrozenReason string `json:"hold_frozen_reason,omitempty"`
+	PodListError     string `json:"pod_list_error,omitempty"`
+	// HoldReasonAuthoritative is true only on the primary, the one
+	// controller that records HoldFrozenReason, and only while one of its
+	// autoscaler ticks recorded the hold state within the last three ticks.
+	// This route is answered by whichever replica receives it. In any reply
+	// without it (another replica, a new primary before its first tick,
+	// ticks failing) both fields are empty whatever the hold's state: read
+	// this view from the primary's pod to see them.
+	HoldReasonAuthoritative bool `json:"hold_reason_authoritative"`
+	// HoldReasonObservedAt is when the primary's autoscaler tick last
+	// recorded the hold state; empty on other replicas and before the
+	// primary's first tick.
+	HoldReasonObservedAt *time.Time `json:"hold_reason_observed_at,omitempty"`
 }
 
 func (s *Server) startScaleOutAutoscaler(ctx context.Context) {
@@ -203,20 +227,66 @@ func (s *Server) refreshScaleOutStateCache(ctx context.Context) (storage.Control
 	if err != nil {
 		return storage.DefaultControllerScaleState(), err
 	}
-	if slotReader, okS := s.store.(highestActiveWorkerSlotReader); okS && slotReader != nil {
-		if highestSlot, slotErr := slotReader.HighestActiveWorkerSlotContext(ctx); slotErr == nil && highestSlot >= 1 {
-			s.scaleOutStateMu.Lock()
-			if highestSlot+1 > s.maxObservedScaleOutSlots {
-				s.maxObservedScaleOutSlots = min(scaleOutMaxSlotsCap, highestSlot+1)
-			}
-			s.scaleOutStateMu.Unlock()
-		}
-	}
+	s.observeHighestActiveWorkerSlot(ctx)
 	if !s.setCachedScaleOutStateIfNewer(state) {
 		cached, _ := s.cachedScaleOutState()
 		return cached, nil
 	}
 	return state, nil
+}
+
+// observeHighestActiveWorkerSlot raises maxObservedScaleOutSlots to cover the
+// highest worker slot that still owns durable work, so slot-lease scans and
+// generator partitions keep covering orphaned slots above max_slots. Followers
+// run it on every refresh. The primary's autoscaler tick and fixed-mode
+// reconcile never refresh the cache; they note the result of the scan they
+// already run (noteHighestActiveWorkerSlot), or rescan with a bounded deadline
+// when they fail before reaching it (observeHighestActiveWorkerSlotBounded).
+func (s *Server) observeHighestActiveWorkerSlot(ctx context.Context) {
+	if s == nil || s.store == nil {
+		return
+	}
+	slotReader, ok := s.store.(highestActiveWorkerSlotReader)
+	if !ok || slotReader == nil {
+		return
+	}
+	highestSlot, err := slotReader.HighestActiveWorkerSlotContext(ctx)
+	if err != nil {
+		return
+	}
+	s.noteHighestActiveWorkerSlot(highestSlot)
+}
+
+// observeHighestActiveWorkerSlotBounded runs the scan for a primary tick that
+// failed before its own scan, with a one-second deadline detached from the
+// tick's (possibly expired) context so a failing store cannot stall it. A
+// cancelled tick (shutdown) skips it.
+func (s *Server) observeHighestActiveWorkerSlotBounded(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	s.observeHighestActiveWorkerSlot(scanCtx)
+}
+
+// noteHighestActiveWorkerSlot raises maxObservedScaleOutSlots to cover
+// highestSlot, a result of HighestActiveWorkerSlotContext.
+func (s *Server) noteHighestActiveWorkerSlot(highestSlot int) {
+	if s == nil || highestSlot < 1 {
+		return
+	}
+	s.scaleOutStateMu.Lock()
+	if highestSlot+1 > s.maxObservedScaleOutSlots {
+		s.maxObservedScaleOutSlots = min(scaleOutMaxSlotsCap, highestSlot+1)
+	}
+	s.scaleOutStateMu.Unlock()
 }
 
 func (s *Server) isRetiringController() bool {
@@ -524,16 +594,18 @@ func (s *Server) readFixedModeReserveInputs(registry controllerInstanceStore) fi
 			if ownerID == "" {
 				return true
 			}
-			if s.controllerID != "" && (ownerID == s.controllerID || strings.HasPrefix(ownerID, s.controllerID+"/")) {
+			// A controller ID may itself contain "/", so the holder is the
+			// token without its last two parts, never a "/" prefix: ID
+			// "ctrl" must not claim the lease of controller "ctrl/<uuid>".
+			holder := executionLeaseHolderIdentity(ownerID)
+			if s.controllerID != "" && (ownerID == s.controllerID || holder == s.controllerID) {
 				return true
 			}
 			for _, rec := range seenControllers {
 				if rec.ID == "" {
 					continue
 				}
-				if ownerID == rec.ID ||
-					(rec.ProcessNonce != "" && strings.HasPrefix(ownerID, rec.ID+"/"+rec.ProcessNonce+"/")) ||
-					strings.HasPrefix(ownerID, rec.ID+"/") {
+				if ownerID == rec.ID || holder == rec.ID {
 					return true
 				}
 			}
@@ -637,8 +709,11 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 	if s == nil {
 		return false
 	}
-	if s.leadership != nil && !s.leadership.IsAdmitted() {
-		// Keep a newly acquired slot until startup adoption/recovery admission settles.
+	if s.leadership != nil && !s.leadership.IsAdmitted() && !s.executionRecovery.waitingWithRunsHeld() {
+		// Keep a newly acquired slot until startup adoption/recovery admission
+		// settles. A recovery that waits for slot 0's generator names after
+		// holding the slot's runs (R6 M1) is not work itself: the held runs
+		// are, below, so a drained or retired slot is released once they end.
 		return true
 	}
 	if s.hostedSessionCount() > 0 || s.hasLocalRetainedSessionWork() {
@@ -966,7 +1041,7 @@ func (s *Server) currentControllerScaleStateView(ctx context.Context, live []sto
 	if state.HeldDesiredReplicas > desiredReplicas {
 		desiredReplicas = state.HeldDesiredReplicas
 	}
-	return &ControllerScaleStateView{
+	view := &ControllerScaleStateView{
 		DesiredSlots:        effectiveState.DesiredSlots,
 		DesiredReplicas:     max(1, desiredReplicas),
 		HeldDesiredReplicas: state.HeldDesiredReplicas,
@@ -980,6 +1055,21 @@ func (s *Server) currentControllerScaleStateView(ctx context.Context, live []sto
 		LastScaleInAt:       state.LastScaleInAt,
 		UpdatedAt:           state.UpdatedAt,
 	}
+	if configured, deployed, clamped := s.configuredMaxSlotsClamp(); clamped {
+		view.ConfiguredMaxSlots = configured
+		view.DeployedMaxSlots = deployed
+		view.MaxSlotsClamped = true
+	}
+	if s.runner != nil && s.runner.isPrimaryExecutionLeader() {
+		reason, detail, observedAt, current := s.scaleHoldFrozen(time.Now())
+		view.HoldReasonAuthoritative = current
+		view.HoldFrozenReason, view.PodListError = reason, detail
+		if !observedAt.IsZero() {
+			observed := observedAt.UTC()
+			view.HoldReasonObservedAt = &observed
+		}
+	}
+	return view
 }
 
 func nonNilIntSlice(slots []int) []int {
@@ -1074,9 +1164,13 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 	}
 	maxSlots := s.effectiveMaxSlots()
 	var finalState storage.ControllerScaleState
+	highestScanned := false
 	for casAttempt := 0; casAttempt < maxScaleStateCASRetries; casAttempt++ {
 		state, err := reader.GetControllerScaleStateContext(ctx)
 		if err != nil {
+			if !highestScanned {
+				s.observeHighestActiveWorkerSlotBounded(ctx)
+			}
 			return state, err
 		}
 		origBytes, _ := json.Marshal(state)
@@ -1092,8 +1186,12 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 				}
 			}
 			if slotReader, okS := s.store.(highestActiveWorkerSlotReader); okS && slotReader != nil {
-				if highestSlot, slotErr := slotReader.HighestActiveWorkerSlotContext(ctx); slotErr == nil && highestSlot >= maxSlots && highestSlot+1 > scanCeiling {
-					scanCeiling = min(64, highestSlot+1)
+				highestScanned = true
+				if highestSlot, slotErr := slotReader.HighestActiveWorkerSlotContext(ctx); slotErr == nil {
+					s.noteHighestActiveWorkerSlot(highestSlot)
+					if highestSlot >= maxSlots && highestSlot+1 > scanCeiling {
+						scanCeiling = min(64, highestSlot+1)
+					}
 				}
 			}
 			if scanCeiling > 64 {
@@ -1230,10 +1328,19 @@ func (s *Server) rememberSlotInstanceRecord(slot int, inst storage.ControllerIns
 	if s.scaleOutLastSlotInstances == nil {
 		s.scaleOutLastSlotInstances = make(map[int]storage.ControllerInstanceRecord)
 	}
+	if s.scaleOutLastSlotSeenAt == nil {
+		s.scaleOutLastSlotSeenAt = make(map[int]time.Time)
+	}
 	copied := inst
 	copied.LoadComponents = cloneLoadComponentsMap(inst.LoadComponents)
 	s.scaleOutLastSlotInstances[slot] = copied
+	s.scaleOutLastSlotSeenAt[slot] = time.Now()
 }
+
+// slotInstanceRecordMaxAge bounds how long a slot holder's last registry
+// record stands in for a missing heartbeat while its slot lease stays live:
+// three registry TTLs. Past it the holder's load is unknown (SO-48).
+const slotInstanceRecordMaxAge = 3 * controllerInstanceTTL
 
 func (s *Server) cachedSlotInstanceRecord(slot int, holderID string) (storage.ControllerInstanceRecord, bool) {
 	if s == nil || slot < 0 || strings.TrimSpace(holderID) == "" {
@@ -1246,6 +1353,9 @@ func (s *Server) cachedSlotInstanceRecord(slot int, holderID string) (storage.Co
 	}
 	cached, ok := s.scaleOutLastSlotInstances[slot]
 	if !ok || strings.TrimSpace(cached.ID) != strings.TrimSpace(holderID) {
+		return storage.ControllerInstanceRecord{}, false
+	}
+	if seenAt := s.scaleOutLastSlotSeenAt[slot]; seenAt.IsZero() || time.Since(seenAt) >= slotInstanceRecordMaxAge {
 		return storage.ControllerInstanceRecord{}, false
 	}
 	copied := cached
@@ -1344,19 +1454,31 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	if termErr != nil {
 		return s.refreshScaleOutStateCache(ctx)
 	}
+	highestScanned := false
+	// A tick that fails before its own highest-active-slot scan still
+	// rescans (bounded), so slot-lease scans keep covering orphaned slots
+	// above max_slots while the store is failing.
+	scanOnEarlyError := func() {
+		if !highestScanned {
+			s.observeHighestActiveWorkerSlotBounded(ctx)
+		}
+	}
 	for casAttempt := 0; casAttempt < maxScaleStateCASRetries; casAttempt++ {
 		state, err := reader.GetControllerScaleStateContext(ctx)
 		if err != nil {
+			scanOnEarlyError()
 			return state, err
 		}
 		instances, err := instReader.ListLiveControllerInstancesContext(ctx)
 		if err != nil {
+			scanOnEarlyError()
 			return state, err
 		}
 
 		origBytes, _ := json.Marshal(state)
 		pinnedSlots, highestPinnedSlot, pinErr := s.pinnedPendingWorkerSlots(maxSlots, state.ManualDrainSlots)
 		if pinErr != nil {
+			scanOnEarlyError()
 			return state, pinErr
 		}
 		settings := s.runner.GetSystemSettings().ControllerScaling
@@ -1460,6 +1582,9 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				s.rememberSlotInstanceRecord(*inst.ExecutionSlot, inst)
 			}
 		}
+		// unknownLoadSlots are held by a live lease whose holder has neither a
+		// registry row nor a recent cached record: its load is unknown.
+		unknownLoadSlots := make(map[int]bool)
 		for slot, holderID := range liveSlotLeaseOwners {
 			if _, present := liveBySlot[slot]; present {
 				continue
@@ -1475,6 +1600,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 					ExecutionSlot: &slotCopy,
 					State:         "accepting",
 				}
+				unknownLoadSlots[slot] = true
 			}
 		}
 
@@ -1488,29 +1614,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			openSlots = append(openSlots, slot)
 		}
 
-		allOpenAboveScaleOut := len(openSlots) > 0
-		allOpenAbovePlacement := len(openSlots) > 0
-		allOpenBelowScaleIn := len(openSlots) > 0
-		lowThreshold := settings.PlacementThreshold - settings.ReleaseHysteresis
-		for _, slot := range openSlots {
-			inst, present := liveBySlot[slot]
-			if !present {
-				allOpenAboveScaleOut = false
-				allOpenAbovePlacement = false
-				allOpenBelowScaleIn = false
-				break
-			}
-			score := float64(inst.LoadScoreMilli) / 1000.0
-			if score < settings.ScaleOutThreshold {
-				allOpenAboveScaleOut = false
-			}
-			if score < settings.PlacementThreshold && strings.TrimSpace(inst.State) != "saturated" {
-				allOpenAbovePlacement = false
-			}
-			if score >= lowThreshold {
-				allOpenBelowScaleIn = false
-			}
-		}
+		allOpenAboveScaleOut, allOpenAbovePlacement, allOpenBelowScaleIn := openSlotLoadSignals(openSlots, liveBySlot, unknownLoadSlots, settings)
 
 		hasDueUnboundQueuedRun := s.hasDueUnboundQueuedRun(now)
 		s.scaleOutDemandMu.Lock()
@@ -1644,10 +1748,18 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			clearEmptyTicksForSlot = targetInSlot
 		}
 
+		highestScanned = true
 		activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
 		if activeErr != nil {
 			return state, activeErr
 		}
+		// activeWorkerSlotsContext already ran the highest-active-slot scan;
+		// its highest slot is the largest key.
+		highestActiveSlot := 0
+		for slot := range activeSlots {
+			highestActiveSlot = max(highestActiveSlot, slot)
+		}
+		s.noteHighestActiveWorkerSlot(highestActiveSlot)
 		commitDemandState := func() {
 			s.scaleOutDemandMu.Lock()
 			if clearScaleOutDemandSignals {
@@ -1687,8 +1799,12 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				}
 			}
 		}
-		requiredReplicas := computeRequiredControllerReplicasWithActiveSlots(state, standbys, instances, activeSlots)
-		liveCount := len(instances)
+		// Count live slot-lease holders whose registry row is briefly stale
+		// (SO-48) as live replicas: a missed heartbeat must not read as a
+		// removed pod and lower the replica signal.
+		countedInstances, unregisteredHolders := countLiveSlotHolders(instances, liveBySlot, liveSlotLeaseOwners)
+		requiredReplicas := computeRequiredControllerReplicasWithActiveSlots(state, standbys, countedInstances, activeSlots)
+		liveCount := len(countedInstances)
 		observedPods := liveCount
 		var kubePods []KubePodRef
 		var k8sEnabled bool
@@ -1698,7 +1814,10 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		activeKubePods := 0
 		pendingKubePods := false
 		rollingUpdateInProgress := false
-		if liveCount > requiredReplicas || hasActiveDrain || state.RetiringInstanceID != "" {
+		// List pods whenever a hold is in place too: the registry alone can
+		// undercount pods (a missed heartbeat), and only the pod list may
+		// lower a hold.
+		if liveCount > requiredReplicas || hasActiveDrain || state.RetiringInstanceID != "" || prevHeldDesired > requiredReplicas {
 			kubePods, k8sEnabled, k8sErr = s.listControllerKubePodsForQ2(ctx)
 			if k8sEnabled && k8sErr == nil {
 				replicaSets := make(map[string]struct{})
@@ -1723,11 +1842,22 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				if len(replicaSets) > 1 {
 					rollingUpdateInProgress = true
 				}
-				if runningKubePods > runningObservedPods {
+				if podListCoversInstances(countedInstances, kubePods) {
+					// The pod list is authoritative for how many pods exist:
+					// a restarted container's old ID (its lease outlives its
+					// row) or a second row for one pod must not count twice.
 					runningObservedPods = runningKubePods
-				}
-				if activeKubePods > observedPods {
 					observedPods = activeKubePods
+				} else {
+					// The list misses a counted instance (a pod selector
+					// mismatch, or a pod deleted while its row is still
+					// live): never count fewer than the registry.
+					if runningKubePods > runningObservedPods {
+						runningObservedPods = runningKubePods
+					}
+					if activeKubePods > observedPods {
+						observedPods = activeKubePods
+					}
 				}
 			}
 		}
@@ -1739,10 +1869,21 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		retireFloor := max(requiredReplicas, s.deployedControllerReplicaFloor())
 		retireKey := retireFloorKey{deployedFloor: s.deployedControllerReplicaFloor(), standbys: standbys}
 		retireOutcome := retireOutcomeNone
+		// Without a Kubernetes pod client no pod-deletion-cost annotation can
+		// be set or verified, so the autoscaler could remove any pod: never
+		// retire a standby (SO-46).
+		noPodClient := !s.controllerKubePodsListable()
+		if noPodClient {
+			s.warnRetireWithoutPodClientOnce()
+		}
 		if state.RetiringInstanceID != "" {
 			retiringInst, found := findControllerInstanceByID(instances, state.RetiringInstanceID)
 			_, holdsLiveSlot := liveLeaseHolders[retiringInst.ID]
-			if !found || retiringInst.ExecutionSlot != nil || holdsLiveSlot || hasActiveDrain || observedPods <= retireFloor || rollingUpdateInProgress {
+			if noPodClient && found {
+				// Un-retire at once; this is not a removal failure and does
+				// not count toward the retire back-off or stop.
+				state.RetiringInstanceID = ""
+			} else if !found || retiringInst.ExecutionSlot != nil || holdsLiveSlot || hasActiveDrain || observedPods <= retireFloor || rollingUpdateInProgress {
 				if !found {
 					retireOutcome = retireOutcomeRemoved
 				}
@@ -1761,7 +1902,11 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				state.HeldDesiredReplicas = hold
 			}
 		} else if observedPods > requiredReplicas && !hasActiveDrain {
-			if state.RetiringInstanceID == "" && liveCount > retireFloor && runningObservedPods > retireFloor && retireOutcome != retireOutcomeUnretired && !s.retireSuppressed(now, retireKey) {
+			// A counted holder without a registry row may be a crashed pod
+			// whose lease (30 s TTL) outlives its row (20 s): the surplus is
+			// uncertain, so pick no retire candidate that could later time
+			// out and consume the retire back-off and stop budget.
+			if state.RetiringInstanceID == "" && !noPodClient && k8sErr == nil && len(unregisteredHolders) == 0 && liveCount > retireFloor && runningObservedPods > retireFloor && retireOutcome != retireOutcomeUnretired && !s.retireSuppressed(now, retireKey) {
 				if candidate := selectRetiringStandbyCandidate(instances, s.controllerID, liveLeaseHolders); candidate != "" {
 					state.RetiringInstanceID = candidate
 				}
@@ -1802,6 +1947,21 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		} else {
 			state.HeldDesiredReplicas = 0
 		}
+		// Only a successful pod list may lower a hold above the required
+		// count: registry rows alone can miss a live pod, and a lowered
+		// signal lets the ReplicaSet delete a pod by its own ranking, with
+		// no deletion cost, possibly a busy slot holder (invariant 7).
+		if podListOK := k8sEnabled && k8sErr == nil; !podListOK &&
+			prevHeldDesired > requiredReplicas && state.HeldDesiredReplicas < prevHeldDesired {
+			state.HeldDesiredReplicas = prevHeldDesired
+		}
+		// The metrics path counts registry rows only: while a live holder has
+		// no row, hold at the lease-aware required count so the published
+		// desired_replicas covers its pod (invariant 7).
+		if len(unregisteredHolders) > 0 && state.HeldDesiredReplicas < requiredReplicas {
+			state.HeldDesiredReplicas = requiredReplicas
+		}
+		s.noteScaleHoldFrozen(now, noPodClient, k8sErr, prevHeldDesired > requiredReplicas || state.HeldDesiredReplicas > requiredReplicas)
 
 		newBytes, _ := json.Marshal(state)
 		if string(origBytes) != string(newBytes) {
@@ -1948,8 +2108,14 @@ func (s *Server) commitRetireOutcome(savedRetiringID string, outcome retireOutco
 	}
 }
 
+// controllerKubePodsListable reports whether this controller has a
+// Kubernetes pod client it may use to list and annotate controller pods.
+func (s *Server) controllerKubePodsListable() bool {
+	return s != nil && (s.k8sRestart.Enabled || s.scaleOutAutoscaling) && s.kubeRestarter != nil && strings.TrimSpace(s.k8sRestart.Namespace) != ""
+}
+
 func (s *Server) listControllerKubePodsForQ2(ctx context.Context) ([]KubePodRef, bool, error) {
-	if s == nil || (!s.k8sRestart.Enabled && !s.scaleOutAutoscaling) || s.kubeRestarter == nil || strings.TrimSpace(s.k8sRestart.Namespace) == "" {
+	if !s.controllerKubePodsListable() {
 		return nil, false, nil
 	}
 	pods, err := s.kubeRestarter.ListPods(ctx, s.k8sRestart.Namespace, s.controllerPodSelector())
@@ -1999,7 +2165,136 @@ func (s *Server) retiringPodReadyToTerminateQ2(retiringID string, instances []st
 		return !matchedRetiringPod.Ready &&
 			strings.TrimSpace(matchedRetiringPod.Annotations[podDeletionCostAnnotationKey]) == podDeletionCostRetiringValue
 	}
+	if s != nil && s.scaleOutAutoscaling {
+		// The autoscaler removes the pod the ReplicaSet ranks lowest; without
+		// a Kubernetes pod client no pod-deletion-cost annotation was set or
+		// verified, so releasing the hold could delete a busy slot holder.
+		// Refuse scale-in; the retiring standby times out and is un-retired
+		// (SO-46).
+		return false
+	}
 	return strings.TrimSpace(retiringInst.State) == "retiring"
+}
+
+// scaleHoldFrozenReason values surfaced on the controllers scale-state view.
+const (
+	scaleHoldFrozenPodClientUnavailable = "pod_client_unavailable"
+	scaleHoldFrozenPodListFailed        = "pod_list_failed"
+	scaleHoldFrozenWarnInterval         = time.Minute
+	scaleHoldFrozenViewTTL              = 3 * scaleOutAutoscalerInterval
+)
+
+// noteScaleHoldFrozen records, on the primary, when an autoscaler tick last
+// observed the hold state and why a replica hold above the required count
+// cannot be lowered (no pod client, or a failing pod list such as an RBAC
+// denial). It logs the reason at most once a minute and clears it once the
+// pod list works again or no hold is in place.
+func (s *Server) noteScaleHoldFrozen(now time.Time, noPodClient bool, podListErr error, holdInPlace bool) {
+	if s == nil {
+		return
+	}
+	reason, detail := "", ""
+	if holdInPlace {
+		switch {
+		case noPodClient:
+			reason = scaleHoldFrozenPodClientUnavailable
+		case podListErr != nil:
+			reason, detail = scaleHoldFrozenPodListFailed, podListErr.Error()
+		}
+	}
+	s.scaleHoldFrozenMu.Lock()
+	defer s.scaleHoldFrozenMu.Unlock()
+	s.scaleHoldFrozenReason, s.scaleHoldFrozenDetail, s.scaleHoldFrozenAt = reason, detail, now
+	if reason == "" {
+		return
+	}
+	if s.scaleHoldFrozenWarnedAt.IsZero() || now.Sub(s.scaleHoldFrozenWarnedAt) >= scaleHoldFrozenWarnInterval || now.Before(s.scaleHoldFrozenWarnedAt) {
+		s.scaleHoldFrozenWarnedAt = now
+		slog.Warn("controller replica hold cannot be lowered: the controller pod list is unavailable; the Deployment keeps every counted pod until it works",
+			"reason", reason, "err", detail)
+	}
+}
+
+// scaleHoldFrozen returns when an autoscaler tick last recorded the hold state
+// (observedAt, zero before the first), whether that record is recent
+// (current), and its frozen-hold reason while it is.
+func (s *Server) scaleHoldFrozen(now time.Time) (reason, detail string, observedAt time.Time, current bool) {
+	if s == nil {
+		return "", "", time.Time{}, false
+	}
+	s.scaleHoldFrozenMu.Lock()
+	defer s.scaleHoldFrozenMu.Unlock()
+	observedAt = s.scaleHoldFrozenAt
+	if observedAt.IsZero() || now.Sub(observedAt) > scaleHoldFrozenViewTTL {
+		return "", "", observedAt, false
+	}
+	return s.scaleHoldFrozenReason, s.scaleHoldFrozenDetail, observedAt, true
+}
+
+// warnRetireWithoutPodClientOnce logs once per process that surplus standbys
+// are kept because no Kubernetes pod client is available.
+func (s *Server) warnRetireWithoutPodClientOnce() {
+	if s == nil || !s.retireNoPodClientWarned.CompareAndSwap(false, true) {
+		return
+	}
+	slog.Warn("controller autoscaling keeps surplus standbys: no Kubernetes pod client (in-cluster config, APEXLOAD_K8S_NAMESPACE and pod RBAC) is available to set and verify pod-deletion-cost (SO-46)")
+}
+
+// countLiveSlotHolders returns the registry instances plus one record per live
+// slot-lease holder that has no registry row (a missed heartbeat), and those
+// unregistered holders. A holder is one pod however many slot leases it
+// holds: it is counted once, at its lowest slot.
+func countLiveSlotHolders(instances []storage.ControllerInstanceRecord, liveBySlot map[int]storage.ControllerInstanceRecord, liveSlotLeaseOwners map[int]string) ([]storage.ControllerInstanceRecord, []storage.ControllerInstanceRecord) {
+	slots := make([]int, 0, len(liveSlotLeaseOwners))
+	for slot := range liveSlotLeaseOwners {
+		slots = append(slots, slot)
+	}
+	sort.Ints(slots)
+	seen := make(map[string]bool)
+	var unregistered []storage.ControllerInstanceRecord
+	for _, slot := range slots {
+		inst, ok := liveBySlot[slot]
+		id := strings.TrimSpace(inst.ID)
+		if !ok || id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, registered := findControllerInstanceByID(instances, inst.ID); !registered {
+			unregistered = append(unregistered, inst)
+		}
+	}
+	if len(unregistered) == 0 {
+		return instances, nil
+	}
+	return append(slices.Clone(instances), unregistered...), unregistered
+}
+
+// podListCoversInstances reports whether every counted controller instance
+// matches an active (not Failed, Succeeded or terminating) pod in the list, by
+// pod name (the instance ID is the pod name, optionally followed by "/") or by
+// pod IP.
+func podListCoversInstances(instances []storage.ControllerInstanceRecord, pods []KubePodRef) bool {
+	for _, inst := range instances {
+		host := hostOnlyFromAddr(inst.InternalAddr)
+		matched := false
+		for i := range pods {
+			pod := pods[i]
+			phase := strings.TrimSpace(pod.Phase)
+			if pod.Terminating || strings.EqualFold(phase, "Failed") || strings.EqualFold(phase, "Succeeded") {
+				continue
+			}
+			byName := pod.Name != "" && (inst.ID == pod.Name || strings.HasPrefix(inst.ID, pod.Name+"/"))
+			byIP := host != "" && strings.TrimSpace(pod.IP) == host
+			if byName || byIP {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func findControllerInstanceByID(instances []storage.ControllerInstanceRecord, id string) (storage.ControllerInstanceRecord, bool) {
@@ -2186,6 +2481,58 @@ func (s *Server) hasPendingControllerCapacityTest() bool {
 	return false
 }
 
+// openSlotLoadSignals reports whether every open slot's live controller is at
+// or above the scale-out threshold, at or above the placement threshold (or
+// saturated), and below the scale-in threshold. A slot with no live
+// controller clears all three.
+//
+// unknownLoadSlots are live slot holders whose registry row is briefly stale
+// (or a brand-new holder before its first heartbeat): such a holder must not
+// clear the sustained-load trigger of the other open slots, nor read as idle
+// and start a scale-in (SO-48). It may have room for placements, so it clears
+// the placement trigger.
+//
+// A recovering worker (controllerStateRecovering) refuses every grant, so its
+// load score says nothing about capacity: it neither holds off scale-out nor
+// counts toward scale-in (R7).
+//
+// The scale-out trigger needs at least one open slot whose load is known.
+func openSlotLoadSignals(openSlots []int, liveBySlot map[int]storage.ControllerInstanceRecord, unknownLoadSlots map[int]bool, settings ControllerScalingSettings) (aboveScaleOut, abovePlacement, belowScaleIn bool) {
+	aboveScaleOut, abovePlacement, belowScaleIn = len(openSlots) > 0, len(openSlots) > 0, len(openSlots) > 0
+	lowThreshold := settings.PlacementThreshold - settings.ReleaseHysteresis
+	knownOpenSlots := 0
+	for _, slot := range openSlots {
+		inst, present := liveBySlot[slot]
+		if !present {
+			return false, false, false
+		}
+		if unknownLoadSlots[slot] {
+			abovePlacement = false
+			belowScaleIn = false
+			continue
+		}
+		state := strings.TrimSpace(inst.State)
+		if state == controllerStateRecovering {
+			continue
+		}
+		knownOpenSlots++
+		score := float64(inst.LoadScoreMilli) / 1000.0
+		if score < settings.ScaleOutThreshold {
+			aboveScaleOut = false
+		}
+		if score < settings.PlacementThreshold && state != "saturated" {
+			abovePlacement = false
+		}
+		if score >= lowThreshold {
+			belowScaleIn = false
+		}
+	}
+	if knownOpenSlots == 0 {
+		aboveScaleOut = false
+	}
+	return aboveScaleOut, abovePlacement, belowScaleIn
+}
+
 func (s *Server) controllerLifecycleStateForMetrics() string {
 	if s == nil {
 		return "standby"
@@ -2206,6 +2553,10 @@ func (s *Server) controllerLifecycleStateForMetrics() string {
 	}
 	if slot != nil && *slot >= 1 && s.isSlotDrainingOrRetired(*slot) {
 		return "draining"
+	}
+	if slot != nil && *slot >= 1 && s.leadership != nil && !s.leadership.IsAdmitted() {
+		// As published to the controller registry (registerControllerInstanceOnce).
+		return controllerStateRecovering
 	}
 	return snap.State
 }
@@ -2232,11 +2583,13 @@ func (s *Server) writeControllerScaleOutMetrics(body *strings.Builder) {
 	}
 	now := time.Now()
 	until := now.Add(30 * time.Second)
+	var generation uint64
 	if leader := s.runner.leadership; leader != nil {
-		generation, _, deadline, valid := leader.executionGeneratorClaim()
-		if !valid || generation == 0 || !leader.IsAdmitted() {
+		claimGeneration, _, deadline, valid := leader.executionGeneratorClaim()
+		if !valid || claimGeneration == 0 || !leader.IsAdmitted() {
 			return
 		}
+		generation = claimGeneration
 		if deadline.Before(until) {
 			until = deadline
 		}
@@ -2244,11 +2597,44 @@ func (s *Server) writeControllerScaleOutMetrics(body *strings.Builder) {
 			return
 		}
 	}
+	emit := func(desiredReplicas, desiredSlots int, validUntil time.Time) {
+		body.WriteString("# HELP apexload_controller_autoscaling Controller fleet autoscaling signal emitted by the admitted primary controller.\n")
+		body.WriteString("# TYPE apexload_controller_autoscaling gauge\n")
+		fmt.Fprintf(body, "apexload_controller_autoscaling{fleet=%q,signal=%q} %d\n", fleet, "desired_replicas", desiredReplicas)
+		fmt.Fprintf(body, "apexload_controller_autoscaling{fleet=%q,signal=%q} %d\n", fleet, "desired_slots", desiredSlots)
+		body.WriteString("# HELP apexload_controller_autoscaling_valid_until Expiry of the primary controller autoscaling observation in Unix seconds.\n")
+		body.WriteString("# TYPE apexload_controller_autoscaling_valid_until gauge\n")
+		fmt.Fprintf(body, "apexload_controller_autoscaling_valid_until{fleet=%q} %.3f\n", fleet, float64(validUntil.UnixMilli())/1000)
+	}
+	// A transient store read failure must never publish an understated
+	// replica count (it would omit draining/retired worker pods or orphaned
+	// active slots) nor drop the signal on the first one-second miss. Serve
+	// the last complete observation of this lease term for a bounded window,
+	// expiring at its own staleness bound; past it the series disappears and
+	// the ScaledObject query (ignoreNullValues=false) errors, which makes the
+	// HPA hold the current replica count rather than scale down (SO-12).
+	serveLastKnown := func(reason string, err error) {
+		last, ok := s.lastKnownControllerAutoscalingSignal(generation, now)
+		if !ok {
+			if last := s.autoscalingSignalWithheldLogAt.Load(); last == 0 || now.Sub(time.Unix(0, last)) >= controllerAutoscalingSignalMaxStaleness {
+				if s.autoscalingSignalWithheldLogAt.CompareAndSwap(last, now.UnixNano()) {
+					slog.Warn("controller autoscaling signal withheld: store read failed and no recent observation", "reason", reason, "err", err)
+				}
+			}
+			return
+		}
+		emit(last.desiredReplicas, last.desiredSlots, minTime(until, last.observedAt.Add(controllerAutoscalingSignalMaxStaleness)))
+	}
 	scaleState, loaded := s.cachedScaleOutState()
 	if !loaded {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		scaleState, _ = s.refreshScaleOutStateCache(ctx)
+		var refreshErr error
+		scaleState, refreshErr = s.refreshScaleOutStateCache(ctx)
 		cancel()
+		if refreshErr != nil {
+			serveLastKnown("scale_state", refreshErr)
+			return
+		}
 	}
 	var live []storage.ControllerInstanceRecord
 	if instReader, ok := s.store.(controllerInstanceReader); ok {
@@ -2257,8 +2643,7 @@ func (s *Server) writeControllerScaleOutMetrics(body *strings.Builder) {
 		live, listErr = instReader.ListLiveControllerInstancesContext(ctx)
 		cancel()
 		if listErr != nil {
-			// Skip emitting desired_replicas on transient inventory failure so we never publish
-			// an understated replica count that omits extraHeld draining/retired worker pods.
+			serveLastKnown("controller_instances", listErr)
 			return
 		}
 	}
@@ -2273,19 +2658,52 @@ func (s *Server) writeControllerScaleOutMetrics(body *strings.Builder) {
 	activeSlots, activeErr := s.activeWorkerSlotsContext(activeCtx)
 	activeCancel()
 	if activeErr != nil {
-		// Skip emitting desired_replicas on transient store failure so we never publish
-		// an understated replica count that omits orphaned active slots.
+		serveLastKnown("active_worker_slots", activeErr)
 		return
 	}
 	requiredReplicas := computeRequiredControllerReplicasWithActiveSlots(effectiveState, s.effectiveStandbys(), live, activeSlots)
 	desiredReplicas := max(requiredReplicas, scaleState.HeldDesiredReplicas)
-	body.WriteString("# HELP apexload_controller_autoscaling Controller fleet autoscaling signal emitted by the admitted primary controller.\n")
-	body.WriteString("# TYPE apexload_controller_autoscaling gauge\n")
-	fmt.Fprintf(body, "apexload_controller_autoscaling{fleet=%q,signal=%q} %d\n", fleet, "desired_replicas", desiredReplicas)
-	fmt.Fprintf(body, "apexload_controller_autoscaling{fleet=%q,signal=%q} %d\n", fleet, "desired_slots", desiredSlots)
-	body.WriteString("# HELP apexload_controller_autoscaling_valid_until Expiry of the primary controller autoscaling observation in Unix seconds.\n")
-	body.WriteString("# TYPE apexload_controller_autoscaling_valid_until gauge\n")
-	fmt.Fprintf(body, "apexload_controller_autoscaling_valid_until{fleet=%q} %.3f\n", fleet, float64(until.UnixMilli())/1000)
+	s.rememberControllerAutoscalingSignal(controllerAutoscalingSignal{
+		generation:      generation,
+		desiredReplicas: desiredReplicas,
+		desiredSlots:    desiredSlots,
+		observedAt:      now,
+	})
+	emit(desiredReplicas, desiredSlots, until)
+}
+
+// controllerAutoscalingSignalMaxStaleness bounds how long the primary serves
+// its last complete autoscaling observation while store reads fail: four
+// KEDA polling intervals at the chart default (15 s).
+const controllerAutoscalingSignalMaxStaleness = time.Minute
+
+type controllerAutoscalingSignal struct {
+	generation      uint64
+	desiredReplicas int
+	desiredSlots    int
+	observedAt      time.Time
+}
+
+func (s *Server) rememberControllerAutoscalingSignal(signal controllerAutoscalingSignal) {
+	s.lastControllerAutoscalingSignalMu.Lock()
+	s.lastControllerAutoscalingSignal = signal
+	s.lastControllerAutoscalingSignalMu.Unlock()
+}
+
+// lastKnownControllerAutoscalingSignal returns the last complete observation
+// when it was taken under the same primary lease generation and is younger
+// than controllerAutoscalingSignalMaxStaleness.
+func (s *Server) lastKnownControllerAutoscalingSignal(generation uint64, now time.Time) (controllerAutoscalingSignal, bool) {
+	s.lastControllerAutoscalingSignalMu.Lock()
+	last := s.lastControllerAutoscalingSignal
+	s.lastControllerAutoscalingSignalMu.Unlock()
+	if last.observedAt.IsZero() || last.desiredReplicas < 1 || last.generation != generation {
+		return controllerAutoscalingSignal{}, false
+	}
+	if age := now.Sub(last.observedAt); age < 0 || age >= controllerAutoscalingSignalMaxStaleness {
+		return controllerAutoscalingSignal{}, false
+	}
+	return last, true
 }
 
 func (s *Server) handleDrainControllerSlot(w http.ResponseWriter, r *http.Request) {

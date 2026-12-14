@@ -198,7 +198,7 @@ func main() {
 		_ = closeJavaHosts()
 		os.Exit(1)
 	}
-	safetyTriggered := startGeneratorSafetyWatchdog(controlService.SelfTerminationRequested(), 2*time.Second, os.Exit)
+	safetyTriggered := startGeneratorSafetyWatchdog(controlService.SelfTerminationRequested(), generatorrpc.SafetyExitDelay, os.Exit)
 	pb.RegisterGeneratorControlServer(grpcServer, controlService)
 	publishGeneratorHealth(controlService, healthServer)
 	go monitorGeneratorHealth(ctx, controlService, healthServer)

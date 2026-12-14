@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useWebSocket } from './useWebSocket'
+import { useResyncingWebSocket } from './useResyncingWebSocket'
 import { DevViewProvider } from './DevViewProvider'
 import { writeStoredDevViewMode } from './apiClient'
 
@@ -42,6 +43,11 @@ function Harness({ projectId, debugSessionId, enabled = true, bridge, onOpen, on
       data-connection-state={connectionState}
     />
   )
+}
+
+function ResyncHarness({ onOpen, onResync, onMessage }: { onOpen?: () => void; onResync?: () => void; onMessage?: (message: any) => void }) {
+  useResyncingWebSocket({ onOpen, onResync, onMessage })
+  return null
 }
 
 describe('useWebSocket', () => {
@@ -245,6 +251,164 @@ describe('useWebSocket', () => {
       MockWebSocket.instances[1]?.onopen?.(new Event('open'))
     })
     expect(onOpen).toHaveBeenCalledTimes(2)
+  })
+
+  it('useResyncingWebSocket treats a resync like a reconnect after a jitter: onOpen refetches, onMessage is not called', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const onOpen = vi.fn()
+    const onMessage = vi.fn()
+    await act(async () => {
+      root.render(<ResyncHarness onOpen={onOpen} onMessage={onMessage} />)
+    })
+    await openSocket()
+    expect(onOpen).toHaveBeenCalledTimes(1)
+
+    const resync = () => MockWebSocket.instances[0]?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'resync', reason: 'fanout_gap', broadcast_all: true }) }))
+    await act(async () => {
+      resync()
+      resync() // coalesced into the pending refetch
+    })
+    // The refetch waits out the 0-2 s jitter (1 s here).
+    act(() => {
+      vi.advanceTimersByTime(999)
+    })
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(onOpen).toHaveBeenCalledTimes(2)
+    expect(onMessage).not.toHaveBeenCalled()
+    // The socket stays open: no reconnect.
+    expect(MockWebSocket.instances).toHaveLength(1)
+
+    await act(async () => {
+      MockWebSocket.instances[0]?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'test_update', test_id: 't1' }) }))
+    })
+    expect(onMessage).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledTimes(2)
+  })
+
+  it('useResyncingWebSocket prefers onResync and runs a resync the socket cut short after the reconnect backfill', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const calls: string[] = []
+    const onOpen = vi.fn(() => { calls.push('open') })
+    const onResync = vi.fn(() => { calls.push('resync') })
+    await act(async () => {
+      root.render(<ResyncHarness onOpen={onOpen} onResync={onResync} />)
+    })
+    await openSocket()
+    const resync = (socket: MockWebSocket | undefined) => socket?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'resync', reason: 'fanout_gap', broadcast_all: true }) }))
+    await act(async () => {
+      resync(MockWebSocket.instances[0])
+    })
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(calls).toEqual(['open', 'resync'])
+
+    // Due while the socket is down: it waits for the reconnect, and runs
+    // after that reconnect's onOpen backfill (which may start past the gap).
+    await act(async () => {
+      resync(MockWebSocket.instances[0])
+      MockWebSocket.instances[0]?.onclose?.(new CloseEvent('close'))
+    })
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(calls).toEqual(['open', 'resync'])
+    await act(async () => {
+      vi.advanceTimersByTime(4000)
+    })
+    expect(MockWebSocket.instances).toHaveLength(2)
+    await act(async () => {
+      MockWebSocket.instances[1]?.onopen?.(new Event('open'))
+    })
+    expect(calls).toEqual(['open', 'resync', 'open', 'resync'])
+
+    // Cut short by a reconnect inside the jitter: the same, once.
+    await act(async () => {
+      MockWebSocket.instances[1]?.onclose?.(new CloseEvent('close'))
+      vi.advanceTimersByTime(4000)
+    })
+    expect(MockWebSocket.instances).toHaveLength(3)
+    await act(async () => {
+      resync(MockWebSocket.instances[2])
+      MockWebSocket.instances[2]?.onopen?.(new Event('open'))
+    })
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(calls).toEqual(['open', 'resync', 'open', 'resync', 'open', 'resync'])
+  })
+
+  it('useResyncingWebSocket keeps a resync for a consumer without onOpen across a close and a reconnect', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const onResync = vi.fn()
+    await act(async () => {
+      root.render(<ResyncHarness onResync={onResync} />)
+    })
+    await openSocket()
+    const resync = (socket: MockWebSocket | undefined) => socket?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'resync', reason: 'fanout_gap', broadcast_all: true }) }))
+
+    // Due while the socket is down: no onOpen backfill follows, so it runs.
+    await act(async () => {
+      resync(MockWebSocket.instances[0])
+      MockWebSocket.instances[0]?.onclose?.(new CloseEvent('close'))
+    })
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(onResync).toHaveBeenCalledTimes(1)
+
+    // A reconnect inside the jitter window does not cancel it either.
+    await act(async () => {
+      vi.advanceTimersByTime(4000)
+    })
+    expect(MockWebSocket.instances).toHaveLength(2)
+    await act(async () => {
+      resync(MockWebSocket.instances[1])
+      MockWebSocket.instances[1]?.onopen?.(new Event('open'))
+    })
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(onResync).toHaveBeenCalledTimes(2)
+  })
+
+  it('useResyncingWebSocket drops a pending resync when the consumer unmounts', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const onResync = vi.fn()
+    await act(async () => {
+      root.render(<ResyncHarness onResync={onResync} />)
+    })
+    await openSocket()
+    await act(async () => {
+      MockWebSocket.instances[0]?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'resync', reason: 'fanout_gap', broadcast_all: true }) }))
+    })
+    await act(async () => {
+      root.render(<></>)
+    })
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(onResync).not.toHaveBeenCalled()
+  })
+
+  it('plain useWebSocket hands a resync message to onMessage, which the shell ignores', async () => {
+    const onOpen = vi.fn()
+    const onMessage = vi.fn()
+    await act(async () => {
+      root.render(<Harness onOpen={onOpen} onMessage={onMessage} />)
+    })
+    await openSocket()
+    await act(async () => {
+      MockWebSocket.instances[0]?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'resync', reason: 'fanout_gap', broadcast_all: true }) }))
+    })
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'resync' }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
   })
 
   it('backs off exponentially with jitter and caps the reconnect delay', async () => {

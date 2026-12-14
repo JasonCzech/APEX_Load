@@ -241,10 +241,42 @@ func (b *distributedExecutionBackend) setSlotTargetOwnership(slot int, owners ma
 	}
 	b.ownershipMu.Lock()
 	b.otherSlotOwners = owners
+	b.appliedSlotOwners = owners
 	b.visibleConfigSlots = visible
 	b.ownershipSlot = slot
 	b.ownershipApplied = true
 	b.ownershipMu.Unlock()
+}
+
+// mergeSlotTargetOwnership sets the ownership view for slot to the view the
+// latest applied partition set plus owners, the latest failing bind's (a
+// failing bind keeps the partition in force, M1): a slot that failing
+// partition found configured with a generator counts as its owner too, so the
+// epoch recovery never rotates over it. Owners only an earlier failing bind
+// found are dropped (R5 L1): the view never accumulates across failures. No-op
+// unless a view for slot is applied.
+func (b *distributedExecutionBackend) mergeSlotTargetOwnership(slot int, owners map[string][]int) {
+	if b == nil {
+		return
+	}
+	b.ownershipMu.Lock()
+	defer b.ownershipMu.Unlock()
+	if !b.ownershipApplied || b.ownershipSlot != slot {
+		return
+	}
+	merged := make(map[string][]int, len(b.appliedSlotOwners)+len(owners))
+	for key, slots := range b.appliedSlotOwners {
+		merged[key] = append([]int(nil), slots...)
+	}
+	for key, slots := range owners {
+		for _, other := range slots {
+			if !slices.Contains(merged[key], other) {
+				merged[key] = append(merged[key], other)
+			}
+		}
+		sort.Ints(merged[key])
+	}
+	b.otherSlotOwners = merged
 }
 
 // setOtherSlotTargetOwners is setSlotTargetOwnership for any slot with no
@@ -259,7 +291,7 @@ func (b *distributedExecutionBackend) clearSlotTargetOwnership() {
 		return
 	}
 	b.ownershipMu.Lock()
-	b.otherSlotOwners, b.visibleConfigSlots, b.ownershipSlot, b.ownershipApplied = nil, nil, -1, false
+	b.otherSlotOwners, b.appliedSlotOwners, b.visibleConfigSlots, b.ownershipSlot, b.ownershipApplied = nil, nil, nil, -1, false
 	b.ownershipMu.Unlock()
 }
 

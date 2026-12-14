@@ -23,6 +23,18 @@ import (
 type collectionCacheCleanupCandidate struct {
 	testID, token string
 	identity      os.FileInfo
+	// archiveRoot is the archive root the candidate was found under when it is
+	// not this controller's own slot root (a vacant worker slot's root the
+	// primary cleans); empty for the own root.
+	archiveRoot string
+}
+
+// cleanupArchiveRoot is the archive root whose locks guard the candidate.
+func (tr *TestRunner) cleanupArchiveRoot(candidate collectionCacheCleanupCandidate) string {
+	if candidate.archiveRoot != "" {
+		return candidate.archiveRoot
+	}
+	return tr.runnerArchiveRoot()
 }
 
 // File-lock acquisition checks the actual deadline even before a context timer
@@ -89,7 +101,7 @@ func discoverCollectionCacheCleanupCandidates(ctx context.Context, root *os.Root
 					info, statErr := child.Stat(".")
 					err = statErr
 					if err == nil {
-						candidates = append(candidates, collectionCacheCleanupCandidate{testID, entry.Name(), info})
+						candidates = append(candidates, collectionCacheCleanupCandidate{testID: testID, token: entry.Name(), identity: info})
 					}
 				}
 				_ = child.Close()
@@ -116,9 +128,32 @@ func (tr *TestRunner) retirePublishedCollectionCaches(ctx context.Context) error
 	if tr.leadership != nil && !tr.isExecutionLeader() {
 		return nil
 	}
-	path, err := resolveArchiveDirectoryRoot(tr.runnerArchiveRoot(), false)
+	failures := []error{tr.retirePublishedCollectionCachesInRoot(ctx, tr.runnerArchiveRoot(), "")}
+	// With scale-out the primary also cleans the roots of worker slots with no
+	// live holder, as source retention does: with shared archive staging it
+	// collects the runs it adopts from a worker slot there
+	// (archiveCollectionRoot), and a slot that is never held again would
+	// otherwise keep their copies, and its dead worker's, for good. A slot's
+	// holder cleans its own root.
+	if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
+		for _, slotRoot := range tr.vacantWorkerSlotArchiveRoots() {
+			if err := collectionCacheCleanupContextError(ctx); err != nil {
+				return errors.Join(append(failures, err)...)
+			}
+			failures = append(failures, tr.retirePublishedCollectionCachesInRoot(ctx, slotRoot, slotRoot))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// retirePublishedCollectionCachesInRoot runs one cleanup pass over the
+// collection cache of archiveRoot. verdictRoot names the root in the kept
+// verdicts and the candidates: empty for this controller's own slot root,
+// archiveRoot itself for another root.
+func (tr *TestRunner) retirePublishedCollectionCachesInRoot(ctx context.Context, archiveRootPath, verdictRoot string) error {
+	path, err := resolveArchiveDirectoryRoot(archiveRootPath, false)
 	if os.IsNotExist(err) {
-		tr.forgetGoneCollectionCacheVerdicts(nil)
+		tr.forgetGoneCollectionCacheVerdicts(verdictRoot, nil)
 		return nil
 	}
 	if err != nil {
@@ -131,7 +166,7 @@ func (tr *TestRunner) retirePublishedCollectionCaches(ctx context.Context) error
 	defer archiveRoot.Close()
 	root, err := openArchiveChildDirectoryAt(archiveRoot, "_collection", false, 0)
 	if os.IsNotExist(err) {
-		tr.forgetGoneCollectionCacheVerdicts(nil)
+		tr.forgetGoneCollectionCacheVerdicts(verdictRoot, nil)
 		return nil
 	}
 	if err != nil {
@@ -141,13 +176,14 @@ func (tr *TestRunner) retirePublishedCollectionCaches(ctx context.Context) error
 	// Whoever removed a collection's directory during or before this pass
 	// (this pass, another controller sharing the root, an operator), its
 	// remembered verdict goes too.
-	defer tr.forgetGoneCollectionCacheVerdicts(root)
+	defer tr.forgetGoneCollectionCacheVerdicts(verdictRoot, root)
 	candidates, scanErr := discoverCollectionCacheCleanupCandidates(ctx, root)
 	failures := []error{scanErr}
 	for _, candidate := range candidates {
 		if err := collectionCacheCleanupContextError(ctx); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
+		candidate.archiveRoot = verdictRoot
 		if err := tr.retirePublishedCollectionCache(ctx, root, candidate); err != nil {
 			failures = append(failures, fmt.Errorf("collection cache %s: %w", candidate.testID, err))
 		}
@@ -172,7 +208,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	if intent == nil || intent.IntentToken != candidate.token {
 		return tr.reclaimOrphanCollectionCache(ctx, root, candidate)
 	}
-	archiveRoot := tr.runnerArchiveRoot()
+	archiveRoot := tr.cleanupArchiveRoot(candidate)
 	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
 	release, err := lockArchivePublicationSourceInRoot(lockCtx, archiveRoot, candidate.testID)
 	cancel()
@@ -258,7 +294,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	if len(localTargets) == 0 {
 		return nil
 	}
-	manifest, err := tr.confirmCollectionCachePublication(ctx, intent, localTargets)
+	manifest, err := tr.confirmCollectionCachePublication(ctx, candidate.archiveRoot, intent, localTargets)
 	if err != nil {
 		return err
 	}
@@ -336,7 +372,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 // then its test directory, each only when empty, under the cache capacity
 // lock.
 func (tr *TestRunner) removeEmptyCollectionDirectories(ctx context.Context, root *os.Root, candidate collectionCacheCleanupCandidate) error {
-	unlock, err := lockArchiveNamespaceInRoot(ctx, tr.runnerArchiveRoot(), "_collection_locks", "capacity.lock")
+	unlock, err := lockArchiveNamespaceInRoot(ctx, tr.cleanupArchiveRoot(candidate), "_collection_locks", "capacity.lock")
 	if err != nil {
 		return err
 	}
@@ -403,7 +439,7 @@ func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os
 	if orphaned, err := tr.collectionCacheOrphaned(candidate); err != nil || !orphaned {
 		return err
 	}
-	archiveRoot := tr.runnerArchiveRoot()
+	archiveRoot := tr.cleanupArchiveRoot(candidate)
 	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
 	release, err := lockArchivePublicationSourceInRoot(lockCtx, archiveRoot, candidate.testID)
 	cancel()
@@ -525,9 +561,11 @@ func pruneUnanchoredCollectionTargets(ctx context.Context, archiveRoot string, t
 // set is read again. The runner keeps at most one verdict per collection
 // (a new verdict replaces the old one), and each cleanup pass drops the
 // verdict of every collection whose directory is no longer on this root,
-// whoever removed it; the verdicts die with the runner.
+// whoever removed it; the verdicts die with the runner. root is empty for this
+// controller's own slot root and names any other root a pass covers (a vacant
+// worker slot's, on the primary), so one root's pass keeps another's verdicts.
 type keptCollectionCacheVerdict struct {
-	testID, token, manifest, copies string
+	root, testID, token, manifest, copies string
 }
 
 func keptCollectionCacheKey(intent *storage.RunArchiveCollectionIntent, manifestSHA256 string, localTargets map[string]bool) keptCollectionCacheVerdict {
@@ -552,11 +590,15 @@ func (tr *TestRunner) forgetKeptCollectionCacheVerdicts(testID, token string) {
 	})
 }
 
-// forgetGoneCollectionCacheVerdicts drops the verdict of every collection
-// whose token directory is no longer under root (nil: no cache root at all).
-func (tr *TestRunner) forgetGoneCollectionCacheVerdicts(root *os.Root) {
+// forgetGoneCollectionCacheVerdicts drops the verdict of every collection of
+// verdictRoot (keptCollectionCacheVerdict.root) whose token directory is no
+// longer under root (nil: no cache root at all).
+func (tr *TestRunner) forgetGoneCollectionCacheVerdicts(verdictRoot string, root *os.Root) {
 	tr.collectionCacheVerdicts.Range(func(key, _ any) bool {
 		verdict := key.(keptCollectionCacheVerdict)
+		if verdict.root != verdictRoot {
+			return true
+		}
 		if root == nil {
 			tr.collectionCacheVerdicts.Delete(key)
 		} else if _, err := root.Lstat(filepath.Join(verdict.testID, verdict.token)); errors.Is(err, fs.ErrNotExist) {
@@ -589,7 +631,7 @@ func (w *collectionCleanupWarning) shouldLog(err error, now time.Time) bool {
 	return true
 }
 
-func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, intent *storage.RunArchiveCollectionIntent, localTargets map[string]bool) (*RunArchiveManifest, error) {
+func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, verdictRoot string, intent *storage.RunArchiveCollectionIntent, localTargets map[string]bool) (*RunArchiveManifest, error) {
 	row, err := tr.testStore.GetTest(intent.TestID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -640,6 +682,7 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, int
 	// This publication was already read and leaves nothing to retire here:
 	// do not read its manifest again on every pass.
 	verdict := keptCollectionCacheKey(intent, record.ManifestSHA256, localTargets)
+	verdict.root = verdictRoot
 	if _, kept := tr.collectionCacheVerdicts.Load(verdict); kept {
 		return nil, nil
 	}

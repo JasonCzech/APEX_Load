@@ -23,10 +23,22 @@ import (
 )
 
 const (
-	controllerHeartbeatInterval    = 5 * time.Second
-	controllerInstanceTTL          = 20 * time.Second
-	controllerHeartbeatTimeout     = 3 * time.Second
-	distributedFanoutGateCadenceMs = 1000.0
+	controllerHeartbeatInterval = 5 * time.Second
+	controllerInstanceTTL       = 20 * time.Second
+	controllerHeartbeatTimeout  = 3 * time.Second
+	// controllerHeartbeatStateReadTimeout bounds the scale-state read that
+	// precedes the registry upsert inside controllerHeartbeatTimeout.
+	controllerHeartbeatStateReadTimeout = time.Second
+	distributedFanoutGateCadenceMs      = 1000.0
+	// controllerStateRecovering is the published state of a worker slot's
+	// holder that is not admitted yet: neither placement nor session routing
+	// treats it as accepting.
+	controllerStateRecovering = "recovering"
+	// executionAdmissionClosedComponent is the internal load component (1) a
+	// worker slot's holder that is not admitted publishes in every state,
+	// draining included, so placement skips it whatever its state shows
+	// (R8 L5). publicLoadComponents drops it.
+	executionAdmissionClosedComponent = "execution_admission_closed"
 )
 
 type controllerInstanceStore interface {
@@ -548,44 +560,74 @@ func (s *Server) sampleControllerLoadWith(sampler *controllerLoadSampler) contro
 }
 
 func (s *Server) controllerInternalAddress() string {
-	if configured := strings.TrimSpace(os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); configured != "" {
-		return configured
-	}
 	if s == nil {
-		return ""
+		return strings.TrimSpace(os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR"))
 	}
 	addr := strings.TrimSpace(s.BoundAddr())
 	if s.peerListenerEnabled() {
 		// Peers reach this controller on its dedicated peer listener (SO-67).
 		addr = strings.TrimSpace(s.PeerBoundAddr())
 	}
+	advertised, loopbackRefused := controllerAdvertisedAddress(addr, s.scaleOutEnabled, os.Getenv, s.interfaceAddrs)
+	if loopbackRefused {
+		slog.Warn("controller internal address has no non-loopback interface in Kubernetes scale-out mode; refusing 127.0.0.1 peer advertisement", "controller_id", s.controllerID, "bound_addr", addr)
+	}
+	return advertised
+}
+
+// ControllerAdvertisedAddress returns the address a controller listening on
+// listenAddr advertises to its peers, as controllerInternalAddress derives it
+// from the bound address. The startup certificate check uses it so that it
+// verifies the host peers dial.
+func ControllerAdvertisedAddress(listenAddr string, scaleOutEnabled bool, getenv func(string) string) string {
+	advertised, _ := controllerAdvertisedAddress(listenAddr, scaleOutEnabled, getenv, nil)
+	return advertised
+}
+
+// controllerAdvertisedAddress is APEXLOAD_CONTROLLER_INTERNAL_ADDR when set,
+// else listenAddr with an empty or unspecified host replaced by
+// APEXLOAD_POD_IP / POD_IP, then the first non-loopback interface address,
+// then 127.0.0.1. In Kubernetes scale-out it returns "" and true instead of a
+// loopback address.
+func controllerAdvertisedAddress(listenAddr string, scaleOutEnabled bool, getenv func(string) string, interfaceAddrs func() ([]net.Addr, error)) (string, bool) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if configured := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); configured != "" {
+		return configured, false
+	}
+	addr := strings.TrimSpace(listenAddr)
 	if addr == "" {
-		return ""
+		return "", false
 	}
 	if host, port, err := net.SplitHostPort(addr); err == nil && port != "" {
 		ip := net.ParseIP(host)
 		if host == "" || (ip != nil && ip.IsUnspecified()) {
 			for _, envKey := range []string{"APEXLOAD_POD_IP", "POD_IP"} {
-				if podIP := strings.TrimSpace(os.Getenv(envKey)); podIP != "" {
-					return net.JoinHostPort(podIP, port)
+				if podIP := strings.TrimSpace(getenv(envKey)); podIP != "" {
+					return net.JoinHostPort(podIP, port), false
 				}
 			}
-			inKubernetesScaleOut := s.scaleOutEnabled && strings.TrimSpace(os.Getenv("APEXLOAD_K8S_NAMESPACE")) != ""
-			if nonLoopback := firstNonLoopbackUnicastIP(); nonLoopback != "" {
-				return net.JoinHostPort(nonLoopback, port)
+			inKubernetesScaleOut := scaleOutEnabled && strings.TrimSpace(getenv("APEXLOAD_K8S_NAMESPACE")) != ""
+			if nonLoopback := firstNonLoopbackUnicastIP(interfaceAddrs); nonLoopback != "" {
+				return net.JoinHostPort(nonLoopback, port), false
 			}
 			if inKubernetesScaleOut {
-				slog.Warn("controller internal address has no non-loopback interface in Kubernetes scale-out mode; refusing 127.0.0.1 peer advertisement", "controller_id", s.controllerID, "bound_addr", addr)
-				return ""
+				return "", true
 			}
-			return net.JoinHostPort("127.0.0.1", port)
+			return net.JoinHostPort("127.0.0.1", port), false
 		}
 	}
-	return addr
+	return addr, false
 }
 
-func firstNonLoopbackUnicastIP() string {
-	addrs, err := net.InterfaceAddrs()
+// firstNonLoopbackUnicastIP returns the first usable unicast address that
+// interfaceAddrs lists (net.InterfaceAddrs when nil), preferring IPv4.
+func firstNonLoopbackUnicastIP(interfaceAddrs func() ([]net.Addr, error)) string {
+	if interfaceAddrs == nil {
+		interfaceAddrs = net.InterfaceAddrs
+	}
+	addrs, err := interfaceAddrs()
 	if err != nil {
 		return ""
 	}
@@ -671,12 +713,26 @@ func (s *Server) withFanoutHealthComponents(components map[string]float64) map[s
 	return out
 }
 
+// withAdmissionClosedComponent adds executionAdmissionClosedComponent to a
+// copy of components when closed.
+func withAdmissionClosedComponent(components map[string]float64, closed bool) map[string]float64 {
+	if !closed {
+		return components
+	}
+	out := make(map[string]float64, len(components)+1)
+	for k, v := range components {
+		out[k] = v
+	}
+	out[executionAdmissionClosedComponent] = 1
+	return out
+}
+
 func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 	if s == nil || s.store == nil {
 		return nil
 	}
 	if s.scaleOutEnabled {
-		_, _ = s.refreshScaleOutStateCache(ctx)
+		s.refreshScaleOutStateForHeartbeat(ctx)
 	}
 	registry, ok := s.store.(controllerInstanceStore)
 	if !ok {
@@ -695,10 +751,20 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		}
 	}
 	retiring := slot == nil && s.isRetiringController()
+	admissionClosed := slot != nil && *slot >= 1 && s.leadership != nil && !s.leadership.IsAdmitted()
 	if retiring {
 		snap.State = "retiring"
 	} else if slot != nil && *slot >= 1 && s.isSlotDrainingOrRetired(*slot) {
+		// Draining takes precedence over recovering (R7): the slot is on its
+		// way out either way. Placement still learns it is not admitted
+		// from executionAdmissionClosedComponent (R8 L5).
 		snap.State = "draining"
+	} else if admissionClosed {
+		// A worker slot's holder that is not admitted (acquisition recovery,
+		// for example while slot 0's generator names do not resolve) refuses
+		// every grant, so it must not look like placement capacity (R6 M1).
+		// Slot 0, and every controller with scale-out off, keeps its state.
+		snap.State = controllerStateRecovering
 	}
 	s.reconcileRetiringPodDeletionCost(ctx, retiring)
 	_, err := registry.UpsertControllerInstanceContext(ctx, storage.ControllerInstanceRecord{
@@ -711,12 +777,38 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		State:             snap.State,
 		WrappingKeyStatus: s.controllerWrappingKeyStatus(),
 		LoadScoreMilli:    int64(math.Round(snap.Score * 1000)),
-		LoadComponents:    s.heartbeatLoadComponents(s.withFanoutHealthComponents(snap.Components)),
+		LoadComponents:    withAdmissionClosedComponent(s.heartbeatLoadComponents(s.withFanoutHealthComponents(snap.Components)), admissionClosed),
 	}, controllerInstanceTTL)
 	if s.scaleOutEnabled && err == nil {
 		s.maybeReleaseRetiredWorkerSlot()
 	}
 	return err
+}
+
+// refreshScaleOutStateForHeartbeat refreshes the cached scale state with one
+// bounded read before the registry upsert. It skips the multi-statement
+// highest-active-slot scan, which every autoscaler tick runs (followers
+// through refreshScaleOutStateCache; the primary notes the scan inside its
+// tick, or rescans with a bounded deadline when the tick fails before it),
+// and leaves most of the heartbeat budget to the upsert: under database pool
+// saturation a slow pre-read must not make a live slot holder miss its
+// heartbeat and drop out of the registry (SO-48). On failure the cached state
+// stays in use.
+func (s *Server) refreshScaleOutStateForHeartbeat(ctx context.Context) {
+	if s == nil || s.store == nil {
+		return
+	}
+	reader, ok := s.store.(controllerScaleStateReader)
+	if !ok {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, controllerHeartbeatStateReadTimeout)
+	defer cancel()
+	state, err := reader.GetControllerScaleStateContext(readCtx)
+	if err != nil {
+		return
+	}
+	s.setCachedScaleOutStateIfNewer(state)
 }
 
 func (s *Server) triggerControllerInstanceHeartbeat() {

@@ -221,9 +221,15 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 
 func prepareWorkerSlotAndPrimaryLeasesForMutationTx(ctx context.Context, tx *storeTx, dialect storeDialect, workerSlots []int, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool, lockWorkerLeases bool) (bool, workerSlotLeasePrep, error) {
 	prep := workerSlotLeasePrep{}
+	// Slot 0's lease state is read (and locked) here only for a rebind or
+	// slot change, which may fast-forward slot 0 (SO-57). A create never
+	// advances slot 0, so it takes no slot 0 lease lock of its own: with
+	// scale-out off every pool and target is on slot 0 and an unfenced write
+	// must not lock that row (invariant 9). A fenced write (scale-out on)
+	// still locks it through the Primary fence (fencePrimary).
 	includeZero := false
 	for _, s := range workerSlots {
-		if s == 0 {
+		if s == 0 && lockWorkerLeases {
 			includeZero = true
 			break
 		}
@@ -450,8 +456,12 @@ func advanceWorkerSlotLeaseGenerationWithModeTx(ctx context.Context, tx *storeTx
 			WHERE name = ? AND owner_id = ?`, newGen, prep.now, true, state.leaseName, state.owner)
 		return err
 	}
+	// Ending an expired holder's term keeps that holder's own expiry, so a
+	// reader can tell how long ago the holder lost its fence: the primary
+	// adopts an ended worker term's archive work only a fence headroom past it
+	// (SO-30). The WHERE clause already requires that expiry to be past.
 	_, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
-		SET generation = ?, owner_id = '', expires_at = ?, updated_at = ?, slot_aware = ?
+		SET generation = ?, owner_id = '', expires_at = CASE WHEN COALESCE(owner_id, '') = '' THEN ? ELSE expires_at END, updated_at = ?, slot_aware = ?
 		WHERE name = ? AND (COALESCE(owner_id, '') = '' OR expires_at <= ?)`,
 		newGen, prep.pastExpiry, prep.now, true, state.leaseName, prep.now)
 	return err
@@ -567,7 +577,14 @@ func (s *SQLiteStore) updateExecutionTargetIfUnchangedInternal(ctx context.Conte
 		return false, false, err
 	}
 	defer tx.Rollback()
-	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, []int{preSlot, target.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary)
+	// Lease rows are locked only for a slot change, the one update that
+	// advances them. Any other update (every update with scale-out off) takes
+	// no lease lock beyond the Primary fence.
+	var leaseSlots []int
+	if preSlot != target.ExecutionSlot {
+		leaseSlots = []int{preSlot, target.ExecutionSlot}
+	}
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, leaseSlots, primaryOwnerID, primaryGeneration, fencePrimary)
 	if err != nil || !held {
 		return false, false, err
 	}
@@ -665,14 +682,17 @@ func (s *SQLiteStore) updateExecutionTargetIfUnchangedInternal(ctx context.Conte
 				return true, false, fmt.Errorf("%w: target slot %d has non-terminated capacity intents", ErrFleetPoolRebindPoolBusy, target.ExecutionSlot)
 			}
 		}
+		// Only runs on the two slots involved are read and locked: a run
+		// bound to another (busy) slot never blocks or is blocked by the move.
 		testsQuery := `SELECT id, COALESCE(status, ''), COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound'), COALESCE(grant_slot, 0), COALESCE(assignment_json, '')
 			FROM tests
 			WHERE (status IS NULL OR status NOT IN ` + terminalRunStatusIn + ` OR COALESCE(placement_state, 'unbound') = 'in_window')
+				AND ` + rebindInvolvedTestsPredicate + `
 			ORDER BY id`
 		if s.db.dialect == storeDialectPostgres {
 			testsQuery += ` FOR UPDATE`
 		}
-		testRows, qErr := tx.QueryContext(ctx, testsQuery, terminalRunStatusArgs...)
+		testRows, qErr := tx.QueryContext(ctx, testsQuery, joinArgs(terminalRunStatusArgs, rebindInvolvedTestsArgs(currentExecutionSlot, target.ExecutionSlot, false))...)
 		if qErr != nil {
 			return false, false, qErr
 		}

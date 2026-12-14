@@ -12,14 +12,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.321,
-    "docker_api_p50": 0.088,
-    "docker_api_p95": 0.169,
+    "docker_api_max": 0.215,
+    "docker_api_p50": 0.044,
+    "docker_api_p95": 0.066,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 28,
-    "worst_clock_offset": 0.007
+    "ticks": 26,
+    "worst_clock_offset": 0.002
    },
    "status": "PASS",
    "title": "Lab health"
@@ -78,7 +78,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 78,
+    "probes": 69,
     "violations": 0
    },
    "status": "PASS",
@@ -166,7 +166,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.5,
+    "convergence_seconds": 0.2,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0
@@ -187,7 +187,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 54,
+    "slot_lease_samples": 50,
     "slots_observed": [
      0,
      1
@@ -277,6 +277,6 @@
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 28,
+ "samples": 26,
  "scenario": "S24"
 }

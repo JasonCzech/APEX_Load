@@ -58,8 +58,18 @@ func (s *SQLiteStore) lockCollectionCacheIntent(tx *storeTx, testID, token, leas
  AND NOT EXISTS(SELECT 1 FROM archive_cleanup_jobs d WHERE d.test_id = c.test_id)`
 	args := []any{testID, token}
 	if expectedSlot != nil {
+		// The primary may write the collection of a worker row whose slot
+		// term has ended, which adopts the row onto slot 0 (SO-30); every
+		// other caller only its own slot's rows.
+		rowSlot, allowed, err := archiveWorkRowSlotTx(tx, testID, *expectedSlot)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, sql.ErrNoRows
+		}
 		query += ` AND t.execution_slot = ?`
-		args = append(args, *expectedSlot)
+		args = append(args, rowSlot)
 	}
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE OF c`

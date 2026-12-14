@@ -31,6 +31,8 @@ Use `GET /api/v1/system/readiness` before adding a controller pod to service. Th
 | `github_enterprise` | `ready` when disabled or when enabled with configured authentication and token encryption (`not_ready` if enabled without auth or token encryption; `degraded` if Checks lack a GitHub App or a configured webhook secret env var is empty) |
 | `scheduler_state` | `ready`, or `degraded` when enabled schedules carry previous execution errors |
 
+A probe that has not finished by the response deadline reports `reason` `probe_timeout`. Without multi-controller scale-out each dependency call is limited to 2 seconds and an unfinished check fails as listed above. With `APEXLOAD_CONTROLLER_SCALE_OUT=true` a busy controller is not taken out of the Service for a slow dependency: each probe runs in the background and its dependency call (metadata store, Kubernetes API, cache) may take up to 12 seconds. Until a run finishes, the check answers with its last completed `ready` or `degraded` result, marked `cached_grace=true` with its age in `cached_age_ms`, for at most 15 seconds after that result; a run older than 7.5 seconds no longer holds back a fresh one. A probe that completes with a `degraded` result, or with a failure other than a timeout, answers with that result at once; one whose dependency call times out (`not_ready`, `probe_timeout`) answers like an unfinished probe, with the last completed result. A check whose last completed result is older than 15 seconds fails as usual.
+
 A Redis/Valkey that cannot be reached or answers too slowly (`reason` `probe_failed`, `probe_timeout`, or `probe_canceled`) makes `cache_backend` `degraded`, and readiness still answers 200. The HA manifests use this route as the Kubernetes readiness probe, and the execution lease and every durable record are in PostgreSQL, so a Redis outage alone must not take every controller out of the Service at once. A PostgreSQL failure still makes `metadata_store` `not_ready` and readiness 503, with or without Redis. A broken cache setup is `not_ready`, so a bad rollout stops at its first replica: an invalid configuration (`reason` `configuration_invalid`), and, on a controller that has not reached Redis/Valkey since it started (no successful readiness probe or fan-out subscription yet), a refusal of its credentials (`authentication_failed`: a wrong password, `NOAUTH`, `NOPERM`) or of its TLS settings (`tls_failed`: an untrusted or mismatched certificate, a client certificate the server requires, or TLS enabled on the controller against a server that does not speak TLS). A refusal that starts after the controller had reached the cache (a key regenerated or a certificate expired on the Redis side, which every replica sees at once) reads as `degraded` with the same reason, so it does not take every controller out of the Service; fix the setting and restart the controllers. A wrong host or port, and a Redis/Valkey that requires TLS while the controller sends plain text, usually cannot be told from an outage and read as `degraded` (`probe_failed` or `probe_timeout`), so after a rollout check that `cache_backend` is `ready`, not only that readiness answers 200. A rollout done while Redis/Valkey is unreachable is not gated by the cache at all: its controllers go ready while the cache reads `degraded`, and if Redis/Valkey then refuses their settings when it returns, they all go `not_ready` together. Do not roll out while `cache_backend` is `degraded`, and confirm it is `ready` before finishing a rollout. What a controller loses while Redis is down is listed in [Redis Or Valkey Loss](#redis-or-valkey-loss).
 
 ### PostgreSQL Backup And Restore
@@ -556,16 +558,197 @@ When `APEXLOAD_CONTROLLER_SCALE_OUT=true` is enabled on top of HA (`APEXLOAD_CON
 
 - **Primary (slot `0`)** owns system settings, scenarios, scripts, projects, quota admissions (`max_vusers` / `max_concurrent_tests`), pool/target mutations, and autoscaling state (`controller_scale_state`). Only the slot `0` primary answers `200` on `/api/v1/system/execution-readiness` (workers and standbys answer `503`), so Kubernetes active-leader Services route primary traffic to slot `0`.
 - **Workers (slots `1..N-1`)** hold independent per-slot leases (`controller-execution-slot-<slot>`) with disjoint generator fleets and execute runs and interactive replay/recorder sessions placed on their slot.
-- **1-hop peer forwarding and authentication:** Non-owner controllers forward slot-scoped mutations 1 hop to the slot holder's `APEXLOAD_CONTROLLER_INTERNAL_ADDR` using HMAC-signed internal headers backed by `APEXLOAD_CONTROLLER_PEER_KEY_FILE` (and optional `APEXLOAD_CONTROLLER_PEER_SCHEME`, default `http`). Client requests still answer retryable `503` when no admitted owner exists or an in-flight handoff is underway.
-- **Peer-signing upgrades (`apexload-peer-v4`):** Replicas require replay-protected `apexload-peer-v4` envelopes (request nonce, a named target controller, body SHA-256 on internal commands, host/header digests, and the sender's role, slot, lease generation and full lease owner token) and reject older envelope versions (`v1`-`v3`) with `401`, so builds on different envelope versions refuse each other. Responses are signed with the exact key that verified the request and carry `X-APEXLoad-Peer-Response-Key-ID`. During upgrades across peer-auth revisions or Phase 5 hardening (`v112 -> v113`, including worker-term-fenced quota RPCs requiring `worker_slot` + `execution_generation` and migration `113`'s `live_tables` worker-slot trigger guard), drain active worker slots (`POST /api/v1/system/controllers/slots/{slot}/drain` or set `max_slots = 1`) before rolling controllers, or deploy all controller replicas together before opening worker slots.
-- **Dedicated peer port (`APEXLOAD_CONTROLLER_PEER_ADDR`):** When set (Helm `controller.scaleOut.peerPort`, default `8090`; the Kustomize `*-scaleout` overlays set `:8090`), the controller serves internal commands and forwarded requests on that listener only and advertises it as its internal address. The API port then answers `404` for every `/internal/` path in any encoding and `421` for any other request that carries `X-APEXLoad-Peer-*` headers (a peer sent to the wrong port; nothing runs). The address must not be a loopback host, and an `APEXLOAD_CONTROLLER_INTERNAL_ADDR` override that names this controller itself (its pod IP, a local address, loopback, or an empty/wildcard host) must use the peer port or the controller refuses to start; an override naming another host (a NAT or proxy in front of the peer port) may use a different port and only logs a warning. The peer port accepts connections only once the controller has finished starting. No Service exposes the peer port, and the NetworkPolicy admits only controller pods to it. Without it, the API port carries the peer hop and refuses `/internal/` requests that lack a valid envelope. Moving a running fleet onto the peer port is an envelope-incompatible change in practice (old pods advertise the API port): deploy all controller replicas together. Internal commands that change state are written to the audit trail as `system.peer_command` (command, sending controller, role, slot, lease generation, outcome, and the causing user when the command carries one); high-frequency telemetry (`record-clock-observation`, `report-scaleout-demand`) is audited only when its sender is refused authorization (`403`); the handlers' own refusals of these two commands (`409` owner mismatch for a clock observation, `400` for an unsupported demand reason) are not audited. A receiver whose replay cache is full answers `503` with `X-APEXLoad-Peer-Busy: 1` before running anything; senders retry rather than treating it as a key or response failure.
-- **Peer key rotation:** Every controller hot-reloads `APEXLOAD_CONTROLLER_PEER_KEY_FILE` (JSON `{"active": "<base64>", "previous": "<base64>"}`; a bare 32-byte key is an `active`-only ring), so rotation needs no restart. Rotate in three steps, waiting after each until every controller pod sees the new Secret content (the kubelet projects Secret updates within about a minute; check `kubectl exec` or the pod's mounted file):
+- **1-hop peer forwarding and authentication:** Non-owner controllers forward slot-scoped mutations 1 hop to the slot holder's `APEXLOAD_CONTROLLER_INTERNAL_ADDR` using HMAC-signed internal headers backed by `APEXLOAD_CONTROLLER_PEER_KEY_FILE`, over TLS in production (see [Controller peer transport security](#controller-peer-transport-security)). Client requests still answer retryable `503` when no admitted owner exists or an in-flight handoff is underway.
+- **Peer-signing upgrades (`apexload-peer-v4`):** Replicas require replay-protected `apexload-peer-v4` envelopes (request nonce, a named target controller, body SHA-256 on internal commands, host/header digests, and the sender's role, slot, lease generation and full lease owner token) and reject older envelope versions (`v1`-`v3`) with `401`, so builds on different envelope versions refuse each other. Responses are signed with the exact key that verified the request and carry `X-APEXLoad-Peer-Response-Key-ID`. During upgrades across peer-auth revisions or Phase 5 hardening (schema `v113 -> v114`, including worker-term-fenced quota RPCs requiring `worker_slot` + `execution_generation` and migration `114`'s `live_tables` worker-slot trigger guard), drain active worker slots (`POST /api/v1/system/controllers/slots/{slot}/drain` or set `max_slots = 1`) before rolling controllers, or deploy all controller replicas together before opening worker slots. For the ordered procedure, see [Upgrading an existing install to this release](#upgrading-an-existing-install-to-this-release).
+- **Dedicated peer port (`APEXLOAD_CONTROLLER_PEER_ADDR`):** With scale-out on, the controller serves internal commands and forwarded requests on a dedicated peer listener, `:8090` unless `APEXLOAD_CONTROLLER_PEER_ADDR` names another `host:port` (Helm `controller.scaleOut.peerPort`, default `8090`; the Kustomize `*-scaleout` overlays set `:8090`), and advertises it as its internal address. The peer port answers `404`, before reading the body, to every request (WebSocket upgrades included) that does not carry a peer envelope, and `401` to one whose envelope does not verify, so it never serves the API to anything but a verified peer. The controller refuses to start when the peer port is the API port (`APEXLOAD_ADDR`) or the metrics port (`APEXLOAD_METRICS_ADDR`); ports are compared, so `:8090`, `0.0.0.0:8090` and `[::]:8090` all collide. `APEXLOAD_CONTROLLER_PEER_ADDR=api` (any case) opts out: there is no peer listener and the API port carries the peer hop (the Docker Compose HA lab uses this). With scale-out off there is no peer listener whatever the variable says: the API port strips any `X-APEXLoad-Peer-*` headers and serves the request as an ordinary one, except that a request to `/internal/v1/commands/` carrying them is refused with `401` (any other path, other `/internal/` paths included, is served with the headers stripped). With the dedicated peer listener on, the API port answers `404` for every `/internal/` path in any encoding and `421` for any other request that carries `X-APEXLoad-Peer-*` headers (a peer sent to the wrong port; nothing runs). The address must not be a loopback host, and an `APEXLOAD_CONTROLLER_INTERNAL_ADDR` override that names this controller itself (its pod IP, a local address, loopback, or an empty/wildcard host) must use the peer port (or set `APEXLOAD_CONTROLLER_PEER_ADDR=api`) or the controller refuses to start; an override naming another host (a NAT or proxy in front of the peer port) may use a different port and only logs a warning. The peer port accepts connections only once the controller has finished starting. No Service exposes the peer port, and the NetworkPolicy admits only controller pods to it; that is defence in depth, not a substitute for peer TLS. With the `api` opt-out, the API port carries the peer hop and refuses `/internal/` requests that lack a valid envelope. Moving a running fleet onto the peer port (including a fleet that left `APEXLOAD_CONTROLLER_PEER_ADDR` unset, which now means `:8090`) is an envelope-incompatible change in practice (old pods advertise the API port): deploy all controller replicas together. Internal commands that change state are written to the audit trail as `system.peer_command` (command, sending controller, role, slot, lease generation, outcome, and the causing user when the command carries one); high-frequency telemetry (`record-clock-observation`, `report-scaleout-demand`) is audited only when its sender is refused authorization (`403`); the handlers' own refusals of these two commands (`409` owner mismatch for a clock observation, `400` for an unsupported demand reason) are not audited. A receiver whose replay cache is full answers `503` with `X-APEXLoad-Peer-Busy: 1` before running anything; senders retry rather than treating it as a key or response failure.
+- **Peer key rotation:** Every controller hot-reloads `APEXLOAD_CONTROLLER_PEER_KEY_FILE` (JSON `{"active": "<base64>", "previous": "<base64>"}`; a bare key of at least 32 bytes, raw or base64, is an `active`-only ring), so rotation needs no restart. Rotate in three steps, waiting after each until every controller pod sees the new Secret content (the kubelet projects Secret updates within about a minute; check `kubectl exec` or the pod's mounted file):
   1. **Stage:** set `previous` to the NEW key and keep `active` as the current key everywhere. Every controller now accepts both keys and still signs with the current one.
   2. **Promote:** swap them: `active` = NEW key, `previous` = OLD key. Controllers start signing with the new key in whatever order they reload; each one still accepts the old key, and every response is signed with the key that verified its request, so a sender that has not reloaded yet still verifies the answer.
   3. **Retire:** remove `previous` (or set it to an empty string) once every controller has promoted. Requests signed with the old key are then refused.
 
-  Truncating the key file revokes the ring at once (all peer traffic fails closed with `503` to clients). Clocks must agree within 60 seconds: envelopes outside that window are refused.
+  Controllers always sign with `active` (key id `active`); a receiver verifies with its `active` key and then its `previous` key, and signs each response with the key that verified the request. That is why `previous` must hold the NEW key before any controller signs with it (step 1), and the OLD key until every controller signs with the new one (step 3). Skipping step 1 refuses, until the receiver reloads, every request a promoted controller sends to one that has not reloaded yet. A receiver that cannot verify a request answers `401` with `X-APEXLoad-Peer-Auth-Failed: 1` and re-reads its key file at once; the sender re-reads its own key file and answers its client a retryable `503`, so a short mismatch during a rollout costs retries, not lost writes.
+
+  Truncating the key file revokes the ring at once (all peer traffic fails closed with `503` to clients).
+- **Peer clock skew:** Every envelope carries the sender's Unix time; a receiver refuses one more than 60 seconds away from its own clock (either direction) with the same `401`/`503` as a key mismatch, and remembers each accepted nonce for that window only. A controller whose clock drifts past 60 seconds therefore fails every forward and internal command in both directions, while its own API and its own slot keep working. To diagnose: when peer forwards fail with `503` but `GET /api/v1/system/controllers` shows every controller live and the key files match, compare clocks (`kubectl exec <pod> -- date -u +%s` on each controller pod, or the node's `chronyc tracking` / `timedatectl`). To fix: repair time synchronization on the node (NTP/chrony; on AKS and EKS nodes use the platform time source), or cordon the node and let the pod reschedule. No controller restart or key change is needed: envelopes are accepted again as soon as the clocks agree. Keep node clocks within a few seconds: the 60-second window is a ceiling, not a target.
 - **Operator inspection and manual slot drain/resume:** Query live slot holders, load scores, and `scale_state` via `GET /api/v1/system/controllers`. Drain a worker slot (`slot >= 1`) with `POST /api/v1/system/controllers/slots/{slot}/drain` (new placements stop immediately while in-flight runs finish to durable archive cleanup before retirement) and re-open it with `POST /api/v1/system/controllers/slots/{slot}/resume`.
+- **Archive work of a dead worker slot:** When a worker slot's lease term has ended (expired past the fence headroom, then terminated) while a terminal run on it still has archive work, the primary (slot `0`) takes that work over and the run moves to slot `0`, so the run reports `execution_slot` `0` from then on. With shared archive staging (`archiveStaging.persistence.enabled`, which sets `APEXLOAD_ARCHIVE_STAGING_DIR` inside the archive directory) the primary collects the run in the worker slot's archive directory, where the worker's cached sources are; with per-pod staging it collects in its own. A staging directory set outside the archive directory counts as per-pod, and the controller logs a warning once. With per-pod staging, a merged source the dead worker had already committed on its own volume (`_slots/slot-<n>/remote/<run id>`) is neither published nor removed automatically, even if that volume serves the slot again, because the run now belongs to the primary; delete it by hand once the run's archive is published.
+
+#### Controller peer transport security
+
+The peer hop carries forwarded user requests, with the user's credentials and
+bodies, and internal commands. The HMAC envelope proves the sender, but a
+controller sends the whole request before the receiver proves anything, so
+only TLS verified against a peer CA (or a mesh's mutual TLS) keeps a request
+from reaching whatever answers at a peer address. With scale-out on:
+
+- **Production rule:** with `APEXLOAD_ENV=production` (or `prod`) the
+  controller refuses to start unless `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true`,
+  or all of these hold: the listener that serves the peer hop serves TLS, the
+  peer scheme is `https`, and `APEXLOAD_CONTROLLER_PEER_CA_FILE` is set. The
+  Helm chart always runs with `APEXLOAD_ENV=production`, so it fails rendering
+  unless `controller.scaleOut.peerMeshMTLS=true`, or
+  `controller.scaleOut.peerCASecretName` is set together with one of the two
+  TLS values below. The Kustomize `*-scaleout`
+  overlays wire peer TLS from the Secret `apexload-controller-peer-tls`.
+  Outside production the controller starts over plain HTTP and logs one
+  warning. Plain HTTP between controllers is not allowed in production, even
+  behind the NetworkPolicy.
+- **Peer certificate:** `APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE` and
+  `APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE` (both or neither; the pair is loaded
+  at startup) are served by the dedicated peer listener only; the public API
+  listener and its probes stay plain HTTP behind the ingress. Without them the
+  peer listener serves the controller's own `APEXLOAD_CONTROLLER_TLS_CERT_FILE`,
+  if set. With the `api` opt-out the API listener serves the peer hop, so only
+  `APEXLOAD_CONTROLLER_TLS_CERT_FILE` applies and setting the peer-only pair is
+  a startup error. In Helm (set one, not both; both fails rendering):
+  - `controller.scaleOut.peerListenerTLSSecretName` (recommended) sets the
+    peer-only pair, so only the peer hop is secured and the API port, its
+    probes and the ingress backend stay plain HTTP.
+  - `controller.scaleOut.peerTLSSecretName` is controller-wide TLS, as in
+    earlier releases: it sets `APEXLOAD_CONTROLLER_TLS_CERT_FILE`, so the API
+    port serves HTTPS (the probes use HTTPS and an NGINX ingress gets
+    `backend-protocol: HTTPS`) and the peer listener serves the same
+    certificate.
+- **Scheme:** `APEXLOAD_CONTROLLER_PEER_SCHEME` defaults to `http`. When the
+  listener that serves the peer hop serves TLS, peers use `https` by default
+  and `APEXLOAD_CONTROLLER_PEER_SCHEME=http` is a startup error. Setting
+  `APEXLOAD_CONTROLLER_PEER_CA_FILE` or
+  `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` also makes peers dial `https`,
+  whatever the scheme says. An `APEXLOAD_CONTROLLER_INTERNAL_ADDR` override
+  does not change this.
+- **Verification:** peers verify the certificate against
+  `APEXLOAD_CONTROLLER_PEER_CA_FILE` only (not the system roots), under the
+  name `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME`, because they dial Pod IPs.
+  Helm defaults that name to `apexload-controller.<namespace>.svc.cluster.local`
+  when `peerListenerTLSSecretName` or `peerTLSSecretName` is set, and with
+  either it defaults the scheme to `https` and fails rendering on
+  `peerScheme: http`; the overlays set
+  `apexload-controller.apexload.svc.cluster.local`. A peer whose certificate
+  does not chain to the CA fails the handshake before any request byte is sent.
+- **Service mesh alternative:** when Istio, Linkerd or another mesh enforces
+  mutual TLS (STRICT mode) between controller pods on the peer port, set
+  `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true` (Helm
+  `controller.scaleOut.peerMeshMTLS=true`) instead. The controller cannot check
+  the mesh; the setting is the operator's attestation. Application TLS inside
+  the mesh also works.
+
+Create the certificates once per fleet; every controller serves the same
+certificate and trusts the same CA. The certificate needs the DNS SAN peers
+verify (`apexload-controller.<namespace>.svc.cluster.local`, or your
+`peerTLSServerName`) and the `serverAuth` extended key usage; no IP SANs are
+needed. With `openssl` and a private CA used only for this hop (namespace
+`apexload`):
+
+```bash
+openssl req -x509 -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -days 3650 -subj "/CN=apexload-controller-peer-ca" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt
+openssl req -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -subj "/CN=apexload-controller.apexload.svc.cluster.local" -keyout tls.key -out tls.csr
+cat > peer-ext.cnf <<'EOF'
+subjectAltName=DNS:apexload-controller.apexload.svc.cluster.local
+extendedKeyUsage=serverAuth
+keyUsage=critical,digitalSignature
+EOF
+openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+  -days 365 -extfile peer-ext.cnf -out tls.crt
+kubectl -n apexload create secret generic apexload-controller-peer-tls \
+  --from-file=tls.crt --from-file=tls.key --from-file=ca.crt
+```
+
+Keep `ca.key` out of the cluster. With cert-manager, issue a `Certificate`
+with `secretName: apexload-controller-peer-tls`, `dnsNames` set to the SAN
+above and `usages: [server auth]` from a CA `Issuer`; cert-manager writes
+`tls.crt`, `tls.key` and `ca.crt` into the Secret. For Helm, point both
+`controller.scaleOut.peerListenerTLSSecretName` and
+`controller.scaleOut.peerCASecretName` at that Secret (`peerCASecretKey`
+defaults to `ca.crt`), or use `peerTLSSecretName` instead of
+`peerListenerTLSSecretName` for controller-wide TLS. Each overlay's
+`peer-tls-secret.example.yaml` has the same recipes.
+
+At startup the controller refuses an `APEXLOAD_CONTROLLER_PEER_CA_FILE` it
+cannot read or that holds no certificate, and checks that the certificate it
+serves on the peer hop chains to that CA and covers
+`APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` (without a server name, the host
+of the address the controller advertises to its peers:
+`APEXLOAD_CONTROLLER_INTERNAL_ADDR`, else the host of the listener serving the
+peer hop, with an empty or unspecified host replaced by the pod IP). A
+mismatch refuses to start in production and logs a warning elsewhere. With
+`APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true`, a TLS peer listener without a peer
+CA file logs a warning: peers would then verify it against the system roots.
+
+The dedicated peer listener re-reads its certificate and key when the files
+change (checked at most once a second, on new connections), so a renewal by
+cert-manager or a Secret update reaches it without a restart. A pair that
+does not load, or that fails the startup check above against the peer CA
+read at startup, is not served: the previous pair stays in service and a
+warning is logged. The peer CA
+file, and the controller-wide certificate on the API port, are read at
+startup: after changing them, restart the controller Deployment. To change
+the CA, put both CAs in `ca.crt`, roll, replace the certificate, then drop the
+old CA and roll again.
+
+**Switching an existing scale-out fleet to peer TLS, or onto the dedicated
+peer port.** During a rolling update, controllers of both versions forward to
+each other. A new controller's `https` forward to an old plain-HTTP
+controller fails its handshake before sending anything (the client gets a
+retryable `503`), but an old controller's plain-HTTP forward to a new
+controller sends the request, with the user's credentials, before the new
+controller refuses it. The same mixed window occurs when an upgrade moves the
+peer hop from the API port to the `:8090` default (old controllers advertise
+the API port, which new controllers refuse for peer requests). As with
+[envelope upgrades](#multi-controller-horizontal-scale-out), keep the two versions from
+forwarding to each other:
+
+1. Set `controller_scaling.max_slots = 1` (`PUT /api/v1/system/settings` or
+   **Settings → Controllers**) and drain every worker slot
+   (`POST /api/v1/system/controllers/slots/{slot}/drain`); wait until
+   `GET /api/v1/system/controllers` shows `scale_state.desired_slots` at `1`, empty `draining_slots`, `manual_drain_slots` and `retired_slots`,
+   and no entry in `controllers` with an `execution_slot` of `1` or more. (With
+   `max_slots` lowered first, an idle drained slot is dropped from every list
+   rather than shown as retired.)
+2. Scale the controller Deployment to one replica
+   (`kubectl -n apexload scale deployment/apexload-controller --replicas=1`;
+   with controller autoscaling, pause the controller `ScaledObject` first with
+   the annotation `autoscaling.keda.sh/paused-replicas: "1"`). Once one
+   controller remains, it holds slot 0 and forwards no slot work. For no mixed window
+   at all, scale to zero instead and accept a short outage (the `Recreate`
+   pattern); with controller autoscaling, set the annotation to `"0"`
+   instead, since KEDA holds the Deployment at the paused count.
+
+   Scaling to one can remove the primary. In fixed mode, and behind a KEDA
+   pause, nothing sets `controller.kubernetes.io/pod-deletion-cost` on the
+   slot `0` holder, so the ReplicaSet may delete it; its runs in flight then
+   fail over according to their policy. To keep it, find its pod first: in
+   `GET /api/v1/system/controllers`, the `controllers` entry with an
+   `execution_slot` of `0` has an `id` of `<pod name>/<UUID>` (unless
+   `APEXLOAD_CONTROLLER_ID` is set). Then either wait until the runs on
+   slot `0` have finished, or give that pod a higher deletion cost than the
+   others before you scale, and before you set the pause annotation, which
+   makes KEDA scale the Deployment itself:
+
+   ```bash
+   kubectl -n apexload annotate pod <pod name> \
+     controller.kubernetes.io/pod-deletion-cost=1000 --overwrite
+   ```
+
+   A controller clears that annotation from its own pod only when it
+   starts, so it stays until the roll replaces the pod.
+3. Create the peer TLS Secret, then roll: `helm upgrade` (in fixed mode it
+   restores the replica count; with controller autoscaling KEDA keeps the
+   paused count, so after a pause at `"0"` set the annotation to `"1"` once
+   the roll is applied) or render and apply the `*-scaleout` overlay with
+   its render script (a raw `kubectl apply -k` leaves placeholders; see the
+   overlay's README) and scale back up. With a
+   `RollingUpdate` strategy (the Helm chart's HA default), the restored
+   replicas start before the remaining old controller is replaced, so for a
+   short time new TLS controllers run beside the old plain-HTTP primary: the
+   mutations they forward to it get retryable `503`s, and the old primary's
+   internal commands to them are refused. For no window at all, scale to
+   zero in step 2.
+4. When every replica runs the new configuration and is ready, remove the
+   pause annotation and restore `controller_scaling.max_slots`.
 
 #### Execution-plan runs that lose their lease part-way
 
@@ -725,9 +908,17 @@ All reconciler loops must be idempotent:
 
 ### Controller Sizing & Capacity Calibration
 
-The Helm chart's default controller pod limits are `2` vCPU (`requests: 500m`), `4 GiB` memory (`requests: 1Gi`), and `GOMEMLIMIT` derived at 90% (`3,865,470,566` bytes). Under multi-controller scale-out (design target: `50–100` concurrent runs across `4–8` execution slots and `~100` concurrent interactive users), each controller exports normalized load signals and a `controller_load_score` (max across CPU, heap, active metric streams, excess distributed fan-out lag above the 1,000 ms publish gate, WebSocket clients, hosted debug/replay/recording sessions, and DB pool wait/utilization).
+The Helm chart's default controller pod limits are `2` vCPU (`requests: 500m`), `4 GiB` memory (`requests: 1Gi`), and `GOMEMLIMIT` derived at 90% (`3,865,470,566` bytes). Under multi-controller scale-out (design target: `50–100` concurrent runs across `4–8` execution slots and `~100` concurrent interactive users), each controller exports normalized load signals (`apexload_controller_load_component{component=...}` on its metrics endpoint) and an overall `apexload_controller_load_score` (max across CPU, heap, active metric streams, excess distributed fan-out lag above the 1,000 ms publish gate, WebSocket clients, hosted debug/replay/recording sessions, and DB pool wait/utilization).
 
-Recorded calibration evidence (`go run ./cmd/apexbench controller -profile shipped -postgres-url "$PG" -redis-url "$REDIS" -isolate-generators=true -format markdown`):
+> **Status: uncalibrated (indicative only).** The run below is a developer-workstation smoke measurement, not a capacity calibration, and the shipped `controller_scaling` defaults are **provisional**. Limits of this evidence:
+>
+> - It ran on a laptop (`darwin/arm64`, `GOMAXPROCS=2`), not on deployment-class controller nodes, with one controller process; no multi-controller fleet was measured.
+> - The `shipped` profile sizes each tier from the configured per-slot caps (`64` streams, `32` sessions), so the `Streams Ratio`, `Sessions Ratio` and `Score` columns are configured inputs (runs ÷ cap), not measured saturation. The defaults below match the rows by construction; they are not derived from them.
+> - Before `saturation_slot` no measured resource approached its limit (heap at most `231.97 MiB` of a `3.6 GiB` limit, CPU ratio at most `0.1172`, DB pool `0/20`). At `saturation_slot` the DB pool saturates because the harness adds `32` dedicated DB read workers, and the `0.00` fan-out figures are a sampling artifact of that contention, not a measured throughput collapse.
+>
+> Treat the thresholds as starting points. Re-run the harness on the target node type (command below) and revise the defaults before relying on them for sizing.
+
+Indicative measurement (`go run ./cmd/apexbench controller -profile shipped -postgres-url "$PG" -redis-url "$REDIS" -isolate-generators=true -format markdown`):
 
 - **Measured Date (UTC):** `2026-12-09T09:47:41Z`
 - **Commit:** `7ffee4806ea5`
@@ -743,9 +934,9 @@ Recorded calibration evidence (`go run ./cmd/apexbench controller -profile shipp
 | `scaleout_knee` | 26 | 52 | 26 | 512 | 231.97 | 0.1172 | 0/20 | 0.500 | 0.812 | 0.812 | 42.39 / 322.70 | 0.812 | `saturated` |
 | `saturation_slot` | 32 | 64 | 32 | 896 | 538.51 | 0.9338 | 20/20 | 0.875 | 1.000 | 1.000 | 0.00 / 0.00 | 1.000 | `saturated` |
 
-Row-by-row derivation of shipped defaults (`controller_scaling` in `GET`/`PUT /api/v1/system/settings`):
+How the provisional shipped defaults (`controller_scaling` in `GET`/`PUT /api/v1/system/settings`) line up with the rows. These are design choices checked against the run, not values derived from measured saturation:
 
-- **`max_active_metric_streams_per_slot = 64` and `max_hosted_sessions_per_slot = 32`:** At `saturation_slot` (`32` runs = `64` streams, `32` hosted sessions, `896` WebSocket clients, and `32` concurrent API/DB read workers), `Streams Ratio` reaches `1.000` (`64/64`), `Sessions Ratio` reaches `1.000` (`32/32`), `DB InUse/Max` saturates at `20/20` (`db_pool_wait = 1.000`), `WS Ratio` reaches `0.875` (`896/1024`), and isolated controller `CPU Ratio` rises from `0.1172` (`scaleout_knee`) to `0.9338` while fan-out flush throughput collapses (`0.00 msg/s` sampled under DB pool contention) — confirming `64` metric streams and `32` hosted sessions as the hard per-slot ceiling before scheduler/pool saturation.
+- **`max_active_metric_streams_per_slot = 64` and `max_hosted_sessions_per_slot = 32`:** At `saturation_slot` (`32` runs = `64` streams, `32` hosted sessions, `896` WebSocket clients, and `32` concurrent API/DB read workers), `Streams Ratio` reaches `1.000` (`64/64`), `Sessions Ratio` reaches `1.000` (`32/32`), `DB InUse/Max` saturates at `20/20` (`db_pool_wait = 1.000`), `WS Ratio` reaches `0.875` (`896/1024`), and isolated controller `CPU Ratio` rises from `0.1172` (`scaleout_knee`) to `0.9338` while fan-out flush throughput samples `0.00 msg/s` under the harness's DB pool contention. The `64`/`32` caps are design limits; this run does not show that a slot saturates there.
 - **`placement_threshold = 0.75`:** Matches `placement_knee` (`48` streams = `0.750`, `24` sessions = `0.750`, `154.10 MiB` heap, `0.0811` CPU), stopping new test/session placements onto a slot once `score >= 0.75` while `~25%` pool and stream headroom remain for active runs to finish cleanly (`State` transitions from `accepting` at `recovery_edge` `0.625` to `saturated` at `0.750`).
 - **`scale_out_threshold = 0.80`:** Matches `scaleout_knee` (`52` streams = `0.812`, `26` sessions = `0.812`, `42.39 msg/s` / `322.70 KiB/s` Redis fan-out), steering the fleet to spin up the next slot before crossing into `saturation_slot` (`CPU 0.9338`, `DB 20/20`).
 - **`release_hysteresis = 0.10`:** Clears `saturated` back to `accepting` at `<= 0.65` (`placement_threshold - release_hysteresis`), matching `recovery_edge` (`40` streams / `20` sessions, `score = 0.625`, `CPU = 0.0521`) so minor load oscillation near `0.75` cannot flap placement or autoscaling (`scale_out_cooldown_seconds = 60`, `scale_in_cooldown_seconds = 300`).
@@ -754,7 +945,7 @@ Shared-dependency sizing, WP3.7 assessment, and Kubernetes overlay prerequisites
 
 - **PostgreSQL connection budget:** size `max_connections` above `(APEXLOAD_DATABASE_MAX_OPEN_CONNS + 2) * (controller_max_slots + standby_replicas) + headroom` (for the dedicated 2-connection execution lease pool alongside the primary pool; e.g., at default `APEXLOAD_DATABASE_MAX_OPEN_CONNS=20`, `8` active slots + `1` standby reserve up to `22 * 9 = 198` connections).
 - **Redis/Valkey single-channel fan-out (WP3.7 decision):** measured peak publish volume at `26` active runs per slot is `322.70 KiB/s` (`42.39 msg/s`, or `~12.41 KiB/s` per run over real Redis), projecting `1,241.15 KiB/s` (`~1.21 MiB/s`) across `100` concurrent runs (`~1%` of 1 Gbps pod networking). The single shared fan-out channel remains adequate through `50–100` concurrent runs across `4–8` slots; per-test Redis channels (WP3.7) are not needed.
-- **Peer HMAC Secret & Kustomize `*-scaleout` overlays:** Helm (`controller.scaleOut.enabled=true`) and Kustomize (`local-kind-scaleout`, `aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) do not generate the controller peer HMAC Secret so every replica shares one key; create `controller.scaleOut.peerSecretName` (default `apexload-controller-peer`, key `peer.key`) out-of-band before deploy/upgrade (Helm rendering fails closed if omitted). All Kustomize `*-scaleout` overlays are fixed-mode reference manifests (`APEXLOAD_CONTROLLER_AUTOSCALING=false`), and `onprem-scaleout` intentionally ships worker generator StatefulSets at `replicas: 0` without KEDA `ScaledObject`s so on-prem operators size static worker fleets explicitly.
+- **Peer HMAC Secret & Kustomize `*-scaleout` overlays:** Helm (`controller.scaleOut.enabled=true`) and Kustomize (`aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) do not generate the controller peer HMAC Secret so every replica shares one key; create `controller.scaleOut.peerSecretName` (default `apexload-controller-peer`, key `peer.key`) out-of-band before deploy/upgrade (Helm rendering fails closed if omitted). The same holds for the peer TLS Secret (`apexload-controller-peer-tls` in the overlays; `peerListenerTLSSecretName` or `peerTLSSecretName`, plus `peerCASecretName`, in Helm) unless a service mesh provides mutual TLS; see [Controller peer transport security](#controller-peer-transport-security). All Kustomize `*-scaleout` overlays are fixed-mode reference manifests (they leave `APEXLOAD_CONTROLLER_AUTOSCALING` unset, so it is `false`: `3` controller replicas for `APEXLOAD_CONTROLLER_MAX_SLOTS=2` plus `APEXLOAD_CONTROLLER_STANDBYS=1`). `aks-scaleout` and `eks-scaleout` scale each worker slot's generator StatefulSet with a KEDA `ScaledObject` from `0`; `onprem-scaleout` ships no KEDA `ScaledObject`s, runs `apexload-generator-slot-1` at `replicas: 2` and `slot-2`..`slot-7` at `replicas: 0`, so on-prem operators size static worker fleets explicitly. Each overlay's README ([aks-scaleout](../deployments/k8s/aks-scaleout/README.md), [eks-scaleout](../deployments/k8s/eks-scaleout/README.md), [onprem-scaleout](../deployments/k8s/onprem-scaleout/README.md)) lists the Secrets it expects and how to apply it.
 
 To re-run controller capacity calibration on updated hardware or target limits (adding `-redis-url` for real Redis Pub/Sub and `-isolate-generators=true` to keep generators out-of-process):
 
@@ -1837,11 +2028,15 @@ Upgrades and HA:
   carried over. Start the new build on a new, empty database, or a new
   PostgreSQL schema. Keep the old database, and the earlier build, for as long
   as you need its data.
-- **All replicas move together.** Every controller replica of a deployment
-  moves to this release at once, on the same new database. A rolling upgrade
-  from an earlier build is not possible: the new build refuses the old
-  database, and an earlier build refuses the new one (`database schema version
-  100 is newer than supported version 98`) before it changes anything.
+- **From a build before the baseline, all replicas move together.** Every
+  controller replica of a deployment built before the baseline moves to the
+  baseline release at once, on the same new database. A rolling upgrade from
+  such a build is not possible: the new build refuses the old database, and
+  the earlier build refuses the new one (`database schema version 100 is
+  newer than supported version 98`) before it changes anything. From a
+  release at the baseline or later, migrations run in place; each release's
+  upgrade procedure says which rolls it supports (for this release, see
+  [Upgrading an existing install to this release](#upgrading-an-existing-install-to-this-release)).
 - **No rollback across a schema version without a restore.** A build refuses
   a database whose schema version is above its own, so going back to an
   earlier release means its own earlier database or a restored backup.
@@ -1849,7 +2044,7 @@ Upgrades and HA:
   before the baseline is built and not before a later release's migrations
   run (see [PostgreSQL Backup And Restore](#postgresql-backup-and-restore);
   for SQLite, stop the controller and copy the database file with its `-wal`
-  file, if there is one).
+  and `-shm` files, if they exist).
 
 Later releases add numbered migrations after the sealed baseline that run
 once at startup, each in its own transaction (see **Schema migrations after
@@ -1857,7 +2052,12 @@ the baseline** above). Support for changing an installed database beyond running
 a migration's own statements (SQLite table rebuilds, retiring objects,
 statement-level validation, migration-declared triggers, functions and online
 indexes, and checks that make a rolling upgrade across a migration safe) is
-added with the first migration that needs it.
+added with the first migration that needs it. Migration `117` adds one
+nullable column; migrations `118` and `119` leave no schema object changed
+(`119` turns two triggers off and on again, which needs a login that owns
+the schema); migration `120` adds partial indexes, and on PostgreSQL
+statistics and a trigger function body with the same refusals; the upgrade
+procedure below says how to roll across them.
 
 The controller also refuses to start with `APEXLOAD_CONTROLLER_HA=true` unless
 `APEXLOAD_STORE=postgres`. The store backend is selected by `APEXLOAD_STORE`,
@@ -1952,26 +2152,398 @@ controller runs this release, and reports written before it read normally on
 it. Upgrade every replica before relying on retained replay results, as for
 partial runtime override rows above.
 
+#### Upgrading an existing install to this release
+
+Use this procedure to move an install of the previous release (schema
+version `116`, the last migration on it; an install already at `117` runs
+only `118`, `119` and `120`) to this one. Pick the case that
+matches the install. Each case takes a backup before the roll, because a
+backup is the only way back (see **Rolling back** below).
+
+**What runs at the first start.** The first controller of this release that
+starts runs four migrations, `117`, `118`, `119` and `120`. Each runs in a
+transaction of its own under the initialization lock (see **Schema
+migrations after the baseline** above), so replicas that start together
+migrate once. The start log has one `applied schema migration` line for
+each. `117` adds one nullable column, and `120` adds partial indexes (and,
+on PostgreSQL, statistics and a new body for one trigger function); `118` and `119` leave no
+table, column, index, trigger or function changed, although `119` turns two
+triggers off and on again while it runs (see below):
+
+- **`117` `archive-collection-source-processes`** adds the nullable column
+  `source_processes_json` to `run_archive_collection_intents`, on SQLite and
+  PostgreSQL (LC-15). Rows written before it keep `NULL`, meaning no
+  generator process is known for the run's archive sources.
+
+- **`118` `scaleout-backfilled-quota-resize`** changes data only, on SQLite
+  and PostgreSQL. Migration `109` backfilled the quota reservation of a
+  profile-driven run too low (SO-14). For an in-window, load-generating run
+  whose ledger row is `active` with no grant ID (a run never granted to a
+  worker slot), `118` raises `reserved_vusers` in `test_quota_reservations`
+  and on the run. It raises only a row that is
+  still exactly as `109` wrote it: created before `109` was applied, and
+  never updated since. It never lowers a figure and locks no lease row. If
+  every active run started after `109` was applied, it changes nothing.
+- **`119` `scaleout-slot-guard-reset`** runs on PostgreSQL only; on SQLite
+  it does nothing. It locks `scheduler_leases` in `EXCLUSIVE` mode for its
+  short transaction, so lease renewals wait for it. If a worker-slot lease
+  (`controller-execution-slot-<n>`) is live, it changes nothing. Otherwise
+  it marks the slot guard and the slot `0` lease row as not slot-aware
+  (SO-62). The next slot-aware renewal of slot `0`, by a scale-out
+  controller that holds it, marks them again. Until then no controller can
+  take a worker slot. With scale-out off this changes nothing that a
+  controller relies on, because slot `0` renewals are not slot-aware then.
+
+  To change the slot `0` row, `119` turns the slot guard triggers on
+  `scheduler_leases` (`apexload_scheduler_leases_slot_guard` and
+  `apexload_scheduler_leases_slot_after_guard`) off and on again inside its
+  transaction. It does so only when no worker-slot lease is live and that
+  row is still marked slot-aware, which is the usual state of a scale-out
+  fleet drained to one slot (Case 3), not of an install that never ran
+  scale-out. `ALTER TABLE ... DISABLE TRIGGER` needs the login to own
+  `scheduler_leases`, so a login that writes rows but does not own the
+  schema fails `119`: it is rolled back, `117` and `118` stay applied, and the start
+  fails saying the login lacks a privilege. Start once with a login that
+  owns the schema (see **Schema migrations after the baseline** above).
+  Until `119` has run, the previous release refuses the database as well,
+  since `117` and `118` are newer than it supports.
+- **`120` `scaleout-slot-guard-cost`** matters on PostgreSQL; on SQLite it
+  only adds the same six partial indexes, which stay empty there. With scale-out off (or under an older build), every slot
+  `0` renewal on PostgreSQL ran all of the slot guard's checks for
+  worker-owned work and rewrote the guard row; on a database that kept
+  finished worker runs from a time scale-out was on, that read whole tables
+  (measured on PostgreSQL 16 with 20,000 finished worker runs: 11.3 ms per
+  renewal before, 0.47 ms after). `120` gives
+  `apexload_guard_scheduler_leases_slot_aware` a body that refuses the same
+  writes, apart from no longer reading `scheduler_leases.worker_lease_until`
+  (nothing writes it since `115`), and rewrites the guard row only when it
+  changes. It adds six partial indexes that hold only open worker-owned rows
+  (`idx_tests_execution_slot`, `idx_tests_grant_slot`,
+  `idx_replay_session_leases_expires_at_execution_slot`,
+  `idx_provisioning_requests_status_execution_slot`,
+  `idx_capacity_instance_intents_state_execution_slot` and
+  `idx_live_tables_owner_lease_name`), five extended statistics objects
+  (`apexload_stx_*`) and runs `ANALYZE` on `tests`, `replay_session_leases`,
+  `provisioning_requests` and `capacity_instance_intents`. The indexes are
+  built with plain `CREATE INDEX` in the migration's transaction, so writes
+  to those tables (and to `live_tables`) wait until the migration commits,
+  `ANALYZE` included: 261 ms on a test database with 50,000 runs, growing
+  with the size of `tests` and `live_tables`. On a large install, migrate in
+  a quiet window with no runs active; a controller of the previous release
+  that writes two of these tables in one transaction can also deadlock with
+  the migration, and if the migration is the one aborted, the new
+  controller's start fails and must be retried. Like `119`, it needs a
+  login that owns the schema; with one that does not, `119` already fails
+  before `120` runs.
+
+**Controllers of the previous release after the migrations.**
+
+- A previous-release controller that is already running can keep going:
+  the tables, triggers and functions its statements use are unchanged,
+  apart from `117`'s added nullable column, which its statements do not
+  name, and `120`'s slot guard body, which refuses the writes the earlier
+  body refused.
+- A previous-release controller that starts or restarts after the
+  migrations is refused (`database schema version 120 is newer than
+  supported version 116; a later build created it`), and the database is
+  left unchanged. This covers an old pod that crashes during the roll, and
+  any rollback.
+- Finish each roll promptly rather than running the two releases side by
+  side.
+
+**Case 1: one controller with scale-out off.** This is SQLite or
+PostgreSQL, with `APEXLOAD_CONTROLLER_HA` unset.
+
+1. Stop the controller. On Kubernetes, scale its Deployment to zero
+   (`kubectl -n <namespace> scale deployment/apexload-controller --replicas=0`)
+   and wait until the pod is gone.
+2. Back up the database. For PostgreSQL, see
+   [PostgreSQL Backup And Restore](#postgresql-backup-and-restore). For
+   SQLite, copy the database file (`APEXLOAD_DB`) together with its `-wal`
+   and `-shm` files, if they exist. On Kubernetes no controller pod is left
+   to copy from, so mount the volume in a temporary pod. The commands below
+   are for the `local` overlay, and `local-kind`, which builds on it:
+   namespace `apexload-local`, PVC `apexload-controller-data`, database
+   `/var/lib/apexload/apexload.db`. The pod runs as the controller's user
+   (`65532:65532`, the local overlay's `securityContext`), so files it
+   writes back on a rollback belong to the controller: on the hostPath
+   provisioners of Docker Desktop (`kubeadm` or `kind` mode), `fsGroup` does
+   not re-own files, and a file owned by your workstation's user would be
+   read-only to the controller.
+
+   The pod's image, `busybox:1.36`, comes from Docker Hub, while the local
+   overlay otherwise runs only local images. If the cluster cannot pull
+   from Docker Hub, provide the image first. In `kubeadm` mode, run
+   `docker pull busybox:1.36` while online: the cluster uses the local
+   Docker images, and the default pull policy for a fixed tag
+   (`IfNotPresent`) takes that copy. In `kind` mode, push it to the local
+   registry (`docker tag busybox:1.36 localhost:5001/busybox:1.36`, then
+   `docker push localhost:5001/busybox:1.36`) and set
+   `image: localhost:5001/busybox:1.36`. Any other image with `sleep`,
+   `test`, `rm`, `ls` and `tar` (for `kubectl cp`) works too. Save this as
+   `apexload-db-copy.yaml`:
+
+   ```yaml
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     name: apexload-db-copy
+   spec:
+     restartPolicy: Never
+     securityContext:
+       runAsNonRoot: true
+       runAsUser: 65532
+       runAsGroup: 65532
+       fsGroup: 65532
+       seccompProfile:
+         type: RuntimeDefault
+     containers:
+       - name: copy
+         image: busybox:1.36
+         command: ["sleep", "3600"]
+         securityContext:
+           allowPrivilegeEscalation: false
+           capabilities:
+             drop: ["ALL"]
+         volumeMounts:
+           - name: data
+             mountPath: /data
+     volumes:
+       - name: data
+         persistentVolumeClaim:
+           claimName: apexload-controller-data
+   ```
+
+   Then copy the files out:
+
+   ```bash
+   mkdir -p backup
+   kubectl -n apexload-local apply -f apexload-db-copy.yaml
+   kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
+     --timeout=120s
+   for f in apexload.db apexload.db-wal apexload.db-shm; do
+     kubectl -n apexload-local exec apexload-db-copy -- test -e /data/$f &&
+       kubectl -n apexload-local cp apexload-db-copy:/data/$f ./backup/$f
+   done
+   kubectl -n apexload-local delete pod apexload-db-copy
+   ```
+
+3. Start this release on the same database: apply this release's manifests
+   or chart, and scale the Deployment back to one replica.
+4. Check that the start log shows migrations `117`, `118`, `119` and `120`
+   (only `118`, `119` and `120` on an install already at `117`) and that
+   `/api/v1/system/readiness` answers `200`.
+
+Peer TLS does not apply here: with scale-out off there is no peer hop.
+
+**Case 2: an HA pair with scale-out off.** This is
+`APEXLOAD_CONTROLLER_HA=true`, PostgreSQL and two replicas.
+
+1. Back up the PostgreSQL database. A rollback loses everything written
+   after this backup, and runs in flight at that moment come back in the
+   state they had then. For a clean cut and no mixed window at all, scale
+   the Deployment to zero first and accept a short outage.
+2. Roll the controller Deployment (`helm upgrade`, or render and apply the
+   `*-ha` overlay):
+   - The first new pod runs the migrations.
+   - The old leader keeps the execution lease until it is replaced, then
+     hands it over as in any HA roll. Runs in flight follow their failover
+     policy.
+   - If you scaled to zero in step 1, scale back to two replicas.
+3. Check that both replicas are ready and that the lease is held
+   (`execution_lease` in any replica's `/api/v1/system/execution-readiness`
+   answer).
+
+**Case 3: a scale-out fleet from the previous release.** This is
+`APEXLOAD_CONTROLLER_SCALE_OUT=true`. The envelope (`apexload-peer-v4`) and
+the peer key ring format are the same in both releases, so the peer HMAC
+Secret stays as it is. Two things change:
+
+- **Peer TLS is required in production.** With `APEXLOAD_ENV=production`,
+  a scale-out controller of this release refuses to start without peer TLS
+  or the mesh attestation, and the Helm chart fails rendering (see
+  [Controller peer transport security](#controller-peer-transport-security)).
+- **The peer listener is on by default.** A fleet that left
+  `APEXLOAD_CONTROLLER_PEER_ADDR` unset moves its peer hop from the API
+  port to `:8090`. The previous release's `*-scaleout` overlays and Helm
+  chart already set `:8090`.
+
+The previous release also misreads a sender's controller ID that contains
+`/` (the default, `<hostname>/<uuid>`, when `APEXLOAD_CONTROLLER_ID` is not
+set): it refuses internal commands from a controller of this release that
+holds a worker slot (`403`, logged as "internal peer command rejected …
+sender execution lease term has ended or been superseded"). Over plain HTTP
+the other direction works, so with an old primary and new workers, starts on
+worker slots still run, but the workers' wake-ups to the primary (for
+example `promotion-wake`) are lost, and a queued test may start late. This
+is one more reason to drain to one slot before the roll (step 2).
+
+Steps:
+
+1. Put peer TLS, or the mesh attestation, in place before the roll:
+   - **Peer TLS:** create the Secret `apexload-controller-peer-tls`
+     (`tls.crt`, `tls.key` and `ca.crt`, with the DNS SAN peers verify).
+     This release's `*-scaleout` overlays mount it, and a pod whose Secret
+     is missing does not start. In Helm, set
+     `controller.scaleOut.peerCASecretName` together with either
+     `controller.scaleOut.peerListenerTLSSecretName` or, for
+     controller-wide TLS, `peerTLSSecretName`. Rendering fails without
+     `peerCASecretName`.
+   - **Mesh attestation:** under a STRICT mutual-TLS mesh, set
+     `controller.scaleOut.peerMeshMTLS=true` in Helm. In the overlays,
+     remove the five peer TLS env entries, the `controller-peer-tls` volume
+     mount and the `controller-peer-tls` volume, and add
+     `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true`.
+
+   Controllers of the previous release do not read the new Secret, so
+   creating it changes nothing for them. Check that `APEXLOAD_GENERATORS`
+   is identical on every replica.
+2. Drain to one slot. Set `controller_scaling.max_slots = 1`
+   (`PUT /api/v1/system/settings` or **Settings → Controllers**), then
+   drain every worker slot
+   (`POST /api/v1/system/controllers/slots/{slot}/drain`). Then wait
+   until `GET /api/v1/system/controllers` shows `scale_state.desired_slots`
+   at `1`, empty `draining_slots`, `manual_drain_slots` and `retired_slots`,
+   and no entry in `controllers` with an `execution_slot` of `1` or more. (With
+   `max_slots` lowered first, an idle drained slot is dropped from every list
+   rather than shown as retired.)
+3. Scale the controller Deployment to one replica. With controller
+   autoscaling, first pause the controller `ScaledObject` with the
+   annotation `autoscaling.keda.sh/paused-replicas: "1"`. For no mixed
+   window at all, scale to zero instead (with autoscaling, set the
+   annotation to `"0"`, since KEDA holds the Deployment at the paused count)
+   and accept a short outage.
+
+   Scaling to one can remove the primary: in fixed mode, and behind a KEDA
+   pause, nothing sets `controller.kubernetes.io/pod-deletion-cost` on the
+   slot `0` holder, so the ReplicaSet may delete it, and its runs in flight
+   fail over according to their policy. To keep it, find its pod in
+   `GET /api/v1/system/controllers` (the `controllers` entry with an
+   `execution_slot` of `0`; its `id` is `<pod name>/<UUID>` unless
+   `APEXLOAD_CONTROLLER_ID` is set). Then either wait until the runs on
+   slot `0` have finished, or, before you scale or set the pause annotation,
+   give that pod a higher deletion cost than the others:
+
+   ```bash
+   kubectl -n <namespace> annotate pod <pod name> \
+     controller.kubernetes.io/pod-deletion-cost=1000 --overwrite
+   ```
+
+   The roll in step 5 replaces that pod, and the annotation with it.
+4. Back up the PostgreSQL database now, after the drain, so that the backup
+   holds no worker-slot runs or slot state. With controllers at zero the
+   backup is a clean cut; with one replica running, slot `0` keeps writing.
+   A rollback loses everything written after this backup.
+5. Roll: run `helm upgrade`, or render and apply this release's `*-scaleout`
+   overlay and scale back up. The on-prem render script refuses an
+   `--output` that already exists, so use a new path, or delete the old
+   file, each time you render. The first new pod runs the migrations. With
+   controller autoscaling, KEDA keeps the paused count: after a pause at
+   `"0"`, set the annotation to `"1"` once the roll is applied.
+   [Switching an existing scale-out fleet to peer TLS, or onto the dedicated
+   peer port](#controller-peer-transport-security) describes the short window
+   in which new TLS controllers run beside the old plain-HTTP primary: their
+   forwards to it get retryable `503`s.
+6. When every replica runs this release and is ready, remove the pause
+   annotation and restore `controller_scaling.max_slots`. Then check that
+   `GET /api/v1/system/controllers` lists every controller live, and that
+   worker slots open again.
+
+**Rolling back.** There is no down-migration, and a previous-release build
+refuses the migrated database. To go back:
+
+1. Stop every controller of this release. With controller autoscaling,
+   first pause the controller `ScaledObject` at
+   `autoscaling.keda.sh/paused-replicas: "0"` (or delete it): otherwise KEDA
+   scales the Deployment back up to its minimum (by default
+   `max(2, 1 + standbys)`), and this release's pods run `117` to `120`
+   again on the restored database, which the previous release then
+   refuses. Keep the pause until the previous release is deployed. Then
+   scale the Deployment to zero and wait until no controller pod is left.
+2. Restore the backup. Everything written after the backup is lost; if that
+   is not acceptable, roll forward with a fix instead. For PostgreSQL:
+   - Restore the dump into an empty database (`pg_restore`, or `psql` for a
+     plain-SQL dump), or use point-in-time recovery to a moment before the
+     first controller of this release started. Managed point-in-time
+     recovery usually creates a new server. To reuse the original database,
+     drop and re-create it first, while no controller runs.
+   - Keep the schema name: the revision-tracking functions are pinned to it
+     (`trigger_functions_changed`). Restore as a login that owns the schema
+     (for example `pg_restore --no-owner --role=<owner login>`), so that a
+     later upgrade can migrate it.
+   - If the restore went to a new database or server, update
+     `APEXLOAD_DATABASE_URL` in the `apexload-data-platform` Secret (Helm:
+     `dataPlatform.secretName`) before you deploy the previous release in
+     step 3. When the chart writes that Secret
+     (`dataPlatform.createSecret=true`), deploy the previous chart with
+     `helm upgrade` and the new `dataPlatform.databaseUrl` instead of
+     `helm rollback`, which would put back the old URL.
+   - Check the counts listed in
+     [PostgreSQL Backup And Restore](#postgresql-backup-and-restore).
+
+   For SQLite, delete the `-wal` and `-shm` files this release left next to the
+   database file, then copy back the files the backup holds, all together.
+   On Kubernetes, use the pod from Case 1, which writes the files as the
+   controller's user, and check that `ls -ln` shows them owned by
+   `65532 65532`:
+
+   ```bash
+   kubectl -n apexload-local apply -f apexload-db-copy.yaml
+   kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
+     --timeout=120s
+   kubectl -n apexload-local exec apexload-db-copy -- \
+     rm -f /data/apexload.db-wal /data/apexload.db-shm
+   for f in apexload.db apexload.db-wal apexload.db-shm; do
+     [ -e ./backup/$f ] &&
+       kubectl -n apexload-local cp ./backup/$f apexload-db-copy:/data/$f
+   done
+   kubectl -n apexload-local exec apexload-db-copy -- ls -ln /data
+   kubectl -n apexload-local delete pod apexload-db-copy
+   ```
+
+3. Deploy the previous release on the restored database. With Helm, use
+   `helm rollback <release> <revision>` to the revision before the upgrade.
+   The previous chart's values schema rejects
+   `controller.scaleOut.peerListenerTLSSecretName` and
+   `controller.scaleOut.peerMeshMTLS`, so remove those keys first if you
+   deploy it with `helm upgrade` instead. With Kustomize, render and apply
+   the previous release's overlay (to a new `--output` path for the on-prem
+   render script, which refuses one that exists). Then start it: scale up, or remove the
+   pause (after a Helm rollback, check that the annotation is still on the
+   `ScaledObject` until then).
+4. For a scale-out fleet, the restored database is the one backed up in
+   Case 3 step 4, so it still has `controller_scaling.max_slots = 1` and
+   worker slots stay closed. Once every replica runs the previous release
+   and is ready, restore `controller_scaling.max_slots`, and check that
+   `GET /api/v1/system/controllers` shows the worker slots held again.
+
 #### Rolling upgrades and disabling scale-out
 
 When rolling multi-controller scale-out replicas (`APEXLOAD_CONTROLLER_SCALE_OUT=true`):
 
 - **Replica headroom & graceful termination:** Run `desired_slots + APEXLOAD_CONTROLLER_STANDBYS` controller replicas so at least one warm standby is ready to adopt each worker or primary slot while pods rotate. Keep `terminationGracePeriodSeconds: 90` on controller pods so a terminating slot holder releases its lease and detaches armed `continue`-policy runs cleanly for standby adoption.
-- **Mixed-version DB trigger guard:** While worker execution slots `>= 1` or non-zero-slot runtime state are active, PostgreSQL triggers refuse `controller-execution-leader` (slot `0`) acquisition by legacy non-slot-aware builds, preventing an older replica from taking slot `0` and corrupting multi-slot ownership during a mixed-version rollout.
-- **Standby retirement (`Q2`):** Excess idle standbys targeted for scale-in enter `retiring` state—answering `503` (`reason: "retiring"`) on `/api/v1/system/readiness` and receiving `controller.kubernetes.io/pod-deletion-cost: "-2147483647"`—before desired replica count drops.
+- **Mixed-version DB trigger guard:** While worker execution slots `>= 1` or non-zero-slot runtime state are active, PostgreSQL triggers refuse `controller-execution-leader` (slot `0`) acquisition by legacy non-slot-aware builds, preventing an older replica from taking slot `0` and corrupting multi-slot ownership during a mixed-version rollout. The reverse holds too: a worker slot can be taken only after slot `0` has renewed under a scale-out controller. On a direct upgrade while an older (or scale-out-disabled) controller still holds slot `0`, new replicas wait as standbys until that controller is replaced, instead of taking a worker slot and failing its next renewal.
+- **Standby retirement (`Q2`):** Excess idle standbys targeted for scale-in enter `retiring` state—answering `503` (`reason: "retiring"`) on `/api/v1/system/readiness` and receiving `controller.kubernetes.io/pod-deletion-cost: "-2147483647"`—before desired replica count drops. The primary lowers the count only after it has read the annotation back from the Kubernetes API, the retiring pod is not ready, and every other non-terminating controller pod is ready. Once it holds replicas above the computed requirement, it lowers that hold only after a successful controller pod list, and it counts a live slot-lease holder whose heartbeat row has lapsed as a running replica, so a missed heartbeat cannot shrink the Deployment. When a successful pod list accounts for every counted controller, its pod count is used instead, so a restarted container's old and new controller IDs count as one pod. A controller started with both `APEXLOAD_CONTROLLER_SCALE_OUT=true` and `APEXLOAD_CONTROLLER_AUTOSCALING=true` refuses to start without an in-cluster Kubernetes client and a namespace (`APEXLOAD_K8S_NAMESPACE` or the service-account namespace file), so controller autoscaling runs on Kubernetes only (the Docker Compose HA lab skips its autoscaling scenarios). Missing pod RBAC (the chart grants it) cannot be detected at startup: the pod list then fails at runtime. While the pod client is missing or the pod list fails, the primary retires no standby and keeps its hold. The hold can still rise (a rolling update or an eviction adds pods) but is never lowered, so it can climb toward `maxReplicaCount` until the pod list works again. The primary logs a warning with the error at most once a minute and reports `scale_state.hold_frozen_reason` (`pod_client_unavailable` or `pod_list_failed`) and `scale_state.pod_list_error` in `GET /api/v1/system/controllers`. Any replica answers that request, and only the primary records these two fields. Trust an empty reason only when `scale_state.hold_reason_authoritative` is `true`: the reply came from the primary, and one of its autoscaler ticks recorded the hold state within the last 15 seconds (`scale_state.hold_reason_observed_at` says when). In any other reply (another replica, a new primary before its first tick, or a primary whose ticks have failed for more than 15 seconds) the two fields are empty whatever the hold's state. To read the primary, find the entry in `controllers` with `execution_slot: 0` (its `id` begins with the pod name) and run `kubectl port-forward pod/<that-pod> <local-port>:<controller-http-port>`. The `apexload-controller-active` Service fronts the primary but has no selector, so `kubectl port-forward svc/...` fails on it, and under the chart's default NetworkPolicy only pods in `networkPolicy.ingressNamespace` (and controller pods) can reach it; the controller image has no `curl` or `wget`. Once the RBAC or client is fixed, the next successful pod list releases a hold that has no surplus pods behind it. A hold over surplus pods does not drop to the requirement at once: those pods leave one at a time through the retirement cycle described above, and each Q2 release lowers the hold to one below the pods then running. If the primary cannot read the registry or scale state, it keeps publishing its last complete `desired_replicas` observation for up to 60 seconds; after that the signal disappears and the KEDA query (`ignoreNullValues: "false"`) errors, so the HPA holds the current replica count instead of scaling down.
 - **Identical `APEXLOAD_GENERATORS` on every controller:** Every controller computes the generator partition of all slots from its own `APEXLOAD_GENERATORS` (including `{slot}` templates), so the value must be identical on every controller replica. Each controller publishes a hash of it in its instance heartbeat. While live controllers publish different hashes (a ConfigMap rollout in progress, or a per-replica override), each controller logs an error naming the mismatched controllers, and a slot will not take over a generator whose higher execution generation could belong to a live slot with an unverifiable configuration: it drops that generator and reports it as a generator configuration fault (`generator_ownership_faults` on `/api/v1/system/execution-readiness`) until the configurations match again or that slot's lease ends. The hash covers the value exactly as written (after trimming and sorting entries), so keep the same spelling, case and labels everywhere: equivalent but differently written values also count as a mismatch. Finish the rollout promptly; prefer pools and execution targets (stored in the database and seen by every controller) for per-slot generator assignment.
+- **Lowering `controller.scaleOut.maxSlots` through Helm:** first drain every worker slot at or above the new maximum (`POST /api/v1/system/controllers/slots/{slot}/drain`) and wait until `GET /api/v1/system/controllers` shows them retired and their pods idle; then lower `controller_scaling.max_slots` to the new maximum (`PUT /api/v1/system/settings` or **Settings → Controllers**); only then run the Helm upgrade. The chart derives the controller ScaledObject's `maxReplicaCount` from `maxSlots` (by default `maxSlots + standbys`), so upgrading first caps the HPA below the replica hold while those slots are still held, and the ReplicaSet removes pods by its own ranking, with no deletion cost, which can include a busy slot holder.
+- **One generator on two slots:** A generator configured for slot 0 and a worker slot (through `APEXLOAD_GENERATORS`, a pool or a static execution target) stays with slot 0; the worker slot refuses and excludes it and binds the rest of its generators. If the worker slot had already claimed that generator, slot 0 does not take it from the live worker: it reports it under `generator_ownership_faults` and leaves it unused until the worker's entry is removed. A worker slot's own `dns://` fleet never admits a generator slot 0 keeps, and no `dns://` fleet admits a generator another slot lists by name or address: when slot 0 reaches a generator only through a `dns://` fleet and a worker slot lists it, the worker slot refuses it and slot 0's fleet excludes it, so neither slot uses it until the worker's entry is removed. A worker slot's entry whose host name resolves to several addresses is dropped whole when slot 0 reaches any of them, and the worker slot then uses none of its addresses. A name answered only from a stale cached lookup (its last refresh failed) counts the same, on either side. While a worker slot's controller cannot resolve one of slot 0's generator names (it never resolved, or only a stale cached answer is left), the worker slot's bind fails and only narrows its binding: it adds no generator, since it cannot tell which ones slot 0 reaches. A worker slot that starts during a DNS outage therefore has no generators until slot 0's names resolve again, and it is not admitted either: while a controller is taking a worker slot, this failure keeps the slot recovering with admission closed (no new work) until the names resolve. The controller retries for up to 10 minutes instead of the usual two-minute recovery limit, then steps down so another controller, whose resolver may answer, can take the slot. While it waits it publishes the controller state `recovering` (the Controllers page shows it; a slot being drained shows `draining` instead), so placement and session routing send the slot nothing, the autoscaler counts the slot neither for nor against scaling, and it claims no generator and adopts none of the slot's in-flight runs. A run that cannot be adopted (failover policy `fail`) is held `STOPPING` at once with a reason naming slot 0's unresolved names. A continue-policy run stays `RUNNING` without supervision, so that if the names resolve in time the controller adopts and resumes it as after any failover. About 2 minutes 50 seconds after the controller took the slot (by then every generator has stopped an unsupervised run on its own: a generator keeps the lost controller's term for up to the 30-second lease, keeps an orphaned run for at most 2 minutes, then drains for up to 10 seconds and stops) every such run is held and ends `FAILED` (`ABORTED` when a stop was already in progress before the slot's previous controller was lost), which releases its quota, concurrency and capacity and ends CI and schedule waits. A stop or abort sent while the controller waits is refused with `503` (the controller is not admitted) and is not recorded, so the run still ends `FAILED`. If slot 0's names resolve long enough for one bind of the slot to succeed (recovery's own, or one after a pool or generator metadata change), the controller may have claimed generators and offered runs for adoption, so for the rest of its term it ends no run this way, even while recovery keeps failing: they wait for stop proof or the attestation. A controller that takes the slot after one that held runs this way and was lost (for example its pod was deleted) ends them the same way, timed from when it took the slot, even if its own lookups of slot 0's names fail too. Each controller times the delay from when it took the slot, so while the slot keeps changing hands sooner than that, the runs stay open: a run held at once can be ended with the attestation below, and a continue-policy run, still `RUNNING`, waits until a controller keeps the slot that long or is admitted. A system administrator can also end such a held run earlier with the attestation (`POST /api/v1/tests/{id}/interrupted-stop/resolve`), which the recovering controller accepts for these runs only (on a worker slot, with scale-out on). Runs held for other reasons keep waiting for stop proof or the attestation, which needs an admitted controller; a run under an evacuation journal waits for its own recovery. A run that was granted to the slot but had not started keeps waiting until a controller holding the slot is admitted, however long that takes, because grants do not expire. `?slot=N` readiness then reports `recovering`, `generator_target_bind_failing` and `generator_targets_unresolved_slot0` (how many of slot 0's names do not resolve; authenticated callers also get them in `generator_targets_unresolved_slot0_names`). Fix the name's DNS record, or remove the name from slot 0's configuration. Before a worker slot's `dns://` fleet adds a generator it did not have, slot 0's names are looked up again rather than taken from the cache, so an address that one of them reaches now (a slot 0 pod restarted on a new address) is not added; while one of them does not resolve, the fleet adds nothing. Every controller computes the same drops, so an address reached only through a dropped entry overlaps nothing: another worker slot that lists it binds it (the dropping worker slot excludes it), and one no other slot lists stays available to the dropping worker slot's own `dns://` fleets. A generator that two worker slots' entries still in force reach fails both slots' generator binds. A failing bind keeps the previous binding, narrowed to the current configuration: the generators the slot is no longer configured with (including any slot 0 now keeps) are removed and the current exclusions are added, but nothing is added. Both cases are logged as errors naming the generator (each overlap once a minute) and reported on `/api/v1/system/execution-readiness` (add `?slot=N` for a worker slot): `generator_target_conflicts` counts the conflicts the slot's latest bind found, `generator_target_bind_failing` is set while that bind fails, and `generator_targets_withheld` counts the generators the slot is configured with but does not use because another slot has them. Once the slot is admitted none of these makes readiness fail, so a generator that neither slot uses (a dropped entry's other addresses, or the `dns://` case above) shows only there: after changing pools, execution targets, `APEXLOAD_GENERATORS` or generator DNS, check them on every slot and compare the slot's generator inventory with what it is configured with. Remove the generator from the worker slot's pool, execution target or `APEXLOAD_GENERATORS` entry. With scale-out on and more than one slot, a change that adds a pool member, static execution target address or generator target by a host name that cannot be resolved right now (a DNS failure: no resolver returns addresses) is saved with a warning: it could not be told apart from another slot's generator by address, so it cannot yet be verified to belong to no other slot. The response keeps its usual status (`201` or `200`) and adds a `warnings` list naming those names, the Settings page shows it after the save, and the controller logs it at Warn level. No generator is reached through such a name until it resolves (the controller dials generators by name); once it resolves, every slot's bind compares it by address as described above, so a worker slot's entry that reaches a generator slot 0 has is dropped and one that reaches another worker slot's generator fails both binds. As with any change to generator DNS, check the readiness fields above on every slot once the name resolves, or use an IP address to have it checked when it is saved. A name already saved on the same pool or execution target and slot (including a pool member's generator metadata target) is not reported or refused again. A disabled execution target's addresses count as saved only while it stays disabled: enabling it (or turning it static) checks them as new, because the slot starts binding and dialing them, so a name only the system resolver answers is then refused with `409` and one no resolver answers is saved with a warning. Another slot's name that cannot be resolved is compared by spelling only (fix that slot's DNS entry so the comparison by address works again). A lookup that times out, fails on a temporary DNS error in any search-list query, or reports the name nonexistent is retried with the system resolver, which also reads sources other than DNS (`/etc/hosts`, mDNS, LDAP, a macOS `/etc/resolver` domain): the addresses it returns count when slots are compared, but a change that adds a name only this fallback answered is refused with `409` (the controller would dial it at once, and the answer may lack an address another slot reaches the same generator through; fix DNS or use an IP address, then retry), and a worker slot still treats one of slot 0's names answered this way as unresolved, because the answer may be incomplete. A name that both lookups report as nonexistent resolves to nothing and is accepted; as one of slot 0's names it blocks no worker slot. A name the system resolver cannot look up (it times out or fails) after a nonexistent answer counts as unresolved, not as nonexistent. A search-list query a DNS server refuses does not fail the lookup, so a name can be reported nonexistent while one search domain was not asked. For a generator outside the cluster, write its fully qualified name with a trailing dot (for example `loadgen01.lab.corp.com.:9090`) so it is resolved without the cluster's DNS search list.
+- **Reverse generators and `409`:** A reverse-connected generator follows a `409` `wrong_execution_slot` answer to the slot that owns its execution target and keeps retrying it. Any other `409` ends the connector, as before scale-out: `ambiguous_fleet_pool_ownership` (the execution target's generators are in more than one fleet pool) needs an administrator to fix the pools, after which the generator's restart enrolls it. The generator process exits with status 1 in that case: on Kubernetes the pod's restart policy restarts it; on a VM or bare host run it under a supervisor that restarts it on failure (for systemd, `Restart=on-failure` with a `RestartSec=` of a few seconds or more).
 - **Disabling scale-out cleanly:** Before rolling controllers with `APEXLOAD_CONTROLLER_SCALE_OUT=false`, set `controller_scaling.max_slots = 1` (`PUT /api/v1/system/settings` or **Settings → Controllers**) and manually drain all worker slots (`POST /api/v1/system/controllers/slots/{slot}/drain` for `slot >= 1`), confirm via `GET /api/v1/system/controllers` that `scale_state.desired_slots == 1` with empty `draining_slots`, `manual_drain_slots`, and `retired_slots`, and zero active worker instances/leases/runs/sessions/targets, and then disable scale-out. Controller startup refuses `APEXLOAD_CONTROLLER_SCALE_OUT=false` while worker-slot state remains active in PostgreSQL.
 
 Rollback expectations:
 
-- A database this release created cannot be opened by an earlier build: it
-  refuses it at startup (`database schema version 100 is newer than supported
-  version 98`) without changing it. Rolling back means starting the earlier
-  build on its own pre-upgrade database, or restoring the pre-upgrade backup;
-  data written since the upgrade stays only in the new database.
+- A database that a later build created or migrated cannot be opened by an
+  earlier build: the earlier build refuses it at startup without changing it
+  (for this release's migrations, `database schema version 120 is newer than
+  supported version 116`; across the baseline, `100 is newer than 98`).
+  Rolling back means starting the earlier build on its own pre-upgrade
+  database, or restoring the pre-upgrade backup; data written since the
+  backup stays only in the new database.
 - No release can be rolled back across a schema version without a restore.
   Back up before upgrading; nothing is backed up automatically.
-- All replicas move together, forward and back.
+- Every replica ends on the same release. A rollback always stops every
+  replica of the newer release before the restore; see **Rolling back**
+  under [Upgrading an existing install to this release](#upgrading-an-existing-install-to-this-release).
 - Older binaries may ignore newer optional archive fields. Retained replay reports are the exception: an older binary refuses one a newer build wrote (see "Retained replay reports" above) until the controller is rolled forward.
 
 ### Failure Modes And Recovery

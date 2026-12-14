@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -611,14 +612,46 @@ func TestControllerInternalAddressPodIPFallback(t *testing.T) {
 		t.Fatalf("controllerInternalAddress(0.0.0.0:9090) = %q, want [fd00::9]:9090", got)
 	}
 	t.Setenv("APEXLOAD_POD_IP", "")
+	t.Setenv("POD_IP", "")
+	// Without a pod IP the address is the host's first non-loopback unicast
+	// address (PR R6, #542), else 127.0.0.1. The interface list is injected so
+	// the result does not depend on the machine running the test.
+	var hostAddrs []net.Addr
+	s.interfaceAddrs = func() ([]net.Addr, error) { return hostAddrs, nil }
+	cidr := func(raw string) net.Addr {
+		t.Helper()
+		ip, ipNet, err := net.ParseCIDR(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ipNet.IP = ip
+		return ipNet
+	}
+	hostAddrs = []net.Addr{cidr("127.0.0.1/8"), cidr("::1/128"), cidr("fe80::1/64")}
 	s.setBoundAddr(":8080")
 	if got := s.controllerInternalAddress(); got != "127.0.0.1:8080" {
-		t.Fatalf("controllerInternalAddress(:8080 without POD_IP) = %q, want 127.0.0.1:8080", got)
+		t.Fatalf("controllerInternalAddress(:8080, loopback/link-local only) = %q, want 127.0.0.1:8080", got)
 	}
 	s.setBoundAddr("0.0.0.0:9090")
 	if got := s.controllerInternalAddress(); got != "127.0.0.1:9090" {
-		t.Fatalf("controllerInternalAddress(0.0.0.0:9090 without POD_IP) = %q, want 127.0.0.1:9090", got)
+		t.Fatalf("controllerInternalAddress(0.0.0.0:9090, loopback/link-local only) = %q, want 127.0.0.1:9090", got)
 	}
+	hostAddrs = []net.Addr{cidr("127.0.0.1/8"), cidr("fd00::7/64"), cidr("192.168.1.20/24")}
+	if got := s.controllerInternalAddress(); got != "192.168.1.20:9090" {
+		t.Fatalf("controllerInternalAddress(0.0.0.0:9090 with a LAN IPv4) = %q, want 192.168.1.20:9090", got)
+	}
+	hostAddrs = []net.Addr{cidr("127.0.0.1/8"), cidr("fd00::7/64")}
+	if got := s.controllerInternalAddress(); got != "[fd00::7]:9090" {
+		t.Fatalf("controllerInternalAddress(0.0.0.0:9090 with only an IPv6 unicast) = %q, want [fd00::7]:9090", got)
+	}
+	// Kubernetes scale-out refuses to advertise loopback to peers.
+	hostAddrs = []net.Addr{cidr("127.0.0.1/8")}
+	t.Setenv("APEXLOAD_K8S_NAMESPACE", "apexload")
+	s.scaleOutEnabled = true
+	if got := s.controllerInternalAddress(); got != "" {
+		t.Fatalf("controllerInternalAddress in Kubernetes scale-out with loopback only = %q, want empty", got)
+	}
+	s.scaleOutEnabled = false
 	t.Setenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR", "ctrl-1.internal:8080")
 	if got := s.controllerInternalAddress(); got != "ctrl-1.internal:8080" {
 		t.Fatalf("explicit APEXLOAD_CONTROLLER_INTERNAL_ADDR = %q", got)

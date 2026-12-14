@@ -1,0 +1,86 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "healthy_keeps_lease": true,
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T14:56:05.772+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 70,
+  "fault_at": 12,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "s04_generator-3_epoch_lapse": [
+   "generator-3: 2026-12-12T14:55:14.843170544Z {\"time\":\"2026-12-12T14:55:14.843022794Z\",\"level\":\"WARN\",\"msg\":\"generator execution epoch expired; continue-policy runs keep running awaiting adoption\",\"event\":\"generator_runs_orphaned\",\"execution_generation\":2,\"expired_at\":\"2026-12-12T14:55:14.842954586Z\",\"test_ids\":[\"d3132ffa-7195-40b7-a825-521cc75ae58a\"]}"
+  ],
+  "s04_generator-4_epoch_lapse": [
+   "generator-4: 2026-12-12T14:55:14.843125919Z {\"time\":\"2026-12-12T14:55:14.843025294Z\",\"level\":\"WARN\",\"msg\":\"generator execution epoch expired; continue-policy runs keep running awaiting adoption\",\"event\":\"generator_runs_orphaned\",\"execution_generation\":2,\"expired_at\":\"2026-12-12T14:55:14.842961627Z\",\"test_ids\":[\"d3132ffa-7195-40b7-a825-521cc75ae58a\"]}"
+  ],
+  "s04_slot1_generator_epochs": {
+   "generator-3": {
+    "generation": 3,
+    "owner": "controller-2/3bcac71f-3dde-411d-a95a-6e13b8e40bbf/d500dc3cb0379fc3/11"
+   },
+   "generator-4": {
+    "generation": 3,
+    "owner": "controller-2/3bcac71f-3dde-411d-a95a-6e13b8e40bbf/d500dc3cb0379fc3/11"
+   }
+  },
+  "s04_step_down": {
+   "cut_at": 1797087289.47,
+   "generation": 3,
+   "readiness_timeouts": 0,
+   "step_down_after": 25.65,
+   "step_down_http": 503,
+   "successor": "controller-2",
+   "takeover_after": 35.68
+  },
+  "s04_worker_leadership_log": [
+   "controller-3: 2026-12-12T14:55:14.851567002Z {\"time\":\"2026-12-12T14:55:14.851498627Z\",\"level\":\"WARN\",\"msg\":\"execution leadership lost after lease renewal errors\",\"lease\":\"controller-execution-slot-1\",\"owner\":\"controller-3/71a21743-8d3b-4f91-bb73-4ba712495f38/f8d1cb38ec8faeeb/2\"}",
+   "controller-3: 2026-12-12T14:55:14.851720294Z {\"time\":\"2026-12-12T14:55:14.851650044Z\",\"level\":\"INFO\",\"msg\":\"execution leadership ended; continue-policy runs left to their generators for the next leader's adoption, without a stop\",\"runs\":1,\"execution_generation\":2}"
+  ]
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S04",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T14:54:25.156+00:00",
+ "t0": 1797087277.420923,
+ "test_id": "d3132ffa-7195-40b7-a825-521cc75ae58a",
+ "title": "Cut worker from PostgreSQL: worker steps down, successor adopts slot 1 run",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

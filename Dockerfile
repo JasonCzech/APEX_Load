@@ -35,6 +35,9 @@ COPY deployments/k8s/local/README.md ./deployments/k8s/local/README.md
 COPY deployments/k8s/onprem/README.md ./deployments/k8s/onprem/README.md
 COPY deployments/k8s/aks/README.md ./deployments/k8s/aks/README.md
 COPY deployments/k8s/eks/README.md ./deployments/k8s/eks/README.md
+COPY deployments/k8s/aks-scaleout/README.md ./deployments/k8s/aks-scaleout/README.md
+COPY deployments/k8s/eks-scaleout/README.md ./deployments/k8s/eks-scaleout/README.md
+COPY deployments/k8s/onprem-scaleout/README.md ./deployments/k8s/onprem-scaleout/README.md
 COPY deployments/azure/appservice/README.md ./deployments/azure/appservice/README.md
 COPY dashboard/ ./dashboard/
 # The dashboard build deliberately writes to /src/pkg/api/static, matching the

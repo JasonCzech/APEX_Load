@@ -1,4 +1,5 @@
 import type { ClusterProbe } from './cluster'
+import type { GeneratorTargetSaveWarnings } from './fleet'
 
 export type CloudProvider = 'azure' | 'aws'
 export type CloudAuthMode = 'azure_identity' | 'azure_service_principal' | 'aws_ambient' | 'aws_assume_role' | 'aws_static_keys'
@@ -94,6 +95,8 @@ export interface ExecutionTarget {
   standing_owner: 'apex' | 'external'
   burst_owner: 'apex' | 'disabled'
   archive_mode: 'controller_pull' | 'object_direct'
+  /** Controller execution slot that owns this target (scale-out); omitted keeps the stored slot. */
+  execution_slot?: number
   enrollment_token?: string
   enrollment_token_configured: boolean
   enrollment_token_expires_at?: string
@@ -130,6 +133,10 @@ export interface ExecutionTarget {
   created_at: string
   updated_at: string
 }
+
+/** A created or updated execution target, with the save's generator target
+ *  warnings (see GeneratorTargetSaveWarnings). */
+export type ExecutionTargetSaveResponse = ExecutionTarget & GeneratorTargetSaveWarnings
 
 export type ExecutionTargetInput = Omit<ExecutionTarget,
   'id' | 'capabilities' | 'enrollment_token_configured' | 'created_at' | 'updated_at' | 'last_checked_at' | 'last_check_status' | 'last_check_message'

@@ -425,6 +425,15 @@ type ExecutionTargetRequest struct {
 	UpdatedAt                time.Time                                  `json:"updated_at"`
 }
 
+// executionTargetSaveResponse is a created or updated execution target and
+// the save's warnings: under scale-out, static generator host names it added
+// that could not be resolved, so not yet verified against other controller
+// slots (SO-56).
+type executionTargetSaveResponse struct {
+	*storage.ExecutionTarget
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 type ExecutionTargetTestResponse struct {
 	Status       string                     `json:"status"`
 	Summary      string                     `json:"summary"`
@@ -506,7 +515,8 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.slotTopologyMu.Lock()
-	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+	unverifiedTargets, err := s.validateCandidateExecutionTargetDisjointness(target)
+	if err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -537,13 +547,14 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	warnings := unverifiedGeneratorTargetWarnings("execution_target", target.ID, target.ExecutionSlot, unverifiedTargets)
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after execution target creation", "target_id", target.ID, "error", err)
 	}
 	if target.ExecutionSlot >= 1 {
 		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), target.ExecutionSlot)
 	}
-	writeJSON(w, http.StatusCreated, target)
+	writeJSON(w, http.StatusCreated, executionTargetSaveResponse{ExecutionTarget: target, Warnings: warnings})
 }
 
 var executionTargetIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -641,7 +652,8 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.slotTopologyMu.Lock()
-	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+	unverifiedTargets, err := s.validateCandidateExecutionTargetDisjointness(target)
+	if err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -689,6 +701,7 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "execution target changed since it was loaded; reload and retry")
 		return
 	}
+	warnings := unverifiedGeneratorTargetWarnings("execution_target", target.ID, target.ExecutionSlot, unverifiedTargets)
 	if oldSlot != target.ExecutionSlot {
 		s.dropTargetsFromOldSlotAfterRebind(r.Context(), "", oldSlot, target.ID, target.ExecutionSlot)
 	} else if (oldMode == storage.ConnectivityReverse && target.ConnectivityMode != storage.ConnectivityReverse) ||
@@ -700,7 +713,7 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after execution target update", "target_id", target.ID, "error", err)
 	}
-	writeJSON(w, http.StatusOK, target)
+	writeJSON(w, http.StatusOK, executionTargetSaveResponse{ExecutionTarget: target, Warnings: warnings})
 }
 
 func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Request) {

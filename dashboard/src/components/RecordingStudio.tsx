@@ -34,8 +34,10 @@ import {
 } from "../hooks/apiClient";
 import {
   type BrowserRecorderAvailability,
+  type BrowserRecorderPeerFailure,
   type BrowserRecorderSession,
   type BrowserRecorderStorageState,
+  type BrowserRecordingListResponse,
 } from "../hooks/api/useBrowserRecorderApi";
 import { getDesktopBridge, isDesktopSurface } from "../desktop/desktopBridge";
 import {
@@ -350,6 +352,47 @@ interface RecorderProxyAvailability {
   reason_code?: string;
   reason?: string;
   private_targets_allowed?: boolean;
+}
+
+// The notice for a recording list some controllers did not answer.
+function partialBrowserRecordingListMessage(
+  failed: BrowserRecorderPeerFailure[],
+): string {
+  const known = failed.filter((failure) => failure.slot >= 0);
+  const unslotted = failed.filter((failure) => failure.slot < 0);
+  const leaseUnreadable = unslotted.some(
+    (failure) => failure.reason === "lease_state_unavailable",
+  );
+  const registryUnreadable = unslotted.some(
+    (failure) => failure.reason !== "lease_state_unavailable",
+  );
+  const parts: string[] = [];
+  if (known.length > 0) {
+    const names = known.map((failure) =>
+      failure.controller_id
+        ? `slot ${failure.slot} (${failure.controller_id})`
+        : `slot ${failure.slot}`,
+    );
+    const list =
+      names.length === 1
+        ? names[0]
+        : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+    parts.push(
+      known.length === 1
+        ? `the controller in ${list} did not respond`
+        : `the controllers in ${list} did not respond`,
+    );
+  }
+  if (registryUnreadable) {
+    parts.push("the list of controllers could not be read");
+  }
+  if (leaseUnreadable) {
+    parts.push("which controllers hold a slot could not be read");
+  }
+  if (parts.length === 0) {
+    parts.push("a controller did not respond");
+  }
+  return `Some browser recordings may be missing: ${parts.join(", and ")}. Retrying…`;
 }
 
 interface RecorderStatus {
@@ -885,6 +928,13 @@ export default function RecordingStudio({
   const [browserSessions, setBrowserSessions] = useState<
     BrowserRecorderSession[]
   >([]);
+  // Controllers that did not answer the last recording list; their
+  // recordings are missing from it (scale-out only).
+  const [browserListFailedControllers, setBrowserListFailedControllers] =
+    useState<BrowserRecorderPeerFailure[] | null>(null);
+  // The last browser recording list request failed outright; the studio
+  // keeps showing the last list it loaded.
+  const [browserListUnavailable, setBrowserListUnavailable] = useState(false);
   const normalizedPropSessionId = sessionId?.trim() || null;
   const initialMethod: ScriptsRecordMethod = method ?? "browser";
   const [browserPanelSessionId, setBrowserPanelSessionId] = useState<
@@ -2152,7 +2202,7 @@ export default function RecordingStudio({
           api.getRecorderStatus(projectId),
           api
             .listBrowserRecordings(projectId)
-            .catch(() => ({ sessions: [], count: 0 })),
+            .catch((): BrowserRecordingListResponse | null => null),
         ]);
         if (!isCurrentScope()) return;
         const recorderStatus = statusRes as RecorderStatus;
@@ -2170,7 +2220,18 @@ export default function RecordingStudio({
             }
           }
         }
-        setBrowserSessions(browserListRes.sessions || []);
+        if (browserListRes) {
+          setBrowserSessions(browserListRes.sessions || []);
+          setBrowserListUnavailable(false);
+          setBrowserListFailedControllers(
+            browserListRes.partial
+              ? browserListRes.failed_controllers || []
+              : null,
+          );
+        } else {
+          // Keep the last list instead of showing an empty one.
+          setBrowserListUnavailable(true);
+        }
         setProxyAddr(recorderStatus.proxy_addr || "");
         setProxyAuthToken(recorderStatus.proxy_auth_token || "");
         setCaCertPath(recorderStatus.ca_cert_path || "");
@@ -2335,6 +2396,8 @@ export default function RecordingStudio({
     setActiveSession(null);
     clearSelection();
     setBrowserSessions([]);
+    setBrowserListFailedControllers(null);
+    setBrowserListUnavailable(false);
     setBrowserPanelSessionId(null);
     setBrowserPanelState(null);
     setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
@@ -5929,6 +5992,15 @@ export default function RecordingStudio({
       : recordingMode === "proxy"
         ? proxyStage
         : deviceCaptureStage;
+  // The live region's text: an unavailable list, else a partial one.
+  const browserListNotice =
+    stage === "capture"
+      ? null
+      : browserListUnavailable
+        ? "Browser recordings could not be listed; showing the last list loaded. Retrying…"
+        : browserListFailedControllers
+          ? partialBrowserRecordingListMessage(browserListFailedControllers)
+          : null;
   const stageHeadingText =
     stage === "capture"
       ? recordingMode === "proxy"
@@ -7649,6 +7721,17 @@ export default function RecordingStudio({
             </div>
           )}
         </div>
+      </div>
+
+      {/* A persistent live region: screen readers announce a change of its
+          text, not a region inserted with its text already present. */}
+      <div
+        className={browserListNotice ? "rec-method-note" : undefined}
+        role="status"
+        aria-live="polite"
+        data-testid="recent-recordings-partial"
+      >
+        {browserListNotice && <p>{browserListNotice}</p>}
       </div>
 
       {/* Recent recordings, of both methods */}

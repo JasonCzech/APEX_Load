@@ -473,7 +473,7 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLeaseWithOpts(test *TestRecord,
 				errExecutionLeaseNotHeld, affected, test.ID, fencedSlot)
 		}
 	}
-	if opts == nil || (!hasFencedSlot || fencedSlot == 0) {
+	if (opts == nil || (!hasFencedSlot || fencedSlot == 0)) && !test.SkipQuotaLedgerOnStart {
 		localSlot := 0
 		if hasFencedSlot {
 			localSlot = fencedSlot

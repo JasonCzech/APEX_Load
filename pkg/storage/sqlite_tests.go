@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -2841,6 +2840,170 @@ func schedulerLeaseUnexpiredInTx(tx *storeTx, dialect storeDialect, leaseName st
 	return expiresAt.After(now), nil
 }
 
+// workerSlotTermEndedInTx reports whether a worker slot's execution lease term
+// has ended for good: there is no lease row, or its owner was cleared
+// (TerminateExpiredSchedulerLeaseTerm, or a pool/target rebind advancing an
+// expired slot). A term that has merely expired has not ended, because its
+// owner may still renew it in place and resume the work it owns, so the
+// primary adopts a vacant slot's archive work only after the term was ended
+// (SO-30). An ended term cannot be renewed in place: its old owner has to
+// acquire the slot again, which names an owner, and then that holder, not the
+// primary, owns the slot's rows. Both ways of ending a term keep the old
+// holder's expiry in expires_at; the API waits a fence headroom past it before
+// adopting (archiveAdoptionWorkerTermEnded), so this check stays clock-free.
+func workerSlotTermEndedInTx(tx *storeTx, leaseName string) (bool, error) {
+	if leaseName == "" {
+		return false, nil
+	}
+	var ownerID string
+	if err := tx.QueryRow(`SELECT COALESCE(owner_id, '') FROM scheduler_leases WHERE name = ?`, leaseName).Scan(&ownerID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		return false, err
+	}
+	return strings.TrimSpace(ownerID) == "", nil
+}
+
+// archiveWorkRowSlotTx resolves whether a caller fenced by expectedSlot's lease
+// may write archive work (collection intent, cache, attempts, exhaustion,
+// evidence receipt resets) of testID, and on which slot the row then is: its
+// own slot's rows, and for the primary (slot 0) also a terminal worker row
+// whose slot term has ended (SO-30, the same rule as finalization adoption),
+// which this write adopts: the row moves to slot 0 in the caller's transaction
+// (adoptWorkerArchiveRowToPrimaryTx) and rowSlot is then 0. A missing row is
+// not writable. On PostgreSQL the row is locked (after its project, the lock
+// order of completion), so a worker slot's write and the primary's adoption of
+// the same row are serialized: whichever commits second sees the other's slot.
+func archiveWorkRowSlotTx(tx *storeTx, testID string, expectedSlot int) (rowSlot int, allowed bool, err error) {
+	if err := keyShareRunProjectFirst(tx, testID); err != nil {
+		return 0, false, err
+	}
+	query := `SELECT COALESCE(execution_slot, 0) FROM tests WHERE id = ?`
+	if tx.dialect == storeDialectPostgres {
+		query += ` FOR UPDATE`
+	}
+	if err := tx.QueryRow(query, testID).Scan(&rowSlot); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if rowSlot == expectedSlot {
+		return rowSlot, true, nil
+	}
+	if expectedSlot != 0 || rowSlot < 1 {
+		return rowSlot, false, nil
+	}
+	workerLease, err := ExecutionLeaseNameForSlot(rowSlot)
+	if err != nil || workerLease == "" {
+		return rowSlot, false, err
+	}
+	ended, err := workerSlotTermEndedInTx(tx, workerLease)
+	if err != nil || !ended {
+		return rowSlot, false, err
+	}
+	adopted, err := adoptWorkerArchiveRowToPrimaryTx(tx, testID, rowSlot)
+	if err != nil || !adopted {
+		return rowSlot, false, err
+	}
+	return 0, true, nil
+}
+
+// adoptWorkerArchiveRowToPrimaryTx makes the primary's adoption of a terminal
+// worker row's archive work permanent: in the transaction of the primary's
+// first fenced write on that work, the row moves to slot 0. From then on every
+// write on the run's archive work is a slot-0 write; a later holder of the
+// worker slot is never handed work whose staged files may exist only on the
+// primary's volume (per-pod archive staging); and the work counts toward slot
+// 0's idle guard and no longer toward the worker slot's emptiness. The
+// placement state is kept: an in-window row closes when its archive work is
+// done, as a slot-0 row does. intended_slot is set to the worker slot. It is
+// advisory and unused once a run is terminal, so it records the slot root that
+// may hold what the worker cached or staged (archive staging shared between
+// controllers). adopted is false, and nothing changes, unless the row is
+// terminal and still on workerSlot.
+func adoptWorkerArchiveRowToPrimaryTx(tx *storeTx, testID string, workerSlot int) (adopted bool, err error) {
+	if workerSlot < 1 {
+		return false, nil
+	}
+	result, err := tx.Exec(`UPDATE tests SET execution_slot = 0, intended_slot = ? WHERE id = ? AND execution_slot = ? AND status IN `+terminalRunStatusIn,
+		joinArgs([]any{workerSlot, testID, workerSlot}, terminalRunStatusArgs)...)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
+}
+
+// AdoptWorkerArchiveRunIfLeaseHeld makes the primary's adoption of a terminal
+// worker run's archive work permanent without an archive write: under the
+// primary's lease, the run moves to slot 0 (adoptWorkerArchiveRowToPrimaryTx)
+// once its worker slot's term has ended (workerSlotTermEndedInTx), and only
+// while the run still has unfinished archive work, so a run whose work is done
+// stays where it is. The primary makes it at its finalization gate, before the
+// finalization waits on the run's monitoring: slot 0 polls the direct monitor
+// jobs only of its own runs and of closed ones, and accepts collector batches
+// only of its own runs. held is false when leaseOwner does not hold leaseName
+// or leaseName is not the primary's lease; adopted reports whether the run is
+// now on slot 0 (true too for a run already there with unfinished work).
+func (s *SQLiteStore) AdoptWorkerArchiveRunIfLeaseHeld(testID, leaseName, leaseOwner string) (held, adopted bool, err error) {
+	testID, leaseName, leaseOwner = strings.TrimSpace(testID), strings.TrimSpace(leaseName), strings.TrimSpace(leaseOwner)
+	if testID == "" {
+		return false, false, errors.New("test id is required")
+	}
+	if leaseName == "" || leaseOwner == "" {
+		return false, false, errors.New("execution lease and owner are required")
+	}
+	if slot, slotErr := resolveFencedExecutionSlot(leaseName); slotErr != nil || slot != 0 {
+		return false, false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, false, err
+	}
+	defer tx.Rollback()
+	leaseHeld, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
+	if err != nil || !leaseHeld {
+		return false, false, err
+	}
+	if _, allowed, err := archiveWorkRowSlotTx(tx, testID, 0); err != nil || !allowed {
+		return true, false, err
+	}
+	unfinished, err := testHasUnfinishedArchiveWorkTx(tx, testID)
+	if err != nil || !unfinished {
+		return true, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
+}
+
+// WorkerSlotHasNonTerminalRunsContext reports whether any run on worker slot is
+// not terminal (initializing, shakeout, running and the like). The primary
+// does not end such a slot's expired term just to adopt its archive work: the
+// holder may only be stalled and can still renew in place, while ending the
+// term would make it step down for every run on the slot.
+func (s *SQLiteStore) WorkerSlotHasNonTerminalRunsContext(ctx context.Context, slot int) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, errors.New("storage is not initialized")
+	}
+	if slot < 1 {
+		return false, fmt.Errorf("worker slot must be >= 1, got %d", slot)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var busy bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tests WHERE execution_slot = ? AND (status IS NULL OR status NOT IN `+terminalRunStatusIn+`))`,
+		joinArgs([]any{slot}, terminalRunStatusArgs)...).Scan(&busy)
+	return busy, err
+}
+
 func testHasUnfinishedArchiveWorkTx(tx *storeTx, testID string) (bool, error) {
 	var unfinished int
 	err := tx.QueryRow(`SELECT CASE WHEN
@@ -3218,7 +3381,7 @@ func checkSetTestExecutionSlotAllowed(inTest bool) error {
 // SetTestExecutionSlot sets tests.execution_slot directly for test slot
 // ownership fixtures, keeping intended_slot and placement_state aligned.
 func (s *SQLiteStore) SetTestExecutionSlot(ctx context.Context, id string, slot int) (bool, error) {
-	if err := checkSetTestExecutionSlotAllowed(testing.Testing()); err != nil {
+	if err := checkSetTestExecutionSlotAllowed(runningUnderGoTest()); err != nil {
 		return false, err
 	}
 	id = strings.TrimSpace(id)
@@ -3291,12 +3454,21 @@ func (s *SQLiteStore) SetTestIntendedSlot(ctx context.Context, id string, intend
 	return true, nil
 }
 
+// terminalPlacementStatusAssignment closes a row's placement on its terminal
+// write. A row that ends before its window (unbound, bound_idle or granted)
+// drops the advisory intended slot it was waiting on, so a closed or
+// in-window terminal row on slot 0 carries a worker slot in intended_slot only
+// when the primary adopted that slot's archive work
+// (adoptWorkerArchiveRowToPrimaryTx; round 4, L-2). A row already in its
+// window or closed keeps its intended slot. Every expression reads the row as
+// it was before the write.
 func terminalPlacementStatusAssignment(status string) string {
 	status = canonicalTestStatus(status)
 	if !runcontract.TerminalRunStatuses.Contains(status) {
 		return ""
 	}
-	return `, placement_state = CASE WHEN EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = tests.id AND COALESCE(j.refresh_token, '') = '' AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = tests.id)) OR EXISTS (SELECT 1 FROM run_archive_collection_intents c WHERE c.test_id = tests.id AND c.resolved = 0 AND c.exhausted = 0) THEN 'in_window' ELSE 'completed' END, grant_slot = 0, grant_owner_id = '', grant_generation = 0, grant_id = '', reserved_vusers = 0`
+	return `, intended_slot = CASE WHEN COALESCE(tests.placement_state, 'unbound') IN ('unbound', 'bound_idle', 'granted') THEN tests.execution_slot ELSE tests.intended_slot END` +
+		`, placement_state = CASE WHEN EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = tests.id AND COALESCE(j.refresh_token, '') = '' AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = tests.id)) OR EXISTS (SELECT 1 FROM run_archive_collection_intents c WHERE c.test_id = tests.id AND c.resolved = 0 AND c.exhausted = 0) THEN 'in_window' ELSE 'completed' END, grant_slot = 0, grant_owner_id = '', grant_generation = 0, grant_id = '', reserved_vusers = 0`
 }
 
 func finalizeTerminalPlacementAndQuotaTx(tx *storeTx, id, status string) error {

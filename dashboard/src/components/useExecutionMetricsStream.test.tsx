@@ -394,6 +394,106 @@ describe('useExecutionMetricsStream', () => {
     expect(readTestId('tps')).toBe('99')
   })
 
+  // The server's recorded history, answering `since` like the API: only
+  // points after it.
+  function serveHistory(points: { timestamp: string }[]) {
+    getTestMock.mockImplementation(async (_id: string, options?: { since?: string }) => ({
+      history: points.filter(point => !options?.since || Date.parse(point.timestamp) > Date.parse(options.since)),
+    }))
+  }
+  const historyPoint = (second: number, tps: number) => ({ timestamp: `2026-05-12T20:05:0${second}Z`, tps, active_vusers: 5, avg_response_ms: 100, error_pct: 0, p50_ms: 1, p90_ms: 1, p95_ms: 1, p99_ms: 1 })
+  // Seconds 0 and 3 arrive live; 1 and 2 are recorded but lost in a fan-out gap.
+  async function streamAroundGap(recorded: { timestamp: string }[]) {
+    const live = async (second: number, tps: number) => {
+      recorded.push(historyPoint(second, tps))
+      await emit({
+        type: 'metrics_update',
+        timestamp: `2026-05-12T20:05:0${second}Z`,
+        data: { active_vusers: 5, tps, avg_response_ms: 100, error_pct: 0, p50_ms: 1, p90_ms: 1, p99_ms: 1 },
+      } as WSMessage)
+    }
+    await live(0, 1)
+    recorded.push(historyPoint(1, 2), historyPoint(2, 3))
+    await live(3, 4)
+    expect(readTestId('count')).toBe('2')
+  }
+  const resyncMessage = { type: 'resync', reason: 'fanout_gap', broadcast_all: true } as unknown as WSMessage
+
+  it('fills a gap of lost live events on a resync, though newer live events moved the cursor past it', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const recorded: { timestamp: string }[] = []
+    serveHistory(recorded)
+    try {
+      await act(async () => {
+        root.render(<MetricsStreamHarness />)
+      })
+      await triggerOpen()
+      await streamAroundGap(recorded)
+
+      await emit(resyncMessage)
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+        await Promise.resolve()
+      })
+
+      expect(getTestMock).toHaveBeenLastCalledWith('test-1', {
+        includeHistory: true,
+        limit: EXECUTION_STREAM_HISTORY_LIMIT,
+        since: undefined,
+      })
+      expect(readTestId('count')).toBe('4')
+      expect(readTestId('tps')).toBe('4')
+    } finally {
+      random.mockRestore()
+    }
+  })
+
+  it('fills the gap after the reconnect when the socket closes during the resync jitter', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const recorded: { timestamp: string }[] = []
+    serveHistory(recorded)
+    let connected = true
+    useWebSocketMock.mockImplementation(({ onMessage: handler, onOpen: openHandler }: { onMessage?: (msg: WSMessage) => void; onOpen?: () => void }) => {
+      onMessage = handler
+      onOpen = openHandler
+      return { connected, connectionState: connected ? 'connected' : 'disconnected' }
+    })
+    const setConnected = async (value: boolean) => {
+      connected = value
+      await act(async () => {
+        root.render(<MetricsStreamHarness />)
+      })
+    }
+    try {
+      await act(async () => {
+        root.render(<MetricsStreamHarness />)
+      })
+      await triggerOpen()
+      await streamAroundGap(recorded)
+
+      await emit(resyncMessage)
+      await setConnected(false)
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+        await Promise.resolve()
+      })
+      // The jitter ran out while the socket was down: nothing fetched yet.
+      expect(getTestMock).toHaveBeenCalledTimes(1)
+
+      await setConnected(true)
+      await triggerOpen()
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      const fetches = getTestMock.mock.calls.map(call => (call[1] as { since?: string }).since)
+      expect(fetches).toEqual([undefined, '2026-05-12T20:05:03Z', undefined])
+      expect(readTestId('count')).toBe('4')
+    } finally {
+      random.mockRestore()
+    }
+  })
+
   it('retains window exemplars and resets them on run change', async () => {
     await act(async () => {
       root.render(<MetricsStreamHarness />)

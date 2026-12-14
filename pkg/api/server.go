@@ -240,6 +240,10 @@ type Server struct {
 	slotTargetBindSeq                 atomic.Uint64
 	slotTargetClearSeq                uint64
 	slotTargetAppliedSeqs             map[int]uint64
+	slotTargetAppliedFailures         map[int]error
+	slotTargetBindHealth              slotTargetBindHealth
+	slotTargetOverlapLog              slotTargetOverlapLog
+	placementSweepBindLog             placementSweepBindLog
 	slotPartitionFlightMu             sync.Mutex
 	slotPartitionFlights              map[int]chan struct{}
 	generatorNames                    generatorNameCache
@@ -349,6 +353,8 @@ type Server struct {
 	metricsServerStopped       bool
 	metricsBoundAddr           string
 	peerListenAddr             string
+	peerTLSCertFile            string
+	peerTLSKeyFile             string
 	peerServer                 *http.Server
 	peerGate                   *startupGateListener
 	peerServerStopped          bool
@@ -417,11 +423,15 @@ type Server struct {
 	// executionLeaseView shares the bounded lease-row read behind the
 	// execution-readiness holder and the lease metrics (HA-13).
 	executionLeaseView executionLeaseObserver
-	// executionRecoveryGiveUp and executionRecoveryStep are private fixture
-	// seams; production leaves them zero (executionRecoveryGiveUpAfter and
-	// runExecutionRecoverySteps).
-	executionRecoveryGiveUp time.Duration
-	executionRecoveryStep   func() error
+	// executionRecoveryGiveUp, executionRecoveryUnverifiedGiveUp,
+	// executionRecoveryUnverifiedRunFailAfter and executionRecoveryStep are
+	// private fixture seams; production leaves them zero
+	// (executionRecoveryGiveUpAfter, executionRecoveryUnverifiedGiveUpAfter,
+	// slotTargetsUnverifiedRunFailAfter and runExecutionRecoverySteps).
+	executionRecoveryGiveUp                 time.Duration
+	executionRecoveryUnverifiedGiveUp       time.Duration
+	executionRecoveryUnverifiedRunFailAfter time.Duration
+	executionRecoveryStep                   func() error
 	// staticFS is the dashboard asset filesystem probed by readiness checks.
 	// It defaults to the compile-time embedded StaticFS; tests override it so
 	// the readiness suite does not depend on a prior `npm run build`.
@@ -485,7 +495,10 @@ type Server struct {
 	fanoutSubscribed           atomic.Bool
 	fanoutLossMu               sync.Mutex
 	fanoutLossTimer            *time.Timer
+	fanoutResyncPending        bool        // a scale-out subscription loss awaits a client resync
+	fanoutResyncRetry          *time.Timer // retries a resync the full hub queue refused
 	fanoutLossGrace            time.Duration
+	interfaceAddrs             func() ([]net.Addr, error) // host interface lookup; nil = net.InterfaceAddrs (tests inject)
 	peerTransportOnce          sync.Once
 	peerTransport              *http.Transport
 	peerTransportErr           error
@@ -530,10 +543,32 @@ type Server struct {
 	retiringPodCostInitChecked bool
 	readinessCacheMu           sync.Mutex
 	readinessCachedChecks      map[string]cachedReadinessCheck
+	readinessProbeFlights      map[string]*readinessProbeFlight
+	readinessProbeRuns         map[*readinessProbeFlight]struct{}
 	scaleOutSlotInstanceMu     sync.Mutex
 	scaleOutLastSlotInstances  map[int]storage.ControllerInstanceRecord
-	pendingSweptTombstonesMu   sync.Mutex
-	pendingSweptTombstones     map[string]storage.SweptReplaySessionTombstone
+	scaleOutLastSlotSeenAt     map[int]time.Time
+	// lastControllerAutoscalingSignal is the primary's last complete
+	// desired-replicas observation, served for a bounded window when a
+	// later scrape cannot read the registry or scale state (SO-12).
+	lastControllerAutoscalingSignalMu sync.Mutex
+	lastControllerAutoscalingSignal   controllerAutoscalingSignal
+	maxSlotsClampWarned               atomic.Bool
+	retireNoPodClientWarned           atomic.Bool
+	scaleHoldFrozenMu                 sync.Mutex
+	scaleHoldFrozenReason             string
+	scaleHoldFrozenDetail             string
+	scaleHoldFrozenAt                 time.Time
+	scaleHoldFrozenWarnedAt           time.Time
+	// autoscalingSignalWithheldLogAt rate-limits the withheld-signal
+	// warning (Unix nanoseconds of the last log).
+	autoscalingSignalWithheldLogAt atomic.Int64
+	pendingSweptTombstonesMu       sync.Mutex
+	pendingSweptTombstones         map[string]storage.SweptReplaySessionTombstone
+
+	// peerRecordingDiscoveryWarnAt rate-limits the partial recorder
+	// discovery warning (unix nanoseconds of the last one).
+	peerRecordingDiscoveryWarnAt atomic.Int64
 
 	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
 	// read the whole pool (data_pool_row_query.go).
@@ -758,8 +793,13 @@ type ServerConfig struct {
 	// serves the peer hop on a separate listener that no ingress-facing
 	// Service exposes. Empty keeps the peer hop on the API listener.
 	ScaleOutPeerListenAddr string
-	TLSCertFile            string
-	TLSKeyFile             string
+	// ScaleOutPeerTLSCertFile and ScaleOutPeerTLSKeyFile
+	// (APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE/_KEY_FILE) are served by the
+	// dedicated peer listener only. Unset, it serves TLSCertFile/TLSKeyFile.
+	ScaleOutPeerTLSCertFile string
+	ScaleOutPeerTLSKeyFile  string
+	TLSCertFile             string
+	TLSKeyFile              string
 	// ActiveEndpointPublisher maintains the selectorless Kubernetes Service used
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
@@ -999,6 +1039,8 @@ func NewServer(cfg ServerConfig) *Server {
 		tlsKeyFile:                     strings.TrimSpace(cfg.TLSKeyFile),
 		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
 		peerListenAddr:                 strings.TrimSpace(cfg.ScaleOutPeerListenAddr),
+		peerTLSCertFile:                strings.TrimSpace(cfg.ScaleOutPeerTLSCertFile),
+		peerTLSKeyFile:                 strings.TrimSpace(cfg.ScaleOutPeerTLSKeyFile),
 		executionLeaseViews:            make(map[int]*executionLeaseObserver),
 		slotPeerCache:                  make(map[int]slotPeerCacheEntry),
 		authoring:                      make(map[string]*storage.AuthoringSession),
@@ -1163,6 +1205,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
 		s.generatorDiscovery.shouldRun = runner.holdsExecutionLeadership
+		s.generatorDiscovery.vetAdded = s.vetDiscoveredSlotTargets
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -2872,6 +2915,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		readinessSettingsCadence.cancel()
 	}
 	s.beginBackgroundShutdown()
+	s.cancelReadinessProbeFlights()
 	s.clearAllSourceSecretSessions()
 	// Stop accepting new requests first. WebSocket connections are hijacked and
 	// are closed by the hub below; ordinary in-flight handlers get the caller's
@@ -3039,6 +3083,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 	if s.runner != nil {
 		if err := s.runner.waitRunAdoptionHoldRetries(ctx); err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
+		if err := s.runner.waitPromotePendingReruns(ctx); err != nil && shutdownErr == nil {
 			shutdownErr = err
 		}
 	}
@@ -3321,6 +3368,7 @@ func (s *Server) noteFanoutSubscriptionLost() {
 	}
 	s.fanoutLossMu.Lock()
 	defer s.fanoutLossMu.Unlock()
+	s.fanoutResyncPending = true
 	if s.fanoutLossTimer != nil {
 		return
 	}
@@ -3355,6 +3403,36 @@ func (s *Server) setFanoutSubscribed(active bool) {
 		s.fanoutLossTimer = nil
 	}
 	s.applyFanoutSubscribedLocked(active)
+	// Scale-out only (the flag is set only there): events published while
+	// the subscription was gone are lost, so clients refetch their views.
+	if active {
+		s.deliverFanoutResyncLocked()
+	}
+}
+
+// fanoutResyncRetryDelay spaces retries of a resync the hub queue refused.
+const fanoutResyncRetryDelay = 250 * time.Millisecond
+
+// deliverFanoutResyncLocked sends a pending resync while fan-out is
+// subscribed. The flag clears only once the hub accepted the message; a full
+// queue is retried. The caller holds fanoutLossMu.
+func (s *Server) deliverFanoutResyncLocked() {
+	if !s.fanoutResyncPending || !s.fanoutSubscribed.Load() || s.hub == nil {
+		return
+	}
+	if s.hub.NotifyFanoutResync() {
+		s.fanoutResyncPending = false
+		return
+	}
+	if s.fanoutResyncRetry != nil {
+		return
+	}
+	s.fanoutResyncRetry = time.AfterFunc(fanoutResyncRetryDelay, func() {
+		s.fanoutLossMu.Lock()
+		defer s.fanoutLossMu.Unlock()
+		s.fanoutResyncRetry = nil
+		s.deliverFanoutResyncLocked()
+	})
 }
 
 // applyFanoutSubscribedLocked publishes the state; the caller holds

@@ -3,6 +3,8 @@
 package api
 
 import (
+	"database/sql"
+	"fmt"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -46,8 +48,46 @@ func TestPostgresRenewalThatFollowsAnotherTermAfterALostAnswerAndTheLocalFence(t
 		store, _, _ := openContentRefreshPostgres(t)
 		checkLostTakeoverRenewalAnswerIsCountedByTheNextRenewal(t, store)
 	})
+	t.Run("lost takeover answer under scale-out", func(t *testing.T) {
+		store, _, _ := openContentRefreshPostgres(t)
+		checkLostTakeoverRenewalAnswerIsCountedByTheNextRenewalMode(t, store, true, adoptNone)
+	})
+	for _, adopt := range lostTakeoverAdoptions {
+		t.Run(fmt.Sprintf("lost takeover answer then a %s under scale-out", adopt), func(t *testing.T) {
+			store, _, _ := openContentRefreshPostgres(t)
+			checkLostTakeoverRenewalAnswerIsCountedByTheNextRenewalMode(t, store, true, adopt)
+		})
+	}
+	t.Run("in-place generation advance under scale-out", func(t *testing.T) {
+		store, replica, rebind := openContentRefreshPostgres(t)
+		checkScaleOutRenewalAdoptsAnInPlaceGenerationAdvance(t, store, postgresInPlaceLeaseAdvance(replica, rebind))
+	})
+	t.Run("fast-forward adoption takes only an in-place advance", func(t *testing.T) {
+		store, replica, rebind := openContentRefreshPostgres(t)
+		checkFastForwardAdoptionTakesOnlyAnInPlaceAdvance(t, store, postgresInPlaceLeaseAdvance(replica, rebind))
+	})
 	t.Run("local fence", func(t *testing.T) {
 		store, _, _ := openContentRefreshPostgres(t)
 		checkRenewalThatFollowsAnotherTermRefusesTheTokenLocally(t, store)
 	})
+}
+
+// postgresInPlaceLeaseAdvance advances the execution lease row's generation in
+// place under its owner, as a Q3 pool rebind does (owner and acquired_at
+// kept), from a slot-aware session.
+func postgresInPlaceLeaseAdvance(replica *sql.DB, rebind func(string) string) func(token string, generation uint64) error {
+	return func(token string, generation uint64) error {
+		tx, err := replica.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`SELECT set_config('apexload.slot_aware', '1', true)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(rebind(`UPDATE scheduler_leases SET generation = ? WHERE name = ? AND owner_id = ?`), int64(generation), executionLeaseName, token); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 }

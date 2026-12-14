@@ -175,7 +175,9 @@ database dump in the opposite direction if writes happened on AKS.
   overlay only with shared PostgreSQL and Redis (and use `aks-scaleout` on top
   of `aks-ha` for opt-in horizontal multi-controller scale-out with
   `slot-controller-endpoints.yaml`, `slot-generators.yaml`,
-  `slot-keda-scaledobjects.yaml`, and `peer-secret.example.yaml`). The HA overlay creates a
+  `slot-keda-scaledobjects.yaml`, `peer-secret.example.yaml`, and
+  `peer-tls-secret.example.yaml` for the peer TLS Secret
+  `apexload-controller-peer-tls`). The HA overlay creates a
   selectorless `apexload-controller-active` Service whose EndpointSlice is
   fenced by the durable execution-lease owner and generation. CI run mutations,
   execution-readiness and every other leader-only route (test, script, fleet,
@@ -360,7 +362,7 @@ Provisions the Azure data platform and the selected APEX Load compute roles. Set
 | Resource | Purpose | Maps to |
 |---|---|---|
 | `aks-ha` | Multi-replica controller HA (single active execution leader + standbys). | `deployments/k8s/aks-ha` |
-| `aks-scaleout` | Opt-in horizontal multi-controller scale-out (`APEXLOAD_CONTROLLER_SCALE_OUT=true`) layered on `aks-ha`: adds per-slot generator StatefulSets (`slot-generators.yaml`), slot Services/EndpointSlice RBAC (`slot-controller-endpoints.yaml`), KEDA ScaledObjects (`slot-keda-scaledobjects.yaml`), and `peer-secret.example.yaml` for controller peer HMAC authentication. | `deployments/k8s/aks-scaleout` |
+| `aks-scaleout` | Opt-in horizontal multi-controller scale-out (`APEXLOAD_CONTROLLER_SCALE_OUT=true`) layered on `aks-ha`: adds per-slot generator StatefulSets (`slot-generators.yaml`), slot Services/EndpointSlice RBAC (`slot-controller-endpoints.yaml`), KEDA ScaledObjects (`slot-keda-scaledobjects.yaml`), `peer-secret.example.yaml` for controller peer HMAC authentication, and `peer-tls-secret.example.yaml` for the peer TLS Secret `apexload-controller-peer-tls` (required in production unless a service mesh provides mutual TLS). See [its README](../aks-scaleout/README.md). | `deployments/k8s/aks-scaleout` |
 | AKS cluster | Optional controller and/or generator Kubernetes runtime. | `deployments/k8s/aks` |
 | Azure Container Apps + Jobs | Optional PaaS controller, warm generators, and burst generators. | `containerapps.tf` |
 | Azure Container Instances (template) | Optional burst-only load generator container-group template (`generator_compute = "container_instances"`): direct private-IP dialing when `network_mode=private`, or reverse-connect over HTTPS `controller_public_url`; emits `container_instances_registration_manifest`. | `aci.tf` |

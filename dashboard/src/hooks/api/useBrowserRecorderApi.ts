@@ -79,6 +79,24 @@ export type BrowserRecorderMarker = {
   auto?: boolean
 }
 
+// A controller that did not answer the recording list. Its recordings are
+// missing from a list marked partial (scale-out installs only). The
+// controller_id is sent to system administrators only; slot -1 with reason
+// controller_registry_unavailable means the controller list itself could not
+// be read.
+export type BrowserRecorderPeerFailure = {
+  slot: number
+  controller_id?: string
+  reason?: string
+}
+
+export type BrowserRecordingListResponse = {
+  sessions: BrowserRecorderSession[]
+  count: number
+  partial?: boolean
+  failed_controllers?: BrowserRecorderPeerFailure[]
+}
+
 export type BrowserRecorderSession = {
   id: string
   name: string
@@ -287,7 +305,7 @@ export function useBrowserRecorderApi() {
   const listBrowserRecordings = useCallback(
     (projectId?: string) => {
       const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
-      return recorderRequest<{ sessions: BrowserRecorderSession[]; count: number }>(`/browser-recorder/sessions${query}`)
+      return recorderRequest<BrowserRecordingListResponse>(`/browser-recorder/sessions${query}`)
     },
     [recorderRequest],
   )

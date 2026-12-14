@@ -237,15 +237,15 @@ func TestSO56DisjointnessComparesResolvedEndpoints(t *testing.T) {
 	srv.rawGeneratorTargets = []string{"dns://gen-headless.gen.svc:9090"}
 
 	// Slot 1 lists slot 0's discovered pod by IP.
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.0.5:9090"}, "", ""); err == nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.0.5:9090"}, "", ""); err == nil {
 		t.Fatal("SO-56: a slot-1 IP inside slot 0's dns:// fleet passed disjointness")
 	}
 	// Slot 1 lists it by its pod name.
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-1.gen.svc:9090"}, "", ""); err == nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-1.gen.svc:9090"}, "", ""); err == nil {
 		t.Fatal("SO-56: a slot-1 pod name resolving into slot 0's dns:// fleet passed disjointness")
 	}
 	// An unrelated address still passes.
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.9.9:9090"}, "", ""); err != nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"10.90.9.9:9090"}, "", ""); err != nil {
 		t.Fatalf("unrelated target refused: %v", err)
 	}
 
@@ -255,13 +255,13 @@ func TestSO56DisjointnessComparesResolvedEndpoints(t *testing.T) {
 		[]*storage.FleetPoolMember{{ID: "m-so56", PoolID: "p-so56-s0", GeneratorID: "g-so56", Target: "10.90.0.5:9090", Status: "ready"}}); err != nil {
 		t.Fatalf("create pool: %v", err)
 	}
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err == nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err == nil {
 		t.Fatal("SO-56: a slot-1 name resolving to a slot-0 pool IP passed disjointness")
 	}
 
 	// Scale-out off: unchanged (no validation at all).
 	srv.scaleOutEnabled = false
-	if err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err != nil {
+	if _, err := srv.validateCandidateSlotTargetDisjointness(1, []string{"gen-pod-0.gen.svc:9090"}, "", ""); err != nil {
 		t.Fatalf("scale-out off must not validate: %v", err)
 	}
 }
@@ -286,8 +286,10 @@ func TestSO56PartitionExcludesOtherSlotsResolvedAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("partition 1: %v", err)
 	}
-	if len(worker.conflicts) == 0 {
-		t.Fatal("SO-56: slot 1 must report the overlap with slot 0's dns:// fleet as a configuration conflict")
+	// SO-43: slot 0 keeps the generator; slot 1 reports the overlap and
+	// refuses its member instead of failing its whole bind.
+	if len(worker.yieldConflicts) == 0 || len(worker.staticTargets) != 0 {
+		t.Fatalf("SO-56/SO-43: slot 1 must report the overlap with slot 0's dns:// fleet and refuse the member (yielded=%v static=%v)", worker.yieldConflicts, worker.staticTargets)
 	}
 	if err := srv.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		t.Fatalf("bind slot 0: %v", err)
@@ -310,7 +312,7 @@ func TestSO56PoolMemberAddressCheckedAgainstSlotInventory(t *testing.T) {
 	srv.runner.liveInventoryAt = time.Now().UTC()
 	srv.runner.liveInventoryMu.Unlock()
 	member := []*storage.FleetPoolMember{{ID: "m", PoolID: "p-new", Target: "gen-pod-1.gen.svc:9090", Status: "ready"}}
-	if err := srv.validateCandidatePoolMembersForSlot(1, member, "p-new", ""); err == nil {
+	if _, err := srv.validateCandidatePoolMembersForSlot(1, member, "p-new", ""); err == nil {
 		t.Fatal("SO-56: a member resolving to slot 0's inventory passed validation")
 	}
 
@@ -901,16 +903,16 @@ func TestGeneratorNameCacheLastGoodIsCappedAndNeverConflicts(t *testing.T) {
 	srv.generatorDiscovery.resolver = resolver
 	srv.rawGeneratorTargets = []string{"gen-old.gen.svc:9090"}
 	srv.store = workerPoolStore(srv.store, "p-r23b", 1, "10.0.0.7:9090")
-	conflicts := func() int {
+	conflicts := func() (failing, reported int, static []string) {
 		t.Helper()
 		partition, err := srv.computeSlotTargetPartition(1)
 		if err != nil {
 			t.Fatalf("partition: %v", err)
 		}
-		return len(partition.conflicts)
+		return len(partition.conflicts), len(partition.yieldConflicts), partition.staticTargets
 	}
-	if conflicts() == 0 {
-		t.Fatal("control: a fresh overlap must be a conflict")
+	if failing, reported, _ := conflicts(); failing != 0 || reported == 0 {
+		t.Fatal("control: a fresh overlap with slot 0 must be reported, not failing (the worker refuses it)")
 	}
 	previousTTL := generatorNameCacheTTL
 	generatorNameCacheTTL = 0
@@ -918,10 +920,12 @@ func TestGeneratorNameCacheLastGoodIsCappedAndNeverConflicts(t *testing.T) {
 	resolver.mu.Lock()
 	resolver.fail = true
 	resolver.mu.Unlock()
-	_ = conflicts()
+	_, _, _ = conflicts()
 	waitForLookups(t, srv, resolver, 2)
-	if n := conflicts(); n != 0 {
-		t.Fatalf("R2-3: an address only a failing name still reports raised %d conflict(s)", n)
+	// R2-3 / round-4 H1: an address only slot 0's failing name still reports
+	// never fails a bind, but the worker still refuses it and reports it.
+	if failing, reported, static := conflicts(); failing != 0 || reported == 0 || len(static) != 0 {
+		t.Fatalf("stale overlap with slot 0: failing=%d reported=%d static=%v; want none failing, reported, the member refused", failing, reported, static)
 	}
 	partition, err := srv.computeSlotTargetPartition(0)
 	if err != nil {

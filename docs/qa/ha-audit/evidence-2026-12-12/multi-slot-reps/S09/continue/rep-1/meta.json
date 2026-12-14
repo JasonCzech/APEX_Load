@@ -1,0 +1,73 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "dual_loss": true,
+  "failover_slots": [
+   0,
+   1,
+   2
+  ],
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 1,
+   "generator-3": 2
+  },
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 0
+ },
+ "extra_tests": [
+  "12c11c77-b6f4-484e-95aa-0b8b19ff385a",
+  "fca88cf2-8988-4264-a227-af90e9692935"
+ ],
+ "finished_utc": "2026-12-12T14:41:00.452+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 85,
+  "fault_at": 15,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 3978,
+   "received": 3978
+  },
+  "s09_slot_tests": {
+   "0": "3c4b6847-e4e2-4d7f-8af9-f6940da54a9e",
+   "1": "12c11c77-b6f4-484e-95aa-0b8b19ff385a",
+   "2": "fca88cf2-8988-4264-a227-af90e9692935"
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S09",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T14:39:04.301+00:00",
+ "t0": 1797086356.61344,
+ "test_id": "3c4b6847-e4e2-4d7f-8af9-f6940da54a9e",
+ "title": "Rolling restart across 3 active slots + 1 standby with continue-policy runs",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

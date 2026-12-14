@@ -1,0 +1,5 @@
+{
+ "reason": "Kubernetes-only: controller autoscaling needs an in-cluster pod client, and a controller with autoscaling on refuses to start without one; evidence for this scenario must come from a Kubernetes run",
+ "scenario": "S08",
+ "title": "Drain slot 1 while active: stays held until empty, releases, sets retiring 503"
+}

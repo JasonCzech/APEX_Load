@@ -86,8 +86,9 @@ Minimum production values:
 - `keda.azureMonitor.identityId` and `keda.azureMonitor.serverAddress` when
   `keda.azureMonitor.enabled=true`
 - Pre-created Kubernetes Secret `controller.scaleOut.peerSecretName` (default
-  `apexload-controller-peer`, key `peer.key` holding an HMAC-SHA256 peer keyring
-  JSON or 32-byte key) when `controller.scaleOut.enabled=true` — the chart
+  `apexload-controller-peer`, key `peer.key` holding an HMAC-SHA256 peer key
+  ring JSON (`{"active": "...", "previous": "..."}`) or a bare key of at least
+  32 bytes) when `controller.scaleOut.enabled=true` — the chart
   does not generate it so all controller replicas share one HMAC keyring. Create
   or rotate this Secret out-of-band before `helm install` / `helm upgrade`
   (omitting `peerSecretName` or `peerSecretKey` fails template rendering closed
@@ -98,19 +99,70 @@ Minimum production values:
     --from-literal=peer.key="$(openssl rand -hex 32)"
   ```
 
-  To rotate the peer HMAC key cleanly without dropping forwarded traffic, update
-  the Secret with a two-key keyring JSON containing both the previous key and
-  the new primary key, let kubelet sync the projected volume to all controller
-  pods (controllers reload keys automatically from the file), then remove the
-  retired key in a follow-up update.
+  Controllers reload the key file when the Secret changes, so rotation needs
+  no restart. Rotate in three Secret updates, waiting after each until the
+  kubelet has synced the file into every controller pod: stage (`previous` =
+  new key, `active` unchanged), promote (`active` = new key, `previous` = old
+  key), then retire (remove `previous`). Skipping the stage step refuses the
+  promoted controllers' requests until every receiver has reloaded. See
+  [Peer key rotation](../../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#multi-controller-horizontal-scale-out)
+  for why each step is needed.
 
-  For Kustomize deployments, `deployments/k8s/*-scaleout` (`local-kind-scaleout`,
-  `aks-scaleout`, `eks-scaleout`, `onprem-scaleout`) are fixed-mode reference
-  overlays (`APEXLOAD_CONTROLLER_AUTOSCALING=false`): operators must likewise
-  create the referenced peer Secret out-of-band before applying, and
-  `onprem-scaleout` intentionally ships worker generator StatefulSets at
-  `replicas: 0` without KEDA `ScaledObject`s so on-prem teams size static
-  worker fleets explicitly.
+- Peer transport security when `controller.scaleOut.enabled=true`. The chart
+  runs controllers with `APEXLOAD_ENV=production`, where a scale-out
+  controller refuses a plain-HTTP peer hop, so rendering fails unless
+  `controller.scaleOut.peerCASecretName` is set together with one TLS Secret,
+  or `controller.scaleOut.peerMeshMTLS=true` when a service mesh enforces
+  mutual TLS between controller pods. The TLS Secrets are pre-created with
+  `tls.crt`/`tls.key` whose DNS SAN is `controller.scaleOut.peerTLSServerName`
+  (default `apexload-controller.<namespace>.svc.cluster.local`); the CA Secret
+  holds the CA that signed it, and one Secret can hold all three keys. Set one
+  of:
+  - `controller.scaleOut.peerListenerTLSSecretName` (recommended): the
+    certificate is served by the dedicated peer port only; the public API
+    port, its probes and the ingress backend stay plain HTTP.
+  - `controller.scaleOut.peerTLSSecretName`: controller-wide TLS, as in
+    earlier releases. The API port serves HTTPS (the probes use HTTPS and an
+    NGINX ingress gets `backend-protocol: HTTPS`), and the peer port serves the
+    same certificate.
+
+  Setting both fails rendering. See
+  [Controller peer transport security](../../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#controller-peer-transport-security)
+  for `openssl` and cert-manager recipes.
+
+  Upgrading a scale-out release that ran the peer hop over plain HTTP (or on
+  the API port) to peer TLS: during a rolling update, old controllers send
+  plain-HTTP forwards, with users' credentials, to new ones. Set
+  `controller_scaling.max_slots = 1`, drain every worker slot and wait until
+  `GET /api/v1/system/controllers` shows `scale_state.desired_slots` at `1`,
+  empty `draining_slots`, `manual_drain_slots` and `retired_slots`, and no
+  controller holding a worker slot. Scale the controller Deployment to one
+  replica (pause the controller `ScaledObject` with
+  `autoscaling.keda.sh/paused-replicas: "1"` when autoscaling) and run
+  `helm upgrade`. In fixed mode the upgrade restores the replica count; with
+  autoscaling the chart sets no replica count, so KEDA keeps the paused
+  count until you remove the annotation. When every replica runs the new
+  release and is ready, remove the pause and restore `max_slots`. Until the last old pod is
+  replaced, new controllers' forwards to it get retryable `503`s and its
+  internal commands to them are refused; scale to zero instead of one
+  replica for no window at all (with autoscaling, set the pause annotation
+  to `"0"` instead, then to `"1"` once the upgrade is applied). The runbook section above has the full
+  procedure, and
+  [Upgrading an existing install to this release](../../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrading-an-existing-install-to-this-release)
+  puts it in order with the schema migrations and the rollback.
+
+  For Kustomize deployments, `deployments/k8s/*-scaleout`
+  ([`aks-scaleout`](../../k8s/aks-scaleout/README.md),
+  [`eks-scaleout`](../../k8s/eks-scaleout/README.md),
+  [`onprem-scaleout`](../../k8s/onprem-scaleout/README.md)) are fixed-mode
+  reference overlays (controller autoscaling stays off): operators must
+  likewise create the referenced peer Secret and the peer TLS Secret
+  `apexload-controller-peer-tls` (see each overlay's
+  `peer-tls-secret.example.yaml`) out-of-band before applying. `aks-scaleout`
+  and `eks-scaleout` scale each worker slot's generators with KEDA;
+  `onprem-scaleout` ships no KEDA `ScaledObject`s, with
+  `apexload-generator-slot-1` at `replicas: 2` and slots 2 to 7 at
+  `replicas: 0`, so on-prem teams size static worker fleets explicitly.
 
 Set `controller.ciOIDCAudience` only when an explicit fixed audience is required
 by policy. Production and HA controllers fail CI discovery/exchange closed when
@@ -277,7 +329,7 @@ out of band.
 | Key | Purpose |
 |---|---|
 | `namespace.*`, `image.*` | Target namespace creation/override and registry, repository names, tag, and pull policy for controller and generator images. |
-| `controller.*`, `controller.ha.*`, `controller.scaleOut.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, horizontal multi-slot scale-out (`enabled`, `maxSlots` defaulting to `2` in fixed mode or `8` when autoscaled, `standbys`, `autoscaling.*`, `peerSecretName`, `peerSecretKey`, `peerScheme`, `peerCASecretName`, `peerCASecretKey`, `peerTLSSecretName`, `peerTLSServerName`), and Kubernetes restart/scale RBAC controls. |
+| `controller.*`, `controller.ha.*`, `controller.scaleOut.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, horizontal multi-slot scale-out (`enabled`, `maxSlots` defaulting to `2` in fixed mode or `8` when autoscaled, `standbys`, `autoscaling.*`, `peerSecretName`, `peerSecretKey`, `peerScheme`, `peerCASecretName`, `peerCASecretKey`, `peerTLSSecretName`, `peerListenerTLSSecretName`, `peerTLSServerName`, `peerMeshMTLS`, `peerPort`), and Kubernetes restart/scale RBAC controls. |
 | `generator.*`, `generator.runSupervision.*`, `generator.statePersistence.*` | Generator StatefulSet replicas, resources, node placement, run supervision leases, and fencing/evidence PVC settings. |
 | `dataPlatform.*`, `projectSecrets.*`, `workloadIdentity.*` | PostgreSQL/Redis/gRPC secret bindings, Azure Blob/Key Vault settings, project secret wrapping provider, and Azure Workload Identity bindings. |
 | `importAssets.*`, `archiveStaging.*`, `bruno.*` | Persistent storage for imported script assets, controller archive staging, and protected Bruno HTTP import source artifacts. |
@@ -295,7 +347,7 @@ out of band.
 | `http3.enabled`, `http3.preflight`, `http3.quic.*` | `false`, `report`, `0`/`false` | Enables HTTP/3 (`auto+h3` and exact `3`), controls pre-run QUIC handshake preflight (`off`, `report`, or `block`), and tunes `APEXLOAD_QUIC_*` window/packet limits (`0` keeps built-in defaults). |
 | `controller.startupProbe.enabled`, `.periodSeconds`, `.timeoutSeconds`, `.failureThreshold` | `true`, `10`, `3`, `180` | Startup probe on `/api/v1/system/health`; liveness and readiness wait for it. The default 30 minutes (period × threshold) covers a first start that builds the PostgreSQL baseline on a high-latency database, which a liveness kill would roll back. |
 | `tracing.enabled`, `tracing.endpoint`, `tracing.headersSecretName` | `false`, `""`, `""` | Enables opt-in OTLP trace export across controller and generators; collector auth headers are projected from `tracing.headersSecretName` (`tracing.headersSecretKey`, default `OTEL_EXPORTER_OTLP_HEADERS`) and never stored in values or the ConfigMap. |
-| `controller.scaleOut.peerCASecretName`, `.peerCASecretKey`, `.peerTLSSecretName`, `.peerTLSServerName` | `""`, `"ca.crt"`, `""`, `""` | Optional TLS secrets and SNI override for encrypted intra-cluster peer forwarding (`APEXLOAD_CONTROLLER_PEER_CA_FILE` from `peerCASecretName`/`peerCASecretKey`; HTTPS listener + `scheme: HTTPS` probes + default `APEXLOAD_CONTROLLER_PEER_SCHEME=https` from `peerTLSSecretName`; `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` defaulting to `apexload-controller.<namespace>.svc.cluster.local` so shared certificates verify when peers connect via Pod IPs). When `peerTLSSecretName` is set with an NGINX or AKS Web App Routing Ingress, the chart adds `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`; non-NGINX ingress controllers must supply their own HTTPS backend annotation. |
+| `controller.scaleOut.peerCASecretName`, `.peerCASecretKey`, `.peerListenerTLSSecretName`, `.peerTLSSecretName`, `.peerTLSServerName`, `.peerMeshMTLS` | `""`, `"ca.crt"`, `""`, `""`, `""`, `false` | Peer-hop transport security; with `scaleOut.enabled` rendering requires `peerMeshMTLS=true`, or `peerCASecretName` plus one of `peerListenerTLSSecretName` / `peerTLSSecretName` (controllers run with `APEXLOAD_ENV=production`, which refuses a plain-HTTP peer hop); setting both TLS values fails. `peerListenerTLSSecretName` (recommended; keys `tls.crt`, `tls.key`) sets `APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE`/`_KEY_FILE`, served by the dedicated peer port only; the API port, its probes and the ingress backend stay plain HTTP. `peerTLSSecretName` is controller-wide TLS as before: it sets `APEXLOAD_CONTROLLER_TLS_CERT_FILE`/`_KEY_FILE`, switches the probes to HTTPS, adds `nginx.ingress.kubernetes.io/backend-protocol: HTTPS` for NGINX ingress classes (an explicit non-HTTPS value fails rendering), and the peer port serves the same certificate. With either TLS value `APEXLOAD_CONTROLLER_PEER_SCHEME` defaults to `https` (`peerScheme=http` fails rendering) and `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` defaults to `apexload-controller.<namespace>.svc.cluster.local`, because peers dial Pod IPs; the certificate needs that DNS SAN. `peerCASecretName`/`peerCASecretKey` set `APEXLOAD_CONTROLLER_PEER_CA_FILE`, the only CA peers trust. `peerMeshMTLS=true` sets `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true`, the operator's attestation that a mesh enforces mutual TLS between controller pods. |
 
 ### Microsoft Entra sign-in
 

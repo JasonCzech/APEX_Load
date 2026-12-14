@@ -45,6 +45,18 @@ const (
 	maxRunSupervisionCrashBytes   = 64 << 10
 )
 
+const (
+	// RunSupervisionHardGrace is how long a generator waits for a run it
+	// stops on its own to exit after hard cancellation before it requests a
+	// safety exit. Controllers wait for at least this
+	// (runSupervisionHardStopContract).
+	RunSupervisionHardGrace = defaultRunSupervisionHardGrace
+	// SafetyExitDelay is how long the generator process takes to exit once a
+	// safety exit is requested (the generator binary's watchdog). Controllers
+	// wait for at least this (runSupervisionSafetyExitContract).
+	SafetyExitDelay = 2 * time.Second
+)
+
 const runSupervisionRestartFenceMessage = "generation-zero run supervision is durably fenced; a positive execution generation is required"
 
 type runSupervisionLease struct {

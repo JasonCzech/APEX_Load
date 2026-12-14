@@ -128,7 +128,19 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	}
 	ctx, cancel := tr.archiveOperationContext(ctx)
 	defer cancel()
+	// The collection root is chosen from the row as listed and confirmed
+	// under its source fence below. That fence is taken before any attempt is
+	// claimed, so a busy source (a frozen worker still holding its root's
+	// fence) costs no attempt. Another slot's run that this controller may not
+	// recover is left before any fence is taken, so a live worker's root fence
+	// is never contended for it.
 	archiveRoot := tr.runnerArchiveRoot()
+	if listedRow, err := tr.testStore.GetTest(listed.TestID); err == nil && listedRow != nil {
+		if listedRow.ExecutionSlot != tr.runnerExecutionSlot() && !tr.archiveRecoveryMayWriteRow(ctx, listedRow) {
+			return nil
+		}
+		archiveRoot = tr.archiveCollectionRoot(listedRow)
+	}
 	lockCtx, lockCancel := context.WithTimeout(ctx, time.Second)
 	release, err := lockArchivePublicationSourceInRoot(lockCtx, archiveRoot, listed.TestID)
 	lockCancel()
@@ -167,10 +179,16 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	if err != nil {
 		return err
 	}
-	if row == nil || row.ExecutionSlot != tr.runnerExecutionSlot() || (tr.runnerExecutionSlot() >= 1 && recordEffectivePlacementState(row) != "in_window") || row.EndTime == nil || !isTerminalTestStatus(row.Status) || normalizeProjectID(row.ProjectID) != normalizeProjectID(intent.ProjectID) || !archiveRunTimestampMatches(row.StartTime, intent.StartTime, tr.testStore) {
+	if row == nil || row.EndTime == nil || !isTerminalTestStatus(row.Status) || normalizeProjectID(row.ProjectID) != normalizeProjectID(intent.ProjectID) || !archiveRunTimestampMatches(row.StartTime, intent.StartTime, tr.testStore) {
+		return nil
+	}
+	// A row whose slot changed since it was listed is collected by the next
+	// pass, under the fence of its root then.
+	if tr.archiveCollectionRoot(row) != archiveRoot || !tr.archiveRecoveryMayWriteRow(ctx, row) {
 		return nil
 	}
 	test := managedTestFromRecord(row)
+	test.remoteArchiveRoot = archiveRoot
 	if existing, err := tr.existingCollectedArchive(test); err != nil || existing != nil {
 		return err
 	}
@@ -182,7 +200,15 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 		}
 		lease = tr.executionLeaseName()
 	}
-	final := intent.Attempts >= archiveCollectionNetworkAttempts || now.Sub(*row.EndTime) >= archiveCollectionTerminalDeadline
+	deadlineNow := now
+	if worker := archiveAdoptedWorkerSlot(row); tr.scaleOutEnabled && worker >= 1 && worker != tr.runnerExecutionSlot() {
+		// A worker wrote this end time: measure the terminal deadline by the
+		// database clock, not this host's.
+		if deadlineNow, err = tr.archiveDatabaseNow(ctx, now); err != nil {
+			return err
+		}
+	}
+	final := intent.Attempts >= archiveCollectionNetworkAttempts || deadlineNow.Sub(*row.EndTime) >= archiveCollectionTerminalDeadline
 	if !final || intent.Attempts == 0 {
 		claimed, err := store.ClaimRunArchiveCollectionAttempt(intent.TestID, intent.IntentToken, intent.Attempts, lease, owner)
 		if err != nil || !claimed {
@@ -213,7 +239,9 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 		return err
 	}
 	// A committed merged source may have survived a crash before its outbox write.
-	// Recover it first, without redownloading or replacing it.
+	// Recover it first, without redownloading or replacing it. For a run adopted
+	// from a worker slot on shared staging this is the worker's own source, in
+	// the root collected in.
 	sourcePath := filepath.Join(archiveRoot, "remote", test.ID)
 	if info, statErr := os.Lstat(sourcePath); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
@@ -289,11 +317,43 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 			return err
 		}
 		if !saved {
-			return errors.New("collection publication was fenced")
+			fenced := errors.New("collection publication was fenced")
+			if removeErr := tr.removeRefusedCollectionSource(archiveRoot, test.ID, record); removeErr != nil {
+				return errors.Join(fenced, removeErr)
+			}
+			return fenced
 		}
 		return nil
 	}
 	return collectionErr
+}
+
+// removeRefusedCollectionSource removes the merged source a collection retry
+// staged when its publication was refused, with scale-out (M-a). Nothing will
+// publish or retire that copy: no job names it, and retention retires only
+// published sources. The stage committed it under this root's source fence,
+// which the caller still holds, and only into a path that did not exist when
+// the attempt started, so it is this attempt's own copy; the run's owner
+// collects again from the generators, which keep their sources until a
+// publication acknowledges them. Without scale-out the copy stays, as it
+// always has, for orphan recovery.
+func (tr *TestRunner) removeRefusedCollectionSource(archiveRoot, testID string, record *storage.RunArchiveRecord) error {
+	if tr == nil || !tr.scaleOutEnabled || record == nil {
+		return nil
+	}
+	resolved, err := resolveArchiveDirectoryRoot(archiveRoot, false)
+	if err != nil {
+		return fmt.Errorf("remove refused collection source: %w", err)
+	}
+	parent := filepath.Join(resolved, "remote")
+	staged := filepath.Join(parent, testID)
+	if filepath.Clean(strings.TrimSpace(record.ArchivePath)) != staged {
+		return nil
+	}
+	if err := removeArchiveSubdirectory(parent, staged); err != nil {
+		return fmt.Errorf("remove refused collection source: %w", err)
+	}
+	return nil
 }
 
 // fencedEvacuationGuardSource is the source that an evacuation guard still in
@@ -440,4 +500,140 @@ func dialCollectionTargets(ctx context.Context, backend *distributedExecutionBac
 	}
 	workers.Wait()
 	return clients
+}
+
+// archiveRecoveryMayWriteRow reports whether this controller recovers the
+// archive work (collection retry, orphaned source) of a terminal row: a row of
+// its own slot, where a worker row counts only while it is in its window or
+// closed (storage accepts an initial job on either), and for the primary also
+// such a worker row once the worker slot's term has ended (SO-30). The
+// primary's first fenced write on that work moves the row onto slot 0 (H1),
+// after which it is the primary's own row. Generator
+// archive artifacts are not fenced by execution epochs, only by the source
+// identities in the collection intent, so the primary collects whatever the
+// dead slot's generators still retain; what they no longer retain is recorded
+// as not collected once the bounded attempts or the terminal deadline run out,
+// which exhausts the intent and closes the window.
+func (tr *TestRunner) archiveRecoveryMayWriteRow(ctx context.Context, row *storage.TestRecord) bool {
+	if tr == nil || row == nil {
+		return false
+	}
+	own := tr.runnerExecutionSlot()
+	if row.ExecutionSlot >= 1 {
+		if ps := recordEffectivePlacementState(row); ps != "in_window" && ps != "completed" {
+			return false
+		}
+	}
+	if row.ExecutionSlot == own {
+		return true
+	}
+	return own == 0 && row.ExecutionSlot >= 1 && tr.archiveAdoptionWorkerTermEnded(ctx, row.ExecutionSlot)
+}
+
+// archiveAdoptedWorkerSlot is the worker slot whose archive work the primary
+// adopts (SO-30) or has adopted for a terminal row: a worker row's own slot,
+// or, once adopted onto slot 0, the worker slot kept in intended_slot
+// (adoptWorkerArchiveRowToPrimaryTx). It is 0 for any other row. A slot-0 row
+// counts as adopted only while its stored placement is in its window or
+// closed: promotion into the window, its close and SetTestExecutionSlot all
+// keep intended_slot equal to execution_slot, and a row that ends before its
+// window (a pending or granted run cancelled, say) drops its advisory
+// intended slot on that terminal write (terminalPlacementStatusAssignment,
+// round 4 L-2), so there an intended worker slot on slot 0 is the adoption's
+// own record.
+func archiveAdoptedWorkerSlot(row *storage.TestRecord) int {
+	if row == nil {
+		return 0
+	}
+	if row.ExecutionSlot >= 1 {
+		return row.ExecutionSlot
+	}
+	if row.IntendedSlot < 1 || !isTerminalTestStatus(row.Status) {
+		return 0
+	}
+	if placement := normalizeTestPlacementState(row.PlacementState); placement != "in_window" && placement != "completed" {
+		return 0
+	}
+	return row.IntendedSlot
+}
+
+// archiveStagingShared reports whether archive staging is one volume shared by
+// every controller. The Helm chart (archiveStaging.persistence.enabled) and
+// the Kustomize archive-staging component set APEXLOAD_ARCHIVE_STAGING_DIR
+// exactly when they mount the shared archive-staging claim (ReadWriteMany
+// under HA) at the archive directory; without it each controller stages on
+// its own pod volume. It is read from configuration, never from what exists
+// on disk: a slot directory can exist on a per-pod volume too (left by an
+// older build, or made by a lock), and a root chosen from the disk could
+// change between passes (round 3, M1 and L1). Both set it inside the archive
+// directory (<archive dir>/_object_staging), where the claim is mounted; a
+// staging directory set outside it is not on that claim, so staging is then
+// treated as per-pod, with one warning (round 4, L-3).
+func archiveStagingShared() bool {
+	staging := strings.TrimSpace(os.Getenv("APEXLOAD_ARCHIVE_STAGING_DIR"))
+	if staging == "" {
+		return false
+	}
+	archiveDir := resolveFilesystemArchiveRoot()
+	if strings.TrimSpace(archiveDir) != "" {
+		// Symbolic links are resolved through the longest existing prefix of
+		// each path, so a staging directory not yet created still compares.
+		canonicalDir, dirErr := archiveReaderCacheCanonicalRoot(archiveDir)
+		canonicalStaging, stagingErr := archiveReaderCacheCanonicalRoot(staging)
+		if dirErr == nil && stagingErr == nil {
+			if rel, err := filepath.Rel(canonicalDir, canonicalStaging); err == nil && filepath.IsLocal(rel) {
+				return true
+			}
+		}
+	}
+	archiveStagingOutsideArchiveDirWarning.Do(func() {
+		slog.Warn("APEXLOAD_ARCHIVE_STAGING_DIR is outside the archive directory; scale-out archive work treats archive staging as per-pod", "staging_dir", staging, "archive_dir", archiveDir)
+	})
+	return false
+}
+
+var archiveStagingOutsideArchiveDirWarning sync.Once
+
+// archiveCollectionRoot is the archive root this controller collects a
+// terminal row's archive in, under that root's source fence: its own slot's
+// root, except that with scale-out on and shared archive staging
+// (archiveStagingShared) the primary collects a run it adopts or adopted from
+// a worker slot in that worker slot's root. There it finds what the worker
+// verified into its collection cache and a merged source the worker
+// committed before it died (M-b), and that slot's next holder, or the
+// primary's own cleanup while the slot stays vacant, retires the copies. With
+// per-pod staging the worker's root is not on the primary's volume, and the
+// primary collects in its own root, where its own cleanup and source
+// retention find them; the run stays the primary's, so no later holder of the
+// worker slot needs files only the primary has (H1). The choice depends only
+// on configuration and on the row's adopted slot, which adoption keeps, so it
+// is the same on every pass (L1); with scale-out off it is always the
+// controller's own root, as before (L4).
+func (tr *TestRunner) archiveCollectionRoot(row *storage.TestRecord) string {
+	own := tr.runnerExecutionSlot()
+	if own != 0 || !tr.scaleOutEnabled || !archiveStagingShared() {
+		return resolveSlottedArchiveRoot(own)
+	}
+	if worker := archiveAdoptedWorkerSlot(row); worker >= 1 {
+		return resolveSlottedArchiveRoot(worker)
+	}
+	return resolveSlottedArchiveRoot(own)
+}
+
+// archiveDatabaseNow reads the database clock, or returns fallback from a
+// store without one.
+func (tr *TestRunner) archiveDatabaseNow(ctx context.Context, fallback time.Time) (time.Time, error) {
+	clock, ok := tr.testStore.(interface {
+		DatabaseNowContext(ctx context.Context) (time.Time, error)
+	})
+	if !ok || clock == nil {
+		return fallback, nil
+	}
+	var now time.Time
+	err := tr.trackDurableWrite(func() error {
+		var readErr error
+		now, readErr = clock.DatabaseNowContext(ctx)
+		return readErr
+	})
+	return now, err
 }

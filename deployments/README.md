@@ -36,19 +36,19 @@ Every directory under `deployments/k8s/` serves a distinct base, cloud/HA overla
 | `k8s/local-java-vuser` | Local overlay composing `components/java-vuser-runner` into the generator pod. |
 | `k8s/onprem` | Hardened self-managed Kubernetes base (mTLS + token gRPC, TLS ingress, PSA `restricted`, NetworkPolicies, PDBs). |
 | `k8s/onprem-ha` | Multi-replica controller HA overlay on `onprem` with selectorless `apexload-controller-active` Service, fenced EndpointSlice, and RWX import-assets PVC. |
-| `k8s/onprem-scaleout` | Multi-slot controller scale-out overlay on `onprem-ha` (3+ replicas, peer HMAC key secret mount, pod-to-pod controller NetworkPolicy, unified Ingress service routing). |
+| `k8s/onprem-scaleout` | Multi-slot controller scale-out overlay on `onprem-ha` (3+ replicas, peer HMAC key secret mount, peer TLS secret mount (`apexload-controller-peer-tls`, see `peer-tls-secret.example.yaml`), pod-to-pod controller NetworkPolicy, unified Ingress service routing). |
 | `k8s/onprem-autoscaling` | Adds the KEDA `ScaledObject` and `monitoring` Prometheus Operator resources to `onprem`. |
 | `k8s/onprem-ha-autoscaling` | Combines `onprem-ha` controller high availability with KEDA autoscaling and `monitoring`. |
 | `k8s/onprem-java-vuser` | On-premises overlay composing `components/java-vuser-runner` into the generator StatefulSet. |
 | `k8s/aks` | Production Azure AKS base (PostgreSQL, Managed Redis, Blob Storage, Key Vault workload identity, KEDA, headless DNS discovery). |
 | `k8s/aks-ha` | Multi-replica controller HA overlay on `aks` using `azurefile-csi` for RWX import assets and fenced active EndpointSlice. |
-| `k8s/aks-scaleout` | Multi-slot controller scale-out overlay on `aks-ha` (3+ replicas, peer HMAC key secret mount, pod-to-pod controller NetworkPolicy, unified Ingress service routing). |
+| `k8s/aks-scaleout` | Multi-slot controller scale-out overlay on `aks-ha` (3+ replicas, peer HMAC key secret mount, peer TLS secret mount (`apexload-controller-peer-tls`, see `peer-tls-secret.example.yaml`), pod-to-pod controller NetworkPolicy, unified Ingress service routing). |
 | `k8s/aks-prometheus` | Adds `monitoring` (`ServiceMonitor` + `PrometheusRule`) to `aks` for in-cluster kube-prometheus-stack. |
 | `k8s/aks-azure-monitor` | Switches the AKS KEDA `ScaledObject` to Azure Monitor managed Prometheus with workload-identity `TriggerAuthentication`. |
 | `k8s/aks-java-vuser` | AKS overlay composing `components/java-vuser-runner` into the generator StatefulSet. |
 | `k8s/eks` | Production Amazon EKS base (RDS PostgreSQL, ElastiCache Redis, S3, Secrets Manager + KMS via IRSA, KEDA, ALB ingress). |
 | `k8s/eks-ha` | Multi-replica controller HA overlay on `eks` using `efs-sc` for RWX import assets and fenced active EndpointSlice. |
-| `k8s/eks-scaleout` | Multi-slot controller scale-out overlay on `eks-ha` (3+ replicas, peer HMAC key secret mount, pod-to-pod controller NetworkPolicy, unified Ingress service routing). |
+| `k8s/eks-scaleout` | Multi-slot controller scale-out overlay on `eks-ha` (3+ replicas, peer HMAC key secret mount, peer TLS secret mount (`apexload-controller-peer-tls`, see `peer-tls-secret.example.yaml`), pod-to-pod controller NetworkPolicy, unified Ingress service routing). |
 | `k8s/eks-prometheus` | Adds `monitoring` (`ServiceMonitor` + `PrometheusRule`) to `eks`. |
 | `k8s/components/archive-staging` | Opt-in Kustomize component mounting a shared RWX `apexload-controller-archive-staging` PVC and isolating per-pod reader caches. |
 | `k8s/components/java-vuser-runner` | Opt-in Kustomize component adding the credential-minimized loopback Java Vuser sidecar (`legacy full_lifecycle` only). |

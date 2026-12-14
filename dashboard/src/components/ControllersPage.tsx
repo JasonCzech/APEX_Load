@@ -49,6 +49,7 @@ const CONTROLLER_STATE_LABELS: Record<string, string> = {
   accepting: 'Accepting',
   saturated: 'Saturated',
   draining: 'Draining',
+  recovering: 'Recovering',
   retiring: 'Retiring',
   standby: 'Standby',
   degraded: 'Degraded',
@@ -344,6 +345,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
     let standby = 0
     let saturated = 0
     let draining = 0
+    let recovering = 0
     let retiring = 0
     for (const inst of controllers) {
       if (inst.execution_slot === 0) primary++
@@ -351,9 +353,10 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
       else standby++
       if (inst.state === 'saturated') saturated++
       if (inst.state === 'draining') draining++
+      if (inst.state === 'recovering') recovering++
       if (inst.state === 'retiring') retiring++
     }
-    return { total: controllers.length, primary, workers, standby, saturated, draining, retiring }
+    return { total: controllers.length, primary, workers, standby, saturated, draining, recovering, retiring }
   }, [controllers])
 
   const handleDrainOrResume = useCallback(async (slot: number, resume: boolean) => {
@@ -442,7 +445,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
       <div className="settings-controllers-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
         <p className="setting-desc" style={{ margin: 0 }}>
           {data
-            ? `${summary.total} live ${summary.total === 1 ? 'controller' : 'controllers'} (${summary.primary} primary, ${summary.workers} worker, ${summary.standby} standby${summary.saturated ? `, ${summary.saturated} saturated` : ''}${summary.draining ? `, ${summary.draining} draining` : ''}${summary.retiring ? `, ${summary.retiring} retiring` : ''}) · Updated ${formatDateTime(data.generated_at)}`
+            ? `${summary.total} live ${summary.total === 1 ? 'controller' : 'controllers'} (${summary.primary} primary, ${summary.workers} worker, ${summary.standby} standby${summary.saturated ? `, ${summary.saturated} saturated` : ''}${summary.draining ? `, ${summary.draining} draining` : ''}${summary.recovering ? `, ${summary.recovering} recovering` : ''}${summary.retiring ? `, ${summary.retiring} retiring` : ''}) · Updated ${formatDateTime(data.generated_at)}`
             : 'Live controller instances, execution slots, state, and load telemetry.'}
         </p>
         <button

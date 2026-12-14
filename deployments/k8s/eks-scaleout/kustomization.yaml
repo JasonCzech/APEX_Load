@@ -74,6 +74,60 @@ patches:
             items:
               - key: peer.key
                 path: peer.key
+      # SO-36: the base runs with APEXLOAD_ENV=production, where scale-out
+      # requires TLS on the peer hop. The peer listener serves the certificate
+      # from the out-of-band Secret apexload-controller-peer-tls (tls.crt,
+      # tls.key, ca.crt; see peer-tls-secret.example.yaml); peers verify it
+      # against ca.crt under the server name below, which must be a DNS SAN
+      # of tls.crt. The public API listener keeps plain HTTP. In a service
+      # mesh that enforces mutual TLS between controller pods, replace these
+      # five env entries, the mount and the volume with
+      # APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE
+          value: /var/run/secrets/apexload-controller-peer-tls/tls.crt
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE
+          value: /var/run/secrets/apexload-controller-peer-tls/tls.key
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_CA_FILE
+          value: /var/run/secrets/apexload-controller-peer-tls/ca.crt
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_SCHEME
+          value: https
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME
+          value: apexload-controller.apexload.svc.cluster.local
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: controller-peer-tls
+          mountPath: /var/run/secrets/apexload-controller-peer-tls
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: controller-peer-tls
+          secret:
+            secretName: apexload-controller-peer-tls
+            defaultMode: 288
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+              - key: ca.crt
+                path: ca.crt
   - target:
       kind: Ingress
       name: apexload-controller

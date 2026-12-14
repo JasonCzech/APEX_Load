@@ -448,7 +448,24 @@ type TestRunner struct {
 	reconcilePendingMu          sync.Mutex
 	reconcilePendingActive      bool
 	reconcilePendingDirty       bool
-	reconcilePendingPassHook    func(pass int)
+	// promotePendingMu guards the scale-out single-flight state of
+	// promotePendingTests: one pass runs at a time and a call that arrives
+	// during it asks for one more pass.
+	promotePendingMu     sync.Mutex
+	promotePendingActive bool
+	promotePendingDirty  bool
+	// promotePendingReruns counts the goroutines that run coalesced
+	// promotion passes (launchPromotePendingReruns); server shutdown waits
+	// for them (waitPromotePendingReruns) before the store closes.
+	promotePendingReruns sync.WaitGroup
+	// reconcilePendingPassHook and promotePendingPassHook, when set (tests
+	// only, through setReconcilePendingPassHook and
+	// setPromotePendingPassHook), run at the start of every reconcile and
+	// promotion pass. They are atomic because passes run on background
+	// goroutines while a test installs or clears them.
+	reconcilePendingPassHook atomic.Pointer[func(pass int)]
+	promotePendingPassHook   atomic.Pointer[func()]
+	acquireRecoveryStepHook  func(step string) // test hook: slot-0 acquisition recovery steps, in order
 	// scriptShakeoutFingerprintKey authenticates exact executable inputs only
 	// inside this controller process. Durable evidence receives a separately
 	// disclosure-safe digest so low-entropy credentials never become a public
@@ -1108,6 +1125,10 @@ type distributedTestRuntime struct {
 	// remoteThroughputCaps is each generator's last accepted throughput-cap
 	// share by "target\x00group", so unchanged shares are not re-sent.
 	remoteThroughputCaps map[string]float64
+	// remoteArchiveRoot, set only on a collection retry's own snapshot of a
+	// terminal run, is the archive root that retry collects in
+	// (archiveCollectionRoot). Empty means this controller's slot root.
+	remoteArchiveRoot string
 	// remoteArchiveClientsByTarget retains positively stopped evacuation
 	// sources for the final archive merge. They are deliberately excluded from
 	// active topology and every mutable-control fan-out.

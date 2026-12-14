@@ -35,9 +35,11 @@ vi.mock('../hooks/api/browserRecorderBridge', () => ({
 // Capture the onMessage handler the component registers so the test can push
 // browser_replay_* events through the real reducer logic.
 let lastOnMessage: ((msg: WSMessage) => void) | undefined
-vi.mock('../hooks/useWebSocket', () => ({
-  useWebSocket: ({ onMessage }: { onMessage?: (msg: WSMessage) => void }) => {
+let lastOnResync: (() => void) | undefined
+vi.mock('../hooks/useResyncingWebSocket', () => ({
+  useResyncingWebSocket: ({ onMessage, onResync }: { onMessage?: (msg: WSMessage) => void; onResync?: () => void }) => {
     lastOnMessage = onMessage
+    lastOnResync = onResync
     return { connectionState: 'open' }
   },
 }))
@@ -51,6 +53,7 @@ describe('BrowserReplayProgress', () => {
     document.body.appendChild(container)
     root = createRoot(container)
     lastOnMessage = undefined
+    lastOnResync = undefined
     requestMock.mockImplementation(async (path: string) => ({
       session: {
         id: decodeURIComponent(path.split('/').pop() || ''),
@@ -81,6 +84,17 @@ describe('BrowserReplayProgress', () => {
   async function send(msg: WSMessage) {
     await act(async () => { lastOnMessage?.(msg) })
   }
+
+  it('polls the replay session again at once when the socket reports lost events', async () => {
+    await act(async () => {
+      root.render(<BrowserReplayProgress replaySessionId="rep-1" />)
+    })
+    expect(requestMock).toHaveBeenCalledTimes(1)
+    expect(lastOnResync).toBeTypeOf('function')
+    await act(async () => { lastOnResync?.() })
+    expect(requestMock).toHaveBeenCalledTimes(2)
+    expect(requestMock).toHaveBeenLastCalledWith('/browser-replay/sessions/rep-1', expect.anything())
+  })
 
   it('renders per-step pass/fail and ignores other replay sessions', async () => {
     await act(async () => {

@@ -30,6 +30,11 @@ x-controller: &controller
     APEXLOAD_CONTROLLER_STANDBYS: ${HALAB_STANDBYS:-1}
     APEXLOAD_CONTROLLER_PEER_KEY_FILE: ${HALAB_PEER_KEY_MOUNT:-/run/secrets/peer_key}
     APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT: ${HALAB_PEER_HEADER_TIMEOUT:-4s}
+    # Scale-out opt-out of the dedicated peer port (default :8090): the peer
+    # hop stays on the API port, which is what the peer-N toxiproxy links
+    # forward to and what the observer's unauthenticated /internal/ probe
+    # (invariant I3, expects 401/403) reaches. Ignored with scale-out off.
+    APEXLOAD_CONTROLLER_PEER_ADDR: api
     # Empty = the default identity (<hostname>/<random>). Set only by the shared-identity scenario.
     APEXLOAD_CONTROLLER_ID: ${HALAB_CONTROLLER_ID-}
     APEXLOAD_STORE: postgres
@@ -53,6 +58,10 @@ x-controller: &controller
     # One archive root shared by every controller: the lab's stand-in for the
     # shared object store / ReadWriteMany staging volume of the HA contract.
     APEXLOAD_ARCHIVE_DIR: /data/archives
+    # Declares that staging is shared, as the Helm chart does with
+    # archiveStaging.persistence.enabled (same path relative to the archive
+    # dir; it is also the default staging dir of object backends).
+    APEXLOAD_ARCHIVE_STAGING_DIR: /data/archives/_object_staging
     APEXLOAD_EXPORT_DIR: /data/exports
     APEXLOAD_ARCHIVE_READER_CACHE_DIR: /tmp/apexload-archive-read-cache
     # Makes the admitted leader export fleet demand (the KEDA signal) on /metrics.

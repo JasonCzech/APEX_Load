@@ -223,6 +223,15 @@ func (o *sqliteStoreOverlay) AdoptPodCapacity(a0 []storage.PodCapacityReservatio
 	return o.base().AdoptPodCapacity(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) AdoptWorkerArchiveRunIfLeaseHeld(a0 string, a1 string, a2 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		AdoptWorkerArchiveRunIfLeaseHeld(string, string, string) (bool, bool, error)
+	}); ok {
+		return fake.AdoptWorkerArchiveRunIfLeaseHeld(a0, a1, a2)
+	}
+	return o.base().AdoptWorkerArchiveRunIfLeaseHeld(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) AdvanceTestExecutionGenerationIfLeaseTermHeld(a0 string, a1 string, a2 string, a3 uint64) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		AdvanceTestExecutionGenerationIfLeaseTermHeld(string, string, string, uint64) (bool, error)
@@ -435,6 +444,15 @@ func (o *sqliteStoreOverlay) BackendInfo() storage.StoreBackendInfo {
 		return fake.BackendInfo()
 	}
 	return o.base().BackendInfo()
+}
+
+func (o *sqliteStoreOverlay) BackfillSlotZeroQuotaReservationsIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 map[string]int) (bool, int, error) {
+	if fake, ok := o.fake.(interface {
+		BackfillSlotZeroQuotaReservationsIfLeaseHeld(context.Context, string, uint64, map[string]int) (bool, int, error)
+	}); ok {
+		return fake.BackfillSlotZeroQuotaReservationsIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().BackfillSlotZeroQuotaReservationsIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) BeginAnalysisUploadWriter(a0 context.Context, a1 storage.AnalysisUploadRequest) (*storage.AnalysisUploadWriter, error) {
@@ -2176,6 +2194,15 @@ func (o *sqliteStoreOverlay) DataPoolRowsRevision(a0 string) (string, int, error
 		return fake.DataPoolRowsRevision(a0)
 	}
 	return o.base().DataPoolRowsRevision(a0)
+}
+
+func (o *sqliteStoreOverlay) DatabaseNowContext(a0 context.Context) (time.Time, error) {
+	if fake, ok := o.fake.(interface {
+		DatabaseNowContext(context.Context) (time.Time, error)
+	}); ok {
+		return fake.DatabaseNowContext(a0)
+	}
+	return o.base().DatabaseNowContext(a0)
 }
 
 func (o *sqliteStoreOverlay) DatabasePoolStats() storage.DatabasePoolStats {
@@ -6902,6 +6929,15 @@ func (o *sqliteStoreOverlay) PrepareArchiveFinalizationManifestIfToken(a0 string
 	return o.base().PrepareArchiveFinalizationManifestIfToken(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld(a0 string, a1 string, a2 *storage.RunArchiveRecord, a3 string, a4 string, a5 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld(string, string, *storage.RunArchiveRecord, string, string, string) (bool, bool, error)
+	}); ok {
+		return fake.PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) PrepareRunArchiveCollection(a0 string, a1 string, a2 time.Time, a3 map[string]string, a4 string, a5 string) (*storage.RunArchiveCollectionIntent, bool, error) {
 	if fake, ok := o.fake.(interface {
 		PrepareRunArchiveCollection(string, string, time.Time, map[string]string, string, string) (*storage.RunArchiveCollectionIntent, bool, error)
@@ -7617,6 +7653,15 @@ func (o *sqliteStoreOverlay) ResetAcceptedRunEvidenceReceipts(a0 string, a1 uint
 		return fake.ResetAcceptedRunEvidenceReceipts(a0, a1)
 	}
 	return o.base().ResetAcceptedRunEvidenceReceipts(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ResetAcceptedRunEvidenceReceiptsIfLeaseHeld(a0 string, a1 uint64, a2 string, a3 string) (bool, int64, error) {
+	if fake, ok := o.fake.(interface {
+		ResetAcceptedRunEvidenceReceiptsIfLeaseHeld(string, uint64, string, string) (bool, int64, error)
+	}); ok {
+		return fake.ResetAcceptedRunEvidenceReceiptsIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().ResetAcceptedRunEvidenceReceiptsIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) ResetUnboundIntendedSlotsContext(a0 context.Context) error {
@@ -9279,6 +9324,15 @@ func (o *sqliteStoreOverlay) UpdateArchiveFinalizationRecordIfToken(a0 string, a
 	return o.base().UpdateArchiveFinalizationRecordIfToken(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld(a0 string, a1 string, a2 *storage.RunArchiveRecord, a3 string, a4 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld(string, string, *storage.RunArchiveRecord, string, string) (bool, bool, error)
+	}); ok {
+		return fake.UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(a0 *storage.CapacityInstanceIntent, a1 time.Time, a2 string, a3 string, a4 string, a5 string, a6 uint64) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(*storage.CapacityInstanceIntent, time.Time, string, string, string, string, uint64) (bool, error)
@@ -10342,6 +10396,15 @@ func (o *sqliteStoreOverlay) VoidTestStartGrantIfLeaseHeld(a0 context.Context, a
 		return fake.VoidTestStartGrantIfLeaseHeld(a0, a1, a2, a3, a4, a5)
 	}
 	return o.base().VoidTestStartGrantIfLeaseHeld(a0, a1, a2, a3, a4, a5)
+}
+
+func (o *sqliteStoreOverlay) WorkerSlotHasNonTerminalRunsContext(a0 context.Context, a1 int) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		WorkerSlotHasNonTerminalRunsContext(context.Context, int) (bool, error)
+	}); ok {
+		return fake.WorkerSlotHasNonTerminalRunsContext(a0, a1)
+	}
+	return o.base().WorkerSlotHasNonTerminalRunsContext(a0, a1)
 }
 
 // storeInterfaceOverlay presents a fake that holds a storage.Store in its Store field

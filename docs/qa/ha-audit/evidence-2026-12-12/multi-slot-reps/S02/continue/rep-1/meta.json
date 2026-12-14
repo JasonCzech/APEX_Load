@@ -1,0 +1,68 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 0
+ },
+ "extra_tests": [
+  "c3b0dec0-29d1-48a4-8775-0245b6e7781b"
+ ],
+ "finished_utc": "2026-12-12T14:50:36.929+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 80,
+  "fault_at": 12,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 4984,
+   "received": 4984
+  },
+  "quota_during_concurrent": {
+   "body": "{'message': 'waiting for a global test slot (2 max concurrent tests)', 'pending_reason': 'waiting for a global test slot (2 max concurrent tests)', 'status': 'pending', 'test': {'id': '4b6f76da-d9a4-4",
+   "http": 200,
+   "status": "pending",
+   "test_status": "PENDING"
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S02",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T14:48:46.539+00:00",
+ "t0": 1797086938.207226,
+ "test_id": "4725ca48-2c03-4019-8e83-8236e9b0f89e",
+ "title": "Scale-out 2 slots: SIGKILL primary; worker finishes & new primary mirrors/counts quota",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

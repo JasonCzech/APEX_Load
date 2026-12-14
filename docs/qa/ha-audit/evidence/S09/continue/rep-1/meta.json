@@ -22,23 +22,23 @@
   "watched_slot": 0
  },
  "extra_tests": [
-  "f722291f-c7c3-40c4-a41f-407a705e16cf",
-  "491a9d9c-22ba-4b90-aa75-0a8bff40ead5"
+  "388111dd-9687-4ccb-9c44-000b7aa100de",
+  "10c4e84d-ce9a-4cff-bb33-e71eabd4f212"
  ],
- "finished_utc": "2026-12-06T23:34:23.598+00:00",
+ "finished_utc": "2026-12-12T02:47:35.330+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T23:20:18.635749419Z",
-   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
-   "tag": "apexload-halab-controller:1743cd489"
+   "created": "2026-12-12T02:36:20.177477592Z",
+   "id": "sha256:ba15f934953072e5a637963870607b3c40ae52a7cd62645f35750be6017568c7",
+   "tag": "apexload-halab-controller:09e66c960"
   },
   "generator": {
-   "created": "2026-12-06T23:20:59.405494341Z",
-   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
-   "tag": "apexload-halab-generator:1743cd489"
+   "created": "2026-12-12T02:36:50.365147258Z",
+   "id": "sha256:3b0af2c53e38e661dfa06070b1a2d735c37bbf6f941dd354a9763baa39e92369",
+   "tag": "apexload-halab-generator:09e66c960"
   }
  },
- "instance": 2,
+ "instance": 1,
  "load": {
   "duration": 85,
   "fault_at": 15,
@@ -52,9 +52,9 @@
    "received": 3978
   },
   "s09_slot_tests": {
-   "0": "d537db89-5738-4de9-818f-65cd33accaee",
-   "1": "f722291f-c7c3-40c4-a41f-407a705e16cf",
-   "2": "491a9d9c-22ba-4b90-aa75-0a8bff40ead5"
+   "0": "42267749-5261-4310-bfac-d6e620b29d36",
+   "1": "388111dd-9687-4ccb-9c44-000b7aa100de",
+   "2": "10c4e84d-ce9a-4cff-bb33-e71eabd4f212"
   }
  },
  "policy": "continue",
@@ -63,11 +63,11 @@
  "runner_error": "",
  "scenario": "S09",
  "seed": 20261127,
- "started_utc": "2026-12-06T23:32:25.738+00:00",
- "t0": 1796599958.922061,
- "test_id": "d537db89-5738-4de9-818f-65cd33accaee",
+ "started_utc": "2026-12-12T02:45:38.643+00:00",
+ "t0": 1797043551.109785,
+ "test_id": "42267749-5261-4310-bfac-d6e620b29d36",
  "title": "Rolling restart across 3 active slots + 1 standby with continue-policy runs",
- "tooling_commit": "1743cd489",
+ "tooling_commit": "6d082093b",
  "tooling_dirty": false,
- "tooling_sha256": "34a1c61c7badb243"
+ "tooling_sha256": "b85a42c36ea79300"
 }
