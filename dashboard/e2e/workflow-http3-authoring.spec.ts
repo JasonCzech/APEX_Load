@@ -77,7 +77,8 @@ test('HTTP/3 authoring: QUIC settings, field validation, capability note and the
     const runtime = await openConnectionSettings(page)
 
     // Exact HTTP/3: the capability note follows what this controller reports.
-    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^HTTP version$/ }) }).locator('select').selectOption('3')
+    // The HTTP version select sits beside its help tip, outside a <label>, so it is found by its accessible name.
+    await runtime.getByRole('combobox', { name: 'HTTP version', exact: true }).selectOption('3')
     await expect(runtime.locator('.http3-execution-note')).toContainText(capabilities.http_runtime.http3.exact ? 'enabled on this controller' : 'not enabled on this installation')
     const quic = runtime.getByRole('group', { name: 'QUIC (HTTP/3)' })
     await expect(quic).toBeVisible()

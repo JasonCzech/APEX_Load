@@ -1031,6 +1031,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       : 'scripts'
   ))
   const [maxVisitedWizardIndex, setMaxVisitedWizardIndex] = useState(0)
+  // The step a link (or a reload of one) opened a blank builder at. Reaching
+  // it was the link's doing, not the author's: only steps visited past it
+  // count as progress, so a reload at Review with nothing entered is not
+  // unsaved work.
+  const [linkedWizardIndex, setLinkedWizardIndex] = useState(() => (
+    initialView === 'builder' && !initialScenarioId && !initialScenarioDraftId && initialScenarioStep
+      ? Math.max(0, scenarioWizardSteps.findIndex(step => step.id === initialScenarioStep))
+      : 0
+  ))
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
   const navigationRunner = useNavigationGuardRunner()
   const { runGuarded } = navigationRunner
@@ -1530,6 +1539,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setWizardStep(initialBareStepIndex >= 0 && initialBareBuilderStep ? initialBareBuilderStep : 'scripts')
     if (initialBareBuilderStep) chooseRunSettingsTab(routedRunSettingsTab(currentRouteTargetRef.current))
     setMaxVisitedWizardIndex(initialBareStepIndex >= 0 ? initialBareStepIndex : 0)
+    setLinkedWizardIndex(initialBareStepIndex >= 0 ? initialBareStepIndex : 0)
     setPlanSeedScenarioId(null)
   }, [activeProjectId, chooseRunSettingsTab, resetSharedBuilderState])
   const formGroups = useMemo(
@@ -2557,6 +2567,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     resetSharedBuilderState()
     setWizardStep('scripts')
     setMaxVisitedWizardIndex(0)
+    setLinkedWizardIndex(0)
   }, [resetSharedBuilderState])
 
   const openCreate = useCallback(() => {
@@ -5105,7 +5116,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const currentWizardIndex = scenarioWizardSteps.findIndex(step => step.id === wizardStep)
   const scenarioReleaseChanged = effectiveScenarioReleaseId !== scenarioReleaseLoadedRef.current
   const hasPendingFormDiff = formJsonPending && form !== cleanFormRef.current
-  const hasNewScenarioProgress = hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex }) || Boolean(effectiveScenarioReleaseId)
+  const authoredVisitedWizardIndex = maxVisitedWizardIndex > linkedWizardIndex ? maxVisitedWizardIndex : 0
+  const hasNewScenarioProgress = hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex: authoredVisitedWizardIndex }) || Boolean(effectiveScenarioReleaseId)
   const hasUnsavedFormEdits = editingId
     ? Boolean(editingBaselineFormRef.current) && (
       hasPendingFormDiff
@@ -6036,7 +6048,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const pendingScenarioDraft = showForm && editingId && !projectDraftRef.current ? projectDrafts.find(draft => draft.scenario_id === editingId) : undefined
   // Only offer "Start over" for a new build (not an edit) once there's progress to discard.
   const builderHasProgress = !editingId && (
-    hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex })
+    hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex: authoredVisitedWizardIndex })
     || Boolean(effectiveScenarioReleaseId)
   )
 

@@ -60,28 +60,24 @@ test('a script links a data pool for a name it reads, and Test data and the scen
   await expect(deleting.getByRole('button', { name: 'Delete data pool', exact: true })).toBeDisabled()
   await deleting.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-  // Another data pool a scenario can bind in the link's place.
-  const other = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Other accounts', columns: ['customer_id', 'tier'] } })))
-  await json(await request.post(`/api/v1/data-pools/${other}/rows`, { data: { data: { customer_id: 'C-900', tier: 'silver' } } }))
-
   // A scenario that runs the script shows the link as the script's own data.
+  // The Data step is a read-only review (a scenario no longer rebinds a data
+  // name; a plan entry or a run can): the link is listed as a data pool with
+  // its rows and who reads it.
   await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Linked customers run', duration: '1m', groups: [{ name: 'Accounts', script_id: scriptId, vusers: 1 }] } }))
   await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
   await page.reload()
   await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Linked customers run' }), 'Linked customers run')
   await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Data/ }).click()
-  const needs = page.getByRole('region', { name: 'Inputs' })
-  await expect(needs).toContainText('From the script: data pool · Customer accounts')
-  await expect(needs.getByRole('button', { name: 'Override customers', exact: true })).toBeVisible()
-  await expect(needs).not.toContainText('Overrides script data')
-
-  // Overriding the link with another data pool says it replaces the script's data pool.
-  await needs.getByRole('button', { name: 'Override customers', exact: true }).click()
-  await page.getByRole('combobox', { name: 'Data pool', exact: true }).selectOption(other)
-  const customersRow = needs.getByRole('row').filter({ has: page.locator('td[data-label="Alias"] code', { hasText: /^customers$/ }) })
-  await expect(customersRow).toContainText("Overrides the script's data pool")
-  await expect(customersRow).not.toContainText('Overrides script data')
-  await expect(customersRow).toContainText('Data pool · Other accounts')
+  const review = page.getByRole('region', { name: 'Test data review', exact: true })
+  await expect(page.getByRole('button', { name: 'Add data binding', exact: true })).toHaveCount(0)
+  const customers = review.locator('.scenario-data-row').filter({ has: page.locator('.scenario-data-row-name', { hasText: /^customers$/ }) })
+  await expect(customers).toHaveCount(1)
+  await expect(customers.locator(':scope > summary')).toContainText('Data pool')
+  await expect(customers.locator(':scope > summary')).toContainText('Customer accounts · 2 rows')
+  await customers.locator(':scope > summary').click()
+  await expect(customers).toContainText('Accounts → script Linked customers')
+  await expect(customers.getByRole('button', { name: 'Edit in Test data: customers', exact: true })).toBeVisible()
 })
 
 test('a data pool is linked as a new dataset from the Datasets list', async ({ page }) => {
