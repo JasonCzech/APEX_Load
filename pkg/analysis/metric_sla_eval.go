@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
 )
 
 // MetricSLAWindow returns the interval an SLA judges within a run's load
@@ -357,7 +359,7 @@ func GroupMetricSLAProviderSeries(sla MetricSLA, points []MetricPoint, packOf fu
 		}
 		identity, _ := json.Marshal(providerIdentityOf(p.Provider)) // unambiguous, unlike %v
 		key := fmt.Sprintf("%d:%s%s%s", len(p.Source), p.Source, sortedDimensionKey(p.Dimensions), identity)
-		if p.Provider.Name == "prometheus" {
+		if p.Provider.Name == monitorprovider.ProviderPrometheus {
 			key += "\x00" + p.Provider.QueryID + "\x00" + p.Provider.EntityIDs["series"]
 		}
 		i, ok := index[key]
@@ -408,7 +410,7 @@ func JudgeMetricSLAProviderSeries(sla MetricSLA, series MetricSLAProviderSeries,
 	if len(series.Dimensions) > 0 {
 		rule.Dimensions = maps.Clone(series.Dimensions)
 	}
-	if len(series.Points) > 0 && series.Points[0].Provider != nil && series.Points[0].Provider.Name == "prometheus" {
+	if len(series.Points) > 0 && series.Points[0].Provider != nil && series.Points[0].Provider.Name == monitorprovider.ProviderPrometheus {
 		rule.QueryID = series.Points[0].Provider.QueryID
 	}
 	evaluated := EvaluateMonitorRule(rule, series.Points, start, end)

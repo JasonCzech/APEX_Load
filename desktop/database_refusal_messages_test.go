@@ -158,6 +158,9 @@ func TestGetAPIOriginDuringStartFreshWaitsForTheNewStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	lifecycle := newDesktopControllerLifecycle()
+	// This starts a real controller (fresh database and migrations); under the
+	// full parallel suite that takes longer than the 10 s product default.
+	lifecycle.apiReadyWait = time.Minute
 	lifecycle.recordStartupRefusal(&storage.SchemaRefusalError{Cause: storage.SchemaRefusalPreBaseline}, db)
 	lifecycle.retrySetup = desktopControllerSetup{Capability: "cap", RecorderProxyToken: strings.Repeat("t", 40)}
 	lifecycle.publishInitialisation() // the refused start published its channel
