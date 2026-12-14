@@ -106,7 +106,7 @@ func TestMergeMovesStagedHAROutOfTheLeaseUnderTheCapacityLock(t *testing.T) {
 // then see the "replacement" as the original.
 func replaceFileWithNewIdentity(t *testing.T, path string, content []byte) {
 	t.Helper()
-	original, err := os.Lstat(path)
+	original, err := lstatIdentity(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,5 +123,37 @@ func replaceFileWithNewIdentity(t *testing.T, path string, content []byte) {
 	}
 	if os.SameFile(original, replaced) {
 		t.Fatalf("replacement of %s kept its file identity", path)
+	}
+}
+
+// A recorded identity is read when recorded. On Windows os.Lstat would read it
+// at the first comparison, from whatever replaced the file by then, and the
+// lease could not tell its directory or reservation from a replacement.
+func TestLstatIdentityDoesNotMatchALaterReplacement(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "marker")
+	if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := lstatIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := path + ".replacement"
+	if err := os.WriteFile(replacement, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(recorded, current) {
+		t.Fatal("a recorded identity matched the file that replaced it")
+	}
+	if _, err := lstatIdentity(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("a missing path has no identity")
 	}
 }
