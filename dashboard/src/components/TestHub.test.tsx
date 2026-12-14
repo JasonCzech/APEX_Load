@@ -7705,6 +7705,12 @@ describe('TestHub', () => {
     ))
     await flushPromises()
     expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    // Run settings renders the most editors: none may count as work on mount.
+    await clickButton('Leave builder via guard')
+    await flushPromises()
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).not.toContain('Scenario builder has unsaved changes')
+    proceed.mockClear()
     // Nothing picked or named yet: only a run setting changes.
     const vusers = findControlByLabel<HTMLInputElement>(container, 'VUsers', 'input[type="number"]')
     expect(vusers).toBeTruthy()
