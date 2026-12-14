@@ -1637,7 +1637,7 @@ class ScenarioJudgingTest(unittest.TestCase):
     def test_s16_phase2_accepts_failed_only_for_the_known_cause_without_running_or_load(self):
         outcome, problem = self.sc._s16_phase2_outcome("FAILED", 0, {}, self.NOT_RESUMED)
         self.assertEqual(problem, "")
-        self.assertIn("pending a product decision", outcome)
+        self.assertIn("owner decision", outcome)
         outcome, problem = self.sc._s16_phase2_outcome("FAILED", 0, {"10.231.0.23": 0}, self.NOT_RESUMED)
         self.assertEqual(problem, "")
 

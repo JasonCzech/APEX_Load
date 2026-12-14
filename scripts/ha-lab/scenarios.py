@@ -3441,10 +3441,10 @@ def _s16_phase2_outcome(final_status: str, running_episodes: int, load: dict | N
     """Judge S16 phase 2's ending: (outcome, problem), where problem is "" for an allowed ending.
 
     Section 12 row 16 allows a test that starts once (from its slot, stamped, or from the queue,
-    unstamped, after a retry). FAILED is none of these; today the product fails an in-window run
-    interrupted between its first commit and dispatch ("could not be resumed"), and that ending is
-    accepted only with that cause, without having run, and with no load measured at the target
-    (pending a product decision). Every other ending is a problem."""
+    unstamped, after a retry), or, by the owner's decision of 2026-12-13, ends FAILED when its
+    worker died between the first commit and dispatch ("could not be resumed"), as on a single
+    HA controller. FAILED is accepted only with that cause, without having run, and with no load
+    measured at the target. Every other ending is a problem."""
     if final_status in ("COMPLETE", "COMPLETED"):
         if running_episodes == 1:
             return "started_once", ""
@@ -3458,9 +3458,9 @@ def _s16_phase2_outcome(final_status: str, running_episodes: int, load: dict | N
             return "not_allowed", f"FAILED without running, yet the target received load: {load}"
         if S16_NOT_RESUMED_CAUSE not in (error or ""):
             return "not_allowed", f"FAILED for another cause than {S16_NOT_RESUMED_CAUSE!r}: {(error or '')[:200]!r}"
-        return "failed_not_resumed (accepted pending a product decision)", ""
+        return "failed_not_resumed (accepted: owner decision 2026-12-13)", ""
     return "not_allowed", (f"ended {final_status or 'without a terminal status'}; allowed: started once, "
-                           f"or FAILED ({S16_NOT_RESUMED_CAUSE!r}) without running or load, pending a product decision")
+                           f"or FAILED ({S16_NOT_RESUMED_CAUSE!r}) without running or load")
 
 
 def s16_kill_at_grant_boundary(run) -> None:
@@ -3596,7 +3596,7 @@ def s16_kill_at_grant_boundary(run) -> None:
             run.failures.append(f"s16 phase2 ended {final2} without running, yet the target received load: {load2}")
     error2 = halab.psql(f"SELECT COALESCE(error, '') FROM tests WHERE id = '{t2_id}'").strip()
     run.notes["s16_phase2_error"] = error2[:300]
-    run.notes["s16_phase2_outcome_decision"] = "pending"
+    run.notes["s16_phase2_outcome_decision"] = "accept_failed (owner, 2026-12-13)"
     phase2_outcome, phase2_problem = _s16_phase2_outcome(final2, watch2.episodes, load2, error2)
     run.notes["s16_phase2_outcome"] = phase2_outcome
     if phase2_problem:
@@ -3624,7 +3624,7 @@ def s16_kill_at_grant_boundary(run) -> None:
 
 register(Scenario(
     "S16", "Worker SIGKILL around start grant: single start execution, no duplicate run "
-           "(phase 2: FAILED accepted, pending a product decision)",
+           "(phase 2: FAILED accepted by owner decision)",
     s16_kill_at_grant_boundary, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
     prepare=prepare_scaleout(max_slots=2, controllers=3),
     load={"duration": 45, "fault_at": 1, "quiet": 5},
