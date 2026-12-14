@@ -1,0 +1,601 @@
+{
+ "environment": {
+  "docker_vm": "Docker Desktop, 8 CPU, 16 GiB",
+  "keda_chart": "2.21.0 sha256 a7da56bf41a33dad9d2fc82a6fdecee552fff947d80bf1e1dbcf4db0f9e26dee",
+  "kind": "v0.33.0 (sha256-verified binary)",
+  "node_image": "kindest/node@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5 (v1.36.1)",
+  "nodes": "1 control-plane + 2 workers"
+ },
+ "expect": {
+  "autoscaling": true,
+  "max_slots": 2,
+  "q2_hold_min_s": 30,
+  "removal_bound_s": 150,
+  "retake_watch_s": 30,
+  "scaleout": true,
+  "standbys": 1,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [
+  "d4d0d5d0-2363-41bd-b355-5cc19d233b58"
+ ],
+ "finished_utc": "2026-12-14T05:58:38.438+00:00",
+ "images_under_test": {
+  "controller": {
+   "binary_embeds_commit": "fe12bdc7b967a330840e073b675c34cc91365400",
+   "binary_path": "/usr/local/bin/app",
+   "created": "2026-12-14T05:01:28.121918085Z",
+   "id": "sha256:92ad9ae76661680c510fcb9e917b8b88328e54a65ba361e58c96b33375da7e85",
+   "label_commit": "fe12bdc7b967a330840e073b675c34cc91365400",
+   "reference": "docker.io/library/apexload-so-controller@sha256:92ad9ae76661680c510fcb9e917b8b88328e54a65ba361e58c96b33375da7e85",
+   "tag": "docker.io/library/apexload-so-controller:fe12bdc7b"
+  },
+  "generator": {
+   "binary_embeds_commit": "fe12bdc7b967a330840e073b675c34cc91365400",
+   "binary_path": "/usr/local/bin/app",
+   "created": "2026-12-14T05:01:32.951330087Z",
+   "id": "sha256:607a5395a09be9f0a486c620ed852898b6623f916578ceabae6f84ef44f2ca3e",
+   "label_commit": "fe12bdc7b967a330840e073b675c34cc91365400",
+   "reference": "docker.io/library/apexload-so-generator@sha256:607a5395a09be9f0a486c620ed852898b6623f916578ceabae6f84ef44f2ca3e",
+   "tag": "docker.io/library/apexload-so-generator:fe12bdc7b"
+  }
+ },
+ "instance": 1,
+ "lab_changes": [
+  "application base deployments/k8s/onprem-scaleout instead of onprem-ha",
+  "controller ScaledObject and pod RBAC verbs rendered from the Helm chart (controller.scaleOut.autoscaling.enabled=true, maxSlots=2, standbys=1)",
+  "APEXLOAD_CONTROLLER_AUTOSCALING=true",
+  "peer TLS: private controller certificate, server name apexload-controller.apexload-fault.svc",
+  "slot-1 generators: harness sizing, private CA, storage class standard, worker nodes",
+  "slot-1 generator ScaledObject from deployments/k8s/aks-scaleout (lab Prometheus, min = max = 2), so KEDA owns both slots' fleets",
+  "controller pod anti-affinity preferred (3 controllers, 2 worker nodes)",
+  "controller readinessGates lab.apexload.io/ready held True by the harness gatekeeper unless a scenario holds a pod not ready",
+  "thin lab images: controller/generator binaries cross-compiled (CGO off, no analytics_duckdb, no Chromium) from the branch commit on alpine:3.24"
+ ],
+ "load": {
+  "busy_duration": 360,
+  "drain_after_s": 15,
+  "drained_duration": 75,
+  "groups": 2,
+  "not_ready_hold_s": 45,
+  "vusers": 4
+ },
+ "not_covered": [
+  "Q2's zero-Pending-pods branch: the lab uses preferred (not required) pod anti-affinity, so no controller pod is ever Pending and only the all-other-pods-Ready branch of retiringPodReadyToTerminateQ2 is exercised",
+  "automatic scale-in from sustained low load: S08's drain is manual (POST /system/controllers/slots/1/drain) and scale_in_cooldown_seconds is 3600",
+  "production Dockerfile images: the controller and generator are thin lab images (cross-compiled binaries on alpine), not the shipped Dockerfile builds",
+  "the not-ready primary is produced by a lab readiness gate (lab.apexload.io/ready), not by a real controller fault"
+ ],
+ "notes": {
+  "controller_version": {
+   "build_time": "2026-12-14T05:00:41Z",
+   "commit": "fe12bdc",
+   "go_version": "go1.26.11",
+   "revision": "fe12bdc7b967a330840e073b675c34cc91365400",
+   "version": "sokind"
+  },
+  "drained_archive": {
+   "action_count": 146,
+   "completeness": "needs_review",
+   "csv_bytes": 61909,
+   "expected_generators": {
+    "apexload-generator-slot-1-0": "10.244.3.43:9090",
+    "apexload-generator-slot-1-1": "10.244.1.37:9090"
+   },
+   "groups": [
+    "g1",
+    "g2"
+   ],
+   "http": 200,
+   "record_slot": 1,
+   "record_status": "COMPLETE",
+   "sources": {
+    "10.244.1.37:9090": {
+     "collected": "true",
+     "generator_id": "apexload-generator-slot-1-1",
+     "groups": [
+      "g1"
+     ]
+    },
+    "10.244.3.43:9090": {
+     "collected": "true",
+     "generator_id": "apexload-generator-slot-1-0",
+     "groups": [
+      "g2"
+     ]
+    }
+   },
+   "streamed_generators": {
+    "apexload-generator-slot-1-0": "10.244.3.43:9090",
+    "apexload-generator-slot-1-1": "10.244.1.37:9090"
+   }
+  },
+  "facts": {
+   "busy_id": "d4d0d5d0-2363-41bd-b355-5cc19d233b58",
+   "drain_at": 1797227567.4397209,
+   "drain_http": 200,
+   "drain_manual": [
+    1
+   ],
+   "drained_id": "d75626ca-1bcf-44de-936f-2e25d432ab1a",
+   "hold_min_s": 30,
+   "not_ready_from": 1797227565.8220859,
+   "not_ready_until": 1797227714.577,
+   "primary": "apexload-controller-6b45bc7cdd-jhfc8",
+   "removal_bound_s": 150,
+   "retake_watch_s": 30,
+   "slot0_generation": 1,
+   "slot1_generation": 2,
+   "slot1_holder": "apexload-controller-6b45bc7cdd-nlk8k",
+   "slot1_owner": "apexload-controller-6b45bc7cdd-nlk8k/b701a56e-8f94-40a9-a469-38ed6c13410b/25f3c8ef3375daa1/7"
+  },
+  "gate_errors": [],
+  "gate_events": [
+   {
+    "at": 1797227565.822,
+    "gate": "False",
+    "pod": "apexload-controller-6b45bc7cdd-jhfc8",
+    "uid": "9a894d34-7292-4741-aa42-26b74fd4e7b9"
+   },
+   {
+    "at": 1797227714.577,
+    "gate": "True",
+    "pod": "apexload-controller-6b45bc7cdd-jhfc8",
+    "uid": "9a894d34-7292-4741-aa42-26b74fd4e7b9"
+   }
+  ],
+  "pods_at_start": [
+   "apexload-controller-6b45bc7cdd-bf66d",
+   "apexload-controller-6b45bc7cdd-jhfc8",
+   "apexload-controller-6b45bc7cdd-nlk8k"
+  ],
+  "retiring_readiness_probes": [
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227643.689,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227649.749,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227655.766,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227661.787,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227667.822,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227673.841,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227679.867,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227685.886,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227691.909,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227697.941,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227703.952,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227709.976,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227716.082,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   },
+   {
+    "http": 503,
+    "pod": "apexload-controller-6b45bc7cdd-bf66d",
+    "reason": "retiring",
+    "t": 1797227722.124,
+    "uid": "d7a37b0d-9695-4a83-94bb-94787606e132"
+   }
+  ],
+  "settings": {
+   "max_active_metric_streams_per_slot": 1,
+   "placement_threshold": 0.25,
+   "release_hysteresis": 0.05,
+   "scale_in_cooldown_seconds": 3600,
+   "scale_out_cooldown_seconds": 0,
+   "scale_out_threshold": 0.3
+  },
+  "timeline": [
+   {
+    "busy": null,
+    "desired_slots": 2,
+    "drained": null,
+    "held": 0,
+    "hpa_desired": 3,
+    "manual": [],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [],
+    "retiring": "",
+    "slot1": "apexload-controller-6b45bc7cdd-nlk8k",
+    "slot1_pending_archives": 0,
+    "t": 1797227545.338
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 2,
+    "drained": null,
+    "held": 0,
+    "hpa_desired": 3,
+    "manual": [],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [],
+    "retiring": "",
+    "slot1": "apexload-controller-6b45bc7cdd-nlk8k",
+    "slot1_pending_archives": 0,
+    "t": 1797227547.382
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 2,
+    "drained": "RUNNING",
+    "held": 0,
+    "hpa_desired": 3,
+    "manual": [],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [],
+    "retiring": "",
+    "slot1": "apexload-controller-6b45bc7cdd-nlk8k",
+    "slot1_pending_archives": 1,
+    "t": 1797227553.694
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 2,
+    "drained": "RUNNING",
+    "held": 0,
+    "hpa_desired": 3,
+    "manual": [],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "not-ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [],
+    "retiring": "",
+    "slot1": "apexload-controller-6b45bc7cdd-nlk8k",
+    "slot1_pending_archives": 1,
+    "t": 1797227565.822
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 2,
+    "drained": "RUNNING",
+    "held": 0,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "not-ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [],
+    "retiring": "",
+    "slot1": "apexload-controller-6b45bc7cdd-nlk8k",
+    "slot1_pending_archives": 1,
+    "t": 1797227567.44
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 2,
+    "drained": "RUNNING",
+    "held": 3,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "not-ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [],
+    "retiring": "",
+    "slot1": "apexload-controller-6b45bc7cdd-nlk8k",
+    "slot1_pending_archives": 1,
+    "t": 1797227571.949
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 2,
+    "drained": "COMPLETE",
+    "held": 3,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "not-ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [],
+    "retiring": "",
+    "slot1": "apexload-controller-6b45bc7cdd-nlk8k",
+    "slot1_pending_archives": 0,
+    "t": 1797227631.637
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 0,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready",
+     "apexload-controller-6b45bc7cdd-jhfc8": "not-ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [
+     1
+    ],
+    "retiring": "",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227635.925
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 3,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "ready/retiring-cost",
+     "apexload-controller-6b45bc7cdd-jhfc8": "not-ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [
+     1
+    ],
+    "retiring": "apexload-controller-6b45bc7cdd-bf66d",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227642.188
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 3,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "not-ready/retiring-cost",
+     "apexload-controller-6b45bc7cdd-jhfc8": "not-ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [
+     1
+    ],
+    "retiring": "apexload-controller-6b45bc7cdd-bf66d",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227667.826
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 3,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "not-ready/retiring-cost",
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [
+     1
+    ],
+    "retiring": "apexload-controller-6b45bc7cdd-bf66d",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227714.577
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 2,
+    "hpa_desired": 3,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "not-ready/retiring-cost",
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 3,
+    "retired": [
+     1
+    ],
+    "retiring": "apexload-controller-6b45bc7cdd-bf66d",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227716.1
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 2,
+    "hpa_desired": 2,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-bf66d": "deleting/retiring-cost",
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 2,
+    "retired": [
+     1
+    ],
+    "retiring": "apexload-controller-6b45bc7cdd-bf66d",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227725.135
+   },
+   {
+    "busy": "RUNNING",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 0,
+    "hpa_desired": 2,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 2,
+    "retired": [
+     1
+    ],
+    "retiring": "",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227726.636
+   },
+   {
+    "busy": "COMPLETE",
+    "desired_slots": 1,
+    "drained": "COMPLETE",
+    "held": 0,
+    "hpa_desired": 2,
+    "manual": [
+     1
+    ],
+    "pods": {
+     "apexload-controller-6b45bc7cdd-jhfc8": "ready",
+     "apexload-controller-6b45bc7cdd-nlk8k": "ready"
+    },
+    "replicas": 2,
+    "retired": [
+     1
+    ],
+    "retiring": "",
+    "slot1": "",
+    "slot1_pending_archives": 0,
+    "t": 1797227914.609
+   }
+  ]
+ },
+ "policy": "continue",
+ "profile": "kind",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "S08",
+ "started_utc": "2026-12-14T05:52:25.337+00:00",
+ "t0": 1797227553.694,
+ "test_id": "d75626ca-1bcf-44de-936f-2e25d432ab1a",
+ "title": "Drain the highest slot while it runs, with the busy primary held not ready: held until empty, released, not re-taken; a standby retires (503) and scale-in removes exactly that pod (Kubernetes)",
+ "tooling_commit": "fe12bdc7b",
+ "tooling_dirty": true,
+ "tooling_identity": "The harness is identified by tooling_sha256: the SHA-256 (first 16 hex digits) of scripts/ha-lab/kind/*.py concatenated in name order. tooling_commit and tooling_dirty only describe the checkout the run came from; the harness may be committed after the run.",
+ "tooling_sha256": "46a8c66b00d180a9"
+}
