@@ -24,6 +24,8 @@ on:
       - 'pkg/convert/**'
       - 'pkg/distributed/generatorrpc/**'
       - 'scripts/ci/pkg-api-test-build-fits.sh'
+      - 'scripts/ci/go-test-api.sh'
+      - 'cmd/apitestshards/**'
       - 'scripts/test_native_worker_startup.py'
       - 'scripts/test_native_worker_startup_test.py'
       - 'scripts/package-desktop.sh'
@@ -133,7 +135,7 @@ jobs:
           go test -count=1 -v ./pkg/internal/winfs
           go test -count=1 -v ./pkg/internal/procidentity ./pkg/internal/localfs
           go test -count=1 -v -timeout 30m ./pkg/protocol/browser -run 'HAR'
-          go test -count=1 -v -timeout 30m ./pkg/api -run 'HAR|BrowserReplay'
+          scripts/ci/go-test-api.sh --run 'HAR|BrowserReplay' -count=1 -v -timeout 30m
 
       # Browser memory admission on Windows: the Playwright driver's process
       # tree is read natively (a Toolhelp snapshot, then each process's working
@@ -197,7 +199,7 @@ jobs:
           # pkg/api's test binary does not fit a 7 GB arm64 macOS runner; the
           # script says which legs run it instead.
           if scripts/ci/pkg-api-test-build-fits.sh; then
-            go test -count=1 ./pkg/api -run '^(TestWriteProtectedImportStoreErrorIsActionableAndDisclosureSafe|TestProtectedImportStoreMarkerPreservesSemanticSessionErrors|TestSharedImportWriterPreservesSemanticSessionFailureStatus|TestConfiguredProtectedImportStoreFailureNeverFallsBackToMemory|TestCrossPlatformGenericImporterBatchContractMatrix|TestSharedImportCommitPreservesJSONBodyWireBytesAcrossLegacyRoutes|TestCommitAsyncAPIImportBatchRestoresOpaqueDraftsWithEmbeddedFolderAndReplaysCompletedReceipt|TestHandleSaveEnterpriseArchiveImportRestoresAttestedCredentialInEmbeddedFolder|TestJMeterAttestedSaveRestoresCredentialUsesSelectedFolderAndReplays|TestBrunoNativeBatchInspectCommitAndIdempotentRetry|TestBrunoNativeInspectExposesSuppliedHeaderCredentialMetadata)$'
+            scripts/ci/go-test-api.sh -count=1 --run '^(TestWriteProtectedImportStoreErrorIsActionableAndDisclosureSafe|TestProtectedImportStoreMarkerPreservesSemanticSessionErrors|TestSharedImportWriterPreservesSemanticSessionFailureStatus|TestConfiguredProtectedImportStoreFailureNeverFallsBackToMemory|TestCrossPlatformGenericImporterBatchContractMatrix|TestSharedImportCommitPreservesJSONBodyWireBytesAcrossLegacyRoutes|TestCommitAsyncAPIImportBatchRestoresOpaqueDraftsWithEmbeddedFolderAndReplaysCompletedReceipt|TestHandleSaveEnterpriseArchiveImportRestoresAttestedCredentialInEmbeddedFolder|TestJMeterAttestedSaveRestoresCredentialUsesSelectedFolderAndReplays|TestBrunoNativeBatchInspectCommitAndIdempotentRetry|TestBrunoNativeInspectExposesSuppliedHeaderCredentialMetadata)$'
           elif (($? != 3)); then
             exit 1
           fi
@@ -220,7 +222,7 @@ jobs:
           # other lane for them).
           go test -count=1 -v ./pkg/internal/procidentity ./pkg/internal/localfs
           if scripts/ci/pkg-api-test-build-fits.sh; then
-            go test -timeout 30m -tags analytics_duckdb ./pkg/api -run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)'
+            scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)' -timeout 30m
           elif (($? != 3)); then
             exit 1
           fi
@@ -269,6 +271,11 @@ jobs:
           path: native-startup-*.json
           if-no-files-found: error
 
+      - name: Windows archive-download staging tests
+        if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/ci/go-test-api.sh -count=1 --run '^TestStageArchiveDownload'
+
       - name: Smoke-test Windows backend
         if: runner.os == 'Windows'
         shell: pwsh
@@ -276,8 +283,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           go test -count=1 ./pkg/internal/diskspace
           if ($LASTEXITCODE -ne 0) { throw "Windows disk-space tests failed" }
-          go test -count=1 ./pkg/api -run "^TestStageArchiveDownload"
-          if ($LASTEXITCODE -ne 0) { throw "Windows archive-download staging tests failed" }
           go test -count=1 ./pkg/distributed/generatorrpc `
             -run "^(TestGeneratorArchiveWriterEnforcesByteAndFreeSpaceBounds|TestGeneratorArchiveFreeBudgetResamplesAndReleasesReservations|TestGeneratorArchiveFinalizeEnforcesParquetQuotaAndCleansFailure)$"
           if ($LASTEXITCODE -ne 0) { throw "Windows generator archive quota tests failed" }
@@ -697,7 +702,7 @@ jobs:
           # and none on a runner too small to compile it.
           go test -timeout 30m -tags analytics_duckdb ./pkg/analysis/... -run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)'
           if scripts/ci/pkg-api-test-build-fits.sh; then
-            go test -timeout 30m -tags analytics_duckdb ./pkg/api -run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)'
+            scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)' -timeout 30m
           elif (($? != 3)); then
             exit 1
           fi
