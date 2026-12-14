@@ -179,6 +179,12 @@ vi.mock('../hooks/useWebSocket', async () => {
   }
 })
 
+// The replay socket's resync wrapper hands its options (onResync included)
+// straight to the useWebSocket mock above.
+vi.mock('../hooks/useResyncingWebSocket', async () => ({
+  useResyncingWebSocket: (await import('../hooks/useWebSocket')).useWebSocket,
+}))
+
 vi.mock('@uiw/react-codemirror', async () => {
   const { useEffect, useRef } = await import('react')
   const { apexDslSemanticHighlighting } = await import('./apexDslSemanticHighlighting')
@@ -10588,6 +10594,83 @@ describe('ScriptEditor', () => {
       debugSessionId: 'debug-session-1',
       enabled: true,
     }))
+  })
+
+  it('reconciles the debugger session at once when the replay socket reports lost events', async () => {
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      replay_session_id: 'debug-session-1',
+      debug_session_id: 'debug-session-1',
+      session: heldDebugSession('10'),
+    })
+    // A reconcile that never answers keeps the interval poll from adding calls.
+    apiMock.getScriptDebugSession.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)
+    })
+    await flushReact()
+    await act(async () => {
+      findDebuggerRunButton(container)!.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    const polls = apiMock.getScriptDebugSession.mock.calls.length
+    expect(polls).toBeGreaterThan(0)
+    const replaySocket = [...useWebSocketMock.mock.calls].reverse()
+      .map(call => call[0] as { onResync?: () => void; bridge?: unknown } | undefined)
+      .find(options => typeof options?.onResync === 'function' && !('bridge' in options))
+    expect(replaySocket).toBeTruthy()
+    await act(async () => { replaySocket!.onResync!() })
+    await flushReact()
+    expect(apiMock.getScriptDebugSession.mock.calls.length).toBe(polls + 1)
+    const calls = apiMock.getScriptDebugSession.mock.calls
+    expect(calls[calls.length - 1]?.[0]).toBe('debug-session-1')
+  })
+
+  it('polls the native browser replay at once when the replay socket reports lost events', async () => {
+    apiMock.startDraftBrowserReplaySession.mockResolvedValueOnce({
+      replay_session_id: 'native-resync-1',
+      session: {
+        id: 'native-resync-1',
+        group: 'Native Flow-browser-replay',
+        protocol: 'browser',
+        status: 'running',
+        current_event_index: 0,
+        started_at: '2026-05-14T20:00:00Z',
+        events: [],
+      },
+    })
+    // A poll that never answers keeps the 1.2 s poll timer from adding calls.
+    apiMock.getBrowserReplaySession.mockReturnValue(new Promise(() => {}))
+    const browserDraft: ScriptDefinition = {
+      name: 'Native Flow',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open storefront', type: 'navigate', target: 'https://shop.example.test' }],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={browserDraft} projectId="project-1" initialWorkspace="debug" />)
+    })
+    await flushReact()
+    const runNativeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Native browser replay"] button'))
+      .find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+    await act(async () => {
+      runNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    const polls = apiMock.getBrowserReplaySession.mock.calls.length
+    expect(polls).toBeGreaterThan(0)
+    // ScriptEditor's own replay socket (BrowserReplayProgress's also passes a bridge).
+    const replaySocket = [...useWebSocketMock.mock.calls].reverse()
+      .map(call => call[0] as { onResync?: () => void; bridge?: unknown } | undefined)
+      .find(options => typeof options?.onResync === 'function' && !('bridge' in options))
+    expect(replaySocket).toBeTruthy()
+    await act(async () => { replaySocket!.onResync!() })
+    await flushReact()
+    expect(apiMock.getBrowserReplaySession.mock.calls.length).toBe(polls + 1)
+    const calls = apiMock.getBrowserReplaySession.mock.calls
+    expect(calls[calls.length - 1]?.[0]).toBe('native-resync-1')
   })
 
   it('does not dispatch duplicate replay starts on rapid clicks', async () => {

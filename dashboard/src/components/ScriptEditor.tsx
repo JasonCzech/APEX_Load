@@ -124,6 +124,7 @@ import TopbarActionButton from './TopbarActionButton'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { useWebSocket } from '../hooks/useWebSocket'
+import { useResyncingWebSocket } from '../hooks/useResyncingWebSocket'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ensureDslActionCatalog } from './dslActionCatalog'
 import {
@@ -4846,7 +4847,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [activeReplaySessionId, replayStartPending, adoptNativeReplayEvents, finalizeNativeReplay, admitRuntimeSession, publishRuntimeAdmission, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebugBreakpoints, setDebugDetailCollapsed, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setReplayActivity, setReplayOptions, setReplayReport, setReplaying])
 
   const activeDebugStreamId = activeReplaySessionId && replaying && !replayStartPending ? activeReplaySessionId : null
-  useWebSocket({ onMessage: handleReplaySocketMessage, projectId })
+  // A resync (lost live events) restarts the replay reconcile polls at once.
+  const [replayResyncSignal, setReplayResyncSignal] = useState(0)
+  const handleReplayResync = useCallback(() => setReplayResyncSignal(n => n + 1), [])
+  useResyncingWebSocket({ onMessage: handleReplaySocketMessage, onResync: handleReplayResync, projectId })
   useWebSocket({
     debugSessionId: activeDebugStreamId ?? undefined,
     projectId,
@@ -8714,7 +8718,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     void reconcile()
     const timer = window.setInterval(reconcile, 1200)
     return () => { cancelled = true; window.clearInterval(timer) }
-  }, [activeReplaySessionId, replaying, replayStartPending, api, admitRuntimeSession, handleSessionHostLostError, invalidateRuntimeAuthority, runtimeRequest, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebuggerBottomTab, setError, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplaying])
+  }, [activeReplaySessionId, replaying, replayStartPending, api, admitRuntimeSession, handleSessionHostLostError, invalidateRuntimeAuthority, runtimeRequest, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebuggerBottomTab, setError, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplaying, replayResyncSignal])
 
   // Reconcile native browser replay sessions in ScriptEditor itself so workspace
   // switches away from Debug (which unmount BrowserReplayProgress) cannot strand
@@ -8815,7 +8819,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       cancelled = true
       if (pollTimer !== null) window.clearTimeout(pollTimer)
     }
-  }, [adoptNativeReplayEvents, api, finalizeNativeReplay, nativeReplayRunning, nativeReplaySessionId, setBrowserReplaySession, setReplayReport])
+  }, [adoptNativeReplayEvents, api, finalizeNativeReplay, nativeReplayRunning, nativeReplaySessionId, setBrowserReplaySession, setReplayReport, replayResyncSignal])
 
   const addParameter = (type = 'list') => {
     if (structuralEditBlocked()) return

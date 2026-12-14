@@ -1,0 +1,110 @@
+{
+ "expect": {
+  "allowed_open_statuses": [],
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 1,
+   "generator-3": 2
+  },
+  "healthy_keeps_lease": true,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 2
+ },
+ "extra_tests": [
+  "200c8e4b-5ed2-45ea-bfc4-e90b6106cbab",
+  "974316d0-3d31-4d9b-b97e-08d8c98ecc27"
+ ],
+ "finished_utc": "2026-12-12T15:23:36.475+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 100,
+  "fault_at": 20,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "s08f_busy_ready_after_heal": true,
+  "s08f_drain": {
+   "final_status": "COMPLETE",
+   "problems": [],
+   "released_after_end_s": 3.0,
+   "released_at": 1797088891.883,
+   "retired_after_end_s": 3.0,
+   "retired_at": 1797088891.883,
+   "samples": 120,
+   "terminal_at": 1797088888.876,
+   "watched_after_release_s": 32.1
+  },
+  "s08f_drain_response": {
+   "http": 200,
+   "manual_drain_slots": [
+    2
+   ]
+  },
+  "s08f_not_ready": {
+   "answered_503": 84,
+   "answered_503_between_drain_and_release": 59,
+   "controller": "controller-1",
+   "errors": [],
+   "fraction_503": 0.689,
+   "not_ready_checks": [
+    "metadata_store"
+   ],
+   "readiness_answers": 122,
+   "refusal_windows": 8
+  },
+  "s08f_resume_response": {
+   "http": 200,
+   "manual_drain_slots": [],
+   "retired_slots": []
+  },
+  "s08f_retaken_by": "controller-4",
+  "s08f_terms": {
+   "busy": {
+    "generation": 2,
+    "holder": "controller-1",
+    "owner": "controller-1/f5111b66-8e31-48d4-aa66-4a641110f8ea/b60394e5764f8882/2"
+   },
+   "drained": {
+    "generation": 3,
+    "holder": "controller-2",
+    "owner": "controller-2/b0874d90-0b8d-42cb-bbe3-442d9b4d260e/b792e6ba24efcbe2/3"
+   },
+   "primary": "controller-3"
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "S08F",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:19:31.461+00:00",
+ "t0": 1797088784.626909,
+ "test_id": "115718a5-9d86-40cc-9895-656584346257",
+ "title": "Drain the highest slot (fixed mode) while it runs, with a busy instance not ready: held until empty, released, not re-taken, taken again on resume (pod removal is Kubernetes-only: not tested)",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

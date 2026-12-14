@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -174,8 +175,13 @@ func (s *Server) effectiveMaxSlots() int {
 				configured = 64
 			}
 			if deployedCap >= 1 && configured > deployedCap {
+				if s.maxSlotsClampWarned.CompareAndSwap(false, true) {
+					slog.Warn("controller_scaling.max_slots exceeds the deployed scale-out maximum; clamped (SO-49)",
+						"configured_max_slots", configured, "deployed_max_slots", deployedCap)
+				}
 				return deployedCap
 			}
+			s.maxSlotsClampWarned.Store(false)
 			return configured
 		}
 	}
@@ -183,6 +189,22 @@ func (s *Server) effectiveMaxSlots() int {
 		return deployedCap
 	}
 	return 8
+}
+
+// configuredMaxSlotsClamp reports the stored controller_scaling.max_slots and
+// the deployed maximum when the stored value exceeds the deployment (for
+// example after a Helm upgrade lowered controller.scaleOut.maxSlots), so the
+// clamp effectiveMaxSlots applies is visible to operators.
+func (s *Server) configuredMaxSlotsClamp() (configured, deployed int, clamped bool) {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil {
+		return 0, 0, false
+	}
+	configured = s.runner.GetSystemSettings().ControllerScaling.MaxSlots
+	deployed = min(s.scaleOutMaxSlots, scaleOutMaxSlotsCap)
+	if configured < 1 || deployed < 1 {
+		return configured, deployed, false
+	}
+	return configured, deployed, min(configured, scaleOutMaxSlotsCap) > deployed
 }
 
 func (s *Server) effectiveStandbys() int {
@@ -249,10 +271,33 @@ type slotTargetPartition struct {
 	// visibleConfigSlots are the slots whose live controllers publish this
 	// controller's APEXLOAD_GENERATORS hash (R2-2).
 	visibleConfigSlots map[int]bool
-	conflicts          []string
+	// conflicts fail the bind: one generator that entries in force on two
+	// worker slots reach.
+	conflicts []string
+	// yieldConflicts are overlaps reported on execution readiness without
+	// failing the bind (SO-43): with slot 0 (the worker drops its entry), or
+	// between worker slots' dns:// fleets on a generator slot 0 reaches
+	// (every worker excludes it).
+	yieldConflicts []string
+	// withheld counts the generators this slot is configured with but does
+	// not use: entries dropped because slot 0 reaches them and own dns://
+	// fleet addresses another slot has.
+	withheld int
+	// unverifiedSlot0Names are slot 0's generator names this controller
+	// could not resolve now (never resolved, or only last-good addresses).
+	// A worker slot's bind with any only narrows the partition in force.
+	unverifiedSlot0Names []string
 }
 
 func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, error) {
+	return s.computeSlotTargetPartitionWith(slot, false)
+}
+
+// computeSlotTargetPartitionWith computes slot's partition. With freshSlot0
+// (a worker slot's discovery is about to add generators, R5 M1) slot 0's
+// names are looked up now instead of served from the name cache, and the
+// answers are cached for the computations that follow.
+func (s *Server) computeSlotTargetPartitionWith(slot int, freshSlot0 bool) (*slotTargetPartition, error) {
 	if s == nil {
 		return &slotTargetPartition{otherSlotAddresses: map[string]struct{}{}}, nil
 	}
@@ -367,6 +412,15 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout)
 	defer cancelResolve()
 	endpoints := s.newGeneratorEndpointKeys(resolveCtx)
+	// slot0Entries: every entry slot 0 is configured with, on a worker slot.
+	var slot0Entries []string
+	if slot != 0 {
+		slot0Entries = append(append([]string(nil), envStaticBySlot[0]...), dbStaticBySlot[0]...)
+		slot0Entries = append(slot0Entries, generatorDiscoverySpecKeys(envDiscoveryBySlot[0])...)
+		if freshSlot0 {
+			endpoints.refreshNames(slot0Entries)
+		}
+	}
 	envFresh := endpoints.expandSlotKeys(envKeySlots)
 	dbFresh := endpoints.expandSlotKeys(dbKeySlots)
 	// R2-3: an endpoint that reaches a slot only through last-good addresses
@@ -374,50 +428,182 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 	// exclusion but never raises a partition conflict (which would fail the
 	// slot's bind on every attempt).
 
-	otherSlotAddresses := make(map[string]struct{})
-	conflictSet := make(map[string]struct{})
-	recordConflict := func(key string, otherSlot int, staleOnly bool, msg string) {
-		if staleOnly {
-			slog.Warn("generator target overlap involves an address only a stale name resolution still reports; excluded but not treated as a conflict",
-				"slot", slot, "other_slot", otherSlot, "target", key)
-			return
+	// SO-43: slot 0 keeps every generator it reaches: through an explicit
+	// entry, a dns:// fleet or a name lookup, a stale (last-good) one included
+	// (a worker must never take a generator slot 0 may still be using). A
+	// worker slot drops, whole, every static entry (APEXLOAD_GENERATORS, pool
+	// or execution target) that reaches one: by its own key or by any address
+	// its name resolves to, stale ones included. Every slot computes every
+	// worker slot's drops from the same data, so they agree on which entries
+	// are in force. Worker-worker overlaps are checked on the entries in force
+	// only (an overlap through a dropped entry is moot); overlaps with slot 0
+	// are checked on every entry and only reported.
+	slot0Reaches := func(key string) bool {
+		_, inEnv := envKeySlots[key][0]
+		_, inDB := dbKeySlots[key][0]
+		return inEnv || inDB
+	}
+	entryInForce := func(owner int, entry string) bool {
+		if owner == 0 {
+			return true
 		}
-		// SO-43: When a worker slot's pool/target overlaps slot 0's configured targets,
-		// keep slot 0 operational by quarantining the error to the worker slot rather
-		// than failing Primary slot-0 recovery forever.
-		if slot == 0 && otherSlot >= 1 {
-			slog.Error("slot 0 kept generator target overlapping worker slot; conflict quarantined on worker slot",
-				"slot", slot, "other_slot", otherSlot, "target", key, "conflict", msg)
-			return
+		for _, key := range endpoints.keys(entry) {
+			if slot0Reaches(key) {
+				return false
+			}
 		}
-		conflictSet[msg] = struct{}{}
+		return true
+	}
+	inForce := func(bySlot map[int][]string) map[int][]string {
+		out := make(map[int][]string, len(bySlot))
+		for owner, entries := range bySlot {
+			for _, entry := range entries {
+				if entryInForce(owner, entry) {
+					out[owner] = append(out[owner], entry)
+				}
+			}
+		}
+		return out
+	}
+	forceEnvStaticBySlot := inForce(envStaticBySlot)
+	forceDBStaticBySlot := inForce(dbStaticBySlot)
+	forceEnvKeySlots := make(map[string]map[int]struct{})
+	forceDBKeySlots := make(map[string]map[int]struct{})
+	for owner, entries := range forceEnvStaticBySlot {
+		addGeneratorKeySlots(forceEnvKeySlots, owner, entries)
+	}
+	for owner, specs := range envDiscoveryBySlot {
+		addGeneratorKeySlots(forceEnvKeySlots, owner, generatorDiscoverySpecKeys(specs))
+	}
+	for owner, entries := range forceDBStaticBySlot {
+		addGeneratorKeySlots(forceDBKeySlots, owner, entries)
+	}
+	forceEnvFresh := endpoints.expandSlotKeys(forceEnvKeySlots)
+	forceDBFresh := endpoints.expandSlotKeys(forceDBKeySlots)
+
+	// On a worker slot, slot 0's names this controller cannot resolve now
+	// (never resolved, only last-good addresses, or only the system-resolver
+	// fallback answered, which may be partial: R6 L2): slot 0 may reach a
+	// generator this controller does not see, so the bind only narrows the
+	// partition in force and adds nothing (H1); acquire-time recovery waits
+	// for them, within its own budget (slotTargetsUnverifiedError).
+	var unverifiedSlot0Names []string
+	if slot != 0 {
+		seenNames := make(map[string]struct{})
+		for _, entry := range slot0Entries {
+			keys, current := endpoints.keysVerified(entry)
+			if current || len(keys) == 0 {
+				continue
+			}
+			if _, dup := seenNames[keys[0]]; dup {
+				continue
+			}
+			seenNames[keys[0]] = struct{}{}
+			unverifiedSlot0Names = append(unverifiedSlot0Names, keys[0])
+		}
+		sort.Strings(unverifiedSlot0Names)
 	}
 
-	// Build combined target set for `slot` and check disjointness against all other slots.
+	conflictSet := make(map[string]struct{})
+	// yieldConflictSet: overlaps with slot 0 (reported on both sides, stale
+	// ones included; the bind proceeds) and worker-worker overlaps on a
+	// generator slot 0 reaches (each worker excludes it).
+	yieldConflictSet := make(map[string]struct{})
+	var slot0Overlaps, staleWorkerOverlaps, failingOverlaps []slotTargetOverlap
+	recordConflict := func(key string, otherSlot int, staleOnly bool, msg string) {
+		overlap := slotTargetOverlap{key: key, other: otherSlot, msg: msg}
+		switch {
+		case slot == 0 || otherSlot == 0:
+			// Slot 0 still counts the worker as an owner (otherSlotOwners),
+			// so it never rotates over a generation the worker claimed before
+			// it dropped the entry (SO-55).
+			if staleOnly {
+				overlap.msg += " (through a stale name lookup)"
+			}
+			yieldConflictSet[overlap.msg] = struct{}{}
+			slot0Overlaps = append(slot0Overlaps, overlap)
+		case staleOnly:
+			// R2-3: an address only a stale lookup reports may since belong
+			// to another pod: excluded, never a failing conflict.
+			staleWorkerOverlaps = append(staleWorkerOverlaps, overlap)
+		case slot0Reaches(key):
+			// Reached through dns:// fleets (a static entry reaching it is
+			// dropped): every worker slot excludes it, so the overlap is moot.
+			yieldConflictSet[msg] = struct{}{}
+		default:
+			conflictSet[msg] = struct{}{}
+			failingOverlaps = append(failingOverlaps, overlap)
+		}
+	}
+	checkOverlaps := func(envSlots, dbSlots map[string]map[int]struct{}, envF, dbF slotKeyFreshness, withSlot func(other int) bool) {
+		for key, slots := range envSlots {
+			if _, inOwn := slots[slot]; !inOwn {
+				continue
+			}
+			for other := range slots {
+				if other != slot && withSlot(other) {
+					recordConflict(key, other, envF.staleOnly(key, slot) || envF.staleOnly(key, other), fmt.Sprintf("generator target %s is configured for both slot %d and slot %d", key, slot, other))
+				}
+			}
+		}
+		for key, slots := range dbSlots {
+			if _, inOwn := slots[slot]; inOwn {
+				for other := range slots {
+					if other != slot && withSlot(other) {
+						recordConflict(key, other, dbF.staleOnly(key, slot) || dbF.staleOnly(key, other), fmt.Sprintf("generator target %s is bound in database pools/execution targets to both slot %d and slot %d", key, slot, other))
+					}
+				}
+			}
+			for envSlot := range envSlots[key] {
+				for dbSlot := range slots {
+					if envSlot == dbSlot || (envSlot != slot && dbSlot != slot) {
+						continue
+					}
+					otherSlot := dbSlot
+					if otherSlot == slot {
+						otherSlot = envSlot
+					}
+					if withSlot(otherSlot) {
+						recordConflict(key, otherSlot, envF.staleOnly(key, envSlot) || dbF.staleOnly(key, dbSlot), fmt.Sprintf("generator target %s is configured for slot %d in APEXLOAD_GENERATORS and slot %d in pools/targets", key, envSlot, dbSlot))
+					}
+				}
+			}
+		}
+	}
+	if slot == 0 {
+		checkOverlaps(envKeySlots, dbKeySlots, envFresh, dbFresh, func(int) bool { return true })
+	} else {
+		checkOverlaps(envKeySlots, dbKeySlots, envFresh, dbFresh, func(other int) bool { return other == 0 })
+		checkOverlaps(forceEnvKeySlots, forceDBKeySlots, forceEnvFresh, forceDBFresh, func(other int) bool { return other != 0 })
+	}
+
+	// This slot's static targets: its entries in force, env first. withheld
+	// collects the generators this slot is configured with but does not use
+	// (dropped entries, and own dns:// fleet addresses excluded below).
+	withheld := make(map[string]struct{})
 	ownKeys := make(map[string]struct{})
-	ownStatic := make([]string, 0, len(envStaticBySlot[slot])+len(dbStaticBySlot[slot]))
-	appendOwnStatic := func(raw string) {
-		key := canonicalGeneratorTargetKey(raw)
+	ownStatic := make([]string, 0, len(forceEnvStaticBySlot[slot])+len(forceDBStaticBySlot[slot]))
+	for _, entry := range append(append([]string(nil), envStaticBySlot[slot]...), dbStaticBySlot[slot]...) {
+		key := canonicalGeneratorTargetKey(entry)
 		if key == "" {
-			return
+			continue
+		}
+		if !entryInForce(slot, entry) {
+			withheld[key] = struct{}{}
+			continue
 		}
 		if _, dup := ownKeys[key]; dup {
-			return
+			continue
 		}
 		ownKeys[key] = struct{}{}
-		ownStatic = append(ownStatic, raw)
+		ownStatic = append(ownStatic, entry)
 	}
-	for _, entry := range envStaticBySlot[slot] {
-		appendOwnStatic(entry)
-	}
-	for _, entry := range dbStaticBySlot[slot] {
-		appendOwnStatic(entry)
-	}
-
-	// The endpoints the own static entries resolve to. Own dns:// fleets are
+	// ownKeys: the keys of the entries in force and the endpoints they resolve
+	// to, plus this slot's dns:// fleet keys. Own dns:// fleets are
 	// deliberately not expanded: another slot's explicit member that a fleet
 	// happens to resolve to must stay on the exclusion list, so discovery
-	// never admits it (the overlap is reported as a conflict on that slot).
+	// never admits it. An address this slot reaches only through a dropped
+	// entry is not its own.
 	ownNames := make([]string, 0, len(ownKeys))
 	for key := range ownKeys {
 		ownNames = append(ownNames, key)
@@ -427,57 +613,66 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 			ownKeys[endpoint] = struct{}{}
 		}
 	}
-
-	// Add discovery keys for `slot` to ownKeys.
-	for _, spec := range envDiscoveryBySlot[slot] {
-		key := canonicalGeneratorTargetKey(generatorDiscoverySchemePrefix + net.JoinHostPort(spec.Host, spec.Port))
-		if key != "" {
-			ownKeys[key] = struct{}{}
-		}
+	for _, key := range generatorDiscoverySpecKeys(envDiscoveryBySlot[slot]) {
+		ownKeys[canonicalGeneratorTargetKey(key)] = struct{}{}
 	}
 
-	// Check env overlaps across distinct slots.
-	for key, slots := range envKeySlots {
-		if _, inOwn := slots[slot]; !inOwn {
-			if _, owned := ownKeys[key]; !owned {
-				otherSlotAddresses[key] = struct{}{}
-			}
-			continue
+	// The exclusion list. On a worker slot: every generator slot 0 reaches,
+	// before the own-key check (H1: this slot never admits it, not even
+	// through its own dns:// fleets or a stale own lookup). On every slot,
+	// unless the key is this slot's own: every address another slot lists
+	// explicitly (its dropped entries included: a dns:// fleet never admits
+	// another slot's explicit member, SO-56), and every address another
+	// slot's dns:// fleet reaches that this slot's fleets do not.
+	explicitKeySlots := make(map[string]map[int]struct{})
+	fleetKeySlots := make(map[string]map[int]struct{})
+	for _, bySlot := range []map[int][]string{envStaticBySlot, dbStaticBySlot} {
+		for owner, entries := range bySlot {
+			addGeneratorKeySlots(explicitKeySlots, owner, entries)
 		}
+	}
+	for owner, specs := range envDiscoveryBySlot {
+		addGeneratorKeySlots(fleetKeySlots, owner, generatorDiscoverySpecKeys(specs))
+	}
+	endpoints.expandSlotKeys(explicitKeySlots)
+	endpoints.expandSlotKeys(fleetKeySlots)
+	onOtherSlot := func(slots map[int]struct{}) bool {
 		for other := range slots {
 			if other != slot {
-				recordConflict(key, other, envFresh.staleOnly(key, slot) || envFresh.staleOnly(key, other), fmt.Sprintf("generator target %s is configured for both slot %d and slot %d", key, slot, other))
+				return true
 			}
 		}
+		return false
 	}
-
-	// Check DB pool/execution target overlaps across distinct slots and against any other slot's env targets.
-	for key, slots := range dbKeySlots {
-		if _, inOwn := slots[slot]; !inOwn {
-			if _, owned := ownKeys[key]; !owned {
+	otherSlotAddresses := make(map[string]struct{})
+	for _, keySlots := range []map[string]map[int]struct{}{envKeySlots, dbKeySlots} {
+		for key := range keySlots {
+			if slot != 0 && slot0Reaches(key) {
+				otherSlotAddresses[key] = struct{}{}
+				continue
+			}
+			if _, owned := ownKeys[key]; owned {
+				continue
+			}
+			_, ownFleet := fleetKeySlots[key][slot]
+			if onOtherSlot(explicitKeySlots[key]) || (!ownFleet && onOtherSlot(fleetKeySlots[key])) {
 				otherSlotAddresses[key] = struct{}{}
 			}
-		} else {
-			for other := range slots {
-				if other != slot {
-					recordConflict(key, other, dbFresh.staleOnly(key, slot) || dbFresh.staleOnly(key, other), fmt.Sprintf("generator target %s is bound in database pools/execution targets to both slot %d and slot %d", key, slot, other))
-				}
-			}
-		}
-		if envSlots := envKeySlots[key]; len(envSlots) > 0 {
-			for envSlot := range envSlots {
-				for dbSlot := range slots {
-					if envSlot != dbSlot && (envSlot == slot || dbSlot == slot) {
-						otherSlot := dbSlot
-						if otherSlot == slot {
-							otherSlot = envSlot
-						}
-						recordConflict(key, otherSlot, envFresh.staleOnly(key, envSlot) || dbFresh.staleOnly(key, dbSlot), fmt.Sprintf("generator target %s is configured for slot %d in APEXLOAD_GENERATORS and slot %d in pools/targets", key, envSlot, dbSlot))
-					}
-				}
-			}
 		}
 	}
+	for key, slots := range fleetKeySlots {
+		if _, own := slots[slot]; !own || strings.HasPrefix(key, generatorDiscoverySchemePrefix) {
+			continue
+		}
+		if _, excluded := otherSlotAddresses[key]; excluded {
+			withheld[key] = struct{}{}
+		}
+	}
+	s.logSlotTargetOverlaps(slot, slot0Overlaps, staleWorkerOverlaps, failingOverlaps, func(key string, onSlot int) (explicit, excluded bool) {
+		_, explicit = explicitKeySlots[key][onSlot]
+		_, excluded = otherSlotAddresses[key]
+		return explicit, excluded
+	})
 
 	var conflicts []string
 	if len(conflictSet) > 0 {
@@ -519,18 +714,126 @@ func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, err
 			otherSlotOwners[key] = append([]int(nil), union...)
 		}
 	}
+	var yieldConflicts []string
+	for msg := range yieldConflictSet {
+		yieldConflicts = append(yieldConflicts, msg)
+	}
+	sort.Strings(yieldConflicts)
 	for key := range otherSlotOwners {
 		sort.Ints(otherSlotOwners[key])
 	}
 	return &slotTargetPartition{
-		staticTargets:      ownStatic,
-		discoverySpecs:     envDiscoveryBySlot[slot],
-		otherSlotAddresses: otherSlotAddresses,
-		otherSlotOwners:    otherSlotOwners,
-		exclusionComplete:  !endpoints.unresolved(),
-		visibleConfigSlots: s.visibleGeneratorConfigSlots(resolveCtx, slot),
-		conflicts:          conflicts,
+		staticTargets:        ownStatic,
+		discoverySpecs:       envDiscoveryBySlot[slot],
+		otherSlotAddresses:   otherSlotAddresses,
+		otherSlotOwners:      otherSlotOwners,
+		exclusionComplete:    !endpoints.unresolved(),
+		visibleConfigSlots:   s.visibleGeneratorConfigSlots(resolveCtx, slot),
+		conflicts:            conflicts,
+		yieldConflicts:       yieldConflicts,
+		withheld:             len(withheld),
+		unverifiedSlot0Names: unverifiedSlot0Names,
 	}, nil
+}
+
+// slotTargetOverlap is one generator target overlap a partition found.
+type slotTargetOverlap struct {
+	key   string
+	other int
+	msg   string
+}
+
+// slotTargetOverlapLogEvery spaces repeated logs of one overlap: the
+// partition is computed about once a second per slot.
+var slotTargetOverlapLogEvery = time.Minute
+
+// slotTargetOverlapLog rate-limits the partition's overlap logs: an overlap
+// is logged when first seen, then at most once per slotTargetOverlapLogEvery.
+type slotTargetOverlapLog struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (l *slotTargetOverlapLog) allow(key string) bool {
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if at, seen := l.last[key]; seen && now.Sub(at) < slotTargetOverlapLogEvery {
+		return false
+	}
+	if l.last == nil {
+		l.last = make(map[string]time.Time)
+	}
+	if len(l.last) >= 4096 {
+		for k, at := range l.last {
+			if now.Sub(at) >= slotTargetOverlapLogEvery {
+				delete(l.last, k)
+			}
+		}
+	}
+	l.last[key] = now
+	return true
+}
+
+// logSlotTargetOverlaps logs a partition's overlaps (rate-limited) with the
+// advice that fits each: reach reports whether a slot lists the key
+// explicitly and whether this slot excludes it.
+func (s *Server) logSlotTargetOverlaps(slot int, slot0Overlaps, staleWorkerOverlaps, failingOverlaps []slotTargetOverlap, reach func(key string, onSlot int) (explicit, excluded bool)) {
+	logOnce := func(level slog.Level, text string, overlap slotTargetOverlap) {
+		if !s.slotTargetOverlapLog.allow(fmt.Sprintf("%d|%s|%s", slot, text, overlap.msg)) {
+			return
+		}
+		slog.Log(context.Background(), level, text, "slot", slot, "other_slot", overlap.other, "target", overlap.key, "conflict", overlap.msg)
+	}
+	for _, overlap := range slot0Overlaps {
+		var text string
+		if slot == 0 {
+			otherExplicit, _ := reach(overlap.key, overlap.other)
+			_, excludedHere := reach(overlap.key, slot)
+			switch {
+			case excludedHere:
+				text = "generator target is reached by slot 0's dns:// fleet and listed by a worker slot; the worker slot refuses it and slot 0's fleet does not admit it, so neither slot uses it: remove it from the worker slot's pool, execution target or APEXLOAD_GENERATORS entry"
+			case otherExplicit:
+				text = "generator target is configured for slot 0 and a worker slot; slot 0 keeps it and the worker slot refuses it: remove it from the worker slot's pool, execution target or APEXLOAD_GENERATORS entry"
+			default:
+				text = "generator target is configured for slot 0 and reached by a worker slot's dns:// fleet; slot 0 keeps it and the worker slot's fleet excludes it: take it out of the worker slot's dns:// service"
+			}
+		} else if ownExplicit, _ := reach(overlap.key, slot); ownExplicit {
+			text = "generator target is configured for this worker slot and reached by slot 0; this slot refuses every entry that reaches it: remove it from this slot's pool, execution target or APEXLOAD_GENERATORS entry"
+		} else {
+			text = "generator target is reached by this worker slot's dns:// fleet and by slot 0; this slot's fleet excludes it: take it out of this slot's dns:// service"
+		}
+		logOnce(slog.LevelError, text, overlap)
+	}
+	for _, overlap := range staleWorkerOverlaps {
+		logOnce(slog.LevelWarn, "generator target overlap between worker slots involves an address only a stale name lookup reports; excluded but not treated as a conflict", overlap)
+	}
+	for _, overlap := range failingOverlaps {
+		logOnce(slog.LevelError, "generator target is reached by two worker slots; both slots' generator binds fail, keeping their previous binding narrowed to the current configuration, until it is removed from one of them", overlap)
+	}
+}
+
+// addGeneratorKeySlots records slot for the canonical key of every entry.
+func addGeneratorKeySlots(keySlots map[string]map[int]struct{}, slot int, entries []string) {
+	for _, entry := range entries {
+		key := canonicalGeneratorTargetKey(entry)
+		if key == "" {
+			continue
+		}
+		if keySlots[key] == nil {
+			keySlots[key] = make(map[int]struct{})
+		}
+		keySlots[key][slot] = struct{}{}
+	}
+}
+
+// generatorDiscoverySpecKeys spells dns:// specs as target entries.
+func generatorDiscoverySpecKeys(specs []generatorDiscoverySpec) []string {
+	out := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		out = append(out, generatorDiscoverySchemePrefix+net.JoinHostPort(spec.Host, spec.Port))
+	}
+	return out
 }
 
 // slotTargetPartitionTimeout bounds one partition computation (store reads)
@@ -550,6 +853,12 @@ var errSlotTargetBindSuperseded = errors.New("slot generator target bind superse
 // A caller never reuses another caller's result: it may predate the change
 // this caller binds for.
 func (s *Server) computeSlotTargetPartitionBounded(slot int) (*slotTargetPartition, error) {
+	return s.computeSlotTargetPartitionBoundedWith(slot, false)
+}
+
+// computeSlotTargetPartitionBoundedWith is computeSlotTargetPartitionBounded
+// with computeSlotTargetPartitionWith's freshSlot0.
+func (s *Server) computeSlotTargetPartitionBoundedWith(slot int, freshSlot0 bool) (*slotTargetPartition, error) {
 	timer := time.NewTimer(slotTargetPartitionTimeout)
 	defer timer.Stop()
 	timeout := func() error {
@@ -577,7 +886,7 @@ func (s *Server) computeSlotTargetPartitionBounded(slot int) (*slotTargetPartiti
 	done := make(chan result, 1)
 	go func() {
 		defer func() { <-sem }()
-		partition, err := s.computeSlotTargetPartition(slot)
+		partition, err := s.computeSlotTargetPartitionWith(slot, freshSlot0)
 		done <- result{partition, err}
 	}()
 	select {
@@ -585,6 +894,155 @@ func (s *Server) computeSlotTargetPartitionBounded(slot int) (*slotTargetPartiti
 		return r.partition, r.err
 	case <-timer.C:
 		return nil, timeout()
+	}
+}
+
+// slotTargetBindHealth is the outcome of the latest generator target bind of
+// the slot this controller holds, for execution readiness (SO-43). Details
+// are in the controller log.
+type slotTargetBindHealth struct {
+	mu       sync.Mutex
+	slot     int
+	seq      uint64 // slotTargetBindSeq of the computation recorded
+	recorded bool
+	outcome  slotTargetBindOutcome
+}
+
+// slotTargetBindOutcome: whether the bind failed (the partition in force was
+// kept, at most narrowed), how many generator target conflicts it found, how
+// many generators the slot is configured with but withholds, and, on a worker
+// slot, slot 0's generator names this controller could not resolve.
+type slotTargetBindOutcome struct {
+	failing         bool
+	conflicts       int
+	withheld        int
+	unresolvedSlot0 []string
+}
+
+// slotTargetsUnverifiedError is a worker slot's bind that only narrowed the
+// partition in force because slot 0's generator names did not resolve now
+// (H1). Acquire-time recovery waits it out without giving up (R5 High):
+// another controller taking the slot would not resolve the names either.
+type slotTargetsUnverifiedError struct {
+	slot  int
+	names []string
+}
+
+func (e *slotTargetsUnverifiedError) Error() string {
+	return fmt.Sprintf("slot %d generator targets not widened: slot 0 generator name(s) %s could not be resolved now (never resolved, or only a stale lookup answered), so the partition in force was only narrowed", e.slot, strings.Join(e.names, ", "))
+}
+
+// record keeps the outcome of computation seq for slot unless a later
+// computation's outcome for that slot is already recorded; it reports whether
+// it kept it.
+func (h *slotTargetBindHealth) record(slot int, seq uint64, outcome slotTargetBindOutcome) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.recorded && h.slot == slot && seq < h.seq {
+		return false
+	}
+	h.slot, h.seq, h.recorded, h.outcome = slot, seq, true, outcome
+	return true
+}
+
+func (h *slotTargetBindHealth) clear() {
+	h.mu.Lock()
+	h.recorded, h.seq, h.outcome = false, 0, slotTargetBindOutcome{}
+	h.mu.Unlock()
+}
+
+// snapshot returns the latest bind outcome recorded for slot.
+func (h *slotTargetBindHealth) snapshot(slot int) slotTargetBindOutcome {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.recorded || h.slot != slot {
+		return slotTargetBindOutcome{}
+	}
+	return h.outcome
+}
+
+// recordSlotTargetBindFailure records a failed bind of computation seq for
+// readiness when slot is the slot this controller holds (a bind(0) on a
+// worker reports nothing). Under slotTargetBindMu, like an applied bind, and
+// only when no later computation was applied for the slot and no term-loss
+// clear came after it; the readiness outcome is kept only when no later
+// outcome was recorded either, so a slow older failure never hides a newer
+// outcome. A failure with a computed partition (conflicts, or slot 0 names
+// it could not verify) also narrows the partition in force to it
+// (narrowBoundSlotTargets) and counts as applied, even behind a later
+// computation that could not compute a partition (R10 L1), so an older
+// computation's success never widens it again (L1); such an older success
+// then returns bindErr, this failure's error, since no partition of its own
+// is in force (R9 M).
+func (s *Server) recordSlotTargetBindFailure(slot int, seq uint64, conflicts int, partition *slotTargetPartition, bindErr error) {
+	if s == nil || s.runner == nil {
+		return
+	}
+	s.slotTargetBindMu.Lock()
+	defer s.slotTargetBindMu.Unlock()
+	if !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != slot {
+		return
+	}
+	if seq < s.slotTargetClearSeq || seq < s.slotTargetAppliedSeqs[slot] {
+		return
+	}
+	outcome := slotTargetBindOutcome{failing: true, conflicts: conflicts}
+	if partition != nil {
+		outcome.withheld = partition.withheld
+		outcome.unresolvedSlot0 = slices.Clone(partition.unverifiedSlot0Names)
+	}
+	// Only the readiness outcome yields to a later recorded one: a later
+	// computation that could not compute a partition applied nothing, so
+	// this failure's narrow and its applied sequence still count (R10 L1).
+	s.slotTargetBindHealth.record(slot, seq, outcome)
+	if partition == nil {
+		return
+	}
+	if s.slotTargetAppliedSeqs == nil {
+		s.slotTargetAppliedSeqs = make(map[int]uint64)
+	}
+	if s.slotTargetAppliedFailures == nil {
+		s.slotTargetAppliedFailures = make(map[int]error)
+	}
+	s.slotTargetAppliedSeqs[slot] = seq
+	s.slotTargetAppliedFailures[slot] = bindErr
+	s.narrowBoundSlotTargets(slot, partition)
+}
+
+// narrowBoundSlotTargets applies a failing bind's partition to the one in
+// force without replacing it (SO-43): static targets the current
+// configuration no longer gives the slot (removed, or dropped because slot 0
+// reaches the generator) are removed, and the current exclusions are added.
+// It never adds a target, so the conflicting entries the previous partition
+// already had stay, but a failing bind can no longer keep a generator slot 0
+// or another slot now has. The ownership view becomes the latest applied
+// partition's plus the slots this failing partition found configured with a
+// generator (M1: two workers that both keep a shared generator never rotate
+// over each other; R5 L1: an earlier failure's owners do not accumulate).
+// Caller holds slotTargetBindMu.
+func (s *Server) narrowBoundSlotTargets(slot int, partition *slotTargetPartition) {
+	keep := make(map[string]struct{}, len(partition.staticTargets))
+	for _, entry := range partition.staticTargets {
+		keep[canonicalGeneratorTargetKey(entry)] = struct{}{}
+	}
+	backend, hasDist := s.runner.getExecutionBackend().(*distributedExecutionBackend)
+	if hasDist && backend != nil {
+		backend.mergeSlotTargetOwnership(slot, partition.otherSlotOwners)
+	}
+	narrowed := false
+	if s.generatorDiscovery != nil {
+		narrowed = s.generatorDiscovery.narrowForSlot(slot, keep, partition.otherSlotAddresses, partition.exclusionComplete)
+	} else if hasDist && backend != nil {
+		// Without discovery every bound target is static.
+		narrowed = backend.narrowSlotTargets(slot, func(key string) bool {
+			_, kept := keep[key]
+			_, excluded := partition.otherSlotAddresses[key]
+			return !kept || excluded
+		})
+	}
+	if narrowed {
+		slog.Warn("slot generator target bind failed; removed the targets the current configuration no longer gives this slot from the partition in force", "slot", slot)
+		s.generatorDiscovery.trigger()
 	}
 }
 
@@ -607,10 +1065,32 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 		// SO-69: fail closed. The previous partition (and its exclusion
 		// list) stays in force.
 		slog.Error("slot generator target partition could not be computed; keeping the previous partition", "slot", slot, "error", err)
+		s.recordSlotTargetBindFailure(slot, seq, 0, nil, err)
 		return err
 	}
-	if len(partition.conflicts) > 0 {
-		return fmt.Errorf("slot %d generator target configuration conflict: %s", slot, strings.Join(partition.conflicts, "; "))
+	return s.applySlotTargetPartition(slot, seq, partition)
+}
+
+// applySlotTargetPartition applies computation seq's partition for slot: in
+// full, or, when it has failing conflicts or (on a worker slot) slot 0 names
+// this controller could not verify, only as a narrow of the partition in
+// force (recordSlotTargetBindFailure), returning an error. A computation
+// overtaken by a later one applied for the slot applies nothing: it returns
+// nil when that one succeeded, and that one's error when it failed (R9 M), so
+// a caller never takes a partition the latest computation refused as bound.
+// A partition applied in full for the held slot marks the term's targets
+// bound (markSlotTargetsBound) before any generator is claimed, whichever
+// path bound it (R9 L1).
+func (s *Server) applySlotTargetPartition(slot int, seq uint64, partition *slotTargetPartition) error {
+	if len(partition.conflicts) > 0 || len(partition.unverifiedSlot0Names) > 0 {
+		var bindErr error
+		if len(partition.conflicts) > 0 {
+			bindErr = fmt.Errorf("slot %d generator target configuration conflict: %s", slot, strings.Join(partition.conflicts, "; "))
+		} else {
+			bindErr = &slotTargetsUnverifiedError{slot: slot, names: slices.Clone(partition.unverifiedSlot0Names)}
+		}
+		s.recordSlotTargetBindFailure(slot, seq, len(partition.conflicts)+len(partition.yieldConflicts), partition, bindErr)
+		return bindErr
 	}
 	s.slotTargetBindMu.Lock()
 	if !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != slot {
@@ -625,10 +1105,14 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 		s.slotTargetAppliedSeqs = make(map[int]uint64)
 	}
 	if seq < s.slotTargetAppliedSeqs[slot] {
+		newer := s.slotTargetAppliedFailures[slot]
 		s.slotTargetBindMu.Unlock()
-		return nil
+		return newer
 	}
 	s.slotTargetAppliedSeqs[slot] = seq
+	delete(s.slotTargetAppliedFailures, slot)
+	s.executionRecovery.markSlotTargetsBound()
+	s.slotTargetBindHealth.record(slot, seq, slotTargetBindOutcome{conflicts: len(partition.yieldConflicts), withheld: partition.withheld})
 	backend, hasDist := s.runner.getExecutionBackend().(*distributedExecutionBackend)
 	if hasDist && backend != nil {
 		backend.setSlotTargetOwnership(slot, partition.otherSlotOwners, partition.visibleConfigSlots)
@@ -670,6 +1154,49 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 	return nil
 }
 
+// vetDiscoveredSlotTargets is generator discovery's check before a pass on a
+// worker slot adds generators the slot did not have (R5 M1). Discovery reads
+// DNS live, while the partition in force (its exclusions) came from cached
+// answers up to generatorNameCacheTTL old, or last-good ones: a pod slot 0
+// names may since have moved to an address the worker's dns:// fleet now
+// returns. So slot 0's names are looked up again now (the answers are cached,
+// so the next bind excludes what they reach) and the added keys another slot
+// reaches are withheld. Every added key is withheld when the partition cannot
+// be computed or a slot 0 name does not resolve now. It returns the keys to
+// withhold.
+func (s *Server) vetDiscoveredSlotTargets(slot int, added []string) map[string]struct{} {
+	withheld := make(map[string]struct{})
+	partition, err := s.computeSlotTargetPartitionBoundedWith(slot, true)
+	if err != nil || len(partition.unverifiedSlot0Names) > 0 {
+		for _, key := range added {
+			withheld[key] = struct{}{}
+		}
+		var names []string
+		if partition != nil {
+			names = partition.unverifiedSlot0Names
+		}
+		if s.slotTargetOverlapLog.allow(fmt.Sprintf("discovery-unverified:%d", slot)) {
+			slog.Warn("generator discovery found new generators for this worker slot but could not check them against slot 0's generators now; not adding them yet",
+				"slot", slot, "generators", added, "unresolved_slot0_names", names, "error", err)
+		}
+		return withheld
+	}
+	for _, key := range added {
+		if _, other := partition.otherSlotAddresses[key]; other {
+			withheld[key] = struct{}{}
+		}
+	}
+	if len(withheld) > 0 && s.slotTargetOverlapLog.allow(fmt.Sprintf("discovery-withheld:%d", slot)) {
+		keys := make([]string, 0, len(withheld))
+		for key := range withheld {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		slog.Warn("generator discovery withheld new generators that another slot's generator names reach now", "slot", slot, "generators", keys)
+	}
+	return withheld
+}
+
 // clearBoundSlotGeneratorTargets is the term-loss teardown of a slot's
 // generator binding under scale-out: reverse sessions are disconnected and the
 // slot's targets cleared so a non-owning instance never claims a generator
@@ -686,6 +1213,8 @@ func (s *Server) clearBoundSlotGeneratorTargets() {
 	defer s.slotTargetBindMu.Unlock()
 	// Supersede every partition computation started before this clear.
 	s.slotTargetClearSeq = s.slotTargetBindSeq.Add(1)
+	s.slotTargetBindHealth.clear()
+	s.executionRecovery.clearSlotTargetsBound()
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
 	if s.reverseGenerators != nil {
@@ -708,13 +1237,42 @@ func (s *Server) clearBoundSlotGeneratorTargets() {
 // validateCandidateSlotTargetDisjointness checks that static targets proposed
 // for targetSlot in a fleet pool or execution target do not collide with any
 // other slot's bound pools, execution targets, or APEXLOAD_GENERATORS entries.
-func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candidateAddrs []string, excludePoolID, excludeTargetID string) error {
+// An error refuses the change. unverified lists, sorted, the host names the
+// change adds whose lookup failed outright (no resolver returned addresses):
+// the change is accepted with a warning instead (SO-56 decision 4, see
+// unverifiedGeneratorTargetWarnings). The candidates are in use (a pool's
+// members always are); an execution target's save uses
+// validateCandidateExecutionTargetDisjointness.
+func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candidateAddrs []string, excludePoolID, excludeTargetID string) (unverified []string, err error) {
+	return s.validateCandidateSlotTargets(targetSlot, candidateAddrs, excludePoolID, excludeTargetID, true)
+}
+
+// validateCandidateExecutionTargetDisjointness is
+// validateCandidateSlotTargetDisjointness for a created or updated execution
+// target: its static addresses, in use only while it is enabled and static.
+func (s *Server) validateCandidateExecutionTargetDisjointness(target *storage.ExecutionTarget) (unverified []string, err error) {
+	if target == nil {
+		return nil, nil
+	}
+	return s.validateCandidateSlotTargets(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID, executionTargetInUse(target))
+}
+
+// executionTargetInUse reports whether a slot binds target's static
+// addresses: it is enabled and of kind static.
+func executionTargetInUse(target *storage.ExecutionTarget) bool {
+	return executionTargetIsEnabled(target) && strings.EqualFold(strings.TrimSpace(target.Kind), "static")
+}
+
+// validateCandidateSlotTargets is validateCandidateSlotTargetDisjointness;
+// candidateInUse is whether the change puts the candidates into use (see
+// the execution target loop).
+func (s *Server) validateCandidateSlotTargets(targetSlot int, candidateAddrs []string, excludePoolID, excludeTargetID string, candidateInUse bool) (unverified []string, err error) {
 	if s == nil || !s.scaleOutEnabled || len(candidateAddrs) == 0 {
-		return nil
+		return nil, nil
 	}
 	maxSlots := s.effectiveMaxSlots()
 	if targetSlot < 0 || targetSlot >= maxSlots {
-		return fmt.Errorf("execution_slot %d is outside configured range [0, %d)", targetSlot, maxSlots)
+		return nil, fmt.Errorf("execution_slot %d is outside configured range [0, %d)", targetSlot, maxSlots)
 	}
 	// SO-56: compare resolved endpoints, not spellings: each candidate and
 	// each other-slot entry (static, dns:// fleet, pool, execution target)
@@ -723,18 +1281,38 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 	defer cancelResolve()
 	endpoints := s.newGeneratorEndpointKeys(resolveCtx)
 	wanted := make(map[string]string)
+	// unresolvedCandidates are the candidate names no lookup answered, by
+	// canonical key: they can only be compared by spelling. partialCandidates
+	// are those only the system-resolver fallback answered: compared by those
+	// addresses too, but the answer may be incomplete (see below).
+	unresolvedCandidates := make(map[string]string)
+	partialCandidates := make(map[string]string)
 	for _, raw := range candidateAddrs {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || strings.HasPrefix(trimmed, "reverse://") {
 			continue
 		}
-		for _, key := range endpoints.keys(trimmed) {
+		keys, missing, partial := endpoints.keysAnswered(trimmed)
+		for _, key := range keys {
 			wanted[key] = trimmed
+		}
+		if len(keys) > 0 {
+			switch {
+			case missing:
+				unresolvedCandidates[keys[0]] = trimmed
+			case partial:
+				partialCandidates[keys[0]] = trimmed
+			}
 		}
 	}
 	if len(wanted) == 0 {
-		return nil
+		return nil, nil
 	}
+	// existingOnSlot are the canonical keys the pool or execution target being
+	// changed already has on targetSlot: one not resolved or answered only by
+	// the fallback was accepted before, so it is neither refused nor reported
+	// again (every later edit would fail or warn).
+	existingOnSlot := make(map[string]struct{})
 	overlap := func(entry string) (string, bool) {
 		for _, key := range endpoints.keys(entry) {
 			if raw, ok := wanted[key]; ok {
@@ -750,7 +1328,7 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 		}
 		for _, entry := range resolveGeneratorTargetsForSlot(s.rawGeneratorTargets, other) {
 			if raw, ok := overlap(entry); ok {
-				return fmt.Errorf("generator target %q is already assigned to slot %d via APEXLOAD_GENERATORS", raw, other)
+				return nil, fmt.Errorf("generator target %q is already assigned to slot %d via APEXLOAD_GENERATORS", raw, other)
 			}
 		}
 	}
@@ -758,27 +1336,42 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 		// Fail closed: an ownership that cannot be read cannot be disproved.
 		metadata, err := s.store.ListGeneratorMetadata(0, 0)
 		if err != nil {
-			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+			return nil, fmt.Errorf("cannot verify generator target ownership: %w", err)
 		}
 		pools, err := s.store.ListFleetPools(0, 0)
 		if err != nil {
-			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+			return nil, fmt.Errorf("cannot verify generator target ownership: %w", err)
 		}
 		for _, pool := range pools {
-			if pool == nil || pool.ID == excludePoolID || pool.ExecutionSlot == targetSlot {
+			if pool == nil {
+				continue
+			}
+			ownExisting := excludePoolID != "" && pool.ID == excludePoolID && pool.ExecutionSlot == targetSlot
+			if !ownExisting && (pool.ID == excludePoolID || pool.ExecutionSlot == targetSlot) {
 				continue
 			}
 			poolCopy := *pool
 			if poolCopy.Members == nil {
 				members, mErr := s.store.ListFleetPoolMembers(pool.ID)
 				if mErr != nil {
-					return fmt.Errorf("cannot verify generator target ownership: %w", mErr)
+					return nil, fmt.Errorf("cannot verify generator target ownership: %w", mErr)
 				}
 				poolCopy.Members = members
 			}
-			for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
+			poolTargets := fleetPoolTargets(&poolCopy, metadata)
+			if ownExisting {
+				// The pool's names as a save checks them
+				// (fleetPoolMemberTargetAddresses): a member listed by
+				// generator id also brings its generator metadata target.
+				poolTargets = append(poolTargets, poolMemberMetadataTargets(poolCopy.Members, metadata)...)
+			}
+			for _, addr := range poolTargets {
+				if ownExisting {
+					existingOnSlot[canonicalGeneratorTargetKey(addr)] = struct{}{}
+					continue
+				}
 				if raw, ok := overlap(addr); ok {
-					return fmt.Errorf("generator target %q is already bound to fleet pool %q on slot %d", raw, pool.ID, pool.ExecutionSlot)
+					return nil, fmt.Errorf("generator target %q is already bound to fleet pool %q on slot %d", raw, pool.ID, pool.ExecutionSlot)
 				}
 			}
 		}
@@ -786,28 +1379,142 @@ func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candida
 	if s.executionTargetStore != nil {
 		execTargets, err := s.executionTargetStore.ListExecutionTargets()
 		if err != nil {
-			return fmt.Errorf("cannot verify generator target ownership: %w", err)
+			return nil, fmt.Errorf("cannot verify generator target ownership: %w", err)
 		}
 		for _, et := range execTargets {
-			if et == nil || !executionTargetIsEnabled(et) || et.ID == excludeTargetID || et.ExecutionSlot == targetSlot || !strings.EqualFold(strings.TrimSpace(et.Kind), "static") {
+			if et == nil {
+				continue
+			}
+			storedInUse := executionTargetInUse(et)
+			if excludeTargetID != "" && et.ID == excludeTargetID && et.ExecutionSlot == targetSlot {
+				// The target being changed: its stored addresses are already
+				// saved while it is in use as stored, or stays out of use
+				// (disabled, or not static) after the change. A change that
+				// puts it into use (enables it, or makes it static) checks
+				// them as new: a slot binds and dials them only from then on.
+				if storedInUse || !candidateInUse {
+					for _, addr := range parseStaticExecutionTargetAddresses(et) {
+						existingOnSlot[canonicalGeneratorTargetKey(addr)] = struct{}{}
+					}
+				}
+				continue
+			}
+			if !storedInUse || et.ID == excludeTargetID || et.ExecutionSlot == targetSlot {
 				continue
 			}
 			for _, addr := range parseStaticExecutionTargetAddresses(et) {
 				if raw, ok := overlap(addr); ok {
-					return fmt.Errorf("generator target %q is already bound to execution target %q on slot %d", raw, et.ID, et.ExecutionSlot)
+					return nil, fmt.Errorf("generator target %q is already bound to execution target %q on slot %d", raw, et.ID, et.ExecutionSlot)
 				}
 			}
 		}
 	}
-	return nil
+	// With a single slot there is nothing to overlap. Another slot's name
+	// that did not resolve is compared by spelling (above).
+	if maxSlots > 1 {
+		// Fail closed (admin validation decision, kept by SO-56 decision 4)
+		// for a name this change adds that only the system-resolver fallback
+		// answered: the name resolves for dialing (the controller dials
+		// generators through the system resolver) and a slot binds it at
+		// once, but the answer may lack an address another slot reaches the
+		// same generator through, so the overlap cannot be ruled out.
+		var refused []string
+		for key, raw := range partialCandidates {
+			if _, existing := existingOnSlot[key]; !existing {
+				refused = append(refused, raw)
+			}
+		}
+		if len(refused) > 0 {
+			sort.Strings(refused)
+			return nil, partialGeneratorTargetNameError(refused)
+		}
+		// A name this change adds whose lookup failed outright was compared
+		// by spelling only, so an overlap with another slot's generator by
+		// address could not be ruled out. Owner decision (SO-56 decision 4):
+		// accept the change and warn. The runtime stays the guard: no
+		// generator is reached through the name while no resolver answers it
+		// (generators are dialed by name), and every slot's bind resolves it
+		// again, dropping or failing on it once it reaches a generator
+		// another slot has.
+		for key, raw := range unresolvedCandidates {
+			if _, existing := existingOnSlot[key]; !existing {
+				unverified = append(unverified, raw)
+			}
+		}
+		sort.Strings(unverified)
+	}
+	return unverified, nil
+}
+
+// poolMemberMetadataTargets are the generator metadata targets of the pool
+// members listed by generator id (reverse:// generators have none), the part
+// of fleetPoolMemberTargetAddresses fleetPoolTargets leaves out.
+func poolMemberMetadataTargets(members []*storage.FleetPoolMember, metadata []*storage.GeneratorMetadata) []string {
+	byGenerator := make(map[string]string, len(metadata))
+	for _, m := range metadata {
+		if m != nil {
+			byGenerator[strings.TrimSpace(m.GeneratorID)] = strings.TrimSpace(m.Target)
+		}
+	}
+	var out []string
+	for _, member := range members {
+		if member == nil {
+			continue
+		}
+		gid := strings.TrimSpace(member.GeneratorID)
+		if gid == "" || strings.HasPrefix(gid, "reverse://") {
+			continue
+		}
+		if target := byGenerator[gid]; target != "" {
+			out = append(out, target)
+		}
+	}
+	return out
+}
+
+// partialGeneratorTargetNameError is the 409 an admin change gets under
+// scale-out when a generator host name it adds was answered only by the
+// system-resolver fallback, after a strict lookup failed (the answer may be
+// partial).
+func partialGeneratorTargetNameError(names []string) error {
+	return fmt.Errorf("cannot verify that generator target(s) %s belong to no other controller slot: only the system resolver answered for the host name, after a strict DNS lookup failed, so the answer may be incomplete; fix DNS or use an IP address, then retry",
+		strings.Join(names, ", "))
+}
+
+// unverifiedGeneratorTargetWarnings is what an admin save under scale-out
+// reports when generator host names it adds could not be resolved at all (no
+// resolver returned addresses; a name that does not exist counts as resolved
+// to nothing, and one only the system-resolver fallback answered is refused):
+// the save is accepted with these response warnings, logged once at Warn
+// level.
+// unverified may repeat names (a save checks some names twice); nil when
+// there is none.
+func unverifiedGeneratorTargetWarnings(resource, id string, slot int, unverified ...[]string) []string {
+	var names []string
+	for _, list := range unverified {
+		for _, name := range list {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	slog.Warn("saved generator targets whose host names could not be resolved; cannot verify yet that they belong to no other controller slot",
+		"resource", resource, "id", id, "slot", slot, "targets", names)
+	return []string{fmt.Sprintf("Cannot verify yet that generator target(s) %s belong to no other controller slot: the host name could not be resolved. The change was saved. The controller does not use these generators until their names resolve, and then refuses any that belongs to another slot (see execution readiness). Fix DNS or use an IP address to verify them now.",
+		strings.Join(names, ", "))}
 }
 
 // validateCandidatePoolMembersForSlot verifies that proposed pool members do
 // not belong to another slot's discovered fleet, reverse target, or cached
-// inventory (SO-21).
-func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*storage.FleetPoolMember, excludePoolID, excludeTargetID string) error {
+// inventory (SO-21). unverified is validateCandidateSlotTargetDisjointness's
+// for the members' targets.
+func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*storage.FleetPoolMember, excludePoolID, excludeTargetID string) (unverified []string, err error) {
 	if s == nil || !s.scaleOutEnabled || len(members) == 0 {
-		return nil
+		return nil, nil
 	}
 	excludePoolID = strings.TrimSpace(excludePoolID)
 	excludeTargetID = strings.TrimSpace(excludeTargetID)
@@ -828,8 +1535,9 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 			}
 		}
 	}
-	if err := s.validateCandidateSlotTargetDisjointness(targetSlot, addresses, excludePoolID, excludeTargetID); err != nil {
-		return err
+	unverified, err = s.validateCandidateSlotTargetDisjointness(targetSlot, addresses, excludePoolID, excludeTargetID)
+	if err != nil {
+		return nil, err
 	}
 	// SO-56: a member listed by address is checked against every slot's live
 	// inventory too (a generator another slot discovered through DNS is in its
@@ -848,7 +1556,7 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 		cancelResolve()
 	}
 	if len(generatorIDs) == 0 {
-		return nil
+		return unverified, nil
 	}
 	maxSlots := s.effectiveMaxSlots()
 	s.scaleOutStateMu.RLock()
@@ -915,7 +1623,7 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 			for _, gid := range generatorIDs {
 				for _, entry := range ownEntries {
 					if matchInventoryEntry(entry, gid) {
-						return fmt.Errorf("generator %q belongs to slot %d's live inventory, not slot %d", gid, ownSlot, targetSlot)
+						return nil, fmt.Errorf("generator %q belongs to slot %d's live inventory, not slot %d", gid, ownSlot, targetSlot)
 					}
 				}
 			}
@@ -933,7 +1641,7 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 			for _, gid := range generatorIDs {
 				for _, entry := range entries {
 					if matchInventoryEntry(entry, gid) {
-						return fmt.Errorf("generator %q belongs to slot %d's inventory, not slot %d", gid, otherSlot, targetSlot)
+						return nil, fmt.Errorf("generator %q belongs to slot %d's inventory, not slot %d", gid, otherSlot, targetSlot)
 					}
 				}
 			}
@@ -950,12 +1658,12 @@ func (s *Server) validateCandidatePoolMembersForSlot(targetSlot int, members []*
 					continue
 				}
 				if et, etErr := s.executionTargetStore.GetExecutionTarget(targetID); etErr == nil && et != nil && executionTargetIsEnabled(et) && et.ExecutionSlot != targetSlot {
-					return fmt.Errorf("generator %q is reverse-owned by execution target %q on slot %d, not slot %d", gid, et.ID, et.ExecutionSlot, targetSlot)
+					return nil, fmt.Errorf("generator %q is reverse-owned by execution target %q on slot %d, not slot %d", gid, et.ID, et.ExecutionSlot, targetSlot)
 				}
 			}
 		}
 	}
-	return nil
+	return unverified, nil
 }
 
 func (s *Server) disconnectNonOwnedReverseGenerators(slot int) {

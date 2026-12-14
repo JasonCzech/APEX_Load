@@ -251,7 +251,10 @@ func TestReauditSO15SenderLeaseTermMustMatchExactly(t *testing.T) {
 		t.Fatalf("slot 0 lease row: found=%v err=%v", found, err)
 	}
 	gen := strconv.FormatUint(state.Generation, 10)
-	holder, _, _ := strings.Cut(state.OwnerID, "/")
+	holder := executionLeaseHolderIdentity(state.OwnerID)
+	if holder == "" {
+		t.Fatalf("slot 0 lease owner %q names no controller", state.OwnerID)
+	}
 
 	cases := []struct {
 		name string
@@ -664,10 +667,23 @@ func TestReauditPeerLiveControllerCheckIsCached(t *testing.T) {
 // map another port and is only warned about.
 func TestReauditSO67InternalAddrOverrideMustUsePeerPort(t *testing.T) {
 	t.Setenv("APEXLOAD_POD_IP", "10.0.0.7")
+	// Host names are not looked up for real: "toxiproxy" resolves nowhere and
+	// the machine's host name is fixed, so the test is hermetic.
+	origLookup, origHostname := lookupAdvertisedHostIPs, osHostname
+	t.Cleanup(func() { lookupAdvertisedHostIPs, osHostname = origLookup, origHostname })
+	lookupAdvertisedHostIPs = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	osHostname = func() (string, error) { return "apexload-controller-0", nil }
 	for _, self := range []string{"10.0.0.7:8080", "127.0.0.1:8080", "[::1]:8080", "localhost:8080", ":8080", "0.0.0.0:8080"} {
 		t.Setenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR", self)
-		if err := checkAdvertisedInternalAddrMatchesPeerListener("0.0.0.0:8090"); err == nil {
+		err := checkAdvertisedInternalAddrMatchesPeerListener("0.0.0.0:8090")
+		if err == nil {
 			t.Fatalf("INTERNAL_ADDR %q (this controller, API port) accepted with a peer listener on 8090", self)
+		}
+		// The refusal names the opt-out now that the peer port is the default.
+		if !strings.Contains(err.Error(), "APEXLOAD_CONTROLLER_PEER_ADDR=api") {
+			t.Fatalf("INTERNAL_ADDR refusal does not mention the api opt-out: %v", err)
 		}
 	}
 	for _, ok := range []string{"10.0.0.7:8090", "toxiproxy:18081", "10.9.9.9:18081", ""} {
@@ -694,12 +710,28 @@ func reauditFreeAddr(t *testing.T) string {
 // when the API listener cannot bind, and stops it on Shutdown.
 func TestReauditSO67StartPeerListenerLifecycle(t *testing.T) {
 	t.Setenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR", "")
-	t.Run("same address refused", func(t *testing.T) {
-		addr := reauditFreeAddr(t)
-		srv := NewServer(ServerConfig{Addr: addr, ScaleOutEnabled: true, ScaleOutMaxSlots: 2, ScaleOutPeerListenAddr: addr})
-		if err := srv.Start(); err == nil || !strings.Contains(err.Error(), "must differ") {
-			t.Fatalf("Start with peer address == API address = %v, want a refusal", err)
+	t.Run("same port refused", func(t *testing.T) {
+		_, port, _ := net.SplitHostPort(reauditFreeAddr(t))
+		// Compared by port, not by string: ":P", "0.0.0.0:P" and "127.0.0.1:P"
+		// would all bind the same port.
+		for _, pair := range [][2]string{
+			{"127.0.0.1:" + port, "127.0.0.1:" + port},
+			{"127.0.0.1:" + port, "0.0.0.0:" + port},
+			{":" + port, "127.0.0.1:" + port},
+		} {
+			srv := NewServer(ServerConfig{Addr: pair[0], ScaleOutEnabled: true, ScaleOutMaxSlots: 2, ScaleOutPeerListenAddr: pair[1]})
+			if err := srv.Start(); err == nil || !strings.Contains(err.Error(), "same port as the API listener") {
+				t.Fatalf("Start with API %s and peer %s = %v, want a port refusal", pair[0], pair[1], err)
+			}
 		}
+		_, metricsPort, _ := net.SplitHostPort(reauditFreeAddr(t))
+		srv := NewServer(ServerConfig{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:" + metricsPort, ScaleOutEnabled: true, ScaleOutMaxSlots: 2, ScaleOutPeerListenAddr: ":" + metricsPort})
+		if err := srv.Start(); err == nil || !strings.Contains(err.Error(), "same port as the metrics listener") {
+			t.Fatalf("Start with the peer listener on the metrics port = %v, want a port refusal", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
 	})
 	t.Run("API bind failure closes the peer listener", func(t *testing.T) {
 		occupied, err := net.Listen("tcp", "127.0.0.1:0")

@@ -312,11 +312,51 @@ func TestRenewalFollowsAnotherTermClassification(t *testing.T) {
 		{"no previous owner reported", storage.SchedulerLease{Generation: 7}, false},
 		{"no generation reported", storage.SchedulerLease{}, false},
 		{"takeover", storage.SchedulerLease{Generation: 9, PreviousOwnerID: "peer/p/1", PreviousOwnerKnown: true}, true},
+		// The next renewal after a takeover whose answer was lost: the row
+		// names the token, at a generation the term never had.
+		{"generation moved under the token", storage.SchedulerLease{Generation: 9, PreviousOwnerID: token, PreviousOwnerKnown: true}, true},
+		{"generation went back under the token", storage.SchedulerLease{Generation: 5, PreviousOwnerID: token, PreviousOwnerKnown: true}, true},
 		{"generation moved, no previous owner reported", storage.SchedulerLease{Generation: 9}, true},
 		{"row recreated", storage.SchedulerLease{Generation: 1, PreviousOwnerKnown: true}, true},
 	} {
 		if got := l.renewalFollowsAnotherTermLocked(token, &c.lease); got != c.want {
 			t.Errorf("%s: renewalFollowsAnotherTermLocked = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// Under scale-out a Q3 pool rebind's in-place advance (same owner, same
+// acquired_at) continues the term; a takeover under the token whose answer
+// was lost restamped acquired_at and does not, and neither does a moved
+// generation without an acquired_at to compare.
+func TestRenewalFollowsAnotherTermClassificationUnderScaleOut(t *testing.T) {
+	l := newExecutionLeadership(nil, "renewal-classification-scale-out")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.scaleOutEnabled = true
+	token := l.nextLeaseOwnerIDLocked()
+	acquiredAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	l.durableGeneration = 7
+	l.termAcquiredAt = acquiredAt
+	for _, c := range []struct {
+		name  string
+		lease storage.SchedulerLease
+		want  bool
+	}{
+		{"renewal", storage.SchedulerLease{Generation: 7, PreviousOwnerID: token, PreviousOwnerKnown: true, AcquiredAt: acquiredAt}, false},
+		{"in-place advance", storage.SchedulerLease{Generation: 9, PreviousOwnerID: token, PreviousOwnerKnown: true, AcquiredAt: acquiredAt}, false},
+		{"in-place advance, no acquired_at reported", storage.SchedulerLease{Generation: 9, PreviousOwnerID: token, PreviousOwnerKnown: true}, true},
+		{"takeover under the token whose answer was lost", storage.SchedulerLease{Generation: 9, PreviousOwnerID: token, PreviousOwnerKnown: true, AcquiredAt: acquiredAt.Add(time.Minute)}, true},
+		{"generation went back under the token", storage.SchedulerLease{Generation: 5, PreviousOwnerID: token, PreviousOwnerKnown: true, AcquiredAt: acquiredAt}, true},
+		{"takeover", storage.SchedulerLease{Generation: 9, PreviousOwnerID: "peer/p/1", PreviousOwnerKnown: true, AcquiredAt: acquiredAt.Add(time.Minute)}, true},
+		{"generation moved, no previous owner reported", storage.SchedulerLease{Generation: 9, AcquiredAt: acquiredAt}, true},
+	} {
+		if got := l.renewalFollowsAnotherTermLocked(token, &c.lease); got != c.want {
+			t.Errorf("%s: renewalFollowsAnotherTermLocked = %v, want %v", c.name, got, c.want)
+		}
+	}
+	l.termAcquiredAt = time.Time{}
+	if !l.renewalFollowsAnotherTermLocked(token, &storage.SchedulerLease{Generation: 9, PreviousOwnerID: token, PreviousOwnerKnown: true, AcquiredAt: acquiredAt}) {
+		t.Error("a moved generation was taken for an in-place advance with no acquired_at recorded for the term")
 	}
 }

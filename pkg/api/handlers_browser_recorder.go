@@ -165,45 +165,103 @@ func (s *Server) handleInternalListBrowserRecordings(w http.ResponseWriter, r *h
 	writeJSON(w, http.StatusOK, internalListBrowserRecordingsResponse{Sessions: sessions})
 }
 
+// browserRecorderPeerFanoutTimeout bounds one recorder fan-out to the worker
+// slots. A status call runs its list and install fan-outs concurrently under
+// this one deadline.
+var browserRecorderPeerFanoutTimeout = 3 * time.Second
+
 func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string) []*BrowserRecordingSession {
-	sessions, err := s.listPeerBrowserRecordingsWithMode(ctx, projectID, false)
-	if err != nil {
-		slog.Warn("peer browser recording discovery incomplete", "err", err)
-	}
+	sessions, _ := s.listPeerBrowserRecordingsDetailed(ctx, projectID)
 	return sessions
 }
 
-func (s *Server) listPeerBrowserRecordingsChecked(ctx context.Context, projectID string) ([]*BrowserRecordingSession, error) {
-	return s.listPeerBrowserRecordingsWithMode(ctx, projectID, true)
+// listPeerBrowserRecordingsDetailed lists the worker slots' recordings and
+// names the controllers that did not answer, so a list without them can be
+// marked partial instead of silently missing their recordings (SO-72).
+func (s *Server) listPeerBrowserRecordingsDetailed(ctx context.Context, projectID string) ([]*BrowserRecordingSession, []recordbridge.PeerControllerFailure) {
+	sessions, failures, err := s.listPeerBrowserRecordingsWithMode(ctx, projectID, false)
+	if (err != nil || len(failures) > 0) && s.allowPeerRecordingDiscoveryWarn(time.Now()) {
+		slog.Warn("peer browser recording discovery partial", "failed_controllers", failures, "err", err)
+	}
+	return sessions, failures
 }
 
-func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectID string, strictLiveWorkers bool) ([]*BrowserRecordingSession, error) {
+// peerRecordingDiscoveryWarnInterval limits the partial-discovery warning:
+// every open Recording Studio tab polls the list and the status, so a peer
+// that stays down would otherwise log twice every poll per tab.
+const peerRecordingDiscoveryWarnInterval = time.Minute
+
+func (s *Server) allowPeerRecordingDiscoveryWarn(now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	for {
+		last := s.peerRecordingDiscoveryWarnAt.Load()
+		if last != 0 && now.Sub(time.Unix(0, last)) < peerRecordingDiscoveryWarnInterval {
+			return false
+		}
+		if s.peerRecordingDiscoveryWarnAt.CompareAndSwap(last, now.UnixNano()) {
+			return true
+		}
+	}
+}
+
+// peerControllerRegistryUnavailable is the failure entry for a recorder
+// fan-out that could not read the live controller list, so it cannot tell
+// which controllers it missed.
+func peerControllerRegistryUnavailable() recordbridge.PeerControllerFailure {
+	return recordbridge.PeerControllerFailure{Slot: -1, Reason: recordbridge.PeerFailureRegistryUnavailable}
+}
+
+func (s *Server) listPeerBrowserRecordingsChecked(ctx context.Context, projectID string) ([]*BrowserRecordingSession, error) {
+	sessions, _, err := s.listPeerBrowserRecordingsWithMode(ctx, projectID, true)
+	return sessions, err
+}
+
+func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectID string, strictLiveWorkers bool) ([]*BrowserRecordingSession, []recordbridge.PeerControllerFailure, error) {
 	if s == nil || !s.scaleOutEnabled || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	// The ordinary list bounds its whole fan-out, the slot scan included, by
+	// one deadline. Strict verification keeps its own: it scans under the
+	// caller's context and gives the calls a fresh deadline afterwards.
+	scanCtx := ctx
+	var fanoutCtx context.Context
+	if !strictLiveWorkers {
+		var cancelFanout context.CancelFunc
+		fanoutCtx, cancelFanout = context.WithTimeout(ctx, browserRecorderPeerFanoutTimeout)
+		defer cancelFanout()
+		scanCtx = fanoutCtx
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
 	slots := make(map[int]struct{})
 	liveWorkerSlots := make(map[int]struct{})
 	instanceSlots := make(map[int]struct{})
 	candidateSlots := make(map[int]struct{})
+	instanceIDs := make(map[int]string)
+	registryFailed := false
+	leaseUnreadable := false
 	type instanceLister interface {
 		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
 	}
 	if lister, ok := s.store.(instanceLister); ok && lister != nil {
-		if instances, err := lister.ListLiveControllerInstancesContext(ctx); err == nil {
+		if instances, err := lister.ListLiveControllerInstancesContext(scanCtx); err == nil {
 			for _, inst := range instances {
 				if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= 1 && *inst.ExecutionSlot != ownSlot {
 					candidateSlots[*inst.ExecutionSlot] = struct{}{}
 					if strings.TrimSpace(inst.ID) != s.controllerID {
 						instanceSlots[*inst.ExecutionSlot] = struct{}{}
+						instanceIDs[*inst.ExecutionSlot] = strings.TrimSpace(inst.ID)
 					}
 				}
 			}
 		} else if strictLiveWorkers {
-			return nil, fmt.Errorf("list live controller instances for recording verification: %w", err)
+			return nil, nil, fmt.Errorf("list live controller instances for recording verification: %w", err)
+		} else {
+			registryFailed = true
 		}
 	}
 	maxSlots := max(s.effectiveMaxSlots(), s.maxTrackedScaleOutSlots())
@@ -214,10 +272,18 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 	}
 	for slot := range candidateSlots {
 		_, inInst := instanceSlots[slot]
+		if err := scanCtx.Err(); err != nil {
+			if strictLiveWorkers {
+				return nil, nil, fmt.Errorf("observe worker slot execution leases for recording verification: %w", err)
+			}
+			// Out of time: slots not yet scanned may have holders.
+			leaseUnreadable = true
+			break
+		}
 		if strictLiveWorkers {
 			obs := s.observeExecutionLeaseForSlotFresh(slot)
 			if obs == nil || obs.State == executionLeaseStateUnavailable {
-				return nil, fmt.Errorf("observe worker slot %d execution lease for recording verification: lease state unavailable", slot)
+				return nil, nil, fmt.Errorf("observe worker slot %d execution lease for recording verification: lease state unavailable", slot)
 			}
 			if obs.State == executionLeaseStateHeld && strings.TrimSpace(obs.Holder) != "" && strings.TrimSpace(obs.Holder) != s.controllerID {
 				slots[slot] = struct{}{}
@@ -232,10 +298,16 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 		}
 		if inInst {
 			slots[slot] = struct{}{}
+		} else if obs != nil && obs.State == executionLeaseStateUnavailable {
+			// A slot whose lease cannot be read may have a holder. A
+			// lease-store outage makes every slot unreadable, so this is one
+			// failure entry, not one per slot.
+			leaseUnreadable = true
 		}
 	}
+	failures := recorderPeerSlotScan{registryFailed: registryFailed, leaseUnreadable: leaseUnreadable}.failures()
 	if len(slots) == 0 {
-		return nil, nil
+		return nil, failures, nil
 	}
 	orderedSlots := make([]int, 0, len(slots))
 	for slot := range slots {
@@ -248,16 +320,31 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 		caller = s.postInternalPeerCommand
 	}
 	reqBody := internalListBrowserRecordingsRequest{ProjectID: projectID}
-	fanoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
+	if strictLiveWorkers {
+		var cancelFanout context.CancelFunc
+		fanoutCtx, cancelFanout = context.WithTimeout(ctx, browserRecorderPeerFanoutTimeout)
+		defer cancelFanout()
+	}
 	now := time.Now()
 	perSlot := make([][]*BrowserRecordingSession, len(orderedSlots))
 	slotErrs := make([]error, len(orderedSlots))
+	// Every slot asked here is listed by a live instance row or held by a
+	// live lease, so any slot that does not answer (including one skipped as
+	// unreachable or whose owner could not be resolved) makes the list
+	// partial. The install fan-out uses the same rule
+	// (recorderFanoutFailures).
+	slotFailed := make([]bool, len(orderedSlots))
+	slotController := make([]string, len(orderedSlots))
 	var wg sync.WaitGroup
 	for i, slot := range orderedSlots {
 		target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
 		_, isLiveWorker := liveWorkerSlots[slot]
+		slotController[i] = instanceIDs[slot]
+		if ok && target.ControllerID != "" {
+			slotController[i] = target.ControllerID
+		}
 		if !strictLiveWorkers && ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
+			slotFailed[i] = true
 			continue
 		}
 		wg.Add(1)
@@ -269,6 +356,7 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 				perSlot[idx] = resp.Sessions
 				return
 			}
+			slotFailed[idx] = true
 			if liveWorker {
 				if err != nil {
 					slotErrs[idx] = fmt.Errorf("worker slot %d recording lookup failed: %w", targetSlot, err)
@@ -283,14 +371,15 @@ func (s *Server) listPeerBrowserRecordingsWithMode(ctx context.Context, projectI
 	for _, batch := range perSlot {
 		out = append(out, batch...)
 	}
+	failures = append(failures, recorderFanoutFailures(orderedSlots, slotFailed, slotController)...)
 	if strictLiveWorkers {
 		for _, slotErr := range slotErrs {
 			if slotErr != nil {
-				return out, slotErr
+				return out, failures, slotErr
 			}
 		}
 	}
-	return out, nil
+	return out, failures, nil
 }
 
 func (s *Server) handleDeleteBrowserRecording(w http.ResponseWriter, r *http.Request) {
@@ -604,8 +693,44 @@ func (s *Server) openBrowserStorageStatePayload(ctx context.Context, projectDir,
 }
 
 func (s *Server) browserRecorderPeerSlots(ctx context.Context, includePrimary bool) []int {
+	return s.browserRecorderPeerSlotsDetailed(ctx, includePrimary).slots
+}
+
+// recorderPeerSlotScan is the outcome of enumerating the peer slots of a
+// recorder fan-out.
+type recorderPeerSlotScan struct {
+	slots []int
+	// instanceIDs names a slot by its live instance row when no lease owner
+	// resolves.
+	instanceIDs map[int]string
+	// registryFailed: the live controller list could not be read.
+	registryFailed bool
+	// leaseUnreadable: some slot's lease could not be read, or the scan ran
+	// out of time, so a holder may have been missed.
+	leaseUnreadable bool
+}
+
+// failures is the scan's own failure entries: one for an unreadable
+// controller list and one for unreadable lease state (not one per slot, so a
+// lease-store outage does not list every slot).
+func (scan recorderPeerSlotScan) failures() []recordbridge.PeerControllerFailure {
+	var failures []recordbridge.PeerControllerFailure
+	if scan.registryFailed {
+		failures = append(failures, peerControllerRegistryUnavailable())
+	}
+	if scan.leaseUnreadable {
+		failures = append(failures, recordbridge.PeerControllerFailure{Slot: -1, Reason: recordbridge.PeerFailureLeaseStateUnavailable})
+	}
+	return failures
+}
+
+// browserRecorderPeerSlotsDetailed enumerates the slots held by other
+// controllers: live instance rows and held leases. The serial lease scan
+// stops at ctx's deadline.
+func (s *Server) browserRecorderPeerSlotsDetailed(ctx context.Context, includePrimary bool) recorderPeerSlotScan {
+	scan := recorderPeerSlotScan{instanceIDs: make(map[int]string)}
 	if s == nil || !s.scaleOutEnabled || s.runner == nil {
-		return nil
+		return scan
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
 	slots := make(map[int]struct{})
@@ -623,8 +748,13 @@ func (s *Server) browserRecorderPeerSlots(ctx context.Context, includePrimary bo
 				}
 				if *inst.ExecutionSlot >= 0 {
 					slots[*inst.ExecutionSlot] = struct{}{}
+					if id := strings.TrimSpace(inst.ID); id != "" && id != s.controllerID {
+						scan.instanceIDs[*inst.ExecutionSlot] = id
+					}
 				}
 			}
+		} else {
+			scan.registryFailed = true
 		}
 	}
 	minSlot := 1
@@ -636,16 +766,26 @@ func (s *Server) browserRecorderPeerSlots(ctx context.Context, includePrimary bo
 		if slot == ownSlot {
 			continue
 		}
-		if obs := s.observeExecutionLeaseForSlot(slot); obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
+		if ctx.Err() != nil {
+			scan.leaseUnreadable = true
+			break
+		}
+		obs := s.observeExecutionLeaseForSlot(slot)
+		if obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
 			slots[slot] = struct{}{}
 		}
+		if obs != nil && obs.State == executionLeaseStateUnavailable {
+			if _, listed := slots[slot]; !listed {
+				scan.leaseUnreadable = true
+			}
+		}
 	}
-	ordered := make([]int, 0, len(slots))
+	scan.slots = make([]int, 0, len(slots))
 	for slot := range slots {
-		ordered = append(ordered, slot)
+		scan.slots = append(scan.slots, slot)
 	}
-	sort.Ints(ordered)
-	return ordered
+	sort.Ints(scan.slots)
+	return scan
 }
 
 // browserStorageStateSharingEnabled reports whether saved browser login states
@@ -1290,7 +1430,7 @@ func (s *Server) startPeerBrowserRecorderInstall(ctx context.Context) {
 	if caller == nil {
 		caller = s.postInternalPeerCommand
 	}
-	fanoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	fanoutCtx, cancel := context.WithTimeout(ctx, browserRecorderPeerFanoutTimeout)
 	defer cancel()
 	now := time.Now()
 	var wg sync.WaitGroup
@@ -1309,23 +1449,53 @@ func (s *Server) startPeerBrowserRecorderInstall(ctx context.Context) {
 	wg.Wait()
 }
 
+// recorderFanoutFailures turns the slots of a recorder fan-out that did not
+// answer into failure entries. Both recorder fan-outs ask only slots that a
+// live instance row or a held lease lists (or whose lease could not be read),
+// so each slot asked has, or may have, a holder and any miss counts.
+func recorderFanoutFailures(slots []int, failed []bool, controllers []string) []recordbridge.PeerControllerFailure {
+	var failures []recordbridge.PeerControllerFailure
+	for i, miss := range failed {
+		if miss {
+			failures = append(failures, recordbridge.PeerControllerFailure{Slot: slots[i], ControllerID: controllers[i]})
+		}
+	}
+	return failures
+}
+
 func (s *Server) aggregateBrowserRecorderInstall(ctx context.Context, local recordbridge.InstallSnapshot) recordbridge.InstallSnapshot {
-	peerSlots := s.browserRecorderPeerSlots(ctx, true)
+	snapshot, _ := s.aggregateBrowserRecorderInstallDetailed(ctx, local)
+	return snapshot
+}
+
+// aggregateBrowserRecorderInstallDetailed also names the peer controllers
+// whose install state could not be read (SO-72).
+func (s *Server) aggregateBrowserRecorderInstallDetailed(ctx context.Context, local recordbridge.InstallSnapshot) (recordbridge.InstallSnapshot, []recordbridge.PeerControllerFailure) {
+	// One deadline covers the slot scan and the calls.
+	fanoutCtx, cancel := context.WithTimeout(ctx, browserRecorderPeerFanoutTimeout)
+	defer cancel()
+	scan := s.browserRecorderPeerSlotsDetailed(fanoutCtx, true)
+	peerSlots := scan.slots
 	if len(peerSlots) == 0 || s == nil || s.runner == nil {
-		return local
+		return local, scan.failures()
 	}
 	caller := s.runner.peerCommandCaller
 	if caller == nil {
 		caller = s.postInternalPeerCommand
 	}
-	fanoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	now := time.Now()
 	perSlot := make([]*internalBrowserRecorderInstallResponse, len(peerSlots))
+	slotFailed := make([]bool, len(peerSlots))
+	slotController := make([]string, len(peerSlots))
 	var wg sync.WaitGroup
 	for i, slot := range peerSlots {
 		target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
+		slotController[i] = scan.instanceIDs[slot]
+		if ok && target.ControllerID != "" {
+			slotController[i] = target.ControllerID
+		}
 		if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
+			slotFailed[i] = true
 			continue
 		}
 		wg.Add(1)
@@ -1335,10 +1505,14 @@ func (s *Server) aggregateBrowserRecorderInstall(ctx context.Context, local reco
 			status, err := caller(fanoutCtx, targetSlot, "get-browser-recorder-install", struct{}{}, &resp, 64*1024)
 			if err == nil && status == http.StatusOK {
 				perSlot[idx] = &resp
+				return
 			}
+			slotFailed[idx] = true
 		}(i, slot)
 	}
 	wg.Wait()
+	failures := scan.failures()
+	failures = append(failures, recorderFanoutFailures(peerSlots, slotFailed, slotController)...)
 
 	hasInstalling := local.Status == "installing"
 	var firstFailure *recordbridge.InstallSnapshot
@@ -1366,13 +1540,13 @@ func (s *Server) aggregateBrowserRecorderInstall(ctx context.Context, local reco
 		}
 	}
 	if hasInstalling {
-		return recordbridge.InstallSnapshot{Status: "installing"}
+		return recordbridge.InstallSnapshot{Status: "installing"}, failures
 	}
 	if firstFailure != nil {
-		return *firstFailure
+		return *firstFailure, failures
 	}
 	if local.Status == "installed" && hasIdleUnavailablePeer {
-		return recordbridge.InstallSnapshot{Status: "idle"}
+		return recordbridge.InstallSnapshot{Status: "idle"}, failures
 	}
-	return local
+	return local, failures
 }

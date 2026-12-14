@@ -577,7 +577,9 @@ func (tr *TestRunner) backfillScenarioRefKeys() {
 func (tr *TestRunner) backfillTestRefKeys() {
 	tr.mu.RLock()
 	ownSlot := tr.runnerExecutionSlot()
-	scaleOut := tr.scaleOutEnabled || tr.scaleOutMaxSlots > 1
+	// The flag alone, as backfillBootRefKeys: with scale-out off the config
+	// still carries a default MaxSlots above one.
+	scaleOut := tr.scaleOutEnabled
 	tests := make([]*ManagedTest, 0, len(tr.tests))
 	for _, test := range tr.tests {
 		if test != nil && strings.TrimSpace(test.RefKey) == "" && test.Status != "DRAFT" {
@@ -610,7 +612,9 @@ func (tr *TestRunner) backfillTestRefKeys() {
 			tr.mu.RUnlock()
 			continue
 		}
-		if !tr.holdsExecutionLeadership() {
+		// Without scale-out an HA standby backfills too: EnsureTestRefKey
+		// sets only an empty ref_key and touches no lifecycle column.
+		if scaleOut && !tr.holdsExecutionLeadership() {
 			tr.mu.RUnlock()
 			return
 		}

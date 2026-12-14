@@ -1,13 +1,38 @@
 # WP2.4 Design Note: Owner Routing, 1-Hop Authenticated Peer Forwarding, Streams & Internal Commands
 
-Status: Revised after `Model: "pro"` adversarial review (addressing C1–C4, H1–H5, M1–M4, L1–L2)
+Status: Shipped. This is the design as approved after the `Model: "pro"` adversarial review (addressing C1–C4, H1–H5, M1–M4, L1–L2). Section 0 lists where the shipped code differs from it, checked against the code on 2026-12-12. Sections 1 to 7 are kept as the design record; where they disagree with section 0, section 0 is current.
+
+## 0. Current State (checked against the code, 2026-12-12)
+
+What shipped as designed: the zero-unclassified route table (`routeClassificationTable` plus the `routeClassificationAnySet` for `any` routes), at most one forwarding hop, the original IP and scheme propagation, the `409` owner-mismatch retry contract, the per-slot lease observers and the `fanoutSubscribed` stream shortcut.
+
+What changed:
+
+| Area | This note (WP2.4 design) | Shipped |
+| --- | --- | --- |
+| Route classes | Section 2 defines seven classes (section 1's scope line still says "5-class"); session classes pinned to slot `0` until WP2.5 | The seven classes of section 2 shipped: `any`, `primary`, `test_owner`, `session_create`, `session_owner`, `generator_owner`, `pool_owner`. WP2.5 shipped: `session_create` picks the least-loaded accepting slot, `session_owner` follows the session lease's slot. |
+| Collectors and AI chat | `primary` until WP2.6 | WP2.6 shipped: the collector routes and `POST /api/v1/ai/agent/chat` are `any`. |
+| Single-shot replay | `POST /api/v1/scripts/replay` and `POST /api/v1/scripts/{id}/replay` are `primary` | `session_create`, like the other replay starts. |
+| Generator gateway | `GET /api/v1/generator-gateway/connect` is `primary` (section 2.2) or `generator_owner` (section 2 table) | `any`, plus a per-slot `GET /api/v1/generator-gateway/slots/{slot}/connect` (also `any`). The `*-scaleout` Ingress sends each slot path to that slot's selectorless Service, and a reverse generator follows a `409 wrong_execution_slot` to its slot. |
+| Execution readiness | `primary`, with a local fallback | `any`: each replica answers for itself (`?slot=N` for a worker slot). |
+| Test start | `POST /api/v1/tests/{id}/start` is `test_owner` | `primary`: slot `0` admits every start and grants it to a slot (WP3.2). |
+| Generators and pools | `/api/v1/fleet/generators*` mutations and `PATCH /api/v1/system/generators/drain` are `primary`; `pool_owner` covers `/api/v1/fleet/pools/{id}/*` | Per-generator mutations (`PATCH`/`DELETE /api/v1/fleet/generators/{id}`, `cordon`, `uncordon`, `drain`, `evacuate`) and `PATCH /api/v1/system/generators/drain` are `generator_owner`. Pool create, update, delete and allocation stay `primary`; `pool_owner` covers only `/api/v1/fleet/provision-requests*`. |
+| Active tests | Route to `tests.execution_slot` | Route to the run's slot only while its placement state is `in_window`; a run not yet in its slot's window (queued, reserved, granted) routes to slot `0`. |
+| Terminal tests | Per-route rules in prose (sections 2 and 6.5) | Six named terminal policies on each `test_owner` route: default, primary-only, local-durable, prefer-slot-then-local, prefer-slot-then-primary, and in-window-slot-else-primary. Controls (`stop`, `abort`, `pause`, `resume`, `vusers`, `duration`, `goal-targets`, `runtime-adjustments*`, `telemetry*`, run notes, `POST /api/v1/ci/runs/{id}/abort`, group `PUT`/`PATCH`) use the last one. New `test_owner` routes: `GET /api/v1/tests/{id}`, `GET /api/v1/ci/runs/{id}`, `GET /api/v1/tests/{id}/sla-status`, and `POST /api/v1/tests/{id}/notes` with `PATCH`/`DELETE /api/v1/tests/{id}/notes/{note_id}` (`GET /api/v1/tests/{id}/notes` is `any`). |
+| Peer envelope | `apexload-peer-v1` (section 4) | `apexload-peer-v4`. The signature also covers the request host, the target controller, the sender's role, slot, lease generation and lease owner token, a nonce, a body SHA-256 and a digest of the forwarded headers. Receivers refuse `v1`-`v3`, an envelope addressed to another controller, a nonce already seen within the 60-second skew window, and a skew above 60 seconds. Responses are signed (`apexload-peer-resp-v1`: nonce, responder ID, status) with the key that verified the request. |
+| Body integrity | Not covered | Internal commands always carry the body hash. A forwarded request carries it only when its body is bounded and rewindable: not for WebSocket upgrades, `multipart/form-data`, or bodies over 8 MiB. Those rely on peer TLS (SO-34). |
+| Forwarding hop's transport | HMAC over the API port; scheme defaults to `http`; peer certificates need a pod-IP SAN | A dedicated peer listener (`APEXLOAD_CONTROLLER_PEER_ADDR`, `:8090` by default with scale-out on; `api` opts out). The peer port answers `404` without an envelope and `401` for one that does not verify. The API port answers `404` for `/internal/` and `421` for peer headers. Peers verify TLS against `APEXLOAD_CONTROLLER_PEER_CA_FILE` only. With `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` set, they verify that DNS name, so no IP SAN is needed; Helm (whenever a peer TLS Secret is set) and the `*-scaleout` overlays always set it. Without it, peers verify the host they dial, the address each controller advertises (normally its pod IP), so an install that sets the variables by hand must either set the name or give each controller a certificate whose SAN covers that address. In production a scale-out controller refuses to start without peer TLS or `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true` (SO-36). |
+| Internal commands | Mounted on `s.mux`; any verified peer may send any command | Served on the peer listener. Each command has a sender scope: primary leader, worker leader, promotion wake, registered controller or any controller. With HA, the sender's lease term is checked. State-changing commands are audited as `system.peer_command`. See section 7. |
+| Key ring | Hot reload of `active`/`previous` | As designed. In addition, a `401` with `X-APEXLoad-Peer-Auth-Failed: 1` makes both sides re-read their key files at once. The three-step rotation is in the runbook. |
+
+Operator procedures for all of this are in [Multi-controller horizontal scale-out](../../ENTERPRISE_PLATFORM_RUNBOOK.md#multi-controller-horizontal-scale-out) and [Controller peer transport security](../../ENTERPRISE_PLATFORM_RUNBOOK.md#controller-peer-transport-security).
 
 ## 1. Scope and Phase Boundary (`WP2.4` vs `WP2.5` vs `WP2.6`)
 When multi-controller scale-out (`APEXLOAD_CONTROLLER_SCALE_OUT=true`) is enabled:
 - Public Ingress routes all external paths to the single Service `apexload-controller` (`WP2.3`), so any controller pod (`primary`, `worker`, or `standby`) can receive any HTTP request or WebSocket upgrade.
 - Each controller routes non-`any` requests **at most one hop** (`hop == 0 -> hop == 1`) over an HMAC-authenticated peer channel (`A6/Q7`). A verified `hop >= 1` request MUST NEVER forward again (`503 controller_routing_loop`, Scenario 11).
 - **Phase step boundaries respected cleanly**:
-  - **`WP2.4` (this work package)**: builds the 5-class route table, HMAC peer envelope, 1-hop `ReverseProxy`, stream routing (`fanoutSubscribed`), original IP/scheme propagation, deadline/body-limit handling, and `/internal/v1/commands/{command}`. Because `migration 106` (`replay_session_leases.execution_slot`) ships in **`WP2.5`** and shared Redis collector/AI state ships in **`WP2.6`**:
+  - **`WP2.4` (this work package)**: builds the 5-class route table (section 2 defines seven classes, and all seven shipped; see section 0), HMAC peer envelope, 1-hop `ReverseProxy`, stream routing (`fanoutSubscribed`), original IP/scheme propagation, deadline/body-limit handling, and `/internal/v1/commands/{command}`. Because `migration 106` (`replay_session_leases.execution_slot`) ships in **`WP2.5`** and shared Redis collector/AI state ships in **`WP2.6`**:
     - In `WP2.4`, `routeClassSessionCreate` and `routeClassSessionOwner` resolve to slot **`0` (`primary`)** (matching `-active` Ingress routing while plugging cleanly into `WP2.5`'s placement & `LookupReplaySessionLeaseContext` hooks without requiring non-existent schema columns in `WP2.4`).
     - In `WP2.4`, process-local monitoring/AI/cluster endpoints (`collectors/{id}/heartbeat`, `collectors/{id}/metrics`, `DELETE .../collectors/{id}`, `ai/agent/chat`) are pinned to **`routeClassPrimary`** so multi-pod requests do not split in-memory state; **`WP2.6`** promotes `collectors/{id}/heartbeat`, `collectors/{id}/metrics`, `DELETE .../collectors/{id}`, and `ai/agent/chat` to `routeClassAny` once moved to `CacheBackend` (Redis).
 
@@ -41,7 +66,7 @@ Every handler mounted on `s.mux` MUST have an explicit `routeClass` in `routeCla
    - Discover all routes via `discoverControllerRoutes("server.go")` (filtering out non-controller bridge routes `/api/v1/bridge/pair` & `/api/v1/bridge/status` per `openapi_gen.go:381-386`) PLUS runtime non-documented mux patterns (`OPTIONS /api/`, `/`, `/internal/v1/commands/{command}`, `/desktop/bootstrap`, `/desktop/download`, `/metrics`) and fail the test if **any** route lacks an explicit classification in `routeClassificationTable` / `.withRouteClass(...)`!
 
 ### 2.2 Complete Verified Route Classification (`845` Catalog Routes + Runtime Routes)
-Verified against `docs/api-endpoint-catalog.json`:
+Verified against `docs/api-endpoint-catalog.json` at WP2.4 time. Section 0 lists the routes whose class has changed since; `pkg/api/route_classes.go` is the current table.
 - **`routeClassPrimary`**:
   - Tests/CI create, capacity previews & prepared starts: `POST /api/v1/tests`, `POST /api/v1/tests/estimate`, `POST /api/v1/tests/preflight`, `POST /api/v1/tests/import`, `POST /api/v1/ci/runs`, `GET /api/v1/tests/{id}/preparation`, `POST /api/v1/tests/{id}/preparation`, `DELETE /api/v1/tests/{id}/preparation`
   - Project delete & project live tables (`A4`): `DELETE /api/v1/projects/{id}`, `GET/POST /api/v1/projects/{id}/live-tables`, `GET .../live-tables/{tableID}`, `GET .../rows`, `GET .../export`, `POST .../mutations`, `POST .../lifecycle`, `POST .../save-as-pool`
@@ -88,16 +113,15 @@ Verified against `docs/api-endpoint-catalog.json`:
 
 ## 3. Server Pipeline, `MaxBytesError` & Deadline Extensions (`C3, C4, H1, H3`)
 
-```
-s.httpServer:
-  telemetry.HTTPMiddleware
-    -> s.peerVerifyMiddleware        (idempotent; strips X-APEXLoad-Peer-* & Connection-smuggled names)
-    -> securityHeadersMiddleware     (sees verifiedPeerContext + X-Forwarded-Proto)
-    -> bodyLimitMiddleware           (wraps r.Body in MaxBytesReader; also pre-checks ContentLength)
-    -> s.mux
-        -> Route Chain:
-             cors (sets Vary: Origin once) -> log -> withOwnerRouting -> auth/ciAuth/specialized -> handler
-```
+The HTTP server wraps the mux in this order, outermost first:
+
+1. peer verification, which is idempotent and strips every `X-APEXLoad-Peer-*` header, including names smuggled through `Connection`;
+2. telemetry;
+3. security headers, which see the verified peer context and `X-Forwarded-Proto`;
+4. the body limit, which caps the body and pre-checks `Content-Length` (in desktop mode the desktop capability and auth-material checks sit between it and the server's outer layers);
+5. the mux.
+
+Inside the mux, each route runs CORS (which sets `Vary: Origin` once), then request logging, then owner routing, then the route's auth (generic, CI or specialized), then the handler. *Now:* with the dedicated peer listener (section 0), the public listener also refuses `/internal/` paths (`404`) and requests that carry peer headers (`421`) before any of this, and the peer listener refuses requests without a verified envelope.
 *(In unit tests calling `s.mux.ServeHTTP(w, r)` directly, `withOwnerRouting` / `withPeerEnvelope` calls the idempotent `s.ensurePeerVerified(r)` helper first so untrusted `X-APEXLoad-Peer-*` headers are still stripped & verified.)*
 
 ### 3.1 `bodyLimitMiddleware` + `MaxBytesError` (`C3`)
@@ -147,18 +171,11 @@ Whenever `hop == 0` determines a request must be **forwarded** to another pod (O
   - `peerVerifyMiddleware` / `ensurePeerVerified` extracts raw `X-APEXLoad-Peer-*` headers, checks `Connection` header tokens for any smuggled `X-APEXLoad-Peer-*` names, strips ALL `X-APEXLoad-Peer-*` headers from `r.Header` (and any `Connection` tokens matching them), and if ANY `X-APEXLoad-Peer-*` header was present:
     - Fails closed with `401 invalid_peer_signature` unless `s.scaleOutEnabled` is true AND signature verifies against `active` or `previous` key within `±60s` clock skew AND `hop == "1"` AND non-empty `SourceController != s.controllerID`.
 - **Unambiguous Canonical Format computed POST-`Rewrite` (`H5, L1`)**:
-  - Sign `pr.Out` *after* `pr.SetURL(targetURL)` so signed path/query (`urlPathAndQuery(u)` = `u.EscapedPath()` + optional `"?" + u.RawQuery`) matches `r.URL` parsed on `hop == 1` 1-for-1 regardless of `%2F`/encoding/double-slash normalization!
-  - Length-prefixed encoding (no delimiter injection):
-    ```
-    "apexload-peer-v1\n" +
-    lenPrefixed(method) + lenPrefixed(pathAndQuery) + lenPrefixed(hop) +
-    lenPrefixed(timestamp) + lenPrefixed(keyID) + lenPrefixed(sourceController) +
-    lenPrefixed(origRemoteAddr) + lenPrefixed(origProto)
-    ```
-    where `lenPrefixed(s) = fmt.Sprintf("%d:%s\n", len(s), s)`.
+  - Sign the outgoing request *after* its target URL is set, so the signed path and query (escaped path plus raw query) match the request as parsed on `hop == 1` exactly, whatever the encoding or slash normalization.
+  - The canonical message is a version tag followed by each field length-prefixed, so no field can inject a delimiter. In WP2.4 (`apexload-peer-v1`) the fields were method, path and query, hop, timestamp, key ID, source controller, original remote address and original protocol. **Superseded:** the shipped `apexload-peer-v4` adds the request host, the target controller, the sender's role, slot, lease generation and lease owner token, a nonce, the body SHA-256 and a forwarded-headers digest; see section 0.
 - **Key Ring Hot-Reload & Scheme Config (`C2`, `M-R2-3`)**:
   - Add `PeerScheme string` (`""`, `"http"`, `"https"`, from `APEXLOAD_CONTROLLER_PEER_SCHEME`) to `config.ControllerScaleOutConfig` (`pkg/config/scaleout.go`), wired via `cmd/controller/main.go` -> `api.ServerConfig`.
-  - Peer scheme defaults to `cfg.ScaleOutPeerScheme` (`APEXLOAD_CONTROLLER_PEER_SCHEME`), else `"http"`. If `PeerScheme=https` is explicitly configured in-cluster, internal peer certificates must carry the pod IP SAN matching `controller_instances.internal_addr` (plus optional system trust roots / `APEXLOAD_CONTROLLER_PEER_CA_FILE` when configured).
+  - Peer scheme defaults to `cfg.ScaleOutPeerScheme` (`APEXLOAD_CONTROLLER_PEER_SCHEME`), else `"http"`. If `PeerScheme=https` is explicitly configured in-cluster, internal peer certificates must carry the pod IP SAN matching `controller_instances.internal_addr` (plus optional system trust roots / `APEXLOAD_CONTROLLER_PEER_CA_FILE` when configured). **Superseded (SO-36):** the scheme is `https` whenever the listener serving the peer hop has a certificate, or a peer CA or TLS server name is set. Peers verify against the peer CA only, under `APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME` (a DNS SAN, not the pod IP). Production refuses a plain-HTTP peer hop unless `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true`.
   - `peerKeyRingStore`: stats `PeerKeyFile` (throttled `1s` on normal lookups and `1s` on HMAC-miss `forceReload`) and reloads `Active` + `Previous` cleanly via `config.ReadPeerKeyRingFile`, retaining previous valid ring on transient atomic-rename read errors (while accepting unrotated peers stamping `keyID=active` with `ring.Previous`).
 
 ---
@@ -238,8 +255,16 @@ Keep two non-conflicting helpers so direct/Ingress `X-Forwarded-Proto: https` in
 
 ## 7. Internal Peer Commands (`/internal/v1/commands/{command}`, `L2, M-3, L-1`)
 
-- Unconditionally mounted on `s.mux` (`POST /internal/v1/commands/{command}`) outside `/api/v1/` (so `documentedRoute()` excludes it from OpenAPI & Ingress checks).
+- Unconditionally mounted on `s.mux` (`POST /internal/v1/commands/{command}`) outside `/api/v1/` (so `documentedRoute()` excludes it from OpenAPI & Ingress checks). **Now:** with the dedicated peer listener (the default with scale-out on), only the peer port serves it; the API port answers `404` for every `/internal/` path.
 - Wrapped with `peerVerify` + `log` + bounded body size cap (64 KiB default; 16 MiB cap for `attach-import-draft-attestation`) + `requireVerifiedPeer` guard (returns `401` unless `s.scaleOutEnabled` and verified HMAC peer envelope).
+- **Shipped sender scopes** (not in the WP2.4 design). Each command accepts only senders in its scope. With HA, a sender's claimed role and slot are checked against its lease term.
+  - Primary leader: `execute-start-grant`, `grant-wake`, `slot-inventory`, `drop-pool-targets`, `set-generator-drain-state`, `sync-scale-state`, `stop-test`.
+  - Worker leader: `reserve-run-quota`, `release-run-quota`, `void-refused-grant`. The quota commands also require the sender's `worker_slot` and `execution_generation` to match its envelope.
+  - Promotion wake: `promotion-wake`.
+  - Any registered controller: `record-clock-observation`, `report-scaleout-demand`, `attach-import-draft-attestation`, `discard-import-draft-attestation`, `browser-recorder-install`.
+  - Any controller: `ping`, `mirror-wake`, `list-browser-recordings`, `list-browser-storage-states`, `get-browser-storage-state`, `get-browser-recorder-install`.
+
+  State-changing commands are audited as `system.peer_command`. Telemetry and read commands are audited only when the sender is refused.
 - Unknown command returns `404`. Implemented commands in `pkg/api/owner_routing.go`:
   - `ping`: liveness, `controller_id`, `slot` (`nil` on standby), and coherent `role` (`primary`/`worker`/`standby`).
   - `mirror-wake`: wakes Standby/Worker live-state mirrors after state transitions.

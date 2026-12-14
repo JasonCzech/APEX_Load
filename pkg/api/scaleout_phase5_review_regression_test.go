@@ -6137,15 +6137,32 @@ func TestPhase5Round13ReviewRegressions(t *testing.T) {
 			t.Fatalf("TryAcquireSchedulerLeaseTerm(slot1): acquired=%v err=%v", acquired, lErr)
 		}
 		// Seed T1 (PENDING + already granted on slot 1 -> issueGrantForRemoteSlot returns *remoteGrantAdmissionUnavailableError).
+		// The stored row must match the in-memory run (granted on slot 1, a
+		// group whose script exists): promotion reloads PENDING rows from
+		// storage, and a row stored as a plain slot-0 run with an unrestorable
+		// group fails the pass at the INITIALIZING transition before T1 ever
+		// reaches the remote grant path.
+		t1Script := qr.StoreScript(&dsl.Script{
+			Name:      "r13-pending-script",
+			ProjectID: storage.DefaultProjectID,
+			Actions:   []dsl.Action{{Type: "http_request", Name: "root", Target: "https://example.test/"}},
+		})
+		if t1Script == nil || t1Script.ID == "" {
+			t.Fatal("StoreScript(r13-pending-script) returned no script")
+		}
 		t1Rec := &storage.TestRecord{
 			ID: "t-pending-1-granted", RefKey: "RUN-1310", ProjectID: storage.DefaultProjectID,
 			Name: "Granted Pending 1", Status: "PENDING", ExecutionSlot: 0,
 			PlacementState: "granted", GrantSlot: 1, GrantID: "g-existing-1",
-			TotalVUsers: 5, Duration: 30, StartTime: now, Groups: []any{map[string]any{"name": "g", "script_id": "", "vusers": 5}},
+			TotalVUsers: 5, Duration: 30, StartTime: now, Groups: []any{map[string]any{"name": "g", "script_id": t1Script.ID, "vusers": 5}},
 		}
 		if err := qStore.SaveTest(t1Rec); err != nil {
 			t.Fatal(err)
 		}
+		// SaveTest never writes placement columns; the store overlay holds them.
+		qStore.qmu.Lock()
+		qStore.placements[t1Rec.ID] = wp32PlacementOverlay{IntendedSlot: 1, PlacementState: "granted", GrantSlot: 1, GrantID: "g-existing-1"}
+		qStore.qmu.Unlock()
 		t1Since := now.Add(-10 * time.Second)
 		qr.tests[t1Rec.ID] = &ManagedTest{
 			ID: t1Rec.ID, RefKey: t1Rec.RefKey, ProjectID: t1Rec.ProjectID, Name: t1Rec.Name, Status: "PENDING",

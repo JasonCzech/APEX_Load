@@ -17,17 +17,17 @@
   "watched_slot": 1
  },
  "extra_tests": [],
- "finished_utc": "2026-12-08T03:43:46.519+00:00",
+ "finished_utc": "2026-12-12T03:28:05.867+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-08T03:34:30.398128176Z",
-   "id": "sha256:75dabb41d5074d1c5938b27ff9ff99d7724a2553ae7364f7b6e50f68e41a6671",
-   "tag": "apexload-halab-controller:f3add335d"
+   "created": "2026-12-12T02:36:20.177477592Z",
+   "id": "sha256:ba15f934953072e5a637963870607b3c40ae52a7cd62645f35750be6017568c7",
+   "tag": "apexload-halab-controller:09e66c960"
   },
   "generator": {
-   "created": "2026-12-08T03:37:07.87635168Z",
-   "id": "sha256:2b23aaa6f92c8a0bb698bd9d99d71c8c6b0e93af46dc6d294bb472faedd1349d",
-   "tag": "apexload-halab-generator:f3add335d"
+   "created": "2026-12-12T02:36:50.365147258Z",
+   "id": "sha256:3b0af2c53e38e661dfa06070b1a2d735c37bbf6f941dd354a9763baa39e92369",
+   "tag": "apexload-halab-generator:09e66c960"
   }
  },
  "instance": 2,
@@ -43,9 +43,9 @@
   "s16_kill2_state": "INITIALIZING:in_window",
   "s16_leaked_quota_reservations": "0",
   "s16_phase1_final": "COMPLETE",
-  "s16_phase1_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': 'e5e4c050940144d0', 'test_id':",
+  "s16_phase1_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': '6b161a4f901e014f', 'test_id':",
   "s16_phase2_final": "FAILED",
-  "s16_phase2_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': '8e9bdf94b6dae738', 'test_id':",
+  "s16_phase2_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': 'bab28c5801ce1f10', 'test_id':",
   "s16_phase2_slot": 1
  },
  "policy": "continue",
@@ -54,11 +54,11 @@
  "runner_error": "",
  "scenario": "S16",
  "seed": 20261127,
- "started_utc": "2026-12-08T03:41:57.316+00:00",
- "t0": 1796701329.123327,
- "test_id": "e7b6b1e0-60ee-4447-bf6e-026920fbf936",
+ "started_utc": "2026-12-12T03:26:09.115+00:00",
+ "t0": 1797045980.926976,
+ "test_id": "ebbb81e2-4028-4c7e-8f90-3f013231b8cc",
  "title": "Worker SIGKILL around start grant: single start execution, no duplicate run",
- "tooling_commit": "f3add335d",
+ "tooling_commit": "2bde382a9",
  "tooling_dirty": false,
- "tooling_sha256": "27f20bf5fca33d29"
+ "tooling_sha256": "add9124415c4e61c"
 }

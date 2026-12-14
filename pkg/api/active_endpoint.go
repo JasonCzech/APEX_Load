@@ -41,8 +41,31 @@ type ExecutionReadinessResponse struct {
 	// GeneratorOwnershipFaults counts generators this controller's slot
 	// refuses to bind because another live slot holds them: one generator is
 	// configured for two slots (SO-55). The addresses are in the controller log.
-	GeneratorOwnershipFaults int    `json:"generator_ownership_faults,omitempty"`
-	Message                  string `json:"message"`
+	GeneratorOwnershipFaults int `json:"generator_ownership_faults,omitempty"`
+	// GeneratorTargetBindFailing is set while the latest generator target
+	// bind of this controller's slot fails (a partition read error, one
+	// generator configured for two worker slots, or, on a worker slot, a
+	// slot 0 generator name that cannot be resolved now); the partition in
+	// force stays, at most narrowed. GeneratorTargetConflicts counts the
+	// generator target conflicts that bind found, including one between slot
+	// 0 and a worker slot, where the worker slot refuses the generator
+	// (SO-43). GeneratorTargetsWithheld counts the generators this slot is
+	// configured with but does not use because another slot has them.
+	// GeneratorTargetsUnresolvedSlot0 counts slot 0's generator names a
+	// worker slot's controller cannot resolve now; the names are listed for
+	// authenticated callers only (GeneratorTargetsUnresolvedSlot0Names).
+	// Once the slot is admitted none of these makes readiness fail. During
+	// acquire-time recovery a failing bind keeps the slot recovering (not
+	// ready, admission closed): with unresolved slot 0 names the controller
+	// waits for them to resolve for up to 10 minutes, ending the slot's
+	// in-flight runs it cannot adopt meanwhile, then steps down so another
+	// replica can try. Details are in the controller log.
+	GeneratorTargetBindFailing           bool     `json:"generator_target_bind_failing,omitempty"`
+	GeneratorTargetConflicts             int      `json:"generator_target_conflicts,omitempty"`
+	GeneratorTargetsWithheld             int      `json:"generator_targets_withheld,omitempty"`
+	GeneratorTargetsUnresolvedSlot0      int      `json:"generator_targets_unresolved_slot0,omitempty"`
+	GeneratorTargetsUnresolvedSlot0Names []string `json:"generator_targets_unresolved_slot0_names,omitempty"`
+	Message                              string   `json:"message"`
 	// ExecutionLease names the lease's holder and generation as the lease
 	// store records them, on every replica (HA-13); omitted when the
 	// controller holds no execution lease (neither HA nor a standalone term).
@@ -79,6 +102,9 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request
 			Message:         "controller does not hold the requested worker execution slot",
 		}
 		status := http.StatusServiceUnavailable
+		if s != nil && s.scaleOutEnabled {
+			response.setGeneratorTargetBindOutcome(s.slotTargetBindHealth.snapshot(wantSlot), s, r)
+		}
 		if leader {
 			response.Status = readinessStatusReady
 			response.Message = "controller is ready for the requested worker execution slot"
@@ -90,6 +116,9 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request
 				response.RecoveryStartedAt = &startedAt
 				response.RecoveryFailedAttempts = attempts
 				response.Message = "controller holds the worker execution lease but has not finished recovery"
+				if response.GeneratorTargetsUnresolvedSlot0 > 0 {
+					response.Message = "controller holds the worker execution lease; recovery waits for slot 0 generator names to resolve"
+				}
 			}
 		}
 		writeJSON(w, status, response)
@@ -131,6 +160,9 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request
 		response.CapacityReconciliationPending = s.capacitySweep.pendingCount()
 		if leader {
 			response.GeneratorOwnershipFaults = s.runner.generatorOwnershipFaultCount()
+		}
+		if s.scaleOutEnabled {
+			response.setGeneratorTargetBindOutcome(s.slotTargetBindHealth.snapshot(0), s, r)
 		}
 		if lease := s.observeExecutionLease(); lease != nil {
 			view := *lease
@@ -427,5 +459,18 @@ func (s *Server) runActiveExecutionEndpointPublisher(ctx context.Context) {
 		case <-ticker.C:
 			reconcile()
 		}
+	}
+}
+
+// setGeneratorTargetBindOutcome copies a slot's bind outcome into the
+// response; slot 0's unresolved generator names only for a caller s
+// authenticates (the route is public).
+func (r *ExecutionReadinessResponse) setGeneratorTargetBindOutcome(outcome slotTargetBindOutcome, s *Server, req *http.Request) {
+	r.GeneratorTargetBindFailing = outcome.failing
+	r.GeneratorTargetConflicts = outcome.conflicts
+	r.GeneratorTargetsWithheld = outcome.withheld
+	r.GeneratorTargetsUnresolvedSlot0 = len(outcome.unresolvedSlot0)
+	if len(outcome.unresolvedSlot0) > 0 && s.executionReadinessCallerAuthenticated(req) {
+		r.GeneratorTargetsUnresolvedSlot0Names = append([]string(nil), outcome.unresolvedSlot0...)
 	}
 }

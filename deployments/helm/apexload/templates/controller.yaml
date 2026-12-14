@@ -48,6 +48,15 @@ kind: Service
 {{- if and $scaleOut.enabled (or (lt (int $scaleOut.maxSlots) 1) (gt (int $scaleOut.maxSlots) 64)) }}
 {{- fail "controller.scaleOut.maxSlots must be between 1 and 64" }}
 {{- end }}
+{{- /* SO-36: controllers run with APEXLOAD_ENV=production, which refuses a scale-out peer hop without TLS or mesh mTLS. */}}
+{{- $controllerTLSSecret := trim (default "" $scaleOut.peerTLSSecretName) }}
+{{- $peerListenerTLSSecret := trim (default "" $scaleOut.peerListenerTLSSecretName) }}
+{{- if and $scaleOut.enabled (ne $controllerTLSSecret "") (ne $peerListenerTLSSecret "") }}
+{{- fail "controller.scaleOut.peerTLSSecretName and controller.scaleOut.peerListenerTLSSecretName are mutually exclusive: keep peerListenerTLSSecretName to serve TLS on the peer port only (the API port stays plain HTTP), or keep peerTLSSecretName for controller-wide TLS on the API and peer ports" }}
+{{- end }}
+{{- if and $scaleOut.enabled (not $scaleOut.peerMeshMTLS) (or (and (eq $controllerTLSSecret "") (eq $peerListenerTLSSecret "")) (eq (trim (default "" $scaleOut.peerCASecretName)) "")) }}
+{{- fail "controller.scaleOut.enabled requires TLS on the controller peer hop (controllers run with APEXLOAD_ENV=production): set controller.scaleOut.peerCASecretName and controller.scaleOut.peerListenerTLSSecretName (peer port only; recommended) or controller.scaleOut.peerTLSSecretName (controller-wide TLS), or controller.scaleOut.peerMeshMTLS=true when a service mesh enforces mutual TLS between controller pods; see \"Controller peer transport security\" in docs/ENTERPRISE_PLATFORM_RUNBOOK.md" }}
+{{- end }}
 metadata:
   name: apexload-controller
   namespace: {{ include "apexload.namespace" . }}
@@ -402,11 +411,15 @@ spec:
             - name: APEXLOAD_CONTROLLER_PEER_ADDR
               value: {{ printf ":%d" (int $scaleOut.peerPort) | quote }}
 {{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
+{{- $peerListenerTLS := trim (default "" $scaleOut.peerListenerTLSSecretName) }}
 {{- $peerScheme := lower (trim (default "" $scaleOut.peerScheme)) }}
 {{- if and (ne $peerTLS "") (eq $peerScheme "http") }}
 {{- fail "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerTLSSecretName is set" }}
 {{- end }}
-{{- if and (eq $peerScheme "") (ne $peerTLS "") }}
+{{- if and (ne $peerListenerTLS "") (eq $peerScheme "http") }}
+{{- fail "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerListenerTLSSecretName is set" }}
+{{- end }}
+{{- if and (eq $peerScheme "") (or (ne $peerTLS "") (ne $peerListenerTLS "")) }}
 {{- $peerScheme = "https" }}
 {{- end }}
 {{- if $peerScheme }}
@@ -418,7 +431,7 @@ spec:
               value: /var/run/secrets/apexload-peer-ca/ca.crt
 {{- end }}
 {{- $peerTLSServerName := trim (default "" $scaleOut.peerTLSServerName) }}
-{{- if and (eq $peerTLSServerName "") (ne $peerTLS "") }}
+{{- if and (eq $peerTLSServerName "") (or (ne $peerTLS "") (ne $peerListenerTLS "")) }}
 {{- $peerTLSServerName = printf "apexload-controller.%s.svc.cluster.local" (include "apexload.namespace" .) }}
 {{- end }}
 {{- if $peerTLSServerName }}
@@ -430,6 +443,16 @@ spec:
               value: /var/run/secrets/apexload-controller-tls/tls.crt
             - name: APEXLOAD_CONTROLLER_TLS_KEY_FILE
               value: /var/run/secrets/apexload-controller-tls/tls.key
+{{- end }}
+{{- if $peerListenerTLS }}
+            - name: APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE
+              value: /var/run/secrets/apexload-controller-peer-tls/tls.crt
+            - name: APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE
+              value: /var/run/secrets/apexload-controller-peer-tls/tls.key
+{{- end }}
+{{- if $scaleOut.peerMeshMTLS }}
+            - name: APEXLOAD_CONTROLLER_PEER_MESH_MTLS
+              value: "true"
 {{- end }}
 {{- end }}
           envFrom:
@@ -472,6 +495,11 @@ spec:
 {{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
             - name: controller-tls
               mountPath: /var/run/secrets/apexload-controller-tls
+              readOnly: true
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerListenerTLSSecretName)) }}
+            - name: controller-peer-tls
+              mountPath: /var/run/secrets/apexload-controller-peer-tls
               readOnly: true
 {{- end }}
 {{- end }}
@@ -578,5 +606,16 @@ spec:
           secret:
             secretName: {{ $scaleOut.peerTLSSecretName | quote }}
             defaultMode: 0440
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerListenerTLSSecretName)) }}
+        - name: controller-peer-tls
+          secret:
+            secretName: {{ $scaleOut.peerListenerTLSSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
 {{- end }}
 {{- end }}

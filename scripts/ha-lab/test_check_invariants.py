@@ -12,7 +12,9 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -72,6 +74,11 @@ def write_rep(directory: Path, *, timeline, events=(), expect=None, final_test=N
     if report:
         (raw / "report.csv").write_text(report)
     return directory
+
+
+def log_stamp(t):
+    """A controller log timestamp (RFC 3339, UTC) for epoch seconds t."""
+    return datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def mark(name, t, **fields):
@@ -447,6 +454,62 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(bad["I6"]["status"], "FAIL")
         self.assertEqual(bad["I6"]["metrics"]["delta_pct"], -10.0)
 
+    # Completeness findings as the product exports them (report_sections.go / report_verdict.go).
+    RUN_ERROR = ("run error", "archive_writer", "The run ended with an error, so its evidence may stop short: ownership was interrupted", 25)
+    BEST_EFFORT = ("generator sources", "generator_sources", "All 4 known generator archive sources were collected on a best-effort basis; complete run evidence is not established.", 10)
+    TRUNCATED = ("artifact truncation", "artifact_truncation", "Transaction archive contains 90 of 100 expected events.", 20)
+    MISSING_SOURCE = ("generator sources", "generator_sources", "1 of 4 known generator archive sources were not collected: gen-2. Surviving measurements are partial evidence.", 30)
+    DROPPED = ("telemetry gaps", "telemetry_gaps", "Telemetry reported dropped collector or websocket samples during the run.", 10)
+
+    def coverage_report(self, count, findings, score=None):
+        score = 100 - sum(f[3] for f in findings) if score is None else score
+        status = "complete" if score >= 95 else "needs_review" if score >= 75 else "incomplete"
+        rows = ["section,key,metric,value", f"metric_populations,action,count,{count}",
+                f"overview,,completeness_score_pct,{score}", f"overview,,completeness_status,{status}"]
+        for index, (label, dimension, message, _penalty) in enumerate(findings, 1):
+            rows += [f"findings,F-{index:02d},title,Evidence coverage: {label}", f'findings,F-{index:02d},observed,"{message}"',
+                     f"completeness_finding,{dimension},severity,warning", f'completeness_finding,{dimension},message,"{message}"']
+        return "\n".join(rows) + "\n"
+
+    def test_incomplete_archive_passes_only_when_failover_explains_every_deduction(self):
+        target = load_series(80)
+        received = 80 * 100
+        cases = [
+            ("run error and best-effort sources", "FAILED", [self.RUN_ERROR, self.BEST_EFFORT], None, "PASS"),
+            ("aborted run, same deductions", "ABORTED", [self.RUN_ERROR, self.BEST_EFFORT], None, "PASS"),
+            ("run error and truncated transactions", "FAILED", [self.RUN_ERROR, self.TRUNCATED], None, "FAIL"),
+            ("run error and a missing source", "FAILED", [self.RUN_ERROR, self.MISSING_SOURCE], None, "FAIL"),
+            ("run error, best effort and dropped telemetry", "FAILED", [self.RUN_ERROR, self.BEST_EFFORT, self.DROPPED], None, "FAIL"),
+            # The findings explain 35 points but the score lost 50: a deduction the report does not name.
+            ("score below the named deductions", "FAILED", [self.RUN_ERROR, self.BEST_EFFORT], 50, "FAIL"),
+            ("failed run without the run-error finding", "FAILED", [self.BEST_EFFORT, self.TRUNCATED], None, "FAIL"),
+            ("completed run with the same deductions", "COMPLETE", [self.RUN_ERROR, self.BEST_EFFORT], None, "FAIL"),
+        ]
+        for i, (name, status, findings, score, want) in enumerate(cases):
+            with self.subTest(name):
+                self.dir = self.dir.with_name(f"rep-i6-{i}")
+                got, _ = self.verdicts(timeline=steady(), expect={"terminal": [status], "load": "continuous"}, target=target,
+                                       final_test={"status": status}, report=self.coverage_report(received, findings, score))
+                self.assertEqual(got["I6"]["status"], want, got["I6"]["detail"])
+
+    def test_extra_report_is_judged_by_its_own_runs_status(self):
+        # The watched run failed; the other run of the repetition completed, so its incomplete archive
+        # is not excused by a run error. Without the other run's record it is not excused either.
+        target = load_series(80)
+        half = 80 * 50
+        explained = [self.RUN_ERROR, self.BEST_EFFORT]
+        for i, (other_status, want) in enumerate((("COMPLETE", "FAIL"), ("FAILED", "PASS"), (None, "FAIL"))):
+            with self.subTest(other_status=other_status):
+                self.dir = self.dir.with_name(f"rep-i6x-{i}")
+                directory = write_rep(self.dir, timeline=steady(), expect={"terminal": ["FAILED"], "load": "continuous"}, target=target,
+                                      final_test={"status": "FAILED"}, report=self.coverage_report(half, explained))
+                other = "bbbbbbbb-0000-0000-0000-000000000002"
+                (directory / "raw" / f"report-{other}.csv").write_text(self.coverage_report(half, explained))
+                if other_status:
+                    (directory / "raw" / f"test-{other}.json").write_text(json.dumps({"id": other, "status": other_status}))
+                got = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+                self.assertEqual(got["I6"]["status"], want, got["I6"]["detail"])
+
     def failover_rep(self, gap, generation=2, with_section=True):
         events = [mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 100, status="COMPLETE")]
         progress = lambda s: {"http": 200, "status": "RUNNING", "run_total_requests": s * 80, "live_timestamp": s}
@@ -463,6 +526,38 @@ class CheckerTest(unittest.TestCase):
         verdicts, _ = self.verdicts(**self.failover_rep(gap=29.0))
         self.assertEqual(verdicts["I7"]["status"], "PASS")
         self.assertEqual(verdicts["I7"]["metrics"]["observed_unobserved_seconds"], 29.0)
+
+    def test_gap_that_runs_into_the_end_of_the_run_counts(self):
+        # The run's load finished during the gap: once adopted it goes terminal
+        # without advancing again, so no progress sample closes the gap.
+        events = [mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 65, status="COMPLETE")]
+        progress = lambda s: {"http": 200, "status": "RUNNING", "run_total_requests": s * 80, "live_timestamp": s}
+        timeline = [sample(T0 + s, 1, 1, test=progress(s)) for s in range(0, 30)]
+        timeline += [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 65)]
+        timeline += [sample(T0 + 65, 2, 2, test={"http": 200, "status": "COMPLETE", "run_total_requests": 2400, "live_timestamp": 65})]
+        final = {"status": "COMPLETE", "continuity": {"failovers": [{"generation": 2, "gap_seconds": 35.0, "adopted_generators": 2,
+                                                                      "last_observed_at": "2026-11-27T00:00:00Z"}]}}
+        verdicts, _ = self.verdicts(timeline=timeline, events=events, expect=self.continue_expect(), target=load_series(80, end=65),
+                                    final_test=final, load={"duration": 65},
+                                    report=self.REPORT.format(count=5200, extra="controller_failover,,failovers,1\n"))
+        self.assertEqual(verdicts["I7"]["metrics"]["observed_unobserved_seconds"], 36.0)
+        self.assertEqual(verdicts["I7"]["status"], "PASS", verdicts["I7"]["detail"])
+
+    def test_wind_down_after_a_closed_gap_is_not_counted(self):
+        # The failover gap (30-58) closes with progress; the run then shows RUNNING
+        # with frozen metrics and STOPPING for a long time before it ends. Only the
+        # failover gap is the unobserved window.
+        kwargs = self.failover_rep(gap=29.0)
+        frozen = {"http": 200, "status": "RUNNING", "run_total_requests": 89 * 80, "live_timestamp": 89}
+        stopping = {"http": 200, "status": "STOPPING", "run_total_requests": 89 * 80, "live_timestamp": 89}
+        timeline = [r for r in kwargs["timeline"] if r["t"] < T0 + 90]
+        timeline += [sample(T0 + s, 2, 2, test=frozen) for s in range(90, 120)]
+        timeline += [sample(T0 + s, 2, 2, test=stopping) for s in range(120, 160)]
+        kwargs.update(timeline=timeline, load={"duration": 160},
+                      events=[mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 160, status="COMPLETE")])
+        verdicts, _ = self.verdicts(**kwargs)
+        self.assertEqual(verdicts["I7"]["metrics"]["observed_unobserved_seconds"], 29.0)
+        self.assertEqual(verdicts["I7"]["status"], "PASS", verdicts["I7"]["detail"])
 
     def test_report_gap_far_from_the_observed_gap_fails(self):
         verdicts, _ = self.verdicts(**self.failover_rep(gap=58.0))
@@ -490,6 +585,28 @@ class CheckerTest(unittest.TestCase):
         self.dir = self.dir.with_name("rep-2")
         verdicts, _ = self.verdicts(timeline=steady(), expect={"sinks": {"teams": 1}}, sinks=calls[:1])
         self.assertEqual(verdicts["I8"]["status"], "PASS")
+
+    def test_side_effect_expectation_follows_the_final_status(self):
+        # J5c under the fail policy: the subscription has no test_aborted, so an ABORTED run sends
+        # nothing and a FAILED one sends exactly one call.
+        expect = {"sinks": {"teams": 1}, "sinks_by_status": {"ABORTED": {"teams": 0}, "FAILED": {"teams": 1}}}
+        cases = [("ABORTED", 0, "PASS"), ("ABORTED", 1, "FAIL"), ("FAILED", 1, "PASS"), ("FAILED", 0, "FAIL"),
+                 ("COMPLETE", 1, "PASS"), ("COMPLETE", 0, "FAIL")]  # a status not listed falls back to "sinks"
+        for index, (status, calls, wanted) in enumerate(cases):
+            self.dir = self.dir.with_name(f"rep-{index + 2}")
+            verdicts, _ = self.verdicts(timeline=steady(), expect=expect, final_test={"status": status},
+                                        sinks=[{"sink": "teams"}] * calls)
+            self.assertEqual(verdicts["I8"]["status"], wanted, (status, calls, verdicts["I8"]["detail"]))
+
+    def test_j5c_expects_no_call_for_an_aborted_fail_policy_run(self):
+        import scenarios
+        fail = scenarios.REGISTRY["J5c"].expectation("fail")
+        self.assertEqual(fail["sinks_by_status"]["ABORTED"], {"teams": 0})
+        self.assertEqual(fail["sinks_by_status"]["FAILED"], {"teams": 1})
+        self.assertEqual(set(fail["terminal"]), set(fail["sinks_by_status"]))
+        cont = scenarios.REGISTRY["J5c"].expectation("continue")
+        self.assertNotIn("sinks_by_status", cont)
+        self.assertEqual(cont["sinks"], {"teams": 1})
 
     def test_open_run_and_leaked_reservation_fail_hygiene(self):
         clean = {"tests": [["aaaaaaaa-1", "COMPLETE", "2", "0"]], "pod_capacity_reservations": [["0"]]}
@@ -597,6 +714,168 @@ class CheckerTest(unittest.TestCase):
         never = [sample(T0 + s, 1, 1, admitted=()) for s in range(0, 60)]
         verdicts, _ = self.verdicts(timeline=never, events=events)
         self.assertEqual(verdicts["I12"]["status"], "FAIL")
+
+    def test_leader_rebinding_its_own_lapsed_generators_is_not_a_leadership_change(self):
+        events = [mark("settle_begin", T0 + 10)]
+        # After the links come back the leader ends its own term (HA-20) and takes generation 2 itself.
+        rotated = steady(0, 30) + [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 33)] + steady(33, 60, generation=2)
+        stamp = log_stamp(T0 + 31.5)  # after the settle point, before the reading that shows generation 2
+        released = (f'{stamp} {{"time":"{stamp}","level":"INFO",'
+                    '"msg":"idle execution generation released to recover expired generators","generation":1}\n')
+        in_place = (f'{stamp} {{"time":"{stamp}","level":"INFO","msg":'
+                    '"execution generation rotated to rebind generators whose epoch lapsed","previous_generation":1,"generation":2}\n')
+        for rep, log in (("rep-1", released), ("rep-2", in_place)):
+            self.dir = self.dir.with_name(rep)
+            directory = write_rep(self.dir, timeline=rotated, events=events)
+            (directory / "raw" / "logs").mkdir()
+            (directory / "raw" / "logs" / "controller-1.log").write_text(log)
+            verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+            self.assertEqual(verdicts["I12"]["status"], "PASS", verdicts["I12"])
+            self.assertEqual(verdicts["I12"]["metrics"]["own_term_rotations_after"], 1)
+        # Without the replica's own log line the same timeline is still a change of term.
+        self.dir = self.dir.with_name("rep-3")
+        verdicts, _ = self.verdicts(timeline=rotated, events=events)
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        # A log line for another generation does not excuse this one.
+        self.dir = self.dir.with_name("rep-4")
+        directory = write_rep(self.dir, timeline=rotated, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(released.replace('"generation":1', '"generation":7'))
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        # Another replica taking the next generation is a change even if the old leader logged a release.
+        self.dir = self.dir.with_name("rep-5")
+        moved = steady(0, 30) + steady(30, 60, leader=2, generation=2)
+        directory = write_rep(self.dir, timeline=moved, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(released)
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        # A skipped generation could hide another holder: still a change.
+        self.dir = self.dir.with_name("rep-6")
+        skipped = steady(0, 30) + steady(30, 60, generation=3)
+        directory = write_rep(self.dir, timeline=skipped, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(released)
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+
+    def test_known_limitation_is_shown_without_changing_the_result(self):
+        directory = write_rep(self.dir, timeline=steady())
+        meta = json.loads((directory / "meta.json").read_text())
+        meta["notes"] = {"known_limitation_stale_inventory_409": [{"seconds_after_links_restored": 0.2}]}
+        (directory / "meta.json").write_text(json.dumps(meta))
+        result = ci.check_rep(directory)
+        by_id = {i["id"]: i for i in result["invariants"]}
+        self.assertEqual(by_id["KL"]["status"], "NA")
+        self.assertIn("0.2 s", by_id["KL"]["detail"])
+        self.dir = self.dir.with_name("rep-kl-none")
+        plain = ci.check_rep(write_rep(self.dir, timeline=steady()))
+        self.assertNotIn("KL", {i["id"] for i in plain["invariants"]})
+        self.assertEqual(result["result"], plain["result"])
+
+    def test_rotation_log_line_must_fall_inside_the_ended_term(self):
+        events = [mark("settle_begin", T0 + 10)]
+        rotated = steady(0, 30) + [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 33)] + steady(33, 60, generation=2)
+        line = ('{stamp} {{"time":"{stamp}","level":"INFO",'
+                '"msg":"idle execution generation released to recover expired generators","generation":1}}\n')
+        # Generation 1 is first seen at T0; the release may precede the settle mark (it reacts to the heal).
+        cases = [("before the term began", T0 - 5, "FAIL"), ("after the change was seen", T0 + 45, "FAIL"),
+                 ("in the term, just before the settle mark", T0 + 9.9, "PASS"), ("in between", T0 + 31.5, "PASS")]
+        for index, (name, at, want) in enumerate(cases):
+            with self.subTest(name):
+                self.dir = self.dir.with_name(f"rep-t{index}")
+                directory = write_rep(self.dir, timeline=rotated, events=events)
+                (directory / "raw" / "logs").mkdir()
+                (directory / "raw" / "logs" / "controller-1.log").write_text(line.format(stamp=log_stamp(at)))
+                verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+                self.assertEqual(verdicts["I12"]["status"], want, verdicts["I12"])
+
+    def test_rotation_log_line_window_allows_a_small_clock_tolerance(self):
+        events = [mark("settle_begin", T0 + 10)]
+        # Generation 2 is first read at T0 + 33.
+        rotated = steady(0, 30) + [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 33)] + steady(33, 60, generation=2)
+        line = ('{stamp} {{"time":"{stamp}","level":"INFO",'
+                '"msg":"idle execution generation released to recover expired generators","generation":1}}\n')
+        for index, (name, at, want) in enumerate((("1 s after the new-generation reading", T0 + 34, "PASS"),
+                                                  ("10 s after it", T0 + 43, "FAIL"),
+                                                  ("1 s before the term was first read", T0 - 1, "PASS"))):
+            with self.subTest(name):
+                self.dir = self.dir.with_name(f"rep-tol{index}")
+                directory = write_rep(self.dir, timeline=rotated, events=events)
+                (directory / "raw" / "logs").mkdir()
+                (directory / "raw" / "logs" / "controller-1.log").write_text(line.format(stamp=log_stamp(at)))
+                verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+                self.assertEqual(verdicts["I12"]["status"], want, verdicts["I12"])
+
+    def test_rotation_log_is_read_once_per_holder(self):
+        events = [mark("settle_begin", T0 + 10)]
+        # Two own-term rotations by the same leader: generation 1 -> 2 -> 3.
+        timeline = steady(0, 30) + steady(30, 45, generation=2) + steady(45, 60, generation=3)
+        lines = "".join(
+            f'{log_stamp(at)} {{"time":"{log_stamp(at)}","msg":"idle execution generation released to recover expired generators","generation":{g}}}\n'
+            for g, at in ((1, T0 + 29.5), (2, T0 + 44.5)))
+        # The scenario allows two rotations (the default is one: own_term_rotations_after_settle_loop).
+        directory = write_rep(self.dir, timeline=timeline, events=events, expect={"own_term_rotations_allowed": 2})
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(lines)
+        with mock.patch.object(ci, "own_term_rotations", wraps=ci.own_term_rotations) as reads:
+            verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "PASS", verdicts["I12"])
+        self.assertEqual(verdicts["I12"]["metrics"]["own_term_rotations_after"], 2)
+        self.assertEqual(reads.call_count, 1)
+
+    def test_rotation_log_tolerance_uses_the_median_clock_offset_capped(self):
+        import types
+
+        def ev(offsets):
+            return types.SimpleNamespace(timeline=[{"t": i, "lease": {"clock_offset": o}} for i, o in enumerate(offsets)])
+
+        self.assertEqual(ci.rotation_log_tolerance(ev([])), ci.ROTATION_LOG_TOLERANCE)
+        # One wild reading among small ones does not widen the window.
+        self.assertEqual(ci.rotation_log_tolerance(ev([0.1] * 9 + [30.0])), ci.ROTATION_LOG_TOLERANCE)
+        self.assertEqual(ci.rotation_log_tolerance(ev([4.0, 4.0, -4.0])), 4.0)
+        self.assertEqual(ci.rotation_log_tolerance(ev([9.0, 9.0])), ci.ROTATION_LOG_TOLERANCE_CAP)
+
+    def test_own_term_rotations_after_settle_loop(self):
+        """One own-term rotation after the heal rebinds the lapsed generators; a second one is a loop."""
+        events = [mark("settle_begin", T0 + 10)]
+        timeline = steady(0, 30) + steady(30, 45, generation=2) + steady(45, 60, generation=3)
+        lines = "".join(
+            f'{log_stamp(at)} {{"time":"{log_stamp(at)}","msg":"idle execution generation released to recover expired generators","generation":{g}}}\n'
+            for g, at in ((1, T0 + 29.5), (2, T0 + 44.5)))
+        directory = write_rep(self.dir, timeline=timeline, events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(lines)
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "FAIL", verdicts["I12"])
+        self.assertIn("ended its own term 2 times", verdicts["I12"]["detail"])
+        # One rotation alone passes.
+        self.dir = self.dir.with_name("rep-2")
+        directory = write_rep(self.dir, timeline=steady(0, 30) + steady(30, 60, generation=2), events=events)
+        (directory / "raw" / "logs").mkdir()
+        (directory / "raw" / "logs" / "controller-1.log").write_text(lines.splitlines(keepends=True)[0])
+        verdicts = {item["id"]: item for item in ci.check_rep(directory)["invariants"]}
+        self.assertEqual(verdicts["I12"]["status"], "PASS", verdicts["I12"])
+
+    def test_log_record_time_reads_nanosecond_fractions_on_older_pythons(self):
+        """Go writes 9 fractional digits; fromisoformat before Python 3.11 reads only 3 or 6."""
+        real = datetime
+
+        class StrictDatetime(datetime):  # fromisoformat as Python 3.10 has it
+            @classmethod
+            def fromisoformat(cls, text):
+                import re
+                if "Z" in text or not re.fullmatch(r"[^.]*(\.(\d{3}|\d{6}))?([+-]\d\d:\d\d)?", text):
+                    raise ValueError(f"Invalid isoformat string: {text!r}")
+                return real.fromisoformat(text)
+
+        with mock.patch.object(ci, "datetime", StrictDatetime):
+            nanos = ci.log_record_time({"time": "2026-12-12T10:00:00.123456789Z"}, "")
+            docker = ci.log_record_time({}, "2026-12-12T10:00:01.5Z {}")
+        want = real(2026, 12, 12, 10, 0, 0, 123456, tzinfo=timezone.utc).timestamp()
+        self.assertAlmostEqual(nanos, want, places=6)
+        self.assertAlmostEqual(docker, want - 0.123456 + 1.5, places=6)
 
     def test_demand_exported_by_a_non_leader_fails(self):
         series = {"http": 200, "series": {'apexload_fleet_autoscaling{fleet="halab"}': "1"}}
@@ -819,8 +1098,11 @@ class CheckerTest(unittest.TestCase):
             database=db,
         )
         self.assertEqual(result["result"], "PASS")
-        for sid in ("S1", "S2", "S3", "S4", "S5", "S7", "S8", "S10", "I2", "I3"):
+        for sid in ("S1", "S2", "S3", "S4", "S5", "S8", "I2", "I3"):
             self.assertEqual(verdicts[sid]["status"], "PASS", f"{sid}: {verdicts[sid]}")
+        # No scale-in, no controller loss, no disable, no earlier build: those rules do not apply.
+        for sid in ("S6", "S7", "S9", "S10"):
+            self.assertEqual(verdicts[sid]["status"], "NA", f"{sid}: {verdicts[sid]}")
 
     def test_scaleout_slot_flip_and_dual_slot_generator_fail(self):
         timeline = [
@@ -1113,5 +1395,269 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(verdicts_strict["S3"]["status"], "FAIL")
 
 
+    # --- S3: the observed slot comes from the epoch owner token, not the configuration ----------
+    def test_s3_generator_claimed_by_wrong_slot_fails_without_a_switch(self):
+        # generator-2 is configured for slot 1 but its epoch names slot 0's owner token in every
+        # sample: one owner throughout, the wrong one. Reading the slot from the configuration
+        # compared slot 1 with slot 1 and passed.
+        generators = {
+            "generator-1": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"},
+            "generator-2": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"},
+        }
+        timeline = [self.scaleout_sample(T0 + s, generators=generators) for s in range(0, 10)]
+        verdicts, _ = self.verdicts(
+            timeline=timeline,
+            expect={"scaleout": True, "generator_slots": {"generator-1": 0, "generator-2": 1}},
+        )
+        self.assertEqual(verdicts["S3"]["status"], "FAIL", verdicts["S3"])
+        self.assertIn("generator-2", verdicts["S3"]["detail"])
+        self.assertEqual(verdicts["S3"]["metrics"]["generator_slots"], {"generator-1": 0, "generator-2": 0})
+
+    def test_s3_configured_generator_switching_slot_fails(self):
+        # The slot-1 generator is claimed by slot 0's term part-way through.
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 5)] + [
+            self.scaleout_sample(T0 + s, generators={
+                "generator-1": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"},
+                "generator-2": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"},
+            }) for s in range(5, 10)
+        ]
+        verdicts, _ = self.verdicts(
+            timeline=timeline,
+            expect={"scaleout": True, "generator_slots": {"generator-1": 0, "generator-2": 1}},
+        )
+        self.assertEqual(verdicts["S3"]["status"], "FAIL", verdicts["S3"])
+        self.assertIn("switched slot 1 -> 0", verdicts["S3"]["detail"])
+
+    def _healthy_scaleout_rep(self, generators_at=None, slot_leases_at=None):
+        """The healthy two-slot repetition of test_scaleout_healthy_multi_slot_passes, with the generator
+        epochs or slot lease rows of chosen seconds replaced; returns (verdicts, result)."""
+        timeline = []
+        for s in range(0, 30):
+            kwargs = {}
+            if generators_at and s in generators_at:
+                kwargs["generators"] = generators_at[s]
+            if slot_leases_at and s in slot_leases_at:
+                kwargs["slot_leases_override"] = slot_leases_at[s]
+            timeline.append(self.scaleout_sample(
+                T0 + s, tests=[{"id": "run-worker-1", "slot": 1, "placement_state": "in_window", "status": "RUNNING"}], **kwargs))
+        db = {
+            "tests": [["run-worker-1", "COMPLETE", "1", "0"]],
+            "tests_scaleout": [["run-worker-1", "1", "in_window", "1", OWNER[2], "1", "1", "COMPLETE", "1"]],
+            "test_quota_reservations": [["0"]],
+            "pod_capacity_reservations": [["0"]],
+            "replay_session_leases": [["0"]],
+        }
+        return self.verdicts(
+            timeline=timeline,
+            expect={"scaleout": True, "terminal": ["COMPLETE"], "watched_slot": 1, "generator_slots": {"generator-1": 0, "generator-2": 1}},
+            target=load_series(80, 0, 30),
+            final_test={"status": "COMPLETE", "execution_slot": 1},
+            report=self.REPORT.format(count=2400, extra=""),
+            database=db,
+        )
+
+    def test_s3_epoch_under_a_token_no_slot_lease_named_fails_the_rep(self):
+        # For five seconds a third generator carries a claim from controller-3, which never held a
+        # slot: a term no slot lease ever named. Every other reading is attributed, which used to make
+        # S3 (and the repetition) pass.
+        odd = {"generator-1": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"},
+               "generator-2": {"generation": 1, "owner": OWNER[2], "holder": "controller-2"},
+               "generator-3": {"generation": 1, "owner": OWNER[3], "holder": "controller-3"}}
+        verdicts, result = self._healthy_scaleout_rep(generators_at={s: odd for s in range(10, 15)})
+        self.assertEqual(verdicts["S3"]["status"], "FAIL", verdicts["S3"])
+        self.assertIn("no slot lease named", verdicts["S3"]["detail"])
+        self.assertEqual(result["result"], "FAIL")
+        self.assertEqual([i["id"] for i in result["invariants"] if i["status"] == "FAIL"], ["S3"])
+
+    def test_s3_token_named_by_two_slot_leases_fails_the_rep(self):
+        # Slot 1's owner token shows up on slot 0's lease row too once slot 0 has expired and slot 1's
+        # term ended: one term in two slots. Its generator readings were only "unattributed".
+        both = [
+            {"name": "controller-execution-leader", "slot": 0, "owner": OWNER[2], "holder": "controller-2", "generation": 1, "expires_in": -5.0},
+            {"name": "controller-execution-slot-1", "slot": 1, "owner": OWNER[2], "holder": "controller-2", "generation": 1, "expires_in": -5.0},
+        ]
+        verdicts, result = self._healthy_scaleout_rep(slot_leases_at={29: both})
+        self.assertEqual(verdicts["S3"]["status"], "FAIL", verdicts["S3"])
+        self.assertIn("named by the leases of slots [0, 1]", verdicts["S3"]["detail"])
+        self.assertEqual(result["result"], "FAIL")
+
+    def test_s3_without_any_attributed_reading_leaves_the_rep_inconclusive(self):
+        # The generators never carried a claim, so S3 observed nothing; the repetition must not pass.
+        unclaimed = {"generator-1": {"generation": 0, "owner": "", "holder": ""},
+                     "generator-2": {"generation": 0, "owner": "", "holder": ""}}
+        verdicts, result = self._healthy_scaleout_rep(generators_at={s: unclaimed for s in range(0, 30)})
+        self.assertEqual(verdicts["S3"]["status"], "INCONCLUSIVE", verdicts["S3"])
+        self.assertEqual(result["result"], "INCONCLUSIVE")
+        self.assertEqual([i["id"] for i in result["invariants"] if i["status"] in ("FAIL", "INCONCLUSIVE")
+                          and i["id"] in ("OUT", "I1", "I2", "I4", "I5", "I8", "S1", "I6")], [])
+
+    # --- S6..S10: a rule that does not apply says NA, not PASS -----------------------------------
+    def test_s6_is_na_without_a_single_slot_controller_loss(self):
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 5)]
+        verdicts, _ = self.verdicts(timeline=timeline, expect={"scaleout": True, "watched_slot": 1})
+        self.assertEqual(verdicts["S6"]["status"], "NA", verdicts["S6"])
+        self.dir = self.dir.with_name("rep-dual")
+        verdicts_dual, _ = self.verdicts(timeline=timeline, expect={"scaleout": True, "watched_slot": 0,
+                                                                    "leader_loss": True, "dual_loss": True})
+        self.assertEqual(verdicts_dual["S6"]["status"], "NA", verdicts_dual["S6"])
+        self.dir = self.dir.with_name("rep-applies")
+        verdicts_ok, _ = self.verdicts(timeline=timeline, expect={"scaleout": True, "watched_slot": 1, "leader_loss": True})
+        self.assertEqual(verdicts_ok["S6"]["status"], "PASS", verdicts_ok["S6"])
+
+    def test_s7_is_na_without_scale_in_and_passes_on_a_clean_one(self):
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 5)]
+        verdicts, _ = self.verdicts(timeline=timeline, expect={"scaleout": True})
+        self.assertEqual(verdicts["S7"]["status"], "NA", verdicts["S7"])
+        self.dir = self.dir.with_name("rep-retired")
+        retired = [self.scaleout_sample(
+            T0 + s, scale_state={"desired_slots": 1, "draining_slots": "[]", "retired_slots": "[1]", "retiring_instance_id": ""},
+            slot_leases_override=[{"name": "controller-execution-leader", "slot": 0, "owner": OWNER[1], "holder": "controller-1",
+                                   "generation": 1, "expires_in": 25.0}],
+            generators={"generator-1": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"}},
+        ) for s in range(0, 5)]
+        verdicts_ok, _ = self.verdicts(timeline=retired, expect={"scaleout": True})
+        self.assertEqual(verdicts_ok["S7"]["status"], "PASS", verdicts_ok["S7"])
+
+    def test_s8_keeps_a_not_applicable_auth_verdict(self):
+        from unittest import mock
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 5)]
+        na = ci.verdict("I3", "Internal peer auth enforcement", "NA", "not applicable")
+        with mock.patch.object(ci, "_i3_scaleout_internal_auth", return_value=na):
+            verdicts, _ = self.verdicts(timeline=timeline, expect={"scaleout": True})
+        self.assertEqual(verdicts["S8"]["status"], "NA", verdicts["S8"])
+
+    def _rep_with_notes(self, name, timeline, expect, notes, **kwargs):
+        self.dir = self.dir.with_name(name)
+        rep = write_rep(self.dir, timeline=timeline, expect=expect, **kwargs)
+        meta = json.loads((rep / "meta.json").read_text())
+        meta["notes"] = notes
+        (rep / "meta.json").write_text(json.dumps(meta))
+        return {v["id"]: v for v in ci.check_rep(rep)["invariants"]}
+
+    def test_s9_is_na_unless_scale_out_is_disabled(self):
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 5)]
+        verdicts, _ = self.verdicts(timeline=timeline, expect={"scaleout": True})
+        self.assertEqual(verdicts["S9"]["status"], "NA", verdicts["S9"])
+
+    def test_s9_requires_the_refusal_while_a_worker_runs_a_test(self):
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 5)]
+        expect = {"scaleout": True, "s9_baseline_verified": True}
+        full = {"refused_rc": 1, "refused_while_running_rc": 1, "baseline_final": "COMPLETE"}
+        ok = self._rep_with_notes("rep-s9-ok", timeline, expect, {"s15_disable_cycle": full})
+        self.assertEqual(ok["S9"]["status"], "PASS", ok["S9"])
+        missing = dict(full)
+        del missing["refused_while_running_rc"]
+        bad = self._rep_with_notes("rep-s9-missing", timeline, expect, {"s15_disable_cycle": missing})
+        self.assertEqual(bad["S9"]["status"], "FAIL", bad["S9"])
+        accepted = dict(full, refused_while_running_rc=0)
+        bad2 = self._rep_with_notes("rep-s9-accepted", timeline, expect, {"s15_disable_cycle": accepted})
+        self.assertEqual(bad2["S9"]["status"], "FAIL", bad2["S9"])
+
+    def test_s9_fails_when_a_worker_lease_is_live_after_the_disable(self):
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 10)]
+        expect = {"scaleout": True, "s9_baseline_verified": True}
+        note = {"refused_rc": 1, "refused_while_running_rc": 1, "baseline_final": "COMPLETE", "disabled_at": T0 + 5}
+        verdicts = self._rep_with_notes("rep-s9-live", timeline, expect, {"s15_disable_cycle": note})
+        self.assertEqual(verdicts["S9"]["status"], "FAIL", verdicts["S9"])
+        self.assertIn("worker slot lease live after scale-out was disabled", verdicts["S9"]["detail"])
+
+    def test_s10_is_na_without_an_earlier_build(self):
+        timeline = [self.scaleout_sample(T0 + s) for s in range(0, 5)]
+        verdicts, _ = self.verdicts(timeline=timeline, expect={"scaleout": True})
+        self.assertEqual(verdicts["S10"]["status"], "NA", verdicts["S10"])
+
+    def test_s10_fails_when_a_generator_accepts_a_claim_from_the_earlier_build(self):
+        legacy = "controller-3/legacy/n3/7"
+        before = [self.scaleout_sample(T0 + s) for s in range(0, 5)]
+        after = [self.scaleout_sample(T0 + s, generators={
+            "generator-1": {"generation": 2, "owner": legacy, "holder": "controller-3"},
+            "generator-2": {"generation": 1, "owner": OWNER[2], "holder": "controller-2"},
+        }) for s in range(5, 8)]
+        verdicts, _ = self.verdicts(timeline=before + after, expect={"scaleout": True, "forbidden_slot0_controller": "controller-3"})
+        self.assertEqual(verdicts["S10"]["status"], "FAIL", verdicts["S10"])
+        self.assertIn("accepted a claim from earlier-build controller controller-3", verdicts["S10"]["detail"])
+        # The earlier build's own claim from before any worker slot existed is not a violation.
+        self.dir = self.dir.with_name("rep-s10-before-workers")
+        only_slot0 = [{"name": "controller-execution-leader", "slot": 0, "owner": legacy, "holder": "controller-3",
+                       "generation": 1, "expires_in": 25.0}]
+        baseline = [self.scaleout_sample(T0 + s, slot_leases_override=only_slot0, generators={
+            "generator-1": {"generation": 1, "owner": legacy, "holder": "controller-3"}}) for s in range(0, 3)]
+        upgraded = [self.scaleout_sample(T0 + s, slot0_gen=2) for s in range(3, 8)]
+        verdicts_ok, _ = self.verdicts(timeline=baseline + upgraded, expect={"scaleout": True, "forbidden_slot0_controller": "controller-3"})
+        self.assertNotIn("accepted a claim", verdicts_ok["S10"]["detail"], verdicts_ok["S10"])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScenarioJudgingTest(unittest.TestCase):
+    """Pure judging rules inside scenarios.py that decide a scenario's verdict."""
+
+    @classmethod
+    def setUpClass(cls):
+        import scenarios
+        cls.sc = scenarios
+
+    # --- S22: exact "generation":N match in a JSON log line ---------------------------------
+    def test_log_field_is_matches_the_exact_number_only(self):
+        rotated = ('controller-2: 2026-12-12T06:04:10Z {"msg":"execution generation rotated to rebind generators whose epoch lapsed",'
+                   '"previous_generation":2,"generation":3,"handed_over_runs":0}')
+        self.assertTrue(self.sc._log_field_is(rotated, "previous_generation", 2))
+        self.assertTrue(self.sc._log_field_is(rotated, "generation", 3))
+        self.assertFalse(self.sc._log_field_is(rotated, "generation", 2))  # only previous_generation is 2
+        self.assertTrue(self.sc._log_field_is('{"msg":"released","generation":2}', "generation", 2))
+        self.assertTrue(self.sc._log_field_is('{"generation":2 }', "generation", 2))
+
+    def test_log_field_is_refuses_longer_numbers_and_decimals(self):
+        self.assertFalse(self.sc._log_field_is('{"generation":20}', "generation", 2))
+        self.assertFalse(self.sc._log_field_is('{"generation":23,"x":1}', "generation", 2))
+        self.assertFalse(self.sc._log_field_is('{"generation":2.5}', "generation", 2))
+        self.assertFalse(self.sc._log_field_is('{"generation":"2"}', "generation", 2))
+        self.assertFalse(self.sc._log_field_is('{"other_generation":2}', "generation", 2))
+
+    def test_log_field_is_refuses_a_number_cut_at_the_end_of_a_line(self):
+        # _log_lines cuts lines at 400 characters: "generation":2 may be what is left of "generation":23.
+        head = '2026-12-12T06:04:10Z {"msg":"'
+        tail = '","generation":2'
+        raw = head + "x" * (400 - len(head) - len(tail)) + tail + '3,"handed_over_runs":0}'
+        cut = "controller-1: " + raw[:400]  # as _log_lines returns it
+        self.assertTrue(cut.endswith('"generation":2'), cut[-30:])
+        self.assertTrue(self.sc._log_field_is("controller-1: " + raw, "generation", 23))
+        self.assertFalse(self.sc._log_field_is(cut, "generation", 2))
+
+    # --- S16 phase 2: allowed endings ---------------------------------------------------------
+    NOT_RESUMED = "controller execution ownership was interrupted before the run completed; this run could not be resumed"
+
+    def test_s16_phase2_allows_a_single_start(self):
+        for status in ("COMPLETE", "COMPLETED"):
+            outcome, problem = self.sc._s16_phase2_outcome(status, 1, None, "")
+            self.assertEqual((outcome, problem), ("started_once", ""))
+
+    def test_s16_phase2_accepts_failed_only_for_the_known_cause_without_running_or_load(self):
+        outcome, problem = self.sc._s16_phase2_outcome("FAILED", 0, {}, self.NOT_RESUMED)
+        self.assertEqual(problem, "")
+        self.assertIn("owner decision", outcome)
+        outcome, problem = self.sc._s16_phase2_outcome("FAILED", 0, {"10.231.0.23": 0}, self.NOT_RESUMED)
+        self.assertEqual(problem, "")
+
+    def test_s16_phase2_rejects_failed_for_another_cause(self):
+        for error in ("test_quota_reservations exhausted", "generator target is configured for slot 0 and slot 1", ""):
+            outcome, problem = self.sc._s16_phase2_outcome("FAILED", 0, {}, error)
+            self.assertEqual(outcome, "not_allowed", error)
+            self.assertIn("another cause", problem)
+
+    def test_s16_phase2_rejects_failed_with_load_after_running_or_unmeasured(self):
+        _, with_load = self.sc._s16_phase2_outcome("FAILED", 0, {"10.231.0.23": 5}, self.NOT_RESUMED)
+        self.assertIn("received load", with_load)
+        _, after_run = self.sc._s16_phase2_outcome("FAILED", 1, {}, self.NOT_RESUMED)
+        self.assertIn("RUNNING episode", after_run)
+        _, unmeasured = self.sc._s16_phase2_outcome("FAILED", 0, None, self.NOT_RESUMED)
+        self.assertIn("not measured", unmeasured)
+
+    def test_s16_phase2_rejects_other_endings_and_second_starts(self):
+        for status, episodes in (("ABORTED", 0), ("STOPPED", 1), ("CANCELLED", 0), ("", 0), ("RUNNING", 1),
+                                 ("COMPLETE", 2), ("COMPLETE", 0)):
+            outcome, problem = self.sc._s16_phase2_outcome(status, episodes, {}, self.NOT_RESUMED)
+            self.assertEqual(outcome, "not_allowed", (status, episodes))
+            self.assertTrue(problem, (status, episodes))

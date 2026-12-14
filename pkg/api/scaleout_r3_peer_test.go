@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,19 +102,21 @@ func TestR3PeerKeyRevocationAnd401TranslationTo503(t *testing.T) {
 	primary := startWP24ControllerNode(t, store, "r3-primary", keyRingPath)
 	acquireAndAwaitWP24Slot(t, primary, 0)
 
+	var unauthPeerHits atomic.Int32
 	unauthPeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		unauthPeerHits.Add(1)
 		writePeerAuthFailure(w)
 	}))
 	t.Cleanup(unauthPeer.Close)
 
 	now := time.Now().UTC()
 	slot1 := 1
-	if _, _, err := store.TryAcquireSchedulerLeaseTermContext(context.Background(), "controller-execution-slot-1", "r3-peer-1/n/1", now, 30*time.Second); err != nil {
+	if _, _, err := store.TryAcquireSchedulerLeaseTermContext(context.Background(), "controller-execution-slot-1", "r3-peer-1/0a/1", now, 30*time.Second); err != nil {
 		t.Fatalf("acquire slot 1: %v", err)
 	}
 	if _, err := store.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
 		ID:            "r3-peer-1",
-		ProcessNonce:  "n1",
+		ProcessNonce:  "0a",
 		InternalAddr:  strings.TrimPrefix(unauthPeer.URL, "http://"),
 		ExecutionSlot: &slot1,
 		State:         "accepting",
@@ -148,6 +152,9 @@ func TestR3PeerKeyRevocationAnd401TranslationTo503(t *testing.T) {
 	if rr.Header().Get(peerAuthFailedHeader) != "" {
 		t.Fatalf("leaked internal header %s=%q", peerAuthFailedHeader, rr.Header().Get(peerAuthFailedHeader))
 	}
+	if unauthPeerHits.Load() == 0 {
+		t.Fatal("SO-32: the request never reached the slot 1 peer, so its 401 was not exercised")
+	}
 }
 
 func TestR3RejectsRogueHTTPResponderWithoutValidSignature(t *testing.T) {
@@ -166,12 +173,12 @@ func TestR3RejectsRogueHTTPResponderWithoutValidSignature(t *testing.T) {
 
 	now := time.Now().UTC()
 	slot1 := 1
-	if _, _, err := store.TryAcquireSchedulerLeaseTermContext(context.Background(), "controller-execution-slot-1", "rogue-worker/n/1", now, 30*time.Second); err != nil {
+	if _, _, err := store.TryAcquireSchedulerLeaseTermContext(context.Background(), "controller-execution-slot-1", "rogue-worker/0a/1", now, 30*time.Second); err != nil {
 		t.Fatalf("acquire slot 1: %v", err)
 	}
 	if _, err := store.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
 		ID:            "rogue-worker",
-		ProcessNonce:  "n1",
+		ProcessNonce:  "0a",
 		InternalAddr:  strings.TrimPrefix(rogue.URL, "http://"),
 		ExecutionSlot: &slot1,
 		State:         "accepting",
@@ -182,7 +189,7 @@ func TestR3RejectsRogueHTTPResponderWithoutValidSignature(t *testing.T) {
 	}
 
 	code, err := primary.srv.postInternalPeerCommand(context.Background(), 1, "ping", nil, nil, 4096)
-	if err == nil || code != http.StatusServiceUnavailable {
+	if !errors.Is(err, errPeerResponseInvalid) || code != http.StatusServiceUnavailable {
 		t.Fatalf("SO-36: rogue unsigned response = (%d, %v), want (503, errPeerResponseInvalid)", code, err)
 	}
 }
@@ -642,10 +649,10 @@ func TestR3Section45ForwardingLows(t *testing.T) {
 	prodStore := newMultiSlotMemoryLeaseStore(t, "r3-prod-addr.db")
 	prodNow := time.Now().UTC()
 	slot1 := 1
-	_, _, _ = prodStore.TryAcquireSchedulerLeaseTermContext(context.Background(), "controller-execution-slot-1", "prod-w1/n/1", prodNow, 30*time.Second)
+	_, _, _ = prodStore.TryAcquireSchedulerLeaseTermContext(context.Background(), "controller-execution-slot-1", "prod-w1/0a/1", prodNow, 30*time.Second)
 	_, _ = prodStore.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
 		ID:            "prod-w1",
-		ProcessNonce:  "n1",
+		ProcessNonce:  "0a",
 		InternalAddr:  "127.0.0.1:8080",
 		ExecutionSlot: &slot1,
 		State:         "accepting",

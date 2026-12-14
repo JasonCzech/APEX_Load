@@ -120,6 +120,7 @@ func migrationDeclaredRoutinesUpTo(dialect storeDialect, maxVersion int) []decla
 	has112 := hasRegisteredSchemaMigration(controllerScaleStateMigrationName, maxVersion)
 	has113 := hasRegisteredSchemaMigration(scaleoutPhase5HardeningMigrationName, maxVersion)
 	has115 := hasRegisteredSchemaMigration(scaleoutSlotGuardAndScaleRevisionMigrationName, maxVersion)
+	has120 := hasRegisteredSchemaMigration(scaleoutSlotGuardCostMigrationName, maxVersion)
 	if !has105 && !has106 && !has108 && !has109 && !has110 && !has111 && !has112 && !has113 && !has115 {
 		return nil
 	}
@@ -134,6 +135,8 @@ func migrationDeclaredRoutinesUpTo(dialect storeDialect, maxVersion int) []decla
 			}
 			leaseFnSQL := postgresLeaseSlotGuardFunctionSQL
 			switch {
+			case has120:
+				leaseFnSQL = postgresLeaseSlotGuardV120FunctionSQL
 			case has115:
 				leaseFnSQL = postgresLeaseSlotGuardV115FunctionSQL
 			case has113:

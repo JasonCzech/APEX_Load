@@ -53,15 +53,22 @@ func TestReverseEnrollmentRejectionIsPermanent(t *testing.T) {
 		http.StatusUnauthorized:        true,
 		http.StatusForbidden:           true,
 		http.StatusBadRequest:          true,
-		http.StatusConflict:            false,
+		http.StatusConflict:            true,
 		http.StatusTooManyRequests:     false,
 		http.StatusRequestTimeout:      false,
 		http.StatusServiceUnavailable:  false,
 		http.StatusInternalServerError: false,
 	} {
-		if got := reverseEnrollmentRejectionIsPermanent(status); got != want {
+		if got := reverseEnrollmentRejectionIsPermanent(status, ""); got != want {
 			t.Errorf("reverseEnrollmentRejectionIsPermanent(%d) = %v, want %v", status, got, want)
 		}
+	}
+	// Only a wrong-slot redirect makes a 409 transient.
+	if reverseEnrollmentRejectionIsPermanent(http.StatusConflict, reverseWrongExecutionSlotCode) {
+		t.Error("a 409 wrong_execution_slot redirect must be retried")
+	}
+	if !reverseEnrollmentRejectionIsPermanent(http.StatusConflict, reverseAmbiguousOwnershipCode) {
+		t.Error("a 409 ambiguous fleet-pool ownership must end the connector, as before scale-out")
 	}
 	if reverseConnectMaxBackoff > 15*time.Second {
 		t.Fatalf("reverse reconnect backoff cap %s exceeds the HA takeover budget", reverseConnectMaxBackoff)
@@ -124,11 +131,11 @@ func TestReverseConnectorRetriesRateLimitedEnrollment(t *testing.T) {
 	}
 }
 
-// TestReverseConnectorRetriesAmbiguousPoolOwnershipAtMaxBackoff: ambiguous
-// fleet-pool ownership is logged and retried at the maximum backoff, never a
-// terminal exit (a 409 was always retried; the generator must join by itself
-// once an administrator fixes the pools).
-func TestReverseConnectorRetriesAmbiguousPoolOwnershipAtMaxBackoff(t *testing.T) {
+// TestReverseConnectorExitsOnAmbiguousPoolOwnership: ambiguous fleet-pool
+// ownership is a 409 only an administrator can resolve. As before scale-out
+// existed, the connector ends with that reason instead of retrying forever
+// (only a wrong_execution_slot 409 is retried).
+func TestReverseConnectorExitsOnAmbiguousPoolOwnership(t *testing.T) {
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		attempts.Add(1)
@@ -137,19 +144,16 @@ func TestReverseConnectorRetriesAmbiguousPoolOwnershipAtMaxBackoff(t *testing.T)
 		_, _ = w.Write([]byte(`{"error":"ambiguous","code":"ambiguous_fleet_pool_ownership"}`))
 	}))
 	defer server.Close()
-	// The first retry waits reverseConnectMaxBackoff, so within a few
-	// seconds there is exactly one attempt and the connector is still
-	// running when the context ends.
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	err := runReverseGeneratorConnector(ctx, nil, reverseConnectorConfig{
 		URL: server.URL, GeneratorID: "generator-1", ExecutionTargetID: "target-1",
 		EnrollmentToken: strings.Repeat("a", 32),
 	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("connector error = %v, want it still retrying at the deadline", err)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "more than one fleet pool") {
+		t.Fatalf("connector error = %v, want a terminal ambiguous-ownership rejection", err)
 	}
 	if got := attempts.Load(); got != 1 {
-		t.Fatalf("attempts = %d within 4s, want 1 (retry at the %s maximum backoff)", got, reverseConnectMaxBackoff)
+		t.Fatalf("attempts = %d, want 1 (no retry)", got)
 	}
 }

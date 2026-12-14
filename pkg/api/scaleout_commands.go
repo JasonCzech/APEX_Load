@@ -136,8 +136,11 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "test_id and non-negative new_reserved_vusers are required")
 		return
 	}
-	if peer, verified := verifiedPeerFromContext(r.Context()); verified && peer.HasSenderSlot {
-		if req.WorkerSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.ExecutionGeneration != peer.SenderGeneration) {
+	if peer, verified := verifiedPeerFromContext(r.Context()); verified {
+		// Defense in depth: routing already refuses a worker-scoped command
+		// from a sender without a worker slot (internalCmdScopeWorkerLeader in
+		// owner_routing.go); the handler does not rely on that.
+		if !peer.HasSenderSlot || req.WorkerSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.ExecutionGeneration != peer.SenderGeneration) {
 			writeError(w, http.StatusForbidden, "worker quota reservation identity does not match authenticated peer slot term")
 			return
 		}
@@ -249,8 +252,10 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "test_id and non-negative reservation bounds are required")
 		return
 	}
-	if peer, verified := verifiedPeerFromContext(r.Context()); verified && peer.HasSenderSlot {
-		if req.WorkerSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.ExecutionGeneration != peer.SenderGeneration) {
+	if peer, verified := verifiedPeerFromContext(r.Context()); verified {
+		// Defense in depth: routing already refuses a worker-scoped command
+		// from a sender without a worker slot (owner_routing.go).
+		if !peer.HasSenderSlot || req.WorkerSlot != peer.SenderSlot || (peer.SenderGeneration > 0 && req.ExecutionGeneration != peer.SenderGeneration) {
 			writeError(w, http.StatusForbidden, "worker quota release identity does not match authenticated peer slot term")
 			return
 		}

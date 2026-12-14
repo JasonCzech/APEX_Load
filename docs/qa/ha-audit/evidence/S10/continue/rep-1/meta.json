@@ -17,20 +17,20 @@
   ]
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T23:36:09.391+00:00",
+ "finished_utc": "2026-12-12T03:28:31.519+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T23:20:18.635749419Z",
-   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
-   "tag": "apexload-halab-controller:1743cd489"
+   "created": "2026-12-12T02:36:20.177477592Z",
+   "id": "sha256:ba15f934953072e5a637963870607b3c40ae52a7cd62645f35750be6017568c7",
+   "tag": "apexload-halab-controller:09e66c960"
   },
   "generator": {
-   "created": "2026-12-06T23:20:59.405494341Z",
-   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
-   "tag": "apexload-halab-generator:1743cd489"
+   "created": "2026-12-12T02:36:50.365147258Z",
+   "id": "sha256:3b0af2c53e38e661dfa06070b1a2d735c37bbf6f941dd354a9763baa39e92369",
+   "tag": "apexload-halab-generator:09e66c960"
   }
  },
- "instance": 2,
+ "instance": 1,
  "load": {
   "duration": 65,
   "fault_at": 10,
@@ -42,22 +42,22 @@
   "created_sessions": [
    [
     "replay",
-    "1808aa08-a330-47c7-b655-9abe8c80ed07",
+    "f0ae2364-f3b0-4854-9569-5713c563af41",
     1
    ],
    [
     "replay",
-    "ae6d88d9-99ee-40fa-8304-60a1f5e13da2",
+    "f25b83d5-89ef-484a-98e5-f0ce3a0cbcdd",
     1
    ],
    [
     "debug",
-    "52e8109b-8e31-4558-9a91-2f881a0b3c67",
+    "213bb77f-faf5-4634-8154-5a952f6bc3aa",
     1
    ],
    [
     "debug",
-    "5a2fc7b8-a2ef-4f1a-b2e6-812b255d5c3c",
+    "d2953a34-f68c-40e1-ba9a-462149fc24a5",
     1
    ]
   ],
@@ -67,9 +67,10 @@
    "step": 200
   },
   "s10_debug_after_worker_kill": {
-   "body": "{'error': 'script debug session not found'}",
-   "http": 404
-  }
+   "body": "{'code': 'session_host_lost', 'error': 'session host controller was lost; start a new session'}",
+   "http": 410
+  },
+  "s10_slot1_while_short": []
  },
  "policy": "continue",
  "profile": "reduced",
@@ -77,11 +78,11 @@
  "runner_error": "",
  "scenario": "S10",
  "seed": 20261127,
- "started_utc": "2026-12-06T23:34:27.478+00:00",
- "t0": 1796600092.676938,
- "test_id": "edff8889-04fc-44af-8fd6-b2d27692f380",
- "title": "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
- "tooling_commit": "1743cd489",
+ "started_utc": "2026-12-12T03:27:05.775+00:00",
+ "t0": 1797046037.28327,
+ "test_id": "92e4ce62-fd92-4940-9dcd-7aaa1da99603",
+ "title": "Kill worker hosting replay/debug sessions: leases swept and freed cleanly; the reserved standby leaves the emptied slot",
+ "tooling_commit": "2bde382a9",
  "tooling_dirty": false,
- "tooling_sha256": "34a1c61c7badb243"
+ "tooling_sha256": "add9124415c4e61c"
 }

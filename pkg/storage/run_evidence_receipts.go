@@ -217,6 +217,57 @@ func (s *SQLiteStore) ResetAcceptedRunEvidenceReceipts(testID string, executionG
 	return result.RowsAffected()
 }
 
+// ResetAcceptedRunEvidenceReceiptsIfLeaseHeld is ResetAcceptedRunEvidenceReceipts
+// fenced like the run's other archive work writes: the caller holds leaseName
+// as leaseOwner, and that slot may write the run's archive work
+// (archiveWorkRowSlotTx: a row of its own slot, or for the primary a terminal
+// worker row whose slot term has ended, which this reset adopts onto slot 0).
+// So a controller that lost its lease, or a slot that does not own the run,
+// cannot forget the claims of the attempt that owns it. held is false, and
+// nothing is deleted, otherwise.
+func (s *SQLiteStore) ResetAcceptedRunEvidenceReceiptsIfLeaseHeld(testID string, executionGeneration uint64, leaseName, leaseOwner string) (held bool, reset int64, err error) {
+	testID, leaseName, leaseOwner = strings.TrimSpace(testID), strings.TrimSpace(leaseName), strings.TrimSpace(leaseOwner)
+	if testID == "" {
+		return false, 0, errors.New("test id is required")
+	}
+	if leaseName == "" || leaseOwner == "" {
+		return false, 0, errors.New("execution lease and owner are required")
+	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, 0, err
+	}
+	defer tx.Rollback()
+	leaseHeld, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
+	if err != nil || !leaseHeld {
+		return false, 0, err
+	}
+	if _, allowed, err := archiveWorkRowSlotTx(tx, testID, slot); err != nil || !allowed {
+		return false, 0, err
+	}
+	query, args := `DELETE FROM run_evidence_receipts WHERE test_id = ? AND state = ?`, []any{testID, EvidenceReceiptAccepted}
+	if executionGeneration > 0 {
+		query += ` AND execution_generation <= ?`
+		args = append(args, int64(executionGeneration))
+	}
+	result, err := tx.Exec(query, args...)
+	if err != nil {
+		return false, 0, err
+	}
+	reset, err = result.RowsAffected()
+	if err != nil {
+		return false, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, 0, err
+	}
+	return true, reset, nil
+}
+
 // ListRunEvidenceReceipts returns a run's receipts in source and sequence
 // order.
 func (s *SQLiteStore) ListRunEvidenceReceipts(testID string) ([]RunEvidenceReceipt, error) {

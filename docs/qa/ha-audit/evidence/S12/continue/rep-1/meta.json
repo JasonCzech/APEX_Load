@@ -19,20 +19,20 @@
   "watched_slot": 1
  },
  "extra_tests": [],
- "finished_utc": "2026-12-08T03:41:07.505+00:00",
+ "finished_utc": "2026-12-12T02:52:25.217+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-08T03:34:30.398128176Z",
-   "id": "sha256:75dabb41d5074d1c5938b27ff9ff99d7724a2553ae7364f7b6e50f68e41a6671",
-   "tag": "apexload-halab-controller:f3add335d"
+   "created": "2026-12-12T02:36:20.177477592Z",
+   "id": "sha256:ba15f934953072e5a637963870607b3c40ae52a7cd62645f35750be6017568c7",
+   "tag": "apexload-halab-controller:09e66c960"
   },
   "generator": {
-   "created": "2026-12-08T03:37:07.87635168Z",
-   "id": "sha256:2b23aaa6f92c8a0bb698bd9d99d71c8c6b0e93af46dc6d294bb472faedd1349d",
-   "tag": "apexload-halab-generator:f3add335d"
+   "created": "2026-12-12T02:36:50.365147258Z",
+   "id": "sha256:3b0af2c53e38e661dfa06070b1a2d735c37bbf6f941dd354a9763baa39e92369",
+   "tag": "apexload-halab-generator:09e66c960"
   }
  },
- "instance": 2,
+ "instance": 1,
  "load": {
   "duration": 70,
   "fault_at": 12,
@@ -42,11 +42,11 @@
  },
  "notes": {
   "slot0_lease_with_legacy_running": {
-   "db_now": 1796701221.819825,
-   "expires_in": -4.689,
+   "db_now": 1797043898.426336,
+   "expires_in": -4.527,
    "generation": 2,
-   "owner": "controller-2/b74e99ee-fcee-4ef3-aa8f-9cb4a617960c/6b153aca7f2788fa/1",
-   "renewed_ago": 34.689
+   "owner": "controller-1/0962eb07-5fad-48b6-8f86-1159eab18b1b/178a68e140611b84/1",
+   "renewed_ago": 34.527
   }
  },
  "policy": "continue",
@@ -55,11 +55,11 @@
  "runner_error": "",
  "scenario": "S12",
  "seed": 20261127,
- "started_utc": "2026-12-08T03:38:59.048+00:00",
- "t0": 1796701187.803263,
- "test_id": "b1f34714-2b62-4cb8-9a9c-f6c48626f847",
+ "started_utc": "2026-12-12T02:50:15.269+00:00",
+ "t0": 1797043865.495191,
+ "test_id": "9bd57ced-64b6-4f8a-8945-3c691a6c47e1",
  "title": "Mixed-version upgrade (68daa63d6 left running + upgraded controllers): Invariant 10 DB guard blocks legacy slot-0 takeover",
- "tooling_commit": "f3add335d",
+ "tooling_commit": "6d082093b",
  "tooling_dirty": false,
- "tooling_sha256": "27f20bf5fca33d29"
+ "tooling_sha256": "b85a42c36ea79300"
 }

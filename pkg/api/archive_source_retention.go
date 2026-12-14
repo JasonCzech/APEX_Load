@@ -58,6 +58,28 @@ func lockArchivePublicationSourceInRoot(ctx context.Context, archiveRoot, testID
 	return lockArchiveNamespaceInRoot(ctx, archiveRoot, "_source_locks", sha256BytesHex([]byte(testID))+".lock")
 }
 
+// lockArchivePublicationSourceInExistingRoot takes the same source fence as
+// lockArchivePublicationSourceInRoot, but only in an archive root that already
+// exists: an absent root reports an error matching os.ErrNotExist and is
+// not created. Another slot's root is then never made on this controller's
+// volume by a fence alone (round 4, L-4).
+func lockArchivePublicationSourceInExistingRoot(ctx context.Context, archiveRoot, testID string) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateArchiveRunID(testID); err != nil {
+		return nil, err
+	}
+	rootPath, err := resolveArchiveDirectoryRoot(archiveRoot, false)
+	if err != nil {
+		return nil, err
+	}
+	return lockArchiveNamespaceAt(ctx, rootPath, "_source_locks", sha256BytesHex([]byte(testID))+".lock")
+}
+
 // Separate namespaces prevent capacity locks from colliding with run locks.
 func lockArchiveNamespace(ctx context.Context, namespace, name string) (func(), error) {
 	return lockArchiveNamespaceInRoot(ctx, resolveArchiveRoot(), namespace, name)
@@ -490,6 +512,28 @@ func (tr *TestRunner) slotLeaseIdleOrExpiredForCleanup(slot int) bool {
 	return strings.TrimSpace(lease.OwnerID) == "" || !lease.ExpiresAt.After(time.Now().UTC())
 }
 
+// vacantWorkerSlotArchiveRoots lists the worker slot roots under the archive
+// root whose slot has no live holder (slotLeaseIdleOrExpiredForCleanup). The
+// primary cleans them, since a slot may never be held again; a slot's holder
+// cleans its own root.
+func (tr *TestRunner) vacantWorkerSlotArchiveRoots() []string {
+	slotsDir := filepath.Join(resolveArchiveRoot(), "_slots")
+	entries, err := os.ReadDir(slotsDir)
+	if err != nil {
+		return nil
+	}
+	var roots []string
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if slot, ok := parseArchiveSlotDir(entry.Name()); ok && tr.slotLeaseIdleOrExpiredForCleanup(slot) {
+			roots = append(roots, filepath.Join(slotsDir, entry.Name()))
+		}
+	}
+	return roots
+}
+
 func (tr *TestRunner) retirePublishedArchiveSources(ctx context.Context) error {
 	ttl := archiveSourceRetentionTTL()
 	if ttl == 0 || tr == nil || tr.archiveFinalizationOutbox() == nil || currentArchiveBackend().Backend == archiveBackendFilesystem {
@@ -500,17 +544,7 @@ func (tr *TestRunner) retirePublishedArchiveSources(ctx context.Context) error {
 	}
 	scanRoots := []string{tr.runnerArchiveRoot()}
 	if tr.runnerExecutionSlot() == 0 {
-		slotsDir := filepath.Join(resolveArchiveRoot(), "_slots")
-		if entries, err := os.ReadDir(slotsDir); err == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-					continue
-				}
-				if slot, ok := parseArchiveSlotDir(entry.Name()); ok && tr.slotLeaseIdleOrExpiredForCleanup(slot) {
-					scanRoots = append(scanRoots, filepath.Join(slotsDir, entry.Name()))
-				}
-			}
-		}
+		scanRoots = append(scanRoots, tr.vacantWorkerSlotArchiveRoots()...)
 	}
 	var candidates []orphanArchiveCandidate
 	var scanErrs []error

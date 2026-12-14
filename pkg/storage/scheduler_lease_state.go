@@ -19,6 +19,9 @@ type SchedulerLeaseState struct {
 	AcquiredAt time.Time
 	ExpiresAt  time.Time
 	Expired    bool
+	// ObservedAt is the clock Expired was decided by when the row was read:
+	// the database clock on PostgreSQL, this host's on SQLite.
+	ObservedAt time.Time
 }
 
 // postgresSchedulerLeaseStateRead reads the row and the database clock in one
@@ -63,7 +66,27 @@ func (s *SQLiteStore) SchedulerLeaseStateContext(ctx context.Context, name strin
 	state.AcquiredAt = state.AcquiredAt.UTC()
 	state.ExpiresAt = state.ExpiresAt.UTC()
 	state.Expired = !now.Before(state.ExpiresAt)
+	state.ObservedAt = now.UTC()
 	return state, true, nil
+}
+
+// DatabaseNowContext reads the database clock (this host's clock on SQLite),
+// for a decision that compares against times other controllers wrote.
+func (s *SQLiteStore) DatabaseNowContext(ctx context.Context) (time.Time, error) {
+	if s == nil || s.db == nil {
+		return time.Time{}, errors.New("storage is not initialized")
+	}
+	if s.db.dialect != storeDialectPostgres {
+		return time.Now().UTC(), nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var now time.Time
+	if err := s.db.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, err
+	}
+	return now.UTC(), nil
 }
 
 // LiveExecutionLeaseGeneration is one unexpired execution-slot lease row:

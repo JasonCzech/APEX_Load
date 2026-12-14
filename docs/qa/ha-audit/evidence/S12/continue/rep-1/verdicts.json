@@ -23,14 +23,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.306,
-    "docker_api_p50": 0.059,
-    "docker_api_p95": 0.109,
+    "docker_api_max": 0.212,
+    "docker_api_p50": 0.057,
+    "docker_api_p95": 0.1,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 120,
-    "worst_clock_offset": 0.006
+    "ticks": 121,
+    "worst_clock_offset": 0.005
    },
    "status": "PASS",
    "title": "Lab health"
@@ -94,28 +94,28 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 238,
+    "probes": 245,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 81% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 75% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 32,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796701187.803,
+    "loss_t": 1797043865.495,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.812,
+    "min_ratio": 0.75,
     "sources": {
-     "10.232.0.23": 56,
-     "10.232.0.24": 56
+     "10.231.0.23": 56,
+     "10.231.0.24": 56
     },
     "sources_lost": [],
-    "stop_delay": 73.2,
+    "stop_delay": 72.5,
     "tail_ratio": 1.0,
     "unobserved_seconds": 1.0,
     "window_seconds": 56,
@@ -140,7 +140,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.10595435",
+    "p95_ms": "1.753177599999999",
     "reports_counted": 1,
     "target_requests": 2172
    },
@@ -201,7 +201,7 @@
      "controller-3": 0
     },
     "longest_unhealthy_seconds": {
-     "controller-1": 1.0
+     "controller-2": 1.0
     },
     "readiness_during_outage": {}
    },
@@ -224,7 +224,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 7
+    "demand_samples": 8
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -233,7 +233,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 158,
+    "slot_lease_samples": 160,
     "slots_observed": [
      0,
      1
@@ -318,21 +318,21 @@
   }
  ],
  "measurements": {
-  "admitted_successor": "controller-1",
+  "admitted_successor": "controller-2",
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 0.7,
-  "lost_leader": "controller-2",
-  "min_ratio": 0.812,
-  "stop_delay": 73.2,
-  "successor": "controller-1",
-  "takeover_seconds": 0.3,
+  "lease_takeover_seconds": 0.8,
+  "lost_leader": "controller-1",
+  "min_ratio": 0.75,
+  "stop_delay": 72.5,
+  "successor": "controller-2",
+  "takeover_seconds": 0.4,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 120,
+ "samples": 121,
  "scenario": "S12"
 }

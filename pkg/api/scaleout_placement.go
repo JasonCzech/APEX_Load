@@ -217,6 +217,11 @@ func (s *Server) listSlotPlacementCandidatesForBoundSlot(ctx context.Context, al
 		if state != "accepting" && (!allowBoundDraining || state != "draining") {
 			continue
 		}
+		// A worker slot's holder that is not admitted refuses every grant,
+		// also while its slot drains and it publishes draining (R8 L5).
+		if slot >= 1 && inst.LoadComponents[executionAdmissionClosedComponent] > 0 {
+			continue
+		}
 		if !instanceWrappingKeyHealthyForSessions(inst.WrappingKeyStatus) {
 			continue
 		}

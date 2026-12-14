@@ -119,6 +119,9 @@ var schemaMigrations = []schemaMigration{
 	scaleoutSlotGuardAndScaleRevisionMigration(),
 	reportAutoOutputsMigration(),
 	archiveCollectionSourceProcessesMigration(),
+	scaleoutBackfilledQuotaResizeMigration(),
+	scaleoutSlotGuardResetMigration(),
+	scaleoutSlotGuardCostMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data
@@ -627,6 +630,17 @@ func schemaMigrationFingerprint(m schemaMigration, dialect storeDialect) string 
 	}
 	write("data", "", m.dataStep)
 	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+// dataStepWithSQL names a data step together with a digest of the SQL it
+// runs. The fingerprint records a data step by its name, not its code, so
+// folding the SQL in makes an edit to that SQL change the fingerprint.
+func dataStepWithSQL(name string, statements ...string) string {
+	hash := sha256.New()
+	for _, statement := range statements {
+		_, _ = fmt.Fprintf(hash, "%s\x00", normalizeFingerprintWhitespace(statement))
+	}
+	return fmt.Sprintf("%s (sql %x)", name, hash.Sum(nil)[:8])
 }
 
 var migrationNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)

@@ -50,15 +50,17 @@ func (s *Server) heartbeatLoadComponents(components map[string]float64) map[stri
 	return out
 }
 
-// publicLoadComponents drops the internal configuration hash from the load
-// components an API view shows.
+// publicLoadComponents drops the internal configuration hash and admission
+// flag from the load components an API view shows.
 func publicLoadComponents(components map[string]float64) map[string]float64 {
-	if _, ok := components[generatorConfigHashComponent]; !ok {
+	_, hash := components[generatorConfigHashComponent]
+	_, admission := components[executionAdmissionClosedComponent]
+	if !hash && !admission {
 		return components
 	}
 	out := make(map[string]float64, len(components))
 	for k, v := range components {
-		if k != generatorConfigHashComponent {
+		if k != generatorConfigHashComponent && k != executionAdmissionClosedComponent {
 			out[k] = v
 		}
 	}

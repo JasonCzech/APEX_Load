@@ -1,0 +1,45 @@
+{
+ "expect": {
+  "convergence_bound": 90
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T19:51:38.356+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "exit_code": 1,
+  "output_tail": "026-12-12T19:51:29.336271175Z\",\"level\":\"INFO\",\"msg\":\"controller bind address resolved\",\"addr\":\"0.0.0.0:8080\",\"bind_scope\":\"wide\"}\n{\"time\":\"2026-12-12T19:51:29.336371425Z\",\"level\":\"ERROR\",\"msg\":\"controller stopped with an error\",\"err\":\"APEXLOAD_CONTROLLER_HA=true requires APEXLOAD_STORE=postgres; store \\\"sqlite\\\" is per-replica, so every replica would hold its own execution lease and run tests concurrently\"}\n2026/12/12 19:51:29 internal_logging.go:50: \"msg\"=\"Setting text map propagator to its current value. No delegate will be configured\" \"error\"=\"no delegate configured in text map propagator\"\n",
+  "refused": true
+ },
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "K1",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T19:51:16.818+00:00",
+ "t0": 1797105089.0469382,
+ "test_id": "",
+ "title": "HA with a SQLite store must refuse to start",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

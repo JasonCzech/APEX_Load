@@ -1,0 +1,128 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": true,
+  "load": "any",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T15:25:16.565+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 45,
+  "fault_at": 1,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "runs_once": {
+   "s16 phase 1": {
+    "running_episodes": 1,
+    "started_at": "2026-12-12 15:24:01.754175+00",
+    "statuses": [
+     "QUEUED",
+     "RUNNING",
+     "COMPLETE"
+    ],
+    "test_id": "d62bf185-643d-468e-b357-6ff8077b64e6",
+    "watched_from": 1797089007.19
+   },
+   "s16 phase 2": {
+    "running_episodes": 0,
+    "started_at": "",
+    "statuses": [
+     "QUEUED",
+     "INITIALIZING",
+     "FAILED"
+    ],
+    "test_id": "a9a0ddab-f111-4bad-a48c-de662a8ed347",
+    "watched_from": 1797089072.93
+   }
+  },
+  "s16_kill1_state": "QUEUED:granted",
+  "s16_kill2_state": "INITIALIZING:in_window",
+  "s16_leaked_quota_reservations": "0",
+  "s16_phase1_after_new_term": {
+   "execution_generation": 0,
+   "execution_slot": 0,
+   "grant_generation": 0,
+   "grant_owner_id": "",
+   "grant_slot": 0,
+   "placement_state": "unbound",
+   "reservations": 0,
+   "started_at": "",
+   "status": "QUEUED"
+  },
+  "s16_phase1_continuity": {
+   "armed": false,
+   "execution_generation": 3,
+   "policy": "continue"
+  },
+  "s16_phase1_final": "COMPLETE",
+  "s16_phase1_grant_seen": {
+   "execution_generation": 0,
+   "grant_generation": 2,
+   "grant_owner_id": "controller-1/f39415aa-77d7-4fec-b989-cfed7f84b745/78d6a4864c2838b8/2",
+   "grant_slot": 1,
+   "placement_state": "granted",
+   "status": "QUEUED"
+  },
+  "s16_phase1_load": {
+   "after_end": {},
+   "queued": {},
+   "queued_window": [
+    1797089008.2,
+    1797089038.3
+   ],
+   "while_running": {
+    "10.232.0.23": 450,
+    "10.232.0.24": 450
+   }
+  },
+  "s16_phase1_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': 'f4f168aceab74354', 'test_id':",
+  "s16_phase2_error": "controller execution ownership was interrupted before the run completed; this run could not be resumed",
+  "s16_phase2_final": "FAILED",
+  "s16_phase2_load": {},
+  "s16_phase2_outcome": "failed_not_resumed (accepted pending a product decision)",
+  "s16_phase2_outcome_decision": "pending",
+  "s16_phase2_res": "{'start': (502, '<html><body><h1>502 Bad Gateway</h1>\\nThe server returned an invalid or incomplete response.\\n</body></html>\\n')}",
+  "s16_phase2_slot": 1
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "S16",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:23:15.486+00:00",
+ "t0": 1797089007.1904871,
+ "test_id": "d62bf185-643d-468e-b357-6ff8077b64e6",
+ "title": "Worker SIGKILL around start grant: single start execution, no duplicate run (phase 2: FAILED accepted, pending a product decision)",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

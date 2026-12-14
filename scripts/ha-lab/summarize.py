@@ -8,7 +8,9 @@ directory and reports, per scenario and policy: repetitions, how many passed,
 which invariants failed and how often, and the distribution (min / p50 / p95 /
 max) of takeover time, unobserved window, lowest load ratio and load-stop delay.
 A scenario whose repetitions disagree is reported as FLAKY, never as its best
-repetition.
+repetition. A scenario the lab does not run (`<scenario>/skipped.json`, written by
+run_scenario.py) gets one SKIPPED row with its reason. Repetitions recorded
+before it was skipped are superseded: counted in that row, never as results.
 
 --failures lists each failing invariant once per scenario with one example.
 """
@@ -61,9 +63,31 @@ def load(evidence: Path) -> dict:
     return groups
 
 
-def summarize(groups: dict) -> list[dict]:
+def load_skipped(evidence: Path) -> dict[str, str]:
+    skipped = {}
+    for path in sorted(evidence.glob("*/skipped.json")):
+        try:
+            skipped[path.parent.name] = str(json.loads(path.read_text(encoding="utf-8")).get("reason") or "skipped")
+        except ValueError:
+            continue
+    return skipped
+
+
+def summarize(groups: dict, skipped: dict[str, str] | None = None) -> list[dict]:
     rows = []
+    skipped = skipped or {}
+    superseded: dict[str, list[str]] = defaultdict(list)
+    for (scenario, _policy), reps in groups.items():
+        if scenario in skipped:
+            superseded[scenario] += sorted(rep["_path"] for rep in reps)
+    for scenario, reason in skipped.items():
+        rows.append({"scenario": scenario, "policy": "-", "reps": 0, "passed": 0, "result": "SKIPPED", "skip_reason": reason,
+                     "superseded_reps": len(superseded[scenario]), "superseded": superseded[scenario],
+                     "invalid": 0, "inconclusive_reps": 0, "final_statuses": {}, "failed_invariants": {}, "inconclusive": {},
+                     "examples": {}, "archive_delta_pct": None, "reported_gap_error_seconds": None, **{m: None for m in MEASURES}})
     for (scenario, policy), reps in sorted(groups.items(), key=lambda item: (scenario_key(item[0][0]), item[0][1])):
+        if scenario in skipped:
+            continue  # recorded before the scenario was skipped: superseded, not a result
         failed: Counter = Counter()
         inconclusive: Counter = Counter()
         examples: dict[str, str] = {}
@@ -114,6 +138,7 @@ def summarize(groups: dict) -> list[dict]:
         for measure in MEASURES:
             row[measure] = distribution([rep.get("measurements", {}).get(measure) for rep in reps])
         rows.append(row)
+    rows.sort(key=lambda row: (scenario_key(row["scenario"]), row["policy"] != "-", row["policy"]))
     return rows
 
 
@@ -135,6 +160,12 @@ def markdown(rows: list[dict]) -> str:
         parts = [f"{row['invalid']} invalid (lab overloaded)"] if row.get("invalid") else []
         parts += [f"{row['inconclusive_reps']} inconclusive"] if row.get("inconclusive_reps") else []
         not_counted = ", ".join(parts) or "-"
+        if row["result"] == "SKIPPED":
+            note = row["skip_reason"]
+            if row.get("superseded_reps"):
+                note += f"; {row['superseded_reps']} earlier repetition(s) superseded, not counted"
+            lines.append(f"| {row['scenario']} | - | 0 | SKIPPED | - | - | - | - | - | - | - | {note} |")
+            continue
         delta = cell(row["archive_delta_pct"], "%")
         lines.append(f"| {row['scenario']} | {row['policy']} | {row['reps']} | {row['result']} ({row['passed']}/{row['reps']}) | {statuses} | "
                      f"{cell(row['takeover_seconds'])} | {cell(row['unobserved_seconds'])} | {lowest} | {cell(row['stop_delay'])} | {delta} | {failed} | {not_counted} |")
@@ -179,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.recheck:
         print(f"rechecked {recheck(Path(args.evidence))} repetitions", file=sys.stderr)
-    rows = summarize(load(Path(args.evidence)))
+    rows = summarize(load(Path(args.evidence)), load_skipped(Path(args.evidence)))
     if args.failures:
         print(failures(rows))
     elif args.format == "json":

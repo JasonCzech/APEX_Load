@@ -691,6 +691,30 @@
     ]
   },
   {
+    "id": "install-aks-scaleout",
+    "title": "AKS multi-controller scale-out",
+    "path": "deployments/k8s/aks-scaleout/README.md",
+    "area": "admin-guide",
+    "group": "Installation",
+    "owner": "APEX Load maintainers"
+  },
+  {
+    "id": "install-eks-scaleout",
+    "title": "EKS multi-controller scale-out",
+    "path": "deployments/k8s/eks-scaleout/README.md",
+    "area": "admin-guide",
+    "group": "Installation",
+    "owner": "APEX Load maintainers"
+  },
+  {
+    "id": "install-onprem-scaleout",
+    "title": "On-premises multi-controller scale-out",
+    "path": "deployments/k8s/onprem-scaleout/README.md",
+    "area": "admin-guide",
+    "group": "Installation",
+    "owner": "APEX Load maintainers"
+  },
+  {
     "id": "install-helm",
     "title": "Helm installation",
     "path": "deployments/helm/apexload/README.md",

@@ -256,23 +256,27 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphanWithHold(job *ArchiveFin
 		}
 		return false, false, err
 	}
+	// The primary's initial job on a worker row whose term has ended adopts
+	// the row onto slot 0 with the insert (SO-30).
+	adoptWorkerRow := false
 	if expectedSlot != nil {
 		if *expectedSlot >= 1 {
 			if currentSlot != *expectedSlot || (durablePlacementState != "in_window" && (durablePlacementState != "completed" || strings.TrimSpace(job.RefreshToken) != "")) {
 				return false, false, nil
 			}
 		} else if currentSlot != 0 {
+			adoptWorkerRow = currentSlot >= 1 && strings.TrimSpace(job.RefreshToken) == ""
 			if durablePlacementState == "completed" {
 				if strings.TrimSpace(job.RefreshToken) == "" && currentSlot >= 1 {
 					workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
 					if leaseErr != nil || workerLease == "" {
 						return false, false, leaseErr
 					}
-					workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, s.db.dialect, workerLease)
-					if aliveErr != nil {
-						return false, false, aliveErr
+					workerEnded, endedErr := workerSlotTermEndedInTx(tx, workerLease)
+					if endedErr != nil {
+						return false, false, endedErr
 					}
-					if workerAlive {
+					if !workerEnded {
 						return false, false, nil
 					}
 				}
@@ -281,11 +285,11 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphanWithHold(job *ArchiveFin
 				if leaseErr != nil || workerLease == "" {
 					return false, false, leaseErr
 				}
-				workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, s.db.dialect, workerLease)
-				if aliveErr != nil {
-					return false, false, aliveErr
+				workerEnded, endedErr := workerSlotTermEndedInTx(tx, workerLease)
+				if endedErr != nil {
+					return false, false, endedErr
 				}
-				if workerAlive {
+				if !workerEnded {
 					return false, false, nil
 				}
 			} else {
@@ -351,6 +355,16 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphanWithHold(job *ArchiveFin
 		return false, false, err
 	}
 	if affected > 0 {
+		if adoptWorkerRow {
+			adopted, err := adoptWorkerArchiveRowToPrimaryTx(tx, job.TestID, currentSlot)
+			if err != nil {
+				return false, false, err
+			}
+			if !adopted {
+				// Not terminal: nothing to adopt, and no job (rolled back).
+				return true, false, nil
+			}
+		}
 		if _, err := tx.Exec(`UPDATE run_archive_collection_intents SET resolved = 1 WHERE test_id = ?`, job.TestID); err != nil {
 			return false, false, err
 		}
@@ -477,12 +491,29 @@ func (s *SQLiteStore) markArchiveFinalizationJobFailedIfTokenInternal(testID, in
 	}
 	defer tx.Rollback()
 	if leaseName != "" {
-		if _, slotErr := resolveFencedExecutionSlot(leaseName); slotErr != nil {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
 			return false, nil
 		}
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
 		if err != nil || !held {
 			return false, err
+		}
+		// Only the slot that owns the job may annotate it (SO-31): another
+		// slot's failed or refused attempt must not spend the owner's retry
+		// budget. The ownership rule is the one completion applies, but an
+		// annotation never adopts a worker's job (round 3, L2): it can follow
+		// an attempt that failed before the primary's finalization gate, whose
+		// fence headroom past the worker's expiry an ended term alone does not
+		// prove (a rebind ends a term at its expiry). The gate moves an adopted
+		// run onto slot 0 first (AdoptWorkerArchiveRunIfLeaseHeld), so an
+		// annotation after it finds the run the primary's.
+		owned, err := archiveFinalizationJobOwnedBySlotTx(tx, s.db.dialect, testID, slot, false)
+		if err != nil {
+			return false, err
+		}
+		if !owned {
+			return true, nil
 		}
 	}
 	result, err := tx.Exec(`UPDATE archive_finalization_jobs
@@ -502,6 +533,63 @@ func (s *SQLiteStore) markArchiveFinalizationJobFailedIfTokenInternal(testID, in
 		return false, err
 	}
 	return true, nil
+}
+
+// archiveFinalizationJobOwnedBySlotTx reports whether execution slot owns the
+// archive finalization job of testID, by the rule completeArchiveFinalization
+// applies: a worker owns its own row's initial job while the row is in its
+// window or closed, and refresh jobs only in the window; the primary owns its
+// own rows, refresh jobs on closed worker rows, and, with adopt, initial jobs
+// on terminal worker rows whose slot term has ended, which it adopts here: the
+// row moves to slot 0 in the caller's transaction
+// (adoptWorkerArchiveRowToPrimaryTx), so the caller must commit only with its
+// own write. Without adopt such a job is not the primary's yet. A missing job
+// is reported as owned so the caller's token-conditional write reports it
+// missing.
+func archiveFinalizationJobOwnedBySlotTx(tx *storeTx, dialect storeDialect, testID string, slot int, adopt bool) (bool, error) {
+	var refreshToken string
+	if err := tx.QueryRow(`SELECT COALESCE(refresh_token, '') FROM archive_finalization_jobs WHERE test_id = ?`, testID).Scan(&refreshToken); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		return false, err
+	}
+	// Lock order as in completion: the run's project (key share) before the
+	// test row.
+	if err := keyShareRunProjectFirst(tx, testID); err != nil {
+		return false, err
+	}
+	testQuery := `SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	if dialect == storeDialectPostgres {
+		testQuery += ` FOR UPDATE`
+	}
+	var currentSlot int
+	var placementState string
+	if err := tx.QueryRow(testQuery, testID).Scan(&currentSlot, &placementState); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return slot == 0, nil
+		}
+		return false, err
+	}
+	initial := strings.TrimSpace(refreshToken) == ""
+	if slot >= 1 {
+		return currentSlot == slot && (placementState == "in_window" || (placementState == "completed" && initial)), nil
+	}
+	if currentSlot == 0 || (placementState == "completed" && !initial) {
+		return true, nil
+	}
+	if !adopt || !initial || currentSlot < 1 {
+		return false, nil
+	}
+	workerLease, err := ExecutionLeaseNameForSlot(currentSlot)
+	if err != nil || workerLease == "" {
+		return false, err
+	}
+	ended, err := workerSlotTermEndedInTx(tx, workerLease)
+	if err != nil || !ended {
+		return false, err
+	}
+	return adoptWorkerArchiveRowToPrimaryTx(tx, testID, currentSlot)
 }
 
 func (s *SQLiteStore) DeleteArchiveFinalizationJob(testID string) error {
@@ -618,15 +706,17 @@ func deleteArchiveFinalizationJobTx(tx *storeTx, dialect storeDialect, testID, i
 			}
 		} else if testExists && currentSlot >= 1 {
 			if isInitial {
+				// The primary removes a worker row's initial job only once the
+				// slot's term has ended (SO-30), as for adoption.
 				workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
 				if leaseErr != nil || workerLease == "" {
 					return false, leaseErr
 				}
-				workerAlive, err := schedulerLeaseUnexpiredInTx(tx, dialect, workerLease)
+				workerEnded, err := workerSlotTermEndedInTx(tx, workerLease)
 				if err != nil {
 					return false, err
 				}
-				if workerAlive {
+				if !workerEnded {
 					return false, nil
 				}
 			} else if placementState != "completed" {
@@ -661,27 +751,64 @@ func deleteArchiveFinalizationJobTx(tx *storeTx, dialect storeDialect, testID, i
 // opaque token makes this a compare-and-swap: a stale leader cannot redirect a
 // replacement intent or restore an intent canceled by retention/deletion.
 func (s *SQLiteStore) UpdateArchiveFinalizationRecordIfToken(testID string, intentToken string, record *RunArchiveRecord) (bool, error) {
-	return s.updateArchiveFinalizationRecordIfToken(testID, intentToken, record, nil)
+	_, updated, err := s.updateArchiveFinalizationRecordIfTokenAndLease(testID, intentToken, record, nil, "", "")
+	return updated, err
+}
+
+// UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld is
+// UpdateArchiveFinalizationRecordIfToken fenced like the job's other writes
+// (SO-31): the caller holds leaseName as leaseOwner, and that slot owns the job
+// (archiveFinalizationJobOwnedBySlotTx). held is false when the lease is not
+// held or another slot owns the job; then nothing is written.
+func (s *SQLiteStore) UpdateArchiveFinalizationRecordIfTokenAndLeaseHeld(testID, intentToken string, record *RunArchiveRecord, leaseName, leaseOwner string) (held bool, updated bool, err error) {
+	leaseName = strings.TrimSpace(leaseName)
+	leaseOwner = strings.TrimSpace(leaseOwner)
+	if leaseName == "" || leaseOwner == "" {
+		return false, false, errors.New("execution lease and owner are required")
+	}
+	return s.updateArchiveFinalizationRecordIfTokenAndLease(testID, intentToken, record, nil, leaseName, leaseOwner)
 }
 
 func (s *SQLiteStore) updateArchiveFinalizationRecordIfToken(testID string, intentToken string, record *RunArchiveRecord, prepared *string) (bool, error) {
+	_, updated, err := s.updateArchiveFinalizationRecordIfTokenAndLease(testID, intentToken, record, prepared, "", "")
+	return updated, err
+}
+
+// updateArchiveFinalizationRecordIfTokenAndLease writes the job's record (and
+// prepared manifest) under its token. With leaseName it is fenced by that
+// lease and the job's slot ownership; held is always true without a lease.
+func (s *SQLiteStore) updateArchiveFinalizationRecordIfTokenAndLease(testID string, intentToken string, record *RunArchiveRecord, prepared *string, leaseName, leaseOwner string) (held bool, updated bool, err error) {
 	testID = strings.TrimSpace(testID)
 	intentToken = strings.TrimSpace(intentToken)
 	if testID == "" || intentToken == "" || record == nil {
-		return false, errors.New("valid archive finalization record update is required")
+		return false, false, errors.New("valid archive finalization record update is required")
 	}
 	if strings.TrimSpace(record.TestID) != testID {
-		return false, fmt.Errorf("archive record test id %q does not match finalization %q", record.TestID, testID)
+		return false, false, fmt.Errorf("archive record test id %q does not match finalization %q", record.TestID, testID)
 	}
 	encoded, err := json.Marshal(record)
 	if err != nil {
-		return false, fmt.Errorf("encode archive finalization record: %w", err)
+		return false, false, fmt.Errorf("encode archive finalization record: %w", err)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, false, nil
+		}
+		leaseHeld, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
+		if err != nil || !leaseHeld {
+			return false, false, err
+		}
+		owned, err := archiveFinalizationJobOwnedBySlotTx(tx, s.db.dialect, testID, slot, true)
+		if err != nil || !owned {
+			return false, false, err
+		}
+	}
 
 	testQuery := `SELECT 1 FROM tests WHERE id = ?`
 	jobQuery := `SELECT COALESCE(intent_token, ''), archive_record_json,
@@ -693,37 +820,37 @@ func (s *SQLiteStore) updateArchiveFinalizationRecordIfToken(testID string, inte
 	}
 	var exists int
 	if err := tx.QueryRow(testQuery, testID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return true, false, nil
 	} else if err != nil {
-		return false, err
+		return false, false, err
 	}
 	var currentToken, currentRecordJSON string
 	var hasPrepared int
 	if err := tx.QueryRow(jobQuery, testID).Scan(&currentToken, &currentRecordJSON, &hasPrepared); errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return true, false, nil
 	} else if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if currentToken != intentToken {
-		return false, nil
+		return true, false, nil
 	}
 	if prepared == nil && hasPrepared != 0 {
 		var currentRecord RunArchiveRecord
 		if err := json.Unmarshal([]byte(currentRecordJSON), &currentRecord); err != nil {
-			return false, fmt.Errorf("decode prepared archive record: %w", err)
+			return false, false, fmt.Errorf("decode prepared archive record: %w", err)
 		}
 		// A late record-only write must not detach a committed recovery marker
 		// from its digest. Advancing that digest requires another atomic prepare.
 		if !strings.EqualFold(strings.TrimSpace(record.ManifestSHA256), strings.TrimSpace(currentRecord.ManifestSHA256)) {
-			return false, errors.New("archive manifest changed after durable preparation")
+			return false, false, errors.New("archive manifest changed after durable preparation")
 		}
 	}
 	var cleanupExists int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM archive_cleanup_jobs WHERE test_id = ?`, testID).Scan(&cleanupExists); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if cleanupExists != 0 {
-		return false, nil
+		return true, false, nil
 	}
 	var result sql.Result
 	if prepared == nil {
@@ -736,16 +863,19 @@ func (s *SQLiteStore) updateArchiveFinalizationRecordIfToken(testID string, inte
 			WHERE test_id = ? AND intent_token = ?`, string(encoded), *prepared, time.Now().UTC(), testID, intentToken)
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	affected, err := result.RowsAffected()
-	if err != nil || affected == 0 {
-		return false, err
+	if err != nil {
+		return false, false, err
+	}
+	if affected == 0 {
+		return true, false, nil
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, true, nil
 }
 
 // CompleteArchiveFinalization atomically publishes the catalog pointer and
@@ -805,7 +935,8 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 		if *expectedSlot == 0 {
 			if currentSlot != 0 && !(durablePlacementState == "completed" && strings.TrimSpace(refreshToken) != "") {
 				// SO-29 / SO-30: Primary may also publish an initial job left on a worker
-				// slot whose placement window closed or whose worker slot lease is expired.
+				// slot whose lease term has ended. A merely expired term may still be
+				// renewed in place by its owner, which would then process the job too.
 				if strings.TrimSpace(refreshToken) != "" || currentSlot < 1 {
 					return false, nil
 				}
@@ -813,12 +944,18 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 				if leaseErr != nil || workerLease == "" {
 					return false, leaseErr
 				}
-				workerAlive, aliveErr := schedulerLeaseUnexpiredInTx(tx, s.db.dialect, workerLease)
-				if aliveErr != nil {
-					return false, aliveErr
+				workerEnded, endedErr := workerSlotTermEndedInTx(tx, workerLease)
+				if endedErr != nil {
+					return false, endedErr
 				}
-				if workerAlive {
+				if !workerEnded {
 					return false, nil
+				}
+				// Adopt the row onto slot 0 with the completion (rolled back
+				// with it if the completion is refused below).
+				adopted, adoptErr := adoptWorkerArchiveRowToPrimaryTx(tx, testID, currentSlot)
+				if adoptErr != nil || !adopted {
+					return false, adoptErr
 				}
 			}
 		} else if currentSlot != *expectedSlot || (durablePlacementState != "in_window" && (durablePlacementState != "completed" || strings.TrimSpace(refreshToken) != "")) {

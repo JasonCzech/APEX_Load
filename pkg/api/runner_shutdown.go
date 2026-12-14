@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,13 +68,38 @@ func (tr *TestRunner) stopActiveTests(ctx context.Context) error {
 		return err
 	}
 	defer tr.activeStopMu.Unlock()
+	// Skip runs this stop could never save. It claims no fence, so under
+	// durable fencing a run's stop is saved only while this process holds the
+	// term its fence names. Attempting the others only fails (a STOPPING run is
+	// not saved again, but with no runtime here its backend stop has no target)
+	// and ends the shutdown with an error:
+	//   - a standby's in-memory copy of the leader's run (with one slot a
+	//     replica without a term still reports slot 0);
+	//   - a run with no runtime here whose fence is empty or names an earlier
+	//     term: not yet adopted by a new leader, or left over after this
+	//     process lost a term and took a new one;
+	//   - any run once this process has lost its term, which the
+	//     leadership-loss teardown owns.
+	// The slot and the term come from one snapshot.
+	slot, termToken, holdsTerm := 0, "", true
+	if tr.leadership != nil {
+		var generation uint64
+		slot, _, termToken, generation = tr.leadership.executionLeaseSlotAndTermWithName()
+		holdsTerm = generation > 0
+	}
 	if err := lockRWMutexWithContext(ctx, &tr.mu); err != nil {
 		return err
 	}
-	slot := tr.runnerExecutionSlot()
 	ids := make([]string, 0)
 	for id, test := range tr.tests {
 		if test == nil || test.executionSlot != slot || managedTestEffectivePlacementState(test) != "in_window" {
+			continue
+		}
+		localRuntime := test.cancel != nil || test.executionCtx != nil
+		if !holdsTerm && (!localRuntime || tr.durableExecutionFence) {
+			continue
+		}
+		if tr.durableExecutionFence && !localRuntime && strings.TrimSpace(test.executionFence) != termToken {
 			continue
 		}
 		if test.continuityHandoff {

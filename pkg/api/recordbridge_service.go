@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -51,12 +52,31 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 			s.recordReplaySupportRedaction(sessionID, primary, secondary, nil, secretMap, nil)
 		},
 	}
+	// The session list also reports peers that did not answer (SO-72).
+	service.ListPeerBrowserRecordingsDetailed = s.listPeerBrowserRecordingsDetailed
+	service.ShowPeerControllerIDs = s.requestMaySeeControllerIDs
 	// Saved browser login states are shared between controllers only with
 	// scale-out on. Without it a state stays where it was saved, as before.
 	if s.browserStorageStateSharingEnabled() {
 		service.ReplicateBrowserStorageState = s.replicateBrowserStorageState
 		service.ListSharedBrowserStorageStates = s.listSharedBrowserStorageStates
 		service.MaterializeBrowserStorageState = s.materializeBrowserStorageState
+	}
+	if s.store != nil {
+		// A listing error keeps the legacy login-state directory unread.
+		service.ListProjectIDs = func(context.Context) ([]string, error) {
+			projects, err := s.store.ListProjects()
+			if err != nil {
+				return nil, err
+			}
+			ids := make([]string, 0, len(projects))
+			for _, project := range projects {
+				if project != nil {
+					ids = append(ids, project.ID)
+				}
+			}
+			return ids, nil
+		}
 	}
 	if s.replayArtifacts != nil {
 		service.RetainedReplay = s.replayArtifacts

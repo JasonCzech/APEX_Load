@@ -1,0 +1,5581 @@
+{
+ "expect": {
+  "allowed_open_statuses": [],
+  "convergence_bound": 180,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 1,
+   "generator-3": 2
+  },
+  "runs_must_end": true,
+  "scaleout": true,
+  "tolerate_stalls": true
+ },
+ "extra_tests": [
+  "24bab914-c6ba-47f7-830b-c9caec2cab5b",
+  "47a35c05-97a6-4146-9df2-ae6ffabb085a",
+  "de443e66-537a-4e21-a1d1-3ca69ffe5d7a",
+  "7d4689de-b4e2-4333-99aa-5b94d264cb06",
+  "e0473cee-a029-4aa4-9af6-56e355b04adc",
+  "6e7163c4-fc6a-4ba4-ab89-b4dfa83dcf3f",
+  "ee4e4d67-ad90-41cc-8caa-cac4943e6d99",
+  "1e46d154-56df-4c59-a28e-9968cf3f2b4f",
+  "c6274cd8-b307-4a71-9712-bc2804ce9001",
+  "ca91719d-eef3-43ba-a57b-227f05b9fd4d",
+  "8f0464e6-b592-459d-820a-480d9c26e010",
+  "d56f8d6d-cc07-4516-8759-fa157b257227",
+  "bb7d315b-5f30-4134-b894-e9b1f499150e",
+  "76607e74-b775-4cc4-8ec1-1754140dcf84",
+  "a1bb168d-70e9-4460-87aa-030f5e4c9a6f",
+  "351490c9-20d9-44f6-a3da-098342d15d6e",
+  "75daf353-9517-4be7-94d3-637d21728cdc",
+  "d8903dda-47d4-474c-b34e-474b937a847d",
+  "53929d82-3064-4bed-b58d-230c32adb984",
+  "cbab8655-c25f-4f8b-9900-ec6363e5bc00",
+  "7af01b55-0f66-449e-9d2d-6a4d9d60c39b",
+  "c352bc39-c5a1-4aaf-abd0-a74b50227974",
+  "771b6c40-7eab-445f-ba1a-9ad44b25b668",
+  "d7b887c1-51b1-48b5-bbb4-245dbb926ff3",
+  "c81d8e0c-88fb-4945-a24c-14d90398fde4",
+  "5fb7f0ea-aa02-4785-a418-9fa519d7dd01",
+  "2b7e4b55-5203-490c-8065-3d0a4d9e6f2f",
+  "d8cf1235-ba99-40da-99fb-382fafe7d722",
+  "4279fe2a-4437-442b-a746-5ad1bee65a5f",
+  "6be0b669-6365-4e25-8ba8-6cbbbacbb7a4",
+  "a616a564-e04a-4bcf-9088-89f961d95fe4",
+  "eb6e05ac-c1c4-40af-a5f3-884acfdc2c6b",
+  "cd71d8fb-b248-49c8-914a-20f0fd57598f",
+  "d37ae833-f366-48c0-9ef7-9f96cdf78d2b",
+  "3c5734c3-71cf-4b1d-a6ba-07a43effa1ef",
+  "e55ab016-cd23-4844-a868-7a7587023a8e",
+  "623322cd-eb16-4cf8-bafa-0dd9de41fc58",
+  "23cb0afc-97d2-4db0-a7e9-f59ee866fb53",
+  "39dc35f3-0ad3-4dcd-a9e8-18bb3ae4480c",
+  "5350e8e6-2b6c-4555-bc2d-3ff3cf41e7e5",
+  "7668eb56-7de4-403d-a8ab-5b71ec8ae7fc",
+  "45e1daeb-1b69-4a1f-8f72-1b8592e6cb68",
+  "f838691c-31a3-43f5-a65c-d819e6313207",
+  "87e7aa92-4511-4bdc-a1d8-4cd4c4af13d0",
+  "cab7ee04-dd46-423f-9517-813467a1f56c",
+  "edf61c47-3777-4091-8f12-423e6678caf5",
+  "64d06f61-fb43-4504-a840-48807052dffc",
+  "21d796cf-f2cc-4b05-8308-6fa2c135cbe9",
+  "2e55ecad-7367-4a78-8d76-f0270faac733",
+  "896e0ca2-d232-4737-aa03-5cfe8ac5e7da",
+  "28376510-3b75-41f5-848d-74c85b2cbd85",
+  "1020591c-8525-4bed-af29-93843319b27f",
+  "0ebfb142-98fe-45e5-86de-e81bca9c0498",
+  "e6819449-ed04-4b2c-bef8-9a76b28a025a",
+  "df468b61-be25-4cba-97b9-65ca43696a78",
+  "d7fdb3c1-ff7a-4500-b54c-41b531c4a247",
+  "82fd1bfa-4f76-465b-a369-98c5fcd7a909",
+  "95fcaba2-ee69-4faa-8748-4cb2a7e8b074",
+  "89b09a58-601c-43b8-8620-c20ab0cf0d7d",
+  "36d7d915-4920-407d-8a6b-7994d48970c4",
+  "dee1649b-1f8b-4020-acfd-15247ccabbdd",
+  "2d3d5350-9139-427f-a2f5-7605317508fa",
+  "b1007e60-50e8-42af-b8dd-c9261c11f035",
+  "67758b11-ce61-4a89-8515-31e1bfccaf89",
+  "e19db1bf-d324-46b1-8a83-04cc86b732d3",
+  "bf1cc930-e03c-43f4-a3a8-ceb28e2b1666",
+  "70f65bcc-5632-4b1e-b66a-34438edc0232",
+  "535ca339-e1e6-4301-895b-bf4f868ae469",
+  "c4383d5d-938a-44b4-a3a7-1503496e95e0",
+  "65414bf9-7ee0-4f97-8d10-9a0733e55957",
+  "64aa8a01-6a83-48db-a376-5da6951c4112",
+  "6229fc9a-1df2-4594-9496-1ad69039bdaa",
+  "fb30eadf-2458-4c87-a88c-66579d9d44c7",
+  "22d50c64-2795-40cf-bdd0-fc5df0430793",
+  "1fe20652-20d2-4bd9-8a7a-2d4ed85d814a",
+  "fc597314-d583-4e3c-ab3d-8aeb64212283",
+  "8f04809f-bc24-44b0-8b3e-6cf341f29435",
+  "9945f83f-0259-438f-a73d-85e30b126419",
+  "02fbe9e8-96b5-4b2e-87ed-cb51ec1b9740",
+  "bd8df20e-b3a2-43a6-ae52-ad65bc46f269",
+  "34e47cc9-3589-41ec-b956-2ce1423ec42e",
+  "08aa52a8-eb93-4000-b11d-0be9539aae66",
+  "44b0496f-6a04-4f90-9249-08740c11c27d",
+  "c1d80692-563e-40cc-a82e-3ee954dbd8a8",
+  "1c402cf9-6d58-4b73-b5fb-a77cb6558657",
+  "0f2de3b9-8257-4b8e-aabb-dbfd7932764e",
+  "6a72f45d-d6db-4693-8b6c-9184076f181b",
+  "48fc4013-090a-4e4d-93de-cf4c18c0f063",
+  "42e8ce87-ae16-45f6-b137-962a9f12a354",
+  "6a5ec69a-93d0-4581-aa38-dffa2319e16e",
+  "12d17f83-fec6-4836-986d-691c4332cc54",
+  "8448f3d6-ede3-4f03-904b-b96daeb076c1",
+  "e80dfe69-175b-4090-bf56-7e1abff2fa9b",
+  "26ee15d2-bf54-418b-8ea5-350b2990dd68",
+  "cdf5033e-2244-4f66-8d53-33e4c945f764",
+  "0302d970-b40a-4093-9ac6-a2d1ba969eb6",
+  "bf78b6b7-f755-4df3-8cb7-ff255eb3c647",
+  "4b35cc27-d991-4984-a856-3311130f8d7d",
+  "d00aca82-7c69-49f7-ae9a-da2031043727",
+  "d8753250-381b-47d6-8093-c5a7f8e2e715",
+  "667ceba8-f1b1-4368-b79f-cda3f9540266",
+  "8233a024-83e0-4a3b-a4b4-f7d15f172cfc",
+  "bde9c72a-1514-4cc6-bb83-c6060c85544d",
+  "1ca63e95-e9ef-4e0e-8541-57bc77dd6b0b",
+  "da1d075e-32b7-466c-855c-0e6b0d829bbd",
+  "da5ebdc9-1180-4ff4-8a30-b29130806305",
+  "2ad8590b-054f-442f-8e84-fdc7b9d72678",
+  "f51bc7ea-0265-4624-a589-a459142d8e9e",
+  "e0c9ba89-866a-443c-a88b-3104b0d4c00b",
+  "ab29e405-7bb9-4206-a142-b92b38ad5b08",
+  "5daa40da-4d57-4640-a4fb-6136968d9637",
+  "aa7479e1-7526-48c1-9d16-0398a357704d",
+  "9281a01d-2bba-419f-91cf-f05910dc5bdd",
+  "2e9561a0-a06c-4cfe-9690-bdf7c76df8cd",
+  "c383c999-f8d7-4a89-b264-4a4f31b09d79",
+  "94fe2b89-d1de-45f6-8093-8ac5ef294952",
+  "45d02282-5393-4aee-a83e-5b2da6efd8fd",
+  "f0b4e3a3-ae56-4722-8256-fe6f6160b671",
+  "52c24450-89c2-4a0d-b532-ba892732a7e5",
+  "fa02d5ba-b364-454b-ac94-9cc8ad632ae8",
+  "0480645a-7671-4632-b08e-e0055b1252e6",
+  "f6c42550-0726-4f47-be15-562550948276",
+  "d0e97b6b-2fba-49f5-bbe6-2eede8043b6a",
+  "e938174b-8b38-4bc2-8191-0edfee376b97",
+  "deb7cd47-02ee-4ada-9310-2714df0ac2a3",
+  "be60868d-d408-466a-b9b4-29ca2d0790e7",
+  "2bcafc87-bcd4-487f-bee3-821f9d656226",
+  "136d3b5e-82e7-4534-936b-a45f6d1423ec",
+  "7ad6d1bd-ac93-48f1-8c01-c2a2b05621ea",
+  "53539f68-39e5-42b5-bcf5-a2db031e71dd",
+  "b1045305-dd98-45bf-9d93-d0a9945eb161",
+  "6804a4e9-67d4-4d61-8ef9-6a364a0e6933",
+  "5021931a-f2e6-467c-b737-6c45bfd44293",
+  "5ddaa20e-c2f3-4379-beb0-f9a7afe99fe4",
+  "27a58ae0-012e-4e47-92e3-346de77940a6",
+  "d6121486-6c40-4cfe-90a0-78d0485e96e4",
+  "0106d981-6ea8-4c10-9990-6f7cb57f0a37",
+  "7977c66c-1fb6-4b52-b945-23686c7d32b5",
+  "ba396a63-1e6c-4a50-8137-7e206ff4501c",
+  "7c65b6f8-194a-45c3-82f9-06d6299bc0e0",
+  "fedacdaa-bf64-48d9-940b-f59b438f70c1",
+  "f12eb609-4f4a-4d91-9f01-4c564d36d8d1",
+  "5c42b8c2-e21a-4a93-b56a-b889a3c03bd1",
+  "db2f28f0-bdf2-4795-abfb-dbfb1c99125c",
+  "d26d0874-81eb-4e94-bb95-e95306aa99d1",
+  "7e481162-af92-40ca-a79e-88bb6bbf504a",
+  "61353cad-be4c-45bc-9055-8a4d0ed81927",
+  "c234585a-4f13-4f3a-8e97-8b2653c69ee0",
+  "9ec13a97-7342-40bc-aea5-214037d4df00",
+  "7b3989a9-8f4e-4c81-9e3e-6240b38661a9",
+  "80a1b846-8a46-45eb-8322-119dc10ae60c",
+  "6c4cf7e9-8f19-4a6c-8572-70b13165bd01",
+  "62691cf1-d151-4550-a5aa-4c0c3c972f3b",
+  "597e5d93-f585-4d7d-a880-62949bbfa7f4",
+  "58e797c3-ae58-4c99-a44e-e9764c50ef92",
+  "74193b89-02c2-4e21-843a-e29a51815440",
+  "21036007-87ad-4286-b2fc-7f74b79e5a33",
+  "56c8f707-0817-42aa-85cb-8ff135afdcc5",
+  "914d15ef-1dba-472a-9ec4-34b5c86f5cca",
+  "08bbbc83-48f2-45b9-a59d-297a1416a795",
+  "e93d1312-79fd-4176-882d-9e16a7dbf3bd",
+  "8d7461a4-bc5f-4e4e-a8ce-30ef0374f790",
+  "5670cfe2-558e-42d2-8054-9819bccf9fff",
+  "f4dd783e-7ff5-4a1d-a96a-6f6baa6bfe0f",
+  "3425eb9f-698d-4aaa-83a6-0cdbbbd6dd48",
+  "f52e64d1-b751-4ac8-8bab-b6a552a5ac7d",
+  "33801b2d-3d9f-4719-873d-cc6d3b4ee4cf",
+  "5ad8ec5c-b60a-4dc4-84e1-2fa62f8277cc",
+  "0001d195-2d98-4977-addb-6f943d07b4c7",
+  "ae48f29e-12b6-4db6-90c2-9a3fe8bea4a6",
+  "25e024ea-bb69-402e-bc90-e487f50a13a4",
+  "a4e4fa17-e855-4370-b20e-bc131848a666",
+  "99f452a5-06e1-41fc-8c00-287c2315e676",
+  "f4d5edd1-4ed3-4ca8-93d0-13392fe1f700",
+  "5e3f42bb-db53-48f5-9742-8bc2f0e4a25f",
+  "3ce16304-b041-4a9d-9480-fbb14174ae3b",
+  "a48e2e72-5dd8-4f29-a72e-9272a7d3f26c",
+  "d4e8c281-d6d3-4a0d-ae60-d2c0f3f16083",
+  "2b43f85b-37d1-43cb-a5a4-b6591b29a6bb",
+  "571dfea4-e7db-46a1-bda1-8e970dd44e1f",
+  "00be7cbc-d1b8-409a-ac96-158fdca728f2",
+  "98068290-708c-4d89-a5d0-9dd812944ef7",
+  "bc41f3f8-3ddb-4ddd-b515-c8f1d2e747e1",
+  "a724c16b-ab45-447e-a407-ffc611e690a4",
+  "3c581784-2c26-45ad-82f5-3c900c3e1e3d",
+  "7fb552fa-8b0d-4e79-a52e-300e1e78ef30",
+  "417d3b56-5898-47db-affe-11123b206203",
+  "606d7475-66af-4bbf-873a-da1f8d0b6198",
+  "20cc1fad-fd85-491d-beca-49d790b491c8",
+  "c9aa21bd-83e4-4003-bf82-5f0a636394bb",
+  "fbc8f56b-1046-44a4-acbc-58dc6794161c",
+  "64855027-0902-44c7-be16-d0a1950fc5e4",
+  "9f8ec097-c7de-43ab-8c5b-574c50253ac5",
+  "a3c022f5-bd2a-444c-ba8d-b9e19b816f32",
+  "8bd665bd-34b8-4b6e-a7e2-b2d3a05c9e84",
+  "61fba724-a48f-449b-8a73-2241cc6a4d85",
+  "8b52674f-e032-4609-bcc9-dae5208690a1",
+  "6a523a85-3dfe-414e-b32d-0fd8a8e611cf",
+  "76796fcf-f6bf-4152-9d4f-f8e021b3c53a",
+  "11885a3c-e015-4a8e-97b6-727cb981a72e",
+  "00cb73c9-db72-4d2a-b1bb-03379fc0345c",
+  "61ac93e4-c942-4feb-85b9-a047d61cc031",
+  "0a6dc18b-be0a-436d-902a-db7b3d2d742f",
+  "227cfd39-6081-4f62-ada5-278af5ac3eb0",
+  "151d4187-081c-46d3-8b87-e8ceaff93318",
+  "9fafefc5-525c-4c33-bcf6-67e78dcc558d",
+  "e27c5669-c30f-4db1-9006-3297fde35b19",
+  "f0f1dca4-fa18-476d-98b9-80611d49a6c7",
+  "764f286b-214f-41ef-9739-c56cf825d145",
+  "a0a4f37d-b129-4605-a25a-78ea9c5b24a9",
+  "abdd0d33-0693-42b6-8616-039d898da938",
+  "aac97536-7393-4183-a669-daf14752ae0c",
+  "553ca81a-7c64-49be-a94a-9149ed4d4a31",
+  "6c1b7740-2701-4263-8883-45725525dc89",
+  "c96c97b3-79bc-4f3c-9355-40560d034308",
+  "8a8e2254-09af-4f3b-bd72-fd58bcdcccb1",
+  "66523b26-ab69-4f9d-9619-f8923e348935",
+  "ff0bef94-095b-4d05-b8e7-1249b19ee3a5",
+  "54fa8eef-bb28-40f0-82ae-c67d2f5bd6cd",
+  "bafea8b7-302e-46b3-8790-5b2fa985fdb9",
+  "078f8a16-3df4-45a4-bec5-2eb1454dab0b",
+  "c27c1927-b074-4991-a937-a11d2398e105",
+  "ca2b90f0-c244-459b-b4e6-3be1033eb09f",
+  "c8e6201c-03ab-4d18-9b7d-75c5bbc1a957",
+  "438d1784-b9f3-4b7c-8cfa-e9d2d52b6d15",
+  "660a9db8-1fdb-4b43-9351-f9cca9995716",
+  "b437f781-e562-4406-a3bb-87872cdac92d",
+  "9cce7f0f-4e74-4a57-a905-d534f79474cc",
+  "f28e5e3a-3ede-47ca-8dbe-0991d227d0bf",
+  "ecbbfbed-957c-4ccc-bede-96cff8bc7096",
+  "ffe5623c-e789-4cbe-9c2f-e82e8ac9d9b4",
+  "7cd39950-549f-4e6e-a6ea-cdbe13808298",
+  "6e77db4b-684c-4e07-924c-6ea7390bb9b3",
+  "c072342d-6e14-4605-a6b4-ac12207cdf4b",
+  "1f84108a-0fbc-4012-a462-1569086575bd",
+  "afa7c463-cb09-4696-a680-7a205462a3e0",
+  "bbb933df-3e05-4b40-8226-ad0afac83430",
+  "a8e67c49-ffb3-4d49-b3e8-be057ff4b399",
+  "e9194529-d49d-4efe-a05f-b9b3f466bd82",
+  "afed9012-be24-4218-9db2-4c68dce4fc48",
+  "27f7d4b6-9e25-436b-b301-71fbbf302439",
+  "54b65d94-1d42-4614-bb4c-93a9410097e4",
+  "864edea8-53a9-462c-a46b-20c0112a8d42",
+  "eb15d929-24de-457c-bbc0-f648a281757c",
+  "02515d0d-4f2d-4b67-9356-cf0becb63b74",
+  "5bac1da0-e801-4ec3-8a55-e16300b0b317",
+  "a52b4856-a6bf-4094-a551-fa596e562f33",
+  "5bcc3a1b-f622-40a0-b59d-1bfc2108b4f0",
+  "95a65de8-ea20-4e7a-af51-38c65f598ac3",
+  "a01d53a7-ef00-49ba-ba9f-c9ddde0ed00b",
+  "a9c25465-8431-4ed4-bc1e-de26a2204d63",
+  "5cac2bb7-2960-4604-8f7e-06ab03641dfb"
+ ],
+ "finished_utc": "2026-12-13T10:38:24.298+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  },
+  "overrides": {}
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "soak_seconds": 7200,
+  "vusers": 5
+ },
+ "notes": {
+  "soak_availability": {
+   "longest_unheld_s": {
+    "0": 4.0,
+    "1": 9.0,
+    "2": 7.0
+   },
+   "problems": [],
+   "samples": 2796,
+   "takeovers": [
+    {
+     "fault": "pg_cut",
+     "round": 2,
+     "seconds": 28.0,
+     "slot": 1
+    },
+    {
+     "fault": "kill_primary",
+     "round": 3,
+     "seconds": 30.2,
+     "slot": 0
+    },
+    {
+     "fault": "term_worker",
+     "round": 4,
+     "seconds": 2.7,
+     "slot": 1
+    },
+    {
+     "fault": "kill_worker",
+     "round": 5,
+     "seconds": 27.2,
+     "slot": 1
+    },
+    {
+     "fault": "term_worker",
+     "round": 7,
+     "seconds": 2.2,
+     "slot": 1
+    },
+    {
+     "fault": "kill_worker",
+     "round": 9,
+     "seconds": 27.4,
+     "slot": 2
+    },
+    {
+     "fault": "kill_primary",
+     "round": 11,
+     "seconds": 27.8,
+     "slot": 0
+    },
+    {
+     "fault": "pg_cut",
+     "round": 12,
+     "seconds": 30.4,
+     "slot": 1
+    },
+    {
+     "fault": "kill_worker",
+     "round": 14,
+     "seconds": 24.7,
+     "slot": 2
+    },
+    {
+     "fault": "term_worker",
+     "round": 15,
+     "seconds": 2.3,
+     "slot": 1
+    },
+    {
+     "fault": "kill_primary",
+     "round": 17,
+     "seconds": 27.7,
+     "slot": 0
+    },
+    {
+     "fault": "pg_cut",
+     "round": 18,
+     "seconds": 37.0,
+     "slot": 1
+    },
+    {
+     "fault": "term_worker",
+     "round": 19,
+     "seconds": 2.6,
+     "slot": 1
+    },
+    {
+     "fault": "pg_cut",
+     "round": 20,
+     "seconds": 28.9,
+     "slot": 1
+    },
+    {
+     "fault": "kill_primary",
+     "round": 22,
+     "seconds": 35.1,
+     "slot": 0
+    },
+    {
+     "fault": "kill_worker",
+     "round": 23,
+     "seconds": 35.2,
+     "slot": 2
+    },
+    {
+     "fault": "pg_cut",
+     "round": 27,
+     "seconds": 29.6,
+     "slot": 1
+    },
+    {
+     "fault": "term_worker",
+     "round": 28,
+     "seconds": 3.0,
+     "slot": 2
+    }
+   ]
+  },
+  "soak_bounds": {
+   "drain_release_s": 120,
+   "drain_watch_s": 15,
+   "takeover_s": 45,
+   "unheld_s": 16
+  },
+  "soak_end_state": {
+   "instances": [
+    "controller-1/7a3d1b38-de3e-487b-b906-48b1733f43b1",
+    "controller-2/46e427f3-79ed-439f-b8e5-fb02cee71ebe",
+    "controller-3/63d1538d-2b36-438f-8bf2-f8d4140464fe",
+    "controller-4/1fc4792e-32db-4508-8144-1d0e56d52a59"
+   ],
+   "leases": [
+    [
+     0,
+     "controller-4/1fc4792e-32db-4508-8144-1d0e56d52a59/e554e5f2701f63f7/64",
+     true
+    ],
+    [
+     1,
+     "controller-1/7a3d1b38-de3e-487b-b906-48b1733f43b1/548f64ac473f173c/118",
+     true
+    ],
+    [
+     2,
+     "controller-3/63d1538d-2b36-438f-8bf2-f8d4140464fe/b25e6677e757aec1/3",
+     true
+    ]
+   ],
+   "problems": [],
+   "running": [
+    "controller-1",
+    "controller-2",
+    "controller-3",
+    "controller-4"
+   ]
+  },
+  "soak_failover_problems": [],
+  "soak_final_restarts": [],
+  "soak_generator_claims": {
+   "claimed_by": {
+    "generator-1": [
+     0
+    ],
+    "generator-2": [
+     1
+    ],
+    "generator-3": [
+     2
+    ]
+   },
+   "claimed_readings": 8565,
+   "problems": [],
+   "readings": 11420,
+   "slot_lease_rows": 8586,
+   "unattributed_readings": 0,
+   "violations": 0
+  },
+  "soak_open_tests": [],
+  "soak_quota_reservations": "0",
+  "soak_report": {
+   "by_fault": {
+    "drain_cycle": {
+     "COMPLETE": 45
+    },
+    "kill_primary": {
+     "COMPLETE": 36
+    },
+    "kill_worker": {
+     "COMPLETE": 36
+    },
+    "pg_cut": {
+     "COMPLETE": 45
+    },
+    "redis_stop": {
+     "COMPLETE": 45
+    },
+    "term_worker": {
+     "COMPLETE": 45
+    }
+   },
+   "complete": 252,
+   "drain_cycles": [
+    {
+     "released_after_end_s": 2.0,
+     "retaken_after_s": 3.4,
+     "slot": 2
+    },
+    {
+     "released_after_end_s": 1.0,
+     "retaken_after_s": 3.4,
+     "slot": 2
+    },
+    {
+     "released_after_end_s": 4.0,
+     "retaken_after_s": 1.7,
+     "slot": 2
+    },
+    {
+     "released_after_end_s": 2.0,
+     "retaken_after_s": 0.6,
+     "slot": 1
+    },
+    {
+     "released_after_end_s": 3.0,
+     "retaken_after_s": 6.3,
+     "slot": 2
+    }
+   ],
+   "failover_problems": 0,
+   "generator_readings": 8565,
+   "generator_violations": 0,
+   "longest_unheld_s": {
+    "0": 4.0,
+    "1": 9.0,
+    "2": 7.0
+   },
+   "refused_starts": 0,
+   "rounds": 28,
+   "runs": 252,
+   "runs_per_slot": 3,
+   "takeover_s": [
+    28.0,
+    30.2,
+    2.7,
+    27.2,
+    2.2,
+    27.4,
+    27.8,
+    30.4,
+    24.7,
+    2.3,
+    27.7,
+    37.0,
+    2.6,
+    28.9,
+    35.1,
+    35.2,
+    29.6,
+    3.0
+   ],
+   "target_problems": 0
+  },
+  "soak_rounds": [
+   {
+    "drain": {
+     "from": 1797155394.916233,
+     "problems": [],
+     "retaken_after_s": 3.4,
+     "retaken_by": "controller-4",
+     "round": 1,
+     "slot": 2,
+     "to": 1797155487.362686,
+     "verdict": {
+      "final_status": "COMPLETE",
+      "released_after_end_s": 2.0,
+      "released_at": 1797155471.194,
+      "retired_after_end_s": 2.0,
+      "retired_at": 1797155471.194,
+      "samples": 93,
+      "terminal_at": 1797155469.187,
+      "watched_after_release_s": 16.1
+     }
+    },
+    "fault": "drain_cycle",
+    "holders": {
+     "0": "controller-2",
+     "1": "controller-3",
+     "2": "controller-1"
+    },
+    "restarted": [],
+    "round": 1,
+    "slot": 2
+   },
+   {
+    "fault": "pg_cut",
+    "holders": {
+     "0": "controller-2",
+     "1": "controller-3",
+     "2": "controller-4"
+    },
+    "owner": "controller-3/5a66f9e7-92eb-4e00-a933-c91ac5cae462/adca1bc3263c6b8a/2",
+    "restarted": [],
+    "round": 2,
+    "slot": 1,
+    "target": "controller-3"
+   },
+   {
+    "fault": "kill_primary",
+    "holders": {
+     "0": "controller-2",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "controller-2/389f2042-5201-4883-ba15-559090b40348/87d1a55c55a22960/1",
+    "restarted": [],
+    "round": 3,
+    "slot": 0,
+    "target": "controller-2"
+   },
+   {
+    "fault": "term_worker",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "controller-1/2c2b1d50-c37c-40b0-8b94-1918303aa2da/2c1b69b4387cad62/30",
+    "restarted": [],
+    "round": 4,
+    "slot": 1,
+    "target": "controller-1"
+   },
+   {
+    "fault": "kill_worker",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "controller-1/f57abb82-55c6-417d-9c34-facc140b758c/98503c28824d1318/2",
+    "restarted": [],
+    "round": 5,
+    "slot": 1,
+    "target": "controller-1"
+   },
+   {
+    "fault": "redis_stop",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "",
+    "restarted": [],
+    "round": 6,
+    "slot": null,
+    "target": "redis"
+   },
+   {
+    "fault": "term_worker",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "controller-1/3487020a-18d7-4926-922b-871f779205cf/baf62dfb8f6b8d49/8",
+    "restarted": [],
+    "round": 7,
+    "slot": 1,
+    "target": "controller-1"
+   },
+   {
+    "fault": "redis_stop",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "",
+    "restarted": [],
+    "round": 8,
+    "slot": null,
+    "target": "redis"
+   },
+   {
+    "fault": "kill_worker",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "controller-4/caf794cc-ff1f-4faa-b776-21bb33a725f8/ef723b24dde31e85/28",
+    "restarted": [],
+    "round": 9,
+    "slot": 2,
+    "target": "controller-4"
+   },
+   {
+    "drain": {
+     "from": 1797156291.616864,
+     "problems": [],
+     "retaken_after_s": 3.4,
+     "retaken_by": "controller-4",
+     "round": 10,
+     "slot": 2,
+     "to": 1797156372.082468,
+     "verdict": {
+      "final_status": "COMPLETE",
+      "released_after_end_s": 1.0,
+      "released_at": 1797156355.919,
+      "retired_after_end_s": 1.0,
+      "retired_at": 1797156355.919,
+      "samples": 81,
+      "terminal_at": 1797156354.91,
+      "watched_after_release_s": 16.1
+     }
+    },
+    "fault": "drain_cycle",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "restarted": [],
+    "round": 10,
+    "slot": 2
+   },
+   {
+    "fault": "kill_primary",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "controller-3/5a66f9e7-92eb-4e00-a933-c91ac5cae462/adca1bc3263c6b8a/25",
+    "restarted": [],
+    "round": 11,
+    "slot": 0,
+    "target": "controller-3"
+   },
+   {
+    "fault": "pg_cut",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-4"
+    },
+    "owner": "controller-1/dcd988f0-1c2d-4eb3-a5cd-779935a24a85/a2f9c9dd82a8ca3f/2",
+    "restarted": [],
+    "round": 12,
+    "slot": 1,
+    "target": "controller-1"
+   },
+   {
+    "drain": {
+     "from": 1797156611.127149,
+     "problems": [],
+     "retaken_after_s": 1.7,
+     "retaken_by": "controller-4",
+     "round": 13,
+     "slot": 2,
+     "to": 1797156683.489346,
+     "verdict": {
+      "final_status": "COMPLETE",
+      "released_after_end_s": 4.0,
+      "released_at": 1797156667.356,
+      "retired_after_end_s": 4.0,
+      "retired_at": 1797156667.356,
+      "samples": 73,
+      "terminal_at": 1797156663.337,
+      "watched_after_release_s": 16.1
+     }
+    },
+    "fault": "drain_cycle",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-4"
+    },
+    "restarted": [],
+    "round": 13,
+    "slot": 2
+   },
+   {
+    "fault": "kill_worker",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-4"
+    },
+    "owner": "controller-4/33989b96-eef7-4deb-ab0a-f7f5e798daee/af2e7bb727766935/19",
+    "restarted": [],
+    "round": 14,
+    "slot": 2,
+    "target": "controller-4"
+   },
+   {
+    "fault": "term_worker",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-1"
+    },
+    "owner": "controller-2/8909d2ee-ff5b-4884-a01f-9f8187fed731/cde832c1d84f8b14/270",
+    "restarted": [],
+    "round": 15,
+    "slot": 1,
+    "target": "controller-2"
+   },
+   {
+    "fault": "redis_stop",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-1"
+    },
+    "owner": "",
+    "restarted": [],
+    "round": 16,
+    "slot": null,
+    "target": "redis"
+   },
+   {
+    "fault": "kill_primary",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-1"
+    },
+    "owner": "controller-3/77afbe79-9eb1-4c25-801b-2aa4f17eba4e/1b0d7d85ffa35412/7",
+    "restarted": [],
+    "round": 17,
+    "slot": 0,
+    "target": "controller-3"
+   },
+   {
+    "fault": "pg_cut",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-1"
+    },
+    "owner": "controller-2/46e427f3-79ed-439f-b8e5-fb02cee71ebe/3d83ac3caf933a60/2",
+    "restarted": [],
+    "round": 18,
+    "slot": 1,
+    "target": "controller-2"
+   },
+   {
+    "fault": "term_worker",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-4",
+     "2": "controller-1"
+    },
+    "owner": "controller-4/a1392147-f0f0-4859-9731-95071346ff9b/f26a32e819b2605b/122",
+    "restarted": [],
+    "round": 19,
+    "slot": 1,
+    "target": "controller-4"
+   },
+   {
+    "fault": "pg_cut",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-4",
+     "2": "controller-1"
+    },
+    "owner": "controller-4/1fc4792e-32db-4508-8144-1d0e56d52a59/e554e5f2701f63f7/2",
+    "restarted": [],
+    "round": 20,
+    "slot": 1,
+    "target": "controller-4"
+   },
+   {
+    "fault": "redis_stop",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-1"
+    },
+    "owner": "",
+    "restarted": [],
+    "round": 21,
+    "slot": null,
+    "target": "redis"
+   },
+   {
+    "fault": "kill_primary",
+    "holders": {
+     "0": "controller-3",
+     "1": "controller-2",
+     "2": "controller-1"
+    },
+    "owner": "controller-3/856a6dff-e3a3-43c8-94a6-95e43eb9ddec/3576e6ad42305e99/7",
+    "restarted": [],
+    "round": 22,
+    "slot": 0,
+    "target": "controller-3"
+   },
+   {
+    "fault": "kill_worker",
+    "holders": {
+     "0": "controller-4",
+     "1": "controller-2",
+     "2": "controller-1"
+    },
+    "owner": "controller-1/dcd988f0-1c2d-4eb3-a5cd-779935a24a85/a2f9c9dd82a8ca3f/59",
+    "restarted": [],
+    "round": 23,
+    "slot": 2,
+    "target": "controller-1"
+   },
+   {
+    "drain": {
+     "from": 1797157679.24233,
+     "problems": [],
+     "retaken_after_s": 0.6,
+     "retaken_by": "controller-2",
+     "round": 24,
+     "slot": 1,
+     "to": 1797157758.657254,
+     "verdict": {
+      "final_status": "COMPLETE",
+      "released_after_end_s": 2.0,
+      "released_at": 1797157742.469,
+      "retired_after_end_s": 2.0,
+      "retired_at": 1797157742.469,
+      "samples": 80,
+      "terminal_at": 1797157740.468,
+      "watched_after_release_s": 16.1
+     }
+    },
+    "fault": "drain_cycle",
+    "holders": {
+     "0": "controller-4",
+     "1": "controller-2",
+     "2": "controller-3"
+    },
+    "restarted": [],
+    "round": 24,
+    "slot": 1
+   },
+   {
+    "drain": {
+     "from": 1797157799.2080178,
+     "problems": [],
+     "retaken_after_s": 6.3,
+     "retaken_by": "controller-3",
+     "round": 25,
+     "slot": 2,
+     "to": 1797157873.606772,
+     "verdict": {
+      "final_status": "COMPLETE",
+      "released_after_end_s": 3.0,
+      "released_at": 1797157857.441,
+      "retired_after_end_s": 3.0,
+      "retired_at": 1797157857.441,
+      "samples": 75,
+      "terminal_at": 1797157854.429,
+      "watched_after_release_s": 16.1
+     }
+    },
+    "fault": "drain_cycle",
+    "holders": {
+     "0": "controller-4",
+     "1": "controller-2",
+     "2": "controller-3"
+    },
+    "restarted": [],
+    "round": 25,
+    "slot": 2
+   },
+   {
+    "fault": "redis_stop",
+    "holders": {
+     "0": "controller-4",
+     "1": "controller-2",
+     "2": "controller-3"
+    },
+    "owner": "",
+    "restarted": [],
+    "round": 26,
+    "slot": null,
+    "target": "redis"
+   },
+   {
+    "fault": "pg_cut",
+    "holders": {
+     "0": "controller-4",
+     "1": "controller-2",
+     "2": "controller-3"
+    },
+    "owner": "controller-2/46e427f3-79ed-439f-b8e5-fb02cee71ebe/3d83ac3caf933a60/66",
+    "restarted": [],
+    "round": 27,
+    "slot": 1,
+    "target": "controller-2"
+   },
+   {
+    "fault": "term_worker",
+    "holders": {
+     "0": "controller-4",
+     "1": "controller-1",
+     "2": "controller-3"
+    },
+    "owner": "controller-3/2723223d-554f-43cc-984b-e15d2c2fadd0/8790c30137289c1b/46",
+    "restarted": [],
+    "round": 28,
+    "slot": 2,
+    "target": "controller-3"
+   }
+  ],
+  "soak_run_target_problems": [],
+  "soak_runs": [
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "24bab914-c6ba-47f7-830b-c9caec2cab5b"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "47a35c05-97a6-4146-9df2-ae6ffabb085a"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "de443e66-537a-4e21-a1d1-3ca69ffe5d7a"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7d4689de-b4e2-4333-99aa-5b94d264cb06"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e0473cee-a029-4aa4-9af6-56e355b04adc"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6e7163c4-fc6a-4ba4-ab89-b4dfa83dcf3f"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ee4e4d67-ad90-41cc-8caa-cac4943e6d99"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "1e46d154-56df-4c59-a28e-9968cf3f2b4f"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 1,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c6274cd8-b307-4a71-9712-bc2804ce9001"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ca91719d-eef3-43ba-a57b-227f05b9fd4d"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8f0464e6-b592-459d-820a-480d9c26e010"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d56f8d6d-cc07-4516-8759-fa157b257227"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bb7d315b-5f30-4134-b894-e9b1f499150e"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "76607e74-b775-4cc4-8ec1-1754140dcf84"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a1bb168d-70e9-4460-87aa-030f5e4c9a6f"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "351490c9-20d9-44f6-a3da-098342d15d6e"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "75daf353-9517-4be7-94d3-637d21728cdc"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 2,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d8903dda-47d4-474c-b34e-474b937a847d"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "53929d82-3064-4bed-b58d-230c32adb984"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "cbab8655-c25f-4f8b-9900-ec6363e5bc00"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7af01b55-0f66-449e-9d2d-6a4d9d60c39b"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c352bc39-c5a1-4aaf-abd0-a74b50227974"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "771b6c40-7eab-445f-ba1a-9ad44b25b668"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d7b887c1-51b1-48b5-bbb4-245dbb926ff3"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c81d8e0c-88fb-4945-a24c-14d90398fde4"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5fb7f0ea-aa02-4785-a418-9fa519d7dd01"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 3,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "2b7e4b55-5203-490c-8065-3d0a4d9e6f2f"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d8cf1235-ba99-40da-99fb-382fafe7d722"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "4279fe2a-4437-442b-a746-5ad1bee65a5f"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6be0b669-6365-4e25-8ba8-6cbbbacbb7a4"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a616a564-e04a-4bcf-9088-89f961d95fe4"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "eb6e05ac-c1c4-40af-a5f3-884acfdc2c6b"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "cd71d8fb-b248-49c8-914a-20f0fd57598f"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d37ae833-f366-48c0-9ef7-9f96cdf78d2b"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "3c5734c3-71cf-4b1d-a6ba-07a43effa1ef"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 4,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e55ab016-cd23-4844-a868-7a7587023a8e"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "623322cd-eb16-4cf8-bafa-0dd9de41fc58"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "23cb0afc-97d2-4db0-a7e9-f59ee866fb53"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "39dc35f3-0ad3-4dcd-a9e8-18bb3ae4480c"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5350e8e6-2b6c-4555-bc2d-3ff3cf41e7e5"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7668eb56-7de4-403d-a8ab-5b71ec8ae7fc"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "45e1daeb-1b69-4a1f-8f72-1b8592e6cb68"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f838691c-31a3-43f5-a65c-d819e6313207"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "87e7aa92-4511-4bdc-a1d8-4cd4c4af13d0"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 5,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "cab7ee04-dd46-423f-9517-813467a1f56c"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "edf61c47-3777-4091-8f12-423e6678caf5"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "64d06f61-fb43-4504-a840-48807052dffc"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "21d796cf-f2cc-4b05-8308-6fa2c135cbe9"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "2e55ecad-7367-4a78-8d76-f0270faac733"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "896e0ca2-d232-4737-aa03-5cfe8ac5e7da"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "28376510-3b75-41f5-848d-74c85b2cbd85"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "1020591c-8525-4bed-af29-93843319b27f"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "0ebfb142-98fe-45e5-86de-e81bca9c0498"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 6,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e6819449-ed04-4b2c-bef8-9a76b28a025a"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "df468b61-be25-4cba-97b9-65ca43696a78"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d7fdb3c1-ff7a-4500-b54c-41b531c4a247"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "82fd1bfa-4f76-465b-a369-98c5fcd7a909"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "95fcaba2-ee69-4faa-8748-4cb2a7e8b074"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "89b09a58-601c-43b8-8620-c20ab0cf0d7d"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "36d7d915-4920-407d-8a6b-7994d48970c4"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "dee1649b-1f8b-4020-acfd-15247ccabbdd"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "2d3d5350-9139-427f-a2f5-7605317508fa"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 7,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "b1007e60-50e8-42af-b8dd-c9261c11f035"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "67758b11-ce61-4a89-8515-31e1bfccaf89"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e19db1bf-d324-46b1-8a83-04cc86b732d3"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bf1cc930-e03c-43f4-a3a8-ceb28e2b1666"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "70f65bcc-5632-4b1e-b66a-34438edc0232"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "535ca339-e1e6-4301-895b-bf4f868ae469"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c4383d5d-938a-44b4-a3a7-1503496e95e0"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "65414bf9-7ee0-4f97-8d10-9a0733e55957"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "64aa8a01-6a83-48db-a376-5da6951c4112"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 8,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6229fc9a-1df2-4594-9496-1ad69039bdaa"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "fb30eadf-2458-4c87-a88c-66579d9d44c7"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "22d50c64-2795-40cf-bdd0-fc5df0430793"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "1fe20652-20d2-4bd9-8a7a-2d4ed85d814a"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "fc597314-d583-4e3c-ab3d-8aeb64212283"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8f04809f-bc24-44b0-8b3e-6cf341f29435"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "9945f83f-0259-438f-a73d-85e30b126419"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "02fbe9e8-96b5-4b2e-87ed-cb51ec1b9740"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bd8df20e-b3a2-43a6-ae52-ad65bc46f269"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 9,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "34e47cc9-3589-41ec-b956-2ce1423ec42e"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "08aa52a8-eb93-4000-b11d-0be9539aae66"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "44b0496f-6a04-4f90-9249-08740c11c27d"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c1d80692-563e-40cc-a82e-3ee954dbd8a8"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "1c402cf9-6d58-4b73-b5fb-a77cb6558657"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "0f2de3b9-8257-4b8e-aabb-dbfd7932764e"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6a72f45d-d6db-4693-8b6c-9184076f181b"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "48fc4013-090a-4e4d-93de-cf4c18c0f063"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "42e8ce87-ae16-45f6-b137-962a9f12a354"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 10,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6a5ec69a-93d0-4581-aa38-dffa2319e16e"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "12d17f83-fec6-4836-986d-691c4332cc54"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8448f3d6-ede3-4f03-904b-b96daeb076c1"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e80dfe69-175b-4090-bf56-7e1abff2fa9b"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "26ee15d2-bf54-418b-8ea5-350b2990dd68"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "cdf5033e-2244-4f66-8d53-33e4c945f764"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "0302d970-b40a-4093-9ac6-a2d1ba969eb6"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bf78b6b7-f755-4df3-8cb7-ff255eb3c647"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "4b35cc27-d991-4984-a856-3311130f8d7d"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 11,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d00aca82-7c69-49f7-ae9a-da2031043727"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d8753250-381b-47d6-8093-c5a7f8e2e715"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "667ceba8-f1b1-4368-b79f-cda3f9540266"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8233a024-83e0-4a3b-a4b4-f7d15f172cfc"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bde9c72a-1514-4cc6-bb83-c6060c85544d"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "1ca63e95-e9ef-4e0e-8541-57bc77dd6b0b"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "da1d075e-32b7-466c-855c-0e6b0d829bbd"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "da5ebdc9-1180-4ff4-8a30-b29130806305"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "2ad8590b-054f-442f-8e84-fdc7b9d72678"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 12,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f51bc7ea-0265-4624-a589-a459142d8e9e"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e0c9ba89-866a-443c-a88b-3104b0d4c00b"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ab29e405-7bb9-4206-a142-b92b38ad5b08"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5daa40da-4d57-4640-a4fb-6136968d9637"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "aa7479e1-7526-48c1-9d16-0398a357704d"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "9281a01d-2bba-419f-91cf-f05910dc5bdd"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "2e9561a0-a06c-4cfe-9690-bdf7c76df8cd"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c383c999-f8d7-4a89-b264-4a4f31b09d79"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "94fe2b89-d1de-45f6-8093-8ac5ef294952"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 13,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "45d02282-5393-4aee-a83e-5b2da6efd8fd"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f0b4e3a3-ae56-4722-8256-fe6f6160b671"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "52c24450-89c2-4a0d-b532-ba892732a7e5"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "fa02d5ba-b364-454b-ac94-9cc8ad632ae8"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "0480645a-7671-4632-b08e-e0055b1252e6"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f6c42550-0726-4f47-be15-562550948276"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d0e97b6b-2fba-49f5-bbe6-2eede8043b6a"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e938174b-8b38-4bc2-8191-0edfee376b97"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "deb7cd47-02ee-4ada-9310-2714df0ac2a3"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 14,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "be60868d-d408-466a-b9b4-29ca2d0790e7"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "2bcafc87-bcd4-487f-bee3-821f9d656226"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "136d3b5e-82e7-4534-936b-a45f6d1423ec"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7ad6d1bd-ac93-48f1-8c01-c2a2b05621ea"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "53539f68-39e5-42b5-bcf5-a2db031e71dd"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "b1045305-dd98-45bf-9d93-d0a9945eb161"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6804a4e9-67d4-4d61-8ef9-6a364a0e6933"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5021931a-f2e6-467c-b737-6c45bfd44293"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5ddaa20e-c2f3-4379-beb0-f9a7afe99fe4"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 15,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "27a58ae0-012e-4e47-92e3-346de77940a6"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d6121486-6c40-4cfe-90a0-78d0485e96e4"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "0106d981-6ea8-4c10-9990-6f7cb57f0a37"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7977c66c-1fb6-4b52-b945-23686c7d32b5"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ba396a63-1e6c-4a50-8137-7e206ff4501c"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7c65b6f8-194a-45c3-82f9-06d6299bc0e0"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "fedacdaa-bf64-48d9-940b-f59b438f70c1"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f12eb609-4f4a-4d91-9f01-4c564d36d8d1"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5c42b8c2-e21a-4a93-b56a-b889a3c03bd1"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 16,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "db2f28f0-bdf2-4795-abfb-dbfb1c99125c"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d26d0874-81eb-4e94-bb95-e95306aa99d1"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7e481162-af92-40ca-a79e-88bb6bbf504a"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "61353cad-be4c-45bc-9055-8a4d0ed81927"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c234585a-4f13-4f3a-8e97-8b2653c69ee0"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "9ec13a97-7342-40bc-aea5-214037d4df00"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7b3989a9-8f4e-4c81-9e3e-6240b38661a9"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "80a1b846-8a46-45eb-8322-119dc10ae60c"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6c4cf7e9-8f19-4a6c-8572-70b13165bd01"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 17,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "62691cf1-d151-4550-a5aa-4c0c3c972f3b"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "597e5d93-f585-4d7d-a880-62949bbfa7f4"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "58e797c3-ae58-4c99-a44e-e9764c50ef92"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "74193b89-02c2-4e21-843a-e29a51815440"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "21036007-87ad-4286-b2fc-7f74b79e5a33"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "56c8f707-0817-42aa-85cb-8ff135afdcc5"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "914d15ef-1dba-472a-9ec4-34b5c86f5cca"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "08bbbc83-48f2-45b9-a59d-297a1416a795"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e93d1312-79fd-4176-882d-9e16a7dbf3bd"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 18,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8d7461a4-bc5f-4e4e-a8ce-30ef0374f790"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5670cfe2-558e-42d2-8054-9819bccf9fff"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f4dd783e-7ff5-4a1d-a96a-6f6baa6bfe0f"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "3425eb9f-698d-4aaa-83a6-0cdbbbd6dd48"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f52e64d1-b751-4ac8-8bab-b6a552a5ac7d"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "33801b2d-3d9f-4719-873d-cc6d3b4ee4cf"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5ad8ec5c-b60a-4dc4-84e1-2fa62f8277cc"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "0001d195-2d98-4977-addb-6f943d07b4c7"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ae48f29e-12b6-4db6-90c2-9a3fe8bea4a6"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 19,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "25e024ea-bb69-402e-bc90-e487f50a13a4"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a4e4fa17-e855-4370-b20e-bc131848a666"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "99f452a5-06e1-41fc-8c00-287c2315e676"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f4d5edd1-4ed3-4ca8-93d0-13392fe1f700"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5e3f42bb-db53-48f5-9742-8bc2f0e4a25f"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "3ce16304-b041-4a9d-9480-fbb14174ae3b"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a48e2e72-5dd8-4f29-a72e-9272a7d3f26c"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "d4e8c281-d6d3-4a0d-ae60-d2c0f3f16083"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "2b43f85b-37d1-43cb-a5a4-b6591b29a6bb"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-4",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 20,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "571dfea4-e7db-46a1-bda1-8e970dd44e1f"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "00be7cbc-d1b8-409a-ac96-158fdca728f2"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "98068290-708c-4d89-a5d0-9dd812944ef7"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bc41f3f8-3ddb-4ddd-b515-c8f1d2e747e1"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a724c16b-ab45-447e-a407-ffc611e690a4"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "3c581784-2c26-45ad-82f5-3c900c3e1e3d"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7fb552fa-8b0d-4e79-a52e-300e1e78ef30"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "417d3b56-5898-47db-affe-11123b206203"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "606d7475-66af-4bbf-873a-da1f8d0b6198"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 21,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "20cc1fad-fd85-491d-beca-49d790b491c8"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c9aa21bd-83e4-4003-bf82-5f0a636394bb"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "fbc8f56b-1046-44a4-acbc-58dc6794161c"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 1,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "64855027-0902-44c7-be16-d0a1950fc5e4"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "9f8ec097-c7de-43ab-8c5b-574c50253ac5"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a3c022f5-bd2a-444c-ba8d-b9e19b816f32"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8bd665bd-34b8-4b6e-a7e2-b2d3a05c9e84"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "61fba724-a48f-449b-8a73-2241cc6a4d85"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8b52674f-e032-4609-bcc9-dae5208690a1"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "kill_primary",
+    "fault_slot": 0,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 0,
+    "refusals": [],
+    "round": 22,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6a523a85-3dfe-414e-b32d-0fd8a8e611cf"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "76796fcf-f6bf-4152-9d4f-f8e021b3c53a"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "11885a3c-e015-4a8e-97b6-727cb981a72e"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "00cb73c9-db72-4d2a-b1bb-03379fc0345c"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "61ac93e4-c942-4feb-85b9-a047d61cc031"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "0a6dc18b-be0a-436d-902a-db7b3d2d742f"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "227cfd39-6081-4f62-ada5-278af5ac3eb0"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "151d4187-081c-46d3-8b87-e8ceaff93318"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "9fafefc5-525c-4c33-bcf6-67e78dcc558d"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "kill_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-1",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 23,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e27c5669-c30f-4db1-9006-3297fde35b19"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f0f1dca4-fa18-476d-98b9-80611d49a6c7"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "764f286b-214f-41ef-9739-c56cf825d145"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a0a4f37d-b129-4605-a25a-78ea9c5b24a9"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "abdd0d33-0693-42b6-8616-039d898da938"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "aac97536-7393-4183-a669-daf14752ae0c"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "553ca81a-7c64-49be-a94a-9149ed4d4a31"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6c1b7740-2701-4263-8883-45725525dc89"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c96c97b3-79bc-4f3c-9355-40560d034308"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 1,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 24,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "8a8e2254-09af-4f3b-bd72-fd58bcdcccb1"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "66523b26-ab69-4f9d-9619-f8923e348935"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ff0bef94-095b-4d05-b8e7-1249b19ee3a5"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "54fa8eef-bb28-40f0-82ae-c67d2f5bd6cd"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bafea8b7-302e-46b3-8790-5b2fa985fdb9"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "078f8a16-3df4-45a4-bec5-2eb1454dab0b"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c27c1927-b074-4991-a937-a11d2398e105"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ca2b90f0-c244-459b-b4e6-3be1033eb09f"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c8e6201c-03ab-4d18-9b7d-75c5bbc1a957"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "drain_cycle",
+    "fault_slot": 2,
+    "fault_target": null,
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 25,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "438d1784-b9f3-4b7c-8cfa-e9d2d52b6d15"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "660a9db8-1fdb-4b43-9351-f9cca9995716"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "b437f781-e562-4406-a3bb-87872cdac92d"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "9cce7f0f-4e74-4a57-a905-d534f79474cc"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "f28e5e3a-3ede-47ca-8dbe-0991d227d0bf"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ecbbfbed-957c-4ccc-bede-96cff8bc7096"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "ffe5623c-e789-4cbe-9c2f-e82e8ac9d9b4"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "7cd39950-549f-4e6e-a6ea-cdbe13808298"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "6e77db4b-684c-4e07-924c-6ea7390bb9b3"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "redis_stop",
+    "fault_slot": null,
+    "fault_target": "redis",
+    "holder_fault_slot": null,
+    "refusals": [],
+    "round": 26,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "c072342d-6e14-4605-a6b4-ac12207cdf4b"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "1f84108a-0fbc-4012-a462-1569086575bd"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "afa7c463-cb09-4696-a680-7a205462a3e0"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "bbb933df-3e05-4b40-8226-ad0afac83430"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a8e67c49-ffb3-4d49-b3e8-be057ff4b399"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "e9194529-d49d-4efe-a05f-b9b3f466bd82"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 1,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "afed9012-be24-4218-9db2-4c68dce4fc48"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "27f7d4b6-9e25-436b-b301-71fbbf302439"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "54b65d94-1d42-4614-bb4c-93a9410097e4"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 0,
+    "fault": "pg_cut",
+    "fault_slot": 1,
+    "fault_target": "controller-2",
+    "holder_fault_slot": 1,
+    "refusals": [],
+    "round": 27,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "864edea8-53a9-462c-a46b-20c0112a8d42"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "eb15d929-24de-457c-bbc0-f648a281757c"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "02515d0d-4f2d-4b67-9356-cf0becb63b74"
+   },
+   {
+    "archive_sources": {
+     "slot-0-only:19100": "halab-generator-1"
+    },
+    "error": "",
+    "execution_slot": 0,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 0,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5bac1da0-e801-4ec3-8a55-e16300b0b317"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a52b4856-a6bf-4094-a551-fa596e562f33"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5bcc3a1b-f622-40a0-b59d-1bfc2108b4f0"
+   },
+   {
+    "archive_sources": {
+     "slot-1-only:19101": "halab-generator-2"
+    },
+    "error": "",
+    "execution_slot": 1,
+    "failovers": 0,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 1,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "95a65de8-ea20-4e7a-af51-38c65f598ac3"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a01d53a7-ef00-49ba-ba9f-c9ddde0ed00b"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "a9c25465-8431-4ed4-bc1e-de26a2204d63"
+   },
+   {
+    "archive_sources": {
+     "slot-2-only:19102": "halab-generator-3"
+    },
+    "error": "",
+    "execution_slot": 2,
+    "failovers": 1,
+    "fault": "term_worker",
+    "fault_slot": 2,
+    "fault_target": "controller-3",
+    "holder_fault_slot": 2,
+    "refusals": [],
+    "round": 28,
+    "slot": 2,
+    "start_status": "RUNNING",
+    "status": "COMPLETE",
+    "test_id": "5cac2bb7-2960-4604-8f7e-06ab03641dfb"
+   }
+  ],
+  "soak_runs_per_slot": 3,
+  "soak_seconds": 2700,
+  "soak_summary": {
+   "drain_cycle": {
+    "COMPLETE": 45
+   },
+   "kill_primary": {
+    "COMPLETE": 36
+   },
+   "kill_worker": {
+    "COMPLETE": 36
+   },
+   "pg_cut": {
+    "COMPLETE": 45
+   },
+   "redis_stop": {
+    "COMPLETE": 45
+   },
+   "term_worker": {
+    "COMPLETE": 45
+   }
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "SL1",
+ "seed": 20261127,
+ "started_utc": "2026-12-13T09:49:21.628+00:00",
+ "t0": 1797155373.3584619,
+ "test_id": "",
+ "title": "Soak: back-to-back pinned runs (3 per slot) on slots 0-2 in fixed mode (4 controllers, 1 standby), one seeded fault or drain/resume cycle per round (autoscaled scale decisions and pod removal need Kubernetes, and the D5 scale of 50-100 runs on 4-8 slots exceeds the 4-controller lab: not tested)",
+ "tooling_commit": "36866c625",
+ "tooling_dirty": true,
+ "tooling_sha256": "47aceefcd9b71fb7"
+}

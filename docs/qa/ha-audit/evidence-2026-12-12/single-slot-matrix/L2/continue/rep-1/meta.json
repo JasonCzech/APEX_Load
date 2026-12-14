@@ -1,0 +1,131 @@
+{
+ "expect": {
+  "convergence_bound": 180,
+  "runs_must_end": true,
+  "tolerate_stalls": true
+ },
+ "extra_tests": [
+  "f29ef63f-832e-4893-b1dc-fe9344889bcf",
+  "6dab4b25-c2b5-4fef-932a-6b91d01226b5",
+  "19df2907-e8f7-4a9e-8619-bb6faa8d1a3a",
+  "54888b5b-15ad-4dc0-9b2b-1f8c875b9544",
+  "9228504e-386f-49fd-b823-dc9e6d1dee87",
+  "a920cf43-c263-426e-9fa5-92a2910b71c9",
+  "ee71e1f8-ddeb-4ece-9411-189549fe0012",
+  "d00686fa-3472-4ddd-9cd4-6be2b2b89211"
+ ],
+ "finished_utc": "2026-12-12T22:20:47.482+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "soak_seconds": 7200,
+  "vusers": 5
+ },
+ "notes": {
+  "soak_runs": [
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 1,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_40",
+    "run": 2,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_40",
+    "run": 3,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_15",
+    "run": 4,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 5,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_40",
+    "run": 6,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "leader_pg_cut_40",
+    "run": 7,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "leader_gen_latency",
+    "run": 8,
+    "start_http": 200,
+    "status": "COMPLETE"
+   }
+  ],
+  "soak_seconds": 1200,
+  "soak_start_refusals": [],
+  "soak_summary": {
+   "kill_follower": {
+    "COMPLETE": 2
+   },
+   "leader_gen_latency": {
+    "COMPLETE": 1
+   },
+   "leader_pg_cut_40": {
+    "COMPLETE": 1
+   },
+   "pg_down_15": {
+    "COMPLETE": 1
+   },
+   "pg_down_40": {
+    "COMPLETE": 3
+   }
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "L2",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T21:58:52.755+00:00",
+ "t0": 1797112745.3375518,
+ "test_id": "",
+ "title": "Soak: back-to-back continue-policy runs with one seeded random fault each",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": true,
+ "tooling_sha256": "39d8fcabedce29b9"
+}

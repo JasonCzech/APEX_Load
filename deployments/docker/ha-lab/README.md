@@ -30,6 +30,24 @@ collects evidence and runs `check_invariants.py` on it. Results land in
 <instance> "<scenario> [options]" …` runs a list of scenarios on one lab
 instance; start several with different instance numbers to run side by side.
 
+A scenario the lab cannot run is skipped, not run: `run_scenario.py` prints
+`<id> SKIPPED: <reason>`, writes the reason to
+`docs/qa/ha-audit/evidence/<scenario>/skipped.json`, and `summarize.py` lists
+it as SKIPPED. `S07` and `S08` are skipped this way. They turn on controller
+autoscaling, and a controller with `APEXLOAD_CONTROLLER_SCALE_OUT=true` and
+`APEXLOAD_CONTROLLER_AUTOSCALING=true` refuses to start without an in-cluster
+Kubernetes pod client and namespace, which the lab does not have. Their
+evidence must come from a Kubernetes run, so until a Kubernetes harness exists
+they cannot meet the WP5.1 exit criterion. The repetitions already in their
+evidence directories were recorded before that refusal existed (they passed
+scale-in without a pod client, which the controller now refuses):
+`summarize.py` reports them as superseded and does not count them. A scenario
+that runs again deletes its `skipped.json`. Follow-up, not implemented: the
+drain half of `S08` (slot 1 stays held while its run is active, is released
+once it empties, and no standby re-takes it) does not need autoscaling, so a
+fixed-mode variant (`HALAB_AUTOSCALING=false`) could run here; the
+retiring-standby half could not.
+
 Resources: one instance uses well under 1 CPU and about 0.3 GB at the reduced
 load profile, and under 2 CPUs at the scale profile (800 VUsers, about 3 200
 requests/s). The limit on parallel instances is the Docker API and the host,
@@ -49,7 +67,7 @@ repetition again before holding the dip against the product.
 | Suite | Coverage |
 |---|---|
 | Generator-side HA | `H1`–`H3` (direct) + reverse generator reconnection / crash during run |
-| Multi-controller scale-out | `S01`–`S24` (`S1`–`S10`: slot lease monotonicity, immutable slot affinity, generator slot lineage, quota reservations, slot-fenced isolation, failure isolation, Q2/Q7 safe scale-in, 1-hop peer forwarding/auth, disable gate, mixed-version DB trigger guard) |
+| Multi-controller scale-out | `S01`–`S24` (`S1`–`S10`: slot lease monotonicity, immutable slot affinity, generator slot lineage, quota reservations, slot-fenced isolation, failure isolation, Q2/Q7 safe scale-in, 1-hop peer forwarding/auth, disable gate, mixed-version DB trigger guard); `S07` and `S08` are Kubernetes-only and skipped here |
 
 Note `scripts/ha-lab/observer.py` also tracks per-slot leases and `controller_instances` when `HALAB_SCALE_OUT=true` is enabled.
 
@@ -57,7 +75,7 @@ Note `scripts/ha-lab/observer.py` also tracks per-slot leases and `controller_in
 
 | Service | Purpose |
 |---|---|
-| `controller-1..4` | `Dockerfile.controller` image, `APEXLOAD_CONTROLLER_HA=true`, PostgreSQL store, Redis cache, one shared wrapping key, static generator fleet (or per-slot `slot-{slot}-*` targets and `APEXLOAD_CONTROLLER_SCALE_OUT=true` in scale-out scenarios `S01`–`S24`, with `HALAB_SCALE_OUT`, `HALAB_AUTOSCALING`, `HALAB_MAX_SLOTS`, and `HALAB_STANDBYS`). Each is on its own private network and reaches PostgreSQL, Redis, peers (`peer-1..4`), and generators only through its own toxiproxy. |
+| `controller-1..4` | `Dockerfile.controller` image, `APEXLOAD_CONTROLLER_HA=true`, PostgreSQL store, Redis cache, one shared wrapping key, static generator fleet (or per-slot `slot-{slot}-*` targets and `APEXLOAD_CONTROLLER_SCALE_OUT=true` in scale-out scenarios `S01`–`S24`, with `HALAB_SCALE_OUT`, `HALAB_AUTOSCALING`, `HALAB_MAX_SLOTS`, and `HALAB_STANDBYS`). Each is on its own private network and reaches PostgreSQL, Redis, peers (`peer-1..4`), and generators only through its own toxiproxy. The lab sets `APEXLOAD_CONTROLLER_PEER_ADDR=api`, so with scale-out on the peer hop stays on the API port that the `peer-N` links forward to and that the I3 unauthenticated `/internal/` probe reaches; a real deployment uses the dedicated `:8090` peer listener. The lab runs with `APEXLOAD_ENV=development` and plain HTTP between controllers, so each scale-out controller logs one peer-transport warning at startup. |
 | `toxiproxy-1..3` | One per controller. On that controller's network it answers to `pg`, `cache` and `gen-1`..`gen-4`, so every controller uses the same addresses while its links can be cut, delayed or throttled independently. |
 | `generator-1..4` | `Dockerfile` image, each with its own state and archive volume and a fixed address. |
 | `postgres`, `redis` | PostgreSQL 16 with `max_connections` set explicitly; Redis 7 with a password and AOF. |
@@ -105,3 +123,4 @@ scenarios need separate hosts or VMs.
 | Managed PostgreSQL and Redis with their own failover. | Single containers; an outage is a stopped container. | Primary failover, replication lag and a clock step on the database host are not exercised. |
 | TLS and token on controller-to-generator gRPC; OIDC or trusted-header auth. | Plaintext gRPC and the development auth bypass. | Authentication paths during failover (including the Redis-backed ones) are not exercised. |
 | Reverse-connect generators through the gateway. | Direct connections only. | Reverse-tunnel reconnection to a new leader is not exercised. |
+| KEDA scales the controller Deployment from the primary's autoscaling signal; the primary annotates a retiring standby and reads the annotation back through the Kubernetes API. | No Kubernetes API. | Controller autoscaling cannot run: a controller with it on refuses to start. `S07` and `S08` are skipped, and their evidence must come from a Kubernetes run. |

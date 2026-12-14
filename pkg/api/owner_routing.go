@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -307,15 +308,10 @@ func (s *Server) isFanoutHealthy() bool {
 }
 
 func (s *Server) effectivePeerScheme() string {
-	if s != nil {
-		if strings.TrimSpace(s.scaleOutPeerCAFile) != "" || strings.TrimSpace(s.scaleOutPeerTLSServerName) != "" {
-			return "https"
-		}
-		if scheme := strings.ToLower(strings.TrimSpace(s.scaleOutPeerScheme)); scheme == "http" || scheme == "https" {
-			return scheme
-		}
+	if s == nil {
+		return "http"
 	}
-	return "http"
+	return config.EffectiveControllerPeerScheme(s.scaleOutPeerScheme, s.scaleOutPeerCAFile, s.scaleOutPeerTLSServerName)
 }
 
 func validatePeerInternalAddr(raw string) bool {
@@ -1529,10 +1525,10 @@ func (s *Server) buildPeerHTTPTransport(headerTimeout time.Duration) (*http.Tran
 			if err != nil {
 				return nil, fmt.Errorf("read peer CA file %q: %w", caPath, err)
 			}
-			pool, err := x509.SystemCertPool()
-			if err != nil || pool == nil {
-				pool = x509.NewCertPool()
-			}
+			// SO-36: the peer CA is the only trust anchor. A certificate that
+			// chains to a public root does not prove the receiver is a
+			// controller, so the system roots are not added.
+			pool := x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(pemBytes) {
 				return nil, fmt.Errorf("parse certificates from peer CA file %q", caPath)
 			}

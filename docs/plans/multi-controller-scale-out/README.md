@@ -3,9 +3,16 @@
 Status: Phases 1–4, most of Phase 5 and remediation PRs R1–R3 are merged to `main` (PRs #496,
 #497, #498, #509, #512, #534, #535, #536, #537), all without CI. A re-audit on 2026-12-09 found
 21 of the 54 earlier findings fixed, 16 partly fixed and 17 open, plus 1 Critical, 5 High and
-16 Medium new ones. Phase 5 is about half met and nothing has been qualified against `main`.
-Not ready for production use: keep `APEXLOAD_CONTROLLER_SCALE_OUT` off.
-Date: 2026-12-02; status revised 2026-12-09 against `main` at `463f40d7d`.
+16 Medium new ones. Since then R4 to R6 (#539, #541, #542) and #543 are merged, and the fixes
+on `fix/scaleout-reaudit-remainders` are pending in a PR, including the owner decisions of
+2026-12-11 (peer TLS required in production, dedicated peer port by default). Section 6 of
+[review-2026-12-09.md](review-2026-12-09.md) gives the status of each finding. On 2026-12-12 and
+2026-12-13 that branch passed the Compose-runnable qualification (section 6.3 of the review):
+the 22 multi-controller scenarios plus S08F and U1 three times each (72 of 72), the single-slot
+matrix (133 of 133) and a 2-hour fault-injection soak (648 of 648 runs complete). Still owed:
+the Kubernetes halves of scenarios 7 and 8, SO-51 calibration on real nodes and a soak at the
+D5 scale. Not ready for production use: keep `APEXLOAD_CONTROLLER_SCALE_OUT` off.
+Date: 2026-12-02; status revised 2026-12-13.
 Baseline: `origin/main` at `f478e6e06`. File and line references in section 2 are to that commit; the symbol
 names are the durable reference.
 Owner decisions: D1–D5 accepted on 2026-12-02 (section 3).
@@ -30,7 +37,7 @@ regress is `docs/qa/reviews/ha-leadership-failover-audit-2026-11-27.md`.
 | 2 Safeguards, slots, forwarding, sessions | #497, #498 (2026-12-03/04) | Not run | Implemented. Lease renewal is decoupled from the primary's row; rotation and idle release are not (SO-09). Peer security is stronger but key rotation misbehaves (SO-59). A stopped recording on a worker still loses its lease (SO-24). |
 | 3 Tests on workers | #509 (2026-12-06) | Not run | Implemented. Generator ownership is the weakest area: SO-55 (Critical), SO-56, SO-57. Quota still has two ceiling functions (SO-02, SO-14). Archive findings are untouched (SO-22, SO-29 to SO-31). |
 | 4 Automatic scale-out and scale-in | #512 (2026-12-06) | Not run | Implemented. A missing signal can still scale controllers down (SO-12); rolling updates can deadlock (SO-13). |
-| 5 Qualification and documentation | #534 (2026-12-08) | Not run | About half met. The multi-slot lab is real and all 24 scenarios ran once, on commits that predate most of #534's production change and all of R1 to R3. The soak is a short scripted test. #534 also carried about 20,000 lines of production change. |
+| 5 Qualification and documentation | #534 (2026-12-08) | Not run | Compose-runnable part met on `fix/scaleout-reaudit-remainders` (2026-12-13): 72 of 72 multi-slot repetitions, 133 of 133 single-slot runs, a 2-hour soak, and a mixed-version upgrade run (U1). Kubernetes runs of scenarios 7 and 8 (scale-in removal), SO-51 calibration and a soak at D5 scale remain; scenario 16 phase 2 is decided (FAILED accepted). |
 | R Remediation | R1 #535, R2 #536, R3 #537 (2026-12-09) | Not run | R1 to R3 merged; R4 was in progress in another worktree on 2026-12-09; R5 to R7 not started. The table in section 5 has the state of each. |
 
 Verification so far:
@@ -185,8 +192,15 @@ delete of a finished test keep working after its slot is gone. The slot column s
   stamping worker term has ended. The reclaim never acts on a term that has merely expired: the
   primary first ends it with the exact-term operation of section 4.4 (after the TTL plus the
   fence headroom), then terminalizes the row in a transaction that verifies the term is ended,
-  without locking the worker's lease row. Edits of an in-window test, such as move and notes,
-  are run-class requests and commit on the slot. WP3.3 owns the list.
+  without locking the worker's lease row. Once that term is ended the primary may also take
+  over the terminal row's archive finalization: it first moves the row to slot 0, then
+  finalizes it as its own. A terminal row whose slot is vacant (its lease expired, ended or not)
+  may have its window closed (placement to completed) by the primary, and a move of such a row
+  commits on the primary; this ends no term. Quota reservation resizes, which change only the
+  reservation columns, are the primary's at any time, because quota decisions stay on the
+  primary. Other edits of an in-window test, such as move and notes, are run-class requests and
+  commit on the slot. WP3.3 owns the list; the HA lab's U1 scenario audits it with a row
+  trigger.
 - A slot's term may write a listed set of global rows on behalf of its run (capacity reservation
   bindings, schedule occurrences, timeslot release). WP3.3 owns that list and how each is fenced.
 - A test's `execution_generation` is stamped only by its owning slot (P8). The stamp gains a
@@ -533,21 +547,20 @@ Two rules for the rest of Phase R, from what the re-audit found:
 
 ### Phase 5 — Qualification and documentation
 
-About half met by #534 (see the table at the top of this section and the 2026-12-09 review).
-What remains, after Phase R:
+Compose-runnable part met on 2026-12-13 (section 6.3 of the 2026-12-09 review); evidence is under
+`docs/qa/ha-audit/evidence-2026-12-12/`. Done: three repetitions of every Compose-runnable scenario
+except SL1, the single-slot matrix, 12 of the 14 weaker scenarios strengthened (all but 7 and 8) and
+the checker rule that could not fail fixed, a 2-hour soak (SL1) with a random fault each round, the
+drain half of scenario 8 (S08F), the ordered upgrade procedure in the runbook, and a rolling upgrade
+from `main` (U1). What remains:
 
-- Re-run all 24 scenarios, and the single-slot matrix, against the merged result, with more than
-  one repetition, and record which invariant each run demonstrates.
-- Strengthen the 14 scenarios that assert less than section 12 states (3, 4, 5, 6, 7, 8, 11, 12,
-  15, 16, 17, 19, 20, 22), and fix the checker rules that cannot fail.
-- Show the scale-in removal (scenario 8, invariant 7) on Kubernetes; the lab is Docker Compose.
-- Run a real soak: hours, emergent load scores and scale decisions, a recorded result.
-- An ordered upgrade procedure, and a mixed-version run that pairs the previous release with the
-  new one.
+- Show the scale-in removal (scenario 8, invariant 7) and scenario 7 on Kubernetes.
+- Calibrate the load score on real deployment nodes (SO-51).
+- Soak at the D5 target scale; the lab soak runs three slots on one machine.
 
 | WP | Change | Exit |
 | --- | --- | --- |
-| 5.1 Lab scenarios (XL) | Extend the HA lab (`scripts/ha-lab`, `deployments/docker/ha-lab`) to several slots and run section 12. | Every invariant in section 4.9 demonstrated with recorded evidence; the existing single-slot scenarios still pass. |
+| 5.1 Lab scenarios (XL) | Extend the HA lab (`scripts/ha-lab`, `deployments/docker/ha-lab`) to several slots and run section 12. | Every invariant in section 4.9 demonstrated with recorded evidence; the existing single-slot scenarios still pass. Section 12 rows 7 and 8 (lab `S07`, `S08`) need controller autoscaling, which refuses to start without an in-cluster Kubernetes pod client: the Compose lab records them as skipped, and their evidence must come from a Kubernetes run, so they cannot meet this exit criterion until a Kubernetes harness exists. Follow-up, not implemented: the drain half of row 8 does not need autoscaling and could run on Compose in fixed mode. |
 | 5.2 Soak (L) | A multi-slot soak at the D5 target with scale-out and scale-in cycles. | No orphaned run, no leaked slot, no generator claimed by two slots. |
 | 5.3 Upgrade path (M) | Rolling upgrade across slots, including an older build left running (invariant 10). | Documented procedure; a mixed-version lab run. |
 | 5.4 Documentation (M) | Runbook section, sizing guide, [CLUSTERS_AND_CLOUD.md](../../CLUSTERS_AND_CLOUD.md), the AKS and EKS READMEs, the architecture summary in [AGENTS.md](../../../AGENTS.md), and the generated API and data-model artifacts. | `scripts/check-docs.py` passes. |
@@ -660,31 +673,43 @@ other programs.
 | Q4 | Can runs on workers use project-scoped live tables and prepared starts, or do they stay on slot 0? | Resolved: Prepared starts (`/preparation`) and project-scoped live tables stay on slot 0 in the first release; requesting `/preparation` on a row or pool bound to `slot >= 1` returns `409 Conflict`. |
 | Q5 | Should the per-test live stream be forwarded to the owner or served locally from fan-out? | Resolved: Serve `/api/v1/tests/{id}/stream` locally from Redis fan-out when Redis fan-out is healthy, falling back to 1-hop forwarding to the owning slot when Redis is degraded. |
 | Q6 | Should `MaxConcurrentTests` stay one installation-wide number, with its default of 10 raised by the operator, or gain a per-slot budget? | Resolved: Keep `MaxConcurrentTests` installation-wide alongside per-slot load saturation. |
-| Q7 | Does the authenticated hop also need mutual TLS between controllers, and how is the peer key rotated? | Resolved: HMAC-SHA256 authenticated peer envelope with hot-reloaded `active` + `previous` keys from `APEXLOAD_CONTROLLER_PEER_KEY_FILE`, over HTTPS/TLS when configured on the controller listener (HTTP allowed in-cluster behind NetworkPolicy / dev). |
+| Q7 | Does the authenticated hop also need mutual TLS between controllers, and how is the peer key rotated? | Resolved: HMAC-SHA256 authenticated peer envelope with hot-reloaded `active` + `previous` keys from `APEXLOAD_CONTROLLER_PEER_KEY_FILE`, over HTTPS/TLS when configured on the controller listener (HTTP allowed in-cluster behind NetworkPolicy / dev). **Superseded 2026-12-11 (owner):** with scale-out on in production the peer hop must use TLS with a peer CA (`APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE` or the controller certificate, plus `APEXLOAD_CONTROLLER_PEER_CA_FILE`), unless `APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true` attests a service mesh with mutual TLS; plain HTTP is allowed only outside production, with a warning. The peer hop is served on a dedicated `:8090` listener by default. |
 | Q8 | A granted test reserves quota while its slot works on it. Is that acceptable, given that a queued test reserves nothing today? | Resolved: Yes — reserve quota at grant time (released immediately on pre-shakeout refusal or void; pre-shakeout refusals on `QUEUED` tests do not permanently stamp `execution_slot`). |
 | Q9 | A test waiting in the queue stays bound to its slot (P8), for example while a shakeout awaits review. Should a draining slot wait for it, or is the placement epoch needed in this program? | Resolved: Draining slots wait for bound queued tests (`SHAKEOUT_REVIEW`, stamped `QUEUED`/`PENDING`) unless canceled, deleted, or recreated. |
 | Q10 | What may a worker's run do while the primary is failing over and no quota decision is available? | Resolved: Ramps and goal control run inside admission ceiling reservations; manual scale-up or resume beyond the held reservation returns retryable `503` (`Retry-After: 2`, `code: "primary_controller_unavailable"`). |
 
-Implementation deviations from these decisions, found on 2026-12-06 and 2026-12-09:
+Implementation deviations from these decisions, found on 2026-12-06 and 2026-12-09. All are
+fixed as of 2026-12-12; section 6 of the 2026-12-09 review gives the status of each finding.
 
 - **Q2:** the deletion-cost annotation is never read back, the gate ignores other not-ready pods,
-  and surplus detection counts surge and evicted pods (SO-13, SO-46).
+  and surplus detection counts surge and evicted pods (SO-13, SO-46). Fixed in #542 and on
+  `fix/scaleout-reaudit-remainders`.
 - **Q3:** slot 0 is never fast-forwarded in the rebind transaction; since #534 a term rotation
   does it afterwards, which is unsafe between live slots (SO-55, SO-57). Rebinding is refused
-  while either slot is held (SO-20).
+  while either slot is held (SO-20). Fixed in #541, #543 and on `fix/scaleout-reaudit-remainders`;
+  moving a pool back to a busy slot 0 stays refused by owner decision (2026-12-11).
 - **Q5:** a watchdog now clears fan-out health, so the per-test stream falls back to forwarding.
-  The shared WebSocket answers 503 on every controller during a Redis outage (SO-17).
-- **Q7:** the envelope is now `apexload-peer-v3`. A response is signed with the responder's
-  active key, so a staggered rotation makes requests run and still report 503 (SO-59).
+  The shared WebSocket answered 503 on every controller during a Redis outage (SO-17). Fixed in
+  #543: it stays open and degrades. The resync after a fan-out gap is on
+  `fix/scaleout-reaudit-remainders`.
+- **Q7:** the envelope was `apexload-peer-v3`, and a response was signed with the responder's
+  active key, so a staggered rotation made requests run and still report 503 (SO-59). Fixed in
+  #543; the envelope is now `apexload-peer-v4`.
 - **Q10:** ramps and goal control run inside the admission reservation as decided, but the
-  fallback ceiling formula still reads traffic-profile fields that are never serialized (SO-14).
+  fallback ceiling formula read traffic-profile fields that are never serialized (SO-14). Fixed
+  in #539 and on `fix/scaleout-reaudit-remainders` (migration 118).
 
 ## 12. Qualification scenarios
 
-Each scenario has a lab implementation (`scripts/ha-lab/scenarios.py`, S01 to S24) and one
-recorded passing run under `docs/qa/ha-audit/evidence`, on images that predate `main`. Ten assert
-the outcome stated here; fourteen assert less (3, 4, 5, 6, 7, 8, 11, 12, 15, 16, 17, 19, 20, 22).
-None has run against `main` (2026-12-09).
+Each scenario has a lab implementation (`scripts/ha-lab/scenarios.py`, S01 to S24, plus S08F, SL1
+and U1). On 2026-12-12 every Compose-runnable scenario except the SL1 soak passed three times
+against `fix/scaleout-reaudit-remainders`, and 12 of the 14 that asserted less than stated here (all
+but 7 and 8) now assert the stated outcome; evidence is under `docs/qa/ha-
+audit/evidence-2026-12-12/`. Scenarios 7 and 8 need Kubernetes for their pod-removal half (S08F
+covers the drain half on Compose). Scenario 16 phase 2 is decided (owner, 2026-12-13): a worker
+killed after a test's first commit but before load starts ends the test FAILED ("could not be
+resumed"), as a single HA controller does, and row 16 now allows that ending; the lab accepts it
+only with that cause and no load sent.
 
 | No. | Scenario | Proves |
 | --- | --- | --- |
@@ -703,7 +728,7 @@ None has run against `main` (2026-12-09).
 | 13 | Redis outage with several slots. Runs continue; cross-instance events degrade; forwarding is unaffected. | 6 |
 | 14 | PostgreSQL outage spanning lease renewals with several slots. Each slot behaves as the single leader does today. | 1, 9 |
 | 15 | Scale-out disabled and no worker-owned work. The single-slot lab passes unchanged. Disabling while a worker runs a test is refused. | 9 |
-| 16 | Kill a worker between grant and its first commit, and again between that commit and dispatch. The test starts once, or returns to the queue (unstamped) or to its slot (stamped); it never runs twice. | 1, 2 |
+| 16 | Kill a worker between grant and its first commit, and again between that commit and dispatch. The test starts once, or returns to the queue (unstamped) or to its slot (stamped); it never runs twice. A test whose worker dies between its first commit and dispatch may instead end FAILED ("could not be resumed") without sending load, as on a single HA controller (owner decision, 2026-12-13). | 1, 2 |
 | 17 | Trusted-header sign-in through a non-owner instance. Identity is preserved; identity headers sent from a pod without a valid envelope are refused. | 8 |
 | 18 | A create request with an idempotency key through a non-owner instance, then its retry. One resource, one reservation. | 8 |
 | 19 | Remove an instance that relays browser streams. The streams reconnect; no load generator loses its tunnel. | 6 |

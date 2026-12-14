@@ -408,6 +408,30 @@ func (h *Hub) CloseFanoutBackedClients() int {
 	return len(targets)
 }
 
+// fanoutResyncPayload tells a live-update client that events relayed from
+// other controllers may have been lost and its views should be refetched.
+var fanoutResyncPayload = []byte(`{"type":"resync","reason":"fanout_gap","broadcast_all":true}`)
+
+// NotifyFanoutResync queues the resync message for this controller's
+// live-update clients (debugger streams excluded) after a fan-out gap. It is
+// delivered locally only, never published to other controllers. It reports
+// false when the broadcast queue is full, so the caller retries; a stopped hub
+// has no clients and reports true.
+func (h *Hub) NotifyFanoutResync() bool {
+	if h == nil {
+		return true
+	}
+	msg := newHubBroadcast(fanoutResyncPayload)
+	select {
+	case <-h.done:
+		return true
+	case h.broadcast <- msg:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *Hub) Broadcast(msg []byte) {
 	// A caller may reuse or mutate its buffer after Broadcast returns. Preserve
 	// the classified payload so authorization always covers the bytes delivered.

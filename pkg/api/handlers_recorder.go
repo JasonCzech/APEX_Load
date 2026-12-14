@@ -3,11 +3,14 @@ package api
 import "github.com/jasonczech/apexload/pkg/internal/importreview"
 
 import (
+	"context"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/recorder"
@@ -462,8 +465,30 @@ func (s *Server) handleRecorderStatus(w http.ResponseWriter, r *http.Request) {
 			browserActive = nil
 		}
 	}
-	if browserActive == nil && s.scaleOutEnabled {
-		for _, candidate := range s.listPeerBrowserRecordings(r.Context(), projectID) {
+	// The peer recording list and the peer install state are independent
+	// fan-outs: run them concurrently under one deadline, and report the
+	// controllers either one could not reach (SO-72).
+	fanoutCtx, cancelFanout := context.WithTimeout(r.Context(), browserRecorderPeerFanoutTimeout)
+	defer cancelFanout()
+	var (
+		peerRecordings  []*BrowserRecordingSession
+		listFailures    []recordbridge.PeerControllerFailure
+		installSnapshot recordbridge.InstallSnapshot
+		installFailures []recordbridge.PeerControllerFailure
+		fanoutWG        sync.WaitGroup
+	)
+	needPeerList := browserActive == nil && s.scaleOutEnabled
+	if needPeerList {
+		fanoutWG.Add(1)
+		go func() {
+			defer fanoutWG.Done()
+			peerRecordings, listFailures = s.listPeerBrowserRecordingsDetailed(fanoutCtx, projectID)
+		}()
+	}
+	installSnapshot, installFailures = s.aggregateBrowserRecorderInstallDetailed(fanoutCtx, s.browserInstall.snapshot())
+	fanoutWG.Wait()
+	if needPeerList {
+		for _, candidate := range peerRecordings {
 			if candidate == nil {
 				continue
 			}
@@ -485,16 +510,21 @@ func (s *Server) handleRecorderStatus(w http.ResponseWriter, r *http.Request) {
 		browserActive = recordbridge.SanitizeBrowserRecordingSessionForResponse(browserActive)
 	}
 	localClient := s.recorderClientIsLocal(r)
+	browserStatus := map[string]any{
+		"availability": s.browserRecordingAvailability(),
+		"active":       browserActive,
+		"install":      installSnapshot,
+	}
+	if failed := mergePeerControllerFailures(listFailures, installFailures); len(failed) > 0 {
+		browserStatus["partial"] = true
+		browserStatus["failed_controllers"] = recordbridge.RedactPeerControllerFailures(failed, s.requestMaySeeControllerIDs(r))
+	}
 	resp := map[string]any{
 		"proxy_addr":   s.recorder.ProxyAddr(),
 		"proxy":        recorderProxyAvailability(s.recorder.ProxyState(), localClient),
 		"local_client": localClient,
 		"active":       activeInfo,
-		"browser": map[string]any{
-			"availability": s.browserRecordingAvailability(),
-			"active":       browserActive,
-			"install":      s.aggregateBrowserRecorderInstall(r.Context(), s.browserInstall.snapshot()),
-		},
+		"browser":      browserStatus,
 	}
 	// The CA file's path is only useful, and only shown, to a browser on the
 	// controller's host; anyone else downloads the certificate.
@@ -506,6 +536,61 @@ func (s *Server) handleRecorderStatus(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// requestMaySeeControllerIDs reports whether a recorder response may name the
+// internal controller IDs (pod names) of peers that did not answer: what
+// GET /api/v1/system/controllers allows, a system administrator (through a
+// service account only with the system:read scope), or any caller while
+// authentication is bypassed (dev or disabled mode, where every caller is an
+// administrator).
+func (s *Server) requestMaySeeControllerIDs(r *http.Request) bool {
+	if s == nil || r == nil {
+		return false
+	}
+	user, hasUser := AuthenticatedUserFromContext(r.Context())
+	account, hasAccount := AuthenticatedServiceAccountFromContext(r.Context())
+	if !hasUser && !hasAccount {
+		return !productionMode() && isAuthBypassMode(s.authSettingsForRequest().Mode)
+	}
+	return hasUser && user != nil && user.hasGlobalRole(RoleSystemAdmin) &&
+		serviceAccountAllowsScopes(account, []string{"system:read"})
+}
+
+// mergePeerControllerFailures joins fan-out failures, once per slot (and per
+// reason for the slot-less entries), in slot order.
+func mergePeerControllerFailures(lists ...[]recordbridge.PeerControllerFailure) []recordbridge.PeerControllerFailure {
+	type failureKey struct {
+		slot   int
+		reason string
+	}
+	byKey := make(map[failureKey]recordbridge.PeerControllerFailure)
+	for _, list := range lists {
+		for _, failure := range list {
+			key := failureKey{slot: failure.Slot}
+			if failure.Slot < 0 {
+				key.reason = failure.Reason
+			}
+			if existing, ok := byKey[key]; ok && existing.ControllerID != "" {
+				continue
+			}
+			byKey[key] = failure
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	out := make([]recordbridge.PeerControllerFailure, 0, len(byKey))
+	for _, failure := range byKey {
+		out = append(out, failure)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Slot != out[j].Slot {
+			return out[i].Slot < out[j].Slot
+		}
+		return out[i].Reason < out[j].Reason
+	})
+	return out
 }
 
 // mergeRecorderHostFilters is the profile's hosts followed by the request's,

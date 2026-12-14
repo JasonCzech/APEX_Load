@@ -1950,7 +1950,7 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 	if durableStatus != "SHAKEOUT" && durableStatus != "INITIALIZING" {
 		return true, fmt.Errorf("unsupported durable start status %q", durableStatus)
 	}
-	snapshot := newManagedTestStartPersistenceSnapshot(test)
+	snapshot := tr.newManagedTestStartPersistenceSnapshot(test)
 	snapshot.globalMaxConcurrentTests = tr.settings.General.MaxConcurrentTests
 	policySelections := cloneRunAnalysisPolicySelections(test.AnalysisPolicySelections)
 	var (
@@ -2982,8 +2982,8 @@ func (tr *TestRunner) ReconcilePendingTests() {
 			return
 		}
 		pass++
-		if hook := tr.reconcilePendingPassHook; hook != nil {
-			hook(pass)
+		if hook := tr.reconcilePendingPassHook.Load(); hook != nil && *hook != nil {
+			(*hook)(pass)
 		}
 		// Rebuild sequential plan mappings before pending promotion. Otherwise a
 		// recovered plan-owned test could run to completion without its terminal hook
@@ -3093,9 +3093,19 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		tr.markRunAdoptionDoneForSlot(slot, generation)
 	}
 	if slot == 0 {
+		// Scale-out: runs a scale-out-off controller started carry no quota
+		// ledger row; write them before any start is admitted below.
+		if tr.scaleOutEnabled {
+			tr.noteAcquireRecoveryStep("quota_ledger_backfill")
+			if err := tr.backfillSlotZeroQuotaLedger(); err != nil {
+				return fmt.Errorf("backfill slot-0 quota ledger: %w", err)
+			}
+		}
+		tr.noteAcquireRecoveryStep("ci_snapshot_cleanup")
 		if err := tr.standaloneBestEffort("clean up leaked CI script snapshots", tr.cleanupLeakedCIScriptSnapshots()); err != nil {
 			return err
 		}
+		tr.noteAcquireRecoveryStep("ci_recovery")
 		if err := tr.standaloneBestEffort("recover queued CI runs", tr.recoverQueuedCIRuns()); err != nil {
 			return err
 		}
@@ -3107,6 +3117,7 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	if slot == 0 {
 		tr.reconcileStaleMaterializedScheduleOccurrences()
 	}
+	tr.noteAcquireRecoveryStep("pending_promotion")
 	return tr.reconcilePendingTestsDuringAcquire()
 }
 
@@ -7760,9 +7771,139 @@ func (tr *TestRunner) promotePendingTests() {
 	if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
 		return
 	}
+	if !tr.scaleOutEnabled {
+		// Without scale-out the baseline (overlapping callers) is unchanged.
+		tr.promotePendingTestsOnce()
+		return
+	}
+	// With scale-out, promotion issues grants to worker slots off-lock, so
+	// overlapping passes could pick the same head-of-queue test and race on
+	// its grant. Run one pass at a time; a call that arrives during a pass
+	// marks it dirty and one more pass runs, so no wake is lost. The caller
+	// runs at most one pass: reruns go to a background goroutine, so a
+	// synchronous caller (a stop or abort) is never held for the passes later
+	// wakes ask for, each of which may wait on grant RPCs to worker slots.
+	tr.promotePendingMu.Lock()
+	if tr.promotePendingActive {
+		tr.promotePendingDirty = true
+		tr.promotePendingMu.Unlock()
+		return
+	}
+	tr.promotePendingActive = true
+	tr.promotePendingMu.Unlock()
+	if tr.runPromotePendingPass() {
+		tr.launchPromotePendingReruns()
+	}
+}
+
+// runPromotePendingPass runs one single-flight promotion pass and reports
+// whether another was asked for while it ran; the pass then stays active for
+// the caller to rerun. Otherwise, or when leadership of slot 0 is gone, it
+// clears the active flag under the same lock that read dirty, so a call
+// arriving now starts its own pass instead of being lost.
+func (tr *TestRunner) runPromotePendingPass() (rerun bool) {
+	finished := false
+	defer func() {
+		if !finished {
+			// The pass panicked: release the single flight.
+			tr.endPromotePendingPasses()
+		}
+	}()
+	tr.promotePendingTestsOnce()
+	finished = true
+	tr.promotePendingMu.Lock()
+	defer tr.promotePendingMu.Unlock()
+	if !tr.promotePendingDirty || !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
+		tr.promotePendingActive = false
+		tr.promotePendingDirty = false
+		return false
+	}
+	tr.promotePendingDirty = false
+	return true
+}
+
+func (tr *TestRunner) endPromotePendingPasses() {
+	tr.promotePendingMu.Lock()
+	tr.promotePendingActive = false
+	tr.promotePendingDirty = false
+	tr.promotePendingMu.Unlock()
+}
+
+// launchPromotePendingReruns runs the passes coalesced wakes asked for on a
+// background goroutine. A caller that coalesced into a pass may already have
+// refreshed the pending queue's metadata (ReconcilePendingTests does right
+// after promoting), before that pass ran, so each rerun refreshes it again.
+// The goroutine is counted for shutdown, and no pass starts once shutdown has
+// begun: a pass may issue grants, and the store closes after shutdown.
+func (tr *TestRunner) launchPromotePendingReruns() {
+	if !tr.trackPromotePendingRerun() {
+		tr.endPromotePendingPasses()
+		return
+	}
+	go func() {
+		defer tr.promotePendingReruns.Done()
+		defer func() {
+			// runPromotePendingPass has already released the single flight.
+			if recovered := recover(); recovered != nil {
+				slog.Error("pending test promotion rerun panicked", "panic", recovered)
+			}
+		}()
+		for {
+			tr.mu.RLock()
+			shuttingDown := tr.shuttingDown
+			tr.mu.RUnlock()
+			if shuttingDown {
+				tr.endPromotePendingPasses()
+				return
+			}
+			rerun := tr.runPromotePendingPass()
+			tr.refreshPendingQueueMetadata()
+			if !rerun {
+				return
+			}
+		}
+	}()
+}
+
+// trackPromotePendingRerun counts a rerun goroutine unless shutdown has
+// begun. beginShutdown sets shuttingDown under tr.mu, and shutdown waits only
+// after that, so the count is never added once the wait has started.
+func (tr *TestRunner) trackPromotePendingRerun() bool {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	if tr.shuttingDown {
+		return false
+	}
+	tr.promotePendingReruns.Add(1)
+	return true
+}
+
+// waitPromotePendingReruns waits, bounded by ctx, for the promotion rerun
+// goroutines to end; after beginShutdown none starts another pass.
+func (tr *TestRunner) waitPromotePendingReruns(ctx context.Context) error {
+	if tr == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		tr.promotePendingReruns.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (tr *TestRunner) promotePendingTestsOnce() {
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return
+	}
+	if hook := tr.promotePendingPassHook.Load(); hook != nil && *hook != nil {
+		(*hook)()
 	}
 	if err := tr.promotePendingTestsWithTerm(leaseTerm); err != nil && !errors.Is(err, errNotExecutionLeader) {
 		if errors.Is(err, errStartAdmissionEvidenceStale) {
@@ -8921,7 +9062,11 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 			pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			tr.mu.Unlock()
-			slog.Warn("pending test promotion lost execution leadership", "test_id", pending.ID, "error", err)
+			if errors.Is(err, errNotExecutionLeader) {
+				slog.Warn("pending test promotion lost execution leadership", "test_id", pending.ID, "error", err)
+			} else {
+				slog.Warn("pending test promotion could not mark the run INITIALIZING", "test_id", pending.ID, "error", err)
+			}
 			return err
 		}
 		// A new start attempt replaces an earlier quota-ledger refusal; the

@@ -1,0 +1,127 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [
+  "203001ad-6f60-4490-bcc1-768f46326fe5"
+ ],
+ "finished_utc": "2026-12-12T14:37:43.456+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 45,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 2760,
+   "received": 2760
+  },
+  "forwarded_during_peer_cut": {
+   "body": "{'code': 'owner_controller_unavailable', 'error': 'owning controller is temporarily unavailable; retry shortly'}",
+   "http": 503,
+   "retry_after": "1",
+   "seconds": 4.51
+  },
+  "s05_slot_generations": {
+   "before": {
+    "0": 1,
+    "1": 2
+   },
+   "during": {
+    "0": 1,
+    "1": 2
+   }
+  },
+  "session_during_peer_cut": {
+   "execution_slot": "0",
+   "http": 200,
+   "session_id": "ea5190ca-8f0a-49d6-90b7-0f73ee7d33ba"
+  },
+  "session_placement_with_worker_lighter": {
+   "loads_after_b": {
+    "0": {
+     "id": "controller-3/cfb9cae5-1f34-42a4-968d-f463a8786db7",
+     "load_milli": 250,
+     "state": "accepting"
+    },
+    "1": {
+     "id": "controller-1/7a9612a5-dacf-436c-b9de-1578759dbf10",
+     "load_milli": 31,
+     "state": "accepting"
+    }
+   },
+   "loads_after_session_a": {
+    "0": {
+     "id": "controller-3/cfb9cae5-1f34-42a4-968d-f463a8786db7",
+     "load_milli": 250,
+     "state": "accepting"
+    },
+    "1": {
+     "id": "controller-1/7a9612a5-dacf-436c-b9de-1578759dbf10",
+     "load_milli": 31,
+     "state": "accepting"
+    }
+   },
+   "loads_before_b": {
+    "0": {
+     "id": "controller-3/cfb9cae5-1f34-42a4-968d-f463a8786db7",
+     "load_milli": 250,
+     "state": "accepting"
+    },
+    "1": {
+     "id": "controller-1/7a9612a5-dacf-436c-b9de-1578759dbf10",
+     "load_milli": 31,
+     "state": "accepting"
+    }
+   },
+   "renew_forward_http": 503,
+   "session_b": {
+    "execution_slot": "0",
+    "http": 200,
+    "session_id": "15aa65a9-87bd-439f-aac2-bd0982ee841c"
+   }
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "S05",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T14:36:28.248+00:00",
+ "t0": 1797086200.1539829,
+ "test_id": "e70138ad-5f3d-4f94-b5b4-6f112a2687c5",
+ "title": "Cut peer link between primary and worker: forwarding returns 503, runs continue, placement avoids unreachable worker",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

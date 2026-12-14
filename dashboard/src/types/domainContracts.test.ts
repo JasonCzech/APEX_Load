@@ -96,6 +96,7 @@ import type {
   FleetAlertsResponse,
   FleetCapacityResponse,
   FleetGeneratorMetadata,
+  FleetGeneratorMetadataSaveResponse,
   FleetPool,
   FleetPoolMember,
   FleetProjectSlotAccounting,
@@ -563,17 +564,18 @@ describe('hand-written domain types versus the generated Go contract', () => {
   // serializes into this request body. Both directions have to be `never` for
   // it: a key it invents is a field the handler silently drops, and a key it
   // omits is an edit the fleet page cannot make. The response to this PATCH now
-  // encodes `storage.GeneratorMetadata`, so all ten `FleetGeneratorMetadata`
-  // keys are reconciled against it below as well.
+  // encodes `storage.GeneratorMetadata` plus the save's optional `warnings`
+  // (SO-56), so `FleetGeneratorMetadataSaveResponse` (what
+  // `patchGeneratorMetadata` returns) is reconciled against it below as well.
   it('keeps generator metadata aligned with the fleet generator PATCH contract', () => {
     type PatchGeneratorMetadataResponse = NonNullable<
       JsonSuccessResponseBody<'handlePatchGeneratorMetadata', '200'>
     >
     expectTypeOf<
-      Invented<FleetGeneratorMetadata, PatchGeneratorMetadataResponse>
+      Invented<FleetGeneratorMetadataSaveResponse, PatchGeneratorMetadataResponse>
     >().toEqualTypeOf<never>()
     expectTypeOf<
-      Unmodelled<FleetGeneratorMetadata, PatchGeneratorMetadataResponse>
+      Unmodelled<FleetGeneratorMetadataSaveResponse, PatchGeneratorMetadataResponse>
     >().toEqualTypeOf<never>()
     expectTypeOf<
       Unmodelled<FleetGeneratorMetadata, PatchGeneratorMetadataBody>

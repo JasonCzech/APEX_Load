@@ -128,7 +128,7 @@ func TestPostgresAnalysisWorkflows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dataset = publishAnalysisImportTestFixture(t, s, dataset)
+	publishAnalysisImportTestFixture(t, s, dataset)
 	definition, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: "mapping-pg", ProjectID: m.ProjectID, Kind: "mapping", Name: "first", Definition: json.RawMessage(`{"version":1}`)}, 0)
 	if err != nil {
 		t.Fatal(err)

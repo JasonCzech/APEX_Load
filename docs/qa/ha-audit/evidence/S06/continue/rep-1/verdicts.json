@@ -22,13 +22,13 @@
    "id": "ENV",
    "metrics": {
     "docker_api_max": 0.113,
-    "docker_api_p50": 0.045,
-    "docker_api_p95": 0.077,
+    "docker_api_p50": 0.047,
+    "docker_api_p95": 0.086,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 37,
-    "worst_clock_offset": 0.008
+    "worst_clock_offset": 0.024
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,14 +90,14 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 105,
+    "probes": 102,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 100% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 94% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 32,
@@ -105,16 +105,16 @@
     "longest_dip_seconds": 0,
     "loss_t": null,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 1.0,
+    "min_ratio": 0.938,
     "sources": {
-     "10.232.0.21": 11,
-     "10.232.0.22": 11,
-     "10.232.0.23": 11,
-     "10.232.0.24": 11
+     "10.231.0.21": 11,
+     "10.231.0.22": 11,
+     "10.231.0.23": 11,
+     "10.231.0.24": 11
     },
     "sources_lost": [],
-    "tail_ratio": 1.0,
-    "unobserved_seconds": 2.0,
+    "tail_ratio": 0.989,
+    "unobserved_seconds": 1.0,
     "window_seconds": 11,
     "zero_seconds": 0
    },
@@ -129,15 +129,15 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 760 requests, the target received 760 (0.0%); completeness needs_review 92",
+   "detail": "archive counts 760 requests, the target received 760 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
     "archive_requests": 760,
-    "completeness_score": "92",
-    "completeness_status": "needs_review",
+    "completeness_score": "100",
+    "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.1470026999999998",
+    "p95_ms": "0.5829618999999998",
     "reports_counted": 2,
     "target_requests": 760
    },
@@ -208,7 +208,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.7,
+    "convergence_seconds": 0.6,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0
@@ -316,8 +316,8 @@
  "measurements": {
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "min_ratio": 1.0,
-  "unobserved_seconds": 2.0,
+  "min_ratio": 0.938,
+  "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },
  "policy": "continue",

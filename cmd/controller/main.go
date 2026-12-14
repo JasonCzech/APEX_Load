@@ -80,8 +80,19 @@ func runController() (runErr error) {
 	if err != nil {
 		return err
 	}
-	if err := resolveControllerScaleOutPeerScheme(&scaleOutConfig, tlsCertFile, os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); err != nil {
+	peerTransportWarning, err := resolveControllerScaleOutPeerScheme(&scaleOutConfig, tlsCertFile, os.Getenv("APEXLOAD_ENV"))
+	if err != nil {
 		return err
+	}
+	if peerTransportWarning != "" {
+		slog.Warn(peerTransportWarning)
+	}
+	peerCertificateWarning, err := checkServedPeerCertificate(scaleOutConfig, tlsCertFile, tlsKeyFile, os.Getenv("APEXLOAD_ENV"), os.Getenv)
+	if err != nil {
+		return err
+	}
+	if peerCertificateWarning != "" {
+		slog.Warn(peerCertificateWarning)
 	}
 	if applied, value, err := applyTLSCompatibilityDefaults(os.Getenv, os.Setenv); err != nil {
 		slog.Warn("failed to apply TLS compatibility defaults", "err", err)
@@ -179,6 +190,9 @@ func runController() (runErr error) {
 			Namespace:         k8sRestartConfig.Namespace,
 			GeneratorSelector: k8sRestartConfig.GeneratorSelector,
 		})
+		if podClientErr := requireControllerAutoscalingPodClient(scaleOutConfig.Enabled && scaleOutConfig.Autoscaling, k8sRestartConfig.Namespace, err); podClientErr != nil {
+			return podClientErr
+		}
 		if err != nil {
 			slog.Warn("Kubernetes controller pod client requested but unavailable", "err", err)
 		} else {
@@ -237,6 +251,8 @@ func runController() (runErr error) {
 		ScaleOutPeerCAFile:             scaleOutConfig.PeerCAFile,
 		ScaleOutPeerTLSServerName:      scaleOutConfig.PeerTLSServerName,
 		ScaleOutPeerListenAddr:         scaleOutConfig.PeerListenAddr,
+		ScaleOutPeerTLSCertFile:        scaleOutConfig.PeerTLSCertFile,
+		ScaleOutPeerTLSKeyFile:         scaleOutConfig.PeerTLSKeyFile,
 		TLSCertFile:                    tlsCertFile,
 		TLSKeyFile:                     tlsKeyFile,
 		ActiveEndpointPublisher:        activeEndpointPublisher,
@@ -803,17 +819,119 @@ func controllerEndpointPort(bindAddr string) (int32, error) {
 	return int32(port), nil
 }
 
-func resolveControllerScaleOutPeerScheme(cfg *config.ControllerScaleOutConfig, tlsCertFile string, internalAddr string) error {
-	if cfg == nil || !cfg.Enabled || strings.TrimSpace(tlsCertFile) == "" || strings.TrimSpace(internalAddr) != "" {
-		return nil
+// resolveControllerScaleOutPeerScheme settles the transport security of the
+// controller peer hop with scale-out on (SO-36). The listener that serves the
+// hop is the dedicated peer listener (its peer-only certificate, else the
+// controller's own) or, with APEXLOAD_CONTROLLER_PEER_ADDR=api, the API
+// listener (the controller's own certificate). When that listener serves TLS,
+// peers default to https and an explicit http is refused. With
+// APEXLOAD_ENV=production|prod the controller refuses to start unless a
+// service mesh provides mutual TLS (APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true)
+// or the hop is TLS verified against APEXLOAD_CONTROLLER_PEER_CA_FILE.
+// Elsewhere a plain-HTTP hop without mesh attestation returns a warning to
+// log. An APEXLOAD_CONTROLLER_INTERNAL_ADDR override changes only where peers
+// dial, not what the listener behind it serves, so it exempts nothing.
+func resolveControllerScaleOutPeerScheme(cfg *config.ControllerScaleOutConfig, tlsCertFile string, appEnv string) (string, error) {
+	if cfg == nil || !cfg.Enabled {
+		return "", nil
 	}
-	switch strings.ToLower(strings.TrimSpace(cfg.PeerScheme)) {
-	case "http":
-		return fmt.Errorf("APEXLOAD_CONTROLLER_PEER_SCHEME=http conflicts with APEXLOAD_CONTROLLER_TLS_CERT_FILE when peers connect to the TLS listener")
-	case "":
-		cfg.PeerScheme = "https"
+	listenerTLS := strings.TrimSpace(tlsCertFile) != ""
+	listenerCertEnv := "APEXLOAD_CONTROLLER_TLS_CERT_FILE"
+	if strings.TrimSpace(cfg.PeerListenAddr) != "" && strings.TrimSpace(cfg.PeerTLSCertFile) != "" {
+		listenerTLS = true
+		listenerCertEnv = "APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE"
 	}
-	return nil
+	if listenerTLS {
+		switch strings.ToLower(strings.TrimSpace(cfg.PeerScheme)) {
+		case "http":
+			return "", fmt.Errorf("APEXLOAD_CONTROLLER_PEER_SCHEME=http conflicts with %s: the listener that serves the controller peer hop serves TLS, so peers must use https", listenerCertEnv)
+		case "":
+			cfg.PeerScheme = "https"
+		}
+	}
+	scheme := config.EffectiveControllerPeerScheme(cfg.PeerScheme, cfg.PeerCAFile, cfg.PeerTLSServerName)
+	// L3: TLS without a peer CA makes peers verify against the system roots,
+	// which a private peer CA fails; mesh attestation does not change that.
+	caWarning := ""
+	if listenerTLS && scheme == "https" && strings.TrimSpace(cfg.PeerCAFile) == "" {
+		caWarning = "controller peer hop serves TLS but APEXLOAD_CONTROLLER_PEER_CA_FILE is not set: peers verify the peer certificate against the system roots, so a certificate from a private CA fails every peer call; set APEXLOAD_CONTROLLER_PEER_CA_FILE (Helm: controller.scaleOut.peerCASecretName)"
+	}
+	switch strings.ToLower(strings.TrimSpace(appEnv)) {
+	case "production", "prod":
+		if cfg.PeerMeshMTLS {
+			return caWarning, nil
+		}
+		var missing []string
+		if !listenerTLS {
+			missing = append(missing, "a certificate on the listener that serves the peer hop")
+		}
+		if scheme != "https" {
+			missing = append(missing, "peer scheme https")
+		}
+		if strings.TrimSpace(cfg.PeerCAFile) == "" {
+			missing = append(missing, "a peer CA file")
+		}
+		if len(missing) == 0 {
+			return "", nil
+		}
+		return "", fmt.Errorf("APEXLOAD_CONTROLLER_SCALE_OUT=true with APEXLOAD_ENV=production requires TLS on the controller peer hop (missing: %s): set APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE and APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE (or the controller's APEXLOAD_CONTROLLER_TLS_CERT_FILE and APEXLOAD_CONTROLLER_TLS_KEY_FILE) and APEXLOAD_CONTROLLER_PEER_CA_FILE (Helm: controller.scaleOut.peerCASecretName with controller.scaleOut.peerListenerTLSSecretName, or controller.scaleOut.peerTLSSecretName for controller-wide TLS), or, when a service mesh provides mutual TLS between controller pods, set APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true (Helm: controller.scaleOut.peerMeshMTLS=true); see \"Controller peer transport security\" in docs/ENTERPRISE_PLATFORM_RUNBOOK.md", strings.Join(missing, ", "))
+	}
+	if (!listenerTLS || scheme != "https") && !cfg.PeerMeshMTLS {
+		return "controller peer hop is plain HTTP: forwarded requests, user credentials and internal commands cross the network unencrypted, and a controller sends them before the receiver proves its identity. Production refuses this; configure peer TLS (APEXLOAD_CONTROLLER_PEER_TLS_CERT_FILE, APEXLOAD_CONTROLLER_PEER_TLS_KEY_FILE, APEXLOAD_CONTROLLER_PEER_CA_FILE) or attest mesh mTLS with APEXLOAD_CONTROLLER_PEER_MESH_MTLS=true", nil
+	}
+	return caWarning, nil
+}
+
+// checkServedPeerCertificate verifies, with scale-out on and a peer CA file
+// set, that the certificate this controller serves on the peer hop chains to
+// that CA and covers the name peers verify (L2). A mismatch means every peer
+// call to this controller would fail its handshake: production refuses to
+// start, elsewhere it returns a warning to log. Without a peer TLS server
+// name, peers verify the host they dial, which is the host of the address the
+// controller will advertise (peerHopDialHost).
+func checkServedPeerCertificate(cfg config.ControllerScaleOutConfig, tlsCertFile, tlsKeyFile, appEnv string, getenv func(string) string) (string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if !cfg.Enabled || strings.TrimSpace(cfg.PeerCAFile) == "" {
+		return "", nil
+	}
+	dialHost := ""
+	if strings.TrimSpace(cfg.PeerTLSServerName) == "" {
+		dialHost = peerHopDialHost(cfg, getenv)
+	}
+	err := cfg.VerifyServedPeerCertificate(tlsCertFile, tlsKeyFile, dialHost)
+	if err == nil {
+		return "", nil
+	}
+	switch strings.ToLower(strings.TrimSpace(appEnv)) {
+	case "production", "prod":
+		return "", err
+	}
+	return err.Error(), nil
+}
+
+// peerHopDialHost returns the host of the address this controller will
+// advertise to its peers: api.ControllerAdvertisedAddress applied to the
+// listener that serves the peer hop (the dedicated peer listener, else the API
+// listener with APEXLOAD_CONTROLLER_PEER_ADDR=api). A host name in that listen
+// address is resolved first, as net.Listen does, because the controller
+// advertises the address it bound. It returns "" when the host is not known.
+func peerHopDialHost(cfg config.ControllerScaleOutConfig, getenv func(string) string) string {
+	listenAddr := strings.TrimSpace(cfg.PeerListenAddr)
+	if listenAddr == "" {
+		listenAddr, _ = config.ResolveControllerBindAddr(getenv)
+	}
+	if host, _, err := net.SplitHostPort(listenAddr); err == nil && host != "" && net.ParseIP(host) == nil {
+		if resolved, resolveErr := net.ResolveTCPAddr("tcp", listenAddr); resolveErr == nil {
+			listenAddr = resolved.String()
+		}
+	}
+	host, _, err := net.SplitHostPort(api.ControllerAdvertisedAddress(listenAddr, cfg.Enabled, getenv))
+	if err != nil {
+		return ""
+	}
+	return host
 }
 
 func loadControllerTLSConfig(getenv func(string) string) (string, string, error) {
@@ -881,6 +999,24 @@ func kubePodRefFromClient(pod kubeops.PodRef) api.KubePodRef {
 func (a kubeRestarterAdapter) PodByIP(ctx context.Context, namespace string, selector string, ip string) (api.KubePodRef, error) {
 	pod, err := a.client.PodByIP(ctx, namespace, selector, ip)
 	return kubePodRefFromClient(pod), err
+}
+
+// requireControllerAutoscalingPodClient refuses to start controller
+// autoscaling without a Kubernetes pod client: the primary could then neither
+// set nor verify pod-deletion-cost, nor lower its replica hold (SO-46). It
+// detects a missing namespace or in-cluster config; an RBAC denial only shows
+// on the first pod list and is reported at runtime (hold_frozen_reason).
+func requireControllerAutoscalingPodClient(autoscaling bool, namespace string, clientErr error) error {
+	if !autoscaling {
+		return nil
+	}
+	if strings.TrimSpace(namespace) == "" {
+		return errors.New("APEXLOAD_CONTROLLER_AUTOSCALING=true requires the controller namespace (APEXLOAD_K8S_NAMESPACE or the service account namespace file)")
+	}
+	if clientErr != nil {
+		return fmt.Errorf("APEXLOAD_CONTROLLER_AUTOSCALING=true requires an in-cluster Kubernetes pod client: %w", clientErr)
+	}
+	return nil
 }
 
 func (a kubeRestarterAdapter) ListPods(ctx context.Context, namespace string, selector string) ([]api.KubePodRef, error) {

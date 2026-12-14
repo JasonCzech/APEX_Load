@@ -163,7 +163,7 @@ func (tr *TestRunner) recoverOrphanedLocalRunArchiveUnderSourceFence(ctx context
 	if err != nil {
 		return err
 	}
-	if !isTerminalTestStatus(row.Status) || row.ExecutionSlot != tr.runnerExecutionSlot() || (tr.runnerExecutionSlot() >= 1 && recordEffectivePlacementState(row) != "in_window") {
+	if !isTerminalTestStatus(row.Status) || !tr.archiveRecoveryMayWriteRow(ctx, row) {
 		return nil
 	}
 	existing, err := tr.existingCollectedArchive(managedTestFromRecord(row))

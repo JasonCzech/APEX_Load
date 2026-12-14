@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 117,
-  "fingerprint": "47fba526a088d84c2b89920f30f426eb76253053770bb7bffdb55644566e7e92",
+  "version": 120,
+  "fingerprint": "9f20d0a9ebd7d367dd93d869e4cd1c2445f66b53ce82421b644900f97d479614",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -674,7 +674,8 @@
       "indexes": [
         {"name":"capacity_instance_intents_execution_target_id_client_token_key","columns":["execution_target_id","client_token"],"unique":true,"origin":"unique_constraint","definition":"USING btree (execution_target_id, client_token)"},
         {"name":"capacity_instance_intents_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
-        {"name":"idx_capacity_instance_intents_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"}
+        {"name":"idx_capacity_instance_intents_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"},
+        {"name":"idx_capacity_instance_intents_state_execution_slot","columns":["state","execution_slot"],"predicate":"((execution_slot > 0) AND (state <> 'terminated'::text))","origin":"index","definition":"USING btree (state, execution_slot) WHERE ((execution_slot > 0) AND (state <> 'terminated'::text))"}
       ],
       "checks": [
         "capacity_instance_intents_execution_slot_nonnegative CHECK ((execution_slot >= 0))"
@@ -2340,6 +2341,7 @@
         {"name":"apexload_fk_live_tables_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
+        {"name":"idx_live_tables_owner_lease_name","columns":["owner_lease_name"],"predicate":"((owner_lease_name ~~ 'controller-execution-slot-%'::text) AND (state <> 'closed'::text))","origin":"index","definition":"USING btree (owner_lease_name) WHERE ((owner_lease_name ~~ 'controller-execution-slot-%'::text) AND (state <> 'closed'::text))"},
         {"name":"idx_live_tables_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"live_tables_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"live_tables_test_id_run_incarnation_alias_key","columns":["test_id","run_incarnation","alias"],"unique":true,"origin":"unique_constraint","definition":"USING btree (test_id, run_incarnation, alias)"}
@@ -2949,6 +2951,7 @@
         {"name":"idx_provisioning_requests_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"},
         {"name":"idx_provisioning_requests_pool","columns":["fleet_pool_id"],"origin":"index","definition":"USING btree (fleet_pool_id)"},
         {"name":"idx_provisioning_requests_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
+        {"name":"idx_provisioning_requests_status_execution_slot","columns":["status","execution_slot"],"predicate":"((execution_slot > 0) AND (lower(TRIM(BOTH FROM COALESCE(status, ''::text))) <> ALL (ARRAY['success'::text, 'failed'::text, 'not_configured'::text, 'cancelled'::text, 'timed_out'::text])))","origin":"index","definition":"USING btree (status, execution_slot) WHERE ((execution_slot > 0) AND (lower(TRIM(BOTH FROM COALESCE(status, ''::text))) <> ALL (ARRAY['success'::text, 'failed'::text, 'not_configured'::text, 'cancelled'::text, 'timed_out'::text])))"},
         {"name":"provisioning_requests_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],
       "checks": [
@@ -3151,6 +3154,7 @@
       ],
       "indexes": [
         {"name":"idx_replay_session_leases_execution_slot_expires_at","columns":["execution_slot","expires_at"],"origin":"index","definition":"USING btree (execution_slot, expires_at)"},
+        {"name":"idx_replay_session_leases_expires_at_execution_slot","columns":["expires_at","execution_slot"],"predicate":"((execution_slot >= 1) AND (state = 'active'::text))","origin":"index","definition":"USING btree (expires_at, execution_slot) WHERE ((execution_slot >= 1) AND (state = 'active'::text))"},
         {"name":"idx_replay_session_leases_expiry","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"},
         {"name":"idx_replay_session_leases_project_state_expiry","columns":["project_id","state","expires_at"],"origin":"index","definition":"USING btree (project_id, state, expires_at)"},
         {"name":"idx_replay_session_leases_state_expiry","columns":["state","expires_at"],"origin":"index","definition":"USING btree (state, expires_at)"},
@@ -4643,8 +4647,10 @@
       "indexes": [
         {"name":"idx_tests_application_id","columns":["application_id"],"origin":"index","definition":"USING btree (application_id)"},
         {"name":"idx_tests_browser_baseline_inventory_v2","columns":["project_id","","","status","id"],"expressions":["","COALESCE(application_id, ''::text)","COALESCE(scenario_id, ''::text)","",""],"origin":"index","definition":"USING btree (project_id, COALESCE(application_id, ''::text), COALESCE(scenario_id, ''::text), status, id)"},
+        {"name":"idx_tests_execution_slot","columns":["execution_slot"],"predicate":"((execution_slot >= 1) AND (placement_state <> 'completed'::text))","origin":"index","definition":"USING btree (execution_slot) WHERE ((execution_slot >= 1) AND (placement_state <> 'completed'::text))"},
         {"name":"idx_tests_execution_slot_placement_state","columns":["execution_slot","placement_state"],"origin":"index","definition":"USING btree (execution_slot, placement_state)"},
         {"name":"idx_tests_folder_id","columns":["folder_id"],"origin":"index","definition":"USING btree (folder_id)"},
+        {"name":"idx_tests_grant_slot","columns":["grant_slot"],"predicate":"((grant_slot > 0) AND (placement_state <> 'completed'::text))","origin":"index","definition":"USING btree (grant_slot) WHERE ((grant_slot > 0) AND (placement_state <> 'completed'::text))"},
         {"name":"idx_tests_grant_slot_placement_state","columns":["grant_slot","placement_state"],"origin":"index","definition":"USING btree (grant_slot, placement_state)"},
         {"name":"idx_tests_interval_rows_pruned_at_id","columns":["interval_rows_pruned_at","id"],"predicate":"((interval_rows_pruned_at IS NOT NULL) AND (interval_rows_deleted_at IS NULL))","origin":"index","definition":"USING btree (interval_rows_pruned_at, id) WHERE ((interval_rows_pruned_at IS NOT NULL) AND (interval_rows_deleted_at IS NULL))"},
         {"name":"idx_tests_placement_state_status","columns":["placement_state","status"],"origin":"index","definition":"USING btree (placement_state, status)"},

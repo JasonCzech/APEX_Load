@@ -1,0 +1,80 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "docker_heavy": true,
+  "forbidden_slot0_controller": "controller-3",
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T15:10:54.779+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 70,
+  "fault_at": 12,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "legacy_slot0_refusal": [
+   "postgres: 2026-12-12T15:10:12.413725543Z 2026-12-12 15:10:12.413 UTC [628] ERROR:  non-slot-aware controller cannot acquire controller-execution-leader while worker execution slots or worker-owned work exist",
+   "controller-3: 2026-12-12T15:10:12.413970793Z {\"time\":\"2026-12-12T15:10:12.413862293Z\",\"level\":\"WARN\",\"msg\":\"execution lease renewal failed\",\"owner\":\"controller-3/d197dd62-17da-4d82-a8f0-7216eb17257b/c7188a5d3075ccee/7\",\"err\":\"ERROR: non-slot-aware controller cannot acquire controller-execution-leader while worker execution slots or worker-owned work exist (SQLSTATE P0001)\",\"timed_out\":false,\"connected\":true,\"ca"
+  ],
+  "legacy_worker_row_write": {
+   "body": "{'error': 'internal server error', 'ref': '46857872fc00a473'}",
+   "folder_id": "a2a0972d-b2dc-4bca-973f-14a950a039c5",
+   "guard_refusal": [
+    "postgres: 2026-12-12T15:09:34.896814262Z 2026-12-12 15:09:34.896 UTC [638] ERROR:  tests row f6e6faa5-8c75-4ae8-8561-17326ecbd96b (slot 1, grant_slot 0, intended_slot 1) requires a slot-aware controller build"
+   ],
+   "http": 500,
+   "row_after": "1\t3\tin_window\tnone",
+   "row_before": "1\t3\tin_window\tnone"
+  },
+  "slot0_lease_with_legacy_running": {
+   "db_now": 1797088214.017408,
+   "expires_in": -10.661,
+   "generation": 2,
+   "owner": "controller-1/884b0bbc-6edd-4bdf-a0ed-b3ffd20e596d/bf4b46b6a3fe6828/1",
+   "renewed_ago": 40.661
+  },
+  "slot_guard_state_after_refusal": "t"
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "S12",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:08:44.030+00:00",
+ "t0": 1797088174.8295429,
+ "test_id": "f6e6faa5-8c75-4ae8-8561-17326ecbd96b",
+ "title": "Mixed-version upgrade (68daa63d6 left running + upgraded controllers): Invariant 10 DB guard blocks legacy slot-0 takeover",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

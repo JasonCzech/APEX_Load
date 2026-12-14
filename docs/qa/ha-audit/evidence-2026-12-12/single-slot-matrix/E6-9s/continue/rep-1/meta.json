@@ -1,0 +1,52 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "healthy_keeps_lease": true,
+  "leader_loss": false,
+  "load": "any",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "FAILED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T17:40:01.805+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 150,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "E6-9s",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T17:36:22.669+00:00",
+ "t0": 1797096994.930859,
+ "test_id": "381ff7f4-e74e-4328-891a-bc69fa8ead90",
+ "title": "Lease renewal slowed to about 9 s by latency on the leader's PostgreSQL link",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestR5PostgresQ3FixedModeRebindAndSO43DBPoolQuarantine(t *testing.T) {
 	slot1GenAfter := worker.srv.leadership.generationSnapshot()
 	slot1LeaseName, _ := storage.ExecutionLeaseNameForSlot(1)
 	slot1DB, _, _ := store.SchedulerLeaseStateContext(ctx, slot1LeaseName)
-	if slot1GenAfter <= term0.generation || slot1GenAfter != uint64(slot1DB.Generation) {
+	if slot1GenAfter <= term0.generation || slot1GenAfter != slot1DB.Generation {
 		t.Fatalf("expected worker in-memory generation %d synced to DB generation %d (> %d)", slot1GenAfter, slot1DB.Generation, term0.generation)
 	}
 
@@ -71,7 +72,7 @@ func TestR5PostgresQ3FixedModeRebindAndSO43DBPoolQuarantine(t *testing.T) {
 	}
 	slot0GenAfter := primary.srv.leadership.generationSnapshot()
 	slot0DB, _, _ := store.SchedulerLeaseStateContext(ctx, storage.ExecutionLeaseName)
-	if slot0GenAfter <= slot1GenAfter || slot0GenAfter != uint64(slot0DB.Generation) {
+	if slot0GenAfter <= slot1GenAfter || slot0GenAfter != slot0DB.Generation {
 		t.Fatalf("expected slot 0 in-memory generation %d synced to DB %d (> %d)", slot0GenAfter, slot0DB.Generation, slot1GenAfter)
 	}
 
@@ -118,8 +119,13 @@ func TestR5PostgresQ3FixedModeRebindAndSO43DBPoolQuarantine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("computeSlotTargetPartition(1): %v", err)
 	}
-	if len(part1.conflicts) == 0 {
-		t.Fatal("SO-43: expected worker slot 1 partition to report conflict against slot 0 env target")
+	// The worker refuses the overlapping member (reported, not failing its
+	// bind) and excludes it.
+	if len(part1.conflicts) != 0 || len(part1.yieldConflicts) == 0 || slices.Contains(part1.staticTargets, "10.73.0.5:9090") {
+		t.Fatalf("SO-43: worker slot 1 partition conflicts=%v reported=%v static=%v; want the overlap with slot 0's env target reported and the member refused", part1.conflicts, part1.yieldConflicts, part1.staticTargets)
+	}
+	if _, excluded := part1.otherSlotAddresses["10.73.0.5:9090"]; !excluded {
+		t.Fatal("SO-43: worker slot 1 must exclude slot 0's 10.73.0.5:9090")
 	}
 
 	// SO-30 H2: Primary (slot 0) handles POST/PATCH/DELETE notes over HTTP on a vacant

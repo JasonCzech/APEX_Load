@@ -1,0 +1,154 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 0
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T15:28:17.377+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 30,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "s20_edge_served_by": [
+   [
+    200,
+    "controller-1"
+   ],
+   [
+    200,
+    "controller-1"
+   ],
+   [
+    200,
+    "controller-1"
+   ],
+   [
+    200,
+    "controller-1"
+   ],
+   [
+    200,
+    "controller-1"
+   ],
+   [
+    200,
+    "controller-1"
+   ]
+  ],
+  "s20_generations": {
+   "slot0": 1,
+   "slot1": 5
+  },
+  "s20_slot0_generator_epochs": {
+   "after slot 1 rotations": {
+    "epochs": {
+     "generator-1": {
+      "generation": 1,
+      "owner": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec/f66f8aca59d0eafc/1"
+     },
+     "generator-2": {
+      "generation": 1,
+      "owner": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec/f66f8aca59d0eafc/1"
+     }
+    },
+    "slot0_generation": 1,
+    "slot0_owner": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec/f66f8aca59d0eafc/1"
+   },
+   "after the slot 0 run": {
+    "epochs": {
+     "generator-1": {
+      "generation": 1,
+      "owner": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec/f66f8aca59d0eafc/1"
+     },
+     "generator-2": {
+      "generation": 1,
+      "owner": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec/f66f8aca59d0eafc/1"
+     }
+    },
+    "slot0_generation": 1,
+    "slot0_owner": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec/f66f8aca59d0eafc/1"
+   }
+  },
+  "s20_slot0_published": {
+   "controller-1": {
+    "endpoint_published": false,
+    "endpoint_routing_configured": false,
+    "execution_leader": true,
+    "http": 200,
+    "lease": {
+     "generation": 1,
+     "holder": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec",
+     "holder_is_self": true,
+     "state": "held"
+    }
+   },
+   "controller-2": {
+    "endpoint_published": false,
+    "endpoint_routing_configured": false,
+    "execution_leader": false,
+    "http": 503,
+    "lease": {
+     "generation": 1,
+     "holder": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec",
+     "holder_is_self": false,
+     "state": "held"
+    }
+   },
+   "controller-3": {
+    "endpoint_published": false,
+    "endpoint_routing_configured": false,
+    "execution_leader": false,
+    "http": 503,
+    "lease": {
+     "generation": 1,
+     "holder": "controller-1/d7364059-08fc-4ee5-b858-37060000e2ec",
+     "holder_is_self": false,
+     "state": "held"
+    }
+   }
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S20",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T15:27:13.213+00:00",
+ "t0": 1797089257.989144,
+ "test_id": "7ddc27f9-4478-4515-b6b9-d98a046c1db4",
+ "title": "Worker lease generation exceeds primary: slot 0 record and generators remain the primary's (Compose: no EndpointSlice publisher; each controller's slot-0 record and the edge are checked)",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

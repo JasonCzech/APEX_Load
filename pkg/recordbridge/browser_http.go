@@ -78,6 +78,43 @@ func browserStorageStateProjectDir(projectID string) string {
 	return slug + "_" + hex.EncodeToString(sum[:8])
 }
 
+// legacyStorageStateDirName is the directory segment releases before the
+// hashed form used for a project ID. Distinct IDs can share it (Team_Alpha and
+// team_alpha both map to team-alpha).
+func legacyStorageStateDirName(projectID string) string {
+	dir := sanitizeDownloadName(normalizeProjectID(projectID))
+	if dir == "" {
+		dir = "unassigned"
+	}
+	return dir
+}
+
+// legacyStorageStateProjectDir is the pre-hash directory of a project ID
+// outside [a-z0-9-]. Login states saved there stay listable and reusable in
+// place; new saves go to the current directory. It returns "" when the two
+// names are the same, when projects cannot be listed, and when any other
+// existing project maps to that name (as its legacy or its current
+// directory), so a state is never read across projects.
+func (s *Service) legacyStorageStateProjectDir(ctx context.Context, projectID string) string {
+	dir := legacyStorageStateDirName(projectID)
+	if dir == browserStorageStateProjectDir(projectID) || s == nil || s.ListProjectIDs == nil {
+		return ""
+	}
+	projectIDs, err := s.ListProjectIDs(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, other := range projectIDs {
+		if other == projectID {
+			continue
+		}
+		if legacyStorageStateDirName(other) == dir || browserStorageStateProjectDir(other) == dir {
+			return ""
+		}
+	}
+	return dir
+}
+
 func writeAtomicStorageStateFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".storage-state-*")
 	if err != nil {
@@ -136,7 +173,7 @@ func (s *Service) confineStorageStatePathContext(ctx context.Context, raw, proje
 	}
 	// Reject a storage state belonging to a different project (the path is
 	// project-scoped as browserStorageStateDir/<project>/<file>).
-	if segments := strings.Split(cleaned, "/"); len(segments) < 2 || segments[0] != browserStorageStateProjectDir(projectID) {
+	if segments := strings.Split(cleaned, "/"); len(segments) < 2 || (segments[0] != browserStorageStateProjectDir(projectID) && (len(segments) != 2 || segments[0] != s.legacyStorageStateProjectDir(ctx, projectID))) {
 		return "", fmt.Errorf("storage_state_path is not allowed: it must belong to this recording's project")
 	}
 	dir, file := filepathSplitForward(cleaned)
@@ -222,6 +259,22 @@ func (s *Service) HandleListBrowserRecordingStorageStates(w http.ResponseWriter,
 		}
 	}
 	byFile := make(map[string]time.Time)
+	// fileDir names the directory of a state found only in the legacy one.
+	fileDir := make(map[string]string)
+	if legacyDir := s.legacyStorageStateProjectDir(r.Context(), projectID); legacyDir != "" {
+		if legacyProbe, legacyErr := resolveConfinedExportPath(exportBaseDir(), filepath.Join(browserStorageStateDir, legacyDir), "probe.json"); legacyErr == nil {
+			legacyEntries, _ := os.ReadDir(filepath.Dir(legacyProbe))
+			for _, entry := range legacyEntries {
+				if entry.IsDir() || !ValidBrowserStorageStateFileName(entry.Name()) {
+					continue
+				}
+				if info, infoErr := entry.Info(); infoErr == nil {
+					byFile[entry.Name()] = info.ModTime().UTC()
+					fileDir[entry.Name()] = legacyDir
+				}
+			}
+		}
+	}
 	for _, entry := range entries {
 		if entry.IsDir() || !ValidBrowserStorageStateFileName(entry.Name()) {
 			continue
@@ -231,6 +284,7 @@ func (s *Service) HandleListBrowserRecordingStorageStates(w http.ResponseWriter,
 			continue
 		}
 		byFile[entry.Name()] = info.ModTime().UTC()
+		delete(fileDir, entry.Name())
 	}
 	if s.ListSharedBrowserStorageStates != nil {
 		if sharedEntries, sharedErr := s.ListSharedBrowserStorageStates(r.Context(), projectDir, s.retention()); sharedErr == nil {
@@ -248,13 +302,18 @@ func (s *Service) HandleListBrowserRecordingStorageStates(w http.ResponseWriter,
 				}
 				if existing, ok := byFile[shared.FileName]; !ok || savedAt.After(existing) {
 					byFile[shared.FileName] = savedAt
+					delete(fileDir, shared.FileName)
 				}
 			}
 		}
 	}
 	for fileName, savedAt := range byFile {
 		stem := strings.TrimSuffix(fileName, browserStorageStateFileSuffix)
-		state := browserStorageStateSummary{Path: projectDir + "/" + fileName, Name: stem, SavedAt: savedAt}
+		dir := projectDir
+		if legacyDir, ok := fileDir[fileName]; ok {
+			dir = legacyDir
+		}
+		state := browserStorageStateSummary{Path: dir + "/" + fileName, Name: stem, SavedAt: savedAt}
 		if name := browserStorageStateIDSuffix.ReplaceAllString(stem, ""); name != "" {
 			state.Name = name
 		}
@@ -474,8 +533,15 @@ func (s *Service) HandleGetBrowserRecording(w http.ResponseWriter, r *http.Reque
 func (s *Service) HandleListBrowserRecordings(w http.ResponseWriter, r *http.Request) {
 	projectID := s.authorizedProject(r, strings.TrimSpace(r.URL.Query().Get("project_id")))
 	sessions := s.Recording.List(projectID)
-	if s.ListPeerBrowserRecordings != nil {
-		if peerSessions := s.ListPeerBrowserRecordings(r.Context(), projectID); len(peerSessions) > 0 {
+	var peerFailures []PeerControllerFailure
+	if s.ListPeerBrowserRecordingsDetailed != nil || s.ListPeerBrowserRecordings != nil {
+		var peerSessions []*BrowserRecordingSession
+		if s.ListPeerBrowserRecordingsDetailed != nil {
+			peerSessions, peerFailures = s.ListPeerBrowserRecordingsDetailed(r.Context(), projectID)
+		} else {
+			peerSessions = s.ListPeerBrowserRecordings(r.Context(), projectID)
+		}
+		if len(peerSessions) > 0 {
 			seen := make(map[string]struct{}, len(sessions))
 			for _, sess := range sessions {
 				if sess != nil && sess.ID != "" {
@@ -503,7 +569,13 @@ func (s *Service) HandleListBrowserRecordings(w http.ResponseWriter, r *http.Req
 	for index := range sessions {
 		sessions[index] = s.sanitizeBrowserRecordingSessionIfNeeded(r, sessions[index])
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "count": len(sessions)})
+	resp := map[string]any{"sessions": sessions, "count": len(sessions)}
+	if len(peerFailures) > 0 {
+		// Recordings hosted on these controllers are missing from the list.
+		resp["partial"] = true
+		resp["failed_controllers"] = RedactPeerControllerFailures(peerFailures, s.ShowPeerControllerIDs != nil && s.ShowPeerControllerIDs(r))
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Service) sanitizeBrowserRecordingSessionIfNeeded(r *http.Request, session *BrowserRecordingSession) *BrowserRecordingSession {

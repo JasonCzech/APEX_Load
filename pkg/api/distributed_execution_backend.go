@@ -336,8 +336,11 @@ type distributedExecutionBackend struct {
 	// otherSlotOwners maps a canonical generator target key to the other
 	// slots configured with it (setOtherSlotTargetOwners); SO-55 faults a
 	// generator only when one of them holds a live lease that could own it.
-	ownershipMu        sync.Mutex
-	otherSlotOwners    map[string][]int
+	ownershipMu     sync.Mutex
+	otherSlotOwners map[string][]int
+	// appliedSlotOwners is otherSlotOwners as the latest applied partition
+	// set it, before any failing bind's merge (mergeSlotTargetOwnership).
+	appliedSlotOwners  map[string][]int
 	visibleConfigSlots map[int]bool
 	ownershipSlot      int
 	ownershipApplied   bool
@@ -621,6 +624,49 @@ func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string
 	}
 	b.targetsMu.Unlock()
 	b.SetTargets(targets)
+}
+
+// narrowSlotTargets removes, while slot is bound, every configured or
+// discovered target whose canonical key drop reports, keeping the rest of the
+// binding (a failing slot bind, SO-43). Reports whether any was removed.
+func (b *distributedExecutionBackend) narrowSlotTargets(slot int, drop func(key string) bool) bool {
+	if b == nil {
+		return false
+	}
+	b.targetsMu.Lock()
+	if !b.slotTargetsBound || b.boundSlot != slot {
+		b.targetsMu.Unlock()
+		return false
+	}
+	kept := make([]generatorTargetSpec, 0, len(b.discoveredTargets))
+	for _, spec := range b.discoveredTargets {
+		if !drop(canonicalGeneratorTargetKey(spec.Address)) {
+			kept = append(kept, spec)
+		}
+	}
+	if len(kept) == len(b.discoveredTargets) {
+		b.targetsMu.Unlock()
+		return false
+	}
+	b.discoveredTargets = kept
+	b.rebuildTargetsLocked()
+	configured := make(map[string]struct{}, len(b.targets))
+	for _, spec := range b.targets {
+		configured[spec.Address] = struct{}{}
+	}
+	b.ownershipFaults.retain(configured)
+	b.targetsMu.Unlock()
+	b.identityMu.Lock()
+	for target, id := range b.targetIDs {
+		if _, ok := configured[target]; !ok {
+			delete(b.targetIDs, target)
+			if b.idTargets[id] == target {
+				delete(b.idTargets, id)
+			}
+		}
+	}
+	b.identityMu.Unlock()
+	return true
 }
 
 // ClearSlotTargets clears static/discovered and enrolled reverse targets when

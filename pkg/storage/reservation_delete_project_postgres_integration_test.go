@@ -54,6 +54,9 @@ func raceBehindABlocker(t *testing.T, store *PostgresStore, blocker string, firs
 				}
 			}
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		if err := rows.Close(); err != nil {
 			t.Fatal(err)
 		}

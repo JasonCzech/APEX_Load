@@ -54,15 +54,43 @@ def _tooling_hash() -> str:
 TOOLING_SHA256 = _tooling_hash()
 
 
+# Services compose runs on their own image when the variable is set
+# (deployments/docker/ha-lab/compose.ha-lab.yaml: ${HALAB_CONTROLLER_IMAGE_N-...}).
+SERVICE_IMAGE_OVERRIDES = {
+    "controller-1": "HALAB_CONTROLLER_IMAGE_1", "controller-2": "HALAB_CONTROLLER_IMAGE_2",
+    "controller-3": "HALAB_CONTROLLER_IMAGE_3", "controller-4": "HALAB_CONTROLLER_IMAGE_4",
+    "generator-4": "HALAB_GENERATOR_IMAGE_4",
+}
+
+
+def image_setting(key: str, env: dict | None = None) -> str:
+    """The image a lab variable names: the shell environment over lab.env, as compose resolves it."""
+    if env is None:
+        env = halab.load_env()
+    return os.environ.get(key) or env.get(key, "")
+
+
 def images_under_test() -> dict:
-    """The exact images the stack runs: the tag names the commit they were built from."""
+    """The exact images the stack runs: the tag names the commit they were built from.
+
+    Compose lets the shell environment override the env file, so an image named there is the one
+    the stack runs and the one recorded. A service run on its own image (SERVICE_IMAGE_OVERRIDES)
+    is recorded under "overrides"."""
     env = halab.load_env()
-    out = {}
-    for role, key in (("controller", "HALAB_CONTROLLER_IMAGE"), ("generator", "HALAB_GENERATOR_IMAGE")):
-        tag = env.get(key, "")
+
+    def inspect(tag: str) -> dict:
         result = halab.run(["docker", "image", "inspect", "--format", "{{.Id}} {{.Created}}", tag], check=False)
         image_id, _, created = result.stdout.strip().partition(" ")
-        out[role] = {"tag": tag, "id": image_id, "created": created}
+        return {"tag": tag, "id": image_id, "created": created}
+
+    out: dict = {}
+    for role, key in (("controller", "HALAB_CONTROLLER_IMAGE"), ("generator", "HALAB_GENERATOR_IMAGE")):
+        out[role] = inspect(image_setting(key, env))
+    overrides = {}
+    for service, key in SERVICE_IMAGE_OVERRIDES.items():
+        if tag := image_setting(key, env):
+            overrides[service] = inspect(tag)
+    out["overrides"] = overrides
     return out
 
 
@@ -196,12 +224,24 @@ def down() -> None:
     stray = halab.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={halab.PROJECT}"]).stdout.split()
     if stray:
         halab.run(["docker", "rm", "-f", *stray], check=False)
+    unlabeled = unlabeled_lab_volumes()
+    volume_rm = halab.run(["docker", "volume", "rm", "-f", *unlabeled], check=False) if unlabeled else None
     for marker in halab.STATE_DIR.glob(f"netem-{halab.PROJECT}-controller-*"):  # this instance's only
         marker.unlink(missing_ok=True)
     halab.record_event("lab", action="down")
     left = leftovers(quiet=True)
     if left:
-        raise LabError(f"teardown left {len(left)} lab resources behind ({left[0]}, ...): {result.stderr.strip()[-300:]}")
+        stderr = "\n".join(r.stderr.strip() for r in (result, volume_rm) if r is not None and r.stderr.strip())
+        raise LabError(f"teardown left {len(left)} lab resources behind ({left[0]}, ...): {stderr[-300:]}")
+
+
+def unlabeled_lab_volumes() -> list[str]:
+    """Volumes named in this instance's Compose namespace (`<project>_...`) that Compose did not create."""
+    names = halab.run(["docker", "volume", "ls", "--format", "{{.Name}}"]).stdout.split()
+    prefix = f"{halab.PROJECT}_"
+    labeled = set(halab.run(["docker", "volume", "ls", "--filter", f"label=com.docker.compose.project={halab.PROJECT}",
+                             "--format", "{{.Name}}"]).stdout.split())
+    return [name for name in names if name.startswith(prefix) and name not in labeled]
 
 
 def leftovers(quiet: bool = False) -> list[str]:
@@ -210,6 +250,10 @@ def leftovers(quiet: bool = False) -> list[str]:
         names = halab.run(["docker", *args, "--filter", f"label=com.docker.compose.project={halab.PROJECT}",
                            "--format", "{{.Names}}" if kind == "container" else "{{.Name}}"]).stdout.split()
         found += [f"{kind}:{name}" for name in names]
+    # A volume made under the lab's name outside Compose (e.g. `docker run -v apexload-halab_x:/m`)
+    # has no project label, yet Compose reuses it on the next `up`: carried-over state would leak
+    # into a fresh lab.
+    found += [f"volume:{name}" for name in unlabeled_lab_volumes() if f"volume:{name}" not in found]
     if not quiet:
         print("\n".join(found) if found else "nothing left of the lab")
     return found

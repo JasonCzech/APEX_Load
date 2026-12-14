@@ -42,6 +42,9 @@ kept for planning or audit context only.
 | [deployments/k8s/onprem/README.md](../deployments/k8s/onprem/README.md) | Production on-premises Kubernetes overlay, mTLS, and manifest rendering |
 | [deployments/k8s/aks/README.md](../deployments/k8s/aks/README.md) | Production Azure AKS overlay and Azure Terraform (`AKS`, `ACI`, `Event Hubs`, `PostgreSQL`, `Redis`, `Blob`, `Key Vault`) |
 | [deployments/k8s/eks/README.md](../deployments/k8s/eks/README.md) | Production AWS EKS overlay and AWS Terraform (`EKS`, `ECS Fargate`, `RDS`, `ElastiCache`, `S3`, `EFS`, `KMS`) |
+| [deployments/k8s/aks-scaleout/README.md](../deployments/k8s/aks-scaleout/README.md) | Multi-controller scale-out overlay on `aks-ha`: peer key ring and peer TLS Secrets, fixed-mode slots and standbys, per-slot generator KEDA |
+| [deployments/k8s/eks-scaleout/README.md](../deployments/k8s/eks-scaleout/README.md) | Multi-controller scale-out overlay on `eks-ha`: peer key ring and peer TLS Secrets, fixed-mode slots and standbys, per-slot generator KEDA |
+| [deployments/k8s/onprem-scaleout/README.md](../deployments/k8s/onprem-scaleout/README.md) | Multi-controller scale-out overlay on `onprem-ha`: peer key ring and peer TLS Secrets, fixed-mode slots and standbys, static worker generators |
 | [deployments/azure/appservice/README.md](../deployments/azure/appservice/README.md) | Azure App Service `launcher.js` supervisor, single-port constraints, and static/reverse generator topology |
 | [deployments/docker/README.md](../deployments/docker/README.md) | Local multi-service Docker Compose stack (`controller`, `generator`, `prometheus`, optional `java-vuser`) |
 | [deployments/docker/ha-lab/README.md](../deployments/docker/ha-lab/README.md) | Disposable Docker HA lab for leadership and failover audits: three controllers, four generators, fault-injection proxies, and how it differs from AKS |

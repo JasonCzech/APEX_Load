@@ -1,0 +1,82 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-12T14:50:16.707+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 80,
+  "fault_at": 12,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "inflight_response": {
+   "answer_after_owner_change_s": 0.04,
+   "answered_before_owner_change": false,
+   "body": "{'code': 'controller_routing_loop', 'error': 'controller forwarding hop limit reached; retry request'}",
+   "code": "controller_routing_loop",
+   "handled_by": {
+    "controller-1": 1,
+    "controller-2": 1,
+    "controller-3": 0
+   },
+   "handled_lines": {
+    "controller-1": [
+     "controller-1: 2026-12-12T14:49:23.342828298Z {\"time\":\"2026-12-12T14:49:23.342730382Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"PATCH\",\"path\":\"/api/v1/tests/a19f6b25-96f9-4a6a-acc3-2ad29caf14d9/vusers\",\"route\":\"/api/v1/tests/{id}/vusers\",\"status\":503,\"dur"
+    ],
+    "controller-2": [
+     "controller-2: 2026-12-12T14:49:23.343106965Z {\"time\":\"2026-12-12T14:49:23.343050965Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"PATCH\",\"path\":\"/api/v1/tests/a19f6b25-96f9-4a6a-acc3-2ad29caf14d9/vusers\",\"route\":\"/api/v1/tests/{id}/vusers\",\"status\":503,\"dur"
+    ]
+   },
+   "http": 503,
+   "new_slot1_holder": "controller-3",
+   "owner_change_after_send_s": 30.74,
+   "request_id": "s11-inflight-e4c3d3fe7db5",
+   "retry_after": "1",
+   "slot1_generation_before": 2
+  },
+  "inflight_response_http": 503
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "S11",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T14:48:33.541+00:00",
+ "t0": 1797086925.94894,
+ "test_id": "a19f6b25-96f9-4a6a-acc3-2ad29caf14d9",
+ "title": "Owner changes while forwarded request is in flight: retryable status, no forwarding loop",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

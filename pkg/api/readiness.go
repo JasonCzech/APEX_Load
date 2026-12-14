@@ -30,8 +30,8 @@ const (
 	// controller's complete response below that budget so JSON encoding and the
 	// network write retain headroom even when one or more dependencies are slow.
 	defaultSystemReadinessProbeTimeout     = 2500 * time.Millisecond
-	defaultKubernetesReadinessProbeTimeout = defaultSystemReadinessProbeTimeout
-	defaultMetadataReadinessProbeTimeout   = defaultSystemReadinessProbeTimeout
+	defaultKubernetesReadinessProbeTimeout = 2 * time.Second
+	defaultMetadataReadinessProbeTimeout   = 2 * time.Second
 	uncancelableReadinessProbeCacheTTL     = time.Second
 	readinessSettingsRefreshInterval       = systemSettingsAuthRefreshInterval
 	readinessSettingsRefreshTimeout        = time.Second
@@ -402,7 +402,166 @@ func schedulerReadinessProjectionForScenarios(scenarios map[string]*StoredScenar
 	return projection
 }
 
+// readinessProbeGraceWindow is the staleness limit for a probe's last
+// completed result. Under scale-out a probe that has not finished by the
+// response deadline answers with that result while it is younger than this
+// (plan section 4.7: a slow probe on a busy instance must not fail
+// readiness).
 const readinessProbeGraceWindow = 15 * time.Second
+
+// readinessDetachedRunLimit bounds one background run of a probe under
+// scale-out, and is the sub-probe timeout there (readinessSubProbeTimeout).
+// It stays below the grace window, so a run that hangs ends while the last
+// completed result can still answer for it.
+const readinessDetachedRunLimit = 12 * time.Second
+
+// readinessFlightRestartAge is the age after which a request starts a new
+// background run instead of joining the one in flight. With the kubelet's
+// 10 s period and runs that take about as long, joining the old run would let
+// the cached result age past the grace window between runs; restarting keeps
+// a run finishing at least every half window.
+const readinessFlightRestartAge = readinessProbeGraceWindow / 2
+
+// readinessMaxRunsPerProbe caps one probe's concurrent background runs. The
+// run limit and restart age already imply it
+// (ceil(readinessDetachedRunLimit/readinessFlightRestartAge) = 2); the cap
+// holds it even when runs outlive their context.
+const readinessMaxRunsPerProbe = 2
+
+// readinessSubProbeTimeout is the timeout a dependency probe applies to its
+// own call. Without scale-out it is the probe's baseline constant (probes run
+// under the response deadline). With scale-out probes run in the background,
+// so a slow but working dependency gets up to readinessDetachedRunLimit.
+func (s *Server) readinessSubProbeTimeout(baseline time.Duration) time.Duration {
+	if s != nil && s.scaleOutEnabled {
+		return readinessDetachedRunLimit
+	}
+	return baseline
+}
+
+// readinessProbeFlight is one background run of a readiness probe.
+// Concurrent readiness requests share it instead of starting another run, and
+// it keeps running past the response deadline so its result refreshes the
+// cache.
+type readinessProbeFlight struct {
+	name      string
+	done      chan struct{}
+	check     SystemReadinessCheck
+	startedAt time.Time
+	cancel    context.CancelFunc
+}
+
+func readinessCheckReason(check SystemReadinessCheck) string {
+	if check.Details == nil {
+		return ""
+	}
+	reason, _ := check.Details["reason"].(string)
+	return reason
+}
+
+// readinessRunResultCacheable reports whether a completed background run's
+// result replaces the cached one. A run canceled by shutdown, and a not-ready
+// timeout, say nothing new about the dependency: the last completed result
+// keeps ageing against the grace window. A degraded result is recorded even
+// when it timed out, so later requests answer degraded rather than an older
+// ready.
+func readinessRunResultCacheable(check SystemReadinessCheck) bool {
+	switch readinessCheckReason(check) {
+	case "probe_canceled":
+		return false
+	case "probe_timeout":
+		return check.Status != readinessStatusNotReady
+	}
+	return true
+}
+
+// joinReadinessProbeFlight returns the probe's in-flight run, starting one
+// when none is running or when the running one is older than
+// readinessFlightRestartAge (up to readinessMaxRunsPerProbe runs at once).
+// A run is a tracked background task with its own
+// context (no request values), bounded by readinessDetachedRunLimit and
+// canceled at shutdown. During shutdown no run starts and the returned run
+// is already done with a canceled result.
+func (s *Server) joinReadinessProbeFlight(probe systemReadinessProbe) *readinessProbeFlight {
+	now := time.Now()
+	s.readinessCacheMu.Lock()
+	if flight := s.readinessProbeFlights[probe.name]; flight != nil &&
+		(now.Sub(flight.startedAt) < readinessFlightRestartAge || s.readinessProbeRunCountLocked(probe.name) >= readinessMaxRunsPerProbe) {
+		s.readinessCacheMu.Unlock()
+		return flight
+	}
+	if s.readinessProbeFlights == nil {
+		s.readinessProbeFlights = make(map[string]*readinessProbeFlight)
+	}
+	if s.readinessProbeRuns == nil {
+		s.readinessProbeRuns = make(map[*readinessProbeFlight]struct{})
+	}
+	runCtx, cancel := context.WithTimeout(context.Background(), readinessDetachedRunLimit)
+	flight := &readinessProbeFlight{name: probe.name, done: make(chan struct{}), startedAt: now, cancel: cancel}
+	s.readinessProbeFlights[probe.name] = flight
+	s.readinessProbeRuns[flight] = struct{}{}
+	s.readinessCacheMu.Unlock()
+
+	finish := func(check SystemReadinessCheck) {
+		cancel()
+		s.readinessCacheMu.Lock()
+		flight.check = check
+		if s.readinessProbeFlights[probe.name] == flight {
+			delete(s.readinessProbeFlights, probe.name)
+		}
+		delete(s.readinessProbeRuns, flight)
+		close(flight.done)
+		s.readinessCacheMu.Unlock()
+	}
+	started := s.launchBackground(func() {
+		check := SystemReadinessCheck{}
+		func() {
+			defer func() {
+				if recover() != nil {
+					check = s.incompleteReadinessCheck(probe.name, "probe_panicked")
+				}
+			}()
+			check = probe.run(runCtx)
+		}()
+		if readinessRunResultCacheable(check) {
+			s.recordReadinessProbeResult(check, time.Now().UTC())
+		}
+		finish(check)
+	})
+	if !started {
+		finish(s.incompleteReadinessCheck(probe.name, "probe_canceled"))
+	}
+	return flight
+}
+
+// readinessProbeRunCountLocked counts a probe's active background runs.
+// Callers hold readinessCacheMu.
+func (s *Server) readinessProbeRunCountLocked(name string) int {
+	count := 0
+	for flight := range s.readinessProbeRuns {
+		if flight.name == name {
+			count++
+		}
+	}
+	return count
+}
+
+// cancelReadinessProbeFlights ends every background readiness run; shutdown
+// calls it after it stops new background work.
+func (s *Server) cancelReadinessProbeFlights() {
+	if s == nil {
+		return
+	}
+	s.readinessCacheMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(s.readinessProbeRuns))
+	for flight := range s.readinessProbeRuns {
+		cancels = append(cancels, flight.cancel)
+	}
+	s.readinessCacheMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
 
 type cachedReadinessCheck struct {
 	check      SystemReadinessCheck
@@ -508,8 +667,24 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 			return schedulerReadinessFromSnapshot(runtimeSnapshot)
 		}},
 	}
+	// Scale-out answers an unfinished probe with its last completed result
+	// (bounded by readinessProbeGraceWindow) and lets the probe finish in the
+	// background. Without scale-out readiness keeps the baseline: every probe
+	// runs under the response deadline and an unfinished one fails closed.
+	detached := s.scaleOutEnabled
 	results := make(chan systemReadinessProbeResult, len(probes))
 	for index, probe := range probes {
+		if detached {
+			flight := s.joinReadinessProbeFlight(probe)
+			go func(index int, flight *readinessProbeFlight) {
+				select {
+				case <-flight.done:
+					results <- systemReadinessProbeResult{index: index, check: flight.check}
+				case <-probeCtx.Done():
+				}
+			}(index, flight)
+			continue
+		}
 		go func(index int, probe systemReadinessProbe) {
 			check := SystemReadinessCheck{}
 			func() {
@@ -534,15 +709,12 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 				continue
 			}
 			now := time.Now().UTC()
-			reason := ""
-			if result.check.Details != nil {
-				if rawReason, ok := result.check.Details["reason"].(string); ok {
-					reason = rawReason
-				}
-			}
-			isTimeout := result.check.Status != readinessStatusReady && reason == "probe_timeout"
+			reason := readinessCheckReason(result.check)
+			// Only a not-ready timeout is replaced by the cached result; a
+			// completed degraded result stands (L4).
+			isTimeout := result.check.Status == readinessStatusNotReady && reason == "probe_timeout"
 			isCanceled := errors.Is(ctx.Err(), context.Canceled) || (result.check.Status != readinessStatusReady && reason == "probe_canceled")
-			if isTimeout &&
+			if detached && isTimeout &&
 				!s.shutdownRequested() &&
 				!s.isRetiringController() &&
 				!isCanceled {
@@ -554,15 +726,12 @@ func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duratio
 				}
 			}
 			checks[result.index] = result.check
-			if !isTimeout && !isCanceled {
-				s.recordReadinessProbeResult(result.check, now)
-			}
 			completed[result.index] = true
 			remaining--
 		case <-probeCtx.Done():
 			reason := readinessProbeFailureReason(probeCtx.Err())
 			now := time.Now().UTC()
-			allowGrace := reason == "probe_timeout" && !s.shutdownRequested() && !s.isRetiringController()
+			allowGrace := detached && reason == "probe_timeout" && !s.shutdownRequested() && !s.isRetiringController()
 			for index, probe := range probes {
 				if !completed[index] {
 					if allowGrace {
@@ -798,7 +967,7 @@ func (s *Server) kubernetesAPIReadiness(ctx context.Context) SystemReadinessChec
 	}
 
 	details["configured"] = true
-	probeCtx, cancel := context.WithTimeout(ctx, defaultKubernetesReadinessProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, s.readinessSubProbeTimeout(defaultKubernetesReadinessProbeTimeout))
 	defer cancel()
 	start := time.Now()
 	pods, err := s.cachedGeneratorPods(probeCtx)
@@ -852,7 +1021,7 @@ func (s *Server) cacheBackendReadiness(ctx context.Context) SystemReadinessCheck
 		}
 	}
 	info := s.cache.Info()
-	probeCtx, cancel := context.WithTimeout(ctx, defaultCacheProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, s.readinessSubProbeTimeout(defaultCacheProbeTimeout))
 	defer cancel()
 	start := time.Now()
 	err := s.cache.Ping(probeCtx)
@@ -980,7 +1149,7 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		}
 	}
 	details := metadataStoreReadinessDetails(s.store)
-	probeCtx, cancel := context.WithTimeout(ctx, defaultMetadataReadinessProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, s.readinessSubProbeTimeout(defaultMetadataReadinessProbeTimeout))
 	defer cancel()
 	probeStart := time.Now()
 	var probeErr error

@@ -19,6 +19,21 @@ vi.mock('./components/BrowserRecorderControlPanel', () => ({
   },
 }))
 
+// Passes through to the real Dashboard and keeps its latest props, so a test
+// can open a run the way a run row does.
+const dashboardPageProps = vi.hoisted(() => ({ current: undefined as { onSelectTest?: (id: string) => void } | undefined }))
+vi.mock('./components/DashboardPage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./components/DashboardPage')>()
+  const RealDashboardPage = actual.default
+  return {
+    ...actual,
+    default: (props: Parameters<typeof RealDashboardPage>[0]) => {
+      dashboardPageProps.current = props
+      return <RealDashboardPage {...props} />
+    },
+  }
+})
+
 // Regression guard for a reported React Rules-of-Hooks violation:
 //   "React has detected a change in the order of Hooks called by AppShell …
 //    64. useMemo changed to useCallback"
@@ -1390,6 +1405,74 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(document.activeElement).toBe(container.querySelector('[data-command-details]'))
     expect(hookOrderErrors).toEqual([])
   })
+
+  it('hands a run to its report when the fetched status is terminal though a stale live status says RUNNING', async () => {
+    scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'true')
+    await import('./components/CommandCenterPrototype')
+    window.history.replaceState({}, '', `#/command-center/run-live?${projectBWorkspaceQuery}`)
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await flush()
+    // The live socket last said run-b is RUNNING; its terminal event was lost
+    // (e.g. in a scale-out fan-out gap). The server now reports it COMPLETED.
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(StubWebSocket.instances.length).toBeGreaterThan(0)
+    await act(async () => {
+      StubWebSocket.instances.forEach(socket => socket.emit({ type: 'test_status', test_id: 'run-b', status: 'RUNNING', project_id: 'project-b' }))
+    })
+    await flush()
+    await act(async () => {
+      window.location.hash = `#/command-center/run-b?${projectBWorkspaceQuery}`
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    for (let attempt = 0; attempt < 50 && !window.location.hash.startsWith('#/report/run-b'); attempt += 1) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+      await flush()
+    }
+    expect(window.location.hash).toMatch(/^#\/report\/run-b/)
+    expect(hookOrderErrors).toEqual([])
+  }, 20000)
+
+  it('opens a run whose fetched status is terminal as completed though a stale live status says RUNNING', async () => {
+    scopeFixturesEnabled = true
+    dashboardPageProps.current = undefined
+    // Read through a function: TypeScript keeps the assignment above narrowed.
+    const dashboardProps = () => dashboardPageProps.current
+    // With the report off nothing else redirects: a stale RUNNING would open
+    // Command Center and stay there.
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'false')
+    window.history.replaceState({}, '', `#/dashboard?${projectBWorkspaceQuery}`)
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await flush()
+    for (let attempt = 0; attempt < 50 && !dashboardProps(); attempt += 1) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+      await flush()
+    }
+    expect(dashboardProps()?.onSelectTest).toBeTypeOf('function')
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(StubWebSocket.instances.length).toBeGreaterThan(0)
+    await act(async () => {
+      StubWebSocket.instances.forEach(socket => socket.emit({ type: 'test_status', test_id: 'run-b', status: 'RUNNING' }))
+    })
+    await flush()
+    await act(async () => {
+      dashboardProps()?.onSelectTest?.('run-b')
+    })
+    for (let attempt = 0; attempt < 50 && !window.location.hash.startsWith('#/test/run-b'); attempt += 1) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+      await flush()
+    }
+    expect(window.location.hash).toMatch(/^#\/test\/run-b\?tab=archive/)
+    expect(hookOrderErrors).toEqual([])
+  }, 20000)
 
   it('keeps HelpWorkspace mounted across article switches, updates document.title, and clears Help title on page exit', async () => {
     const titleSets: string[] = []

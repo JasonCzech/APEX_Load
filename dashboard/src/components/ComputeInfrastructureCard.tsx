@@ -7,6 +7,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { cloudConnectionError, executionTargetError, parseComputeRegistrationManifest } from './computeInfrastructureModel'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
+import SaveWarningsNotice from './SaveWarningsNotice'
 import './parityPanels.css'
 
 interface Props { canManage?: boolean }
@@ -48,6 +49,7 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [saveWarnings, setSaveWarnings] = useState<string[]>([])
   const [oneTimeTokens, setOneTimeTokens] = useState<Array<{ target: string; token: string }>>([])
   const [testResult, setTestResult] = useState<{ target: string; result: ExecutionTargetTestResult } | null>(null)
 
@@ -105,6 +107,7 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
     const validation = cloudConnectionError(connectionDraft)
     if (validation) { setError(validation); return }
     setBusy(true)
+    setSaveWarnings([])
     try {
       await api.createCloudConnection(connectionDraft)
       setConnectionDraft(null)
@@ -119,8 +122,10 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
     const validation = executionTargetError(targetDraft)
     if (validation) { setError(validation); return }
     setBusy(true)
+    setSaveWarnings([])
     try {
       const created = await api.createExecutionTarget(targetDraft)
+      setSaveWarnings(created.warnings ?? [])
       if (created.enrollment_token) setOneTimeTokens([{ target: created.name, token: created.enrollment_token }])
       setTargetDraft(null)
       await load()
@@ -131,6 +136,9 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
 
   const importManifest = useCallback(async () => {
     setBusy(true)
+    setSaveWarnings([])
+    // Each saved target's warnings, kept even if a later one fails.
+    const returnedWarnings: string[] = []
     try {
       const parsed = parseComputeRegistrationManifest(manifest)
 	  const existingConnection = parsed.cloud_connection.id
@@ -149,6 +157,7 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
 	      ? await api.updateExecutionTarget(existingTarget.id, { ...target, updated_at: existingTarget.updated_at })
 	      : await api.createExecutionTarget(target)
 	    if (saved.enrollment_token) returnedTokens.push({ target: saved.name, token: saved.enrollment_token })
+	    for (const warning of saved.warnings ?? []) returnedWarnings.push(`${saved.name}: ${warning}`)
       }
       setOneTimeTokens(returnedTokens)
       setManifest('')
@@ -156,11 +165,15 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
       await load()
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to import the Terraform registration manifest.'))
-    } finally { setBusy(false) }
+    } finally {
+      setSaveWarnings(returnedWarnings)
+      setBusy(false)
+    }
   }, [api, connections, load, manifest, targets])
 
   const testTarget = useCallback(async (target: ExecutionTarget) => {
     setBusy(true)
+    setSaveWarnings([])
     try {
       const result = await api.testExecutionTarget(target.id)
       setTestResult({ target: target.id, result })
@@ -203,6 +216,7 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
         <div>Store each token as <code>APEXLOAD_GENERATOR_GATEWAY_TOKEN</code> in its pre-provisioned Container App/Job or ECS task secret. They will not be shown again.</div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOneTimeTokens([])}>I stored them</button>
       </div> : null}
+      <SaveWarningsNotice warnings={saveWarnings} onDismiss={() => setSaveWarnings([])} />
 
       {showManifest ? <div className="pp-section">
         <label className="pp-field"><span>Credential-free Terraform registration manifest</span>

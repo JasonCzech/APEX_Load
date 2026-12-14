@@ -1,0 +1,979 @@
+{
+ "expect": {
+  "allowed_open_statuses": [],
+  "convergence_bound": 90,
+  "docker_heavy": true,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 1,
+   "generator-3": 2
+  },
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "sources_may_change": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 0
+ },
+ "extra_tests": [
+  "a433125a-0b2b-45e8-a17e-5d99220aeb64",
+  "058f4e48-e721-45af-a061-cd7cb40f483c",
+  "a0487323-c976-47d8-a4a5-5946efd4f923"
+ ],
+ "finished_utc": "2026-12-12T14:48:43.513+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-12T07:22:02.356885596Z",
+   "id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+   "tag": "apexload-halab-controller:69b1f521f"
+  },
+  "generator": {
+   "created": "2026-12-12T07:23:48.096109131Z",
+   "id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4",
+   "tag": "apexload-halab-generator:69b1f521f"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 330,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "runs_once": {
+   "U1 step 3b (pinned run on slot 1 under the old primary)": {
+    "running_episodes": 1,
+    "started_at": "2026-12-12 14:43:05.184847+00",
+    "statuses": [
+     "QUEUED",
+     "RUNNING",
+     "COMPLETE"
+    ],
+    "test_id": "a433125a-0b2b-45e8-a17e-5d99220aeb64",
+    "watched_from": 1797086582.44
+   },
+   "u1-slot1": {
+    "running_episodes": 1,
+    "started_at": "2026-12-12 14:47:59.434891+00",
+    "statuses": [
+     "QUEUED",
+     "RUNNING",
+     "COMPLETE"
+    ],
+    "test_id": "058f4e48-e721-45af-a061-cd7cb40f483c",
+    "watched_from": 1797086876.76
+   },
+   "u1-slot2": {
+    "running_episodes": 1,
+    "started_at": "2026-12-12 14:47:59.659223+00",
+    "statuses": [
+     "QUEUED",
+     "RUNNING",
+     "COMPLETE"
+    ],
+    "test_id": "a0487323-c976-47d8-a4a5-5946efd4f923",
+    "watched_from": 1797086876.97
+   }
+  },
+  "u1": {
+   "final": {
+    "all_on_new_image": {
+     "controller-1": true,
+     "controller-2": true,
+     "controller-3": true,
+     "controller-4": true,
+     "generator-1": true,
+     "generator-2": true,
+     "generator-3": true,
+     "generator-4": true
+    },
+    "end_state": {
+     "leases": [
+      [
+       0,
+       "controller-3/0b748598-7e42-4ae0-a41b-8fddcbb272e6/2d1c26d6ca8649d3/12",
+       true
+      ],
+      [
+       1,
+       "controller-1/3f024fac-d10b-4a10-a6bc-392158b9d155/b6c97cae82eb1c1e/28",
+       true
+      ],
+      [
+       2,
+       "controller-2/4e409018-abb1-4891-9c19-5d7fe716424d/04c0a157d73eeaab/34",
+       true
+      ]
+     ],
+     "problems": [],
+     "running": [
+      "controller-1",
+      "controller-2",
+      "controller-3",
+      "controller-4"
+     ]
+    },
+    "generator_claims": {
+     "claimed_by": {
+      "generator-1": [
+       0
+      ],
+      "generator-2": [
+       1
+      ],
+      "generator-3": [
+       2
+      ]
+     },
+     "claimed_readings": 1058,
+     "problems": [],
+     "readings": 1560,
+     "violations": 0
+    },
+    "open_tests": [],
+    "quota_reservations": 0
+   },
+   "guard_timeline": [
+    {
+     "generation": 1,
+     "guard_slot_aware": 1,
+     "schema_version": 116,
+     "slot0_slot_aware": true,
+     "t": 1797086524.326,
+     "utc": "14:42:04"
+    },
+    {
+     "generation": 1,
+     "guard_slot_aware": 0,
+     "schema_version": 118,
+     "slot0_slot_aware": false,
+     "t": 1797086546.321,
+     "utc": "14:42:26"
+    },
+    {
+     "generation": 1,
+     "guard_slot_aware": 1,
+     "schema_version": 118,
+     "slot0_slot_aware": true,
+     "t": 1797086550.321,
+     "utc": "14:42:30"
+    },
+    {
+     "generation": 2,
+     "guard_slot_aware": 1,
+     "schema_version": 118,
+     "slot0_slot_aware": true,
+     "t": 1797086613.321,
+     "utc": "14:43:33"
+    }
+   ],
+   "images": {
+    "new": {
+     "controller": "apexload-halab-controller:69b1f521f",
+     "controller_id": "sha256:1dee8e656d3b246de0c70cdbc661e611930e08df7e524fc3a56b49be249f16e5",
+     "generator": "apexload-halab-generator:69b1f521f",
+     "generator_id": "sha256:b36791eb1f3cb3ebf3f9d41b35bd3ce15a32e33aa3c0600c623112a460b9f2e4"
+    },
+    "old": {
+     "controller": "apexload-halab-controller:main-de1609661",
+     "controller_id": "sha256:38102d49cdff196df92b1562003d00daed60ff6a5922d101eca06662a17aff06",
+     "generator": "apexload-halab-generator:main-de1609661",
+     "generator_id": "sha256:f1d34f8bfdadc1dcf568a3a7674d69d95e178087850b83a9e1504943fc6ccc2b"
+    }
+   },
+   "migrations": {
+    "applied_by": "controller-2",
+    "ledger": [
+     [
+      "116",
+      "report-auto-outputs",
+      "2026-12-12T14:41:49.644+00:00"
+     ],
+     [
+      "117",
+      "scaleout-backfilled-quota-resize",
+      "2026-12-12T14:42:26.027+00:00"
+     ],
+     [
+      "118",
+      "scaleout-slot-guard-reset",
+      "2026-12-12T14:42:26.074+00:00"
+     ]
+    ],
+    "log_lines": [
+     "controller-2: 2026-12-12T14:42:26.030895841Z {\"time\":\"2026-12-12T14:42:26.030640716Z\",\"level\":\"INFO\",\"msg\":\"applied schema migration\",\"version\":117,\"name\":\"scaleout-backfilled-quota-resize\",\"dialect\":\"postgres\",\"took\":10000000}",
+     "controller-2: 2026-12-12T14:42:26.075347258Z {\"time\":\"2026-12-12T14:42:26.075199258Z\",\"level\":\"INFO\",\"msg\":\"applied schema migration\",\"version\":118,\"name\":\"scaleout-slot-guard-reset\",\"dialect\":\"postgres\",\"took\":2000000}"
+    ],
+    "peer_warning": [
+     "controller-2: 2026-12-12T14:42:25.842679341Z {\"time\":\"2026-12-12T14:42:25.842313883Z\",\"level\":\"WARN\",\"msg\":\"controller peer hop is plain HTTP: forwarded requests, user credentials and internal commands cross the network unencrypted, and a controller sends them before the receiver proves its identity"
+    ]
+   },
+   "peer_transport": "APEXLOAD_ENV=development on both versions: plain-HTTP peer hop with the shared HMAC key on the API port (old build: PEER_ADDR empty; new build: PEER_ADDR=api); no peer TLS on either",
+   "rollback_probe": {
+    "exit_code": 1,
+    "hostname": "controller-rollback",
+    "image": "apexload-halab-controller:main-de1609661",
+    "instances": [],
+    "leases_after": {
+     "0": [
+      "controller-3/0b748598-7e42-4ae0-a41b-8fddcbb272e6/2d1c26d6ca8649d3/12",
+      2
+     ],
+     "1": [
+      "controller-1/3f024fac-d10b-4a10-a6bc-392158b9d155/b6c97cae82eb1c1e/28",
+      3
+     ],
+     "2": [
+      "controller-2/4e409018-abb1-4891-9c19-5d7fe716424d/04c0a157d73eeaab/34",
+      4
+     ]
+    },
+    "leases_before": {
+     "0": [
+      "controller-3/0b748598-7e42-4ae0-a41b-8fddcbb272e6/2d1c26d6ca8649d3/12",
+      2
+     ],
+     "1": [
+      "controller-1/3f024fac-d10b-4a10-a6bc-392158b9d155/b6c97cae82eb1c1e/28",
+      3
+     ],
+     "2": [
+      "controller-2/4e409018-abb1-4891-9c19-5d7fe716424d/04c0a157d73eeaab/34",
+      4
+     ]
+    },
+    "ledger_after": [
+     [
+      "118",
+      "scaleout-slot-guard-reset",
+      "2026-12-12 14:42:26.074442+00"
+     ],
+     [
+      "117",
+      "scaleout-backfilled-quota-resize",
+      "2026-12-12 14:42:26.027+00"
+     ],
+     [
+      "116",
+      "report-auto-outputs",
+      "2026-12-12 14:41:49.644239+00"
+     ]
+    ],
+    "ledger_before": [
+     [
+      "118",
+      "scaleout-slot-guard-reset",
+      "2026-12-12 14:42:26.074442+00"
+     ],
+     [
+      "117",
+      "scaleout-backfilled-quota-resize",
+      "2026-12-12 14:42:26.027+00"
+     ],
+     [
+      "116",
+      "report-auto-outputs",
+      "2026-12-12 14:41:49.644239+00"
+     ]
+    ],
+    "log_lines": [
+     "2026-12-12T14:48:32.714705719Z {\"time\":\"2026-12-12T14:48:32.714549594Z\",\"level\":\"ERROR\",\"msg\":\"database refused\",\"cause\":\"newer_build\",\"reason\":\"\",\"where\":\"PostgreSQL schema \\\"public\\\"\",\"detail\":\"database schema version 118 is newer than supported version 116; a later build created it\",\"remedy\":\"Run the APEX Load build that created it, or a newer one.\",\"start_fresh\":false}",
+     "2026-12-12T14:48:32.714847428Z {\"time\":\"2026-12-12T14:48:32.714789844Z\",\"level\":\"ERROR\",\"msg\":\"controller stopped with an error\",\"err\":\"initialize storage: database refused (newer_build): PostgreSQL schema \\\"public\\\" cannot be opened by this build: database schema version 118 is newer than supported version 116; a later build created it. Nothing in it was changed. Run the APEX Load build that created it, or a newer one.\"}"
+    ],
+    "outcome": "refused_schema_version",
+    "pg_errors": [],
+    "running_after_s": 2.4
+   },
+   "step1": {
+    "builds": {
+     "controller-1": {
+      "build_time": "",
+      "commit": "de16096",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-2": {
+      "build_time": "",
+      "commit": "de16096",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-3": {
+      "build_time": "",
+      "commit": "de16096",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-4": {
+      "build_time": "",
+      "commit": "de16096",
+      "revision": "",
+      "version": "halab"
+     }
+    },
+    "instances": [
+     "controller-1/871234e7-0e99-4d21-944a-a767713fbb12",
+     "controller-2/1fe9d017-c305-4570-a809-7f7f3996a10d",
+     "controller-3/b7b2b41d-8ef9-4bb7-beec-c0f44dedd5ad",
+     "controller-4/df932196-a153-4710-8204-69d048719d36"
+    ],
+    "on_old_image": {
+     "controller-1": true,
+     "controller-2": true,
+     "controller-3": true,
+     "controller-4": true,
+     "generator-1": true,
+     "generator-2": true,
+     "generator-3": true,
+     "generator-4": true
+    },
+    "slot0_holder": "controller-1",
+    "worker_leases": []
+   },
+   "step2": {
+    "slot0_generation": 1,
+    "slot0_owner": "controller-1/871234e7-0e99-4d21-944a-a767713fbb12/f176d7c662a04879/1",
+    "test_id": "a6eea9f9-9be7-4f0a-9dfc-69bed92ef8c9"
+   },
+   "step3": {
+    "builds": {
+     "controller-1": {
+      "build_time": "",
+      "commit": "de16096",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-2": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-3": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-4": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     }
+    },
+    "lease_problems": [],
+    "load": {
+     "baseline_rps": 80.0,
+     "longest_dip_seconds": 0,
+     "min_ratio": 1.0,
+     "window_seconds": 30,
+     "zero_seconds": 0
+    },
+    "load_problems": [],
+    "lock_waits": [],
+    "new_controller_pg_errors": [],
+    "old_controller_pg_errors": [],
+    "old_primary_error_logs": [
+     "controller-1: 2026-12-12T14:42:22.478363548Z {\"time\":\"2026-12-12T14:42:22.478258756Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35666\",\"request_id\":\"a760f53348c9b252\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:22.692527381Z {\"time\":\"2026-12-12T14:42:22.692394006Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35672\",\"request_id\":\"009102045f3d66fa\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:22.810694965Z {\"time\":\"2026-12-12T14:42:22.810522923Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35686\",\"request_id\":\"bc2cd2216ef8073d\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:23.481948882Z {\"time\":\"2026-12-12T14:42:23.481808882Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35712\",\"request_id\":\"b8e7424beb87cb9e\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:23.694987798Z {\"time\":\"2026-12-12T14:42:23.694883673Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35722\",\"request_id\":\"8ca5cc3a33175210\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:23.812276965Z {\"time\":\"2026-12-12T14:42:23.812123423Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35728\",\"request_id\":\"c7372181c48a3ef8\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:24.484151840Z {\"time\":\"2026-12-12T14:42:24.484045507Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35754\",\"request_id\":\"a6dc9aba948f93c3\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:24.697526341Z {\"time\":\"2026-12-12T14:42:24.697432882Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35756\",\"request_id\":\"61c4223ec6a6414a\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:24.814528424Z {\"time\":\"2026-12-12T14:42:24.814358716Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35758\",\"request_id\":\"ab4266e2caf98fb1\",\"error\":\"controller does not hold the requested worker execution slot\"}",
+     "controller-1: 2026-12-12T14:42:25.486218133Z {\"time\":\"2026-12-12T14:42:25.486144716Z\",\"level\":\"ERROR\",\"msg\":\"http request\",\"method\":\"GET\",\"path\":\"/api/v1/system/execution-readiness\",\"route\":\"/api/v1/system/execution-readiness\",\"status\":503,\"duration_ms\":0,\"remote\":\"10.232.10.5:35784\",\"request_id\":\"009cfa4b3b7f84b7\",\"error\":\"controller does not hold the requested worker execution slot\"}"
+    ],
+    "renewals_after_migration": 3,
+    "run_problems": [],
+    "swaps": [
+     {
+      "build": {
+       "build_time": "",
+       "commit": "69b1f52",
+       "revision": "",
+       "version": "halab"
+      },
+      "image_is_new": true,
+      "instance": "controller-2/4e409018-abb1-4891-9c19-5d7fe716424d",
+      "old_log": "controller-2.main-de1609661.log",
+      "ready_seconds": 1.8,
+      "recreated_at": 1797086544.818,
+      "service": "controller-2",
+      "stop": {
+       "stop_seconds": 0.31,
+       "utc": "2026-12-12T14:42:24.790+00:00",
+       "verified": true
+      }
+     },
+     {
+      "build": {
+       "build_time": "",
+       "commit": "69b1f52",
+       "revision": "",
+       "version": "halab"
+      },
+      "image_is_new": true,
+      "instance": "controller-3/0b748598-7e42-4ae0-a41b-8fddcbb272e6",
+      "old_log": "controller-3.main-de1609661.log",
+      "ready_seconds": 1.8,
+      "recreated_at": 1797086562.061,
+      "service": "controller-3",
+      "stop": {
+       "stop_seconds": 0.27,
+       "utc": "2026-12-12T14:42:42.036+00:00",
+       "verified": true
+      }
+     },
+     {
+      "build": {
+       "build_time": "",
+       "commit": "69b1f52",
+       "revision": "",
+       "version": "halab"
+      },
+      "image_is_new": true,
+      "instance": "controller-4/c54e8a49-f1fa-4a6e-83ff-13659bbf785b",
+      "old_log": "controller-4.main-de1609661.log",
+      "ready_seconds": 1.5,
+      "recreated_at": 1797086569.209,
+      "service": "controller-4",
+      "stop": {
+       "stop_seconds": 0.27,
+       "utc": "2026-12-12T14:42:49.184+00:00",
+       "verified": true
+      }
+     }
+    ],
+    "window": [
+     "2026-12-12T14:42:24.441+00:00",
+     "2026-12-12T14:42:55.680+00:00"
+    ]
+   },
+   "step3b": {
+    "api_paths": {
+     "create_pool": "edge",
+     "max_slots_1": "edge",
+     "max_slots_3": "edge"
+    },
+    "archive_csv_http": 200,
+    "drain_requests": {
+     "1": {
+      "body": "{'desired_slots': 1, 'desired_replicas': 4, 'held_desired_replicas': 0, 'standbys': 1, 'max_slots': 1, 'draining_slots': [], 'manual_drain_slots': [1], 'retired_slots': [1], 'updated_at': '2026-12-12T",
+      "http": 200,
+      "served_by": "controller-1"
+     },
+     "2": {
+      "body": "{'desired_slots': 1, 'desired_replicas': 3, 'held_desired_replicas': 0, 'standbys': 1, 'max_slots': 1, 'draining_slots': [], 'manual_drain_slots': [1, 2], 'retired_slots': [1, 2], 'updated_at': '2026-",
+      "http": 200,
+      "served_by": "controller-1"
+     }
+    },
+    "error": "",
+    "execution_slot": 1,
+    "final_status": "COMPLETE",
+    "long_run_load": {
+     "baseline_rps": 80.0,
+     "longest_dip_seconds": 0,
+     "min_ratio": 0.863,
+     "sources": [
+      "10.232.0.21"
+     ],
+     "window_seconds": 34,
+     "zero_seconds": 0
+    },
+    "one_slot": {
+     "reached": true,
+     "seconds": 4.3,
+     "view": {
+      "desired_slots": 1,
+      "draining_slots": [],
+      "http": 200,
+      "live_worker_leases": [],
+      "manual_drain_slots": [],
+      "retired_slots": [],
+      "worker_instances": []
+     }
+    },
+    "other_quota_reservations": 0,
+    "outcome": "completed_once",
+    "peer_commands": {
+     "audited": [
+      {
+       "command": "promotion-wake",
+       "count": 2,
+       "first": "14:42:56",
+       "http_status": "403",
+       "outcome": "denied",
+       "reason": "sender execution lease term has ended or been superseded",
+       "receiver": "controller-1",
+       "sender": "controller-2",
+       "sender_role": "worker",
+       "sender_slot": "1"
+      },
+      {
+       "command": "promotion-wake",
+       "count": 1,
+       "first": "14:43:00",
+       "http_status": "403",
+       "outcome": "denied",
+       "reason": "sender execution lease term has ended or been superseded",
+       "receiver": "controller-1",
+       "sender": "controller-4",
+       "sender_role": "worker",
+       "sender_slot": "2"
+      },
+      {
+       "command": "drop-pool-targets",
+       "count": 3,
+       "first": "14:43:02",
+       "http_status": "200",
+       "outcome": "success",
+       "reason": "",
+       "receiver": "controller-2",
+       "sender": "controller-1",
+       "sender_role": "primary",
+       "sender_slot": "0"
+      },
+      {
+       "command": "execute-start-grant",
+       "count": 1,
+       "first": "14:43:02",
+       "http_status": "200",
+       "outcome": "success",
+       "reason": "",
+       "receiver": "controller-2",
+       "sender": "controller-1",
+       "sender_role": "primary",
+       "sender_slot": "0"
+      },
+      {
+       "command": "sync-scale-state",
+       "count": 3,
+       "first": "14:43:26",
+       "http_status": "200",
+       "outcome": "success",
+       "reason": "",
+       "receiver": "controller-3",
+       "sender": "controller-1",
+       "sender_role": "primary",
+       "sender_slot": "0"
+      },
+      {
+       "command": "sync-scale-state",
+       "count": 3,
+       "first": "14:43:26",
+       "http_status": "200",
+       "outcome": "success",
+       "reason": "",
+       "receiver": "controller-4",
+       "sender": "controller-1",
+       "sender_role": "primary",
+       "sender_slot": "0"
+      },
+      {
+       "command": "sync-scale-state",
+       "count": 3,
+       "first": "14:43:26",
+       "http_status": "200",
+       "outcome": "success",
+       "reason": "",
+       "receiver": "controller-2",
+       "sender": "controller-1",
+       "sender_role": "primary",
+       "sender_slot": "0"
+      }
+     ],
+     "by_direction": {
+      "primary old -> new": {
+       "success": 13
+      },
+      "worker new -> old": {
+       "denied": 3
+      }
+     },
+     "rejections": [
+      {
+       "command": "promotion-wake",
+       "count": 2,
+       "first": "controller-1: 2026-12-12T14:42:56.269037466Z {\"time\":\"2026-12-12T14:42:56.268944383Z\",\"level\":\"WARN\",\"msg\":\"internal peer command rejected\",\"command\":\"promotion-wake\",\"source_controller\":\"controller-2/4e409018-abb1-4891-9c19-5d7fe716424d\",\"sender_role\":\"worker\",\"sender_slot\":1,\"sender_generation\":2,\"target_controller\":\"controller-1/871234e7-0e99-4d21-944a-a767713fbb12\",\"reason\":\"sender execution lease term has ended or been superseded\"}",
+       "reason": "sender execution lease term has ended or been superseded",
+       "receiver": "controller-1",
+       "sender": "controller-2",
+       "sender_role": "worker"
+      },
+      {
+       "command": "promotion-wake",
+       "count": 1,
+       "first": "controller-1: 2026-12-12T14:43:00.146175135Z {\"time\":\"2026-12-12T14:43:00.14606351Z\",\"level\":\"WARN\",\"msg\":\"internal peer command rejected\",\"command\":\"promotion-wake\",\"source_controller\":\"controller-4/c54e8a49-f1fa-4a6e-83ff-13659bbf785b\",\"sender_role\":\"worker\",\"sender_slot\":2,\"sender_generation\":3,\"target_controller\":\"controller-1/871234e7-0e99-4d21-944a-a767713fbb12\",\"reason\":\"sender execution lease term has ended or been superseded\"}",
+       "reason": "sender execution lease term has ended or been superseded",
+       "receiver": "controller-1",
+       "sender": "controller-4",
+       "sender_role": "worker"
+      }
+     ]
+    },
+    "pending_reason": null,
+    "pool_delete_http": 200,
+    "row_audit_ddl": [
+     {
+      "cancelled_earlier": [],
+      "error": "",
+      "utc": "2026-12-12T14:43:02.443+00:00",
+      "what": "install"
+     }
+    ],
+    "row_audit_removal": [
+     {
+      "cancelled_earlier": [],
+      "error": "",
+      "utc": "2026-12-12T14:43:30.896+00:00",
+      "what": "remove"
+     },
+     {
+      "left": "",
+      "utc": "2026-12-12T14:43:30.936+00:00"
+     }
+    ],
+    "row_first": {
+     "execution_generation": 2,
+     "execution_slot": 1,
+     "grant_generation": 0,
+     "grant_owner_id": "",
+     "grant_slot": 0,
+     "id": "a433125a-0b2b-45e8-a17e-5d99220aeb64",
+     "placement_state": "in_window",
+     "reservations": 1,
+     "slot_generation": 2,
+     "slot_owner": "controller-2/4e409018-abb1-4891-9c19-5d7fe716424d/04c0a157d73eeaab/5",
+     "started_at": "2026-12-12 14:43:05.184847+00",
+     "status": "RUNNING",
+     "t": 1797086582.769
+    },
+    "row_last": {
+     "execution_generation": 2,
+     "execution_slot": 1,
+     "grant_generation": 0,
+     "grant_owner_id": "",
+     "grant_slot": 0,
+     "id": "a433125a-0b2b-45e8-a17e-5d99220aeb64",
+     "placement_state": "completed",
+     "reservations": 0,
+     "slot_generation": 2,
+     "slot_owner": "controller-2/4e409018-abb1-4891-9c19-5d7fe716424d/04c0a157d73eeaab/5",
+     "started_at": "2026-12-12 14:43:05.184847+00",
+     "status": "COMPLETE",
+     "t": 1797086606.203
+    },
+    "row_writes": {
+     "allowed_primary_writes": [
+      {
+       "change": "QUEUED/unbound -> QUEUED/granted",
+       "owner": "controller-2",
+       "primary_generation": 1,
+       "rule": "grant",
+       "sql": "UPDATE tests SET placement_state = 'granted', intended_slot = $1, grant_slot = $2, grant_owner_id = $3, grant_generation = $4, grant_id = $5, reserved_vusers = $6, start_authorization_json = $7, start",
+       "tx_start": "14:43:02",
+       "utc": "14:43:02",
+       "writer": "controller-1"
+      }
+     ],
+     "audit_failures": {
+      "counted": 0,
+      "last_error": "",
+      "log_lines": [],
+      "logged": 0
+     },
+     "closed_at": "14:43:25",
+     "inconclusive": [],
+     "opened_at": "14:43:02",
+     "owner_writes": 25,
+     "problems": [],
+     "violations": [],
+     "windows": [
+      {
+       "allowed_primary_writes": [
+        {
+         "change": "QUEUED/unbound -> QUEUED/granted",
+         "owner": "controller-2",
+         "primary_generation": 1,
+         "rule": "grant",
+         "sql": "UPDATE tests SET placement_state = 'granted', intended_slot = $1, grant_slot = $2, grant_owner_id = $3, grant_generation = $4, grant_id = $5, reserved_vusers = $6, start_authorization_json = $7, start",
+         "tx_start": "14:43:02",
+         "utc": "14:43:02",
+         "writer": "controller-1"
+        }
+       ],
+       "closed_at": "14:43:25",
+       "inconclusive": [],
+       "opened_at": "14:43:02",
+       "owner_writes": 25,
+       "term_generation": 2,
+       "term_owner": "controller-2",
+       "violations": []
+      }
+     ],
+     "writes_outside": 0
+    },
+    "running_episodes": 1,
+    "start_attempts": [
+     {
+      "body": "{\"status\": \"started\", \"test\": {\"id\": \"a433125a-0b2b-45e8-a17e-5d99220aeb64\", \"ref_key\": \"DOC-RUN-20261212-002\", \"name\": \"u1-mixed-slot1-run\", \"status\": \"RUNNING\", \"application_id\": \"legacy\", \"release_id\": \"legacy-imported\", \"scenario_id\": \"legacy-9ac9aa47af98\", \"scenario_auto_assigned\": true, \"proje",
+      "http": 200,
+      "retry_after": null,
+      "served_by": "controller-2",
+      "utc": "2026-12-12T14:43:02.716+00:00"
+     }
+    ],
+    "statuses": [
+     "QUEUED",
+     "RUNNING",
+     "COMPLETE"
+    ],
+    "test_id": "a433125a-0b2b-45e8-a17e-5d99220aeb64",
+    "versions": {
+     "controller-1": "old",
+     "controller-2": "new",
+     "controller-3": "new",
+     "controller-4": "new"
+    },
+    "window": [
+     "2026-12-12T14:42:55.759+00:00",
+     "2026-12-12T14:43:30.936+00:00"
+    ],
+    "worker_slots_taken": {
+     "1": {
+      "build": "new",
+      "generation": 2,
+      "holder": "controller-2",
+      "seconds_after_raise": 1.1
+     },
+     "2": {
+      "build": "new",
+      "generation": 3,
+      "holder": "controller-4",
+      "seconds_after_raise": 5.4
+     }
+    }
+   },
+   "step4": {
+    "adopted_seconds": 2.7,
+    "adopting_generations": [
+     1,
+     2
+    ],
+    "controller_1": {
+     "build": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     },
+     "image_is_new": true,
+     "instance": "controller-1/3f024fac-d10b-4a10-a6bc-392158b9d155",
+     "old_log": "controller-1.main-de1609661.log",
+     "ready_seconds": 1.5,
+     "recreated_at": 1797086613.947,
+     "service": "controller-1"
+    },
+    "failover_generations": [
+     2
+    ],
+    "failovers": 1,
+    "final_status": "COMPLETE",
+    "generator_1_epoch": {
+     "generation": 2,
+     "owner": "controller-3/0b748598-7e42-4ae0-a41b-8fddcbb272e6/2d1c26d6ca8649d3/12"
+    },
+    "long_run_sources_lost": [],
+    "new_generation": 2,
+    "new_holder": "controller-3",
+    "new_holder_on_new_image": true,
+    "new_owner": "controller-3/0b748598-7e42-4ae0-a41b-8fddcbb272e6/2d1c26d6ca8649d3/12",
+    "old_primary_pg_errors_during_shutdown": [],
+    "runs_once": {
+     "running_episodes": 1,
+     "slot0_generations_while_running": [
+      1,
+      2
+     ],
+     "started_at": "2026-12-12 14:42:06.921705+00",
+     "statuses": [
+      "QUEUED",
+      "RUNNING",
+      "COMPLETE"
+     ]
+    },
+    "term": {
+     "stop_seconds": 0.29,
+     "utc": "2026-12-12T14:43:31.429+00:00",
+     "verified": true
+    }
+   },
+   "step5": {
+    "all_new_row_writes": {
+     "1": {
+      "allowed_primary_writes": [
+       {
+        "change": "QUEUED/unbound -> QUEUED/granted",
+        "owner": "controller-1",
+        "primary_generation": 2,
+        "rule": "grant",
+        "sql": "UPDATE tests SET placement_state = 'granted', intended_slot = $1, grant_slot = $2, grant_owner_id = $3, grant_generation = $4, grant_id = $5, reserved_vusers = $6, start_authorization_json = $7, start",
+        "tx_start": "14:47:56",
+        "utc": "14:47:56",
+        "writer": "controller-3"
+       }
+      ],
+      "owner_writes": 30,
+      "problems": [],
+      "violations": []
+     },
+     "2": {
+      "allowed_primary_writes": [
+       {
+        "change": "QUEUED/unbound -> QUEUED/granted",
+        "owner": "controller-2",
+        "primary_generation": 2,
+        "rule": "grant",
+        "sql": "UPDATE tests SET placement_state = 'granted', intended_slot = $1, grant_slot = $2, grant_owner_id = $3, grant_generation = $4, grant_id = $5, reserved_vusers = $6, start_authorization_json = $7, start",
+        "tx_start": "14:47:56",
+        "utc": "14:47:57",
+        "writer": "controller-3"
+       }
+      ],
+      "owner_writes": 30,
+      "problems": [],
+      "violations": []
+     }
+    },
+    "archive_csv_http": 200,
+    "audit_failures": {
+     "counted": 0,
+     "last_error": "",
+     "log_lines": [],
+     "logged": 0
+    },
+    "builds": {
+     "controller-1": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-2": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-3": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     },
+     "controller-4": {
+      "build_time": "",
+      "commit": "69b1f52",
+      "revision": "",
+      "version": "halab"
+     }
+    },
+    "generators": [
+     {
+      "old_log": "generator-1.main-de1609661.log",
+      "ready_seconds": 0.6,
+      "service": "generator-1",
+      "stop_seconds": 0.23
+     },
+     {
+      "old_log": "generator-2.main-de1609661.log",
+      "ready_seconds": 0.5,
+      "service": "generator-2",
+      "stop_seconds": 0.21
+     },
+     {
+      "old_log": "generator-3.main-de1609661.log",
+      "ready_seconds": 0.4,
+      "service": "generator-3",
+      "stop_seconds": 0.17
+     },
+     {
+      "old_log": "generator-4.main-de1609661.log",
+      "ready_seconds": 0.4,
+      "service": "generator-4",
+      "stop_seconds": 0.2
+     }
+    ],
+    "open_runs_before": 0,
+    "pinned_runs": {
+     "1": {
+      "status": "COMPLETE",
+      "test_id": "058f4e48-e721-45af-a061-cd7cb40f483c"
+     },
+     "2": {
+      "status": "COMPLETE",
+      "test_id": "a0487323-c976-47d8-a4a5-5946efd4f923"
+     }
+    },
+    "row_audit_ddl": [
+     {
+      "cancelled_earlier": [],
+      "error": "",
+      "utc": "2026-12-12T14:47:56.758+00:00",
+      "what": "install"
+     }
+    ],
+    "row_audit_removal": [
+     {
+      "cancelled_earlier": [],
+      "error": "",
+      "utc": "2026-12-12T14:48:30.557+00:00",
+      "what": "remove"
+     },
+     {
+      "left": "",
+      "utc": "2026-12-12T14:48:30.597+00:00"
+     }
+    ],
+    "scale_state_before": {
+     "desired_slots": 1,
+     "draining_slots": [],
+     "http": 200,
+     "manual_drain_slots": [],
+     "retired_slots": [],
+     "worker_instances": []
+    },
+    "slot_holders": {
+     "0": "controller-3",
+     "1": "controller-1",
+     "2": "controller-2"
+    },
+    "standbys": [
+     "controller-4"
+    ]
+   }
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "U1",
+ "seed": 20261127,
+ "started_utc": "2026-12-12T14:41:39.534+00:00",
+ "t0": 1797086524.4369652,
+ "test_id": "a6eea9f9-9be7-4f0a-9dfc-69bed92ef8c9",
+ "title": "Mixed-version rolling upgrade from main (de1609661): old primary leads through migrations 117/118, worker slots under the old primary (procedure violated, then drained), handoff to the new build, generators, three slots, old-image rollback probe",
+ "tooling_commit": "3ff769bd5",
+ "tooling_dirty": false,
+ "tooling_sha256": "ca33dded542b2230"
+}

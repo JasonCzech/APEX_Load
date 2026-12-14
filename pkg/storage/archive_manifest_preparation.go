@@ -21,6 +21,22 @@ func (s *SQLiteStore) PrepareArchiveFinalizationManifestIfToken(testID, intentTo
 	return s.updateArchiveFinalizationRecordIfToken(testID, intentToken, record, &manifest)
 }
 
+// PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld is
+// PrepareArchiveFinalizationManifestIfToken fenced like the job's other writes
+// (SO-31): the caller holds leaseName as leaseOwner and that slot owns the job.
+// held is false when either fence refuses; then nothing is written.
+func (s *SQLiteStore) PrepareArchiveFinalizationManifestIfTokenAndLeaseHeld(testID, intentToken string, record *RunArchiveRecord, manifest, leaseName, leaseOwner string) (held bool, updated bool, err error) {
+	if err := validatePreparedArchiveManifest(testID, record, manifest); err != nil {
+		return false, false, err
+	}
+	leaseName = strings.TrimSpace(leaseName)
+	leaseOwner = strings.TrimSpace(leaseOwner)
+	if leaseName == "" || leaseOwner == "" {
+		return false, false, errors.New("execution lease and owner are required")
+	}
+	return s.updateArchiveFinalizationRecordIfTokenAndLease(testID, intentToken, record, &manifest, leaseName, leaseOwner)
+}
+
 // validatePreparedArchiveManifest checks that prepared bytes are bounded, name
 // the run and are the exact bytes the record's trust anchor describes.
 func validatePreparedArchiveManifest(testID string, record *RunArchiveRecord, manifest string) error {

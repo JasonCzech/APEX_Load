@@ -20,7 +20,7 @@ when upgrading from a tokenless release.
 | ephemeral-storage limits + bounded emptyDirs (no DiskPressure evictions) | deployment/statefulset |
 | PDBs for controller and generators | `pdb.yaml` |
 | Fail-closed production posture (`APEXLOAD_ENV=production`) | deployment/statefulset env |
-| Multi-controller HA (`../onprem-ha`) and horizontal scale-out (`../onprem-scaleout`) | `slot-controller-endpoints.yaml`, `slot-generators.yaml`, `peer-secret.example.yaml` |
+| Multi-controller HA (`../onprem-ha`) and horizontal scale-out (`../onprem-scaleout`) | `slot-controller-endpoints.yaml`, `slot-generators.yaml`, `peer-secret.example.yaml`, `peer-tls-secret.example.yaml` (peer TLS Secret `apexload-controller-peer-tls`) |
 
 ## Deployment order
 
@@ -58,7 +58,8 @@ when upgrading from a tokenless release.
    apply that file. The HA overlay creates
    a selectorless leader-only Service and a generation-fenced EndpointSlice for
    CI mutations; authentication and read traffic remain available across all
-   ready replicas. For fixed-size horizontal scale-out (`deployments/k8s/onprem-scaleout`),
+   ready replicas. For fixed-size horizontal scale-out (`deployments/k8s/onprem-scaleout`; see
+   [its README](../onprem-scaleout/README.md)),
    the overlay defaults `APEXLOAD_CONTROLLER_MAX_SLOTS="2"` (matching 3 controller
    replicas: slots 0 and 1 plus 1 warm standby) with `StatefulSet/apexload-generator-slot-1`
    at `replicas: 2` (`slot-2`..`slot-7` ship pre-provisioned at `0` replicas so

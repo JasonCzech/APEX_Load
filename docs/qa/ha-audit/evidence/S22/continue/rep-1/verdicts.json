@@ -21,13 +21,13 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.166,
-    "docker_api_p50": 0.049,
-    "docker_api_p95": 0.101,
+    "docker_api_max": 0.119,
+    "docker_api_p50": 0.044,
+    "docker_api_p95": 0.082,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 49,
+    "ticks": 59,
     "worst_clock_offset": 0.006
    },
    "status": "PASS",
@@ -90,7 +90,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 133,
+    "probes": 169,
     "violations": 0
    },
    "status": "PASS",
@@ -111,17 +111,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 892 requests, the target received 892 (0.0%); completeness needs_review 92",
+   "detail": "archive counts 900 requests, the target received 900 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 892,
-    "completeness_score": "92",
-    "completeness_status": "needs_review",
+    "archive_requests": 900,
+    "completeness_score": "100",
+    "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.3229502999999996",
+    "p95_ms": "0.5837506499999998",
     "reports_counted": 1,
-    "target_requests": 892
+    "target_requests": 900
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -189,10 +189,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.2,
+    "convergence_seconds": 0.1,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 4.0
+    "quiet_seconds_watched": 5.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -201,7 +201,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 9
+    "demand_samples": 11
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -210,7 +210,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 89,
+    "slot_lease_samples": 115,
     "slots_observed": [
      0,
      1
@@ -295,16 +295,14 @@
   }
  ],
  "measurements": {
-  "baseline_rps": 18,
+  "baseline_rps": 0,
   "final_status": "COMPLETE",
-  "min_ratio": 0.667,
-  "stop_delay": -1.0,
-  "unobserved_seconds": 1.0,
-  "zero_seconds": 0
+  "stop_delay": -0.8,
+  "unobserved_seconds": 2.0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 49,
+ "samples": 59,
  "scenario": "S22"
 }

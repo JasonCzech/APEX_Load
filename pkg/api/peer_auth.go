@@ -1162,6 +1162,9 @@ func (s *Server) peerVerifyMiddleware(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
+		if !s.peerListenerRequestVerified(w, r, verifiedReq) {
+			return
+		}
 		outW := w
 		var signed *peerSignedResponseWriter
 		if peer, isPeer := verifiedPeerFromContext(verifiedReq.Context()); isPeer && peer.Nonce != "" {

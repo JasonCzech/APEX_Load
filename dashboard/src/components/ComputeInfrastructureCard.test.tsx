@@ -131,4 +131,95 @@ describe('ComputeInfrastructureCard', () => {
     })
     expect(container.querySelector('textarea')).toBeNull()
   })
+  it('keeps each Terraform target\'s execution slot when importing the manifest', async () => {
+    computeApi.createCloudConnection.mockResolvedValue({ id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', status: 'active', created_at: '', updated_at: '' })
+    computeApi.createExecutionTarget.mockResolvedValue({ id: 'apex-ecs-generators', name: 'apex-ecs-generators' })
+    await act(async () => root.render(<ComputeInfrastructureCard canManage />))
+    await flush()
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)!
+    await act(async () => button('Import Terraform Manifest').click())
+    const textarea = container.querySelector('textarea')!
+    await act(async () => {
+      const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+      proto?.set?.call(textarea, JSON.stringify({
+        cloud_connection: { id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', aws_region: 'us-east-1', status: 'active' },
+        execution_targets: [{
+          id: 'apex-ecs-generators', name: 'apex-ecs-generators', kind: 'aws_ecs_fargate', connectivity_mode: 'direct',
+          standing_owner: 'apex', burst_owner: 'apex', archive_mode: 'controller_pull', status: 'active', execution_slot: 2,
+          aws_ecs_fargate: { cluster: 'apex', warm_service: 'apex-gen', expected_task_role_arn: 'arn:aws:iam::123456789012:role/gen' },
+        }],
+      }))
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button('Import').click())
+    await flush()
+    expect(computeApi.createExecutionTarget).toHaveBeenCalledTimes(1)
+    expect(computeApi.createExecutionTarget.mock.calls[0][0]).toMatchObject({ id: 'apex-ecs-generators', execution_slot: 2, cloud_connection_id: 'apex-aws' })
+  })
+
+  it('shows the warnings each imported execution target save returns, naming the target', async () => {
+    const warning = 'Cannot verify yet that generator target(s) gen-flaky.gen.svc:9090 belong to no other controller slot.'
+    computeApi.createCloudConnection.mockResolvedValue({ id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', status: 'active', created_at: '', updated_at: '' })
+    computeApi.createExecutionTarget
+      .mockResolvedValueOnce({ id: 'gen-static-a', name: 'gen-static-a', warnings: [warning] })
+      .mockResolvedValueOnce({ id: 'gen-static-b', name: 'gen-static-b' })
+    await act(async () => root.render(<ComputeInfrastructureCard canManage />))
+    await flush()
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)!
+    await act(async () => button('Import Terraform Manifest').click())
+    const textarea = container.querySelector('textarea')!
+    const staticTarget = (id: string) => ({ id, name: id, kind: 'static', connectivity_mode: 'direct', standing_owner: 'apex', burst_owner: 'disabled', archive_mode: 'controller_pull', status: 'active', static: { targets: ['gen-flaky.gen.svc:9090'] } })
+    await act(async () => {
+      const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+      proto?.set?.call(textarea, JSON.stringify({
+        cloud_connection: { id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', aws_region: 'us-east-1', status: 'active' },
+        execution_targets: [staticTarget('gen-static-a'), staticTarget('gen-static-b')],
+      }))
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button('Import').click())
+    await flush()
+
+    expect(computeApi.createExecutionTarget).toHaveBeenCalledTimes(2)
+    const notice = container.querySelector<HTMLElement>('[data-testid="save-warnings"]')
+    expect(notice?.getAttribute('role')).toBe('status')
+    expect(notice?.textContent).toContain(`gen-static-a: ${warning}`)
+    expect(notice?.textContent).not.toContain('gen-static-b')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    await act(async () => button('Dismiss').click())
+    expect(container.querySelector('[data-testid="save-warnings"]')).toBe(notice)
+    expect(notice?.textContent).toBe('')
+  })
+
+  it('clears the warnings of an execution target save when a target test starts', async () => {
+    const warning = 'Cannot verify yet that generator target(s) gen-flaky.gen.svc:9090 belong to no other controller slot.'
+    const saved = { id: 'gen-static-a', name: 'gen-static-a', kind: 'static', connectivity_mode: 'direct', standing_owner: 'apex', burst_owner: 'disabled', archive_mode: 'controller_pull', status: 'active', static: { targets: ['gen-flaky.gen.svc:9090'] }, capabilities: {}, enrollment_token_configured: false, created_at: '', updated_at: '' }
+    computeApi.listExecutionTargets.mockResolvedValue({ execution_targets: [saved], total: 1 })
+    computeApi.updateExecutionTarget.mockResolvedValue({ ...saved, warnings: [warning] })
+    computeApi.testExecutionTarget.mockRejectedValue(new Error('target test failed'))
+    await act(async () => root.render(<ComputeInfrastructureCard canManage />))
+    await flush()
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)!
+    await act(async () => button('Import Terraform Manifest').click())
+    const textarea = container.querySelector('textarea')!
+    await act(async () => {
+      const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+      proto?.set?.call(textarea, JSON.stringify({
+        cloud_connection: { id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', aws_region: 'us-east-1', status: 'active' },
+        execution_targets: [{ ...saved, capabilities: undefined, enrollment_token_configured: undefined, created_at: undefined, updated_at: undefined }],
+      }))
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    computeApi.createCloudConnection.mockResolvedValue({ id: 'apex-aws', name: 'apex AWS', provider: 'aws', auth_mode: 'aws_ambient', status: 'active', created_at: '', updated_at: '' })
+    await act(async () => button('Import').click())
+    await flush()
+    const region = container.querySelector<HTMLElement>('[data-testid="save-warnings"]')
+    expect(computeApi.updateExecutionTarget).toHaveBeenCalledTimes(1)
+    expect(region?.textContent).toContain(`gen-static-a: ${warning}`)
+
+    await act(async () => button('Test').click())
+    await flush()
+    expect(computeApi.testExecutionTarget).toHaveBeenCalledWith('gen-static-a')
+    expect(region?.textContent).toBe('')
+  })
 })

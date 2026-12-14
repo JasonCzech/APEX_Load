@@ -45853,6 +45853,7 @@ export interface operations {
             }) | null;
             "status": string;
             "updated_at": string;
+            "warnings"?: Array<string>;
           };
         };
       };
@@ -46018,7 +46019,55 @@ export interface operations {
     responses: {
       "201": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "allocation"?: ({
+              "cpu_limit"?: string;
+              "cpu_request"?: string;
+              "memory_limit"?: string;
+              "memory_request"?: string;
+              "node_pool"?: string;
+              "node_pool_label"?: string;
+              "node_selector"?: Record<string, string>;
+              "tolerations"?: Array<{
+                "effect"?: string;
+                "key"?: string;
+                "operator"?: string;
+                "value"?: string;
+              }>;
+              "zone"?: string;
+            }) | null;
+            "capacity_admission"?: string;
+            "cloud_provider": string;
+            "cluster_id"?: string;
+            "created_at": string;
+            "description"?: string;
+            "desired_size"?: number;
+            "domain_id"?: string;
+            "execution_slot": number;
+            "execution_target_id"?: string;
+            "id": string;
+            "idle_grace_seconds"?: number;
+            "lifecycle_mode"?: string;
+            "max_size"?: number;
+            "members"?: Array<({
+              "generator_id": string;
+              "id": string;
+              "joined_at": string;
+              "pool_id": string;
+              "status": string;
+              "target": string;
+            }) | null>;
+            "min_size"?: number;
+            "name": string;
+            "readiness_timeout_seconds"?: number;
+            "region"?: string;
+            "runtime_profile_id"?: string;
+            "status": string;
+            "tags"?: Record<string, string>;
+            "updated_at": string;
+            "warm_floor"?: number;
+            "warnings"?: Array<string>;
+          };
         };
       };
       "400": {
@@ -73351,14 +73400,21 @@ export interface operations {
       "200": {
         content: {
           "application/json": ({
+            "configured_max_slots"?: number;
+            "deployed_max_slots"?: number;
             "desired_replicas": number;
             "desired_slots": number;
             "draining_slots": Array<number>;
             "held_desired_replicas": number;
+            "hold_frozen_reason"?: string;
+            "hold_reason_authoritative": boolean;
+            "hold_reason_observed_at"?: (string) | null;
             "last_scale_in_at"?: (string) | null;
             "last_scale_out_at"?: (string) | null;
             "manual_drain_slots": Array<number>;
             "max_slots": number;
+            "max_slots_clamped"?: boolean;
+            "pod_list_error"?: string;
             "retired_slots": Array<number>;
             "retiring_instance_id"?: string;
             "standbys": number;
@@ -140798,14 +140854,21 @@ export interface operations {
             "generated_at": string;
             "scale_out_enabled": boolean;
             "scale_state"?: ({
+              "configured_max_slots"?: number;
+              "deployed_max_slots"?: number;
               "desired_replicas": number;
               "desired_slots": number;
               "draining_slots": Array<number>;
               "held_desired_replicas": number;
+              "hold_frozen_reason"?: string;
+              "hold_reason_authoritative": boolean;
+              "hold_reason_observed_at"?: (string) | null;
               "last_scale_in_at"?: (string) | null;
               "last_scale_out_at"?: (string) | null;
               "manual_drain_slots": Array<number>;
               "max_slots": number;
+              "max_slots_clamped"?: boolean;
+              "pod_list_error"?: string;
               "retired_slots": Array<number>;
               "retiring_instance_id"?: string;
               "standbys": number;
@@ -149577,7 +149640,7 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": ({
+          "application/json": {
             "cordoned"?: boolean;
             "created_at": string;
             "fleet_pool_id"?: (string) | null;
@@ -149588,7 +149651,8 @@ export interface operations {
             "tags"?: Record<string, string>;
             "target"?: string;
             "updated_at": string;
-          }) | null;
+            "warnings"?: Array<string>;
+          };
         };
       };
       "400": {
@@ -202360,14 +202424,21 @@ export interface operations {
       "200": {
         content: {
           "application/json": ({
+            "configured_max_slots"?: number;
+            "deployed_max_slots"?: number;
             "desired_replicas": number;
             "desired_slots": number;
             "draining_slots": Array<number>;
             "held_desired_replicas": number;
+            "hold_frozen_reason"?: string;
+            "hold_reason_authoritative": boolean;
+            "hold_reason_observed_at"?: (string) | null;
             "last_scale_in_at"?: (string) | null;
             "last_scale_out_at"?: (string) | null;
             "manual_drain_slots": Array<number>;
             "max_slots": number;
+            "max_slots_clamped"?: boolean;
+            "pod_list_error"?: string;
             "retired_slots": Array<number>;
             "retiring_instance_id"?: string;
             "standbys": number;
@@ -247105,6 +247176,7 @@ export interface operations {
             }) | null;
             "status": string;
             "updated_at": string;
+            "warnings"?: Array<string>;
           };
         };
       };
@@ -247199,7 +247271,55 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "allocation"?: ({
+              "cpu_limit"?: string;
+              "cpu_request"?: string;
+              "memory_limit"?: string;
+              "memory_request"?: string;
+              "node_pool"?: string;
+              "node_pool_label"?: string;
+              "node_selector"?: Record<string, string>;
+              "tolerations"?: Array<{
+                "effect"?: string;
+                "key"?: string;
+                "operator"?: string;
+                "value"?: string;
+              }>;
+              "zone"?: string;
+            }) | null;
+            "capacity_admission"?: string;
+            "cloud_provider": string;
+            "cluster_id"?: string;
+            "created_at": string;
+            "description"?: string;
+            "desired_size"?: number;
+            "domain_id"?: string;
+            "execution_slot": number;
+            "execution_target_id"?: string;
+            "id": string;
+            "idle_grace_seconds"?: number;
+            "lifecycle_mode"?: string;
+            "max_size"?: number;
+            "members"?: Array<({
+              "generator_id": string;
+              "id": string;
+              "joined_at": string;
+              "pool_id": string;
+              "status": string;
+              "target": string;
+            }) | null>;
+            "min_size"?: number;
+            "name": string;
+            "readiness_timeout_seconds"?: number;
+            "region"?: string;
+            "runtime_profile_id"?: string;
+            "status": string;
+            "tags"?: Record<string, string>;
+            "updated_at": string;
+            "warm_floor"?: number;
+            "warnings"?: Array<string>;
+          };
         };
       };
       "400": {

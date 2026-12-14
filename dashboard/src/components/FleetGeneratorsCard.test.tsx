@@ -239,6 +239,41 @@ describe('FleetGeneratorsCard', () => {
     })
   })
 
+  it('shows the warnings a successful metadata save returns until another action starts', async () => {
+    const warning = 'Cannot verify yet that generator target(s) gen-flaky.gen.svc:9090 belong to no other controller slot.'
+    fleetApiMock.listGeneratorMetadata.mockResolvedValue({ generators: [meta({ tags: { jvm: '11' } })], count: 1 })
+    fleetApiMock.patchGeneratorMetadata.mockResolvedValue({ ...meta({ tags: { jvm: '17' } }), warnings: [warning] })
+    fleetApiMock.cordonGenerator.mockRejectedValue(new ApiError('cordon refused', 409))
+    await act(async () => root.render(<FleetGeneratorsCard canManage />))
+    await flush()
+    const region = container.querySelector<HTMLElement>('[data-testid="save-warnings"]')
+    expect(region?.getAttribute('role')).toBe('status')
+    expect(region?.textContent).toBe('')
+
+    const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Edit')
+    await act(async () => edit?.click())
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, 'jvm=17')
+      textarea?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Save')
+    await act(async () => save?.click())
+    await flush()
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(container.querySelector('[data-testid="save-warnings"]')).toBe(region)
+    expect(region?.textContent).toContain(warning)
+
+    // A cordon (here refused) replaces the save's warnings with its own outcome.
+    const cordon = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cordon')
+    await act(async () => cordon?.click())
+    await flush()
+    expect(fleetApiMock.cordonGenerator).toHaveBeenCalledWith('gen-1')
+    expect(container.textContent).toContain('cordon refused')
+    expect(region?.textContent).toBe('')
+  })
+
   it('patches only fields changed in a stale edit snapshot', async () => {
     fleetApiMock.listGeneratorMetadata.mockResolvedValue({
       generators: [meta({ target: 'gen-1:9090', region: 'us-east', cordoned: false, tags: { arch: 'amd64' } })],
