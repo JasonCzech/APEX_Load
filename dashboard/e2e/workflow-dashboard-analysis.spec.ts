@@ -411,6 +411,8 @@ test('partial archive sources remain visible beside retained measurements and te
       message: '1 of 2 known generator archive sources were not collected. Surviving measurements are partial evidence.' }] },
     verdict: { status: 'conditional_pass' },
   } }))
+  // Run results lists the archived transactions on open (66c314cb6); the controlled projection retains none.
+  await page.route(`**/api/v1/tests/${id}/archive/transactions?*`, route => route.fulfill({ json: { transactions: [], count: 0, total: 0 } }))
   await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`)
   await page.reload()
   const notice = page.getByRole('region', { name: 'Archive source coverage', exact: true })
