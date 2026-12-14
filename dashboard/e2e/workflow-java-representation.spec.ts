@@ -58,7 +58,7 @@ test('Java native panel saves and reopens paired sums with compression and missi
     expect(query).not.toHaveProperty('evidence_mode'); reads++
     return route.fulfill({ json: { current: { run_id: id, unit: 'ratio', java_http_compression: 'gzip', warnings: [], identities: ['Read object'], buckets: [{ from: '2026-10-01T00:00:00Z', to: '2026-10-01T00:00:10Z', offset_seconds: 0, count: 2, value: .5 }, { from: '2026-10-01T00:00:10Z', to: '2026-10-01T00:00:20Z', offset_seconds: 10, count: 0, value: null, reason: 'measurement_unavailable' }] }, baseline: { run_id: 'java-reference', unit: 'ratio', java_http_compression: 'gzip', warnings: [], identities: ['Read object'], buckets: [{ from: '2026-10-01T00:00:00Z', to: '2026-10-01T00:00:10Z', offset_seconds: 0, count: 7, value: 0 }, { from: '2026-10-01T00:00:10Z', to: '2026-10-01T00:00:20Z', offset_seconds: 10, count: 3, value: null, reason: 'incomplete_representation_evidence' }] }, comparable: false, warnings: [], added: [], removed: [] } })
   })
-  await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   await page.getByText('Create project analytics panel', { exact: true }).click()
   await page.getByLabel('Panel title', { exact: true }).fill('Java representation ratio')
   await page.getByRole('combobox', { name: 'Evidence population', exact: true }).selectOption('java_http_action')
@@ -112,7 +112,8 @@ test('Java baseline detail retains per-run populations and versioned evidence in
   await page.goto(`/#/report/${id}?section=comparison&comparison_id=java-snapshot&${scopeQuery(workspace)}`); await page.reload()
   await page.getByRole('button', { name: 'Read object', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: 'Read object', exact: true })
-  for (const [name, count] of [['Current', 2], ['Java baseline', 1]] as const) {
+  // Each run is named with its release (671dd4bed): "Release · Current Java run", "Release · Java baseline".
+  for (const [name, count] of [['Release · Current Java run', 2], ['Release · Java baseline', 1]] as const) {
     const evidence = drawer.getByRole('region', { name: `Java representation evidence for ${name}`, exact: true })
     await evidence.getByText('Read object', { exact: true }).click()
     await expect(evidence).toContainText(`Observed diagnostics: 1 of ${count} action executions`)
@@ -127,7 +128,7 @@ test('Java baseline detail retains per-run populations and versioned evidence in
   expect(csv).toContain('Java action population'); expect(csv).toContain('unavailable_embedded_opaque_bytes'); expect(csv).toContain('response_retained')
   await page.setViewportSize({ width: 760, height: 900 })
   await drawer.screenshot({ path: test.info().outputPath('java-baseline-detail.png'), animations: 'disabled' })
-  await drawer.getByRole('region', { name: 'Java representation evidence for Current', exact: true }).screenshot({ path: test.info().outputPath('java-baseline-current-evidence.png'), animations: 'disabled' })
+  await drawer.getByRole('region', { name: 'Java representation evidence for Release · Current Java run', exact: true }).screenshot({ path: test.info().outputPath('java-baseline-current-evidence.png'), animations: 'disabled' })
 })
 
 
