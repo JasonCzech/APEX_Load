@@ -122,6 +122,7 @@ var schemaMigrations = []schemaMigration{
 	scaleoutBackfilledQuotaResizeMigration(),
 	scaleoutSlotGuardResetMigration(),
 	scaleoutSlotGuardCostMigration(),
+	testsStopAtMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

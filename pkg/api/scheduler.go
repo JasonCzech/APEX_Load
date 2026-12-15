@@ -469,7 +469,13 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 		}
 		if err := s.runner.startTestUnlessNoUsableGenerator(testID, StartTestOptions{}, &leaseTerm); err != nil {
 			oneTimeSweep.err = errors.Join(oneTimeSweep.err, err)
-			s.runner.markScheduledStartError(testID, err.Error())
+			if errors.Is(err, errStopAtWindowExpired) {
+				if failErr := s.runner.failScheduledRunBeforeExecutionWithTerm(testID, "scheduled run expired before start: "+err.Error(), &leaseTerm); failErr != nil {
+					s.runner.markScheduledStartError(testID, err.Error())
+				}
+			} else {
+				s.runner.markScheduledStartError(testID, err.Error())
+			}
 		}
 	}
 	if !s.runner.executionLeaseTermCurrent(leaseTerm) {

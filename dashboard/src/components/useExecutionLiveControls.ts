@@ -41,8 +41,19 @@ export function useExecutionLiveControls(
   const [vuserRampEnabled, setVuserRampEnabled] = useState(false)
   const [vuserRampDuration, setVuserRampDuration] = useState('1m')
   const [durationInput, setDurationInput] = useState('')
+  const [pausedStopAtNowMs, setPausedStopAtNowMs] = useState(() => Date.now())
   const autoOpenTestId = test?.id
   const autoOpenStatus = test?.status
+  const pausedWithStopAt = autoOpenStatus === 'PAUSED' && Boolean(test?.stop_at)
+
+  useEffect(() => {
+    if (!pausedWithStopAt) return undefined
+    setPausedStopAtNowMs(Date.now())
+    const timer = window.setInterval(() => {
+      setPausedStopAtNowMs(Date.now())
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [pausedWithStopAt])
 
   useEffect(() => {
     if (!autoOpenTestId || !autoOpenStatus) return
@@ -180,8 +191,9 @@ export function useExecutionLiveControls(
       vuserGroupActions,
       vuserRampEnabled,
       vuserRampDurationInput: vuserRampDuration,
+      nowMs: pausedWithStopAt ? pausedStopAtNowMs : Date.now(),
     })
-  }, [durationInput, test, vuserGroupActions, vuserRampDuration, vuserRampEnabled, vuserTargets])
+  }, [durationInput, pausedStopAtNowMs, pausedWithStopAt, test, vuserGroupActions, vuserRampDuration, vuserRampEnabled, vuserTargets])
 
   const onToggleControls = useCallback(() => {
     setShowControls((current) => !current)

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"go/parser"
 	"go/token"
 	"os"
@@ -69,18 +70,9 @@ func remQuotaSeedRun(t *testing.T, store *SQLiteStore, id, status, grantID strin
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	rec := &TestRecord{
-		ID:          id,
-		RefKey:      "RUN-" + id,
-		ProjectID:   DefaultProjectID,
-		Name:        "Profile reservation " + id,
-		Status:      "QUEUED",
-		TotalVUsers: run.totalVUsers,
-		StartTime:   now,
-		Groups:      run.groups,
-	}
-	if err := store.SaveTest(rec); err != nil {
-		t.Fatalf("SaveTest %s: %v", id, err)
+	groupsBytes, err := json.Marshal(run.groups)
+	if err != nil {
+		t.Fatalf("marshal groups %s: %v", id, err)
 	}
 	createdAt := now.Add(-24 * time.Hour) // before the store applied 109
 	if run.runtimeWritten {
@@ -90,18 +82,35 @@ func remQuotaSeedRun(t *testing.T, store *SQLiteStore, id, status, grantID strin
 	if run.modified {
 		updatedAt = createdAt.Add(time.Minute)
 	}
-	updateTest := `UPDATE tests SET status = ?, placement_state = 'in_window', traffic_profile_json = ?, reserved_vusers = ? WHERE id = ?`
+	// Seed directly with the columns present at migration 117 so later
+	// migrations that add columns to tests do not break pre-118 fixtures.
+	insertTest := `INSERT INTO tests (id, ref_key, project_id, name, status, total_vusers, start_time, groups_json, placement_state, traffic_profile_json, reserved_vusers)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_window', ?, ?)`
 	deleteReservation := `DELETE FROM test_quota_reservations WHERE test_id = ?`
 	insertReservation := `INSERT INTO test_quota_reservations (test_id, project_id, execution_slot, state, reserved_vusers, pool_id, recommended_generators_json, window_start_at, window_end_at, grant_id, created_at, updated_at)
 		VALUES (?, ?, 0, 'active', ?, '', '[]', ?, NULL, ?, ?, ?)`
 	if store.db.dialect == storeDialectPostgres {
-		updateTest = `UPDATE tests SET status = $1, placement_state = 'in_window', traffic_profile_json = $2, reserved_vusers = $3 WHERE id = $4`
+		insertTest = `INSERT INTO tests (id, ref_key, project_id, name, status, total_vusers, start_time, groups_json, placement_state, traffic_profile_json, reserved_vusers)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'in_window', $9, $10)`
 		deleteReservation = `DELETE FROM test_quota_reservations WHERE test_id = $1`
 		insertReservation = `INSERT INTO test_quota_reservations (test_id, project_id, execution_slot, state, reserved_vusers, pool_id, recommended_generators_json, window_start_at, window_end_at, grant_id, created_at, updated_at)
 		VALUES ($1, $2, 0, 'active', $3, '', '[]', $4, NULL, $5, $6, $7)`
 	}
-	if _, err := store.db.db.ExecContext(ctx, updateTest, status, run.profileJSON, reserved, id); err != nil {
-		t.Fatalf("mark %s in window: %v", id, err)
+	if _, err := store.db.db.ExecContext(
+		ctx,
+		insertTest,
+		id,
+		"RUN-"+id,
+		DefaultProjectID,
+		"Profile reservation "+id,
+		status,
+		run.totalVUsers,
+		now,
+		string(groupsBytes),
+		run.profileJSON,
+		reserved,
+	); err != nil {
+		t.Fatalf("insert test %s: %v", id, err)
 	}
 	if _, err := store.db.db.ExecContext(ctx, deleteReservation, id); err != nil {
 		t.Fatalf("clear reservation %s: %v", id, err)

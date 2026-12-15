@@ -736,13 +736,28 @@ func trafficProfileCapacityVUsers(profile *TrafficProfile, groups []TestGroup, d
 	if profile.RuntimeTarget != "vusers" {
 		return peak
 	}
+	maxOffsetMS := int64(-1)
+	if duration > 0 && strings.TrimSpace(profile.TargetDuration) != "" {
+		if parsedTargetDur, err := time.ParseDuration(strings.TrimSpace(profile.TargetDuration)); err == nil && parsedTargetDur > 0 && duration < parsedTargetDur {
+			maxOffsetMS = duration.Milliseconds()
+		}
+	}
 	managed := make(map[string]struct{}, len(profile.Mappings))
 	profilePeak := 0
 	for _, mapping := range profile.Mappings {
 		managed[normalizeEffectiveGroupName(mapping.GroupName)] = struct{}{}
 		mappingPeak := mapping.PeakTarget
-		for _, point := range mapping.Points {
-			mappingPeak = math.Max(mappingPeak, point.Target)
+		if maxOffsetMS >= 0 {
+			mappingPeak = 0
+			for _, point := range mapping.Points {
+				if point.OffsetMS <= maxOffsetMS {
+					mappingPeak = math.Max(mappingPeak, point.Target)
+				}
+			}
+		} else {
+			for _, point := range mapping.Points {
+				mappingPeak = math.Max(mappingPeak, point.Target)
+			}
 		}
 		profilePeak = saturatingAddNonNegative(profilePeak, int(mappingPeak))
 	}

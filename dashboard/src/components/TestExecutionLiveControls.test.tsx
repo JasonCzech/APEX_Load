@@ -331,6 +331,57 @@ describe('TestExecutionLiveControls', () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Checkout VUser target value"]')?.max).toBe('1000000')
   })
 
+  it('disables live duration adjustment while keeping VUser scaling enabled when stop_at is active', async () => {
+    await act(async () => {
+      root.render(
+        <TestExecutionLiveControls
+          showControls
+          onToggleControls={vi.fn()}
+          test={{ ...buildRunningTest(), stop_at: '2026-05-12T20:30:00Z' }}
+          vuserTargets={{ Checkout: 20 }}
+          onVuserTargetChange={vi.fn()}
+          vuserGroupActions={{ Checkout: 'run' }}
+          onVuserGroupActionChange={vi.fn()}
+          vuserRampEnabled={false}
+          onVuserRampEnabledChange={vi.fn()}
+          vuserRampDuration="1m"
+          onVuserRampDurationChange={vi.fn()}
+          onScaleVUsers={vi.fn()}
+          onPauseAllVUsers={vi.fn()}
+          durationInput="15m"
+          onDurationInputChange={vi.fn()}
+          onAdjustDuration={vi.fn()}
+          isRunning
+          isPaused={false}
+          isStopping={false}
+          onPause={vi.fn()}
+          onResume={vi.fn()}
+          onStop={vi.fn()}
+          onAbort={vi.fn()}
+          liveControlPreview={{
+            points: [],
+            currentTotal: 12,
+            projectedTotal: 20,
+            remainingSeconds: 600,
+            projectedDurationSeconds: 600,
+            vuserTransitionSeconds: 0,
+            isGradualVuserChange: false,
+            hasActiveVuserRamp: false,
+            hasPendingChanges: true,
+          }}
+          controlFeedback=""
+          groupColors={['#00a3ff']}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Stop time override — vacates by')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Checkout VUser target value"]')?.disabled).toBe(false)
+    const durationRow = container.querySelector('.duration-control-row')!
+    expect(durationRow.querySelector<HTMLInputElement>('input')?.disabled).toBe(true)
+    expect(durationRow.querySelector<HTMLButtonElement>('button.btn-primary')?.disabled).toBe(true)
+  })
+
   function toolbarButtonByText(label: string) {
     return Array.from(container.querySelectorAll('.run-actions-inline button')).find(button => button.textContent === label)
   }

@@ -135,6 +135,9 @@ func applyRuntimeAdjustmentRequest(test *ManagedTest, req RuntimeAdjustmentReque
 				return nil, nil, fmt.Errorf("group %q is stopping and cannot be adjusted", group.Name)
 			}
 			if strings.TrimSpace(change.TargetDuration) != "" {
+				if test.StopAt != nil && !test.StopAt.IsZero() {
+					return nil, nil, fmt.Errorf("test duration is pinned to stop_at (%s) and cannot be adjusted", test.StopAt.UTC().Format(time.RFC3339))
+				}
 				parsed, err := time.ParseDuration(change.TargetDuration)
 				if err != nil || parsed <= 0 {
 					return nil, nil, fmt.Errorf("group %q target_duration must be a positive duration", group.Name)

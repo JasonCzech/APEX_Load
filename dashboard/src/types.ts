@@ -712,6 +712,7 @@ export interface RunArchiveProvenance {
   requested_at?: string
   started_at?: string
   scheduled_start_at?: string
+  stop_at?: string
   scenario_mode?: ScenarioMode
   script_shakeout?: boolean
   resource_baseline?: boolean
@@ -861,6 +862,7 @@ export interface TestSummary {
   start_delay?: string
   created_at: string
   scheduled_start_at?: string
+  stop_at?: string
   pending_since?: string
   pending_reason?: string
   queue_position?: number
@@ -1170,6 +1172,7 @@ export interface TestRunManifestIdentity {
   folder_id?: string | null
   created_at?: string
   scheduled_start_at?: string
+  stop_at?: string
   started_at?: string
   ended_at?: string
   created_by_subject?: string

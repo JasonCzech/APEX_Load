@@ -35,6 +35,7 @@ import TestExecutionCharts, { type GraphCursorState, type GraphGroupTabId, type 
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import { executionChartMaxMinutesForSchedule, type ExecutionChartTimeRange, type ExecutionChartZoomAnchor } from './testExecutionChartZoomModel'
 import { buildQueuedScenarioPreview } from './testExecutionScenarioModel'
+import { computeStopAtLoadRemainingSeconds } from './testExecutionLiveControlModel'
 import { mapArchiveSummarySamples } from './testExecutionArchiveChartModel'
 import { JOURNEY_RATE_WINDOW, mapExecutionMetricToHistoryPoint, RECENT_AVERAGE_LABEL, RECENT_AVERAGE_WINDOW, recentGroupJourneyRates, recentMetricAverages, type RecentMetricAverages } from './testExecutionMetricsModel'
 import { useExecutionArchiveSummaryHistory } from './useExecutionArchiveSummaryHistory'
@@ -287,16 +288,22 @@ function formatTimeValue(value?: string) {
   return Number.isNaN(parsed) ? value : new Date(parsed).toLocaleTimeString()
 }
 
-function computeRemainingSeconds(test: TestSummary, status: TestStatus) {
+function computeRemainingSeconds(test: TestSummary, status: TestStatus, nowMs = Date.now()) {
   if (status === 'STOPPING' || status === 'ABORTED' || status === 'COMPLETE' || status === 'FAILED') {
     return 0
   }
+  const stopAtRemainingSeconds = computeStopAtLoadRemainingSeconds({ ...test, status }, nowMs)
   const durationSeconds = parseDurationToSeconds(test.duration)
-  if (durationSeconds <= 0) return 0
-  // Paused time does not count: the engine makes it up after a resume.
-  const elapsedSeconds = runActiveSeconds(test)
-  if (elapsedSeconds === undefined) return durationSeconds
-  return Math.max(durationSeconds - Math.floor(elapsedSeconds), 0)
+  if (durationSeconds <= 0) return stopAtRemainingSeconds ?? 0
+  // Paused time does not count: the engine makes it up after a resume,
+  // unless an outer wall-clock stop_at cutoff bounds the run sooner.
+  const elapsedSeconds = runActiveSeconds(test, nowMs)
+  const durationRemaining = elapsedSeconds === undefined
+    ? durationSeconds
+    : Math.max(durationSeconds - Math.floor(elapsedSeconds), 0)
+  return stopAtRemainingSeconds === undefined
+    ? durationRemaining
+    : Math.min(durationRemaining, stopAtRemainingSeconds)
 }
 
 function isHistoricalRunStatus(status: TestStatus | string | undefined) {
@@ -1302,8 +1309,18 @@ export default function CommandCenterPrototype({
       : buildQueuedScenarioPreview(displayTest).totalSeconds,
     [displayTest],
   )
+  const pausedWithStopAt = liveMode && runStatus === 'PAUSED' && Boolean(displayTest.stop_at)
+  const [pausedStopAtClockMs, setPausedStopAtClockMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!pausedWithStopAt) return undefined
+    setPausedStopAtClockMs(Date.now())
+    const timer = window.setInterval(() => {
+      setPausedStopAtClockMs(Date.now())
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [pausedWithStopAt])
   const remainingSeconds = liveMode
-    ? computeRemainingSeconds(displayTest, runStatus)
+    ? computeRemainingSeconds(displayTest, runStatus, pausedWithStopAt ? pausedStopAtClockMs : Date.now())
     : 0
   const historicalRun = liveMode && isHistoricalRunStatus(runStatus)
   const allGraphWallGroupsVisible = groups.length === 0 || graphWallGroups.length === groups.length

@@ -17,6 +17,7 @@ import {
   buildRuntimeSettingsForRun,
   CLEARABLE_RUNTIME_SECTIONS,
   cloneRuntimeSettingsForRun,
+  computeStopAtRunTiming,
   errorHandlingSectionIsPinned,
   errorHandlingSurvivesBooleanClear,
   formatGroupPlacement,
@@ -38,6 +39,7 @@ import {
   setRuntimeBrowser,
   stagedGroupPeakVUsers,
   stampClearedRuntimeSections,
+  suggestInitialStopAtLocal,
   type ClearableRuntimeSection,
   type GroupRunOverride,
 } from './newTestRunModel'
@@ -1598,5 +1600,218 @@ describe('run payload keeps partial semantics for partial edits', () => {
     const untouchedGroup = buildGroupsForRunPayload(untouched, { [groupOverrideKey(untouched.scripts[0])]: { vusers: 3 } })?.[0]
     expect(untouchedGroup?.iterations).toBe(5)
     expect(untouchedGroup?.runtime_settings).toBeUndefined()
+  })
+})
+
+describe('stop-at run timing model', () => {
+  it('subtracts start delay, resource baseline, and max group ramp-down so the entire run vacates by stop_at', () => {
+    const scenario = scenarioFixture()
+    const referenceNowMs = new Date(2027, 4, 12, 20, 0, 0).getTime()
+    // 20:30 local -> 30m total window.
+    // start_delay: 1m, resource_baseline: 5m pre + 5m post, max ramp_down: 2m -> overhead = 13m -> active = 17m (1020s).
+    const groups = [
+      { ...scenario.scripts[0], ramp_down: '2m' },
+      { ...scenario.scripts[1], ramp_down: '30s' },
+    ]
+    const stopAtLocal = '2027-05-12T20:30'
+    const timing = computeStopAtRunTiming({
+      stopAtLocal,
+      referenceNowMs,
+      terminationMode: 'duration',
+      groups,
+      startDelay: '1m',
+      resourceBaseline: true,
+    })
+    expect(timing.valid).toBe(true)
+    expect(timing.preOverheadSeconds).toBe(360)
+    expect(timing.maxRampDownSeconds).toBe(120)
+    expect(timing.postBaselineSeconds).toBe(300)
+    expect(timing.postOverheadSeconds).toBe(420)
+    expect(timing.activeSeconds).toBe(1020)
+    expect(timing.activeDurationStr).toBe('17m')
+    expect(Date.parse(timing.loadCutoffISO)).toBe(timing.stopAtMs - 420_000)
+  })
+
+  it('rejects past stop times, overhead-exhausted windows, and active windows shorter than start_offset', () => {
+    const scenario = scenarioFixture()
+    const referenceNowMs = new Date(2027, 4, 12, 20, 0, 0).getTime()
+
+    const empty = computeStopAtRunTiming({
+      stopAtLocal: '',
+      referenceNowMs,
+      groups: scenario.scripts,
+      resourceBaseline: false,
+    })
+    expect(empty.valid).toBe(false)
+    expect(empty.error).toContain('Choose a stop time')
+
+    const past = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T19:59',
+      referenceNowMs,
+      groups: scenario.scripts,
+      resourceBaseline: false,
+    })
+    expect(past.valid).toBe(false)
+    expect(past.error).toContain('already passed')
+
+    const beforeScheduled = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T20:20',
+      scheduledStartLocal: '2027-05-12T20:30',
+      referenceNowMs,
+      groups: scenario.scripts,
+      resourceBaseline: false,
+    })
+    expect(beforeScheduled.valid).toBe(false)
+    expect(beforeScheduled.error).toContain('after the scheduled start time')
+
+    const exhaustedByBaseline = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T20:08',
+      referenceNowMs,
+      groups: [{ ...scenario.scripts[0], ramp_down: '1m' }],
+      resourceBaseline: true, // 5m pre + 5m post + 1m ramp_down = 11m > 8m
+    })
+    expect(exhaustedByBaseline.valid).toBe(false)
+    expect(exhaustedByBaseline.error).toContain('11m')
+
+    const shorterThanStartOffset = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T20:05',
+      referenceNowMs,
+      terminationMode: 'duration',
+      groups: [{ ...scenario.scripts[0], ramp_down: '0s', start_offset: '10m' }],
+      resourceBaseline: false,
+    })
+    expect(shorterThanStartOffset.valid).toBe(false)
+    expect(shorterThanStartOffset.error).toContain('group start offset')
+
+    // Iteration mode allows start_offset longer than active window cap without rejecting as a duration deadline error.
+    const iterationWithOffset = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T20:05',
+      referenceNowMs,
+      terminationMode: 'iterations',
+      groups: [{ ...scenario.scripts[0], ramp_down: '0s', start_offset: '10m' }],
+      resourceBaseline: false,
+    })
+    expect(iterationWithOffset.valid).toBe(true)
+
+    // Traffic profile duration upper-bound check and anchorStartISO override (for 15m reserve window).
+    const exceedsProfile = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T20:30',
+      referenceNowMs,
+      terminationMode: 'duration',
+      groups: [{ ...scenario.scripts[0], ramp_down: '0s' }],
+      resourceBaseline: false,
+      trafficProfile: {
+        version: 1,
+        source: { kind: 'file', file: { filename: 'traffic.csv', timestamp_column: 'time', value_columns: ['vusers'] } },
+        value_semantics: 'vusers',
+        runtime_target: 'vusers',
+        interpolation: 'step',
+        source_duration: '10m',
+        target_duration: '10m',
+        refreshed_at: '2027-05-12T20:00:00Z',
+        mappings: [],
+      },
+    })
+    expect(exceedsProfile.valid).toBe(false)
+    expect(exceedsProfile.error).toContain('exceeds the 10m traffic profile duration')
+
+    const reserveAnchorInvalid = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T20:10',
+      referenceNowMs,
+      anchorStartISO: new Date(2027, 4, 12, 20, 15, 0).toISOString(),
+      terminationMode: 'duration',
+      groups: [{ ...scenario.scripts[0], ramp_down: '0s' }],
+      resourceBaseline: false,
+    })
+    expect(reserveAnchorInvalid.valid).toBe(false)
+
+    // Sub-second overflow past traffic_profile.target_duration must reject in UI just like backend (never floor away 800ms).
+    const subSecondProfileOverflow = computeStopAtRunTiming({
+      stopAtLocal: '2027-05-12T20:11',
+      referenceNowMs: new Date(2027, 4, 12, 20, 0, 59, 200).getTime(),
+      terminationMode: 'duration',
+      groups: [{ ...scenario.scripts[0], ramp_down: '0s' }],
+      resourceBaseline: false,
+      trafficProfile: {
+        version: 1,
+        source: { kind: 'file', file: { filename: 'profile.csv', timestamp_column: 'ts', value_columns: ['vusers'] } },
+        value_semantics: 'vusers',
+        runtime_target: 'vusers',
+        interpolation: 'step',
+        source_duration: '10m',
+        target_duration: '10m',
+        refreshed_at: '2027-05-12T20:00:00Z',
+        mappings: [{ series_key: 'vusers', series_name: 'vusers', group_name: 'Browse', points: [], peak_target: 100 }],
+      },
+    })
+    expect(subSecondProfileOverflow.valid).toBe(false)
+    expect(subSecondProfileOverflow.error).toContain('600.8s')
+    expect(subSecondProfileOverflow.error).toContain('exceeds the 10m traffic profile duration')
+
+    // Sub-minute traffic_profile.target_duration suggests a valid HH:MM:SS timestamp that fits <= 30s.
+    const subMinuteRefMs = new Date(2027, 4, 12, 20, 0, 10, 200).getTime()
+    const subMinuteProfile = {
+      version: 1,
+      source: { kind: 'file' as const, file: { filename: 'profile.csv', timestamp_column: 'ts', value_columns: ['vusers'] } },
+      value_semantics: 'vusers' as const,
+      runtime_target: 'vusers' as const,
+      interpolation: 'step' as const,
+      source_duration: '30s',
+      target_duration: '30s',
+      refreshed_at: '2027-05-12T20:00:00Z',
+      mappings: [{ series_key: 'vusers', series_name: 'vusers', group_name: 'Browse', points: [], peak_target: 100 }],
+    }
+    const subMinuteSuggested = suggestInitialStopAtLocal({
+      referenceNowMs: subMinuteRefMs,
+      terminationMode: 'duration',
+      effectiveDuration: '30s',
+      groups: [{ ...scenario.scripts[0], ramp_down: '0s' }],
+      resourceBaseline: false,
+      trafficProfile: subMinuteProfile,
+    })
+    expect(subMinuteSuggested).toMatch(/T20:00:40$/)
+    const subMinuteTiming = computeStopAtRunTiming({
+      stopAtLocal: subMinuteSuggested,
+      referenceNowMs: subMinuteRefMs,
+      terminationMode: 'duration',
+      groups: [{ ...scenario.scripts[0], ramp_down: '0s' }],
+      resourceBaseline: false,
+      trafficProfile: subMinuteProfile,
+    })
+    expect(subMinuteTiming.valid).toBe(true)
+    expect(subMinuteTiming.activeSeconds).toBeLessThanOrEqual(30)
+  })
+
+  it('suggests a valid initial stop time and marks the duration/completion card overridden', () => {
+    const scenario = scenarioFixture()
+    const referenceNowMs = new Date(2027, 4, 12, 20, 0, 15).getTime()
+    const suggested = suggestInitialStopAtLocal({
+      referenceNowMs,
+      terminationMode: 'duration',
+      effectiveDuration: '10m',
+      groups: scenario.scripts,
+      resourceBaseline: true,
+    })
+    const timing = computeStopAtRunTiming({
+      stopAtLocal: suggested,
+      referenceNowMs,
+      terminationMode: 'duration',
+      groups: scenario.scripts,
+      resourceBaseline: true,
+    })
+    expect(timing.valid).toBe(true)
+    expect(timing.activeSeconds).toBeGreaterThanOrEqual(600)
+
+    const durationCards = buildRunDefaultCards(scenario, buildEmptyRunDefaultOverrides(), { stopAtSummary: 'May 12, 8:21 PM' })
+    const durationCard = durationCards.find(card => card.key === 'duration')
+    expect(durationCard?.value).toBe('Until May 12, 8:21 PM')
+    expect(durationCard?.isOverridden).toBe(true)
+
+    const iterScenario: StoredScenario = { ...scenario, termination_mode: 'iterations', duration: '' }
+    const iterCards = buildRunDefaultCards(iterScenario, buildEmptyRunDefaultOverrides(), { stopAtSummary: 'May 12, 8:30 PM' })
+    const completionCard = iterCards.find(card => card.key === 'duration')
+    expect(completionCard?.label).toBe('Completion')
+    expect(completionCard?.value).toBe('All per-user iterations (until May 12, 8:30 PM)')
+    expect(completionCard?.isOverridden).toBe(true)
   })
 })

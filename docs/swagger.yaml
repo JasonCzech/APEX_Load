@@ -18634,6 +18634,10 @@ paths:
                               type: string
                             started_by_subject:
                               type: string
+                            stop_at:
+                              type: string
+                              format: date-time
+                              nullable: true
                             stopped_by_display_name:
                               type: string
                             stopped_by_subject:
@@ -19238,6 +19242,10 @@ paths:
                               type: string
                             started_by_subject:
                               type: string
+                            stop_at:
+                              type: string
+                              format: date-time
+                              nullable: true
                             stopped_by_display_name:
                               type: string
                             stopped_by_subject:
@@ -82764,6 +82772,10 @@ paths:
                                   type: string
                                 status:
                                   type: string
+                                stop_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
                                 stopped_by_display_name:
                                   type: string
                                 stopped_by_subject:
@@ -113534,6 +113546,10 @@ paths:
                     preparation_id:
                       type: string
                   nullable: true
+                stop_at:
+                  type: string
+                  format: date-time
+                  nullable: true
                 telemetry_acceptance_policy_id:
                   type: string
                 telemetry_budget_policy_id:
@@ -115148,6 +115164,10 @@ paths:
                       type: boolean
                     start_delay:
                       type: string
+                    stop_at:
+                      type: string
+                      format: date-time
+                      nullable: true
                     telemetry_acceptance_policy_id:
                       type: string
                     telemetry_budget_policy_id:
@@ -124351,6 +124371,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -133685,6 +133709,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -143014,6 +143042,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -152355,6 +152387,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -161696,6 +161732,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -171037,6 +171077,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -180378,6 +180422,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -484312,6 +484360,10 @@ paths:
                   type: boolean
                 start_delay:
                   type: string
+                stop_at:
+                  type: string
+                  format: date-time
+                  nullable: true
                 telemetry_acceptance_policy_id:
                   type: string
                 telemetry_budget_policy_id:
@@ -507970,6 +508022,10 @@ paths:
                     type: string
                   status:
                     type: string
+                  stop_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   stopped_by_display_name:
                     type: string
                   stopped_by_subject:
@@ -532084,6 +532140,10 @@ paths:
                     type: string
                   status:
                     type: string
+                  stop_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   stopped_by_display_name:
                     type: string
                   stopped_by_subject:
@@ -542087,6 +542147,10 @@ paths:
                         type: string
                       started_by_subject:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -546032,6 +546096,10 @@ paths:
                         type: string
                       started_by_subject:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -568644,6 +568712,10 @@ paths:
                             type: string
                           started_by_subject:
                             type: string
+                          stop_at:
+                            type: string
+                            format: date-time
+                            nullable: true
                           stopped_by_display_name:
                             type: string
                           stopped_by_subject:
@@ -570599,6 +570671,10 @@ paths:
                             type: string
                           started_by_subject:
                             type: string
+                          stop_at:
+                            type: string
+                            format: date-time
+                            nullable: true
                           stopped_by_display_name:
                             type: string
                           stopped_by_subject:
@@ -617645,6 +617721,10 @@ paths:
                     type: string
                   status:
                     type: string
+                  stop_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   stopped_by_display_name:
                     type: string
                   stopped_by_subject:
@@ -641598,6 +641678,10 @@ paths:
                     type: string
                   status:
                     type: string
+                  stop_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   stopped_by_display_name:
                     type: string
                   stopped_by_subject:
@@ -674931,6 +675015,10 @@ paths:
                     type: string
                   status:
                     type: string
+                  stop_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   stopped_by_display_name:
                     type: string
                   stopped_by_subject:
@@ -678211,6 +678299,10 @@ paths:
                         type: string
                       started_by_subject:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -712241,6 +712333,10 @@ paths:
                   type: boolean
                 start_delay:
                   type: string
+                stop_at:
+                  type: string
+                  format: date-time
+                  nullable: true
                 telemetry_acceptance_policy_id:
                   type: string
                 telemetry_budget_policy_id:
@@ -723272,6 +723368,10 @@ paths:
                         type: string
                       status:
                         type: string
+                      stop_at:
+                        type: string
+                        format: date-time
+                        nullable: true
                       stopped_by_display_name:
                         type: string
                       stopped_by_subject:
@@ -725323,6 +725423,10 @@ paths:
                   type: boolean
                 start_delay:
                   type: string
+                stop_at:
+                  type: string
+                  format: date-time
+                  nullable: true
                 telemetry_acceptance_policy_id:
                   type: string
                 telemetry_budget_policy_id:

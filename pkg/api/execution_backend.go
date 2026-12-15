@@ -128,6 +128,25 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		tr.failTestBeforeRunAndLog(test, "initialize distributed rendezvous: "+err.Error())
 		return
 	}
+	tr.mu.Lock()
+	tr.setStopAtTriggeredLocked(test, false)
+	test.stopAtDurationAdjustFallback = false
+	test.stopAtContinuityDirty = false
+	if test.StopAt != nil && !test.StopAt.IsZero() {
+		if snap, stopErr := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC())); stopErr != nil {
+			tr.mu.Unlock()
+			tr.failTestBeforeRunAndLog(test, stopErr.Error())
+			return
+		} else if snap.applied && test.Duration != snap.duration {
+			if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
+				restoreManagedTestDurationSnapshotLocked(test, snap)
+				tr.mu.Unlock()
+				tr.failTestBeforeRunAndLog(test, fmt.Sprintf("persist stop_at duration before startup: %v", saveErr))
+				return
+			}
+		}
+	}
+	tr.mu.Unlock()
 	artifacts, err := newRunArtifacts(tr, test, tr.saveRunArchiveRecord)
 	if err != nil {
 		tr.failTestBeforeRunAndLog(test, fmt.Sprintf("initialize archive writer: %v", err))
@@ -220,9 +239,16 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}
 	if recorder, ok := artifacts.recorder.(interface{ SetTerminationReason(string) }); ok {
+		tr.mu.RLock()
+		stopAtCompleted := test.stopAtTriggered && test.StoppedBySubject == "" && test.autoStopTrigger == nil
+		tr.mu.RUnlock()
 		reason := "unknown"
 		if finalStatus == "COMPLETE" && gracefulStopCompleted {
-			reason = "operator_stopped"
+			if stopAtCompleted {
+				reason = "workload_completed"
+			} else {
+				reason = "operator_stopped"
+			}
 		} else if finalStatus == "COMPLETE" && err == nil {
 			reason = "workload_completed"
 		}
@@ -453,6 +479,7 @@ func buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot *ManagedTest, incl
 	provenance.RequestedAt = snapshot.CreatedAt
 	provenance.StartedAt = snapshot.StartedAt
 	provenance.ScheduledStartAt = cloneTimePtr(snapshot.ScheduledStartAt)
+	provenance.StopAt = cloneTimePtr(snapshot.StopAt)
 	provenance.ScenarioMode = snapshot.ScenarioMode
 	provenance.ScriptShakeout = snapshot.ScriptShakeout
 	provenance.ResourceBaseline = snapshot.ResourceBaseline

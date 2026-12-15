@@ -139,5 +139,5 @@ var (
 	// Migration 108 moved execution_slot and the 7 placement/grant columns
 	// into additive placementRunChangeTrackedColumns.
 	runChangeTrackedColumns = slices.Clone(baselineRunChangeTrackedColumns[:])
-	runChangeIgnoredColumns = slices.Clone(baselineRunChangeIgnoredColumns[:])
+	runChangeIgnoredColumns = append(slices.Clone(baselineRunChangeIgnoredColumns[:]), "stop_at")
 )

@@ -45,6 +45,8 @@ export interface NewTestDraft {
   /** The run's data bindings (the Inputs editor's rows); absent when there are none. */
   runDataPools?: ScenarioDataPoolBinding[]
   scheduledStartLocal: string
+  stopAtEnabled?: boolean
+  stopAtLocal?: string
   selectedTimeslotId: string
   elkConnectionId?: string
   dynatraceConnectionId?: string
@@ -68,6 +70,8 @@ const validMonitorRules = (rules: unknown) => Array.isArray(rules) && rules.leng
 function validDraft(value: unknown): value is NewTestDraft {
   if (!record(value) || value.version !== 1) return false
   if (!['projectId', 'applicationId', 'scenarioId', 'scenarioUpdatedAt', 'runName', 'releaseId', 'scheduledStartLocal', 'selectedTimeslotId', 'newReleaseName'].every(field => typeof value[field] === 'string')) return false
+  if (value.stopAtEnabled !== undefined && typeof value.stopAtEnabled !== 'boolean') return false
+  if (value.stopAtLocal !== undefined && typeof value.stopAtLocal !== 'string') return false
   if (value.elkConnectionId !== undefined && typeof value.elkConnectionId !== 'string') return false
   if (value.dynatraceConnectionId !== undefined && typeof value.dynatraceConnectionId !== 'string') return false
   if (value.analysisPolicySelections !== undefined && runPolicySelectionProblem(value.analysisPolicySelections)) return false

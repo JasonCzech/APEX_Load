@@ -811,3 +811,99 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   expect(target.count()).toBe(0)
   await testInfo.attach('group-dialog-fidelity', { body: JSON.stringify({ http: httpView, submittedWS: wsResponse.request().postDataJSON(), clear: clearResponse.request().postDataJSON() }, null, 2), contentType: 'application/json' })
 })
+
+test('New Test stop-at override validates deadlines, previews phase vacation, and persists wall-clock run stop', async ({ page, target, trackRun }, testInfo) => {
+  test.setTimeout(90_000)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = await seedScript(request, workspace, 'StopAt_HTTP', target.url)
+
+  const durationScenario = idOf(await json(await request.post('/api/v1/scenarios', {
+    data: {
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      name: 'Stop-at duration workload',
+      duration: '15m',
+      scenario_mode: 'vuser_driven',
+      groups: [{ name: 'orders', script_id: scriptId, vusers: 2, ramp_up: '2s', ramp_down: '5s' }],
+    },
+  })))
+
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`/#/new-test?${scopeQuery(workspace)}&scenarioId=${durationScenario}`)
+  await page.reload()
+  await page.getByLabel('Release', { exact: true }).selectOption(workspace.releaseId)
+
+  const toggle = page.locator('#new-test-stop-at-toggle')
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+
+  const stopAtInput = page.locator('#new-test-stop-at')
+  await expect(stopAtInput).toBeVisible()
+  await expect(page.locator('#new-test-stop-at-hint')).toContainText('Entire run vacates by')
+  const durationCard = page.locator('.new-test-default-card').filter({ hasText: 'Duration' })
+  await expect(durationCard).toBeDisabled()
+  await expect(durationCard).toContainText('Until ')
+
+  // Past timestamp blocks launch with accessible validation and focusable blocker.
+  await stopAtInput.fill('2020-01-01T00:00')
+  await expect(stopAtInput).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('#new-test-stop-at-error')).toContainText('already passed')
+  await expect(page.getByRole('button', { name: 'Start now', exact: true })).toBeDisabled()
+  await page.locator('#new-test-launch-blockers button').filter({ hasText: 'already passed' }).click()
+  await expect(stopAtInput).toBeFocused()
+
+  // Set a valid future stop_at (+20 minutes rounded to minute), capture UI screenshot, and start the run.
+  const future = new Date(Date.now() + 20 * 60_000)
+  future.setSeconds(0, 0)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const futureLocal = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T${pad(future.getHours())}:${pad(future.getMinutes())}`
+  await stopAtInput.fill(futureLocal)
+  await expect(stopAtInput).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('#new-test-stop-at-hint')).toContainText('ramp-down: 5s')
+  await expect(page.getByRole('button', { name: 'Start now', exact: true })).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('stop-at-new-test.png'), animations: 'disabled' })
+
+  const createRespPromise = page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/v1/tests')
+  await page.getByRole('button', { name: 'Start now', exact: true }).click()
+  const createResp = await createRespPromise
+  expect(createResp.ok(), await createResp.text()).toBeTruthy()
+  const createPayload = createResp.request().postDataJSON()
+  expect(createPayload.duration).toBe('')
+  expect(createPayload.stop_at).toBe(future.toISOString())
+  const createdRun = await createResp.json()
+  const runId = idOf(createdRun)
+  trackRun(runId)
+  await expect(page).toHaveURL(new RegExp(`/command-center/${runId}`))
+
+  const liveRun = await json(await request.get(`/api/v1/tests/${runId}`)) as { stop_at: string }
+  expect(Date.parse(liveRun.stop_at)).toBe(future.getTime())
+  const manifest = await json(await request.get(`/api/v1/tests/${runId}/manifest`)) as { identity: { stop_at: string } }
+  expect(Date.parse(manifest.identity.stop_at)).toBe(future.getTime())
+
+  await page.goto(`/#/test/${runId}?tab=configuration&${scopeQuery(workspace)}`)
+  await expect(page.getByText('Stop time').first()).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('stop-at-live-run.png'), animations: 'disabled' })
+  await request.post(`/api/v1/tests/${runId}/stop`)
+
+  // Also verify iteration-based scenarios accept stop_at as a wall-clock time cap.
+  const iterScenario = idOf(await json(await request.post('/api/v1/scenarios', {
+    data: {
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      name: 'Stop-at iteration workload',
+      duration: '',
+      termination_mode: 'iterations',
+      scenario_mode: 'vuser_driven',
+      groups: [{ name: 'orders', script_id: scriptId, vusers: 1, iterations: 50 }],
+    },
+  })))
+  await page.goto(`/#/new-test?${scopeQuery(workspace)}&scenarioId=${iterScenario}`)
+  await page.reload()
+  await page.getByLabel('Release', { exact: true }).selectOption(workspace.releaseId)
+  await page.locator('#new-test-stop-at-toggle').check()
+  await expect(page.locator('.new-test-default-card').filter({ hasText: 'Completion' })).toContainText('All per-user iterations (until ')
+  await expect(page.locator('#new-test-stop-at-hint')).toContainText('Time cap')
+  await page.screenshot({ path: testInfo.outputPath('stop-at-iterations.png'), animations: 'disabled' })
+})

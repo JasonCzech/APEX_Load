@@ -1168,6 +1168,17 @@ func (l *executionLeadership) fencedStreamTerm(generation uint64, owner string) 
 // errNoUsableGenerator, which those callers keep retrying instead of failing
 // the run.
 func (tr *TestRunner) startTestUnlessNoUsableGenerator(id string, opts StartTestOptions, expectedTerm *executionLeaseTerm) error {
+	if tr != nil {
+		tr.mu.RLock()
+		test := tr.tests[id]
+		if test != nil && !isTerminalTestStatus(test.Status) && test.StartedAt == nil {
+			if err := stopAtStartWindowError(test, time.Now()); err != nil {
+				tr.mu.RUnlock()
+				return err
+			}
+		}
+		tr.mu.RUnlock()
+	}
 	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 {
 		if err := tr.startGeneratorAvailabilityError(); err != nil {
 			return err

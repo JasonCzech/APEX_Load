@@ -4,7 +4,8 @@ import { type ParameterOverrides } from '../types/inputs'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { type ScriptConfig } from '../types/scripts'
 import { hasParameterPatch } from './parameterPatch'
-import { parseDurationToSeconds } from '../utils/timeUtils'
+import { formatTimeCompact, formatTimeLong, parseDurationToSeconds } from '../utils/timeUtils'
+import { datetimeLocalToISO, formatDatetimeLocalValue } from './newTestScheduleFormat'
 import { normalizeRequiredLabels } from './assignmentLabels'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import {
@@ -1239,7 +1240,228 @@ function stagedRunGroupValue(group: ScenarioScriptGroup, elapsedSeconds: number)
   })
 }
 
-export function buildRunDefaultCards(scenario: StoredScenario | undefined, overrides: RunDefaultOverrides): RunDefaultCard[] {
+export type StopAtRunTimingInput = {
+  stopAtLocal: string
+  referenceNowMs: number
+  scheduledStartLocal?: string
+  anchorStartISO?: string
+  terminationMode?: StoredScenario['termination_mode']
+  groups: ScenarioScriptGroup[]
+  startDelay?: string
+  resourceBaseline: boolean
+  trafficProfile?: TrafficProfile
+}
+
+export type StopAtRunTiming = {
+  valid: boolean
+  error: string
+  stopAtISO: string
+  anchorStartMs: number
+  stopAtMs: number
+  activeSeconds: number
+  activeDurationStr: string
+  preOverheadSeconds: number
+  maxRampDownSeconds: number
+  postBaselineSeconds: number
+  postOverheadSeconds: number
+  maxStartOffsetSeconds: number
+  loadCutoffISO: string
+}
+
+function stopAtOverheadsForGroups(
+  groups: ScenarioScriptGroup[],
+  startDelay: string | undefined,
+  resourceBaseline: boolean,
+  trafficProfile?: TrafficProfile,
+) {
+  const startDelaySeconds = parseDurationToSeconds(startDelay)
+  const preBaselineSeconds = resourceBaseline ? RESOURCE_BASELINE_SECONDS : 0
+  const postBaselineSeconds = resourceBaseline ? RESOURCE_BASELINE_SECONDS : 0
+  const maxRampDownSeconds = groups.reduce((max, group) => {
+    const profileMapping = trafficProfileMappingForGroup(trafficProfile, group.name || group.script_name)
+    if (profileMapping || group.stages?.length) return max
+    return Math.max(max, parseDurationToSeconds(group.ramp_down))
+  }, 0)
+  const maxStartOffsetSeconds = groups.reduce((max, group) => {
+    const profileMapping = trafficProfileMappingForGroup(trafficProfile, group.name || group.script_name)
+    if (profileMapping) return max
+    return Math.max(max, parseDurationToSeconds(group.start_offset))
+  }, 0)
+  return {
+    preOverheadSeconds: startDelaySeconds + preBaselineSeconds,
+    maxRampDownSeconds,
+    postBaselineSeconds,
+    postOverheadSeconds: maxRampDownSeconds + postBaselineSeconds,
+    maxStartOffsetSeconds,
+  }
+}
+
+export function suggestInitialStopAtLocal(input: {
+  referenceNowMs: number
+  scheduledStartLocal?: string
+  anchorStartISO?: string
+  terminationMode?: StoredScenario['termination_mode']
+  effectiveDuration?: string
+  groups: ScenarioScriptGroup[]
+  startDelay?: string
+  resourceBaseline: boolean
+  trafficProfile?: TrafficProfile
+}): string {
+  const scheduledISO = input.scheduledStartLocal ? datetimeLocalToISO(input.scheduledStartLocal) : ''
+  const scheduledMs = scheduledISO ? Date.parse(scheduledISO) : NaN
+  const anchorMs = Number.isFinite(scheduledMs) && scheduledMs > input.referenceNowMs ? scheduledMs : input.referenceNowMs
+  const { preOverheadSeconds, postOverheadSeconds, maxStartOffsetSeconds } = stopAtOverheadsForGroups(
+    input.groups,
+    input.startDelay,
+    input.resourceBaseline,
+    input.trafficProfile,
+  )
+  const profileSeconds = input.terminationMode !== 'iterations'
+    ? parseDurationToSeconds(input.trafficProfile?.target_duration)
+    : 0
+  const configuredActiveSeconds = input.terminationMode === 'iterations'
+    ? 30 * 60
+    : profileSeconds > 0
+      ? profileSeconds
+      : Math.max(60, parseDurationToSeconds(input.effectiveDuration) || 30 * 60)
+  const activeSeconds = profileSeconds > 0
+    ? profileSeconds
+    : Math.max(configuredActiveSeconds, maxStartOffsetSeconds + 120, 120)
+  const target = new Date(anchorMs + (preOverheadSeconds + activeSeconds + postOverheadSeconds) * 1000)
+  if (profileSeconds > 0) {
+    const minActiveFloorSeconds = Math.max(1, input.terminationMode !== 'iterations' ? maxStartOffsetSeconds : 0)
+    const minValidStopMs = anchorMs + (preOverheadSeconds + minActiveFloorSeconds + postOverheadSeconds) * 1000
+    const maxValidStopMs = target.getTime()
+    const snapped = new Date(maxValidStopMs)
+    snapped.setSeconds(0, 0)
+    if (snapped.getTime() >= minValidStopMs && snapped.getTime() <= maxValidStopMs) {
+      return formatDatetimeLocalValue(snapped)
+    }
+    const flooredSecMs = Math.floor(maxValidStopMs / 1000) * 1000
+    const bestSecMs = flooredSecMs >= minValidStopMs ? flooredSecMs : Math.ceil(minValidStopMs / 1000) * 1000
+    return formatDatetimeLocalValue(new Date(bestSecMs), { seconds: true })
+  }
+  if (target.getSeconds() > 0 || target.getMilliseconds() > 0) {
+    target.setSeconds(0, 0)
+    target.setMinutes(target.getMinutes() + 1)
+  }
+  return formatDatetimeLocalValue(target)
+}
+
+export function computeStopAtRunTiming(input: StopAtRunTimingInput): StopAtRunTiming {
+  const {
+    preOverheadSeconds,
+    maxRampDownSeconds,
+    postBaselineSeconds,
+    postOverheadSeconds,
+    maxStartOffsetSeconds,
+  } = stopAtOverheadsForGroups(input.groups, input.startDelay, input.resourceBaseline, input.trafficProfile)
+  const explicitAnchorMs = input.anchorStartISO ? Date.parse(input.anchorStartISO) : NaN
+  const scheduledISO = input.scheduledStartLocal ? datetimeLocalToISO(input.scheduledStartLocal) : ''
+  const scheduledMs = scheduledISO ? Date.parse(scheduledISO) : NaN
+  const hasFutureScheduledStart = Number.isFinite(scheduledMs) && scheduledMs > input.referenceNowMs
+  const anchorStartMs = Number.isFinite(explicitAnchorMs)
+    ? explicitAnchorMs
+    : hasFutureScheduledStart
+      ? scheduledMs
+      : input.referenceNowMs
+  const emptyResult = (error: string, stopAtISO = '', stopAtMs = 0, activeSeconds = 0, loadCutoffISO = ''): StopAtRunTiming => ({
+    valid: false,
+    error,
+    stopAtISO,
+    anchorStartMs,
+    stopAtMs,
+    activeSeconds,
+    activeDurationStr: '',
+    preOverheadSeconds,
+    maxRampDownSeconds,
+    postBaselineSeconds,
+    postOverheadSeconds,
+    maxStartOffsetSeconds,
+    loadCutoffISO,
+  })
+
+  if (!input.stopAtLocal.trim()) {
+    return emptyResult('Choose a stop time for this run.')
+  }
+  const stopAtISO = datetimeLocalToISO(input.stopAtLocal)
+  const stopAtMs = stopAtISO ? Date.parse(stopAtISO) : NaN
+  if (!stopAtISO || !Number.isFinite(stopAtMs)) {
+    return emptyResult('Enter a valid stop date and time.')
+  }
+  if (Number.isFinite(scheduledMs) && stopAtMs <= scheduledMs) {
+    return emptyResult('Stop time must be after the scheduled start time.', stopAtISO, stopAtMs)
+  }
+  if (stopAtMs <= anchorStartMs) {
+    return emptyResult('That stop time has already passed. Choose a stop time in the future.', stopAtISO, stopAtMs)
+  }
+
+  const loadCutoffMs = stopAtMs - postOverheadSeconds * 1000
+  const loadCutoffISO = new Date(loadCutoffMs).toISOString()
+  const rawActiveMs = loadCutoffMs - anchorStartMs - preOverheadSeconds * 1000
+  const rawActiveSeconds = Math.floor(rawActiveMs / 1000)
+  const totalOverheadSeconds = preOverheadSeconds + postOverheadSeconds
+  if (rawActiveSeconds <= 0) {
+    if (totalOverheadSeconds > 0) {
+      return emptyResult(
+        `Stop time must leave active load time after ${formatTimeLong(totalOverheadSeconds)} of start delay, baseline, and ramp-down windows.`,
+        stopAtISO,
+        stopAtMs,
+        0,
+        loadCutoffISO,
+      )
+    }
+    return emptyResult('Choose a stop time in the future.', stopAtISO, stopAtMs, 0, loadCutoffISO)
+  }
+  if (input.terminationMode !== 'iterations' && maxStartOffsetSeconds > rawActiveSeconds) {
+    return emptyResult(
+      `Stop time leaves ${formatTimeLong(rawActiveSeconds)} of active load time, which is shorter than the ${formatTimeLong(maxStartOffsetSeconds)} group start offset.`,
+      stopAtISO,
+      stopAtMs,
+      rawActiveSeconds,
+      loadCutoffISO,
+    )
+  }
+  const profileSeconds = input.terminationMode !== 'iterations'
+    ? parseDurationToSeconds(input.trafficProfile?.target_duration)
+    : 0
+  if (profileSeconds > 0 && rawActiveMs > profileSeconds * 1000) {
+    const activeLabel = rawActiveSeconds > profileSeconds
+      ? formatTimeLong(rawActiveSeconds)
+      : rawActiveMs - profileSeconds * 1000 >= 100
+        ? `${(rawActiveMs / 1000).toFixed(1)}s`
+        : `${(rawActiveMs / 1000).toFixed(3)}s`
+    return emptyResult(
+      `Stop time leaves ${activeLabel} of active load time, which exceeds the ${formatTimeLong(profileSeconds)} traffic profile duration.`,
+      stopAtISO,
+      stopAtMs,
+      rawActiveSeconds,
+      loadCutoffISO,
+    )
+  }
+
+  return {
+    valid: true,
+    error: '',
+    stopAtISO,
+    anchorStartMs,
+    stopAtMs,
+    activeSeconds: rawActiveSeconds,
+    activeDurationStr: formatTimeCompact(rawActiveSeconds),
+    preOverheadSeconds,
+    maxRampDownSeconds,
+    postBaselineSeconds,
+    postOverheadSeconds,
+    maxStartOffsetSeconds,
+    loadCutoffISO,
+  }
+}
+
+export function buildRunDefaultCards(
+  scenario: StoredScenario | undefined,
+  overrides: RunDefaultOverrides,
+  options?: { stopAtSummary?: string },
+): RunDefaultCard[] {
   if (!scenario) return []
   const effectiveRuntime = getEffectiveRuntimeDefaults(scenario, overrides)
   // Same whole-section rule as the group table: a scenario section that names neither
@@ -1249,14 +1471,20 @@ export function buildRunDefaultCards(scenario: StoredScenario | undefined, overr
   const duration = getEffectiveRunDuration(scenario, overrides)
   const scriptShakeout = hasOwnKey(overrides, 'script_shakeout') ? overrides.script_shakeout : scenario.script_shakeout
   const resourceBaseline = hasOwnKey(overrides, 'resource_baseline') ? overrides.resource_baseline : scenario.resource_baseline
+  const stopAtSummary = options?.stopAtSummary?.trim() || ''
+  const durationValue = stopAtSummary
+    ? (scenario.termination_mode === 'iterations'
+        ? `All per-user iterations (until ${stopAtSummary})`
+        : `Until ${stopAtSummary}`)
+    : (scenario.termination_mode === 'iterations' ? 'All per-user iterations' : duration)
   return [
     {
       key: 'duration',
       label: scenario.termination_mode === 'iterations' ? 'Completion' : 'Duration',
-      value: scenario.termination_mode === 'iterations' ? 'All per-user iterations' : duration,
+      value: durationValue,
       scenarioValue: scenario.duration,
       isDefault: false,
-      isOverridden: hasOwnKey(overrides, 'duration'),
+      isOverridden: Boolean(stopAtSummary) || hasOwnKey(overrides, 'duration'),
     },
     {
       key: 'iterations',

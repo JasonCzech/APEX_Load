@@ -626,6 +626,28 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 			}
 			return nil
 		}
+		if errors.Is(err, errStopAtWindowExpired) {
+			now := time.Now().UTC()
+			causeMsg := "queued run expired before start: " + err.Error()
+			tr.mu.Lock()
+			cur := tr.tests[id]
+			if cur != nil && identity.matches(cur) && cur.StartedAt == nil {
+				statusUpper := strings.ToUpper(strings.TrimSpace(cur.Status))
+				if statusUpper == "QUEUED" || statusUpper == "SHAKEOUT" {
+					failed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, now, causeMsg, statusUpper, &term)
+					tr.mu.Unlock()
+					if failErr != nil {
+						return errors.Join(err, failErr)
+					}
+					if failed {
+						return nil
+					}
+					return errors.Join(errStartAdmissionEvidenceStale, err)
+				}
+			}
+			tr.mu.Unlock()
+			return nil
+		}
 		return err
 	}
 	return nil

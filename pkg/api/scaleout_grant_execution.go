@@ -41,6 +41,7 @@ type executeStartGrantRequest struct {
 	ExcludeScheduleID           string            `json:"exclude_schedule_id,omitempty"`
 	FromPromotion               bool              `json:"from_promotion,omitempty"`
 	AsyncDispatch               bool              `json:"async_dispatch,omitempty"`
+	IssuedAt                    time.Time         `json:"issued_at,omitempty"`
 	Actor                       testCreationActor `json:"actor,omitempty"`
 }
 
@@ -141,6 +142,8 @@ func encodeStartErrorForGrantResponse(err error, resp *executeStartGrantResponse
 		resp.ErrorCode = "retryable_secret_requirement"
 	case errors.Is(err, errRunPolicyConfiguration):
 		resp.ErrorCode = "run_policy_configuration"
+	case errors.Is(err, errStopAtWindowExpired):
+		resp.ErrorCode = "stop_at_window_expired"
 	case errors.Is(err, errRunnerShuttingDown), startAdmissionTemporarilyUnavailable(err):
 		resp.ErrorCode = "start_admission_temporarily_unavailable"
 		resp.RetryAfterSeconds = 1
@@ -230,6 +233,8 @@ func decodeGrantResponseError(testID string, resp *executeStartGrantResponse) er
 		return &startSecretRequirementError{message: firstNonEmpty(msg, "test secret requirements are not satisfied"), retryable: true}
 	case "run_policy_configuration":
 		return &wrappedStartErrorMessage{sentinel: errRunPolicyConfiguration, message: firstNonEmpty(msg, errRunPolicyConfiguration.Error())}
+	case "stop_at_window_expired":
+		return &wrappedStartErrorMessage{sentinel: errStopAtWindowExpired, message: firstNonEmpty(msg, errStopAtWindowExpired.Error())}
 	default:
 		if msg == "" {
 			msg = "remote worker refused start grant"
@@ -828,6 +833,14 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 		}
 		test.expectedProjectUpdatedAt = evidence.launchWindow.projectQuota.updatedAt
 		test.expectedStartAdmissionRevision = evidence.startAdmissionRevision
+		if err := stopAtStartWindowError(test, now); err != nil {
+			tr.mu.Unlock()
+			return nil, nil, err
+		}
+		if err := stopAtProjectMaxDurationError(test, now, evidence.launchWindow.projectQuota); err != nil {
+			tr.mu.Unlock()
+			return nil, nil, err
+		}
 		if err := startLaunchEvidenceRetryError(test, now, evidence.launchWindow); err != nil {
 			tr.mu.Unlock()
 			return nil, nil, err
@@ -1081,6 +1094,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			OverrideScriptShakeoutError: effectiveOpts.OverrideScriptShakeoutError,
 			SkipLaunchWindowPreflight:   opts.SkipLaunchWindowPreflight,
 			ExcludeScheduleID:           opts.excludeScheduleID,
+			IssuedAt:                    atMicrosecond(now.UTC()),
 			Actor:                       opts.actor,
 		}
 		break
@@ -2391,6 +2405,21 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
 			return resp
 		}
+		workerPhase1Now := atMicrosecond(time.Now().UTC())
+		phase1MinAnchor := grantStopAtMinAnchorLocked(test, req.IssuedAt)
+		workerPhase1StopAtNow := stopAtEffectiveNowForMinAnchor(workerPhase1Now, phase1MinAnchor)
+		if stopErr := stopAtStartWindowError(test, workerPhase1StopAtNow); stopErr != nil {
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(stopErr, &resp)
+			return resp
+		}
+		if quotaDurErr := stopAtProjectMaxDurationError(test, workerPhase1StopAtNow, preEvidence.launchWindow.projectQuota); quotaDurErr != nil {
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(quotaDurErr, &resp)
+			return resp
+		}
 		tr.refreshCapacityAdvisoryLocked(test)
 		effectiveOpts := startOptionsWithAuthorization(test, opts)
 		if err := buildStartGovernanceError(req.TestID, test.CapacityAdvisory, effectiveOpts); err != nil {
@@ -2582,12 +2611,16 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		prevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
 		prevExpProj := test.expectedProjectUpdatedAt
 		prevExpRev := test.expectedStartAdmissionRevision
+		prevStopAtMinAnchor := test.stopAtMinAnchorAt
 		actorSnap, actorChanged := applyTestStartedByActor(test, opts.actor)
 		applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
 		clearGrantStartOptionsLocked(test)
 
 		test.expectedProjectUpdatedAt = preEvidence.launchWindow.projectQuota.updatedAt
 		test.expectedStartAdmissionRevision = preEvidence.startAdmissionRevision
+		if !phase1MinAnchor.IsZero() && phase1MinAnchor.After(test.stopAtMinAnchorAt) {
+			test.stopAtMinAnchorAt = phase1MinAnchor
+		}
 		test.executionSlot = req.GrantSlot
 		test.placementState = "in_window"
 		test.intendedSlot = req.GrantSlot
@@ -2599,7 +2632,31 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			GrantID:            req.GrantID,
 			ExpectedGeneration: req.GrantGeneration,
 		}
+		stopAtSnap, stopAtErr := recomputeManagedTestDurationForStopAtLocked(test, workerPhase1StopAtNow)
+		if stopAtErr != nil {
+			test.stopAtMinAnchorAt = prevStopAtMinAnchor
+			test.pendingGrantAcceptance = nil
+			test.executionSlot = prevSlot
+			test.placementState = prevPS
+			test.intendedSlot = prevIntended
+			test.grantSlot = prevGrantSlot
+			test.grantOwnerID = prevGrantOwner
+			test.grantGeneration = prevGrantGen
+			test.grantID = prevGrantID
+			test.StartAuthorization = prevAuth
+			test.expectedProjectUpdatedAt = prevExpProj
+			test.expectedStartAdmissionRevision = prevExpRev
+			if actorChanged {
+				restoreTestStartedByActor(test, actorSnap)
+			}
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(stopAtErr, &resp)
+			return resp
+		}
 		if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
+			restoreManagedTestDurationSnapshotLocked(test, stopAtSnap)
+			test.stopAtMinAnchorAt = prevStopAtMinAnchor
 			test.pendingGrantAcceptance = nil
 			test.executionSlot = prevSlot
 			test.placementState = prevPS
@@ -2649,6 +2706,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				test.StartAuthorization = prevAuth
 				test.expectedProjectUpdatedAt = prevExpProj
 				test.expectedStartAdmissionRevision = prevExpRev
+				test.stopAtMinAnchorAt = prevStopAtMinAnchor
+				restoreManagedTestDurationSnapshotLocked(test, stopAtSnap)
 				if actorChanged {
 					restoreTestStartedByActor(test, actorSnap)
 				}
@@ -3141,6 +3200,19 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			exitShakeoutWindowAfterLaunchFailure(fenceErr)
 			return resp
 		}
+		workerPhase2Now := atMicrosecond(time.Now().UTC())
+		phase2MinAnchor := grantStopAtMinAnchorLocked(test, req.IssuedAt)
+		workerPhase2StopAtNow := stopAtEffectiveNowForMinAnchor(workerPhase2Now, phase2MinAnchor)
+		if stopErr := stopAtStartWindowError(test, workerPhase2StopAtNow); stopErr != nil {
+			tr.mu.Unlock()
+			exitShakeoutWindowAfterLaunchFailure(stopErr)
+			return resp
+		}
+		if quotaDurErr := stopAtProjectMaxDurationError(test, workerPhase2StopAtNow, postEvidence.launchWindow.projectQuota); quotaDurErr != nil {
+			tr.mu.Unlock()
+			exitShakeoutWindowAfterLaunchFailure(quotaDurErr)
+			return resp
+		}
 		tr.refreshCapacityAdvisoryLocked(test)
 		effOpts := startOptionsWithAuthorization(test, opts)
 		if govErr := buildStartGovernanceError(req.TestID, test.CapacityAdvisory, effOpts); govErr != nil {
@@ -3261,10 +3333,14 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			GrantID:            req.GrantID,
 			ExpectedGeneration: req.GrantGeneration,
 		}
+		var phase2StopAtSnap stopAtDurationSnapshot
+		launchPrevStopAtMinAnchor := test.stopAtMinAnchorAt
 		rollbackLaunchToShakeoutLocked := func(cancelCurrent bool) {
 			if cancelCurrent && test.cancel != nil {
 				test.cancel()
 			}
+			restoreManagedTestDurationSnapshotLocked(test, phase2StopAtSnap)
+			test.stopAtMinAnchorAt = launchPrevStopAtMinAnchor
 			test.pendingInlineShakeoutLaunch = nil
 			test.executionSlot = launchPrevSlot
 			test.placementState = launchPrevPS
@@ -3289,6 +3365,17 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			test.expectedProjectUpdatedAt = launchPrevExpProj
 			test.expectedStartAdmissionRevision = launchPrevExpRev
 			releasePassiveOperationTokenLocked(test)
+		}
+		if !phase2MinAnchor.IsZero() && phase2MinAnchor.After(test.stopAtMinAnchorAt) {
+			test.stopAtMinAnchorAt = phase2MinAnchor
+		}
+		var phase2StopAtErr error
+		phase2StopAtSnap, phase2StopAtErr = recomputeManagedTestDurationForStopAtLocked(test, workerPhase2StopAtNow)
+		if phase2StopAtErr != nil {
+			rollbackLaunchToShakeoutLocked(false)
+			tr.mu.Unlock()
+			exitShakeoutWindowAfterLaunchFailure(phase2StopAtErr)
+			return resp
 		}
 		if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
 			rollbackLaunchToShakeoutLocked(false)

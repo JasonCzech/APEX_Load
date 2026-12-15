@@ -1648,6 +1648,12 @@ func (tr *TestRunner) evaluateStartGatesLocked(id string, test *ManagedTest, opt
 }
 
 func (tr *TestRunner) evaluateStartGatesLockedWithEvidence(id string, test *ManagedTest, opts StartTestOptions, expectedTerm *executionLeaseTerm, now time.Time, evidence startLaunchEvidence) (bool, error) {
+	if err := stopAtStartWindowError(test, now); err != nil {
+		return false, err
+	}
+	if err := stopAtProjectMaxDurationError(test, now, evidence.launchWindow.projectQuota); err != nil {
+		return false, err
+	}
 	// A recovery spare cannot be admitted without pod reservations. Treat this
 	// as a configuration conflict before quota checks can queue the run: that
 	// queue would have no KEDA demand and could wait indefinitely.
@@ -2882,7 +2888,24 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 	}
 	actorSnapshot, actorChanged := applyTestStartedByActor(test, opts.actor)
 	applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+	stopAtSnap, stopAtErr := recomputeManagedTestDurationForStopAtLocked(test, now)
+	if stopAtErr != nil {
+		test.StartAuthorization = previousStartAuthorization
+		if actorChanged {
+			restoreTestStartedByActor(test, actorSnapshot)
+		}
+		return nil, stopAtErr
+	}
+	if quotaDurErr := stopAtProjectMaxDurationError(test, now, evidence.launchWindow.projectQuota); quotaDurErr != nil {
+		restoreManagedTestDurationSnapshotLocked(test, stopAtSnap)
+		test.StartAuthorization = previousStartAuthorization
+		if actorChanged {
+			restoreTestStartedByActor(test, actorSnapshot)
+		}
+		return nil, quotaDurErr
+	}
 	if err := tr.markTestInitializingLockedWithExpectedTerm(test, expectedTerm); err != nil {
+		restoreManagedTestDurationSnapshotLocked(test, stopAtSnap)
 		test.StartAuthorization = previousStartAuthorization
 		if actorChanged {
 			restoreTestStartedByActor(test, actorSnapshot)
@@ -2921,6 +2944,7 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 			test.passiveOperationToken = previousPassiveOperationToken
 			test.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			test.StartAuthorization = previousStartAuthorization
+			restoreManagedTestDurationSnapshotLocked(test, stopAtSnap)
 			if actorChanged {
 				restoreTestStartedByActor(test, actorSnapshot)
 			}
@@ -3376,6 +3400,10 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	}
 	previousError := test.Error
 	previousAbortOrigin := test.abortOrigin
+	previousStopAtTriggered := test.stopAtTriggered
+	if forceAbort {
+		tr.setStopAtTriggeredLocked(test, false)
+	}
 	actorSnapshot, actorChanged := applyTestStoppedByActor(test, actor)
 	if abortReason != "" {
 		test.Error = "ci abort reason: " + abortReason
@@ -3390,6 +3418,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		if test.Error != previousError || actorChanged {
 			if err := tr.saveManagedTestRecord(test); err != nil {
 				test.Error = previousError
+				tr.setStopAtTriggeredLocked(test, previousStopAtTriggered)
 				if actorChanged {
 					restoreTestStoppedByActor(test, actorSnapshot)
 				}
@@ -3519,6 +3548,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
 			test.Error = previousError
+			tr.setStopAtTriggeredLocked(test, previousStopAtTriggered)
 			if actorChanged {
 				restoreTestStoppedByActor(test, actorSnapshot)
 			}
@@ -3543,6 +3573,9 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	multiEngine := test.multiEngine
 	cancel := test.cancel
 	tr.mu.Unlock()
+	if forceAbort && previousStopAtTriggered {
+		tr.syncStopAtContinuityState(test)
+	}
 
 	// Force abort is irreversible once the durable STOPPING fence is committed:
 	// cancel local work before invoking even a legacy graceful-only backend so a
@@ -5852,6 +5885,9 @@ func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duratio
 	}
 
 	buildProposalLocked := func(test *ManagedTest) (*ManagedTest, error) {
+		if test.StopAt != nil && !test.StopAt.IsZero() {
+			return nil, fmt.Errorf("test duration is pinned to stop_at (%s) and cannot be adjusted", test.StopAt.UTC().Format(time.RFC3339))
+		}
 		if test.remoteFinalizing {
 			return nil, fmt.Errorf("test is finalizing and cannot adjust duration")
 		}
@@ -6150,9 +6186,13 @@ func (tr *TestRunner) PauseTest(id string) error {
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	activationErr := tr.distributedActivationErrorLocked(test)
+	loadCutoff, hasStopCutoff := testStopAtLoadCutoff(test)
 	tr.mu.RUnlock()
 	if finalizing {
 		return fmt.Errorf("test is finalizing and cannot be paused")
+	}
+	if hasStopCutoff && !time.Now().UTC().Before(loadCutoff) {
+		return fmt.Errorf("test has reached its stop_at teardown window (%s) and cannot be paused", loadCutoff.Format(time.RFC3339))
 	}
 	if !testexec.AllowsLifecycleControl(status, testexec.ControlPause) {
 		return fmt.Errorf("test is %s, must be RUNNING to pause", status)
@@ -6286,6 +6326,10 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		if pauseDelta > 0 {
 			test.CumulativePause += pauseDelta
 		}
+		if newDur, adjustDur, stopErr := remainingStopAtDurationAfterResumeLocked(test, now, test.CumulativePause); stopErr == nil && adjustDur {
+			test.Duration = newDur
+			test.DurationStr = newDur.String()
+		}
 		test.Status = "RUNNING"
 		test.PausedAt = nil
 	})
@@ -6319,6 +6363,16 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		proposal.Status = "RUNNING"
 		proposal.CumulativePause += pauseDelta
 		proposal.PausedAt = nil
+		if newDur, adjustDur, stopErr := remainingStopAtDurationAfterResumeLocked(test, now, proposal.CumulativePause); stopErr != nil {
+			return nil, 0, stopErr
+		} else if adjustDur {
+			proposal.Duration = newDur
+			proposal.DurationStr = newDur.String()
+			for i := range proposal.Groups {
+				remaining := max(time.Duration(0), newDur-groupStartOffsetDuration(proposal.Groups[i]))
+				proposal.Groups[i].TargetDuration = remaining.String()
+			}
+		}
 		tr.refreshCapacityAdvisoryLocked(&proposal)
 		if test.CapacityAdvisory != nil {
 			if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
@@ -6457,9 +6511,21 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	test.Status = "RUNNING"
 	previousPausedAt := cloneTimePtr(test.PausedAt)
 	previousCumulativePause := test.CumulativePause
+	previousDuration := test.Duration
+	previousDurationStr := test.DurationStr
 	previousGroups := cloneArchiveTestGroups(test.Groups)
+	stopAtAdjustedDuration := test.StopAt != nil && !test.StopAt.IsZero() && proposal.Duration > 0 && proposal.Duration != test.Duration
 	test.PausedAt = nil
 	test.CumulativePause = proposal.CumulativePause
+	if stopAtAdjustedDuration {
+		test.Duration = proposal.Duration
+		test.DurationStr = proposal.DurationStr
+		for i := range test.Groups {
+			if i < len(proposal.Groups) {
+				test.Groups[i].TargetDuration = proposal.Groups[i].TargetDuration
+			}
+		}
+	}
 	refreshRuntimeGroupEffectiveEndsLocked(test, calendarTestStart(test))
 	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	floorAfter := activeAndRampFloorVUsersLocked(test)
@@ -6471,6 +6537,8 @@ func (tr *TestRunner) ResumeTest(id string) error {
 			cur.Status = "PAUSED"
 			cur.PausedAt = previousPausedAt
 			cur.CumulativePause = previousCumulativePause
+			cur.Duration = previousDuration
+			cur.DurationStr = previousDurationStr
 			cur.Groups = previousGroups
 		}
 		tr.mu.Unlock()
@@ -6480,6 +6548,23 @@ func (tr *TestRunner) ResumeTest(id string) error {
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, controlErr)
 		}
 		return fmt.Errorf("persist resumed test state: %w", err)
+	}
+	if stopAtAdjustedDuration {
+		if stopAtHasFixedDurationGroup(test) {
+			tr.mu.Lock()
+			if tr.tests[id] == test {
+				tr.markStopAtDurationAdjustFallbackLocked(test)
+			}
+			tr.mu.Unlock()
+			tr.syncStopAtContinuityState(test)
+		} else if adjErr := tr.applyDurationAdjustment(test, multiEngine, backend, proposal.Duration); adjErr != nil {
+			tr.mu.Lock()
+			if tr.tests[id] == test {
+				tr.markStopAtDurationAdjustFallbackLocked(test)
+			}
+			tr.mu.Unlock()
+			tr.syncStopAtContinuityState(test)
+		}
 	}
 	tr.mu.Lock()
 	// Goal-control timestamps are wall-clock instants. Shift them by the
@@ -6640,6 +6725,7 @@ func (tr *TestRunner) runOwnedTestDriver(test *ManagedTest) {
 		test.executionCtx = ctx
 	}
 	tr.mu.Unlock()
+	tr.armStopAtSupervisor(ctx, test)
 	backend.Run(tr, test)
 	dispatched = true
 }
@@ -7426,6 +7512,25 @@ func (tr *TestRunner) startManagedTestRun(test *ManagedTest, mge *engine.MultiGr
 		tr.mu.Unlock()
 		return ctx, nil, nil, false, nil //nolint:nilerr // a run cancelled, fenced, shutting down or no longer initializing reports not started, not a failure
 	}
+	stopAtSnap, stopAtErr := recomputeManagedTestDurationForStopAtLocked(test, now)
+	if stopAtErr != nil {
+		if previousExecutionCtx == nil || previousCancel == nil {
+			test.cancel()
+			test.executionCtx = previousExecutionCtx
+			test.cancel = previousCancel
+		}
+		tr.mu.Unlock()
+		return ctx, nil, nil, false, stopAtErr
+	}
+	needsLocalEngineDurationSync := stopAtSnap.applied && test.Duration != stopAtSnap.duration
+	if needsLocalEngineDurationSync {
+		loadCutoff, hasCutoff := testStopAtLoadCutoff(test)
+		preOverhead, _ := stopAtOverheadWindows(test.StartDelay, test.ResourceBaseline, test.Groups)
+		if stopAtHasFixedDurationGroup(test) || (hasCutoff && !now.Add(preOverhead+250*time.Millisecond).Before(loadCutoff)) {
+			tr.markStopAtDurationAdjustFallbackLocked(test)
+			needsLocalEngineDurationSync = false
+		}
+	}
 	previousMultiEngine := test.multiEngine
 	previousStartedAt := cloneTimePtr(test.StartedAt)
 	previousEndedAt := cloneTimePtr(test.EndedAt)
@@ -7457,6 +7562,7 @@ func (tr *TestRunner) startManagedTestRun(test *ManagedTest, mge *engine.MultiGr
 		test.Error = previousError
 		test.goalControl = previousGoalControl
 		test.Groups = previousGroups
+		restoreManagedTestDurationSnapshotLocked(test, stopAtSnap)
 		if previousExecutionCtx == nil || previousCancel == nil {
 			test.cancel()
 			test.executionCtx = previousExecutionCtx
@@ -7471,6 +7577,16 @@ func (tr *TestRunner) startManagedTestRun(test *ManagedTest, mge *engine.MultiGr
 
 	tr.cacheRunSnapshot(snapshot)
 	tr.broadcastEvent("test_started", eventSnapshot)
+	if needsLocalEngineDurationSync {
+		go func() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-mge.Ready():
+			}
+			tr.syncInitialStopAtDuration(ctx, test, 0, false, mge.AdjustDuration)
+		}()
+	}
 	tr.startLiveBrowserIntelligence(test, nil)
 	tr.startStageSchedules(ctx, test, mge)
 	tr.startTrafficProfileSchedules(ctx, test, mge)
@@ -8316,6 +8432,19 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}
 			return archiveErr
 		}
+		tr.mu.RLock()
+		var pendingStopAtErr error
+		if cur := tr.tests[pendingID]; cur != nil {
+			pendingStopAtErr = stopAtStartWindowError(cur, time.Now().UTC())
+		}
+		tr.mu.RUnlock()
+		if pendingStopAtErr != nil {
+			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+pendingStopAtErr.Error(), leaseTerm); terminalErr != nil {
+				return terminalErr
+			}
+			deferredPending[pendingID] = struct{}{}
+			continue
+		}
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
 			var excludedSlots map[int]bool
 		retrySlotSelection:
@@ -9019,6 +9148,22 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			continue
 		}
 		now := promotionAt
+		if err := stopAtStartWindowError(pending, now); err != nil {
+			tr.mu.Unlock()
+			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion stop_at window expired before start: "+err.Error(), leaseTerm); terminalErr != nil {
+				return terminalErr
+			}
+			deferredPending[pendingID] = struct{}{}
+			continue
+		}
+		if err := stopAtProjectMaxDurationError(pending, now, promotionEvidence.launchWindow.projectQuota); err != nil {
+			tr.mu.Unlock()
+			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion exceeds project max duration: "+err.Error(), leaseTerm); terminalErr != nil {
+				return terminalErr
+			}
+			deferredPending[pendingID] = struct{}{}
+			continue
+		}
 		// A queued scenario occurrence is already represented by its parent
 		// recurring schedule in the projected launch window. Exclude that source
 		// schedule while revalidating the occurrence so it cannot conflict with
@@ -9055,9 +9200,19 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		previousExpectedStartAdmissionRevision := pending.expectedStartAdmissionRevision
 		// Every non-active gate has passed. Claim the exact term only at the
 		// INITIALIZING transition so a passive queue row never pins an epoch.
+		stopAtSnap, stopAtErr := recomputeManagedTestDurationForStopAtLocked(pending, now)
+		if stopAtErr != nil {
+			tr.mu.Unlock()
+			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion stop_at window expired before start: "+stopAtErr.Error(), leaseTerm); terminalErr != nil {
+				return terminalErr
+			}
+			deferredPending[pendingID] = struct{}{}
+			continue
+		}
 		pending.expectedProjectUpdatedAt = promotionEvidence.launchWindow.projectQuota.updatedAt
 		pending.expectedStartAdmissionRevision = promotionEvidence.startAdmissionRevision
 		if err := tr.markTestInitializingLockedWithExpectedTerm(pending, &leaseTerm); err != nil {
+			restoreManagedTestDurationSnapshotLocked(pending, stopAtSnap)
 			pending.StartAuthorization = previousStartAuthorization
 			pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 			pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
@@ -9093,6 +9248,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				pending.passiveOperationToken = previousPassiveOperationToken
 				pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 				pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
+				restoreManagedTestDurationSnapshotLocked(pending, stopAtSnap)
 			}
 			if isQuotaExceeded {
 				if deferReason := pendingQuotaDeferralReason(quotaErr); deferReason != "" {

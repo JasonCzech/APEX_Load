@@ -172,6 +172,8 @@ type TestCreateRequest = {
   folder_id?: string | null
   reserve_launch_window?: boolean
   scheduled_start_at?: string
+  stop_at?: string
+  termination_mode?: 'duration' | 'iterations'
   scenario_mode?: ScenarioMode
   script_shakeout?: boolean
   resource_baseline?: boolean

@@ -90,4 +90,15 @@ describe('run policy selection drafts', () => {
     window.sessionStorage.setItem('apexload.newTest.draft.v1.project.app', JSON.stringify({ ...draftFixture(), scheduleDraft: { ...draftFixture().scheduleDraft, analysis_policy_selections: { journey: { id: 'journey', revision: 0 } } } }))
     expect(readNewTestDraft('project', 'app')).toBeNull()
   })
+
+  it('round-trips stopAtEnabled and stopAtLocal while accepting older drafts without them', () => {
+    const withStopAt: NewTestDraft = { ...draftFixture(), stopAtEnabled: true, stopAtLocal: '2027-05-12T21:30' }
+    saveNewTestDraft(withStopAt)
+    expect(readNewTestDraft('project', 'app')).toEqual(withStopAt)
+
+    for (const bad of [{ stopAtEnabled: 'yes' }, { stopAtLocal: 12345 }]) {
+      window.sessionStorage.setItem('apexload.newTest.draft.v1.project.app', JSON.stringify({ ...draftFixture(), ...bad }))
+      expect(readNewTestDraft('project', 'app')).toBeNull()
+    }
+  })
 })

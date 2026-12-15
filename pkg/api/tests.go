@@ -250,6 +250,7 @@ func foreignSlotCachedTestStale(current *ManagedTest, record *storage.TestRecord
 		!timePtrEqualMicro(current.StartedAt, record.StartedAt) ||
 		!timePtrEqualMicro(current.PausedAt, record.PausedAt) ||
 		!timePtrEqualMicro(current.ScheduledStartAt, record.ScheduledStartAt) ||
+		!timePtrEqualMicro(current.StopAt, record.StopAt) ||
 		current.CumulativePause != time.Duration(record.CumulativePause) ||
 		current.Error != record.Error ||
 		current.executionSlot != record.ExecutionSlot ||
@@ -1098,6 +1099,7 @@ func cloneOperationalTestProjectionLocked(test *ManagedTest) *ManagedTest {
 		DurationStr:           test.DurationStr,
 		CreatedAt:             test.CreatedAt,
 		ScheduledStartAt:      cloneTimePtr(test.ScheduledStartAt),
+		StopAt:                cloneTimePtr(test.StopAt),
 		StartedAt:             cloneTimePtr(test.StartedAt),
 		PausedAt:              cloneTimePtr(test.PausedAt),
 		CumulativePause:       test.CumulativePause,
@@ -1431,6 +1433,7 @@ func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned.AnalysisPolicySelections = cloneRunAnalysisPolicySelections(test.AnalysisPolicySelections)
 	cloned.GeneratorShards = scrubGeneratorShardTargets(cloneGeneratorShardSummaries(test.GeneratorShards))
 	cloned.ScheduledStartAt = cloneTimePtr(test.ScheduledStartAt)
+	cloned.StopAt = cloneTimePtr(test.StopAt)
 	cloned.TimeslotID = cloneStringPtr(test.TimeslotID)
 	cloned.PendingSince = cloneTimePtr(test.PendingSince)
 	cloned.BaselinePinnedAt = cloneTimePtr(test.BaselinePinnedAt)

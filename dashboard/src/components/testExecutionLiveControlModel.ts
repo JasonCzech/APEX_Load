@@ -26,6 +26,26 @@ interface BuildLiveControlPreviewOptions {
   nowMs?: number
 }
 
+export function computeStopAtLoadRemainingSeconds(
+  test: Pick<TestSummary, 'stop_at' | 'resource_baseline' | 'groups' | 'status'> | null | undefined,
+  nowMs = Date.now(),
+): number | undefined {
+  if (!test?.stop_at) return undefined
+  const status = String(test.status || '').toUpperCase()
+  if (status === 'STOPPING' || status === 'ABORTED' || status === 'COMPLETE' || status === 'FAILED') {
+    return undefined
+  }
+  const stopAtMs = Date.parse(test.stop_at)
+  if (!Number.isFinite(stopAtMs)) return undefined
+  const postBaselineSeconds = test.resource_baseline ? 5 * 60 : 0
+  const maxRampDownSeconds = (test.groups ?? []).reduce((maxSeconds, group) => {
+    if (group.stages && group.stages.length > 0) return maxSeconds
+    return Math.max(maxSeconds, parseDurationToSeconds(group.ramp_down))
+  }, 0)
+  const loadCutoffMs = stopAtMs - (postBaselineSeconds + maxRampDownSeconds) * 1000
+  return Math.max(0, Math.floor((loadCutoffMs - nowMs) / 1000))
+}
+
 export function buildLiveControlPreview({
   test,
   durationInput,
@@ -53,7 +73,13 @@ export function buildLiveControlPreview({
   // The run's own clock: paused time is left out, since the engine makes it up.
   const elapsedSeconds = Math.floor(runActiveSeconds(test, nowMs) ?? 0)
   const projectedDurationSeconds = parseDurationToSeconds(durationInput || test.duration)
-  const remainingSeconds = Math.max(projectedDurationSeconds - elapsedSeconds, 0)
+  const durationRemainingSeconds = Math.max(projectedDurationSeconds - elapsedSeconds, 0)
+  const stopAtRemainingSeconds = computeStopAtLoadRemainingSeconds(test, nowMs)
+  const remainingSeconds = stopAtRemainingSeconds === undefined
+    ? durationRemainingSeconds
+    : projectedDurationSeconds > 0
+      ? Math.min(durationRemainingSeconds, stopAtRemainingSeconds)
+      : stopAtRemainingSeconds
   const rampSeconds = vuserRampEnabled ? parseDurationToSeconds(vuserRampDurationInput) : 0
   const groupTargets = test.groups.map((group, index) => {
     const liveGroup = groupMetricsMap[group.name]
