@@ -586,6 +586,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		ActiveVUsers:             live.ActiveVUsers,
 		TPS:                      live.TPS,
 		TargetTPS:                live.TargetTPS,
+		AttemptedTPS:             live.AttemptedTPS,
 		ThroughputGapPct:         live.ThroughputGapPct,
 		ThroughputTargetMissed:   live.ThroughputTargetMissed,
 		AvgResponseMs:            live.AvgResponseMs,

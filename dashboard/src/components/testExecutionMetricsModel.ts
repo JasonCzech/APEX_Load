@@ -119,6 +119,7 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
     tps: roundedOrNull(metric.tps),
     requestRate: rounded(metric.request_rate),
     targetTps: metric.target_tps,
+    ...(typeof metric.attempted_tps === 'number' && metric.attempted_tps > 0 ? { attemptedTps: metric.attempted_tps } : {}),
     // A response time the point did not carry is unknown, not 0 ms. A present
     // 0 is kept: the Test execution charts carry it forward as before.
     avgMs: roundedOrNull(metric.avg_response_ms),
@@ -203,6 +204,7 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
       point[`${name}_transactions`] = groupMetric.transactions
       point[`${name}_errors`] = groupMetric.errors
       point[`${name}_targetTps`] = groupMetric.target_tps
+      if (typeof groupMetric.attempted_tps === 'number' && groupMetric.attempted_tps > 0) point[`${name}_attemptedTps`] = groupMetric.attempted_tps
       point[`${name}_p50`] = roundedOptional(groupMetric.p50_ms)
       point[`${name}_p90`] = roundedOptional(groupMetric.p90_ms)
       point[`${name}_p95`] = roundedOptional(groupMetric.p95_ms)

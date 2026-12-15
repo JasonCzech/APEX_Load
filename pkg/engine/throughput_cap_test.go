@@ -2,10 +2,13 @@ package engine
 
 import (
 	"context"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // runCappedWorkers drives workers that admit through the cap and record
@@ -197,5 +200,270 @@ func TestGroupThroughputCapFollowsFrequentTargetChanges(t *testing.T) {
 	// Expected about 0.4×(10+15+25+40) + 0.4×50 = 56.
 	if got := attempts.Load(); got < 44 || got > 68 {
 		t.Fatalf("attempts across rising targets = %d, want about 56", got)
+	}
+}
+
+// runSlowCappedWorkers is runCappedWorkers for iterations that take work to
+// run and record their transactions only at the end, as a real script does:
+// the cap cannot see an iteration's cost until it completes.
+func runSlowCappedWorkers(t *testing.T, c *GroupThroughputCap, attempts, iterations *atomic.Int64, workers, txPerIteration int, work, d time.Duration) int64 {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	start := attempts.Load()
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for c.Admit(ctx) {
+				select {
+				case <-ctx.Done():
+					c.IterationDone()
+					return
+				case <-time.After(work):
+				}
+				attempts.Add(int64(txPerIteration))
+				iterations.Add(1)
+				c.IterationDone()
+			}
+		}()
+	}
+	wg.Wait()
+	return attempts.Load() - start
+}
+
+// A script recording eight transactions per iteration must not start at
+// eight times its target while its first iterations run: the cap starts from
+// the script's estimated cost instead of assuming one transaction.
+func TestGroupThroughputCapInitialCostPreventsColdStartOvershoot(t *testing.T) {
+	seeded, seededAttempts, seededIterations := newCountedCap()
+	seeded.SetInitialCost(8)
+	seeded.Set(40, true)
+	got := runSlowCappedWorkers(t, seeded, seededAttempts, seededIterations, 30, 8, 300*time.Millisecond, 1200*time.Millisecond)
+	// 40 TPS for 1.2 s is 48 transactions; the iterations still running at the
+	// end are not counted, so the seeded cap lands at or just under it.
+	// The unseeded cap admits about eight times as much in the first 300 ms;
+	// the bound leaves room for a loaded runner's scheduling.
+	if got > 72 {
+		t.Fatalf("seeded cap recorded %d transactions in 1.2s at 40 TPS, want at most about 48", got)
+	}
+
+	unseeded, unseededAttempts, unseededIterations := newCountedCap()
+	unseeded.Set(40, true)
+	if burst := runSlowCappedWorkers(t, unseeded, unseededAttempts, unseededIterations, 30, 8, 300*time.Millisecond, 1200*time.Millisecond); burst <= got {
+		t.Fatalf("an unseeded cap recorded %d, the seeded one %d: the test no longer shows the cold-start burst", burst, got)
+	}
+}
+
+func TestGroupThroughputCapCostBlendsInitialWithObserved(t *testing.T) {
+	c, attempts, iterations := newCountedCap()
+	if got := c.costLocked(); got != 1 {
+		t.Fatalf("cost with no seed and no iterations = %v, want 1", got)
+	}
+	c.SetInitialCost(8)
+	if got := c.costLocked(); got != 8 {
+		t.Fatalf("cost before the first iteration = %v, want the seed 8", got)
+	}
+	// One iteration that recorded 2.
+	iterations.Store(1)
+	attempts.Store(2)
+	if got := c.costLocked(); math.Abs(got-6) > 1e-9 {
+		t.Fatalf("cost after one iteration = %v, want ⅓×2 + ⅔×8 = 6", got)
+	}
+	iterations.Store(2)
+	attempts.Store(4)
+	if got := c.costLocked(); math.Abs(got-4) > 1e-9 {
+		t.Fatalf("cost after two iterations = %v, want ⅔×2 + ⅓×8 = 4", got)
+	}
+	iterations.Store(throughputCapSeedIterations)
+	attempts.Store(throughputCapSeedIterations * 3)
+	if got := c.costLocked(); got != 3 {
+		t.Fatalf("cost once the seed has faded = %v, want the observed 3", got)
+	}
+	c.SetInitialCost(0.2)
+	iterations.Store(0)
+	attempts.Store(0)
+	if got := c.costLocked(); got != 1 {
+		t.Fatalf("cost before an iteration with a seed under one = %v, want 1 (never start above target)", got)
+	}
+	for _, invalid := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		c.SetInitialCost(invalid)
+		if c.initialCost != 0 {
+			t.Fatalf("SetInitialCost(%v) kept %v, want the seed cleared", invalid, c.initialCost)
+		}
+	}
+}
+
+// Thirty seconds with too few VUsers must not bank thirty seconds of credit:
+// that credit would hide a later excess from the correction.
+func TestGroupThroughputCapBoundsShortfallCredit(t *testing.T) {
+	c, attempts, _ := newCountedCap()
+	start := time.Unix(1_700_000_000, 0)
+	clock := start
+	c.now = func() time.Time { return clock }
+	c.Set(10, true)
+	c.mu.Lock()
+	c.resetAccountingLocked(start)
+	clock = start.Add(30 * time.Second)
+	c.correctLocked(clock)
+	c.mu.Unlock()
+
+	// The allowance now leads the recorded attempts (none) by one iteration's
+	// cost and the credit horizon, not by 300.
+	attempts.Add(100)
+	c.mu.Lock()
+	excess := c.excessLocked(clock)
+	c.mu.Unlock()
+	wantAllowance := 1 + 10*throughputCapCreditHorizon.Seconds()
+	if want := 100 - wantAllowance - 1; math.Abs(excess-want) > 1e-9 {
+		t.Fatalf("excess after a 100-transaction burst = %v, want %v", excess, want)
+	}
+
+	// An excess is never forgiven.
+	c.mu.Lock()
+	c.resetAccountingLocked(clock)
+	attempts.Add(50)
+	c.correctLocked(clock)
+	excess = c.excessLocked(clock)
+	c.mu.Unlock()
+	if excess != 49 {
+		t.Fatalf("excess after an immediate burst of 50 = %v, want 49", excess)
+	}
+}
+
+func TestMetricsCollectorGroupAttemptedTransactionsCountsFailures(t *testing.T) {
+	mc := NewMetricsCollector(16)
+	for _, success := range []bool{true, true, false} {
+		mc.RecordTransactionResult(&protocol.Result{Group: "checkout", Success: success, Duration: time.Millisecond})
+	}
+	if got := mc.GroupAttemptedTransactions("checkout"); got != 3 {
+		t.Fatalf("attempted = %d, want 3 (2 passed + 1 failed)", got)
+	}
+	if got := mc.GroupPassedTransactions("checkout"); got != 2 {
+		t.Fatalf("passed = %d, want 2", got)
+	}
+	if got := mc.GroupAttemptedTransactions("missing"); got != 0 {
+		t.Fatalf("attempted for an unknown group = %d, want 0", got)
+	}
+}
+
+// A seed that over-estimates the script must not leave the waiting VUsers
+// holding slots spaced for the wrong cost: once iterations show the real
+// cost, the queue is re-spaced and the group reaches its target.
+func TestGroupThroughputCapRespacesQueueWhenSeedOverestimates(t *testing.T) {
+	c, attempts, iterations := newCountedCap()
+	c.SetInitialCost(20) // the script really records 2 per iteration
+	c.Set(40, true)
+	got := runSlowCappedWorkers(t, c, attempts, iterations, 40, 2, 50*time.Millisecond, 3*time.Second)
+	// Spaced at a cost of 20 the 40 waiting VUsers queue 20 s of slots and
+	// deliver about 4 TPS; re-spaced, the group reaches about 40 TPS.
+	if got < 60 {
+		t.Fatalf("recorded %d transactions in 3s at 40 TPS with an over-estimated seed, want the group near its target", got)
+	}
+	if got > 140 {
+		t.Fatalf("recorded %d transactions in 3s at 40 TPS, want no overshoot from re-spacing", got)
+	}
+}
+
+// Transactions still in flight are not under-delivery: a group with long
+// iterations keeps credit for them, so their landing after a step down does
+// not read as an excess.
+func TestGroupThroughputCapKeepsCreditForTransactionsInFlight(t *testing.T) {
+	c, attempts, iterations := newCountedCap()
+	start := time.Unix(1_700_000_000, 0)
+	clock := start
+	c.now = func() time.Time { return clock }
+	c.Set(10, true)
+	c.mu.Lock()
+	c.resetAccountingLocked(start)
+	// 200 iterations of one transaction each admitted over 20 s, none done.
+	c.inFlight = 200
+	clock = start.Add(20 * time.Second)
+	c.correctLocked(clock)
+	c.mu.Unlock()
+	// They all land.
+	attempts.Add(200)
+	iterations.Add(200)
+	c.mu.Lock()
+	excess := c.excessLocked(clock)
+	c.mu.Unlock()
+	if excess > 0 {
+		t.Fatalf("excess after the in-flight transactions landed = %v, want none", excess)
+	}
+}
+
+// Admissions are counted in flight whether or not the cap is enabled, and
+// every ended iteration releases its count: enabling the cap mid-run, or
+// iterations that are skipped or stopped, must not skew the figure.
+func TestGroupThroughputCapCountsInFlightAcrossEnablement(t *testing.T) {
+	c, _, _ := newCountedCap()
+	ctx := context.Background()
+	for range 5 {
+		if !c.Admit(ctx) {
+			t.Fatal("a disabled cap must admit")
+		}
+	}
+	c.IterationDone()
+	c.IterationDone()
+	c.Set(1000, true)
+	if !c.Admit(ctx) {
+		t.Fatal("an enabled cap must admit")
+	}
+	c.mu.Lock()
+	got := c.inFlightLocked()
+	c.mu.Unlock()
+	if got != 4 {
+		t.Fatalf("in flight = %v, want 4 (5 admitted uncapped, 2 ended, 1 admitted capped)", got)
+	}
+	for range 10 {
+		c.IterationDone()
+	}
+	c.mu.Lock()
+	got = c.inFlightLocked()
+	c.mu.Unlock()
+	if got != 0 {
+		t.Fatalf("in flight after more ends than admissions = %v, want 0", got)
+	}
+	var nilCap *GroupThroughputCap
+	nilCap.IterationDone()
+}
+
+// A seed that over-estimates a script may slow its first slots, but never
+// space them more than throughputCapMaxSeedSpacing apart.
+func TestGroupThroughputCapBoundsSeedSpacing(t *testing.T) {
+	c, _, _ := newCountedCap()
+	c.SetInitialCost(1000)
+	c.Set(20, true)
+	c.mu.Lock()
+	cost := c.costLocked()
+	c.mu.Unlock()
+	if spacing := throughputCapSpacing(cost, 20); spacing > throughputCapMaxSeedSpacing {
+		t.Fatalf("seeded spacing = %s, want at most %s", spacing, throughputCapMaxSeedSpacing)
+	}
+	c.SetInitialCost(8)
+	c.mu.Lock()
+	cost = c.costLocked()
+	c.mu.Unlock()
+	if cost != 8 {
+		t.Fatalf("cost of a seed within the bound = %v, want 8", cost)
+	}
+}
+
+// A correct seed cut short by the spacing bound at a low target relies on the
+// excess correction: the first iteration's eight transactions land at 0.2 s,
+// and the slot the bounded seed opens at 2 s is refused because they are
+// still in excess (a second admission needs 8 − t − slack ≤ 0, t ≥ 4 s, the
+// deadline). Without the correction a second iteration runs.
+func TestGroupThroughputCapBoundedSeedLimitsLowTargetOvershoot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	c, attempts, iterations := newCountedCap()
+	c.SetInitialCost(8)
+	c.Set(1, true)
+	got := runSlowCappedWorkers(t, c, attempts, iterations, 8, 8, 200*time.Millisecond, 4*time.Second)
+	if got > 8 {
+		t.Fatalf("attempts = %d over %d iterations at 1 TPS for 4 s, want one iteration (8)", got, iterations.Load())
 	}
 }

@@ -7323,7 +7323,10 @@ func applyGoalControllerUpdateWithScaler(tr *TestRunner, test *ManagedTest, live
 	targetStatuses := currentGoalTargetStatuses(test, live.Timestamp)
 	tr.mu.RUnlock()
 
-	targets := distributeTrafficProfileTargetVUsers(groups, groupVUsers, update.TargetTotal, targetStatuses, test.TrafficProfile)
+	targets := update.GroupTargets
+	if len(targets) == 0 {
+		targets = distributeTrafficProfileTargetVUsers(groups, groupVUsers, update.TargetTotal, targetStatuses, test.TrafficProfile)
+	}
 	scaledAny := false
 	appliedTargets := make(map[string]int)
 	scaleFailureReason := ""
@@ -7338,7 +7341,21 @@ func applyGoalControllerUpdateWithScaler(tr *TestRunner, test *ManagedTest, live
 		// callback remains the fallback for isolated unmanaged test fixtures.
 		tr.mu.RLock()
 		managed := tr.tests != nil && tr.tests[test.ID] == test
+		fresh, freshFound := testGroupVUsers(test, group.Name)
+		freshTarget, freshTargetFound := currentGoalTargetStatuses(test, time.Now().UTC())[group.Name]
 		tr.mu.RUnlock()
+		if len(update.GroupTargets) > 0 && update.ScaleDirection == "up" {
+			// A per-group scale-up is a floor for the target it was sized for:
+			// a traffic-profile wake or pre-warm may already have scaled the
+			// group past it, and a step down since may have trimmed it for a
+			// lower target. Neither is undone.
+			if freshFound && fresh >= target {
+				continue
+			}
+			if sizedFor, ok := update.GroupTargetTPS[group.Name]; ok && (!freshTargetFound || math.Abs(freshTarget.TargetTPS-sizedFor) > 1e-9) {
+				continue
+			}
+		}
 		var err error
 		if preferProvidedScaler && scaleVUsers != nil {
 			err = scaleVUsers(group.Name, target)

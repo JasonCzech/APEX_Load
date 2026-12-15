@@ -49207,6 +49207,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -49911,6 +49912,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -50187,6 +50189,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -60518,6 +60521,7 @@ export interface operations {
             }>;
             "history"?: Array<({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -60794,6 +60798,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -61748,6 +61753,7 @@ export interface operations {
             }) | null;
             "live_metrics"?: ({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -62827,6 +62833,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -87761,6 +87768,7 @@ export interface operations {
           "application/json": {
             "history"?: (Array<({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -88037,6 +88045,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -88971,6 +88980,7 @@ export interface operations {
             "message"?: string;
             "metrics"?: ({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -90050,6 +90060,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -95803,6 +95814,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -96507,6 +96519,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -96783,6 +96796,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -120989,6 +121003,7 @@ export interface operations {
             }>;
             "history"?: Array<({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -121265,6 +121280,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -122219,6 +122235,7 @@ export interface operations {
             }) | null;
             "live_metrics"?: ({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -123298,6 +123315,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -134325,6 +134343,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -135029,6 +135048,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -135305,6 +135325,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -154470,6 +154491,7 @@ export interface operations {
             }>;
             "history"?: Array<({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -154746,6 +154768,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -155700,6 +155723,7 @@ export interface operations {
             }) | null;
             "live_metrics"?: ({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -156779,6 +156803,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -176867,6 +176892,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -177571,6 +177597,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -177847,6 +177874,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -179843,6 +179871,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -180547,6 +180576,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -180823,6 +180853,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -182819,6 +182850,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -183523,6 +183555,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -183799,6 +183832,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -185795,6 +185829,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -186499,6 +186534,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -186775,6 +186811,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -188771,6 +188808,7 @@ export interface operations {
               }>;
               "history"?: Array<({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -189475,6 +189513,7 @@ export interface operations {
               }) | null;
               "live_metrics"?: ({
                 "active_vusers": number;
+                "attempted_tps"?: number;
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
                 "avg_no_response_ms"?: (number) | null;
@@ -189751,6 +189790,7 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "groups"?: Record<string, ({
+                  "attempted_tps"?: number;
                   "avg_response_ms": number;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
@@ -195928,6 +195968,7 @@ export interface operations {
             }>;
             "history"?: Array<({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -196204,6 +196245,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -197158,6 +197200,7 @@ export interface operations {
             }) | null;
             "live_metrics"?: ({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -198237,6 +198280,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -237732,6 +237776,7 @@ export interface operations {
             }>;
             "history"?: Array<({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -238008,6 +238053,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
@@ -238962,6 +239008,7 @@ export interface operations {
             }) | null;
             "live_metrics"?: ({
               "active_vusers": number;
+              "attempted_tps"?: number;
               "avg_connect_ms"?: number;
               "avg_dns_ms"?: number;
               "avg_no_response_ms"?: (number) | null;
@@ -240041,6 +240088,7 @@ export interface operations {
               "goal_window_target_tps"?: number;
               "goal_window_tps"?: number;
               "groups"?: Record<string, ({
+                "attempted_tps"?: number;
                 "avg_response_ms": number;
                 "completed_iterations"?: (number) | null;
                 "errors": number;

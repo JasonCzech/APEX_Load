@@ -165,6 +165,10 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
         timestampMs: Number.isNaN(timestampMs) ? undefined : timestampMs,
         vusers: summary.active_vusers,
         tps: finiteOrNull(summary.tps),
+        // A goal run's target, as the live chart draws it: without it the
+        // Target TPS line vanished once a finished run loaded from its archive.
+        ...(finiteNumber(summary.target_tps) && summary.target_tps > 0 ? { targetTps: summary.target_tps } : {}),
+        ...(finiteNumber(summary.attempted_tps) && summary.attempted_tps > 0 ? { attemptedTps: summary.attempted_tps } : {}),
         avgMs: responseTime(summary.avg_response_ms),
         errorPct: measured ? finiteOrNull(summary.error_pct ?? 0) : null,
         ...(finiteNumber(summary.sample_window_seconds) && summary.sample_window_seconds > 0 ? { sampleWindowSeconds: summary.sample_window_seconds } : {}),
@@ -206,6 +210,9 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
           point[`${name}_transactions`] = groupMetric.transactions
           point[`${name}_errors`] = groupMetric.errors
           point[`${name}_targetTps`] = groupMetric.target_tps
+          if (finiteNumber(groupMetric.attempted_tps) && groupMetric.attempted_tps > 0) {
+            point[`${name}_attemptedTps`] = groupMetric.attempted_tps
+          }
           point[`${name}_p50`] = groupMetric.p50_ms
           point[`${name}_p90`] = groupMetric.p90_ms
           point[`${name}_p95`] = groupMetric.p95_ms

@@ -1459,22 +1459,27 @@ type LiveMetrics struct {
 	// terminal projections. Values and sample timestamps remain unchanged.
 	// ObservationValidUntil bounds freshness, including the oldest distributed
 	// contributor; reading or relaying a snapshot never extends this deadline.
-	ObservationValidUntil  *time.Time `json:"observation_valid_until,omitempty"`
-	ObservationState       string     `json:"observation_state,omitempty"`
-	CompletedIterations    int64      `json:"completed_iterations"`
-	Timestamp              time.Time  `json:"timestamp"`
-	ActiveVUsers           int64      `json:"active_vusers"`
-	TPS                    float64    `json:"tps"`
-	TargetTPS              float64    `json:"target_tps,omitempty"`
-	ThroughputGapPct       float64    `json:"throughput_gap_pct,omitempty"`
-	ThroughputTargetMissed bool       `json:"throughput_target_missed,omitempty"`
-	GoalWindowTPS          float64    `json:"goal_window_tps,omitempty"`        // goal run: TPS over goalThroughputWindow
-	GoalWindowTargetTPS    float64    `json:"goal_window_target_tps,omitempty"` // the targets in force over that window, averaged
-	GoalGapPct             *float64   `json:"goal_gap_pct,omitempty"`           // signed: + under target, - over
-	AvgResponseMs          float64    `json:"avg_response_ms"`
-	ErrorPct               float64    `json:"error_pct"`
-	TotalTx                int64      `json:"total_transactions"`
-	TotalErrors            int64      `json:"total_errors"`
+	ObservationValidUntil *time.Time `json:"observation_valid_until,omitempty"`
+	ObservationState      string     `json:"observation_state,omitempty"`
+	CompletedIterations   int64      `json:"completed_iterations"`
+	Timestamp             time.Time  `json:"timestamp"`
+	ActiveVUsers          int64      `json:"active_vusers"`
+	TPS                   float64    `json:"tps"`
+	TargetTPS             float64    `json:"target_tps,omitempty"`
+	// AttemptedTPS is the run's attempted business transactions per second,
+	// passed and failed. Set on goal runs when the sample recorded failures,
+	// so a failing target can be told from a load shortfall; otherwise it
+	// equals TPS and is omitted.
+	AttemptedTPS           float64  `json:"attempted_tps,omitempty"`
+	ThroughputGapPct       float64  `json:"throughput_gap_pct,omitempty"`
+	ThroughputTargetMissed bool     `json:"throughput_target_missed,omitempty"`
+	GoalWindowTPS          float64  `json:"goal_window_tps,omitempty"`        // goal run: TPS over goalThroughputWindow
+	GoalWindowTargetTPS    float64  `json:"goal_window_target_tps,omitempty"` // the targets in force over that window, averaged
+	GoalGapPct             *float64 `json:"goal_gap_pct,omitempty"`           // signed: + under target, - over
+	AvgResponseMs          float64  `json:"avg_response_ms"`
+	ErrorPct               float64  `json:"error_pct"`
+	TotalTx                int64    `json:"total_transactions"`
+	TotalErrors            int64    `json:"total_errors"`
 	// ErrorPct, TotalTx and TotalErrors describe one sample window
 	// (SampleWindowSeconds, normally 1 s). The Run* fields are the same
 	// counters accumulated from the start of the run, so a run-level error
@@ -1939,6 +1944,11 @@ type goalControllerState struct {
 	liveTableEmpties map[string]uint64
 	liveTableNote    string
 	liveTableHolding bool
+	// groupRates is each goal group's last measured attempted TPS per active
+	// VUser (see recordGoalGroupRates), kept so a group a traffic profile
+	// suspends at zero can be woken, and a profile step pre-sized, at the
+	// VUsers the new target needs rather than one.
+	groupRates map[string]float64
 }
 
 type telemetryDiagnosticState struct {
@@ -1959,6 +1969,13 @@ type goalControllerUpdate struct {
 	ScaleReason    string
 	ShouldStop     bool
 	StopReason     string
+	// GroupTargets, when set, are the VUsers of the groups to scale, sized per
+	// group (goal_group_sizing.go); groups it leaves out keep their VUsers.
+	// TargetTotal is then the resulting total. Unset, TargetTotal is split
+	// across the groups by distributeTrafficProfileTargetVUsers.
+	GroupTargets map[string]int
+	// GroupTargetTPS is the TPS target each of GroupTargets was sized for.
+	GroupTargetTPS map[string]float64
 }
 
 type TxMetrics struct {
@@ -2104,16 +2121,24 @@ type GroupLiveMetrics struct {
 	RunErrors       *int64   `json:"run_errors,omitempty"`
 	RunErrorPct     *float64 `json:"run_error_pct,omitempty"`
 	// Request counters as on LiveMetrics, for the group's own requests.
-	Requests               int64    `json:"requests,omitempty"`
-	RequestErrors          int64    `json:"request_errors,omitempty"`
-	RequestRate            float64  `json:"request_rate,omitempty"`
-	RunRequests            *int64   `json:"run_requests,omitempty"`
-	RunRequestErrors       *int64   `json:"run_request_errors,omitempty"`
-	RunRequestErrorPct     *float64 `json:"run_request_error_pct,omitempty"`
-	TPS                    float64  `json:"tps"`
-	TargetTPS              float64  `json:"target_tps,omitempty"`
-	ThroughputGapPct       float64  `json:"throughput_gap_pct,omitempty"`
-	ThroughputTargetMissed bool     `json:"throughput_target_missed,omitempty"`
+	Requests           int64    `json:"requests,omitempty"`
+	RequestErrors      int64    `json:"request_errors,omitempty"`
+	RequestRate        float64  `json:"request_rate,omitempty"`
+	RunRequests        *int64   `json:"run_requests,omitempty"`
+	RunRequestErrors   *int64   `json:"run_request_errors,omitempty"`
+	RunRequestErrorPct *float64 `json:"run_request_error_pct,omitempty"`
+	TPS                float64  `json:"tps"`
+	TargetTPS          float64  `json:"target_tps,omitempty"`
+	// AttemptedTPS is the goal group's attempted business transactions per
+	// second, passed and failed: the rate its throughput cap holds to the
+	// target. Set on goal runs when the sample recorded failures; otherwise it
+	// equals TPS and is omitted.
+	AttemptedTPS           float64 `json:"attempted_tps,omitempty"`
+	ThroughputGapPct       float64 `json:"throughput_gap_pct,omitempty"`
+	ThroughputTargetMissed bool    `json:"throughput_target_missed,omitempty"`
+	// goalPlaceholder marks metrics the goal layer added for a group the
+	// sample did not report, so goal sizing does not read them as measured.
+	goalPlaceholder bool
 	// CompletedIterations is the group's iterations completed so far in the
 	// run (a running total); nil when a source does not count them, as a
 	// generator that predates it does not.

@@ -577,6 +577,7 @@ type IntervalSummaryRecord struct {
 	ActiveVUsers           int64                                 `json:"active_vusers"`
 	TPS                    float64                               `json:"tps"`
 	TargetTPS              float64                               `json:"target_tps,omitempty"`
+	AttemptedTPS           float64                               `json:"attempted_tps,omitempty"` // goal run: passed + failed, when the interval recorded failures
 	ThroughputGapPct       float64                               `json:"throughput_gap_pct,omitempty"`
 	ThroughputTargetMissed bool                                  `json:"throughput_target_missed,omitempty"`
 	AvgResponseMs          float64                               `json:"avg_response_ms"`

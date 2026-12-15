@@ -2563,6 +2563,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 		durations := engine.NewDurationDistributionMerge()
 		var sourceThroughputGap float64
 		var sourceThroughputMissed bool
+		var sourceAttemptedTPS float64
 		// Missing known peers or their interval rows do not prove zero work.
 		// Retain observed volumes and moments without qualifying fleet skew.
 		messagingIncomplete := missingSourceCoverage || len(windowRecords) < len(bundles)
@@ -2612,6 +2613,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 				aggregate.Timestamp = record.Timestamp.UTC()
 			}
 			aggregate.ActiveVUsers += record.ActiveVUsers
+			sourceAttemptedTPS = mergeAttemptedTPS(aggregate.TPS, sourceAttemptedTPS, record.TPS, record.AttemptedTPS)
 			aggregate.TPS += record.TPS
 			aggregate.TargetTPS += record.TargetTPS
 			if record.ThroughputGapPct > sourceThroughputGap {
@@ -2748,6 +2750,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			aggregate.ErrorPct = float64(bucketErrors) / float64(bucketTx+bucketErrors) * 100
 		}
 		phases.apply(&aggregate, attempts)
+		aggregate.AttemptedTPS = sourceAttemptedTPS
 		if aggregate.TargetTPS > 0 {
 			aggregate.ThroughputGapPct, aggregate.ThroughputTargetMissed = throughputGap(aggregate.TPS, aggregate.TargetTPS)
 		} else {
@@ -2835,6 +2838,22 @@ func remoteArchiveBundleExecutionGroups(bundle remoteArchiveBundle) []string {
 	return nil
 }
 
+// mergeAttemptedTPS sums two sources' attempted TPS. A source without one
+// recorded no failures, so its attempted rate is its TPS; the sum is set only
+// when either source had failures (zero, omitted, otherwise).
+func mergeAttemptedTPS(tps, attempted, incomingTPS, incomingAttempted float64) float64 {
+	if attempted <= 0 && incomingAttempted <= 0 {
+		return 0
+	}
+	if attempted <= 0 {
+		attempted = tps
+	}
+	if incomingAttempted <= 0 {
+		incomingAttempted = incomingTPS
+	}
+	return attempted + incomingAttempted
+}
+
 func mergeRemoteArchiveSummaryGroups(destination, source map[string]*GroupLiveMetrics) map[string]*GroupLiveMetrics {
 	if len(source) == 0 {
 		return destination
@@ -2880,6 +2899,7 @@ func mergeRemoteArchiveSummaryGroups(destination, source map[string]*GroupLiveMe
 		current.VUsers += incoming.VUsers
 		current.Transactions += incoming.Transactions
 		current.Errors += incoming.Errors
+		current.AttemptedTPS = mergeAttemptedTPS(current.TPS, current.AttemptedTPS, incoming.TPS, incoming.AttemptedTPS)
 		current.TPS += incoming.TPS
 		current.TargetTPS += incoming.TargetTPS
 		if current.Name == "" {

@@ -656,6 +656,13 @@ func evaluateGoalControllerForTest(test *ManagedTest, now time.Time, currentTota
 		controllerLive = &windowLive
 	}
 	update := evaluateGoalController(now, currentTotalVUsers, controllerLive, test.GoalConfig, test.goalControl)
+	if !update.ShouldStop && live != nil {
+		var minVUsers *int
+		if test.GoalConfig != nil {
+			minVUsers = test.GoalConfig.MinVUsers
+		}
+		applyGoalGroupScalePlan(&update, planGoalGroupScaleUp(test, now, live), currentTotalVUsers, minVUsers)
+	}
 	if test.TrafficProfile == nil || test.TrafficProfile.RuntimeTarget != "tps" {
 		return update
 	}
@@ -665,6 +672,7 @@ func evaluateGoalControllerForTest(test *ManagedTest, now time.Time, currentTota
 	if sumGoalTargetTPS(currentGoalTargetStatuses(test, now)) == 0 {
 		update.ShouldScale = false
 		update.TargetTotal = currentTotalVUsers
+		update.GroupTargets = nil
 		if update.Status != nil {
 			update.Status.SuggestedTotalVUsers = currentTotalVUsers
 		}
@@ -726,6 +734,9 @@ func applyRuntimeGoalTargetsToLiveMetrics(test *ManagedTest, live *LiveMetrics) 
 	}
 	live.TargetTPS = totalTargetTPS
 	live.ThroughputGapPct, live.ThroughputTargetMissed = throughputGap(achievedTPS, totalTargetTPS)
+	if attempted, known := attemptedTPSOf(live.TPS, live.TotalTx, live.TotalErrors, live.SampleWindowSeconds); known && live.TotalErrors > 0 {
+		live.AttemptedTPS = attempted
+	}
 	if live.GroupMetrics == nil {
 		live.GroupMetrics = make(map[string]*GroupLiveMetrics)
 	}
@@ -741,6 +752,14 @@ func applyRuntimeGoalTargetsToLiveMetrics(test *ManagedTest, live *LiveMetrics) 
 		metrics := live.GroupMetrics[group.Name]
 		if metrics == nil {
 			metrics = &GroupLiveMetrics{Name: group.Name, VUsers: group.VUsers}
+			if len(test.Groups) == 1 && (live.ActiveVUsers > 0 || test.Status == "RUNNING") {
+				// The run's own active count: while VUsers start, the
+				// configured count would read as VUsers not delivering.
+				metrics.VUsers = int(live.ActiveVUsers)
+			}
+			// Standing in for a group the sample did not report: shown with
+			// its target, never measured as a group delivering nothing.
+			metrics.goalPlaceholder = len(test.Groups) != 1
 			if len(test.Groups) == 1 {
 				metrics.Transactions = live.TotalTx
 				metrics.Errors = live.TotalErrors
@@ -755,6 +774,9 @@ func applyRuntimeGoalTargetsToLiveMetrics(test *ManagedTest, live *LiveMetrics) 
 		}
 		metrics.TargetTPS = target.TargetTPS
 		metrics.ThroughputGapPct, metrics.ThroughputTargetMissed = throughputGap(metrics.TPS, target.TargetTPS)
+		if attempted, known := attemptedTPSOf(metrics.TPS, metrics.Transactions, metrics.Errors, live.SampleWindowSeconds); known && metrics.Errors > 0 {
+			metrics.AttemptedTPS = attempted
+		}
 		metrics.GoalWindowTPS = window.groups[group.Name]
 		metrics.GoalWindowTargetTPS = window.groupTargets[group.Name]
 		metrics.GoalGapPct = signedGoalGapPct(window.groups[group.Name], window.groupTargets[group.Name])
@@ -787,6 +809,14 @@ type goalThroughputSample struct {
 	runTarget    float64
 	groups       map[string]float64
 	groupTargets map[string]float64
+	// groupAttempted is each goal group's attempted (passed and failed)
+	// transaction rate and groupVUsers its active VUsers, for sizing the group
+	// (goal_group_sizing.go). A group whose attempted rate cannot be derived
+	// (failures and no passes in a sample whose window length is not known)
+	// is marked in groupAttemptsUnknown instead.
+	groupAttempted       map[string]float64
+	groupVUsers          map[string]float64
+	groupAttemptsUnknown map[string]bool
 }
 
 // goalThroughputSampleOf is one metrics sample's goal throughput. The run's
@@ -796,11 +826,14 @@ type goalThroughputSample struct {
 // still counts the run's throughput.
 func goalThroughputSampleOf(test *ManagedTest, live *LiveMetrics, targets map[string]GoalTargetStatus) goalThroughputSample {
 	sample := goalThroughputSample{
-		at:           live.Timestamp,
-		run:          live.TPS,
-		runTarget:    sumGoalTargetTPS(targets),
-		groups:       make(map[string]float64, len(targets)),
-		groupTargets: make(map[string]float64, len(targets)),
+		at:                   live.Timestamp,
+		run:                  live.TPS,
+		runTarget:            sumGoalTargetTPS(targets),
+		groups:               make(map[string]float64, len(targets)),
+		groupTargets:         make(map[string]float64, len(targets)),
+		groupAttempted:       make(map[string]float64, len(targets)),
+		groupVUsers:          make(map[string]float64, len(targets)),
+		groupAttemptsUnknown: make(map[string]bool),
 	}
 	for name, metrics := range live.GroupMetrics {
 		if _, goal := targets[name]; !goal && metrics != nil {
@@ -810,10 +843,21 @@ func goalThroughputSampleOf(test *ManagedTest, live *LiveMetrics, targets map[st
 	sample.run = max(sample.run, 0)
 	for name, target := range targets {
 		sample.groupTargets[name] = max(target.TargetTPS, 0)
-		if metrics := live.GroupMetrics[name]; metrics != nil {
-			sample.groups[name] = metrics.TPS
-		} else if test != nil && len(test.Groups) == 1 {
-			sample.groups[name] = live.TPS
+		tps, transactions, errors, vusers, reported := 0.0, int64(0), int64(0), int64(0), false
+		if metrics := live.GroupMetrics[name]; metrics != nil && !metrics.goalPlaceholder {
+			tps, transactions, errors, vusers, reported = metrics.TPS, metrics.Transactions, metrics.Errors, int64(metrics.VUsers), true
+		} else if metrics == nil && test != nil && len(test.Groups) == 1 {
+			tps, transactions, errors, vusers, reported = live.TPS, live.TotalTx, live.TotalErrors, live.ActiveVUsers, true
+		}
+		sample.groups[name] = tps
+		if !reported {
+			continue
+		}
+		sample.groupVUsers[name] = float64(max(vusers, 0))
+		if attempted, known := attemptedTPSOf(tps, transactions, errors, live.SampleWindowSeconds); known {
+			sample.groupAttempted[name] = attempted
+		} else {
+			sample.groupAttemptsUnknown[name] = true
 		}
 	}
 	return sample
@@ -831,13 +875,7 @@ func goalWindowMeans(state *goalControllerState, current goalThroughputSample) g
 	if state == nil || current.at.IsZero() {
 		return current
 	}
-	cutoff := current.at.Add(-goalThroughputWindow)
-	samples := []goalThroughputSample{current}
-	for _, sample := range state.throughputWindow {
-		if sample.at.After(cutoff) && sample.at.Before(current.at) {
-			samples = append(samples, sample)
-		}
-	}
+	samples := goalWindowSamples(state, current)
 	means := goalThroughputSample{at: current.at, groups: map[string]float64{}, groupTargets: map[string]float64{}}
 	groupCounts := map[string]int{}
 	for _, sample := range samples {
@@ -858,6 +896,42 @@ func goalWindowMeans(state *goalControllerState, current goalThroughputSample) g
 	return means
 }
 
+// goalWindowSamples is the goal window with current in it: the recorded
+// samples of the last goalThroughputWindow before it, and current itself.
+func goalWindowSamples(state *goalControllerState, current goalThroughputSample) []goalThroughputSample {
+	samples := []goalThroughputSample{current}
+	if state == nil || current.at.IsZero() {
+		return samples
+	}
+	cutoff := current.at.Add(-goalThroughputWindow)
+	for _, sample := range state.throughputWindow {
+		if sample.at.After(cutoff) && sample.at.Before(current.at) {
+			samples = append(samples, sample)
+		}
+	}
+	return samples
+}
+
+// attemptedTPSOf is a sample's attempted transaction rate (passed and failed)
+// from its passed rate and its counts, or from its counts over its window
+// when it recorded no passes. A sample of failures alone whose window length
+// is not known reports the rate unknown.
+func attemptedTPSOf(tps float64, transactions, errors int64, windowSeconds float64) (float64, bool) {
+	if errors <= 0 {
+		return tps, true
+	}
+	if transactions <= 0 {
+		if windowSeconds > 0 && !math.IsInf(windowSeconds, 0) {
+			return float64(errors) / windowSeconds, true
+		}
+		return 0, false
+	}
+	if tps < 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
+		return 0, false
+	}
+	return tps * float64(transactions+errors) / float64(transactions), true
+}
+
 // recordGoalThroughputSample adds a published sample to the goal window, once
 // per timestamp, and drops samples that have aged out of it. Like the goal's
 // error windows it is called only for a sample the controller evaluates.
@@ -876,6 +950,7 @@ func recordGoalThroughputSample(state *goalControllerState, sample goalThroughpu
 		}
 	}
 	state.throughputWindow = kept
+	recordGoalGroupRates(state, sample)
 }
 
 // recordPublishedGoalThroughput records an evaluated sample in the goal window.

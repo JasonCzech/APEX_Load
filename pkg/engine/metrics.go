@@ -1918,12 +1918,22 @@ func (mc *MetricsCollector) RecordCompletedIteration(group string) {
 }
 
 // GroupPassedTransactions is the group's passed business transactions so far
-// in the run: the population live TPS counts. A group's throughput cap holds
-// this count to its target rate, so the cap and the goal controller agree on
-// what the target measures.
+// in the run: the population live TPS counts.
 func (mc *MetricsCollector) GroupPassedTransactions(group string) int64 {
 	if value, ok := mc.groupRunTotals.Load(group); ok {
 		return value.(*groupRunCounters).totalTransactions.Load()
+	}
+	return 0
+}
+
+// GroupAttemptedTransactions is the group's business transactions attempted so
+// far in the run, passed and failed. A group's throughput cap holds this count
+// to its target rate, so a failing system under test is not offered more than
+// the target to make up for its failures.
+func (mc *MetricsCollector) GroupAttemptedTransactions(group string) int64 {
+	if value, ok := mc.groupRunTotals.Load(group); ok {
+		counters := value.(*groupRunCounters)
+		return counters.totalTransactions.Load() + counters.totalErrors.Load()
 	}
 	return 0
 }

@@ -476,6 +476,7 @@ func clearLivePerformanceMetrics(live *LiveMetrics) {
 	live.ActiveVUsers = 0
 	live.TPS = 0
 	live.TargetTPS = 0
+	live.AttemptedTPS = 0
 	live.ThroughputGapPct = 0
 	live.ThroughputTargetMissed = false
 	live.AvgResponseMs = 0
@@ -539,6 +540,7 @@ func applySelectedGroupAggregate(live *LiveMetrics, selected []*GroupLiveMetrics
 		}
 		groupAttempts := group.Transactions + group.Errors
 		live.ActiveVUsers += int64(group.VUsers)
+		live.AttemptedTPS = mergeAttemptedTPS(live.TPS, live.AttemptedTPS, group.TPS, group.AttemptedTPS)
 		live.TPS += group.TPS
 		live.TargetTPS += group.TargetTPS
 		live.TotalTx += group.Transactions
