@@ -204,7 +204,8 @@ test('parameter workspace preserves 4000 rows, references, masked values and run
   await expect(runtime.getByRole('combobox', { name: 'Block Scheduling' })).toHaveCount(0)
   await navigation.getByRole('button', { name: /Run logic & pacing/ }).click()
   await runtime.getByRole('combobox', { name: 'Workload arrival model' }).selectOption('open')
-  await expect(runtime.getByRole('spinbutton', { name: 'Arrival target', exact: true })).toHaveValue('1')
+  // The open model's arrival target carries the config catalog's label for config.pacing.tps.
+  await expect(runtime.getByRole('spinbutton', { name: 'Target iterations per second', exact: true })).toHaveValue('1')
   await runtime.getByRole('spinbutton', { name: 'Maximum in-flight iterations' }).fill('20')
   await expect(runtime.getByRole('combobox', { name: 'Runtime preview context' })).toHaveCount(0)
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()

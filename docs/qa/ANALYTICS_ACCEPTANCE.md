@@ -102,7 +102,7 @@ NA-5 names four prebuilt targets. Each is a lane of `.github/workflows/desktop.y
 Every lane runs, in order:
 
 - Native analytics contracts: `go test -timeout 30m -tags analytics_duckdb ./pkg/analysis/... -run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)'`
-- API native analytics contracts: `go test -timeout 30m -tags analytics_duckdb ./pkg/api -run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)'`
+- API native analytics contracts: `scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)' -timeout 30m`
 - Worker race checks: `go test -timeout 45m -race -tags analytics_duckdb ./pkg/analysis/duckdb -run 'Test(Worker|Native)'`
 - Controller build with DuckDB: `go build -tags analytics_duckdb -o "${controller}" ./cmd/controller`
 - Controller native worker startup: `python3 scripts/test_native_worker_startup.py --binary "${controller}"`
@@ -110,7 +110,7 @@ Every lane runs, in order:
 - Generator and collector exclude DuckDB: `go list -tags analytics_duckdb -deps ./cmd/generator ./cmd/apexload-collector-agent`
 - Packaged desktop native startup: `python3 scripts/test_native_worker_startup.py --desktop-build-dir desktop/build/bin`
 
-The API check runs only where `scripts/ci/pkg-api-test-build-fits.sh` succeeds. Compiling pkg/api's test binary peaks near 6 GB of memory, too much for the macOS Apple Silicon lane's 7 GB hosted runner, so no macOS lane runs the API check: the Linux and Windows lanes do. The macOS lane's native checks above still run.
+The API check runs only where `scripts/ci/pkg-api-test-build-fits.sh` succeeds. `scripts/ci/go-test-api.sh` compiles only the test files these tests use, and that compile still needs several GB of memory, too much for the macOS Apple Silicon lane's 7 GB hosted runner, so no macOS lane runs the API check: the Linux and Windows lanes do. The macOS lane's native checks above still run.
 
 ## Reference workload
 

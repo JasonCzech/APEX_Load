@@ -4,18 +4,18 @@
 # a skip:
 #
 #   if scripts/ci/pkg-api-test-build-fits.sh; then
-#     go test ./pkg/api ...
+#     scripts/ci/go-test-api.sh ...
 #   elif (($? != 3)); then
 #     exit 1
 #   fi
 #
-# That single compile peaks near 6 GB (measured with go1.26.9 on darwin/arm64,
-# with and without -tags analytics_duckdb, at three CPUs). It peaked at 8-9.5 GB
-# while the package's test stores embedded the store they wrapped: see
-# pkg/api/store_overlay_doc_test.go. Hosted arm64 macOS runners have 7 GB in
-# all, shared with the system and the runner; there the old compile swapped for
-# hours until the job's timeout, and the new one is unproven. Those legs leave
-# pkg/api to the Linux and Windows (16 GB) legs.
+# The callers compile only the pkg/api test files their selections use
+# (scripts/ci/go-test-api.sh): the HAR selection peaked at 6.3 GB, a full
+# lane group at 9-13 GB and all of the package's tests at once at 18-22 GB
+# (go1.26.12, darwin/arm64, 12/14).
+# Hosted arm64 macOS runners have 7 GB in all, shared with the system and the
+# runner, where a compile swaps for hours until the job's timeout. Those legs
+# leave pkg/api to the Linux and Windows (16 GB) legs.
 set -euo pipefail
 
 required=$((10 << 30))
@@ -26,6 +26,6 @@ case "$(uname -s)" in
   *) exit 0 ;;
 esac
 if ((total < required)); then
-  echo "::notice::Skipping pkg/api tests: compiling its test binary peaks near 6 GB, too much for this runner's $((total >> 30)) GB. The desktop workflow's Linux and Windows legs run them."
+  echo "::notice::Skipping pkg/api tests: compiling even a selection of its tests needs several GB, too much for this runner's $((total >> 30)) GB. The desktop workflow's Linux and Windows legs run them."
   exit 3
 fi

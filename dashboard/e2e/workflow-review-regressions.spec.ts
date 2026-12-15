@@ -172,7 +172,8 @@ test('recorder pairing preserves an execution poll already in flight', async ({ 
   try {
     await page.goto(`/#/test/${id}?tab=overview&${scopeQuery(workspace)}`)
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
-    const runContext = page.getByLabel('Current context', { exact: true })
+    // The run's name lives in the run-summary rail (no longer a top-bar context chip).
+    const runContext = page.getByRole('complementary', { name: 'Run execution details and help', exact: true })
     await expect(runContext.getByText(record.name, { exact: true })).toBeVisible()
     await page.clock.pauseAt(new Date(Date.now() + 1000))
     hold = true

@@ -41,6 +41,8 @@ test('baseline workspace selects pins, investigates resources, shares and preser
       return route.fulfill({ status: 201, json: saved })
     }
     if (path.startsWith(`/api/v1/tests/${currentId}/baseline-comparisons/`)) return path.endsWith("/missing") ? route.fulfill({ status: 404, json: {error:"Snapshot unavailable"} }) : route.fulfill({ json: snapshots.get(path.split('/').pop()!) })
+    // Run results lists the archived transactions on open (66c314cb6); this controlled archive retains none.
+    if (path === `/api/v1/tests/${currentId}/archive/transactions`) return route.fulfill({ json: { transactions: [], count: 0, total: 0 } })
     if (path === `/api/v1/tests/${currentId}/archive/report`) return route.fulfill({ json: { manifest: { test_id: currentId, test_name: current.name, status: 'COMPLETE', provenance: { total_vusers: 100, duration: '2m', started_at: '2026-09-25T10:00:00Z' } }, overview: { transactions: 1200, peak_active_vusers: 100 }, metric_populations: { transaction: { transactions: 1200, errors: 0, avg_response_ms: 150, p95_ms: 150 } }, by_action: {}, completeness: { score_pct: 100 }, verdict: { status: 'pass' } } })
     if (path === `/api/v1/tests/${currentId}` && route.request().method() === 'GET') {
       const response = await route.fetch(); const payload = await response.json()

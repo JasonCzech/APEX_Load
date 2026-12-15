@@ -83,7 +83,8 @@ test('OpenAPI prerequisite import returns the saved script to the original group
   await controls.getByRole('textbox',{name:'Script Name'}).fill('Prerequisite_orders')
   await controls.getByText('Advanced validation only',{exact:true}).click()
   await controls.getByRole('button',{name:'Validate Only'}).click()
-  await expect(page.getByText('Import review ready.',{exact:false})).toBeVisible()
+  // The readiness headline also appears in the import rail's Review & save card; the controls copy is the one under test.
+  await expect(controls.getByText('Import review ready.',{exact:false})).toBeVisible()
   await expect(page.getByRole('button',{name:/unsupported import/})).toHaveCount(0)
   await controls.getByRole('button',{name:'Save draft'}).click()
   await controls.getByRole('button',{name:'Open Prerequisite_orders in Visual Editor',exact:true}).click()
@@ -471,7 +472,7 @@ test('Scripts import and editor workflows pass WCAG AA, heading-order, label-con
     )
     await expect(page.getByText('1 archive queued', { exact: true }).first()).toBeVisible()
     await page.getByRole('button', { name: 'Validate Script', exact: true }).click()
-    await expect(page.getByRole('tab', { name: /^Review/ })).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole('tab', { name: /^Review(,|$)/ })).toBeVisible({ timeout: 20_000 })
     await checkSurface(`EnterpriseArchiveImport Review (${theme})`)
     await page.getByRole('tab', { name: /^Source Mapping/ }).click()
     await expect(page.locator('.source-map-review')).toBeVisible()
@@ -499,7 +500,7 @@ test('Scripts import and editor workflows pass WCAG AA, heading-order, label-con
       buffer: Buffer.from(harPayload),
     })
     await page.getByRole('button', { name: 'Inspect & review', exact: true }).click()
-    await expect(page.getByRole('tab', { name: /^Review/ })).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole('tab', { name: /^Review(,|$)/ })).toBeVisible({ timeout: 20_000 })
     await checkSurface(`HAR Review (${theme})`)
 
     await page.goto('about:blank')

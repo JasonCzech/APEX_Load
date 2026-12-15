@@ -80,12 +80,7 @@ func TestMergeMovesStagedHAROutOfTheLeaseUnderTheCapacityLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceFileWithNewIdentity(t, marker, content)
 	staged = stagedHARInLease(t, lease, strings.Repeat("8", 32))
 	working = t.TempDir()
 	manifest = RunArchiveManifest{}
@@ -101,5 +96,64 @@ func TestMergeMovesStagedHAROutOfTheLeaseUnderTheCapacityLock(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(working, staged.entry.Name)); err != nil || !strings.Contains(string(got), `"entries"`) {
 		t.Fatalf("copied HAR = %q, %v", got, err)
+	}
+}
+
+// replaceFileWithNewIdentity replaces path with the same bytes under a new
+// file identity. It writes beside the file and renames over it, so the old
+// inode is still in use when the new one is allocated: deleting and recreating
+// in place can reuse the inode number on Linux (ext4), and os.SameFile would
+// then see the "replacement" as the original.
+func replaceFileWithNewIdentity(t *testing.T, path string, content []byte) {
+	t.Helper()
+	original, err := lstatIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := path + ".replacement"
+	if err := os.WriteFile(replacement, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(original, replaced) {
+		t.Fatalf("replacement of %s kept its file identity", path)
+	}
+}
+
+// A recorded identity is read when recorded. On Windows os.Lstat would read it
+// at the first comparison, from whatever replaced the file by then, and the
+// lease could not tell its directory or reservation from a replacement.
+func TestLstatIdentityDoesNotMatchALaterReplacement(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "marker")
+	if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := lstatIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := path + ".replacement"
+	if err := os.WriteFile(replacement, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(recorded, current) {
+		t.Fatal("a recorded identity matched the file that replaced it")
+	}
+	if _, err := lstatIdentity(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("a missing path has no identity")
 	}
 }

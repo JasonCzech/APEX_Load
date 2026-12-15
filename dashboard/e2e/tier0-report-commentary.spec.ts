@@ -66,9 +66,11 @@ test('commentary edited in the builder appears in the PDF', async ({ request, pa
   await commentary.getByLabel('Report title', { exact: true }).fill(title)
   await commentary.getByLabel('Prepared by', { exact: true }).fill(author)
   const blocks = builder.getByRole('list', { name: 'Report blocks' })
-  await blocks.getByLabel('Executive summary', { exact: true }).fill(narrative)
-  await blocks.getByLabel('Analyst assessment', { exact: true }).selectOption('Conditional Pass')
-  await blocks.getByLabel('Verdict explanation', { exact: true }).fill('One retry storm to watch.')
+  // By role, not label text: the summary opens prefilled from the run's generated basis, and a
+  // label's text includes its textarea's value, so the label no longer reads "Executive summary".
+  await blocks.getByRole('textbox', { name: 'Executive summary', exact: true }).fill(narrative)
+  await blocks.getByRole('combobox', { name: 'Analyst assessment', exact: true }).selectOption('Conditional Pass')
+  await blocks.getByRole('textbox', { name: 'Verdict explanation', exact: true }).fill('One retry storm to watch.')
 
   const saved = page.waitForResponse(response => response.url().includes(`/tests/${run.testId}/report/annotations`) && response.request().method() === 'PUT')
   await commentary.getByRole('button', { name: 'Save commentary', exact: true }).click()
@@ -80,7 +82,11 @@ test('commentary edited in the builder appears in the PDF', async ({ request, pa
   await builder.getByRole('button', { name: 'Preview', exact: true }).click()
   const preview = await previewed
   expect(preview.status()).toBe(200)
-  const html = await preview.text()
+  // The page reads the compose answer as a blob, which Chromium does not keep for
+  // response.text(); the same request, replayed, returns the document the preview shows.
+  const composedHtml = await request.post(preview.url(), { data: preview.request().postDataJSON() })
+  expect(composedHtml.status()).toBe(200)
+  const html = await composedHtml.text()
   expect(html).toContain(title)
   expect(html).toContain(`Prepared by ${author}`)
   expect(html).toContain(narrative)
@@ -96,7 +102,11 @@ test('commentary edited in the builder appears in the PDF', async ({ request, pa
   expect(pdfResponse.status()).toBe(200)
   expect(pdfResponse.headers()['content-type']).toContain('application/pdf')
   expect(pdfResponse.request().postDataJSON().definition).toEqual(preview.request().postDataJSON().definition)
-  const pdf = (await pdfResponse.body()).toString('latin1')
+  // The downloaded file is the PDF the response carried (read from disk, as the body is a blob).
+  const pdfStream = await (await download).createReadStream()
+  const pdfChunks: Buffer[] = []
+  for await (const chunk of pdfStream) pdfChunks.push(Buffer.from(chunk))
+  const pdf = Buffer.concat(pdfChunks).toString('latin1')
   expect(pdf.startsWith('%PDF')).toBe(true)
   if (pdf.includes(') Tj ET')) {
     expect(pdf).toContain(`(${title}) Tj`)

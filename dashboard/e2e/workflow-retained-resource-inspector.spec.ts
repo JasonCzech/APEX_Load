@@ -193,13 +193,14 @@ test('retained resource inspector refuses a mismatched page and retries without 
   await expect(inspector).not.toContainText('foreign-private-run')
   await expect(inspector.getByRole('button', { name: 'Next resource page', exact: true })).toHaveCount(0)
   state = 'unavailable'
-  await inspector.getByRole('button', { name: 'Reload resources', exact: true }).click()
+  // The refusal offers its own retry beside the message (66c314cb6); the filter form keeps a second one.
+  await inspector.getByRole('alert').getByRole('button', { name: 'Reload resources', exact: true }).click()
   await expect(inspector).toContainText('The archive resource projection is unavailable')
   await expect(inspector).not.toContainText('0 retained observations')
   await expect(inspector).not.toContainText('0 retained entry observations')
   await expect(inspector).toContainText('producer integrity is unverified')
   state = 'zero'
-  await inspector.getByRole('button', { name: 'Reload resources', exact: true }).click()
+  await inspector.getByRole('form', { name: 'Archive resource filters' }).getByRole('button', { name: 'Reload resources', exact: true }).click()
   await expect(inspector).toContainText('0 match these filters out of 80')
   await expect(inspector).toContainText('No retained observations match these filters')
   await expect(inspector).not.toContainText('Healthy')
