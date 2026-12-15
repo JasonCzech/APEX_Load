@@ -29,6 +29,11 @@
 .rr-latency-cdf { stroke: var(--accent); stroke-width: 1.75; fill: none; pointer-events: none; }
 .rr-latency-cdf-axis text { fill: var(--accent-text); font-size: 10px; font-variant-numeric: tabular-nums; }
 .rr-latency-cdf-swatch { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--accent); }
+.rr-latency-sigma-bands { pointer-events: none; }
+.rr-latency-sigma-band--two { fill: var(--accent); fill-opacity: 0.06; }
+.rr-latency-sigma-band--one { fill: var(--accent); fill-opacity: 0.11; }
+.rr-latency-sigma-label { fill: var(--text-muted); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.rr-latency-sigma-swatch { display: inline-block; width: 12px; height: 10px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 20%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .rr-latency-curve { stroke: var(--chart-1); }
 .rr-latency-p95-halo { stroke: var(--bg-secondary); stroke-width: 4; fill: none; pointer-events: none; stroke-linejoin: round; stroke-linecap: round; }
 .rr-latency-p95 { stroke: var(--text-primary); stroke-width: 1.75; fill: none; pointer-events: none; }

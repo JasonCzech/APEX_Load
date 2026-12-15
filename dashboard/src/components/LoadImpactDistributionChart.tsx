@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
 import ExportableChart from './ExportableChart'
 import type { ChartExportColumn } from './exportableChartUtils'
@@ -32,14 +32,15 @@ export interface LoadImpactDistributionChartProps {
 }
 
 interface DistributionPalette {
+  barFill: string
   accent: string
-  accentContrast: string
   accentText: string
   comparison: string
   gaussian: string
   warning: string
   warningText: string
   textPrimary: string
+  textSecondary: string
   textMuted: string
   border: string
   surface: string
@@ -63,16 +64,16 @@ interface DistributionExportRow {
 }
 
 const VIEW_WIDTH = 760
-const VIEW_HEIGHT = 276
-const PLOT_LEFT = 76
+const VIEW_HEIGHT = 248
+const PLOT_LEFT = 64
 const PLOT_RIGHT = 736
-const PLOT_TOP = 32
-const PLOT_BOTTOM = 212
+const PLOT_TOP = 24
+const PLOT_BOTTOM = 196
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP
-const RUG_TOP = 218
-const RUG_BOTTOM = 232
-const AXIS_Y = 248
+const RUG_TOP = 202
+const RUG_BOTTOM = 214
+const AXIS_Y = 230
 const MAX_RUG_TICKS = 420
 
 const Y_AXIS_OPTIONS: readonly SegmentedOption<DistributionYAxisMode>[] = [
@@ -83,14 +84,15 @@ const Y_AXIS_OPTIONS: readonly SegmentedOption<DistributionYAxisMode>[] = [
 function resolveDistributionPalette(): DistributionPalette {
   if (typeof document === 'undefined' || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
     return {
+      barFill: '#895af4',
       accent: '#8b5cf6',
-      accentContrast: '#050508',
       accentText: '#a78bfa',
       comparison: '#17ac78',
       gaussian: '#c8800d',
       warning: '#f59e0b',
       warningText: '#fbbf24',
       textPrimary: '#f8fafc',
+      textSecondary: '#94a3b8',
       textMuted: '#94a3b8',
       border: '#334155',
       surface: '#0b0c10',
@@ -100,14 +102,15 @@ function resolveDistributionPalette(): DistributionPalette {
   const style = window.getComputedStyle(document.documentElement)
   const readVar = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback
   return {
+    barFill: readVar('--chart-1', '#895af4'),
     accent: readVar('--accent', '#8b5cf6'),
-    accentContrast: readVar('--accent-contrast', '#050508'),
     accentText: readVar('--accent-text', '#a78bfa'),
     comparison: readVar('--chart-2', '#17ac78'),
     gaussian: readVar('--chart-3', '#c8800d'),
     warning: readVar('--warning', '#f59e0b'),
     warningText: readVar('--warning-text', '#fbbf24'),
     textPrimary: readVar('--text-primary', '#f8fafc'),
+    textSecondary: readVar('--text-secondary', '#94a3b8'),
     textMuted: readVar('--text-muted', '#94a3b8'),
     border: readVar('--border', '#334155'),
     surface: readVar('--bg-secondary', '#0b0c10'),
@@ -198,6 +201,7 @@ export default function LoadImpactDistributionChart({
 }: LoadImpactDistributionChartProps) {
   const chartId = useId().replace(/:/g, '')
   const compareSelectId = useId()
+  const tooltipId = useId()
   const [showKde, setShowKde] = useState(true)
   const [showGaussian, setShowGaussian] = useState(true)
   const [showSigmaBands, setShowSigmaBands] = useState(true)
@@ -207,6 +211,8 @@ export default function LoadImpactDistributionChart({
   const [focusedBinIndex, setFocusedBinIndex] = useState<number | null>(null)
   const [themeTick, setThemeTick] = useState(0)
   const binButtonRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const [stageSize, setStageSize] = useState({ width: VIEW_WIDTH, height: VIEW_HEIGHT })
   const lastEmittedBinRef = useRef<{
     index: number
     count: number
@@ -284,6 +290,24 @@ export default function LoadImpactDistributionChart({
   }, [themeTick])
   const unit = cell.metric.unit
   const stats = model.stats
+  const hasStats = Boolean(stats)
+
+  useEffect(() => {
+    if (!hasStats) return
+    const node = stageRef.current
+    if (!node) return
+    const measure = () => {
+      const rect = node.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize(prev => (prev.width === rect.width && prev.height === rect.height ? prev : { width: rect.width, height: rect.height }))
+      }
+    }
+    measure()
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasStats])
 
   const validActiveBinIndex =
     model.status === 'distribution'
@@ -343,6 +367,22 @@ export default function LoadImpactDistributionChart({
 
   const inspectedBin: DistributionBin | null =
     inspectedBinIndex !== null ? model.bins[inspectedBinIndex] ?? null : null
+
+  useEffect(() => {
+    if (inspectedBinIndex === null && validActiveBinIndex === null) return
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      setHoveredBinIndex(null)
+      setFocusedBinIndex(null)
+      if (validActiveBinIndex !== null) {
+        lastEmittedBinRef.current = null
+        onActiveBinChange(null)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [inspectedBinIndex, validActiveBinIndex, onActiveBinChange])
 
   const rawDomainSpan = model.domainMax - model.domainMin
   const domainSpanFinite = Number.isFinite(rawDomainSpan)
@@ -452,14 +492,14 @@ export default function LoadImpactDistributionChart({
   const referenceMarkers = useMemo(() => {
     if (!stats || model.status !== 'distribution') return []
     const candidates = [
-      { id: 'mean', label: 'μ', value: stats.mean, color: palette.accentText, pillText: palette.accentContrast, dash: undefined },
-      { id: 'median', label: 'P50', value: stats.median, color: palette.textPrimary, pillText: palette.textPrimary, dash: '2 3' },
-      { id: 'p95', label: 'P95', value: stats.p95, color: palette.warningText, pillText: palette.warningText, dash: '4 3' },
+      { id: 'mean', label: 'μ', value: stats.mean, color: palette.accentText, dash: '3 2' },
+      { id: 'median', label: 'P50', value: stats.median, color: palette.textSecondary, dash: '3 2' },
+      { id: 'p95', label: 'P95', value: stats.p95, color: palette.warningText, dash: '3 2' },
     ]
-    const placed: Array<{ id: string; label: string; value: number; x: number; labelX: number; color: string; pillText: string; dash?: string; showLabel: boolean }> = []
+    const placed: Array<{ id: string; label: string; value: number; x: number; labelX: number; color: string; dash?: string; showLabel: boolean }> = []
     for (const marker of candidates) {
       const x = xToPx(marker.value)
-      let labelX = x
+      let labelX = Math.max(PLOT_LEFT + 14, Math.min(PLOT_RIGHT - 14, x))
       let showLabel = true
       for (const prev of placed) {
         if (!prev.showLabel) continue
@@ -476,24 +516,26 @@ export default function LoadImpactDistributionChart({
       placed.push({ ...marker, x, labelX, showLabel })
     }
     return placed
-  }, [stats, model.status, palette.accentText, palette.accentContrast, palette.textPrimary, palette.warningText, xToPx])
+  }, [stats, model.status, palette.accentText, palette.textSecondary, palette.warningText, xToPx])
 
   const sigmaLabels = useMemo(() => {
-    if (!showSigmaBands || !model.sigmaBands) return []
+    if (!showSigmaBands || !model.sigmaBands || !stats?.stdDev || stats.stdDev <= 0) return []
     const candidates = [
-      { label: '-1σ', px: xToPx(model.sigmaBands.oneSigma[0]) },
-      { label: '+1σ', px: xToPx(model.sigmaBands.oneSigma[1]) },
-      { label: '-2σ', px: xToPx(model.sigmaBands.twoSigma[0]) },
-      { label: '+2σ', px: xToPx(model.sigmaBands.twoSigma[1]) },
+      { label: '-1σ', raw: stats.mean - stats.stdDev },
+      { label: '+1σ', raw: stats.mean + stats.stdDev },
+      { label: '-2σ', raw: stats.mean - 2 * stats.stdDev },
+      { label: '+2σ', raw: stats.mean + 2 * stats.stdDev },
     ]
     const placed: Array<{ label: string; px: number }> = []
     for (const item of candidates) {
-      if (item.px <= PLOT_LEFT + 14 || item.px >= PLOT_RIGHT - 14) continue
-      if (placed.some(prev => Math.abs(prev.px - item.px) < 26)) continue
-      placed.push(item)
+      if (!(item.raw > model.domainMin && item.raw < model.domainMax)) continue
+      const px = xToPx(item.raw)
+      if (px <= PLOT_LEFT + 14 || px >= PLOT_RIGHT - 14) continue
+      if (placed.some(prev => Math.abs(prev.px - px) < 26)) continue
+      placed.push({ label: item.label, px })
     }
     return placed
-  }, [showSigmaBands, model.sigmaBands, xToPx])
+  }, [showSigmaBands, model.sigmaBands, model.domainMin, model.domainMax, stats, xToPx])
 
   const exportRows = useMemo<DistributionExportRow[]>(() => {
     const resolvedUnit = unit ?? (cell.metric.id === 'tps' ? '/s' : '')
@@ -553,9 +595,14 @@ export default function LoadImpactDistributionChart({
       nextIndex = 0
     } else if (event.key === 'End') {
       nextIndex = count - 1
-    } else if (event.key === 'Escape' && validActiveBinIndex !== null) {
+    } else if (event.key === 'Escape' && (inspectedBinIndex !== null || validActiveBinIndex !== null)) {
       event.preventDefault()
-      onActiveBinChange(null)
+      setHoveredBinIndex(null)
+      setFocusedBinIndex(null)
+      if (validActiveBinIndex !== null) {
+        lastEmittedBinRef.current = null
+        onActiveBinChange(null)
+      }
       return
     }
 
@@ -721,7 +768,7 @@ export default function LoadImpactDistributionChart({
         rows={exportRows}
         columns={exportColumns}
       >
-        <div className="load-impact-dist-stage">
+        <div ref={stageRef} className="load-impact-dist-stage">
           <svg
             className="load-impact-dist-svg"
             width={VIEW_WIDTH}
@@ -731,22 +778,6 @@ export default function LoadImpactDistributionChart({
             aria-label={accessibleSummary}
           >
             <defs>
-              <linearGradient id={`bar-grad-${chartId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={palette.accent} stopOpacity={0.56} />
-                <stop offset="100%" stopColor={palette.accent} stopOpacity={0.18} />
-              </linearGradient>
-              <linearGradient id={`bar-active-grad-${chartId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={palette.accent} stopOpacity={0.88} />
-                <stop offset="100%" stopColor={palette.accent} stopOpacity={0.36} />
-              </linearGradient>
-              <linearGradient id={`kde-area-${chartId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={palette.accent} stopOpacity={0.34} />
-                <stop offset="100%" stopColor={palette.accent} stopOpacity={0.02} />
-              </linearGradient>
-              <linearGradient id={`comp-area-${chartId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={palette.comparison} stopOpacity={0.22} />
-                <stop offset="100%" stopColor={palette.comparison} stopOpacity={0.02} />
-              </linearGradient>
               <clipPath id={`plot-clip-${chartId}`}>
                 <rect x={PLOT_LEFT} y={PLOT_TOP} width={PLOT_WIDTH} height={PLOT_HEIGHT} />
               </clipPath>
@@ -756,8 +787,7 @@ export default function LoadImpactDistributionChart({
               y={0}
               width={VIEW_WIDTH}
               height={VIEW_HEIGHT}
-              rx={6}
-              fill={palette.surface}
+              fill="transparent"
             />
 
             {model.status === 'distribution' ? (
@@ -772,14 +802,15 @@ export default function LoadImpactDistributionChart({
                         x2={PLOT_RIGHT}
                         y2={tick.y}
                         stroke={palette.border}
-                        strokeOpacity={index === 0 ? 0.9 : 0.45}
-                        strokeDasharray={index === 0 ? undefined : '3 4'}
+                        strokeOpacity={index === 0 ? 1 : 0.22}
+                        strokeDasharray={index === 0 ? undefined : '2 4'}
                       />
                       <text
-                        x={PLOT_LEFT - 8}
+                        x={PLOT_LEFT - 6}
                         y={tick.y + 4}
                         textAnchor="end"
                         fontSize="11"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
                         fill={palette.textMuted}
                       >
                         {formatYAxisTick(tick.value, yAxisMode)}
@@ -822,10 +853,11 @@ export default function LoadImpactDistributionChart({
                       <text
                         key={label}
                         x={px}
-                        y={PLOT_TOP + 13}
+                        y={PLOT_TOP + 12}
                         textAnchor="middle"
                         fontSize="10"
                         fontWeight="600"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
                         fill={palette.textMuted}
                       >
                         {label}
@@ -840,11 +872,11 @@ export default function LoadImpactDistributionChart({
                     const x0Px = xToPx(bin.x0)
                     const x1Px = xToPx(bin.x1)
                     const rawWidth = Math.max(2, x1Px - x0Px)
-                    const gap = Math.min(3, Math.max(0.8, rawWidth * 0.08))
+                    const gap = Math.min(1.5, Math.max(0.5, rawWidth * 0.04))
                     const barX = x0Px + gap / 2
-                    const barW = Math.max(2, rawWidth - gap)
+                    const barW = Math.max(1, rawWidth - gap)
                     const val = yAxisMode === 'intervals' ? bin.count : bin.density
-                    const barTop = bin.count > 0 ? Math.min(PLOT_BOTTOM - 2, yToPx(val)) : PLOT_BOTTOM
+                    const barTop = bin.count > 0 ? Math.min(PLOT_BOTTOM - 1, yToPx(val)) : PLOT_BOTTOM
                     const barHeight = Math.max(0, PLOT_BOTTOM - barTop)
                     const isSelected = validActiveBinIndex === bin.index
                     const isInspected = inspectedBinIndex === bin.index
@@ -859,11 +891,11 @@ export default function LoadImpactDistributionChart({
                         y={barTop}
                         width={barW}
                         height={barHeight}
-                        rx={3}
-                        fill={isSelected || isInspected ? `url(#bar-active-grad-${chartId})` : `url(#bar-grad-${chartId})`}
-                        stroke={isSelected ? palette.accentText : isInspected ? palette.accent : 'none'}
-                        strokeWidth={isSelected ? 1.8 : isInspected ? 1.2 : 0}
-                        opacity={isDimmed ? 0.38 : 1}
+                        rx={0}
+                        fill={palette.barFill}
+                        fillOpacity={isDimmed ? (isInspected ? 0.24 : 0.14) : isSelected ? 0.98 : isInspected ? 1 : 0.78}
+                        stroke={isSelected ? palette.accent : isInspected && !isDimmed ? palette.textPrimary : 'none'}
+                        strokeWidth={isSelected ? 2 : isInspected && !isDimmed ? 1.5 : 0}
                       />
                     )
                   })}
@@ -872,14 +904,11 @@ export default function LoadImpactDistributionChart({
                 {/* Layer 4: Comparison load KDE overlay */}
                 {comparisonPaths.linePath && (
                   <g clipPath={`url(#plot-clip-${chartId})`} className="load-impact-dist-comparison-curve">
-                    {comparisonPaths.areaPath && (
-                      <path d={comparisonPaths.areaPath} fill={`url(#comp-area-${chartId})`} />
-                    )}
                     <path
                       d={comparisonPaths.linePath}
                       fill="none"
                       stroke={palette.comparison}
-                      strokeWidth={2}
+                      strokeWidth={1.75}
                       strokeDasharray="8 4 2 4"
                       strokeLinecap="round"
                     />
@@ -893,24 +922,21 @@ export default function LoadImpactDistributionChart({
                       d={gaussianPaths.linePath}
                       fill="none"
                       stroke={palette.gaussian}
-                      strokeWidth={2}
+                      strokeWidth={1.75}
                       strokeDasharray="5 4"
                       strokeLinecap="round"
                     />
                   </g>
                 )}
 
-                {/* Layer 6: Empirical smoothed KDE curve + gradient fill */}
+                {/* Layer 6: Empirical smoothed KDE curve */}
                 {kdePaths.linePath && (
                   <g clipPath={`url(#plot-clip-${chartId})`} className="load-impact-dist-kde-curve">
-                    {kdePaths.areaPath && (
-                      <path d={kdePaths.areaPath} fill={`url(#kde-area-${chartId})`} />
-                    )}
                     <path
                       d={kdePaths.linePath}
                       fill="none"
                       stroke={palette.accent}
-                      strokeWidth={2.5}
+                      strokeWidth={1.75}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
@@ -923,37 +949,26 @@ export default function LoadImpactDistributionChart({
                     <g key={marker.id}>
                       <line
                         x1={marker.x}
-                        y1={PLOT_TOP - 4}
+                        y1={PLOT_TOP - 2}
                         x2={marker.x}
                         y2={PLOT_BOTTOM}
                         stroke={marker.color}
-                        strokeWidth={marker.id === 'mean' ? 1.6 : 1.2}
+                        strokeWidth={1.5}
                         strokeDasharray={marker.dash}
                         strokeOpacity={0.9}
                       />
                       {marker.showLabel && (
-                        <>
-                          <rect
-                            x={marker.labelX - 13}
-                            y={8}
-                            width={26}
-                            height={17}
-                            rx={8.5}
-                            fill={marker.id === 'mean' ? palette.accent : palette.surface}
-                            stroke={marker.color}
-                            strokeWidth={1}
-                          />
-                          <text
-                            x={marker.labelX}
-                            y={20}
-                            textAnchor="middle"
-                            fontSize="10"
-                            fontWeight="700"
-                            fill={marker.pillText}
-                          >
-                            {marker.label}
-                          </text>
-                        </>
+                        <text
+                          x={marker.labelX}
+                          y={PLOT_TOP - 6}
+                          textAnchor="middle"
+                          fontSize="11"
+                          fontWeight="600"
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
+                          fill={marker.color}
+                        >
+                          {marker.label}
+                        </text>
                       )}
                     </g>
                   ))}
@@ -1063,10 +1078,9 @@ export default function LoadImpactDistributionChart({
                     y={PLOT_TOP + 26}
                     width={28}
                     height={PLOT_BOTTOM - (PLOT_TOP + 26)}
-                    rx={4}
-                    fill={`url(#bar-active-grad-${chartId})`}
-                    stroke={palette.accentText}
-                    strokeWidth={1.5}
+                    rx={0}
+                    fill={palette.barFill}
+                    fillOpacity={0.82}
                   />
                   <circle
                     cx={barCenterX}
@@ -1195,6 +1209,7 @@ export default function LoadImpactDistributionChart({
                   const leftPct = ((hitLeftPx - PLOT_LEFT) / PLOT_WIDTH) * 100
                   const widthPct = (hitWidthPx / PLOT_WIDTH) * 100
                   const selected = validActiveBinIndex === bin.index
+                  const isInspectedThisBin = inspectedBinIndex === bin.index
                   return (
                     <button
                       key={bin.index}
@@ -1205,6 +1220,7 @@ export default function LoadImpactDistributionChart({
                       className={`load-impact-dist-bin-hit${selected ? ' active' : ''}`}
                       style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                       aria-pressed={selected}
+                      aria-describedby={isInspectedThisBin ? tooltipId : undefined}
                       aria-label={`${formatLoadImpactValue(bin.x0, unit)} to ${formatLoadImpactValue(bin.x1, unit)}: ${bin.count} telemetry interval${bin.count === 1 ? '' : 's'} (${bin.sharePct.toFixed(1)}%)`}
                       onMouseEnter={() => setHoveredBinIndex(bin.index)}
                       onFocus={() => setFocusedBinIndex(bin.index)}
@@ -1240,46 +1256,89 @@ export default function LoadImpactDistributionChart({
               </div>
             )
           })()}
+          {inspectedBin && model.status === 'distribution' && (() => {
+            const stageW = stageSize.width > 0 ? stageSize.width : VIEW_WIDTH
+            const stageH = stageSize.height > 0 ? stageSize.height : VIEW_HEIGHT
+            const pxX = (xToPx(inspectedBin.midpoint) / VIEW_WIDTH) * stageW
+            const val = yAxisMode === 'intervals' ? inspectedBin.count : inspectedBin.density
+            const pxY = (yToPx(val) / VIEW_HEIGHT) * stageH
+            const extraRows = (inspectedCurveKde !== undefined ? 1 : 0) + (inspectedCurveGaussian !== undefined ? 1 : 0)
+            const estHeight = 78 + extraRows * 20
+            const top = Math.max(4, Math.min(Math.max(4, stageH - estHeight), Math.round(pxY - 10)))
+            const flipLeft = pxX > stageW * 0.56
+            const sideRoom = flipLeft ? pxX - 18 : stageW - pxX - 18
+            const useInset = stageW < 372 || sideRoom < 176
+            const maxWidth = useInset
+              ? Math.max(96, Math.min(280, Math.round(stageW - 12)))
+              : Math.max(96, Math.min(280, Math.round(sideRoom)))
+            const placementStyle: CSSProperties = useInset
+              ? {
+                  top,
+                  minWidth: 0,
+                  maxWidth,
+                  ...(flipLeft ? { left: 6 } : { right: 6 }),
+                }
+              : {
+                  top,
+                  minWidth: 0,
+                  maxWidth,
+                  ...(flipLeft
+                    ? { right: Math.max(6, Math.round(stageW - pxX + 12)) }
+                    : { left: Math.max(6, Math.round(pxX + 12)) }),
+                }
+
+            return (
+              <div
+                id={tooltipId}
+                className="load-impact-dist-tooltip"
+                data-testid="load-impact-dist-tooltip"
+                role="tooltip"
+                style={placementStyle}
+              >
+                <div className="load-impact-dist-tooltip-row">
+                  <strong>
+                    {formatLoadImpactValue(inspectedBin.x0, unit)} – {formatLoadImpactValue(inspectedBin.x1, unit)}
+                  </strong>
+                  <span className="load-impact-dist-tooltip-value">{inspectedBin.sharePct.toFixed(1)}%</span>
+                </div>
+                <div className="load-impact-dist-tooltip-row">
+                  <span className="load-impact-dist-tooltip-meta">Intervals</span>
+                  <span className="load-impact-dist-tooltip-value">{inspectedBin.count.toLocaleString()}</span>
+                </div>
+                <div className="load-impact-dist-tooltip-row">
+                  <span className="load-impact-dist-tooltip-meta">Z-score</span>
+                  <span className="load-impact-dist-tooltip-value">{formatZScore(inspectedBin.zScore)}</span>
+                </div>
+                {inspectedCurveKde !== undefined && (
+                  <div className="load-impact-dist-tooltip-row">
+                    <span className="load-impact-dist-tooltip-meta">Smoothed</span>
+                    <span className="load-impact-dist-tooltip-value">
+                      {yAxisMode === 'intervals' ? inspectedCurveKde.toFixed(1) : formatYAxisTick(inspectedCurveKde, 'density')}
+                    </span>
+                  </div>
+                )}
+                {inspectedCurveGaussian !== undefined && (
+                  <div className="load-impact-dist-tooltip-row">
+                    <span className="load-impact-dist-tooltip-meta">Gaussian</span>
+                    <span className="load-impact-dist-tooltip-value">
+                      {yAxisMode === 'intervals' ? inspectedCurveGaussian.toFixed(1) : formatYAxisTick(inspectedCurveGaussian, 'density')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
         </div>
       </ExportableChart>
 
+      <div role="status" aria-live="polite" className="sr-only">
+        {inspectedBin && model.status === 'distribution'
+          ? `${formatLoadImpactValue(inspectedBin.x0, unit)} to ${formatLoadImpactValue(inspectedBin.x1, unit)}: ${inspectedBin.count} intervals (${inspectedBin.sharePct.toFixed(1)}%), Z-score ${formatZScore(inspectedBin.zScore)}`
+          : null}
+      </div>
+
       <div className="load-impact-dist-footer">
-        <div
-          role="status"
-          aria-live="polite"
-          className={inspectedBin && model.status === 'distribution' ? 'load-impact-dist-readout' : 'sr-only'}
-        >
-          {inspectedBin && model.status === 'distribution' ? (
-            <>
-              <span className="load-impact-dist-readout-range">
-                <strong>
-                  {formatLoadImpactValue(inspectedBin.x0, unit)} – {formatLoadImpactValue(inspectedBin.x1, unit)}
-                </strong>
-              </span>
-              <span>
-                {inspectedBin.count} interval{inspectedBin.count === 1 ? '' : 's'} ({inspectedBin.sharePct.toFixed(1)}%)
-              </span>
-              <span>Z-score {formatZScore(inspectedBin.zScore)}</span>
-              {inspectedCurveKde !== undefined && (
-                <span>
-                  Smoothed {yAxisMode === 'intervals' ? inspectedCurveKde.toFixed(1) : formatYAxisTick(inspectedCurveKde, 'density')}
-                </span>
-              )}
-              {inspectedCurveGaussian !== undefined && (
-                <span>
-                  Gaussian {yAxisMode === 'intervals' ? inspectedCurveGaussian.toFixed(1) : formatYAxisTick(inspectedCurveGaussian, 'density')}
-                </span>
-              )}
-              <span className="load-impact-dist-readout-hint">
-                {validActiveBinIndex === inspectedBin.index
-                  ? 'Filtered below · click bar to clear'
-                  : 'Click bar to filter intervals below'}
-              </span>
-            </>
-          ) : null}
-        </div>
-        {!(inspectedBin && model.status === 'distribution') && (
-          <div className="load-impact-dist-legend-row">
+        <div className="load-impact-dist-legend-row">
             {model.status === 'distribution' ? (
               <>
                 <ul className="load-impact-dist-legend" aria-label="Distribution chart legend">
@@ -1331,8 +1390,7 @@ export default function LoadImpactDistributionChart({
                   : 'Collect at least 3 telemetry intervals with variation to plot a histogram and smoothed bell curve.'}
               </span>
             )}
-          </div>
-        )}
+        </div>
       </div>
     </div>
   )

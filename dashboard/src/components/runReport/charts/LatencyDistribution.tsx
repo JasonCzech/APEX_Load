@@ -9,7 +9,7 @@ import { formatElapsed, formatMetric } from '../metricVocabulary'
 import ChartTableToggle from './ChartTableToggle'
 import { linePath, niceCeil, round, useChartWidth } from './chartGeometry'
 import {
-  binIndexOf, coverageText, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, hitHistogramSeriesAt, LATENCY_MARKED_PERCENTILES, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
+  binIndexOf, coverageText, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, LATENCY_MARKED_PERCENTILES, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
   type HeatmapCell, type HeatmapColumnSummary,
 } from './latencyDistributionModel'
 import './charts.css'
@@ -141,6 +141,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
   }, [localChosen, mode, testId])
   const [asTable, setAsTable] = useState(false)
   const [showCumulative, setShowCumulative] = useState(true)
+  const [showSigmaBands, setShowSigmaBands] = useState(false)
   const [hoveredBin, setHoveredBin] = useState<{ key: string; bin: number; seriesKey: string | null } | null>(null)
   const [selectedBins, setSelectedBins] = useState<{ key: string; range: [number, number] } | null>(null)
   const [dragBins, setDragBins] = useState<{ key: string; startBin: number; currentBin: number; moved: boolean } | null>(null)
@@ -258,6 +259,12 @@ export default function LatencyDistribution({ testId, population, name, names, g
     return histogramBinStats(data.histogram.edges_ms, selectedCounts, hasLimit ? effectiveSlaMs : undefined, exactSelectedOver, selectedTotalCount)
   }, [data?.histogram, effectiveSlaMs, hasLimit, hasSeriesSelection, resolvedSeries, selectedHistSet, totalHistogramSummary, validQuerySlaMs])
   const histogramSummary = activeHistogramSummary
+  const histogramSigma = useMemo(
+    () => (data?.histogram && histogramSummary
+      ? histogramSigmaBands(data.histogram.edges_ms, histogramSummary.bins.map(bin => bin.count))
+      : null),
+    [data?.histogram, histogramSummary],
+  )
   const marks = useMemo(
     () => LATENCY_MARKED_PERCENTILES.flatMap(p => { const value = percentileAt(curve, p); return value === undefined ? [] : [{ p, value }] }),
     [curve],
@@ -327,6 +334,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
   if (view === 'histogram' && data.histogram && histogramSummary && totalHistogramSummary) {
     const { edges_ms: edges, counts } = data.histogram
     const rows = counts.map((count, index) => ({ lower: edges[index], upper: edges[index + 1], count }))
+    const [domainMin, domainMax] = logDomain(edges[0], edges[edges.length - 1])
     const x = logScale(edges[0], edges[edges.length - 1], MARGIN.left, MARGIN.left + plotWidth)
     const maxSeriesCount = isMultiSeries
       ? Math.max(1, ...resolvedSeries.flatMap(s => s.counts.map(c => Math.max(0, c))))
@@ -338,6 +346,32 @@ export default function LatencyDistribution({ testId, population, name, names, g
     const slaX = hasLimit && effectiveSlaMs !== undefined && placement === 'in' ? round(x(effectiveSlaMs)) : undefined
     const slaLabel = hasLimit && effectiveSlaMs !== undefined ? `SLA ${ms(effectiveSlaMs)}` : ''
     const badgeWidth = Math.max(66, Math.round(slaLabel.length * 6.4 + 14))
+    const slaBadgeX = slaX !== undefined ? Math.max(MARGIN.left, Math.min(MARGIN.left + plotWidth - badgeWidth, round(slaX - badgeWidth / 2))) : undefined
+    const offScaleLimitRange: [number, number] | null = hasLimit && effectiveSlaMs !== undefined && placement !== 'in'
+      ? (placement === 'above'
+          ? [MARGIN.left + plotWidth - 110, MARGIN.left + plotWidth]
+          : [MARGIN.left, MARGIN.left + 110])
+      : null
+    const sigmaLabels = (() => {
+      if (!showSigmaBands || !histogramSigma) return []
+      const candidates = [
+        { label: '-1σ', raw: histogramSigma.oneSigmaRaw[0] },
+        { label: '+1σ', raw: histogramSigma.oneSigmaRaw[1] },
+        { label: '-2σ', raw: histogramSigma.twoSigmaRaw[0] },
+        { label: '+2σ', raw: histogramSigma.twoSigmaRaw[1] },
+      ]
+      const placed: Array<{ label: string; px: number }> = []
+      for (const item of candidates) {
+        if (!(item.raw > domainMin && item.raw < domainMax)) continue
+        const px = round(x(item.raw))
+        if (px <= MARGIN.left + 14 || px >= MARGIN.left + plotWidth - 14) continue
+        if (slaBadgeX !== undefined && px >= slaBadgeX - 16 && px <= slaBadgeX + badgeWidth + 16) continue
+        if (offScaleLimitRange && px >= offScaleLimitRange[0] - 12 && px <= offScaleLimitRange[1] + 12) continue
+        if (placed.some(prev => Math.abs(prev.px - px) < 26)) continue
+        placed.push({ label: item.label, px })
+      }
+      return placed
+    })()
     const cdfPoints: [number, number][] = showCumulative
       ? [
           [x(edges[0]), yPct(0)],
@@ -623,6 +657,37 @@ export default function LatencyDistribution({ testId, population, name, names, g
 
     const stageNode = <div className="rr-latency-stage">
       <svg width={width} height={HEIGHT} role="img" aria-label={description} className="rr-chart-svg">
+        {showSigmaBands && histogramSigma && (
+          <g className="rr-latency-sigma-bands" data-testid="latency-histogram-sigma-bands">
+            <rect
+              className="rr-latency-sigma-band rr-latency-sigma-band--two"
+              x={round(x(histogramSigma.twoSigma[0]))}
+              y={MARGIN.top}
+              width={Math.max(0, round(x(histogramSigma.twoSigma[1]) - x(histogramSigma.twoSigma[0])))}
+              height={plotHeight}
+              fillOpacity={0.06}
+            />
+            <rect
+              className="rr-latency-sigma-band rr-latency-sigma-band--one"
+              x={round(x(histogramSigma.oneSigma[0]))}
+              y={MARGIN.top}
+              width={Math.max(0, round(x(histogramSigma.oneSigma[1]) - x(histogramSigma.oneSigma[0])))}
+              height={plotHeight}
+              fillOpacity={0.11}
+            />
+            {sigmaLabels.map(({ label, px }) => (
+              <text
+                key={label}
+                className="rr-latency-sigma-label"
+                x={px}
+                y={MARGIN.top - 5}
+                textAnchor="middle"
+              >
+                {label}
+              </text>
+            ))}
+          </g>
+        )}
         {slaX !== undefined && (
           <rect
             className="rr-latency-sla-zone"
@@ -644,7 +709,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
         )}
         {showCumulative && cdfPoints.length > 1 && (
           <>
-            <path className="rr-latency-cdf" d={linePath(cdfPoints)} />
+            <path className="rr-latency-cdf" d={linePath(cdfPoints)} fill="none" strokeWidth={1.75} />
             <g className="rr-latency-cdf-axis">
               <text x={MARGIN.left + plotWidth + 5} y={MARGIN.top + 8}>100%</text>
               <text x={MARGIN.left + plotWidth + 5} y={round(yPct(50)) + 3}>50%</text>
@@ -662,9 +727,9 @@ export default function LatencyDistribution({ testId, population, name, names, g
         })}
         {hasLimit && effectiveSlaMs !== undefined && (placement === 'in' && slaX !== undefined
           ? <g className="rr-latency-limit" data-bin={binIndexOf(edges, effectiveSlaMs)}>
-            <line className="rr-latency-sla-halo" x1={slaX} x2={slaX} y1={MARGIN.top - 2} y2={base} />
-            <line className="rr-chart-limit rr-latency-sla-line" x1={slaX} x2={slaX} y1={MARGIN.top - 2} y2={base} />
-            <SlaBadge x={Math.max(MARGIN.left, Math.min(MARGIN.left + plotWidth - badgeWidth, round(slaX - badgeWidth / 2)))} y={1} label={slaLabel} />
+            <line className="rr-latency-sla-halo" x1={slaX} x2={slaX} y1={MARGIN.top - 2} y2={base} fill="none" strokeWidth={5} />
+            <line className="rr-chart-limit rr-latency-sla-line" x1={slaX} x2={slaX} y1={MARGIN.top - 2} y2={base} strokeWidth={2.5} strokeDasharray="6 3" />
+            <SlaBadge x={slaBadgeX ?? Math.max(MARGIN.left, Math.min(MARGIN.left + plotWidth - badgeWidth, round(slaX - badgeWidth / 2)))} y={1} label={slaLabel} />
           </g>
           // Off the scale: named at the edge it lies beyond, never drawn as if reached.
           : <text className="rr-chart-tick rr-latency-limit" data-off-scale={placement}
@@ -852,8 +917,8 @@ export default function LatencyDistribution({ testId, population, name, names, g
         </circle>)}
         {slaY !== undefined && (
           <g className="rr-latency-limit">
-            <line className="rr-latency-sla-halo" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} />
-            <line className="rr-chart-limit rr-latency-sla-line" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} />
+            <line className="rr-latency-sla-halo" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} fill="none" strokeWidth={5} />
+            <line className="rr-chart-limit rr-latency-sla-line" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} strokeWidth={2.5} strokeDasharray="6 3" />
             <SlaBadge x={MARGIN.left + plotWidth - badgeWidth - 4} y={Math.max(MARGIN.top, Math.min(base - 17, round(slaY - 8)))} label={slaLabel} />
           </g>
         )}
@@ -1139,8 +1204,8 @@ export default function LatencyDistribution({ testId, population, name, names, g
             data-highlighted={isP95Highlighted ? 'true' : undefined}
             data-dimmed={isP95Dimmed ? 'true' : undefined}
           >
-            <path className="rr-latency-p95-halo" d={p95Line} />
-            <path className="rr-latency-p95" d={p95Line} fill="none" strokeWidth="2" />
+            <path className="rr-latency-p95-halo" d={p95Line} fill="none" strokeWidth={4} />
+            <path className="rr-latency-p95" d={p95Line} fill="none" strokeWidth={1.75} />
             {isP95Highlighted && p95Points.map(pt => (
               <circle key={pt.column} className="rr-latency-p95-point" cx={round(pt.x)} cy={round(pt.y)} r="3" />
             ))}
@@ -1155,8 +1220,8 @@ export default function LatencyDistribution({ testId, population, name, names, g
               data-highlighted={isSlaHighlighted ? 'true' : undefined}
               data-dimmed={isSlaDimmed ? 'true' : undefined}
             >
-              <line className="rr-latency-sla-halo" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} />
-              <line className="rr-chart-limit rr-latency-sla-line" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} />
+              <line className="rr-latency-sla-halo" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} fill="none" strokeWidth={5} />
+              <line className="rr-chart-limit rr-latency-sla-line" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={slaY} y2={slaY} strokeWidth={2.5} strokeDasharray="6 3" />
               <SlaBadge x={MARGIN.left + plotWidth - badgeWidth - 4} y={Math.max(MARGIN.top, Math.min(base - 17, round(slaY - 8)))} label={slaLabel} />
             </g>
             : <text
@@ -1432,9 +1497,16 @@ export default function LatencyDistribution({ testId, population, name, names, g
           {views.map(item => <button key={item} type="button" className="btn btn-ghost btn-sm" aria-pressed={item === view} onClick={() => { clearHistogramDrag(); setChosen(item) }}>{VIEW_LABELS[item]}</button>)}
         </div>}
         {view === 'histogram' && !asTable && (
-          <button type="button" className="btn btn-ghost btn-sm" aria-pressed={showCumulative} onClick={() => setShowCumulative(value => !value)}>
-            Cumulative %
-          </button>
+          <>
+            <button type="button" className="btn btn-ghost btn-sm" aria-pressed={showCumulative} onClick={() => setShowCumulative(value => !value)}>
+              Cumulative %
+            </button>
+            {histogramSigma && (
+              <button type="button" className="btn btn-ghost btn-sm" aria-pressed={showSigmaBands} onClick={() => setShowSigmaBands(value => !value)}>
+                Sigma bands
+              </button>
+            )}
+          </>
         )}
         <ChartTableToggle asTable={asTable} onToggle={() => { clearHistogramDrag(); setAsTable(value => !value) }} />
       </div>
@@ -1476,6 +1548,12 @@ export default function LatencyDistribution({ testId, population, name, names, g
       {view !== 'heatmap' && !asTable && <ul className="rr-chart-legend" aria-label="Marks">
         {view === 'histogram' && <li><span className="rr-latency-mark-swatch" aria-hidden="true" />P50, P95, P99</li>}
         {view === 'histogram' && showCumulative && <li><span className="rr-latency-cdf-swatch" aria-hidden="true" />Cumulative %</li>}
+        {view === 'histogram' && showSigmaBands && histogramSigma && (
+          <li>
+            <span className="rr-latency-sigma-swatch" aria-hidden="true" />
+            ±1σ / ±2σ bands (μ {ms(histogramSigma.meanMs)}, σ {ms(histogramSigma.stdDevMs)})
+          </li>
+        )}
         {viewHasLimit && <li><span className="rr-latency-limit-swatch" aria-hidden="true" />SLA limit {ms(viewSlaMs)}</li>}
       </ul>}
       {captions.map(caption => <p key={caption} className="rr-chart-muted rr-latency-caption">{caption}</p>)}

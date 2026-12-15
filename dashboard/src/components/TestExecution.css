@@ -1361,20 +1361,60 @@
 
 .charts-config-option {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: flex-start;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--subtle-fill);
   color: var(--text-secondary);
-  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
+}
+
+.charts-config-option.is-reorderable {
+  grid-template-columns: auto minmax(0, 1fr);
+  cursor: grab;
+}
+
+.charts-config-option.is-reorderable:active {
+  cursor: grabbing;
 }
 
 .charts-config-option:hover {
   border-color: var(--accent-border);
   background: var(--accent-soft);
+}
+
+.charts-config-option.dragging {
+  opacity: 0.5;
+  border-color: var(--accent);
+}
+
+.charts-config-option.drop-before {
+  border-top-color: var(--accent);
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+
+.charts-config-option.drop-after {
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}
+
+.charts-config-option-toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.charts-config-reorder-hint {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .charts-config-option input {

@@ -227,4 +227,14 @@ describe('IterationReplay', () => {
     // Gaps are unknown on a partial replay: no think rows.
     expect([...container.querySelectorAll('.wf-row[data-node-id] .wf-name-label')].map(item => item.textContent)).not.toContain('Think time or pacing (not recorded)')
   })
+
+  it('uses shared anatomy legend phases and labels without unrecorded queueing or send chips', async () => {
+    mocks.api.getTestArchiveIterationWaterfall.mockResolvedValue(response)
+    await render({ initial: { group: 'shop', vuser_id: 3, vuser_lifetime: '9007199254740995', iteration: 2 } })
+    const legendLabels = [...container.querySelectorAll('.wf-legend button.wf-legend-chip')].map(btn => btn.textContent?.trim())
+    expect(legendLabels).toEqual(['DNS', 'Connect', 'Server wait', 'Download'])
+    expect(legendLabels).not.toContain('Queueing')
+    expect(legendLabels).not.toContain('Send')
+    expect(container.querySelector('.wf-root.rr-anatomy-waterfall')).not.toBeNull()
+  })
 })

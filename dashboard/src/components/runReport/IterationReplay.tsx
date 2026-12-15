@@ -26,7 +26,7 @@ import {
   targetFromIterationRef,
   type IterationWaterfallNode,
 } from './iterationReplayModel'
-import { ANATOMY_PHASE_DEFINITIONS, ANATOMY_PHASE_LABELS, formatAnatomyMs, formatCount } from './timeAnatomyModel'
+import { ANATOMY_PHASE_DEFINITIONS, ANATOMY_PHASE_LABELS, formatAnatomyMs, formatCount, presentPhaseKeys } from './timeAnatomyModel'
 import './TimeAnatomy.css'
 import './IterationReplay.css'
 
@@ -147,6 +147,7 @@ export default function IterationReplay({ testId, index, target, onTargetChange,
   }, [target])
 
   const tree = useMemo(() => (state.kind === 'ready' ? buildIterationTree(state.data) : null), [state])
+  const legendPhases = useMemo(() => (tree ? presentPhaseKeys(tree.roots) : []), [tree])
   const selected = tree && selectedId ? findNode(tree.roots, selectedId) : null
 
   // Unchanged fields resubmit the shown target, lifetime and anchors included.
@@ -223,6 +224,10 @@ export default function IterationReplay({ testId, index, target, onTargetChange,
           ariaLabel={`Iteration ${state.data.iteration} of VUser ${state.data.vuser_id ?? 0}`}
           selectedId={selectedId}
           onSelect={node => setSelectedId(node.id)}
+          phaseLabels={ANATOMY_PHASE_LABELS}
+          legendPhases={legendPhases}
+          tooltipClassName="rr-anatomy-tooltip"
+          className="rr-anatomy-waterfall"
           drawer={selected
             ? <NodeDrawer key={selected.id} node={selected} data={state.data} thinkGapMs={tree.thinkGapMs} />
             : <p className="wf-drawer-status rr-iteration-drawer-hint">Select a row to see its phases, status, error and trace ID.</p>}

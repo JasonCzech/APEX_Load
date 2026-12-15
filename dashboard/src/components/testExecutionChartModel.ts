@@ -364,12 +364,12 @@ export const chartConfigs: ChartConfig[] = [
     type: 'area-stacked',
     stackId: 'phases',
     keys: [
-      { k: 'txDnsMs', n: 'DNS', c: 'var(--chart-5)' },
-      { k: 'txConnectMs', n: 'Connect', c: 'var(--chart-1)' },
-      { k: 'txTlsMs', n: 'TLS', c: 'var(--chart-3)' },
-      { k: 'txServerMs', n: 'Server (TTFB − setup)', c: 'var(--chart-4)' },
+      { k: 'txDnsMs', n: 'DNS', c: 'var(--chart-6)' },
+      { k: 'txConnectMs', n: 'Connect', c: 'var(--chart-3)' },
+      { k: 'txTlsMs', n: 'TLS', c: 'var(--chart-1)' },
+      { k: 'txServerMs', n: 'Server (TTFB − setup)', c: 'var(--chart-5)' },
       { k: 'txDownloadMs', n: 'Download', c: 'var(--chart-2)' },
-      { k: 'txNoResponseMs', n: 'No TTFB (unsplit)', c: 'var(--chart-6)' },
+      { k: 'txNoResponseMs', n: 'No TTFB (unsplit)', c: 'var(--text-muted)' },
     ],
     domain: [0, 'auto'],
   },
@@ -595,12 +595,12 @@ export const routeLatencyModes: Array<{ id: RouteLatencyMode; label: string }> =
   { id: 'stability', label: 'Stability' },
 ]
 
-const routeLatencyPhaseRows = [
+export const routeLatencyPhaseRows = [
   { metric: 'total', label: 'Total', color: 'var(--text-muted)' },
-  { metric: 'dns', label: 'DNS', color: 'var(--chart-5)' },
-  { metric: 'connect', label: 'TCP Connect', color: 'var(--chart-1)' },
-  { metric: 'tls', label: 'TLS', color: 'var(--chart-3)' },
-  { metric: 'ttfb', label: 'TTFB', color: 'var(--chart-4)' },
+  { metric: 'dns', label: 'DNS', color: 'var(--chart-6)' },
+  { metric: 'connect', label: 'TCP Connect', color: 'var(--chart-3)' },
+  { metric: 'tls', label: 'TLS', color: 'var(--chart-1)' },
+  { metric: 'ttfb', label: 'TTFB', color: 'var(--chart-5)' },
 ] as const
 
 const routeLatencyStabilityRows = [

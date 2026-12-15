@@ -8,10 +8,14 @@ import {
   actorSearchTerms,
   formatActorSortValue,
   formatActorTooltip,
+  formatLibraryCreatedDate,
+  formatLibraryCreatedDateTooltip,
   formatRailActorText,
   formatTableActorId,
+  getLibraryCreatedTimestamp,
   resolveCreatorAttribution,
   resolveLastEditorAttribution,
+  resolveLibraryCreatedAt,
   resolveRunByAttribution,
   resolveStartedByAttribution,
   resolveStoppedByAttribution,
@@ -139,5 +143,44 @@ describe('objectAttribution', () => {
     expect(formatActorTooltip(null)).toBeUndefined()
 
     expect(actorSearchTerms(rich)).toEqual(['user:alice', 'Alice', 'github:alice'])
+  })
+
+  it('formats library creation dates and tooltips cleanly for valid, empty, zero-time, fallback, and malformed inputs', () => {
+    const iso = '2026-05-12T20:15:00Z'
+    const fallbackIso = '2026-05-10T09:30:00Z'
+    const expectedDate = new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expectedTooltip = new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+    const expectedFallbackDate = new Date(fallbackIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expectedFallbackTooltip = new Date(fallbackIso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+
+    expect(formatLibraryCreatedDate(iso)).toBe(expectedDate)
+    expect(formatLibraryCreatedDateTooltip(iso)).toBe(expectedTooltip)
+    expect(getLibraryCreatedTimestamp(iso)).toBe(new Date(iso).getTime())
+
+    expect(formatLibraryCreatedDate('')).toBe('—')
+    expect(formatLibraryCreatedDate('   ')).toBe('—')
+    expect(formatLibraryCreatedDate(undefined)).toBe('—')
+    expect(formatLibraryCreatedDate('not-a-date')).toBe('—')
+    expect(formatLibraryCreatedDate('0001-01-01T00:00:00Z')).toBe('—')
+
+    expect(formatLibraryCreatedDateTooltip('')).toBeUndefined()
+    expect(formatLibraryCreatedDateTooltip(undefined)).toBeUndefined()
+    expect(formatLibraryCreatedDateTooltip('not-a-date')).toBeUndefined()
+    expect(formatLibraryCreatedDateTooltip('0001-01-01T00:00:00Z')).toBeUndefined()
+
+    expect(getLibraryCreatedTimestamp('')).toBe(0)
+    expect(getLibraryCreatedTimestamp('not-a-date')).toBe(0)
+    expect(getLibraryCreatedTimestamp('0001-01-01T00:00:00Z')).toBe(0)
+
+    const fallbackActivity: ObjectActivitySummary = { creator: makeEvent({ created_at: fallbackIso }) }
+    expect(resolveLibraryCreatedAt('0001-01-01T00:00:00Z', fallbackActivity)).toBe(fallbackIso)
+    expect(formatLibraryCreatedDate('', fallbackActivity)).toBe(expectedFallbackDate)
+    expect(formatLibraryCreatedDate('0001-01-01T00:00:00Z', fallbackActivity)).toBe(expectedFallbackDate)
+    expect(formatLibraryCreatedDateTooltip('0001-01-01T00:00:00Z', fallbackActivity)).toBe(expectedFallbackTooltip)
+    expect(getLibraryCreatedTimestamp('', fallbackActivity)).toBe(new Date(fallbackIso).getTime())
+
+    const badActivity: ObjectActivitySummary = { creator: makeEvent({ created_at: '0001-01-01T00:00:00Z' }) }
+    expect(resolveLibraryCreatedAt('', badActivity)).toBeUndefined()
+    expect(formatLibraryCreatedDate('', badActivity)).toBe('—')
   })
 })

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import { loadCssSources } from '../scripts/load-css-sources.mjs'
+import { PHASE_SHARE_ROWS } from './components/phaseShareHeatmapModel'
+import { ANATOMY_SEGMENT_COLORS } from './components/runReport/charts/anatomyStackModel'
+import { NO_RESPONSE_COMPONENT, PHASE_COMPONENTS } from './components/runReport/charts/phaseHistogramModel'
+import { chartConfigs, routeLatencyPhaseRows } from './components/testExecutionChartModel'
 
 const cssFiles = await loadCssSources(new URL('.', import.meta.url))
 const indexCss = cssFiles['index.css']
@@ -104,6 +108,7 @@ const DYNAMIC_INLINE_CSS_VARS = new Set([
   'lr-review-header-height',
   'lr-review-navigation-height',
   'outline-level',
+  'phase-color',
   'rail-w',
   'room-to-pane-bottom',
   'rr-inspector-header-h',
@@ -377,5 +382,74 @@ describe('dashboard theme tokens', () => {
     const runReportCss = cssFiles['components/RunReportPage.css']
     expect(runReportCss).toBeTruthy()
     expect(runReportCss).not.toMatch(/#(?:d92d20|e5534b|f0b429)\b/i)
+  })
+
+  it('keeps canonical network phase tokens aligned across Waterfall, TimeAnatomy, live charts, and report models without --chart-4 red', () => {
+    const waterfallCss = cssFiles['components/waterfall/Waterfall.css']
+    const timeAnatomyCss = cssFiles['components/runReport/TimeAnatomy.css']
+    expect(waterfallCss).toBeTruthy()
+    expect(timeAnatomyCss).toBeTruthy()
+
+    const cssToken = (css: string, name: string) =>
+      new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1].trim() ?? ''
+
+    const expectedSlots = {
+      dns: 'var(--chart-6)',
+      connect: 'var(--chart-3)',
+      tls: 'var(--chart-1)',
+      wait: 'var(--chart-5)',
+      receive: 'var(--chart-2)',
+      total: 'var(--text-muted)',
+    }
+
+    for (const [phase, slot] of Object.entries(expectedSlots)) {
+      const bareSlot = slot.slice(4, -1) // e.g. --chart-6
+      expect(cssToken(timeAnatomyCss, `phase-${phase}`)).toBe(slot)
+      expect(cssToken(waterfallCss, `phase-${phase}`)).toContain(bareSlot)
+      expect(cssToken(waterfallCss, `phase-${phase}`)).not.toContain('--chart-4')
+    }
+
+    expect(ANATOMY_SEGMENT_COLORS.dns).toBe(expectedSlots.dns)
+    expect(ANATOMY_SEGMENT_COLORS.connect).toBe(expectedSlots.connect)
+    expect(ANATOMY_SEGMENT_COLORS.tls).toBe(expectedSlots.tls)
+    expect(ANATOMY_SEGMENT_COLORS.server).toBe(expectedSlots.wait)
+    expect(ANATOMY_SEGMENT_COLORS.download).toBe(expectedSlots.receive)
+    expect(ANATOMY_SEGMENT_COLORS.unsplit).toBe(expectedSlots.total)
+
+    expect(PHASE_COMPONENTS.map(item => [item.key, item.color])).toEqual([
+      ['dns', expectedSlots.dns],
+      ['connect', expectedSlots.connect],
+      ['tls', expectedSlots.tls],
+      ['server', expectedSlots.wait],
+      ['download', expectedSlots.receive],
+    ])
+    expect(NO_RESPONSE_COMPONENT.color).toBe(expectedSlots.total)
+
+    expect(PHASE_SHARE_ROWS.map(row => [row.key, row.color])).toEqual([
+      ['dns', `var(--phase-dns, ${expectedSlots.dns})`],
+      ['connect', `var(--phase-connect, ${expectedSlots.connect})`],
+      ['tls', `var(--phase-tls, ${expectedSlots.tls})`],
+      ['server', `var(--phase-wait, ${expectedSlots.wait})`],
+      ['download', `var(--phase-receive, ${expectedSlots.receive})`],
+      ['noResponse', `var(--phase-total, ${expectedSlots.total})`],
+    ])
+
+    const txPhaseKeys = chartConfigs.find(chart => chart.id === 'tx_network_phases')?.keys ?? []
+    expect(txPhaseKeys.map(item => [item.k, item.c])).toEqual([
+      ['txDnsMs', expectedSlots.dns],
+      ['txConnectMs', expectedSlots.connect],
+      ['txTlsMs', expectedSlots.tls],
+      ['txServerMs', expectedSlots.wait],
+      ['txDownloadMs', expectedSlots.receive],
+      ['txNoResponseMs', expectedSlots.total],
+    ])
+
+    expect(routeLatencyPhaseRows.map(row => [row.metric, row.color])).toEqual([
+      ['total', expectedSlots.total],
+      ['dns', expectedSlots.dns],
+      ['connect', expectedSlots.connect],
+      ['tls', expectedSlots.tls],
+      ['ttfb', expectedSlots.wait],
+    ])
   })
 })

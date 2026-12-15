@@ -86,6 +86,20 @@ export interface PhaseHistogramOptions {
 }
 
 export const PHASE_HISTOGRAM_MAX_BARS = 240
+/**
+ * Maximum contiguous span of active (`vusers > 0`), zero-completion intervals
+ * bridged into adjacent bars (think time, pacing, or requests exceeding one
+ * tick). Longer total stalls still leave an honest break.
+ */
+export const MAX_ACTIVE_IDLE_BRIDGE_MS = 30_000
+/**
+ * Maximum ratio of inter-interval spacing to typical interval cadence for
+ * unsampled runs before a break is drawn (bridges collector GC/DB hiccups such
+ * as 2–5.2 s on a 1 s cadence while breaking on genuine pauses > 6 s).
+ */
+export const UNSAMPLED_PAUSE_GAP_FACTOR = 6
+
+const PERCENTILE_TOTAL_FIELDS = ['p50', 'p90', 'p95', 'p99'] as const
 
 interface Interval {
   startMs: number
@@ -95,20 +109,55 @@ interface Interval {
   afterGap: boolean
 }
 
+function medianSorted(values: readonly number[]): number {
+  const middle = Math.floor(values.length / 2)
+  return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2
+}
+
+function isActiveZeroCompletionInterval(point: MetricsHistoryPoint): boolean {
+  if (point.isGapBoundary) return false
+  if (!finite(point.vusers) || point.vusers <= 0) return false
+  if (finite(point.intervalAttempts) && point.intervalAttempts > 0) return false
+  if (finite(point.tps) && point.tps > 0) return false
+  if (finite(point.errorPct) && point.errorPct > 0) return false
+  if (finite(point.avgMs) && point.avgMs > 0) return false
+  return !PERCENTILE_TOTAL_FIELDS.some(key => finite(point[key]) && point[key]! > 0)
+}
+
 /** The intervals with a timestamp, each with the span it covers (its sample window, else the step from its neighbour). */
 function intervalsOf(history: readonly MetricsHistoryPoint[], sampled = false): Interval[] {
-  const timed = history
+  const sortedTimed = history
     .filter(point => finite(point.timestampMs))
     .sort((a, b) => (a.timestampMs! - b.timestampMs!) || ((a.isGapBoundary ? 0 : 1) - (b.isGapBoundary ? 0 : 1)))
 
+  const timed: MetricsHistoryPoint[] = []
+  for (const point of sortedTimed) {
+    if (point.isGapBoundary) {
+      timed.push(point)
+      continue
+    }
+    const prev = timed[timed.length - 1]
+    if (prev && !prev.isGapBoundary && prev.timestampMs === point.timestampMs) {
+      timed[timed.length - 1] = point
+    } else {
+      timed.push(point)
+    }
+  }
+
   const continuousDeltas: number[] = []
   const allDeltas: number[] = []
+  const windows: number[] = []
+  let nonGapCount = 0
   let prevNonGapEnd: number | undefined
   let gapPending = false
   for (const point of timed) {
     if (point.isGapBoundary) {
       gapPending = true
       continue
+    }
+    nonGapCount += 1
+    if (finite(point.sampleWindowSeconds) && point.sampleWindowSeconds > 0) {
+      windows.push(point.sampleWindowSeconds * 1000)
     }
     const ts = point.timestampMs!
     if (prevNonGapEnd !== undefined) {
@@ -122,7 +171,15 @@ function intervalsOf(history: readonly MetricsHistoryPoint[], sampled = false): 
     gapPending = false
   }
   const steps = (continuousDeltas.length ? continuousDeltas : allDeltas).sort((a, b) => a - b)
-  const typicalStep = steps.length ? steps[Math.floor(steps.length / 2)] : 1000
+  const stepMedian = steps.length ? medianSorted(steps) : 1000
+  const sortedWindows = windows.sort((a, b) => a - b)
+  const typicalStep = !sampled && sortedWindows.length >= nonGapCount / 2 && sortedWindows.length > 0
+    ? medianSorted(sortedWindows)
+    : stepMedian
+  // Downsampled long runs keep extrema next to bucket boundaries so most adjacent
+  // deltas stay near 1s while normal bucket strides are much wider; use p99 for 10+ steps.
+  const sampledP99 = sampled && steps.length >= 10 ? steps[Math.floor(0.99 * (steps.length - 1))] : stepMedian
+  const sampledBase = Math.max(sampledP99, typicalStep)
 
   const intervals: Interval[] = []
   let afterGap = false
@@ -134,25 +191,26 @@ function intervalsOf(history: readonly MetricsHistoryPoint[], sampled = false): 
     }
     const endMs = point.timestampMs!
     const windowMs = finite(point.sampleWindowSeconds) && point.sampleWindowSeconds > 0 ? point.sampleWindowSeconds * 1000 : undefined
-    const clampAfterPrev = (candidate: number) => (previousEndMs !== undefined ? Math.max(previousEndMs, candidate) : candidate)
+    const effectiveWindow = windowMs ?? typicalStep
     let startMs: number
     if (sampled && !afterGap && previousEndMs !== undefined) {
       // Server-downsampled long runs bridge regular sampling strides, while genuine multi-stride pauses keep a gap.
-      const maxContinuousSpan = Math.max(typicalStep, windowMs ?? 0) * 2.5
+      const maxContinuousSpan = Math.max(sampledBase, windowMs ?? 0) * 3
       startMs = endMs - previousEndMs <= maxContinuousSpan
         ? previousEndMs
-        : Math.max(previousEndMs, endMs - (windowMs ?? typicalStep))
-    } else if (windowMs !== undefined) {
-      const rawStart = endMs - windowMs
-      startMs = previousEndMs === undefined
-        ? rawStart
-        : afterGap
-          ? Math.max(previousEndMs, rawStart)
-          : (Math.abs(rawStart - previousEndMs) <= windowMs * 0.25 ? previousEndMs : Math.max(previousEndMs, rawStart))
-    } else if (!afterGap && previousEndMs !== undefined) {
-      startMs = endMs - previousEndMs <= typicalStep * 1.5 ? previousEndMs : Math.max(previousEndMs, endMs - typicalStep)
+        : Math.max(previousEndMs, endMs - effectiveWindow)
+    } else if (previousEndMs === undefined) {
+      startMs = endMs - effectiveWindow
+    } else if (afterGap) {
+      startMs = Math.max(previousEndMs, endMs - effectiveWindow)
     } else {
-      startMs = clampAfterPrev(endMs - typicalStep)
+      // Only break when spacing exceeds UNSAMPLED_PAUSE_GAP_FACTOR times the cadence,
+      // so normal collector/GC/DB hiccups and omitted distributed windows stay contiguous
+      // while genuine pauses still break honestly.
+      const maxContinuousSpan = Math.max(typicalStep, effectiveWindow) * UNSAMPLED_PAUSE_GAP_FACTOR
+      startMs = endMs - previousEndMs <= maxContinuousSpan
+        ? previousEndMs
+        : Math.max(previousEndMs, endMs - effectiveWindow)
     }
     const clampedStart = Math.min(startMs, endMs)
     const intervalAfterGap = afterGap || (previousEndMs !== undefined && clampedStart > previousEndMs + 1)
@@ -263,15 +321,57 @@ export function buildPhaseHistogram(history: readonly MetricsHistoryPoint[], sta
   const windowed = all.filter(inWindow)
   const drawable: Array<{ bar: PhaseBar; weight: number }> = []
   let gapPending = false
+  let idle: { startMs: number; endMs: number } | undefined
+  const bridgeIdleIntoPrev = (span: { startMs: number; endMs: number }, endTarget: number) => {
+    if (drawable.length === 0) return false
+    const prev = drawable[drawable.length - 1]
+    if (span.startMs > prev.bar.endMs + 1) return false
+    if (span.endMs - span.startMs > MAX_ACTIVE_IDLE_BRIDGE_MS) return false
+    if (endTarget > prev.bar.endMs) {
+      drawable[drawable.length - 1] = { ...prev, bar: { ...prev.bar, endMs: endTarget } }
+    }
+    return true
+  }
   for (const interval of windowed) {
-    if (drawable.length > 0 && interval.afterGap) gapPending = true
-    const bar = barOf(interval, stat)
-    if (!bar) {
+    if (interval.afterGap) {
+      if (idle !== undefined && !gapPending) {
+        bridgeIdleIntoPrev(idle, idle.endMs)
+      }
+      idle = undefined
       if (drawable.length > 0) gapPending = true
+    }
+    let bar = barOf(interval, stat)
+    if (!bar) {
+      if (isActiveZeroCompletionInterval(interval.point)) {
+        if (!idle) {
+          idle = { startMs: interval.startMs, endMs: interval.endMs }
+        } else if (!interval.afterGap && interval.startMs <= idle.endMs + 1) {
+          idle = { startMs: idle.startMs, endMs: interval.endMs }
+        } else {
+          if (drawable.length > 0) gapPending = true
+          idle = { startMs: interval.startMs, endMs: interval.endMs }
+        }
+      } else {
+        idle = undefined
+        if (drawable.length > 0) gapPending = true
+      }
       continue
+    }
+    if (idle !== undefined) {
+      if (!gapPending && drawable.length > 0) {
+        if (!(bar.startMs <= idle.endMs + 1 && bridgeIdleIntoPrev(idle, bar.startMs))) {
+          gapPending = true
+        }
+      } else if (bar.startMs <= idle.endMs + 1 && idle.endMs - idle.startMs <= MAX_ACTIVE_IDLE_BRIDGE_MS) {
+        bar = { ...bar, startMs: idle.startMs }
+      }
+      idle = undefined
     }
     drawable.push({ bar: gapPending ? { ...bar, afterGap: true } : bar, weight: interval.weight })
     gapPending = false
+  }
+  if (idle !== undefined && !gapPending) {
+    bridgeIdleIntoPrev(idle, idle.endMs)
   }
   const chunk = Math.max(1, Math.ceil(drawable.length / maxBars))
   // Split into contiguous runs first so merging past maxBars never bridges a pause or filter gap.

@@ -5,7 +5,7 @@ import { StoredScript, TestSummary } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { parseDurationToSeconds } from '../utils/timeUtils'
 import { assignmentSummary } from './libraryAssignmentModel'
-import { formatActorSortValue, resolveCreatorAttribution } from './objectAttribution'
+import { formatActorSortValue, getLibraryCreatedTimestamp, resolveCreatorAttribution } from './objectAttribution'
 import { loadAllTestSummaries } from './testCatalogPagination'
 
 type SortValue = string | number
@@ -41,8 +41,12 @@ interface ScriptsLibraryModel {
 }
 
 function getScriptSortValue(script: StoredScript, field: ScriptLibrarySortField, folderNameById: Record<string, string>): SortValue {
-  if (field === 'created_at' || field === 'last_run_at') {
-    return new Date(script[field] || 0).getTime()
+  if (field === 'created_at') {
+    return getLibraryCreatedTimestamp(script.created_at, script.activity)
+  }
+  if (field === 'last_run_at') {
+    const parsed = script.last_run_at ? new Date(script.last_run_at).getTime() : 0
+    return Number.isFinite(parsed) ? parsed : 0
   }
   if (field === 'scenario_count') {
     return script.scenario_count || 0

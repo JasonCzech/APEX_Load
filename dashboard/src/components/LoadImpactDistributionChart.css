@@ -1,36 +1,37 @@
 .load-impact-dist {
   display: grid;
-  gap: 12px;
+  gap: 10px;
   margin-top: 12px;
 }
 
 .load-impact-dist-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 .load-impact-dist-stat {
   display: grid;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm, 8px);
-  background: var(--bg-card);
+  background: var(--bg-secondary);
 }
 
 .load-impact-dist-stat-label {
   color: var(--text-muted);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 .load-impact-dist-stat-value {
   color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -41,6 +42,7 @@
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -49,10 +51,10 @@
 .load-impact-dist-shape-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: var(--radius-pill, 9999px);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.3;
   border: 1px solid var(--border);
   background: var(--subtle-fill);
@@ -93,10 +95,10 @@
   min-height: 28px;
   padding: 4px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill, 9999px);
-  background: var(--bg-card);
-  color: var(--text-muted);
-  font-size: 12px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
@@ -107,10 +109,11 @@
   color: var(--text-primary);
 }
 
-.load-impact-dist-toggle.active {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--text-primary);
+.load-impact-dist-toggle.active,
+.load-impact-dist-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-secondary));
+  color: var(--accent-text);
 }
 
 .load-impact-dist-toggle:focus-visible {
@@ -143,7 +146,7 @@
   padding: 3px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control, 6px);
-  background: var(--bg-card);
+  background: var(--bg-secondary);
   color: var(--text-primary);
   font: inherit;
   font-size: 12px;
@@ -167,7 +170,7 @@
 .load-impact-dist .exportable-chart figcaption {
   margin: 0;
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -187,6 +190,7 @@
 .load-impact-dist-stage {
   position: relative;
   width: 100%;
+  min-width: 0;
   margin-top: 6px;
 }
 
@@ -195,10 +199,11 @@
   width: 100%;
   height: auto;
   overflow: visible;
+  user-select: none;
 }
 
 .load-impact-dist-bar {
-  transition: opacity 0.16s ease;
+  transition: fill-opacity 140ms ease, opacity 140ms ease, stroke-width 120ms ease;
 }
 
 .load-impact-dist-bin-overlay {
@@ -215,13 +220,58 @@
   margin: 0;
   background: transparent;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .load-impact-dist-bin-hit:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
-  background: rgba(var(--accent-rgb), 0.1);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.load-impact-dist-tooltip {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  box-sizing: border-box;
+  min-width: min(156px, calc(100% - 12px));
+  max-width: min(280px, calc(100% - 12px));
+  width: max-content;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  overflow: hidden;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.load-impact-dist-tooltip-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.load-impact-dist-tooltip-row > strong,
+.load-impact-dist-tooltip-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.load-impact-dist-tooltip-meta {
+  color: var(--text-secondary);
+}
+
+.load-impact-dist-tooltip-value {
+  flex: none;
+  white-space: nowrap;
 }
 
 .load-impact-dist-footer {
@@ -229,31 +279,9 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control, 6px);
-  background: var(--bg-card);
+  gap: 6px 12px;
+  padding: 2px 0;
   font-size: 12px;
-}
-
-.load-impact-dist-readout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-.load-impact-dist-readout-range strong {
-  color: var(--accent-text);
-  font-weight: 800;
-}
-
-.load-impact-dist-readout-hint {
-  color: var(--text-muted);
-  font-weight: 500;
 }
 
 .load-impact-dist-legend-row {
@@ -261,7 +289,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
+  gap: 6px 14px;
   width: 100%;
 }
 
@@ -269,12 +297,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
+  gap: 4px 14px;
   list-style: none;
   margin: 0;
   padding: 0;
   color: var(--text-secondary);
-  font-weight: 600;
+  font-size: 12px;
 }
 
 .load-impact-dist-legend li {
@@ -297,21 +325,21 @@
 }
 
 .load-impact-dist-swatch.is-hist {
-  width: 11px;
-  height: 11px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--accent) 52%, transparent);
-  border: 1px solid var(--accent-border);
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--chart-1);
+  opacity: 0.78;
 }
 
 .load-impact-dist-swatch.is-kde {
-  height: 3px;
-  background: var(--accent);
+  height: 0;
+  border-top: 2px solid var(--accent);
 }
 
 .load-impact-dist-swatch.is-gaussian {
   height: 0;
-  border-top: 2.5px dashed var(--chart-3);
+  border-top: 2px dashed var(--chart-3);
 }
 
 .load-impact-dist-swatch.is-sigma {
@@ -331,7 +359,7 @@
 
 .load-impact-dist-swatch.is-compare {
   height: 0;
-  border-top: 2.5px dotted var(--chart-2);
+  border-top: 2px dotted var(--chart-2);
 }
 
 @media (min-width: 560px) {

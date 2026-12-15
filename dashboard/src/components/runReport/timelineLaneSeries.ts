@@ -75,7 +75,7 @@ export function resolveLaneSeries({
             {
               key: item.key,
               name,
-              color: lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(index),
+              color: item.color ?? (lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(index)),
               dash: item.key === 'targetTps' ? '4 4' : undefined,
             },
           ]
@@ -97,7 +97,7 @@ export function resolveLaneSeries({
         result.push({
           key: item.baselineKey,
           name: `Baseline · ${timelineSeriesName({ key: item.baselineKey, name: item.name }, countBasis)}`,
-          color: seriesColor(index),
+          color: item.color ?? seriesColor(index),
           dash: '5 4',
         })
       }
@@ -153,7 +153,7 @@ export function resolveLaneSeries({
           result.push({
             key: item.key,
             name: item.name,
-            color: seriesColor(metricIndex),
+            color: item.color ?? seriesColor(metricIndex),
             dash: '4 4',
           })
         }
@@ -190,7 +190,7 @@ export function resolveLaneSeries({
           result.push({
             key: item.key,
             name: timelineSeriesName(item, countBasis),
-            color: lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(metricIndex),
+            color: item.color ?? (lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(metricIndex)),
           })
         }
       }
@@ -214,7 +214,7 @@ export function resolveLaneSeries({
           {
             key: item.key,
             name: timelineSeriesName(item, countBasis),
-            color: seriesColor(index),
+            color: item.color ?? seriesColor(index),
             dash: undefined,
           },
         ]

@@ -5,7 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MetricsHistoryPoint } from '../types'
-import { buildLoadImpactModel } from './loadImpactModel'
+import { buildLoadImpactModel, type LoadImpactCell, type LoadImpactRow } from './loadImpactModel'
 import LoadImpactDistributionChart from './LoadImpactDistributionChart'
 import { downloadBlob } from '../utils/fileUtils'
 
@@ -188,10 +188,45 @@ describe('LoadImpactDistributionChart', () => {
         />,
       )
     })
+    onActiveBinChange.mockClear()
     await act(async () => {
-      binButtons[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      binButtons[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     })
-    expect(onActiveBinChange).toHaveBeenLastCalledWith(null)
+    expect(onActiveBinChange).toHaveBeenCalledTimes(1)
+    expect(onActiveBinChange).toHaveBeenCalledWith(null)
+    // Escape also cleared internal focus/hover state, so once the controlled prop updates to null the tooltip stays closed.
+    await act(async () => {
+      root.render(
+        <LoadImpactDistributionChart
+          cell={cells[0]}
+          row={row}
+          activeBinIndex={null}
+          onActiveBinChange={onActiveBinChange}
+        />,
+      )
+    })
+    expect(container.querySelector('[data-testid="load-impact-dist-tooltip"]')).toBeNull()
+
+    // Escape also dismisses focus-only tooltips when no bin filter is selected (WCAG 1.4.13).
+    await act(async () => {
+      root.render(
+        <LoadImpactDistributionChart
+          cell={cells[0]}
+          row={row}
+          activeBinIndex={null}
+          onActiveBinChange={onActiveBinChange}
+        />,
+      )
+    })
+    const freshBins = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit'))
+    await act(async () => {
+      freshBins[1].focus()
+    })
+    expect(container.querySelector('[data-testid="load-impact-dist-tooltip"]')).not.toBeNull()
+    await act(async () => {
+      freshBins[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="load-impact-dist-tooltip"]')).toBeNull()
   })
 
   it('renders clean degenerate states without NaN path attributes for constant and sparse cells', async () => {
@@ -395,7 +430,7 @@ describe('LoadImpactDistributionChart', () => {
       )
     })
     const zeroLabel = container.querySelector('.load-impact-dist-degenerate text')
-    expect(Number(zeroLabel?.getAttribute('x'))).toBeGreaterThanOrEqual(191)
+    expect(Number(zeroLabel?.getAttribute('x'))).toBeGreaterThanOrEqual(179)
     expect(container.querySelector('.load-impact-dist-svg > rect')?.getAttribute('width')).toBe('760')
 
     const { row: identicalPairRow, cells: identicalPairCells } = makeRowAndCells({
@@ -430,13 +465,15 @@ describe('LoadImpactDistributionChart', () => {
     })
     expect(container.querySelector('.load-impact-dist-stats')?.textContent).toContain('Zero mean')
 
-    const prevContrast = document.documentElement.style.getPropertyValue('--accent-contrast')
+    const prevAccentText = document.documentElement.style.getPropertyValue('--accent-text')
+    const prevChart1 = document.documentElement.style.getPropertyValue('--chart-1')
     const { row: wideRow, cells: wideCells } = makeRowAndCells({
       10: [100, 101, 102, 103, 104],
       50: [500, 4000, 12000, 25000],
     })
     try {
-      document.documentElement.style.setProperty('--accent-contrast', '#050508')
+      document.documentElement.style.setProperty('--accent-text', '#a78bfa')
+      document.documentElement.style.setProperty('--chart-1', '#895af4')
       await act(async () => {
         root.render(
           <LoadImpactDistributionChart
@@ -447,23 +484,41 @@ describe('LoadImpactDistributionChart', () => {
           />,
         )
       })
-      const meanPillText = Array.from(container.querySelectorAll('.load-impact-dist-markers text'))
+      const meanMarkerText = Array.from(container.querySelectorAll('.load-impact-dist-markers text'))
         .find(node => node.textContent === 'μ')
-      expect(meanPillText?.getAttribute('fill')).toBe('#050508')
+      expect(meanMarkerText?.getAttribute('fill')).toBe('#a78bfa')
+
+      // Bars match LatencyDistribution flat --chart-1 bars and show floating tooltip on hover/focus without hiding the legend.
+      const firstBar = container.querySelector<SVGRectElement>('.load-impact-dist-bar')!
+      expect(firstBar.getAttribute('rx')).toBe('0')
+      expect(firstBar.getAttribute('fill')).toBe('#895af4')
+
+      const hitButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit'))
+      await act(async () => {
+        hitButtons[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      const hoverTooltip = container.querySelector<HTMLElement>('[data-testid="load-impact-dist-tooltip"]')
+      expect(hoverTooltip).not.toBeNull()
+      expect(hoverTooltip?.textContent).toContain('Intervals')
+      expect(hoverTooltip?.textContent).toContain('Z-score')
+      expect(Number.parseFloat(hoverTooltip?.style.top || '999')).toBeLessThanOrEqual(248 - 78)
+      expect(container.querySelector('.load-impact-dist-legend')).not.toBeNull()
 
       const compareSelect = container.querySelector<HTMLSelectElement>('select')!
       await act(async () => {
         compareSelect.value = wideCells[1].bucket.id
         compareSelect.dispatchEvent(new Event('change', { bubbles: true }))
       })
-      const hitButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit'))
-      for (const btn of hitButtons) {
+      const compareHitButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit'))
+      for (const btn of compareHitButtons) {
         expect(Number.parseFloat(btn.style.width)).toBeGreaterThanOrEqual(0.5)
       }
     } finally {
       await act(async () => {
-        if (prevContrast) document.documentElement.style.setProperty('--accent-contrast', prevContrast)
-        else document.documentElement.style.removeProperty('--accent-contrast')
+        if (prevAccentText) document.documentElement.style.setProperty('--accent-text', prevAccentText)
+        else document.documentElement.style.removeProperty('--accent-text')
+        if (prevChart1) document.documentElement.style.setProperty('--chart-1', prevChart1)
+        else document.documentElement.style.removeProperty('--chart-1')
       })
     }
   })
@@ -756,6 +811,120 @@ describe('LoadImpactDistributionChart', () => {
     expect(hitButtons.length).toBeGreaterThan(0)
     for (const btn of hitButtons) {
       expect(parseFloat(btn.style.width)).toBeGreaterThan(0)
+    }
+  })
+
+  it('dismisses hover-only tooltip on Escape without bin focus and attaches ResizeObserver when samples arrive after an empty mount', async () => {
+    const emptyCell: LoadImpactCell = {
+      metric: { id: 'latency_avg', key: 'avgMs', label: 'Response Time', unit: 'ms', category: 'performance' },
+      bucket: { id: 'b0', label: '0–10 VUsers', minVusers: 0, maxVusers: 10, exact: false, sampleCount: 0 },
+      sampleCount: 0,
+      intensity: 0,
+      points: [],
+    }
+    const emptyRow: LoadImpactRow = {
+      metric: emptyCell.metric,
+      cells: [emptyCell],
+    }
+
+    const originalResizeObserver = globalThis.ResizeObserver
+    let observedCount = 0
+    let triggerResize: (() => void) | null = null
+    class MockResizeObserver {
+      private cb: () => void
+      constructor(cb: () => void) {
+        this.cb = cb
+        triggerResize = cb
+      }
+      observe() {
+        observedCount += 1
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver
+
+    try {
+      await act(async () => {
+        root.render(
+          <LoadImpactDistributionChart
+            cell={emptyCell}
+            row={emptyRow}
+            activeBinIndex={null}
+            onActiveBinChange={vi.fn()}
+          />,
+        )
+      })
+      expect(observedCount).toBe(0)
+      expect(container.querySelector('.load-impact-dist-stage')).toBeNull()
+
+      const { row, cells } = makeRowAndCells({
+        10: [100, 110, 120, 130, 140, 150, 160, 180, 210, 260, 320, 410],
+      })
+      await act(async () => {
+        root.render(
+          <LoadImpactDistributionChart
+            cell={cells[0]}
+            row={row}
+            activeBinIndex={null}
+            onActiveBinChange={vi.fn()}
+          />,
+        )
+      })
+      expect(observedCount).toBe(1)
+
+      const stage = container.querySelector<HTMLDivElement>('.load-impact-dist-stage')!
+      Object.defineProperty(stage, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({ width: 320, height: 140, top: 0, left: 0, right: 320, bottom: 140 }),
+      })
+      await act(async () => {
+        triggerResize?.()
+      })
+
+      const binHits = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit'))
+      const otherBtn = buttonByText('Smoothed curve')!
+      otherBtn.focus()
+      await act(async () => {
+        binHits[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      const tooltip = container.querySelector<HTMLElement>('[data-testid="load-impact-dist-tooltip"]')!
+      expect(tooltip).not.toBeNull()
+      // Clamped inside the measured 320x140 narrow panel.
+      expect(parseInt(tooltip.style.top, 10)).toBeGreaterThanOrEqual(4)
+      expect(parseInt(tooltip.style.top, 10)).toBeLessThanOrEqual(62)
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(container.querySelector('[data-testid="load-impact-dist-tooltip"]')).toBeNull()
+
+      // Hovering while activeBinIndex is set and focus is elsewhere must also emit onActiveBinChange(null) once.
+      const hoverEscapeSpy = vi.fn()
+      await act(async () => {
+        root.render(
+          <LoadImpactDistributionChart
+            cell={cells[0]}
+            row={row}
+            activeBinIndex={0}
+            onActiveBinChange={hoverEscapeSpy}
+          />,
+        )
+      })
+      hoverEscapeSpy.mockClear()
+      buttonByText('Smoothed curve')!.focus()
+      const freshHits = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit'))
+      await act(async () => {
+        freshHits[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="load-impact-dist-tooltip"]')).not.toBeNull()
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(hoverEscapeSpy).toHaveBeenCalledTimes(1)
+      expect(hoverEscapeSpy).toHaveBeenCalledWith(null)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
     }
   })
 

@@ -204,6 +204,77 @@ export interface HistogramSlaSummary {
   bins: HistogramBinStat[]
 }
 
+export interface HistogramSigmaBands {
+  meanMs: number
+  stdDevMs: number
+  oneSigmaRaw: [number, number]
+  twoSigmaRaw: [number, number]
+  oneSigma: [number, number]
+  twoSigma: [number, number]
+}
+
+/**
+ * Estimates weighted mean, sample standard deviation, and +/-1 and +/-2 sigma intervals
+ * from binned histogram counts over log-spaced latency bin edges.
+ */
+export function histogramSigmaBands(
+  edges: readonly number[],
+  counts: readonly number[],
+): HistogramSigmaBands | null {
+  if (edges.length < 2 || counts.length !== edges.length - 1) return null
+  const [domainMin, domainMax] = logDomain(edges[0], edges[edges.length - 1])
+  const weightedBins: Array<{ count: number; mid: number }> = []
+  let totalCount = 0
+
+  for (let i = 0; i < counts.length; i += 1) {
+    const rawCount = counts[i]
+    const count = typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount > 0 ? rawCount : 0
+    if (count <= 0) continue
+    const low = edges[i]
+    const high = edges[i + 1]
+    if (!Number.isFinite(low) || !Number.isFinite(high)) continue
+    const mid = low > 0 && high > low ? Math.sqrt(low) * Math.sqrt(high) : (low + high) / 2
+    if (!Number.isFinite(mid)) continue
+    weightedBins.push({ count, mid })
+    totalCount += count
+  }
+
+  if (totalCount < 2 || weightedBins.length < 2) return null
+
+  let meanMs = 0
+  for (const bin of weightedBins) {
+    meanMs += (bin.count / totalCount) * bin.mid
+  }
+  if (!Number.isFinite(meanMs)) return null
+
+  let maxAbsDev = 0
+  for (const bin of weightedBins) {
+    maxAbsDev = Math.max(maxAbsDev, Math.abs(bin.mid - meanMs))
+  }
+  if (!(maxAbsDev > 0) || !Number.isFinite(maxAbsDev)) return null
+
+  let scaledSumSq = 0
+  for (const bin of weightedBins) {
+    const scaled = (bin.mid - meanMs) / maxAbsDev
+    scaledSumSq += bin.count * scaled * scaled
+  }
+  const stdDevMs = maxAbsDev * Math.sqrt(Math.max(0, scaledSumSq / (totalCount - 1)))
+  if (!(stdDevMs > 0) || !Number.isFinite(stdDevMs)) return null
+
+  const clampDomain = (value: number) => Math.min(domainMax, Math.max(domainMin, value))
+  const oneSigmaRaw: [number, number] = [meanMs - stdDevMs, meanMs + stdDevMs]
+  const twoSigmaRaw: [number, number] = [meanMs - 2 * stdDevMs, meanMs + 2 * stdDevMs]
+
+  return {
+    meanMs,
+    stdDevMs,
+    oneSigmaRaw,
+    twoSigmaRaw,
+    oneSigma: [clampDomain(oneSigmaRaw[0]), clampDomain(oneSigmaRaw[1])],
+    twoSigma: [clampDomain(twoSigmaRaw[0]), clampDomain(twoSigmaRaw[1])],
+  }
+}
+
 /** Per-bin distribution shares, cumulative CDF progress, and SLA breach classification. */
 export function histogramBinStats(
   edges: readonly number[],

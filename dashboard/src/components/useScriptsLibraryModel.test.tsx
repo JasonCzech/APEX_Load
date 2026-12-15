@@ -323,6 +323,45 @@ describe('useScriptsLibraryModel', () => {
     expect(readTestId('first-run')).toBe('Ensured Run')
   })
 
+  it('sorts created_at with zero-time, creator-activity fallback, missing, and malformed timestamps and toggles asc/desc', async () => {
+    const api = { listTests: vi.fn().mockResolvedValue({ tests: [] }) }
+    const scripts = [
+      buildScript('script-newest', 'Newest', '2026-07-01T12:00:00Z'),
+      buildScript('script-bad', 'Malformed', 'invalid-date'),
+      buildScript('script-zero', 'ZeroDate', '0001-01-01T00:00:00Z'),
+      buildScript('script-fallback', 'FallbackDate', '', {
+        creator: {
+          id: 'evt-creator',
+          action: 'create',
+          actor_type: 'user',
+          actor_subject: 'user:alice',
+          project_id: 'proj-1',
+          resource_type: 'script',
+          resource_id: 'script-fallback',
+          resource_name: 'FallbackDate',
+          status: 'succeeded',
+          created_at: '2026-05-15T12:00:00Z',
+        },
+      }),
+      buildScript('script-empty', 'EmptyDate', ''),
+      buildScript('script-oldest', 'Oldest', '2026-04-01T12:00:00Z'),
+    ]
+
+    await act(async () => {
+      root.render(<LibraryHarness scripts={scripts} api={api} />)
+    })
+
+    await click('sort-created')
+    const ascOrder = readTestId('ordered-scripts')!.split('|')
+    expect(ascOrder.slice(0, 3).sort()).toEqual(['EmptyDate', 'Malformed', 'ZeroDate'])
+    expect(ascOrder.slice(3)).toEqual(['Oldest', 'FallbackDate', 'Newest'])
+
+    await click('sort-created')
+    const descOrder = readTestId('ordered-scripts')!.split('|')
+    expect(descOrder.slice(0, 3)).toEqual(['Newest', 'FallbackDate', 'Oldest'])
+    expect(descOrder.slice(3).sort()).toEqual(['EmptyDate', 'Malformed', 'ZeroDate'])
+  })
+
   async function click(testId: string) {
     await act(async () => {
       container.querySelector(`[data-testid="${testId}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -334,13 +373,14 @@ describe('useScriptsLibraryModel', () => {
   }
 })
 
-function buildScript(id: string, name: string, createdAt: string): StoredScript {
+function buildScript(id: string, name: string, createdAt: string, activity?: StoredScript['activity']): StoredScript {
   return {
     id,
     name,
     protocol: 'http',
     version: '1.0.0',
     created_at: createdAt,
+    activity,
     scenario_count: 0,
     associated_releases: [],
     scenario_run_releases: [],

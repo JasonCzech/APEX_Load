@@ -7,7 +7,7 @@ import { RUN_START_MS, SLA_MS } from './__fixtures__/csi2611'
 import { buttonByText, click, mount, unmountAll } from './__fixtures__/mount'
 import LatencyDistribution from './LatencyDistribution'
 import {
-  binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, heatmapColumns, HEAT_COLOURS, histogramBinStats, hitHistogramSeriesAt, latencyViews, logScale, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
+  binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, heatmapColumns, HEAT_COLOURS, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, latencyViews, logScale, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
 } from './latencyDistributionModel'
 
 async function pointer(target: Element, type: string, clientX: number, clientY = 50) {
@@ -111,6 +111,34 @@ describe('latencyDistributionModel', () => {
   it('offers only the curve for a scalar-only archive', () => {
     expect(latencyViews(distribution())).toEqual(['histogram', 'curve', 'heatmap'])
     expect(latencyViews(distribution({ quality: 'scalar', histogram: null, heatmap: null }))).toEqual(['curve'])
+  })
+
+  it('computes binned histogram sigma bands cleanly with log-domain clamping and single-bin/overflow guards', () => {
+    const bands = histogramSigmaBands(EDGES, [20, 180, 560, 200, 40])
+    expect(bands).not.toBeNull()
+    expect(bands!.meanMs).toBeGreaterThan(400)
+    expect(bands!.meanMs).toBeLessThan(800)
+    expect(bands!.stdDevMs).toBeGreaterThan(0)
+    expect(bands!.oneSigma[0]).toBeGreaterThanOrEqual(EDGES[0])
+    expect(bands!.oneSigma[1]).toBeLessThanOrEqual(EDGES[EDGES.length - 1])
+    expect(bands!.twoSigma[0]).toBeGreaterThanOrEqual(EDGES[0])
+    expect(bands!.twoSigma[1]).toBeLessThanOrEqual(EDGES[EDGES.length - 1])
+
+    // Heavy left-tail cluster forces raw mean - 2σ below lower edge: raw captures true bound while twoSigma clamps to domainMin.
+    const skewed = histogramSigmaBands(EDGES, [500, 0, 0, 0, 200])!
+    expect(skewed.twoSigmaRaw[0]).toBeLessThan(EDGES[0])
+    expect(skewed.twoSigma[0]).toBe(EDGES[0])
+
+    // Single sample, single populated bin, or mismatched arrays return null.
+    expect(histogramSigmaBands(EDGES, [0, 0, 1, 0, 0])).toBeNull()
+    expect(histogramSigmaBands(EDGES, [0, 0, 100, 0, 0])).toBeNull()
+    expect(histogramSigmaBands(EDGES, [1, 2])).toBeNull()
+
+    // Huge magnitudes stay finite without variance overflow.
+    const huge = histogramSigmaBands([1e150, 1e153, 1e156], [10, 10])
+    expect(huge).not.toBeNull()
+    expect(Number.isFinite(huge!.stdDevMs)).toBe(true)
+    expect(huge!.stdDevMs).toBeGreaterThan(0)
   })
 })
 
@@ -929,5 +957,92 @@ describe('LatencyDistribution', () => {
     const slowBin3AfterToggle = fastContainer.querySelector<SVGRectElement>('rect[data-bin="3"][data-series="SlowTx"]')!
     await pointer(fastContainer.querySelector<HTMLButtonElement>('[data-testid="latency-histogram-hit"]')!, 'pointermove', xOf(slowBin3AfterToggle), 50)
     expect(fastContainer.querySelector('.rr-latency-brush')).toBeNull()
+  })
+
+  it('toggles sigma bands on the histogram, updates on series selection, and hides the control in other views', async () => {
+    mocks.get.mockResolvedValue(distribution({
+      histogram: {
+        edges_ms: EDGES,
+        counts: [60, 220, 480, 180, 60],
+        series: [
+          { name: 'FastTx', group: 'Core', count: 500, counts: [60, 220, 220, 0, 0], p50_ms: 280, p95_ms: 480, p99_ms: 560 },
+          { name: 'SlowTx', group: 'Core', count: 500, counts: [0, 0, 260, 180, 60], p50_ms: 720, p95_ms: 1450, p99_ms: 2200 },
+        ],
+      },
+    }))
+
+    const container = await mount(<LatencyDistribution testId="run-sigma" population="transaction" slaMs={SLA_MS} />)
+
+    // Off by default on LatencyDistribution.
+    const sigmaButton = buttonByText(container, 'Sigma bands')!
+    expect(sigmaButton).toBeDefined()
+    expect(sigmaButton.getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('[data-testid="latency-histogram-sigma-bands"]')).toBeNull()
+    expect(container.querySelector('.rr-chart-legend')?.textContent).not.toContain('±1σ / ±2σ bands')
+
+    // Enable sigma bands.
+    await click(sigmaButton)
+    expect(sigmaButton.getAttribute('aria-pressed')).toBe('true')
+    const bandsGroup = container.querySelector('[data-testid="latency-histogram-sigma-bands"]')
+    expect(bandsGroup).not.toBeNull()
+    expect(bandsGroup?.querySelector('.rr-latency-sigma-band--one')).not.toBeNull()
+    expect(bandsGroup?.querySelector('.rr-latency-sigma-band--two')).not.toBeNull()
+
+    const initialLabels = Array.from(bandsGroup!.querySelectorAll('.rr-latency-sigma-label'))
+    expect(initialLabels.length).toBeGreaterThan(0)
+    const labelXs = initialLabels.map(node => Number(node.getAttribute('x'))).sort((a, b) => a - b)
+    for (let i = 1; i < labelXs.length; i += 1) {
+      expect(labelXs[i] - labelXs[i - 1]).toBeGreaterThanOrEqual(26)
+    }
+
+    const legendTextBefore = container.querySelector('[aria-label="Marks"]')?.textContent ?? ''
+    expect(legendTextBefore).toContain('±1σ / ±2σ bands')
+
+    // Filtering to FastTx recomputes sigma bands to FastTx's distribution.
+    await click(container.querySelector<HTMLButtonElement>('button[data-hist-series="FastTx"]')!)
+    const legendTextAfter = container.querySelector('[aria-label="Marks"]')?.textContent ?? ''
+    expect(legendTextAfter).toContain('±1σ / ±2σ bands')
+    expect(legendTextAfter).not.toBe(legendTextBefore)
+
+    // Hidden in curve, heatmap, and table views.
+    await click(buttonByText(container, 'Percentile curve')!)
+    expect(buttonByText(container, 'Sigma bands')).toBeUndefined()
+    await click(buttonByText(container, 'Over time')!)
+    expect(buttonByText(container, 'Sigma bands')).toBeUndefined()
+    await click(buttonByText(container, 'Histogram')!)
+    await click(buttonByText(container, 'View as table')!)
+    expect(buttonByText(container, 'Sigma bands')).toBeUndefined()
+    await click(buttonByText(container, 'View as table')!)
+
+    // Toggling off hides bands again; toggling back on + SVG export preserves translucent fill-opacity on sigma bands.
+    await click(buttonByText(container, 'Sigma bands')!)
+    expect(buttonByText(container, 'Sigma bands')!.getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('[data-testid="latency-histogram-sigma-bands"]')).toBeNull()
+    await click(buttonByText(container, 'Sigma bands')!)
+    await click(container.querySelector<HTMLButtonElement>('button[aria-label*="image as SVG" i]')!)
+    expect(mocks.downloads.length).toBeGreaterThanOrEqual(1)
+    const exportedSvg = await mocks.downloads[mocks.downloads.length - 1].blob.text()
+    expect(exportedSvg).toContain('fill-opacity="0.06"')
+    expect(exportedSvg).toContain('fill-opacity="0.11"')
+    expect(exportedSvg).toContain('stroke-width="1.75"')
+
+    // Percentile curve and Over time standalone SVG exports must retain SLA and P95 halo stroke/fill attributes.
+    await click(buttonByText(container, 'Percentile curve')!)
+    await click(container.querySelector<HTMLButtonElement>('button[aria-label*="image as SVG" i]')!)
+    const curveSvg = await mocks.downloads[mocks.downloads.length - 1].blob.text()
+    expect(curveSvg).toContain('stroke-width="2.5"')
+    expect(curveSvg).toContain('stroke-dasharray="6 3"')
+    expect(curveSvg).toContain('class="rr-latency-sla-halo"')
+    expect(curveSvg).toContain('stroke-width="5"')
+
+    await click(buttonByText(container, 'Over time')!)
+    await click(container.querySelector<HTMLButtonElement>('button[aria-label*="image as SVG" i]')!)
+    const heatmapSvg = await mocks.downloads[mocks.downloads.length - 1].blob.text()
+    expect(heatmapSvg).toContain('stroke-width="2.5"')
+    expect(heatmapSvg).toContain('stroke-dasharray="6 3"')
+    expect(heatmapSvg).toContain('class="rr-latency-sla-halo"')
+    expect(heatmapSvg).toContain('class="rr-latency-p95-halo"')
+    expect(heatmapSvg).toContain('stroke-width="4"')
+    expect(heatmapSvg).toMatch(/class="rr-latency-p95-halo"[^>]*fill="none"/)
   })
 })

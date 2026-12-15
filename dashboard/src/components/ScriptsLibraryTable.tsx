@@ -9,7 +9,13 @@ import { brunoDestinationFolderOptions } from './brunoFolderOptions'
 import type { IssueDetail } from './IssueDetailsDialog'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { assignmentSummary } from './libraryAssignmentModel'
-import { formatActorTooltip, formatTableActorId, resolveCreatorAttribution } from './objectAttribution'
+import {
+  formatActorTooltip,
+  formatLibraryCreatedDate,
+  formatLibraryCreatedDateTooltip,
+  formatTableActorId,
+  resolveCreatorAttribution,
+} from './objectAttribution'
 import { HealthCountBadge, ScriptHealthBadge } from './LibraryRowBadges'
 import { isAddressableScriptId } from './scriptIdentity'
 import {
@@ -194,7 +200,7 @@ export default function ScriptsLibraryTable({
   const selectableScriptCount = allLocalScripts.filter(script => isAddressableScriptId(script.id)).length
   const selectedVisibleScriptCount = allLocalScripts.filter(script => isAddressableScriptId(script.id) && selectedScriptIds.has(script.id!)).length
   const showSelection = canManageScripts && Boolean(onToggleScriptSelection) && Boolean(onToggleAllVisibleScripts)
-  const columnCount = (showSelection ? 1 : 0) + (showSource ? 1 : 0) + 9
+  const columnCount = (showSelection ? 1 : 0) + (showSource ? 1 : 0) + 10
   const isEmpty = combinedRows.length === 0
 
   const virtualizeRows = combinedRows.length > VIRTUALIZE_THRESHOLD
@@ -242,6 +248,7 @@ export default function ScriptsLibraryTable({
         <SortHeader field="scenario_count" label="Usage" sort={sortState} onSort={onSort} numeric helpTopic="col-scenarios" />
         <SortHeader field="assignment" label="Assignment" sort={sortState} onSort={onSort} helpTopic="col-assignment" />
         <SortHeader field="created_by" label="Created by" sort={sortState} onSort={onSort} helpTopic="col-created-by" />
+        <SortHeader field="created_at" label="Created" sort={sortState} onSort={onSort} helpTopic="col-created" />
         <SortHeader field="last_run_at" label="Last run" sort={sortState} onSort={onSort} helpTopic="col-last-run" />
         <th className="workspace-col-actions" data-help-topic="col-actions" style={{ textAlign: 'right' }}>Actions</th>
       </tr>
@@ -413,6 +420,9 @@ export default function ScriptsLibraryTable({
                         {formatTableActorId(creator)}
                       </span>
                     </td>
+                    <td className="cell-muted" data-column="created_at" title={formatLibraryCreatedDateTooltip(script.created_at, script.activity)}>
+                      {formatLibraryCreatedDate(script.created_at, script.activity)}
+                    </td>
                     <td className="cell-muted">
                       {formatScriptDate(script.last_run_at)}
                     </td>
@@ -495,6 +505,7 @@ export default function ScriptsLibraryTable({
                     </span>
                   </td>
                   <td className="cell-muted">—</td>
+                  <td className="cell-muted" data-column="created_at">—</td>
                   <td className="cell-muted">{formatRemoteScriptActivity(item.updated_at)}</td>
                   <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }} onClick={event => event.stopPropagation()}>
                     {canManageScripts && federation ? (

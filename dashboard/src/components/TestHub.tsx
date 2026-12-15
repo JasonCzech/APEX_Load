@@ -14,7 +14,10 @@ import {
   actorSearchTerms,
   formatActorSortValue,
   formatActorTooltip,
+  formatLibraryCreatedDate,
+  formatLibraryCreatedDateTooltip,
   formatTableActorId,
+  getLibraryCreatedTimestamp,
   resolveCreatorAttribution,
   resolveLastEditorAttribution,
   resolveRunByAttribution,
@@ -736,7 +739,7 @@ function getScenarioSortValue(scenario: StoredScenario, field: ScenarioSortField
     case 'created_by':
       return formatActorSortValue(resolveCreatorAttribution(scenario.activity))
     case 'created_at':
-      return new Date(scenario.created_at || 0).getTime()
+      return getLibraryCreatedTimestamp(scenario.created_at, scenario.activity)
     case 'last_run_test_id':
       return (scenario.last_run_test_id || '').toLowerCase()
     case 'last_run_at':
@@ -2454,7 +2457,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const totalScenarioCatalogCount = visibleLocalScenarios.length + federationRemoteScenarioRows.length
   // Every library row is local unless a remote workspace contributes rows, so the Source column only appears then.
   const showScenarioSource = federationRemoteScenarioRows.length > 0
-  const scenarioColumnCount = (canManageTests ? 1 : 0) + (showScenarioSource ? 1 : 0) + 8
+  const scenarioColumnCount = (canManageTests ? 1 : 0) + (showScenarioSource ? 1 : 0) + 9
   const scenarioCombinedRows = useMemo(() => ([
     ...visibleLocalScenarios.map(scenario => ({ kind: 'local' as const, scenario, key: scenario.id })),
     ...federationRemoteScenarioRows.map(item => ({ kind: 'remote' as const, item, key: `remote:${item.kind}:${item.id}` })),
@@ -8649,6 +8652,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 </th>
                 <SortHeader label="Runs" field="result_count" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-runs" />
                 <SortHeader label="Created by" field="created_by" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-created-by" />
+                <SortHeader label="Created" field="created_at" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-created" />
                 <SortHeader label="Updated" field="updated_at" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-updated" />
                 <th className="workspace-col-actions" data-help-topic="col-actions" style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -8752,6 +8756,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           {formatTableActorId(creator)}
                         </span>
                       </td>
+                      <td className="cell-muted" data-column="created_at" title={formatLibraryCreatedDateTooltip(scenario.created_at, scenario.activity)}>
+                        {formatLibraryCreatedDate(scenario.created_at, scenario.activity)}
+                      </td>
                       <td className="cell-muted">
                         {formatDate(scenario.updated_at || scenario.created_at)}
                       </td>
@@ -8839,6 +8846,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </td>
                     <td className="num cell-muted">—</td>
                     <td className="cell-muted">—</td>
+                    <td className="cell-muted" data-column="created_at">—</td>
                     <td className="cell-muted">{formatDate(item.updated_at)}</td>
                     <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }}>
                       {canManageTests ? (

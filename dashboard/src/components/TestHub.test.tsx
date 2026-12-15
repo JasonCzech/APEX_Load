@@ -3241,6 +3241,7 @@ describe('TestHub', () => {
     expect(libraryHeaders.some(header => header.includes('Groups'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Runs'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Created by'))).toBe(true)
+    expect(libraryHeaders.some(header => /^Created[↕↑↓]?$/.test(header.trim()))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Updated'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Start'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Finish'))).toBe(false)
@@ -10555,6 +10556,81 @@ describe('TestHub', () => {
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
     expect(container.textContent).toContain('Archived Load')
+  })
+
+  it('displays formatted Created dates with tooltips, handles zero-time and creator fallbacks, and sorts scenarios by created_at', async () => {
+    const oldIso = '2026-03-10T10:00:00Z'
+    const fallbackIso = '2026-05-20T14:00:00Z'
+    const newIso = '2026-07-15T16:45:00Z'
+    const expectedOld = new Date(oldIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expectedFallback = new Date(fallbackIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expectedNew = new Date(newIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expectedNewTooltip = new Date(newIso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [
+        { ...scenarioFixture('scn-new', 'New Scenario'), created_at: newIso, updated_at: newIso },
+        { ...scenarioFixture('scn-zero', 'Zero Date Scenario'), created_at: '0001-01-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' },
+        {
+          ...scenarioFixture('scn-fallback', 'Fallback Scenario'),
+          created_at: '0001-01-01T00:00:00Z',
+          updated_at: '2026-06-01T00:00:00Z',
+          activity: {
+            creator: {
+              id: 'evt-scn',
+              action: 'create',
+              actor_type: 'user',
+              actor_subject: 'user:alice',
+              project_id: 'proj-1',
+              resource_type: 'scenario',
+              resource_id: 'scn-fallback',
+              resource_name: 'Fallback Scenario',
+              status: 'succeeded',
+              created_at: fallbackIso,
+            },
+          },
+        },
+        { ...scenarioFixture('scn-old', 'Old Scenario'), created_at: oldIso, updated_at: '2026-08-01T00:00:00Z' },
+      ],
+      count: 4,
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+
+    const createdHeader = Array.from(container.querySelectorAll<HTMLTableCellElement>('.scenario-library-table thead th'))
+      .find(th => th.dataset.helpTopic === 'col-created')
+    expect(createdHeader).toBeDefined()
+    expect(createdHeader?.textContent).toContain('Created')
+
+    const headerCount = container.querySelectorAll('.scenario-library-table thead th').length
+    const rowsBefore = Array.from(container.querySelectorAll<HTMLTableRowElement>('.scenario-library-table tbody tr'))
+    rowsBefore.forEach(row => {
+      expect(row.querySelectorAll(':scope > td')).toHaveLength(headerCount)
+    })
+
+    const createdButton = createdHeader!.querySelector('button')!
+    await act(async () => { createdButton.click() })
+    const ascRows = Array.from(container.querySelectorAll('.scenario-library-table tbody tr'))
+    expect(ascRows.map(r => r.querySelector('td.cell-name')?.textContent?.trim())).toEqual([
+      'Zero Date Scenario',
+      'Old Scenario',
+      'Fallback Scenario',
+      'New Scenario',
+    ])
+    ascRows.forEach(row => {
+      expect(row.querySelector('td[data-column="created_at"]')?.getAttribute('aria-label')).toBeNull()
+    })
+    expect(ascRows[0].querySelector('td[data-column="created_at"]')?.textContent?.trim()).toBe('—')
+    expect(ascRows[1].querySelector('td[data-column="created_at"]')?.textContent?.trim()).toBe(expectedOld)
+    expect(ascRows[2].querySelector('td[data-column="created_at"]')?.textContent?.trim()).toBe(expectedFallback)
+    expect(ascRows[3].querySelector('td[data-column="created_at"]')?.textContent?.trim()).toBe(expectedNew)
+    expect(ascRows[3].querySelector('td[data-column="created_at"]')?.getAttribute('title')).toBe(expectedNewTooltip)
+
+    await act(async () => { createdButton.click() })
+    const descNames = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name'))
+      .map(cell => cell.textContent?.trim())
+    expect(descNames).toEqual(['New Scenario', 'Fallback Scenario', 'Old Scenario', 'Zero Date Scenario'])
   })
 })
 

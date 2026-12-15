@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LIVE_WATERFALL_CHART_ID, chartConfigs, isLiveWaterfallChart, isOverlayMetricAvailable, monitorPresets } from './testExecutionChartModel'
 import { LIVE_WATERFALL_PHASE_LABELS } from './liveWaterfallModel'
+import { PHASE_SHARE_ROWS } from './phaseShareHeatmapModel'
 import { TIMELINE_GRAPHS } from './runReport/timelineGraphModel'
 
 // avg_no_response_ms holds every sample with no TTFB split: a timeout or
@@ -20,6 +21,22 @@ describe('no-TTFB phase label', () => {
     const graph = TIMELINE_GRAPHS.find(item => item.id === 'networkPhases')
     const series = graph?.series.find(item => item.key === 'txNoResponseMs')
     expect(series?.name).toBe('No TTFB (unsplit)')
+  })
+
+  it('aligns phase color tokens across live charts, heatmap, and report timeline without red --chart-4', () => {
+    const livePhases = chartConfigs.find(config => config.id === 'tx_network_phases')?.keys ?? []
+    const reportPhases = TIMELINE_GRAPHS.find(item => item.id === 'networkPhases')?.series ?? []
+    expect(livePhases.map(item => [item.k, item.c])).toEqual(reportPhases.map(item => [item.key, item.color]))
+    expect(livePhases.some(item => item.c.includes('--chart-4'))).toBe(false)
+    expect(PHASE_SHARE_ROWS.map(row => row.field)).toEqual(livePhases.map(item => item.k))
+    expect(PHASE_SHARE_ROWS.map(row => row.color)).toEqual([
+      'var(--phase-dns, var(--chart-6))',
+      'var(--phase-connect, var(--chart-3))',
+      'var(--phase-tls, var(--chart-1))',
+      'var(--phase-wait, var(--chart-5))',
+      'var(--phase-receive, var(--chart-2))',
+      'var(--phase-total, var(--text-muted))',
+    ])
   })
 })
 

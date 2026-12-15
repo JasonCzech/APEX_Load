@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 
 import ExportableChart from '../../ExportableChart'
 import type { ChartExportColumn } from '../../exportableChartUtils'
@@ -11,6 +11,7 @@ import {
   buildPhaseHistogram,
   NO_RESPONSE_COMPONENT,
   PHASE_COMPONENTS,
+  PHASE_HISTOGRAM_MAX_BARS,
   PHASE_STATS,
   phaseHistogramAvailability,
   phaseHistogramNote,
@@ -41,10 +42,14 @@ const MARGIN = { left: 56, right: 16, top: 16, bottom: 34 }
 const TITLE = 'Response time by component over time'
 
 const ms = (value: number | undefined) => (value === undefined ? '' : formatMetric('p95', value, false))
+const roundPx = (value: number) => Math.round(value * 1000) / 1000
 
 export default function PhaseTimeHistogram({ history, unfilteredHistory, originMs, fromMs, toMs, sampled = false, timeAxis, loading = false, error = '' }: Props) {
   const [stat, setStat] = useState<PhaseStat>('avg')
   const [asTable, setAsTable] = useState(false)
+  const [activeIndex, setActiveIndex] = useState<number | null>(null)
+  const pointerDownRef = useRef(false)
+  const tooltipId = useId()
   const [wrapRef, width] = useChartWidth()
 
   const sourceHistory = unfilteredHistory ?? history
@@ -53,13 +58,20 @@ export default function PhaseTimeHistogram({ history, unfilteredHistory, originM
   const hasAnyPhases = runAvailability.avgAvailable || percentilesAvailable
   // Fall back to avg when the history (or a newly opened older run) recorded no component percentiles.
   const activeStat: PhaseStat = stat !== 'avg' && !percentilesAvailable ? 'avg' : stat
-  const base = buildPhaseHistogram(history, activeStat, { originMs, fromMs, toMs, sampled })
+  const plotWidth = Math.max(1, width - MARGIN.left - MARGIN.right)
+  const maxBars = Math.min(PHASE_HISTOGRAM_MAX_BARS, Math.max(1, Math.floor(plotWidth)))
+  const base = buildPhaseHistogram(history, activeStat, { originMs, fromMs, toMs, sampled, maxBars })
   const options: SegmentedOption<PhaseStat>[] = PHASE_STATS.map(option => ({
     ...option,
     disabled: option.value !== 'avg' && !percentilesAvailable,
     title: option.value !== 'avg' && !percentilesAvailable ? 'Percentiles per component were not recorded for this run (older archive or no split request timings).' : undefined,
   }))
   const bars = base.bars
+
+  useEffect(() => {
+    setActiveIndex(null)
+    pointerDownRef.current = false
+  }, [asTable, activeStat, originMs, fromMs, toMs, sampled, history, maxBars, bars.length])
 
   const renderTitledMessage = (content: JSX.Element) => (
     <figure className="report-chart-card exportable-chart" aria-label={TITLE} data-chart-definition="phase-time-histogram">
@@ -113,7 +125,6 @@ export default function PhaseTimeHistogram({ history, unfilteredHistory, originM
   ]
 
   const description = `${TITLE}, ${activeStat === 'avg' ? 'average' : activeStat.toUpperCase()}, ${bars.length.toLocaleString()} bar${bars.length === 1 ? '' : 's'}.`
-  const plotWidth = Math.max(1, width - MARGIN.left - MARGIN.right)
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom
   const base0 = MARGIN.top + plotHeight
   const t0 = bars[0].startMs
@@ -131,6 +142,62 @@ export default function PhaseTimeHistogram({ history, unfilteredHistory, originM
     totalPoints.push([x((bar.startMs + bar.endMs) / 2), bar.total === undefined ? null : y(bar.total)])
   })
 
+  const plotRight = MARGIN.left + plotWidth
+  const minBarStep = roundPx(Math.min(0.001, plotWidth / Math.max(1, bars.length)))
+  const remContigAfter = new Array<number>(bars.length).fill(0)
+  const clusterCeiling = new Array<number>(bars.length).fill(plotRight)
+  for (let i = bars.length - 1; i >= 0; i -= 1) {
+    const cur = bars[i]
+    const nxt = bars[i + 1]
+    const contiguousNext = nxt !== undefined && !nxt.afterGap && nxt.startMs <= cur.endMs + 1
+    if (contiguousNext) {
+      remContigAfter[i] = remContigAfter[i + 1] + 1
+      clusterCeiling[i] = clusterCeiling[i + 1]
+    } else {
+      remContigAfter[i] = 0
+      clusterCeiling[i] = roundPx(Math.min(plotRight, nxt ? x(nxt.startMs) : plotRight))
+    }
+  }
+  const barLayout: Array<{ x0: number; x1: number; barWidth: number; contiguousNext: boolean }> = []
+  let prevContiguousX1: number | undefined
+  for (let barIndex = 0; barIndex < bars.length; barIndex += 1) {
+    const bar = bars[barIndex]
+    const prevBar = bars[barIndex - 1]
+    const nextBar = bars[barIndex + 1]
+    const contiguousPrev = prevBar !== undefined && !bar.afterGap && bar.startMs <= prevBar.endMs + 1
+    const contiguousNext = remContigAfter[barIndex] > 0
+    const floorBound = contiguousPrev && prevContiguousX1 !== undefined
+      ? prevContiguousX1
+      : (prevBar ? (prevContiguousX1 ?? roundPx(x(prevBar.endMs))) : MARGIN.left)
+    const remTotalAfter = bars.length - 1 - barIndex
+    // Every following bar (inside this contiguous cluster or after a gap) must keep minBarStep inside plotRight.
+    const globalCeiling = roundPx(Math.max(roundPx(floorBound + minBarStep), plotRight - remTotalAfter * minBarStep))
+    const preferredCeiling = roundPx(clusterCeiling[barIndex] - remContigAfter[barIndex] * minBarStep)
+    const ceilingBound = Math.min(globalCeiling, Math.max(roundPx(floorBound + minBarStep), preferredCeiling))
+    const x0Raw = contiguousPrev && prevContiguousX1 !== undefined ? prevContiguousX1 : x(bar.startMs)
+    const rawEnd = contiguousNext ? x(nextBar.startMs) : x(bar.endMs)
+    let x0 = x0Raw
+    let x1 = rawEnd
+    if (contiguousNext) {
+      x1 = Math.max(x0, rawEnd)
+    } else {
+      const ceiling = Math.min(ceilingBound, nextBar ? x(nextBar.startMs) : plotRight)
+      x1 = Math.min(ceiling, Math.max(x0 + 1, rawEnd))
+      if (x1 - x0 < 1 && !contiguousPrev) {
+        const floor = prevBar ? (prevContiguousX1 ?? x(prevBar.endMs)) : MARGIN.left
+        x0 = Math.max(floor, Math.min(x0, x1 - 1))
+      }
+    }
+    const maxStart = roundPx(ceilingBound - minBarStep)
+    const rX0 = contiguousPrev
+      ? roundPx(Math.min(Math.max(MARGIN.left, floorBound), maxStart))
+      : roundPx(Math.max(floorBound, Math.min(x0, maxStart)))
+    const rX1 = roundPx(Math.max(roundPx(rX0 + minBarStep), Math.min(ceilingBound, x1)))
+    const barWidth = Math.max(0, roundPx(rX1 - rX0))
+    barLayout.push({ x0: rX0, x1: rX1, barWidth, contiguousNext })
+    prevContiguousX1 = rX1
+  }
+
   const segments = (bar: PhaseBar) => {
     let acc = 0
     const rows: Array<{ key: string; label: string; color: string; value: number; from: number }> = []
@@ -143,18 +210,123 @@ export default function PhaseTimeHistogram({ history, unfilteredHistory, originM
     if (bar.noResponse) rows.push({ key: 'noResponse', label: NO_RESPONSE_COMPONENT.label, color: NO_RESPONSE_COMPONENT.color, value: bar.noResponse, from: acc })
     return rows
   }
-  const barTitle = (bar: PhaseBar) => [
-    `${timeLabel(bar.startMs, origin, timeAxis, origin)} – ${timeLabel(bar.endMs, origin, timeAxis, bar.startMs)}${bar.intervals > 1 ? ` (${bar.intervals} intervals)` : ''}`,
-    ...PHASE_COMPONENTS.flatMap(component => bar.parts[component.key] === undefined ? [] : [`${component.label}: ${ms(bar.parts[component.key])}`]),
-    ...(bar.noResponse !== undefined ? [`${NO_RESPONSE_COMPONENT.label}: ${ms(bar.noResponse)}`] : []),
-    ...(bar.total !== undefined ? [`Total ${activeStat === 'avg' ? 'average' : activeStat.toUpperCase()}: ${ms(bar.total)}`] : []),
-  ].join('\n')
+
+  const hitBarIndex = (event: Pick<MouseEvent<HTMLElement>, 'clientX' | 'currentTarget'>): number | null => {
+    if (bars.length === 1 && t0 === t1) return 0
+    const rect = event.currentTarget.getBoundingClientRect()
+    const relX = rect.width > 0
+      ? Math.max(0, Math.min(plotWidth, (event.clientX - rect.left) * (plotWidth / rect.width)))
+      : Math.max(0, Math.min(plotWidth, event.clientX))
+    const targetX = MARGIN.left + relX
+    for (let index = 0; index < barLayout.length; index += 1) {
+      const layout = barLayout[index]
+      if (layout.barWidth <= 0) continue
+      if (targetX < layout.x0) return null
+      if (targetX < layout.x1 || (!layout.contiguousNext && targetX <= layout.x1)) {
+        return index
+      }
+    }
+    return null
+  }
+
+  const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    pointerDownRef.current = true
+    setActiveIndex(hitBarIndex(event))
+  }
+
+  const handlePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    setActiveIndex(hitBarIndex(event))
+  }
+
+  const handlePointerUp = () => {
+    pointerDownRef.current = false
+  }
+
+  const handleFocus = () => {
+    if (pointerDownRef.current) {
+      pointerDownRef.current = false
+      return
+    }
+    setActiveIndex(current => (current !== null && current < bars.length ? current : 0))
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (bars.length === 0) return
+    if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      setActiveIndex(current => Math.min(bars.length - 1, (current !== null && current < bars.length ? current : -1) + 1))
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      setActiveIndex(current => Math.max(0, (current !== null && current < bars.length ? current : bars.length) - 1))
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setActiveIndex(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setActiveIndex(bars.length - 1)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setActiveIndex(null)
+    }
+  }
+
+  const handleHitClick = (event: MouseEvent<HTMLButtonElement>) => {
+    pointerDownRef.current = false
+    if (event.detail === 0) {
+      setActiveIndex(null)
+      setAsTable(true)
+    }
+  }
+
+  const hoveredIndex = activeIndex !== null && activeIndex >= 0 && activeIndex < bars.length ? activeIndex : null
+  const hoveredBar = hoveredIndex !== null ? bars[hoveredIndex] : null
+  const hoveredBounds = hoveredBar && hoveredIndex !== null ? barLayout[hoveredIndex] : null
+  const hoveredRows = hoveredBar
+    ? [
+        ...PHASE_COMPONENTS.flatMap(component => {
+          const value = hoveredBar.parts[component.key]
+          return value === undefined ? [] : [{ key: component.key, label: component.label, color: component.color, value }]
+        }),
+        ...(hoveredBar.noResponse === undefined
+          ? []
+          : [{ key: 'noResponse', label: NO_RESPONSE_COMPONENT.label, color: NO_RESPONSE_COMPONENT.color, value: hoveredBar.noResponse }]),
+      ]
+    : []
+  const tooltipStyle: CSSProperties | undefined = hoveredBounds
+    ? (() => {
+        const desiredMax = 280
+        const minPreferredSide = 204
+        const centerX = (hoveredBounds.x0 + hoveredBounds.x1) / 2
+        const preferLeft = centerX > width * 0.56
+        const leftRoom = hoveredBounds.x0 - 16
+        const rightRoom = width - hoveredBounds.x1 - 16
+        const useLeftSide = preferLeft
+          ? (leftRoom >= minPreferredSide || leftRoom >= rightRoom)
+          : (rightRoom < minPreferredSide && leftRoom > rightRoom)
+        const sideRoom = useLeftSide ? leftRoom : rightRoom
+        if (width < 372 || sideRoom < minPreferredSide) {
+          return {
+            top: MARGIN.top + 4,
+            maxWidth: Math.max(96, Math.min(desiredMax, round(width - 12))),
+            minWidth: 0,
+            ...(preferLeft ? { left: 6 } : { right: 6 }),
+          }
+        }
+        return {
+          top: MARGIN.top + 4,
+          maxWidth: Math.min(desiredMax, round(sideRoom)),
+          ...(useLeftSide
+            ? { right: Math.max(6, round(width - hoveredBounds.x0 + 10)) }
+            : { left: Math.max(6, round(hoveredBounds.x1 + 10)) }),
+        }
+      })()
+    : undefined
 
   return (
     <ExportableChart definitionId="phase-time-histogram" title={TITLE} description={description} rows={bars} columns={exportColumns} allowSVG={!asTable} note={note}>
       <div className="rr-chart-toolbar">
         <SegmentedControl ariaLabel="Statistic" value={activeStat} options={options} onChange={setStat} />
-        <ChartTableToggle asTable={asTable} onToggle={() => setAsTable(value => !value)} />
+        <ChartTableToggle asTable={asTable} onToggle={() => { setActiveIndex(null); setAsTable(value => !value) }} />
       </div>
       {asTable && (
         <div className="table-viewport-wrap">
@@ -176,33 +348,111 @@ export default function PhaseTimeHistogram({ history, unfilteredHistory, originM
         </div>
       )}
       {!asTable && (
-        <div ref={wrapRef}>
+        <div ref={wrapRef} className="rr-phase-stage">
           <svg width={width} height={HEIGHT} role="img" aria-label={description} className="rr-chart-svg" data-testid="phase-histogram-svg">
             <line className="rr-chart-axis" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={base0} y2={base0} />
             {[0, 0.5, 1].map(fraction => <text key={fraction} className="rr-chart-tick" x={MARGIN.left - 6} y={fraction === 0 ? base0 : y(yMax * fraction) + 4} textAnchor="end">{fraction === 0 ? '0' : formatMetric('p95', yMax * fraction)}</text>)}
             {ticks.map((tick, index) => <text key={index} className="rr-chart-tick" x={round(x(tick))} y={base0 + 14} textAnchor={index === 0 ? 'start' : index === ticks.length - 1 ? 'end' : 'middle'}>{timeLabel(tick, origin, timeAxis, index === 0 ? origin : ticks[index - 1])}</text>)}
             {bars.map((bar, barIndex) => {
-              const x0 = Math.round(x(bar.startMs))
-              const x1 = Math.max(x0 + 1, Math.round(x(bar.endMs)))
-              const barWidth = x1 - x0
+              const { x0, barWidth } = barLayout[barIndex]
+              if (barWidth <= 0) return null
               return (
                 <g key={`${bar.startMs}-${barIndex}`} className="rr-phase-bar" data-intervals={bar.intervals}>
-                  <title>{barTitle(bar)}</title>
                   {segments(bar).map(segment => {
-                    const yTop = Math.round(y(segment.from + segment.value))
-                    const yBottom = Math.round(y(segment.from))
-                    const segHeight = Math.max(1, yBottom - yTop)
-                    const segY = Math.min(yTop, yBottom - 1)
+                    const yTop = round(y(segment.from + segment.value))
+                    const yBottom = round(y(segment.from))
+                    const segHeight = Math.max(1, round(yBottom - yTop))
+                    const segY = Math.min(yTop, round(yBottom - 1))
                     return (
-                      <rect key={segment.key} data-component={segment.key} x={x0} width={barWidth} y={segY} height={segHeight} fill={segment.color} shapeRendering="crispEdges" />
+                      <rect key={segment.key} data-component={segment.key} x={x0} width={barWidth} y={segY} height={segHeight} fill={segment.color} />
                     )
                   })}
                 </g>
               )
             })}
+            {hoveredBounds && (() => {
+              const hlW = Math.max(1, hoveredBounds.barWidth)
+              const hlX = roundPx(Math.max(MARGIN.left, Math.min(hoveredBounds.x0, plotRight - hlW)))
+              return (
+                <rect
+                  className="rr-phase-bar-highlight"
+                  x={hlX}
+                  y={MARGIN.top}
+                  width={hlW}
+                  height={plotHeight}
+                />
+              )
+            })()}
             <path className="rr-phase-total-line" data-testid="phase-histogram-total" d={linePath(totalPoints)} fill="none" strokeWidth="2" />
             {isolatedPoints(totalPoints).map(([cx, cy], dotIndex) => <circle key={dotIndex} className="rr-phase-total-dot" cx={round(cx)} cy={round(cy)} r="2.5" />)}
+            {hoveredBar?.total !== undefined && (
+              <circle
+                className="rr-phase-total-active-dot"
+                cx={round(x((hoveredBar.startMs + hoveredBar.endMs) / 2))}
+                cy={round(y(hoveredBar.total))}
+                r="3.5"
+              />
+            )}
           </svg>
+          <button
+            type="button"
+            className="rr-phase-hit"
+            data-testid="phase-histogram-hit"
+            style={{ left: MARGIN.left, top: MARGIN.top, width: plotWidth, height: plotHeight }}
+            aria-label="Inspect response time by component over time; use Left and Right arrows to inspect intervals, or press Enter to view as table"
+            aria-describedby={hoveredBar ? tooltipId : undefined}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={() => { pointerDownRef.current = false; setActiveIndex(null) }}
+            onPointerLeave={() => { pointerDownRef.current = false; setActiveIndex(null) }}
+            onMouseLeave={() => { pointerDownRef.current = false; setActiveIndex(null) }}
+            onFocus={handleFocus}
+            onBlur={() => setActiveIndex(null)}
+            onKeyDown={handleKeyDown}
+            onClick={handleHitClick}
+          />
+          {hoveredBar && tooltipStyle && (
+            <div
+              id={tooltipId}
+              className="rr-phase-tooltip"
+              data-testid="phase-histogram-tooltip"
+              role="tooltip"
+              style={tooltipStyle}
+            >
+              <div className="rr-phase-tooltip-head">
+                <strong>
+                  {timeLabel(hoveredBar.startMs, origin, timeAxis, origin)} – {timeLabel(hoveredBar.endMs, origin, timeAxis, hoveredBar.startMs)}
+                </strong>
+                {hoveredBar.intervals > 1 && (
+                  <span className="rr-phase-tooltip-meta">{hoveredBar.intervals.toLocaleString()} intervals</span>
+                )}
+              </div>
+              {hoveredRows.map(row => (
+                <div
+                  key={row.key}
+                  className="rr-phase-tooltip-row"
+                  data-component={row.key}
+                  style={{ '--phase-color': row.color } as CSSProperties}
+                >
+                  <span className="rr-phase-tooltip-series">
+                    <span className="rr-phase-tooltip-swatch" style={{ background: row.color }} aria-hidden="true" />
+                    <span>{row.label}</span>
+                  </span>
+                  <span className="rr-phase-tooltip-value">{ms(row.value)}</span>
+                </div>
+              ))}
+              {hoveredBar.total !== undefined && (
+                <div className="rr-phase-tooltip-row rr-phase-tooltip-total" data-component="total">
+                  <span className="rr-phase-tooltip-series">
+                    <span className="rr-phase-total-swatch" aria-hidden="true" />
+                    <span>Total {activeStat === 'avg' ? 'average' : activeStat.toUpperCase()}</span>
+                  </span>
+                  <span className="rr-phase-tooltip-value">{ms(hoveredBar.total)}</span>
+                </div>
+              )}
+            </div>
+          )}
           <ul className="rr-chart-legend" aria-label="Components">
             {PHASE_COMPONENTS.map(component => <li key={component.key}><span className="rr-chart-swatch" style={{ background: component.color }} />{component.label}</li>)}
             {showUnsplit && <li><span className="rr-chart-swatch" style={{ background: NO_RESPONSE_COMPONENT.color }} />{NO_RESPONSE_COMPONENT.label}</li>}

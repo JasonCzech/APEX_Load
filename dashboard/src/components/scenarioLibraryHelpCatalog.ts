@@ -124,6 +124,13 @@ const SCENARIO_LIBRARY_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'User ID or service principal that created the scenario. Full display name, User ID, last editor, and timestamps appear in Details.',
   },
+  'col-created': {
+    id: 'col-created',
+    eyebrow: 'Column · Sortable',
+    title: 'Created',
+    summary:
+      'Date when the scenario was first created in this project. Full timestamp, editor attribution, and activity history appear in Details.',
+  },
   'col-updated': {
     id: 'col-updated',
     eyebrow: 'Column · Sortable',

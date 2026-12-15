@@ -596,4 +596,79 @@ describe('ScriptsLibraryTable federation', () => {
     })
     expect(onSort).toHaveBeenCalledWith('created_by')
   })
+
+  it('displays formatted creation dates, zero-time fallbacks, and tooltips in the Created column and sorts by created_at', async () => {
+    const onSort = vi.fn()
+    const validIso = '2026-06-14T15:30:00Z'
+    const fallbackIso = '2026-06-16T11:15:00Z'
+    const expectedDate = new Date(validIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expectedTooltip = new Date(validIso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+    const expectedFallbackDate = new Date(fallbackIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expectedFallbackTooltip = new Date(fallbackIso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+
+    const datedScript: StoredScript = { ...script, id: 'scr-dated', name: 'Dated Script', created_at: validIso }
+    const zeroDateScript: StoredScript = { ...script, id: 'scr-zero', name: 'Zero Date Script', created_at: '0001-01-01T00:00:00Z' }
+    const fallbackDateScript: StoredScript = {
+      ...script,
+      id: 'scr-fallback',
+      name: 'Fallback Script',
+      created_at: '0001-01-01T00:00:00Z',
+      activity: {
+        creator: {
+          id: 'evt-1',
+          action: 'create',
+          actor_type: 'user',
+          actor_subject: 'user:alice',
+          project_id: 'proj-1',
+          resource_type: 'script',
+          resource_id: 'scr-fallback',
+          resource_name: 'Fallback Script',
+          status: 'succeeded',
+          created_at: fallbackIso,
+        },
+      },
+    }
+    const badDateScript: StoredScript = { ...script, id: 'scr-baddate', name: 'Bad Date Script', created_at: 'not-a-date' }
+
+    await act(async () => {
+      root.render(
+        <ScriptsLibraryTable
+          {...baseProps}
+          scripts={[datedScript, zeroDateScript, fallbackDateScript, badDateScript]}
+          federation={makeFederation()}
+          onSort={onSort}
+        />,
+      )
+    })
+
+    const createdColHeader = Array.from(container.querySelectorAll<HTMLTableCellElement>('th'))
+      .find(header => header.dataset.helpTopic === 'col-created')
+    expect(createdColHeader).toBeDefined()
+    expect(createdColHeader?.textContent).toContain('Created')
+
+    const rows = Array.from(container.querySelectorAll('tbody > tr'))
+    expect(rows).toHaveLength(5) // 4 local + 1 remote
+    const createdCells = rows.map(row => row.querySelector('td[data-column="created_at"]'))
+    createdCells.forEach(cell => {
+      expect(cell?.getAttribute('aria-label')).toBeNull()
+    })
+    expect(createdCells[0]?.textContent?.trim()).toBe(expectedDate)
+    expect(createdCells[0]?.getAttribute('title')).toBe(expectedTooltip)
+    expect(createdCells[1]?.textContent?.trim()).toBe('—')
+    expect(createdCells[1]?.getAttribute('title')).toBeNull()
+    expect(createdCells[2]?.textContent?.trim()).toBe(expectedFallbackDate)
+    expect(createdCells[2]?.getAttribute('title')).toBe(expectedFallbackTooltip)
+    expect(createdCells[3]?.textContent?.trim()).toBe('—')
+    expect(createdCells[4]?.textContent?.trim()).toBe('—')
+
+    const headerCount = container.querySelectorAll('thead th').length
+    rows.forEach(row => {
+      expect(row.querySelectorAll(':scope > td')).toHaveLength(headerCount)
+    })
+
+    await act(async () => {
+      createdColHeader?.querySelector('button')?.click()
+    })
+    expect(onSort).toHaveBeenCalledWith('created_at')
+  })
 })

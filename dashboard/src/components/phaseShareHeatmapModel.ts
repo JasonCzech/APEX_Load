@@ -16,12 +16,12 @@ export interface PhaseShareRow {
 }
 
 export const PHASE_SHARE_ROWS: readonly PhaseShareRow[] = [
-  { key: 'dns', field: 'txDnsMs', label: 'DNS', color: 'var(--phase-dns, #0d9488)' },
-  { key: 'connect', field: 'txConnectMs', label: 'Connect', color: 'var(--phase-connect, #f59e0b)' },
-  { key: 'tls', field: 'txTlsMs', label: 'TLS', color: 'var(--phase-tls, #8b5cf6)' },
-  { key: 'server', field: 'txServerMs', label: 'Server (TTFB − setup)', color: 'var(--phase-wait, #10b981)' },
-  { key: 'download', field: 'txDownloadMs', label: 'Download', color: 'var(--phase-receive, #0ea5e9)' },
-  { key: 'noResponse', field: 'txNoResponseMs', label: 'No TTFB (unsplit)', color: 'var(--phase-total, #64748b)' },
+  { key: 'dns', field: 'txDnsMs', label: 'DNS', color: 'var(--phase-dns, var(--chart-6))' },
+  { key: 'connect', field: 'txConnectMs', label: 'Connect', color: 'var(--phase-connect, var(--chart-3))' },
+  { key: 'tls', field: 'txTlsMs', label: 'TLS', color: 'var(--phase-tls, var(--chart-1))' },
+  { key: 'server', field: 'txServerMs', label: 'Server (TTFB − setup)', color: 'var(--phase-wait, var(--chart-5))' },
+  { key: 'download', field: 'txDownloadMs', label: 'Download', color: 'var(--phase-receive, var(--chart-2))' },
+  { key: 'noResponse', field: 'txNoResponseMs', label: 'No TTFB (unsplit)', color: 'var(--phase-total, var(--text-muted))' },
 ]
 
 /** Columns past this many merge neighbouring intervals. */

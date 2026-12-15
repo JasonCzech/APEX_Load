@@ -182,4 +182,173 @@ describe('phase histogram model', () => {
     expect(result.bars[0]).toMatchObject({ startMs: T0, endMs: T0 + 2000, intervals: 2 })
     expect(result.bars[1]).toMatchObject({ startMs: T0 + 2000, endMs: T0 + 4000, intervals: 1, afterGap: true })
   })
+
+  it('keeps jittery ticks, 5.18s collector hiccups, and distributed rows without sampleWindowSeconds contiguous while breaking on real pauses', () => {
+    const jittered = [
+      { ...avgPoint(1), timestampMs: T0 + 1000, sampleWindowSeconds: 1 },
+      { ...avgPoint(2), timestampMs: T0 + 2380, sampleWindowSeconds: 1 },
+      { ...avgPoint(3), timestampMs: T0 + 3150, sampleWindowSeconds: 1 },
+      { ...avgPoint(4), timestampMs: T0 + 4600, sampleWindowSeconds: 1 },
+      // Real-world collector hiccup (5.18s delta on ~1s window) must remain contiguous.
+      { ...avgPoint(9), timestampMs: T0 + 9782, sampleWindowSeconds: 1.004 },
+      // Genuine 12s pause (> 6x cadence) must break cleanly.
+      { ...avgPoint(22), timestampMs: T0 + 21782, sampleWindowSeconds: 1 },
+    ]
+    const localResult = buildPhaseHistogram(jittered, 'avg')
+    expect(localResult.bars).toHaveLength(6)
+    expect(localResult.bars[1]).toMatchObject({ startMs: T0 + 1000, endMs: T0 + 2380 })
+    expect(localResult.bars[2]).toMatchObject({ startMs: T0 + 2380, endMs: T0 + 3150 })
+    expect(localResult.bars[3]).toMatchObject({ startMs: T0 + 3150, endMs: T0 + 4600 })
+    expect(localResult.bars[4]).toMatchObject({ startMs: T0 + 4600, endMs: T0 + 9782 })
+    expect(localResult.bars[1].afterGap).toBeUndefined()
+    expect(localResult.bars[2].afterGap).toBeUndefined()
+    expect(localResult.bars[3].afterGap).toBeUndefined()
+    expect(localResult.bars[4].afterGap).toBeUndefined()
+    // Genuine 12s pause breaks before the post-pause sample.
+    expect(localResult.bars[5]).toMatchObject({ startMs: T0 + 20782, endMs: T0 + 21782, afterGap: true })
+
+    // Distributed summaries omit sampleWindowSeconds: typical cadence is 1s, jitter up to 1.75s stays contiguous.
+    const distributed = [1000, 2750, 3900, 4900].map((offset, index) => ({
+      time: String(index),
+      timestampMs: T0 + offset,
+      vusers: 10,
+      tps: 10,
+      avgMs: 100,
+      txDnsMs: 5,
+      txConnectMs: 10,
+      txTlsMs: 15,
+      txServerMs: 50,
+      txDownloadMs: 20,
+    } as MetricsHistoryPoint))
+    const distResult = buildPhaseHistogram(distributed, 'avg')
+    expect(distResult.bars).toHaveLength(4)
+    expect(distResult.bars.slice(1).every(bar => !bar.afterGap)).toBe(true)
+    expect(distResult.bars[1].startMs).toBe(distResult.bars[0].endMs)
+    expect(distResult.bars[2].startMs).toBe(distResult.bars[1].endMs)
+    expect(distResult.bars[3].startMs).toBe(distResult.bars[2].endMs)
+  })
+
+  it('bridges server-downsampled long runs that keep 1s extrema next to bucket jumps while breaking on outages', () => {
+    const history: MetricsHistoryPoint[] = []
+    let t = 0
+    for (let bucket = 0; bucket < 20; bucket += 1) {
+      t += 1
+      history.push(avgPoint(t))
+      t += 1
+      history.push(avgPoint(t))
+      // Jump to next downsampling bucket (18s later): median delta stays 1s because 2 of 3 steps are 1s.
+      t += 18
+      history.push(avgPoint(t))
+    }
+    // Genuine 120s outage far above the 99th-percentile bucket stride (18s * 3 = 54s).
+    t += 120
+    history.push(avgPoint(t))
+    history.push(avgPoint(t + 1))
+
+    const result = buildPhaseHistogram(history, 'avg', { sampled: true, maxBars: 500 })
+    const outageIndex = result.bars.findIndex(bar => bar.afterGap)
+    expect(outageIndex).toBe(60)
+    for (let i = 1; i < outageIndex; i += 1) {
+      expect(result.bars[i].startMs).toBe(result.bars[i - 1].endMs)
+      expect(result.bars[i].afterGap).toBeUndefined()
+    }
+    expect(result.bars[outageIndex].startMs).toBeGreaterThan(result.bars[outageIndex - 1].endMs)
+  })
+
+  it('bridges active zero-completion ticks (think time / pacing / warmup) while keeping idle pauses, unsplit traffic, and >30s stalls broken', () => {
+    const activeIdle = (second: number): MetricsHistoryPoint => ({
+      time: String(second),
+      timestampMs: T0 + second * 1000,
+      vusers: 8,
+      tps: 0,
+      intervalAttempts: 0,
+      errorPct: null,
+      avgMs: null,
+      p50: null,
+      p90: null,
+      p95: null,
+      p99: null,
+      sampleWindowSeconds: 1,
+    })
+    const pausedZeroVusers = (second: number): MetricsHistoryPoint => ({
+      time: String(second),
+      timestampMs: T0 + second * 1000,
+      vusers: 0,
+      tps: 0,
+      intervalAttempts: 0,
+      errorPct: null,
+      avgMs: null,
+      p50: null,
+      p90: null,
+      p95: null,
+      p99: null,
+      sampleWindowSeconds: 1,
+    })
+
+    // Warmup active idle tick at 1s -> completion at 2s -> 2s think-time gap (3s, 4s) -> completion at 5s -> trailing cooldown tick at 6s.
+    const paced = [
+      activeIdle(1),
+      avgPoint(2, { txDnsP95Ms: 8, txServerP95Ms: 60, p95: 75 }),
+      activeIdle(3),
+      activeIdle(4),
+      avgPoint(5, { txServerMs: 80, avgMs: 110, txDnsP95Ms: 12, txServerP95Ms: 90, p95: 115 }),
+      activeIdle(6),
+    ]
+    const pacedAvg = buildPhaseHistogram(paced, 'avg')
+    expect(pacedAvg.bars).toHaveLength(2)
+    expect(pacedAvg.bars[0]).toMatchObject({ startMs: T0, endMs: T0 + 4000, intervals: 1 })
+    expect(pacedAvg.bars[1]).toMatchObject({ startMs: T0 + 4000, endMs: T0 + 6000, intervals: 1 })
+    expect(pacedAvg.bars[1].afterGap).toBeUndefined()
+    expect(pacedAvg.bars[0].parts.server).toBe(50)
+    expect(pacedAvg.bars[1].parts.server).toBe(80)
+
+    // Percentile mode bridges the exact same active zero-completion spans.
+    const pacedP95 = buildPhaseHistogram(paced, 'p95')
+    expect(pacedP95.bars).toHaveLength(2)
+    expect(pacedP95.bars[1].startMs).toBe(pacedP95.bars[0].endMs)
+    expect(pacedP95.bars[1].afterGap).toBeUndefined()
+
+    // Genuine 0-VUser pause, unsplit completion traffic (tps > 0 with no phases), and >30s complete stall all still break.
+    const withRealBreaks = [
+      avgPoint(1),
+      pausedZeroVusers(2),
+      pausedZeroVusers(3),
+      avgPoint(4),
+      point(5, { tps: 5, avgMs: 30 }), // Unsplit completion without phases: must still break.
+      avgPoint(6),
+      ...Array.from({ length: 35 }, (_, i) => activeIdle(7 + i)),
+      avgPoint(42),
+    ]
+    const broken = buildPhaseHistogram(withRealBreaks, 'avg')
+    expect(broken.bars).toHaveLength(4)
+    expect(broken.bars[1]).toMatchObject({ startMs: T0 + 3000, endMs: T0 + 4000, afterGap: true })
+    expect(broken.bars[2]).toMatchObject({ startMs: T0 + 5000, endMs: T0 + 6000, afterGap: true })
+    expect(broken.bars[3]).toMatchObject({ startMs: T0 + 41000, endMs: T0 + 42000, afterGap: true })
+  })
+
+  it('deduplicates same-timestamp intervals without creating zero-span bars and never bridges zero-TPS error-only intervals', () => {
+    const duplicate = buildPhaseHistogram([
+      avgPoint(1, { txServerMs: 20, avgMs: 20 }),
+      avgPoint(1, { txServerMs: 50, avgMs: 50 }),
+      avgPoint(2, { txServerMs: 60, avgMs: 60 }),
+    ], 'avg')
+    expect(duplicate.bars).toHaveLength(2)
+    expect(duplicate.bars.every(bar => bar.endMs > bar.startMs)).toBe(true)
+    expect(duplicate.bars[0].parts.server).toBe(50)
+    expect(duplicate.bars[1].startMs).toBe(duplicate.bars[0].endMs)
+
+    // Legacy row with errorPct: 100 and no intervalAttempts/tps/avgMs must still break rather than stretch as idle.
+    const errorOnly = {
+      time: 'err',
+      timestampMs: T0 + 2000,
+      vusers: 8,
+      tps: 0,
+      errorPct: 100,
+      sampleWindowSeconds: 1,
+    } as MetricsHistoryPoint
+    const errResult = buildPhaseHistogram([avgPoint(1), errorOnly, avgPoint(3)], 'avg')
+    expect(errResult.bars).toHaveLength(2)
+    expect(errResult.bars[1].afterGap).toBe(true)
+    expect(errResult.bars[1].startMs).toBe(T0 + 2000)
+  })
 })

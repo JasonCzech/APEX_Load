@@ -1,5 +1,6 @@
 import type { TestSummary } from '../types'
 import type { ObjectActivityEvent, ObjectActivitySummary } from '../types/objectActivity'
+import { formatDateOnly, formatDateTime } from '../utils/dateTime'
 
 export interface ActorAttribution {
   subject?: string
@@ -137,4 +138,57 @@ export function formatActorTooltip(actor?: ActorAttribution | null): string | un
 /** Non-empty searchable attribution tokens (subject ID, display name, initiating principal). */
 export function actorSearchTerms(actor?: ActorAttribution | null): string[] {
   return [clean(actor?.subject), clean(actor?.displayName), clean(actor?.initiatedBy)].filter(Boolean) as string[]
+}
+
+function parseValidLibraryDate(value?: string | null): Date | null {
+  const trimmed = clean(value)
+  if (!trimmed) return null
+  const date = new Date(trimmed)
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1) return null
+  return date
+}
+
+/**
+ * Resolve the effective creation timestamp from a library record, falling back
+ * to the creator activity event timestamp when the record timestamp is absent
+ * or a Go zero-time value.
+ */
+export function resolveLibraryCreatedAt(
+  createdAt?: string | null,
+  activity?: ObjectActivitySummary | null,
+): string | undefined {
+  const primary = clean(createdAt)
+  if (parseValidLibraryDate(primary)) return primary
+  const creatorAt = clean(activity?.creator?.created_at)
+  if (parseValidLibraryDate(creatorAt)) return creatorAt
+  return undefined
+}
+
+/** Epoch milliseconds for sorting library records by creation date (0 when missing or invalid). */
+export function getLibraryCreatedTimestamp(
+  createdAt?: string | null,
+  activity?: ObjectActivitySummary | null,
+): number {
+  const date = parseValidLibraryDate(resolveLibraryCreatedAt(createdAt, activity))
+  return date ? date.getTime() : 0
+}
+
+/** Library table creation date label: formats valid timestamps concisely and renders `'—'` when missing or invalid. */
+export function formatLibraryCreatedDate(
+  createdAt?: string | null,
+  activity?: ObjectActivitySummary | null,
+): string {
+  const date = parseValidLibraryDate(resolveLibraryCreatedAt(createdAt, activity))
+  if (!date) return '—'
+  return formatDateOnly(date)
+}
+
+/** Full local timestamp tooltip (with timezone abbreviation) for library creation date cells. */
+export function formatLibraryCreatedDateTooltip(
+  createdAt?: string | null,
+  activity?: ObjectActivitySummary | null,
+): string | undefined {
+  const date = parseValidLibraryDate(resolveLibraryCreatedAt(createdAt, activity))
+  if (!date) return undefined
+  return formatDateTime(date)
 }

@@ -1,13 +1,13 @@
 /* Shared waterfall styles. Phase colours are the shared tokens for every waterfall. */
 :root {
   --phase-queueing: #94a3b8;
-  --phase-dns: #0d9488;
-  --phase-connect: #f59e0b;
-  --phase-tls: #8b5cf6;
+  --phase-dns: var(--chart-6, #0d9488);
+  --phase-connect: var(--chart-3, #f59e0b);
+  --phase-tls: var(--chart-1, #8b5cf6);
   --phase-send: #3b82f6;
-  --phase-wait: #10b981;
-  --phase-receive: #0ea5e9;
-  --phase-total: #64748b;
+  --phase-wait: var(--chart-5, #10b981);
+  --phase-receive: var(--chart-2, #0ea5e9);
+  --phase-total: var(--text-muted, #64748b);
   --wf-gap-stripe: color-mix(in srgb, var(--text-muted, #94a3b8) 45%, transparent);
 }
 

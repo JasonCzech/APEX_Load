@@ -463,7 +463,7 @@ test('[U16] a finished run produces a report and stays findable in results', asy
   await expect(page.getByText(runName, { exact: false }).first()).toBeVisible({ timeout: 30_000 })
 })
 
-test('Where time goes draws response time by component over time across Avg and P95', async ({ request, page, seedLiveRun }) => {
+test('Where time goes draws response time by component over time across Avg and P95', async ({ request, page, seedLiveRun }, testInfo) => {
   test.setTimeout(TEST_TIMEOUT_MS)
   await enableRunReport(page)
 
@@ -478,6 +478,81 @@ test('Where time goes draws response time by component over time across Avg and 
   const histogramCard = page.getByTestId('phase-time-histogram-card')
   await expect(histogramCard).toBeVisible({ timeout: 30_000 })
   await expect(histogramCard.locator('.rr-phase-bar rect').first()).toBeVisible({ timeout: 15_000 })
+  const continuity = await histogramCard.evaluate(card => {
+    const bars = Array.from(card.querySelectorAll('.rr-phase-bar')).map(group => {
+      const rect = group.querySelector('rect')
+      const x = Number(rect?.getAttribute('x') ?? 'NaN')
+      const width = Number(rect?.getAttribute('width') ?? 'NaN')
+      return { x, right: x + width }
+    })
+    const totalPath = card.querySelector('[data-testid="phase-histogram-total"]')?.getAttribute('d') ?? ''
+    return { bars, mCount: (totalPath.match(/M/g) ?? []).length }
+  })
+  expect(continuity.bars.length).toBeGreaterThanOrEqual(2)
+  for (let i = 1; i < continuity.bars.length; i += 1) {
+    expect(continuity.bars[i].x, `bar ${i} must start seamlessly without overlap where bar ${i - 1} ended`).toBeGreaterThanOrEqual(continuity.bars[i - 1].right - 0.15)
+    expect(Math.abs(continuity.bars[i].x - continuity.bars[i - 1].right), `bar ${i} gap from bar ${i - 1}`).toBeLessThanOrEqual(0.15)
+  }
+  expect(continuity.mCount, 'total line should be continuous across seeded run').toBe(1)
+
+  const hit = histogramCard.getByTestId('phase-histogram-hit')
+  await histogramCard.scrollIntoViewIfNeeded()
+  const hitBox = await hit.boundingBox()
+  expect(hitBox).not.toBeNull()
+  await page.mouse.move(hitBox!.x + hitBox!.width * 0.4, hitBox!.y + hitBox!.height * 0.5)
+  const tooltip = histogramCard.getByTestId('phase-histogram-tooltip')
+  await expect(tooltip).toBeVisible()
+  await expect(tooltip).toContainText('Total average')
+  const cardBox = await histogramCard.boundingBox()
+  if (cardBox) {
+    await page.screenshot({ path: testInfo.outputPath('phase-histogram-hover.png'), clip: cardBox })
+  }
+  const tooltipColors = await tooltip.evaluate(el => {
+    const rows = Array.from(el.querySelectorAll<HTMLElement>('.rr-phase-tooltip-row[data-component]:not([data-component="total"])'))
+    return rows.map(row => {
+      const swatch = row.querySelector<HTMLElement>('.rr-phase-tooltip-swatch')
+      return {
+        component: row.dataset.component ?? '',
+        swatchColor: swatch ? getComputedStyle(swatch).backgroundColor : '',
+        textColor: getComputedStyle(row).color,
+      }
+    })
+  })
+  expect(tooltipColors.length).toBeGreaterThanOrEqual(2)
+  expect(new Set(tooltipColors.map(item => item.swatchColor)).size).toBe(tooltipColors.length)
+  expect(new Set(tooltipColors.map(item => item.textColor)).size).toBeGreaterThanOrEqual(2)
+
+  // Verify Network Timing timeline swatches match PhaseTimeHistogram swatches for the same phases.
+  const networkTimingLegend = page.locator('[data-lane="networkPhases"] [aria-label="Network Timing series"]')
+  await expect(networkTimingLegend).toBeVisible()
+  const timelineSwatches = await networkTimingLegend.evaluate(el => {
+    const result: Record<string, string> = {}
+    for (const span of Array.from(el.querySelectorAll<HTMLElement>('span'))) {
+      const swatch = span.querySelector<HTMLElement>('i')
+      const label = (span.textContent ?? '').split('·')[0].trim()
+      if (swatch && label) {
+        result[label] = getComputedStyle(swatch).borderTopColor
+      }
+    }
+    return result
+  })
+  for (const item of tooltipColors) {
+    const timelineKey = item.component === 'server'
+      ? 'Server'
+      : item.component === 'dns'
+        ? 'DNS'
+        : item.component === 'connect'
+          ? 'Connect'
+          : item.component === 'tls'
+            ? 'TLS'
+            : item.component === 'download'
+              ? 'Download'
+              : ''
+    if (timelineKey && timelineSwatches[timelineKey]) {
+      expect(timelineSwatches[timelineKey], `Network Timing ${timelineKey} color must match PhaseTimeHistogram`).toBe(item.swatchColor)
+    }
+  }
+
   await expect(histogramCard).toContainText('Total average')
   const p95Button = histogramCard.getByRole('button', { name: 'P95', exact: true })
   await expect(p95Button).toBeEnabled()
@@ -591,4 +666,172 @@ test('completed SLA runs surface SLA Misses lane, scoreboard details, and compar
   await slaTab.click()
   await expect(slaTab).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('.results-compare-card')).toContainText('percentage of eligible transactions missing SLA')
+})
+
+test('Latency distribution sigma bands toggle and Heatmap histogram parity in Run Results and in-flight Command Center', async ({ request, page, seedLiveRun }, testInfo) => {
+  test.setTimeout(TEST_TIMEOUT_MS + 60_000)
+  await enableRunReport(page)
+
+  // 1) In-flight Command Center: start a live run, let >= 4 telemetry intervals accumulate at steady VUsers,
+  // then inspect Under Load -> Heatmap without loading RunReportPage so self-contained styles are proven.
+  const liveRun = await seedLiveRun({ label: 'tier0-inflight-heatmap-hist', autoTransactions: 'per_action', vusers: 4, readyTimeoutMs: READY_TIMEOUT_MS })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`/#/command-center/${liveRun.testId}`)
+  const cockpit = page.locator('.command-center-page')
+  const opsSidebar = cockpit.getByRole('complementary', { name: 'Command center sidebar', exact: true })
+  await expect(opsSidebar.getByRole('button', { name: 'Graph Wall', exact: true })).toBeVisible({ timeout: 30_000 })
+  await opsSidebar.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+
+  // 1a) Live-run Configure Graphs drawer: drag first graph card below third card and verify both drawer list & workbench grid reorder.
+  await expect(cockpit.locator('.charts-grid > [data-chart-id]').first()).toBeVisible({ timeout: 30_000 })
+  const initialWorkbenchOrder = await cockpit.locator('.charts-grid > [data-chart-id]').evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('data-chart-id') || ''),
+  )
+  expect(initialWorkbenchOrder.length).toBeGreaterThanOrEqual(3)
+  await cockpit.getByRole('button', { name: 'Configure Graphs', exact: true }).click()
+  const configDrawer = page.getByRole('dialog', { name: 'Graph configuration', exact: true })
+  await expect(configDrawer).toBeVisible()
+  const configRows = configDrawer.locator('.charts-config-option[data-config-chart-id]')
+  const firstConfigRow = configRows.nth(0)
+  const thirdConfigRow = configRows.nth(2)
+  const draggedChartId = await firstConfigRow.getAttribute('data-config-chart-id')
+  const thirdChartId = await thirdConfigRow.getAttribute('data-config-chart-id')
+  expect(draggedChartId).toBeTruthy()
+  expect(thirdChartId).toBeTruthy()
+  const thirdBox = await thirdConfigRow.boundingBox()
+  await firstConfigRow.dragTo(thirdConfigRow, { targetPosition: { x: 40, y: thirdBox ? Math.max(4, thirdBox.height - 6) : 36 } })
+  const reorderedDrawerIds = await configRows.evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('data-config-chart-id') || ''),
+  )
+  expect(reorderedDrawerIds.indexOf(draggedChartId!)).toBeGreaterThan(reorderedDrawerIds.indexOf(thirdChartId!))
+  const reorderedWorkbenchOrder = await cockpit.locator('.charts-grid > [data-chart-id]').evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('data-chart-id') || ''),
+  )
+  expect(reorderedWorkbenchOrder.indexOf(draggedChartId!)).toBeGreaterThan(reorderedWorkbenchOrder.indexOf(thirdChartId!))
+  await page.screenshot({ path: testInfo.outputPath('configure-graphs-reorder.png'), fullPage: true })
+  await configDrawer.getByRole('button', { name: 'Close', exact: true }).click()
+
+  await cockpit.getByRole('tab', { name: /^Under Load/ }).click()
+  const underLoadDisplay = cockpit.locator('[aria-label="Under Load display mode"]')
+  await expect(underLoadDisplay.getByRole('button', { name: 'Heatmap', exact: true })).toBeVisible({ timeout: 15_000 })
+  await underLoadDisplay.getByRole('button', { name: 'Heatmap', exact: true }).click()
+
+  const liveHeatmap = cockpit.locator('.load-impact-card.load-impact-map-mode')
+  await expect(liveHeatmap).toBeVisible({ timeout: 15_000 })
+  // Poll until at least one cell accumulates >= 5 telemetry intervals so full distribution bars & sigma bands render clearly.
+  const hasEnoughIntervals = (text: string) => {
+    const match = /(\d+)\s+telemetry interval/.exec(text)
+    return match ? Number(match[1]) >= 5 : false
+  }
+  await expect.poll(async () => {
+    const texts = await liveHeatmap.locator('tbody button.load-impact-cell:not(:disabled)').allInnerTexts()
+    return texts.some(hasEnoughIntervals)
+  }, { timeout: 30_000 }).toBe(true)
+
+  const liveDistCells = liveHeatmap.locator('tbody tr').first().locator('button.load-impact-cell:not(:disabled)')
+  const liveCellCount = await liveDistCells.count()
+  let clickedLiveCell = false
+  for (let i = 0; i < liveCellCount; i += 1) {
+    if (hasEnoughIntervals(await liveDistCells.nth(i).innerText())) {
+      await liveDistCells.nth(i).click()
+      clickedLiveCell = true
+      break
+    }
+  }
+  expect(clickedLiveCell, 'expected an in-flight heatmap cell with >= 5 samples').toBe(true)
+
+  const liveDist = liveHeatmap.locator('.load-impact-dist[data-distribution-status="distribution"]')
+  await expect(liveDist).toBeVisible({ timeout: 15_000 })
+  await expect(liveDist.locator('.load-impact-dist-sigma-bands')).toBeVisible()
+  expect(await liveDist.locator('.load-impact-dist-bar').first().getAttribute('rx')).toBe('0')
+
+  await liveDist.scrollIntoViewIfNeeded()
+  const liveDistBox = await liveDist.boundingBox()
+  if (liveDistBox && liveDistBox.y + liveDistBox.height > 980) {
+    await page.locator('.main-content').evaluate((el, dy) => { el.scrollTop += dy }, Math.ceil(liveDistBox.y + liveDistBox.height - 960))
+  }
+  const liveFirstHit = liveDist.locator('.load-impact-dist-bin-hit').first()
+  await liveFirstHit.hover()
+  const liveTooltip = liveDist.getByTestId('load-impact-dist-tooltip')
+  await expect(liveTooltip).toBeVisible()
+  const liveTipBg = await liveTooltip.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(liveTipBg).not.toBe('rgba(0, 0, 0, 0)')
+  const liveDistBoxAfter = await liveDist.boundingBox()
+  if (liveDistBoxAfter) {
+    await page.screenshot({ path: testInfo.outputPath('inflight-heatmap-histogram.png'), clip: liveDistBoxAfter })
+  }
+
+  // Stop the live run so we also inspect the archived Run Results Performance view on real data from this run.
+  expect((await request.post(`/api/v1/tests/${liveRun.testId}/stop`)).ok(), 'stop must be accepted').toBeTruthy()
+  const terminal = await waitForTerminal(request, liveRun.testId)
+  expect(terminal, 'a deliberate stop must not terminalize as FAILED').not.toBe('FAILED')
+  await waitForReport(request, liveRun.testId)
+
+  await page.goto(`/#/report/${liveRun.testId}?section=performance`)
+  await expect(page.getByRole('tab', { name: 'Performance', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
+
+  // 2) Run Results Latency Distribution: toggle Sigma bands on and off.
+  const latencyCard = page.locator('[data-chart-definition="latency-histogram"]')
+  await expect(latencyCard).toBeVisible({ timeout: 30_000 })
+  await expect(latencyCard.locator('.rr-latency-bar').first()).toBeVisible({ timeout: 15_000 })
+  const sigmaButton = latencyCard.getByRole('button', { name: 'Sigma bands', exact: true })
+  await expect(sigmaButton).toBeVisible()
+  await expect(sigmaButton).toHaveAttribute('aria-pressed', 'false')
+  await expect(latencyCard.getByTestId('latency-histogram-sigma-bands')).toHaveCount(0)
+
+  await sigmaButton.click()
+  await expect(sigmaButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(latencyCard.getByTestId('latency-histogram-sigma-bands')).toBeVisible()
+  await expect(latencyCard).toContainText('±1σ / ±2σ bands')
+  await latencyCard.scrollIntoViewIfNeeded()
+  const latencyBox = await latencyCard.boundingBox()
+  if (latencyBox) {
+    await page.screenshot({ path: testInfo.outputPath('latency-distribution-sigma.png'), clip: latencyBox })
+  }
+
+  await sigmaButton.click()
+  await expect(sigmaButton).toHaveAttribute('aria-pressed', 'false')
+  await expect(latencyCard.getByTestId('latency-histogram-sigma-bands')).toHaveCount(0)
+
+  // 3) Run Results Load impact heatmap tab: inspect cell distribution matching Latency Distribution.
+  await page.getByRole('tab', { name: 'Load impact heatmap', exact: true }).click()
+  const reportHeatmap = page.locator('[data-timeline="performance"] .load-impact-card')
+  await expect(reportHeatmap).toBeVisible({ timeout: 15_000 })
+  const reportDistCells = reportHeatmap.locator('tbody tr').first().locator('button.load-impact-cell:not(:disabled)')
+  const reportCellCount = await reportDistCells.count()
+  let clickedReportCell = false
+  for (let i = 0; i < reportCellCount; i += 1) {
+    if (hasEnoughIntervals(await reportDistCells.nth(i).innerText())) {
+      await reportDistCells.nth(i).click()
+      clickedReportCell = true
+      break
+    }
+  }
+  expect(clickedReportCell, 'expected a report heatmap cell with >= 5 samples').toBe(true)
+  const reportDist = reportHeatmap.locator('.load-impact-dist[data-distribution-status="distribution"]')
+  await expect(reportDist).toBeVisible({ timeout: 15_000 })
+  await expect(reportDist.locator('.load-impact-dist-sigma-bands')).toBeVisible()
+  expect(await reportDist.locator('.load-impact-dist-bar').first().getAttribute('rx')).toBe('0')
+
+  await reportDist.scrollIntoViewIfNeeded()
+  const reportBoxPre = await reportDist.boundingBox()
+  if (reportBoxPre && reportBoxPre.y + reportBoxPre.height > 980) {
+    await page.locator('.main-content').evaluate((el, dy) => { el.scrollTop += dy }, Math.ceil(reportBoxPre.y + reportBoxPre.height - 960))
+  }
+  const reportFirstHit = reportDist.locator('.load-impact-dist-bin-hit').first()
+  await reportFirstHit.hover()
+  const reportTooltip = reportDist.getByTestId('load-impact-dist-tooltip')
+  await expect(reportTooltip).toBeVisible()
+  const tipBounds = await reportTooltip.boundingBox()
+  const stageBounds = await reportDist.locator('.load-impact-dist-stage').boundingBox()
+  const legendBounds = await reportDist.locator('.load-impact-dist-legend-row').boundingBox()
+  if (tipBounds && stageBounds && legendBounds) {
+    expect(tipBounds.x).toBeGreaterThanOrEqual(stageBounds.x - 1)
+    expect(tipBounds.x + tipBounds.width).toBeLessThanOrEqual(stageBounds.x + stageBounds.width + 1)
+    expect(tipBounds.y + tipBounds.height).toBeLessThanOrEqual(legendBounds.y + 1)
+  }
+  const reportDistBox = await reportDist.boundingBox()
+  if (reportDistBox) {
+    await page.screenshot({ path: testInfo.outputPath('run-results-heatmap-histogram.png'), clip: reportDistBox })
+  }
 })

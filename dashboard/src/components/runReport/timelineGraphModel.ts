@@ -8,6 +8,7 @@ export const MAX_TIMELINE_TRANSACTIONS = 12
 export interface TimelineSeries {
   key: string
   name: string
+  color?: string
   transactionMetric?: TransactionChartMetric
   baselineKey?: string
 }
@@ -177,13 +178,14 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
     stacked: true,
     defaultIn: ['time'],
     // Stacked bottom to top in this order; the unsplit remainder stays last.
+    // Shares the canonical phase tokens with TimeAnatomyStack, TimeAnatomy, and PhaseTimeHistogram.
     series: [
-      { key: 'txDnsMs', name: 'DNS' },
-      { key: 'txConnectMs', name: 'Connect' },
-      { key: 'txTlsMs', name: 'TLS' },
-      { key: 'txServerMs', name: 'Server' },
-      { key: 'txDownloadMs', name: 'Download' },
-      { key: 'txNoResponseMs', name: 'No TTFB (unsplit)' },
+      { key: 'txDnsMs', name: 'DNS', color: 'var(--chart-6)' },
+      { key: 'txConnectMs', name: 'Connect', color: 'var(--chart-3)' },
+      { key: 'txTlsMs', name: 'TLS', color: 'var(--chart-1)' },
+      { key: 'txServerMs', name: 'Server', color: 'var(--chart-5)' },
+      { key: 'txDownloadMs', name: 'Download', color: 'var(--chart-2)' },
+      { key: 'txNoResponseMs', name: 'No TTFB (unsplit)', color: 'var(--text-muted)' },
     ],
   },
   {

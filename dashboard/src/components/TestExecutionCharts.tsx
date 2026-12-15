@@ -1,4 +1,4 @@
-import { buildChartSVG } from "./exportableChartUtils"
+import { buildChartSVG, resolveCssVariables } from "./exportableChartUtils"
 import TabList from './ux/TabList'
 import SlideOverDrawer from './ux/SlideOverDrawer'
 import { handleTabKey } from './tabKeyboard'
@@ -379,60 +379,39 @@ function chartGradientFill(chart: ChartConfig, key: string, variant = 'fill') {
   return `url(#${chartGradientId(chart, key, variant)})`
 }
 
-function resolveCssVariables(value: string) {
-  const rootStyles = getComputedStyle(document.documentElement)
-  return value.replace(/var\((--[^),\s]+)(?:,[^)]+)?\)/g, (_, variable: string) => rootStyles.getPropertyValue(variable).trim() || value)
-}
-
-function inlineSvgStyles(source: Element, clone: Element) {
-  const sourceElements = [source, ...Array.from(source.querySelectorAll('*'))]
-  const cloneElements = [clone, ...Array.from(clone.querySelectorAll('*'))]
-  sourceElements.forEach((sourceElement, index) => {
-    const cloneElement = cloneElements[index] as SVGElement | undefined
-    if (!cloneElement) return
-    const styles = getComputedStyle(sourceElement)
-    ;['fill', 'stroke', 'color', 'font-family', 'font-size', 'font-weight', 'opacity'].forEach(property => {
-      const value = styles.getPropertyValue(property)
-      if (value && value !== 'none') {
-        cloneElement.style.setProperty(property, value)
-      }
-    })
-    ;['fill', 'stroke'].forEach(attribute => {
-      const value = cloneElement.getAttribute(attribute)
-      if (value?.includes('var(')) {
-        cloneElement.setAttribute(attribute, resolveCssVariables(value))
-      }
-    })
-  })
+function isOpaqueBackgroundColor(color: string): boolean {
+  const trimmed = color.trim().toLowerCase()
+  if (!trimmed || trimmed === 'transparent') return false
+  const slashAlphaMatch = /\/\s*([0-9.]+%?)\s*\)$/.exec(trimmed)
+  const commaAlphaMatch = /^(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*([0-9.]+%?)\s*\)$/.exec(trimmed)
+  const rawAlpha = slashAlphaMatch?.[1] ?? commaAlphaMatch?.[1]
+  if (rawAlpha !== undefined) {
+    const numeric = rawAlpha.endsWith('%') ? Number(rawAlpha.slice(0, -1)) / 100 : Number(rawAlpha)
+    return Number.isFinite(numeric) && numeric >= 1
+  }
+  return true
 }
 
 function chartSnapshotSvg(card: HTMLElement, chart: ChartConfig, context = "") {
   const svg = card.querySelector('svg')
   if (!svg) return null
-  const clone = svg.cloneNode(true) as SVGSVGElement
-  inlineSvgStyles(svg, clone)
   const rect = svg.getBoundingClientRect()
   const width = rect.width || Number(svg.getAttribute('width')) || 900
   const height = rect.height || Number(svg.getAttribute('height')) || 360
-  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-  clone.setAttribute('width', String(width))
-  clone.setAttribute('height', String(height))
-  if (!clone.getAttribute('viewBox')) {
-    clone.setAttribute('viewBox', `0 0 ${width} ${height}`)
-  }
-  const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-  background.setAttribute('x', '0')
-  background.setAttribute('y', '0')
-  background.setAttribute('width', '100%')
-  background.setAttribute('height', '100%')
-  background.setAttribute('fill', getComputedStyle(card).backgroundColor || '#ffffff')
-  clone.insertBefore(background, clone.firstChild)
+  const cardStyles = getComputedStyle(card)
+  const rootStyles = getComputedStyle(document.documentElement)
+  const rawBackground = isOpaqueBackgroundColor(cardStyles.backgroundColor)
+    ? cardStyles.backgroundColor
+    : resolveCssVariables('var(--bg-secondary, var(--bg-primary, #ffffff))', cardStyles, rootStyles)
+  const backgroundFill = rawBackground && !rawBackground.includes('var(') ? rawBackground : '#ffffff'
 
-  const title = document.createElementNS('http://www.w3.org/2000/svg', 'title')
-  title.textContent = chart.title
-  clone.insertBefore(title, clone.firstChild)
-
-  return buildChartSVG(clone, chart.title, `${chart.title}. Snapshot of the current chart selection. ${context}`)
+  return buildChartSVG(
+    svg,
+    chart.title,
+    `${chart.title}. Snapshot of the current chart selection. ${context}`,
+    undefined,
+    { width, height, backgroundFill },
+  )
 }
 
 function latestGraphValuesText(
@@ -713,8 +692,13 @@ export default function TestExecutionCharts({
   const [hoveredChartId, setHoveredChartId] = useState<string | null>(null)
   const [draggingChartId, setDraggingChartId] = useState<string | null>(null)
   const [dragOverChartId, setDragOverChartId] = useState<string | null>(null)
+  const [draggingConfigChartId, setDraggingConfigChartId] = useState<string | null>(null)
+  const [configDragTarget, setConfigDragTarget] = useState<{ chartId: string; position: ChartDropPosition } | null>(null)
+  const [keyboardReorderedConfigChartId, setKeyboardReorderedConfigChartId] = useState<string | null>(null)
+  const [configReorderAnnouncement, setConfigReorderAnnouncement] = useState('')
   const [chartCardSizes, setChartCardSizes] = useState<Record<string, ChartCardSize>>({})
   const chartCardRefs = useRef<Record<string, ChartCardElement>>({})
+  const configDragHandleRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const chartMenuRef = useRef<HTMLDivElement | null>(null)
   const chartMenuFirstItemRef = useRef<HTMLButtonElement | null>(null)
   const chartMenuTriggerRef = useRef<HTMLElement | null>(null)
@@ -1194,7 +1178,8 @@ export default function TestExecutionCharts({
     if (tab.id === 'imported') return showImportedTab
     return true
   })
-  const activeGraphGroupTab = activeGraphGroupTabProp ?? localActiveGraphGroupTab
+  const rawActiveGraphGroupTab = activeGraphGroupTabProp ?? localActiveGraphGroupTab
+  const activeGraphGroupTab: GraphGroupTabId = enableGraphGroupTabs ? rawActiveGraphGroupTab : 'test_results'
   const updateActiveGraphGroupTab = useCallback((tab: GraphGroupTabId) => {
     if (activeGraphGroupTabProp === undefined) {
       setLocalActiveGraphGroupTab(tab)
@@ -1214,26 +1199,50 @@ export default function TestExecutionCharts({
     updateActiveGraphGroupTab('test_results')
   }, [activeGraphGroupTab, enableGraphGroupTabs, updateActiveGraphGroupTab, visibleGraphGroupTabs])
   const visibleCharts = orderedCharts.filter(chart => !hiddenChartIds.includes(chart.id))
-  // Configure Graphs lists the cards belonging to the graph page in view. It
-  // filters `orderedCharts` (not `visibleCharts`) so a hidden card on this page
-  // is still listed and can be switched back on.
-  const configurableCharts = enableGraphGroupTabs
+  const dedicatedHeatmapMode = enableGraphGroupTabs && activeGraphGroupTab === 'under_load' && underLoadDisplayMode === 'heatmap'
+  const graphModeWithoutHeatmap = enableGraphGroupTabs && activeGraphGroupTab === 'under_load' && underLoadDisplayMode === 'graphs'
+  // Configure Graphs lists only the cards applicable to the current graph
+  // tab, display mode, and active imported dashboard (including hidden ones
+  // so they can be switched back on).
+  const tabScopedOrderedCharts = enableGraphGroupTabs
     ? orderedCharts.filter(chart => graphGroupForChart(chart) === activeGraphGroupTab)
     : orderedCharts
+  const modeScopedOrderedCharts = dedicatedHeatmapMode
+    ? tabScopedOrderedCharts.filter(isLoadImpactHeatmapChart).slice(0, 1)
+    : graphModeWithoutHeatmap
+      ? tabScopedOrderedCharts.filter(chart => !isLoadImpactHeatmapChart(chart))
+      : tabScopedOrderedCharts
+  const configurableCharts = enableGraphGroupTabs && activeGraphGroupTab === 'imported' && activeImportedDashboardId
+    ? modeScopedOrderedCharts.filter(chart => chart.importedPanel?.dashboardId === activeImportedDashboardId)
+    : modeScopedOrderedCharts
   const configurableChartsScopeLabel = enableGraphGroupTabs
     ? graphGroupTabs.find(tab => tab.id === activeGraphGroupTab)?.label.toLowerCase() ?? ''
     : ''
+  const canReorderConfigCharts = !dedicatedHeatmapMode && configurableCharts.length > 1
+  const configurableChartIdSignature = configurableCharts.map(chart => chart.id).join('|')
+
+  useEffect(() => {
+    if (chartDrawerOpen) return
+    setDraggingConfigChartId(null)
+    setConfigDragTarget(null)
+    setKeyboardReorderedConfigChartId(null)
+    setConfigReorderAnnouncement('')
+  }, [chartDrawerOpen])
+
+  useEffect(() => {
+    if (!chartDrawerOpen || !keyboardReorderedConfigChartId) return
+    configDragHandleRefs.current[keyboardReorderedConfigChartId]?.focus()
+    setKeyboardReorderedConfigChartId(null)
+  }, [chartDrawerOpen, configurableChartIdSignature, keyboardReorderedConfigChartId])
   const tabbedCharts = enableGraphGroupTabs
     ? visibleCharts.filter(chart => graphGroupForChart(chart) === activeGraphGroupTab)
     : visibleCharts
-  const dedicatedHeatmapMode = enableGraphGroupTabs && activeGraphGroupTab === 'under_load' && underLoadDisplayMode === 'heatmap'
-  const graphModeWithoutHeatmap = enableGraphGroupTabs && activeGraphGroupTab === 'under_load' && underLoadDisplayMode === 'graphs'
   const unscopedDisplayModeCharts = dedicatedHeatmapMode
     ? orderedCharts.filter(isLoadImpactHeatmapChart).slice(0, 1)
     : graphModeWithoutHeatmap
       ? tabbedCharts.filter(chart => !isLoadImpactHeatmapChart(chart))
       : tabbedCharts
-  const displayModeCharts = activeGraphGroupTab === 'imported' && activeImportedDashboardId
+  const displayModeCharts = enableGraphGroupTabs && activeGraphGroupTab === 'imported' && activeImportedDashboardId
     ? unscopedDisplayModeCharts.filter(chart => chart.importedPanel?.dashboardId === activeImportedDashboardId)
     : unscopedDisplayModeCharts
   const paginateGraphs = commandCenterSurface && enableGraphGroupTabs && !dedicatedHeatmapMode
@@ -2135,6 +2144,138 @@ export default function TestExecutionCharts({
     setDragOverChartId(null)
   }
 
+  const announceConfigReorder = (chartId: string, newIndex: number) => {
+    const movedChart = configurableCharts.find(chart => chart.id === chartId)
+    if (!movedChart) return
+    setConfigReorderAnnouncement(
+      `Moved ${movedChart.title} to position ${newIndex + 1} of ${configurableCharts.length}.`,
+    )
+  }
+
+  const resolveConfigDropPosition = (
+    event: DragEvent<HTMLDivElement>,
+    sourceChartId: string,
+    targetChartId: string,
+  ): ChartDropPosition => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.height > 0) {
+      return event.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
+    }
+    const sourceIndex = configurableCharts.findIndex(chart => chart.id === sourceChartId)
+    const targetIndex = configurableCharts.findIndex(chart => chart.id === targetChartId)
+    return sourceIndex !== -1 && targetIndex !== -1 && sourceIndex < targetIndex ? 'after' : 'before'
+  }
+
+  const handleConfigChartDragStart = (event: DragEvent<HTMLDivElement>, chartId: string) => {
+    if (!canReorderConfigCharts || event.target instanceof HTMLInputElement) {
+      event.preventDefault()
+      return
+    }
+    event.stopPropagation()
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', chartId)
+    setDraggingConfigChartId(chartId)
+    setConfigDragTarget(null)
+  }
+
+  const handleConfigChartDragOver = (event: DragEvent<HTMLDivElement>, targetChartId: string) => {
+    const sourceChartId = draggingConfigChartId || event.dataTransfer.getData('text/plain')
+    if (
+      !canReorderConfigCharts
+      || !sourceChartId
+      || sourceChartId === targetChartId
+      || !configurableCharts.some(chart => chart.id === sourceChartId)
+    ) {
+      return
+    }
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    const position = resolveConfigDropPosition(event, sourceChartId, targetChartId)
+    setConfigDragTarget(current => (
+      current?.chartId === targetChartId && current.position === position
+        ? current
+        : { chartId: targetChartId, position }
+    ))
+  }
+
+  const handleConfigChartDrop = (event: DragEvent<HTMLDivElement>, targetChartId: string) => {
+    const sourceChartId = draggingConfigChartId || event.dataTransfer.getData('text/plain')
+    const activeTarget = configDragTarget
+    setDraggingConfigChartId(null)
+    setConfigDragTarget(null)
+    if (
+      !canReorderConfigCharts
+      || !sourceChartId
+      || sourceChartId === targetChartId
+      || !configurableCharts.some(chart => chart.id === sourceChartId)
+    ) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    const position = activeTarget?.chartId === targetChartId
+      ? activeTarget.position
+      : resolveConfigDropPosition(event, sourceChartId, targetChartId)
+    const ids = configurableCharts.map(chart => chart.id)
+    const fromIdx = ids.indexOf(sourceChartId)
+    const [moved] = ids.splice(fromIdx, 1)
+    const toIdx = ids.indexOf(targetChartId) + (position === 'after' ? 1 : 0)
+    ids.splice(toIdx, 0, moved)
+    const nextIdx = ids.indexOf(sourceChartId)
+    if (nextIdx === fromIdx) return
+    reorderChart(sourceChartId, targetChartId, position)
+    announceConfigReorder(sourceChartId, nextIdx)
+  }
+
+  const handleConfigChartDragEnd = () => {
+    setDraggingConfigChartId(null)
+    setConfigDragTarget(null)
+  }
+
+  const handleConfigChartReorderKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, chartId: string) => {
+    const currentIndex = configurableCharts.findIndex(chart => chart.id === chartId)
+    if (currentIndex === -1 || !canReorderConfigCharts) return
+    let targetIndex = currentIndex
+    switch (event.key) {
+      case 'ArrowUp':
+      case 'ArrowLeft':
+        event.preventDefault()
+        if (currentIndex > 0) {
+          targetIndex = currentIndex - 1
+          reorderChart(chartId, configurableCharts[targetIndex].id, 'before')
+        }
+        break
+      case 'ArrowDown':
+      case 'ArrowRight':
+        event.preventDefault()
+        if (currentIndex < configurableCharts.length - 1) {
+          targetIndex = currentIndex + 1
+          reorderChart(chartId, configurableCharts[targetIndex].id, 'after')
+        }
+        break
+      case 'Home':
+        event.preventDefault()
+        if (currentIndex > 0) {
+          targetIndex = 0
+          reorderChart(chartId, configurableCharts[0].id, 'before')
+        }
+        break
+      case 'End':
+        event.preventDefault()
+        if (currentIndex < configurableCharts.length - 1) {
+          targetIndex = configurableCharts.length - 1
+          reorderChart(chartId, configurableCharts[targetIndex].id, 'after')
+        }
+        break
+      default:
+        return
+    }
+    if (targetIndex !== currentIndex) {
+      announceConfigReorder(chartId, targetIndex)
+    }
+    setKeyboardReorderedConfigChartId(chartId)
+  }
+
   const handleChartReorderKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, chartId: string) => {
     switch (event.key) {
       case 'ArrowLeft':
@@ -2464,6 +2605,12 @@ export default function TestExecutionCharts({
         <div>
           <h4>Graph Cards</h4>
           <span>{configurableChartsScopeLabel ? `Add or remove ${configurableChartsScopeLabel} graph cards` : 'Add or remove graph cards'}</span>
+          {canReorderConfigCharts && (
+            <p className="charts-config-reorder-hint">Drag cards or use arrow keys on a handle to reorder.</p>
+          )}
+        </div>
+        <div role="status" aria-live="polite" className="sr-only">
+          {configReorderAnnouncement}
         </div>
         <div className="charts-config-option-list">
           {configurableCharts.length === 0 && (
@@ -2471,19 +2618,58 @@ export default function TestExecutionCharts({
           )}
           {configurableCharts.map(chart => {
             const visible = !hiddenChartIds.includes(chart.id)
+            const isDragging = draggingConfigChartId === chart.id
+            const dropClass = configDragTarget?.chartId === chart.id
+              ? (configDragTarget.position === 'before' ? 'drop-before' : 'drop-after')
+              : ''
             return (
-              <label key={chart.id} className="charts-config-option">
-                <input
-                  type="checkbox"
-                  checked={visible}
-                  aria-label={`Show ${chart.title}`}
-                  onChange={() => toggleChartVisibility(chart.id)}
-                />
-                <span>
-                  <strong>{chart.title}</strong>
-                  <small>{visible ? 'Visible' : 'Hidden'}</small>
-                </span>
-              </label>
+              <div
+                key={chart.id}
+                data-config-chart-id={chart.id}
+                draggable={canReorderConfigCharts}
+                className={[
+                  'charts-config-option',
+                  canReorderConfigCharts ? 'is-reorderable' : '',
+                  isDragging ? 'dragging' : '',
+                  dropClass,
+                ].filter(Boolean).join(' ')}
+                onDragStart={event => handleConfigChartDragStart(event, chart.id)}
+                onDragOver={event => handleConfigChartDragOver(event, chart.id)}
+                onDragLeave={event => {
+                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                  setConfigDragTarget(current => (current?.chartId === chart.id ? null : current))
+                }}
+                onDrop={event => handleConfigChartDrop(event, chart.id)}
+                onDragEnd={handleConfigChartDragEnd}
+              >
+                {canReorderConfigCharts && (
+                  <button
+                    ref={element => {
+                      configDragHandleRefs.current[chart.id] = element
+                    }}
+                    type="button"
+                    className="chart-drag-handle charts-config-drag-handle"
+                    aria-label={`Reorder ${chart.title} card`}
+                    title="Drag or use arrow keys to reorder"
+                    onKeyDown={event => handleConfigChartReorderKeyDown(event, chart.id)}
+                  />
+                )}
+                <label className="charts-config-option-toggle">
+                  <input
+                    type="checkbox"
+                    checked={dedicatedHeatmapMode ? true : visible}
+                    disabled={dedicatedHeatmapMode}
+                    aria-label={`Show ${chart.title}`}
+                    onChange={() => {
+                      if (!dedicatedHeatmapMode) toggleChartVisibility(chart.id)
+                    }}
+                  />
+                  <span>
+                    <strong>{chart.title}</strong>
+                    <small>{dedicatedHeatmapMode ? 'Pinned in heatmap view' : (visible ? 'Visible' : 'Hidden')}</small>
+                  </span>
+                </label>
+              </div>
             )
           })}
         </div>
@@ -3359,7 +3545,7 @@ export default function TestExecutionCharts({
         </div>
       </div>
 
-      {activeGraphGroupTab === 'imported' && importedDashboardTabs.length > 1 && (
+      {enableGraphGroupTabs && activeGraphGroupTab === 'imported' && importedDashboardTabs.length > 1 && (
         <TabList className="graph-group-tabs" role="tablist" aria-label="Imported dashboards" onKeyDown={handleTabKey}>
           {importedDashboardTabs.map(dashboard => (
             <button key={dashboard.dashboard_id} type="button" role="tab" className={`graph-group-tab ${activeImportedDashboardId === dashboard.dashboard_id ? 'active' : ''}`} aria-selected={activeImportedDashboardId === dashboard.dashboard_id} onClick={() => setActiveImportedDashboardId(dashboard.dashboard_id)} tabIndex={(activeImportedDashboardId === dashboard.dashboard_id) ? 0 : -1}>
@@ -3369,7 +3555,7 @@ export default function TestExecutionCharts({
         </TabList>
       )}
 
-      {activeGraphGroupTab === 'imported' && activeImportedDashboardId && <a href={settingsHref('dashboards', window.location.hash, activeImportedDashboardId)}>Configure this imported dashboard</a>}
+      {enableGraphGroupTabs && activeGraphGroupTab === 'imported' && activeImportedDashboardId && <a href={settingsHref('dashboards', window.location.hash, activeImportedDashboardId)}>Configure this imported dashboard</a>}
 
       {loadImpactError && <p className="scenario-script-status error">{loadImpactError}</p>}
       {prometheusError && <p className="scenario-script-status error">{prometheusError}</p>}
@@ -3425,13 +3611,13 @@ export default function TestExecutionCharts({
       ) : displayModeCharts.length === 0 ? (
         <div className="charts-empty">
           <span>{
-            activeGraphGroupTab === 'prometheus' && prometheusLoading
+            enableGraphGroupTabs && activeGraphGroupTab === 'prometheus' && prometheusLoading
               ? 'Loading Prometheus graphs'
-              : activeGraphGroupTab === 'prometheus' && prometheusError
+              : enableGraphGroupTabs && activeGraphGroupTab === 'prometheus' && prometheusError
                 ? 'Prometheus metrics unavailable'
-								: activeGraphGroupTab === 'imported' && importedDashboardsLoading
+								: enableGraphGroupTabs && activeGraphGroupTab === 'imported' && importedDashboardsLoading
 									? 'Loading imported dashboards'
-									: activeGraphGroupTab === 'imported' && importedDashboardsError
+									: enableGraphGroupTabs && activeGraphGroupTab === 'imported' && importedDashboardsError
 										? 'Imported dashboards unavailable'
                 : visibleCharts.length === 0 ? 'All graphs are hidden' : 'No graphs visible in this group'
           }</span>
@@ -4388,7 +4574,9 @@ export default function TestExecutionCharts({
           <button type="button" role="menuitem" onClick={() => void runChartAction(() => exportChartCsv(contextChart), 'Could not save the chart file')}>Export Graph Data</button>
           <button type="button" role="menuitem" onClick={() => void runChartAction(() => copyLatestValues(contextChart), 'Could not copy or save the latest chart values')}>Copy Latest Values</button>
           </>}
-          <button ref={isPanelChart(contextChart) ? chartMenuFirstItemRef : undefined} type="button" role="menuitem" onClick={() => void runChartAction(() => toggleChartVisibility(contextChart.id))}>Hide Graph</button>
+          {!(dedicatedHeatmapMode && isLoadImpactHeatmapChart(contextChart)) && (
+            <button ref={isPanelChart(contextChart) ? chartMenuFirstItemRef : undefined} type="button" role="menuitem" onClick={() => void runChartAction(() => toggleChartVisibility(contextChart.id))}>Hide Graph</button>
+          )}
         </div>
       )}
       {exemplarDrawer && runId && liveRetention && (

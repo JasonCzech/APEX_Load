@@ -58,6 +58,49 @@ describe('ExportableChart', () => {
 		expect(() => buildChartSVG(svg, 'Latency', 'P95 latency over time', 8)).toThrow('byte limit')
   })
 
+  it('resolves chained CSS aliases, nested var() fallbacks, and CSS fill: none in exported SVGs', () => {
+    document.documentElement.style.setProperty('--accent', '#2563eb')
+    document.documentElement.style.setProperty('--accent-text', 'var(--accent)')
+    document.documentElement.style.setProperty('--chart-6', '#7c3aed')
+    document.documentElement.style.setProperty('--phase-dns', 'var(--chart-6, #0d9488)')
+    const styleEl = document.createElement('style')
+    styleEl.textContent = '.test-stroke-only { fill: none; }'
+    document.head.appendChild(styleEl)
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.innerHTML = [
+      '<defs><linearGradient id="g"><stop offset="0%" stop-color="var(--missing-outer, var(--phase-dns, var(--chart-6)))" stop-opacity="var(--missing-op, 0.25)"/></linearGradient></defs>',
+      '<path class="test-stroke-only" stroke="var(--accent-text)" d="M0 0 L10 10" />',
+    ].join('')
+    document.body.appendChild(svg)
+
+    try {
+      const serialized = buildChartSVG(svg, 'ChainedVars', 'Resolves nested and chained vars', undefined, {
+        width: 400,
+        height: 200,
+        backgroundFill: 'var(--missing-bg, var(--bg-secondary, #ffffff))',
+      })
+      expect(serialized).toContain('stop-color="#7c3aed"')
+      expect(serialized).toContain('stop-opacity="0.25"')
+      expect(serialized).toContain('stroke="#2563eb"')
+      expect(serialized).toMatch(/fill:\s*(?:none|rgba\(0,\s*0,\s*0,\s*0\))/)
+      expect(serialized).not.toContain('var(')
+
+      // Cyclic CSS variables must terminate safely and be stripped by buildChartSVG.
+      document.documentElement.style.setProperty('--cycle-a', 'var(--cycle-b)')
+      document.documentElement.style.setProperty('--cycle-b', 'var(--cycle-a)')
+      svg.querySelector('path')!.setAttribute('stroke', 'var(--cycle-a)')
+      const cyclicSvg = buildChartSVG(svg, 'CyclicVars', 'Strips unresolvable cyclic vars')
+      expect(cyclicSvg).not.toContain('var(')
+      expect(cyclicSvg).not.toContain('--cycle-a')
+    } finally {
+      svg.remove()
+      styleEl.remove()
+      for (const name of ['--accent', '--accent-text', '--chart-6', '--phase-dns', '--cycle-a', '--cycle-b']) {
+        document.documentElement.style.removeProperty(name)
+      }
+    }
+  })
+
   it('owns screen-reader description styling without a report stylesheet or a global hiding rule', async () => {
     // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
     const { readFileSync } = await import('node:fs')

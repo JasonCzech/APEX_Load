@@ -170,8 +170,18 @@ describe('SynchronizedTimeline', () => {
     expect(rows[1].txDnsMs).toBeNull()
     expect(rows[2].txConnectMs).toBe(0)
     expect(rows[0].txNoResponseMs).toBe(0)
-    // The legend carries each phase's average over the window.
-    expect(container.querySelector('[aria-label="Network Timing series"]')!.textContent).toContain('Server · interval mean 482.5 ms')
+    // The legend carries each phase's average over the window with canonical phase colors (no --chart-4).
+    const legend = container.querySelector('[aria-label="Network Timing series"]')!
+    expect(legend.textContent).toContain('Server · interval mean 482.5 ms')
+    const swatchColors = Array.from(legend.querySelectorAll<HTMLElement>('span > i')).map(el => el.style.borderColor)
+    expect(swatchColors).toEqual([
+      'var(--chart-6)',
+      'var(--chart-3)',
+      'var(--chart-1)',
+      'var(--chart-5)',
+      'var(--chart-2)',
+      'var(--text-muted)',
+    ])
   })
 
   it('shares zoom with a stacked lane: the window applies to it like any other', async () => {

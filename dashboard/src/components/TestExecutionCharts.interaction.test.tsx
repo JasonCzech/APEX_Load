@@ -744,7 +744,8 @@ describe('TestExecutionCharts context menu', () => {
     }
     await renderSeriesCharts()
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const tpsChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent === 'Transactions Per Second')
     const line = (key: string) => tpsChart()?.querySelector(`path[data-testid="mock-line"][data-key="${key}"]`) ?? null
@@ -820,7 +821,8 @@ describe('TestExecutionCharts context menu', () => {
 
     // Reset Graphs shows both again.
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => { buttonByText('Reset Graphs')?.click() })
     expect(line('Checkout_tps')).not.toBeNull()
@@ -867,7 +869,8 @@ describe('TestExecutionCharts context menu', () => {
       )
     })
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     // The overlay adds itself to the title.
     const tpsChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent?.startsWith('Transactions Per Second'))
@@ -923,7 +926,8 @@ describe('TestExecutionCharts context menu', () => {
     }
     await renderWindow(true)
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const tpsChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent === 'Transactions Per Second')
     const browseLine = () => tpsChart()?.querySelector('path[data-testid="mock-line"][data-key="Browse_tps"]') ?? null
@@ -969,7 +973,8 @@ describe('TestExecutionCharts context menu', () => {
       )
     })
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const ioChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent?.startsWith('Network & Disk I/O'))
     const diskWriteRow = () => ioChart()?.querySelector<HTMLInputElement>('input[aria-label="Show Disk write"]') ?? null
@@ -1012,7 +1017,8 @@ describe('TestExecutionCharts context menu', () => {
       )
     })
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const tpsChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent === 'Transactions Per Second')
     const searchLine = () => tpsChart()?.querySelector(`path[data-testid="mock-line"][data-key="${transactionChartSeriesKey('Search', 'tps')}"]`) ?? null
@@ -1430,7 +1436,8 @@ describe('TestExecutionCharts context menu', () => {
     expect(window.localStorage.getItem('apexload.execution.chartMetricFilters')).toContain('"load_impact_avgMs":["average","max"]')
 
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const p99Toggle = container.querySelector<HTMLInputElement>('input[aria-label="Show P99 Under Load"]')
@@ -1569,7 +1576,8 @@ describe('TestExecutionCharts context menu', () => {
     })
 
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const cardLabels = () => Array.from(container.querySelectorAll<HTMLInputElement>('.charts-config-option input[type="checkbox"]'))
@@ -1655,7 +1663,8 @@ describe('TestExecutionCharts context menu', () => {
     expect(heatmapCard?.className).toContain('load-impact-graph-card-span-2')
 
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const heatmapToggle = container.querySelector<HTMLInputElement>('input[aria-label="Show Load impact heatmap"]')
@@ -2097,7 +2106,8 @@ describe('TestExecutionCharts context menu', () => {
     expect(container.querySelector('.charts-config-drawer')).toBeNull()
 
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const drawer = container.querySelector('.charts-config-drawer')
@@ -2270,7 +2280,8 @@ describe('TestExecutionCharts context menu', () => {
     })
 
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const displayWindowSlider = container.querySelector<HTMLInputElement>('input[aria-label="Graph display window"]')
@@ -2339,7 +2350,8 @@ describe('TestExecutionCharts context menu', () => {
     }
     await renderWindow('10m', 25)
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const slider = () => container.querySelector<HTMLInputElement>('input[aria-label="Graph display window"]')!
@@ -2382,7 +2394,8 @@ describe('TestExecutionCharts context menu', () => {
 
     expect(responseChart()).not.toBeNull()
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const drawer = container.querySelector('.charts-config-drawer')
     const secondsButton = Array.from(drawer?.querySelectorAll('button') ?? [])
@@ -2941,7 +2954,8 @@ describe('TestExecutionCharts context menu', () => {
     expect(tpsGradientUnderlay()).not.toBeNull()
 
     await act(async () => {
-      buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const gradientCheckbox = container.querySelector<HTMLInputElement>('input[aria-label="Show gradient underlay on graphs"]')
@@ -4559,5 +4573,465 @@ describe('TestExecutionCharts right-rail details readout', () => {
     expect(slaCard?.textContent).toContain('All SLA transactions')
     expect(slaCard?.textContent).toContain('Checkout')
     expect(slaCard?.querySelector('[data-testid="mock-reference-line"][data-y="5"]')).not.toBeNull()
+  })
+
+  it('reorders cards in the main workbench when dragged or keyboard-reordered inside Configure Graphs', async () => {
+    window.localStorage.clear()
+    const history: MetricsHistoryPoint[] = [
+      { time: '10:00:00', timestampMs: 1000, vusers: 5, tps: 10, avgMs: 80, errorPct: 0, p50: 70, p90: 90, p99: 110 },
+      { time: '10:00:01', timestampMs: 2000, vusers: 5, tps: 12, avgMs: 90, errorPct: 0, p50: 75, p90: 95, p99: 120 },
+    ]
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          runId="run-config-reorder"
+          filteredData={history}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          enableGraphGroupTabs
+          storageScope="apexload.test.configDrawerReorder"
+        />,
+      )
+    })
+
+    const gridChartIds = () => Array.from(container.querySelectorAll<HTMLElement>('.charts-grid > [data-chart-id]'))
+      .map(el => el.dataset.chartId!)
+    const configRowIds = () => Array.from(container.querySelectorAll<HTMLElement>('.charts-config-option[data-config-chart-id]'))
+      .map(el => el.dataset.configChartId!)
+    const visibleConfigRowIds = () => configRowIds().filter(
+      id => container.querySelector<HTMLInputElement>(`.charts-config-option[data-config-chart-id="${id}"] input[type="checkbox"]`)?.checked,
+    )
+
+    await act(async () => {
+      const configureBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')
+      configureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const initialGridOrder = gridChartIds()
+    expect(initialGridOrder.length).toBeGreaterThanOrEqual(3)
+    expect(visibleConfigRowIds()).toEqual(initialGridOrder)
+
+    const sourceId = initialGridOrder[0]
+    const targetId = initialGridOrder[2]
+    const sourceRow = container.querySelector<HTMLElement>(`.charts-config-option[data-config-chart-id="${sourceId}"]`)!
+    const targetRow = container.querySelector<HTMLElement>(`.charts-config-option[data-config-chart-id="${targetId}"]`)!
+
+    const createDataTransfer = (initialText = '') => {
+      const store = new Map<string, string>()
+      if (initialText) store.set('text/plain', initialText)
+      return {
+        effectAllowed: 'all',
+        dropEffect: 'move',
+        setData: (type: string, val: string) => { store.set(type, val) },
+        getData: (type: string) => store.get(type) ?? '',
+      }
+    }
+
+    const dt = createDataTransfer()
+    await act(async () => {
+      const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+      Object.defineProperty(dragStart, 'dataTransfer', { value: dt })
+      sourceRow.dispatchEvent(dragStart)
+    })
+    await act(async () => {
+      const dragOver = new Event('dragover', { bubbles: true, cancelable: true })
+      Object.defineProperty(dragOver, 'dataTransfer', { value: dt })
+      Object.defineProperty(dragOver, 'clientY', { value: 100 })
+      targetRow.dispatchEvent(dragOver)
+    })
+    expect(targetRow.classList.contains('drop-after')).toBe(true)
+    await act(async () => {
+      const drop = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(drop, 'dataTransfer', { value: dt })
+      Object.defineProperty(drop, 'clientY', { value: 100 })
+      targetRow.dispatchEvent(drop)
+    })
+
+    const afterDropConfigOrder = configRowIds()
+    expect(afterDropConfigOrder.indexOf(sourceId)).toBeGreaterThan(afterDropConfigOrder.indexOf(targetId))
+    expect(gridChartIds().slice(0, 3)).toEqual(afterDropConfigOrder.slice(0, 3))
+    expect(window.localStorage.getItem('apexload.test.configDrawerReorder.chartOrder')).toContain(sourceId)
+
+    // Foreign / unknown dataTransfer drops must be ignored without altering order.
+    const foreignDt = createDataTransfer('not-in-tab')
+    await act(async () => {
+      const drop = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(drop, 'dataTransfer', { value: foreignDt })
+      targetRow.dispatchEvent(drop)
+    })
+    expect(configRowIds()).toEqual(afterDropConfigOrder)
+
+    // Keyboard reorder via handle moves within the active tab and keeps focus in the drawer.
+    const movedHandle = container.querySelector<HTMLButtonElement>(`.charts-config-option[data-config-chart-id="${sourceId}"] .charts-config-drag-handle`)!
+    await act(async () => {
+      movedHandle.focus()
+      movedHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+    })
+    expect(configRowIds()[0]).toBe(sourceId)
+    expect(gridChartIds()[0]).toBe(sourceId)
+    expect(document.activeElement).toBe(
+      container.querySelector(`.charts-config-option[data-config-chart-id="${sourceId}"] .charts-config-drag-handle`),
+    )
+    expect(container.querySelector('.charts-config-panel [role="status"]')?.textContent).toContain('position 1')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(`.charts-config-option[data-config-chart-id="${sourceId}"] .charts-config-drag-handle`)!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(configRowIds()[1]).toBe(sourceId)
+    expect(gridChartIds()[1]).toBe(sourceId)
+
+    // No-op adjacent drag/drop (row 0 onto top half 'before' row 1) must not reorder or announce a move,
+    // and dragLeave out of a target row must clear its drop indicator class.
+    const currentOrder = configRowIds()
+    const firstRow = container.querySelector<HTMLElement>(`.charts-config-option[data-config-chart-id="${currentOrder[0]}"]`)!
+    const secondRow = container.querySelector<HTMLElement>(`.charts-config-option[data-config-chart-id="${currentOrder[1]}"]`)!
+    Object.defineProperty(secondRow, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top: 0, height: 40, bottom: 40, left: 0, width: 240, right: 240 }),
+    })
+    const prevAnnouncement = container.querySelector('.charts-config-panel [role="status"]')?.textContent ?? ''
+    const noopDt = createDataTransfer()
+    await act(async () => {
+      const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+      Object.defineProperty(dragStart, 'dataTransfer', { value: noopDt })
+      firstRow.dispatchEvent(dragStart)
+    })
+    await act(async () => {
+      const dragOver = new Event('dragover', { bubbles: true, cancelable: true })
+      Object.defineProperty(dragOver, 'dataTransfer', { value: noopDt })
+      Object.defineProperty(dragOver, 'clientY', { value: 5 })
+      secondRow.dispatchEvent(dragOver)
+    })
+    expect(secondRow.classList.contains('drop-before')).toBe(true)
+    await act(async () => {
+      const dragLeave = new Event('dragleave', { bubbles: true, cancelable: true })
+      Object.defineProperty(dragLeave, 'relatedTarget', { value: container })
+      secondRow.dispatchEvent(dragLeave)
+    })
+    expect(secondRow.classList.contains('drop-before')).toBe(false)
+    await act(async () => {
+      const drop = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(drop, 'dataTransfer', { value: noopDt })
+      Object.defineProperty(drop, 'clientY', { value: 5 })
+      secondRow.dispatchEvent(drop)
+    })
+    expect(configRowIds()).toEqual(currentOrder)
+    expect(container.querySelector('.charts-config-panel [role="status"]')?.textContent ?? '').toBe(prevAnnouncement)
+
+    // Checkbox visibility toggle inside the reorderable row still toggles visibility.
+    const checkbox = container.querySelector<HTMLInputElement>(`.charts-config-option[data-config-chart-id="${sourceId}"] input[type="checkbox"]`)!
+    await act(async () => {
+      checkbox.click()
+    })
+    expect(gridChartIds()).not.toContain(sourceId)
+  })
+
+  it('scopes Configure Graphs to active imported dashboard and under-load mode, and preserves SVG gradient stops on Download Snapshot', async () => {
+    window.localStorage.clear()
+    vi.mocked(downloadTextFile).mockClear()
+    vi.mocked(downloadTextFile).mockResolvedValue('saved')
+    document.documentElement.style.setProperty('--chart-1', '#2563eb')
+    document.documentElement.style.setProperty('--chart-2', '#0891b2')
+    document.documentElement.style.setProperty('--chart-3', '#d97706')
+    document.documentElement.style.setProperty('--chart-4', '#dc2626')
+    document.documentElement.style.setProperty('--chart-5', '#059669')
+    document.documentElement.style.setProperty('--chart-6', '#7c3aed')
+    document.documentElement.style.setProperty('--phase-dns-alias', 'var(--chart-6)')
+    document.documentElement.style.setProperty('--bg-secondary', '#f8fafc')
+
+    try {
+      const dashboard = (id: string, panels: number): ImportedDashboardResult => ({
+        dashboard_id: id,
+        dashboard_title: `Dash ${id.toUpperCase()}`,
+        panels: Array.from({ length: panels }, (_, panelId) => ({
+          panel_id: panelId,
+          title: `Panel ${id.toUpperCase()} ${panelId}`,
+          kind: 'line',
+          series: [],
+        })),
+      })
+      const history: MetricsHistoryPoint[] = [
+        { time: '10:00:00', timestampMs: 1000, vusers: 5, tps: 10, avgMs: 80, errorPct: 0, p50: 70, p90: 90, p99: 110, txDnsMs: 10, txServerMs: 40 },
+        { time: '10:00:01', timestampMs: 2000, vusers: 10, tps: 14, avgMs: 95, errorPct: 0, p50: 80, p90: 100, p99: 130, txDnsMs: 12, txServerMs: 48 },
+      ]
+
+      // 1) SVG snapshot on gradient chart resolves var(--chart-*) on <linearGradient><stop> and keeps single <title>.
+      await act(async () => {
+        root.render(
+          <TestExecutionCharts
+            runId="run-snapshot-grad"
+            filteredData={history}
+            expandedChart={null}
+            onExpandedChartChange={vi.fn()}
+            onChartMouseDown={vi.fn()}
+            onChartMouseMove={vi.fn()}
+            onZoom={vi.fn()}
+            onResetZoom={vi.fn()}
+            showRefArea={false}
+            refAreaLeft=""
+            refAreaEnd=""
+            timeRange="all"
+            onTimeRangeChange={vi.fn()}
+            isMultiGroup={false}
+            groupNames={[]}
+            groupColors={['#00a3ff']}
+            enableGraphGroupTabs
+            activeGraphGroupTab="infrastructure"
+            storageScope="apexload.test.snapshotGradient"
+          />,
+        )
+      })
+      const phaseCard = container.querySelector<HTMLElement>('[data-chart-id="tx_network_phases"]')!
+      const actionsBtn = phaseCard.querySelector<HTMLButtonElement>('button[aria-label$=" actions"]')!
+      await act(async () => {
+        actionsBtn.click()
+      })
+      const snapshotBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.chart-context-menu [role="menuitem"]'))
+        .find(btn => btn.textContent?.includes('Download Snapshot'))!
+      await act(async () => {
+        snapshotBtn.click()
+      })
+      expect(downloadTextFile).toHaveBeenCalledTimes(1)
+      const [svgText, fileName] = vi.mocked(downloadTextFile).mock.calls[0]
+      expect(fileName).toContain('-snapshot.svg')
+      expect(svgText).toContain('stop-color="#7c3aed"')
+      // Card defaults to transparent rgba(0, 0, 0, 0) in jsdom, so background falls back to --bg-secondary.
+      expect(svgText).toContain('fill="#f8fafc"')
+      expect(svgText).not.toContain('var(')
+      expect(svgText.match(/<title>/g)).toHaveLength(1)
+
+      // 2) Under Load in heatmap mode pins Load impact heatmap; graphs mode lists only non-heatmap graphs.
+      await act(async () => {
+        root.render(
+          <TestExecutionCharts
+            runId="run-underload-scope"
+            filteredData={history}
+            expandedChart={null}
+            onExpandedChartChange={vi.fn()}
+            onChartMouseDown={vi.fn()}
+            onChartMouseMove={vi.fn()}
+            onZoom={vi.fn()}
+            onResetZoom={vi.fn()}
+            showRefArea={false}
+            refAreaLeft=""
+            refAreaEnd=""
+            timeRange="all"
+            onTimeRangeChange={vi.fn()}
+            isMultiGroup={false}
+            groupNames={[]}
+            groupColors={['#00a3ff']}
+            enableGraphGroupTabs
+            activeGraphGroupTab="under_load"
+            underLoadDisplayMode="heatmap"
+            storageScope="apexload.test.underLoadScope"
+          />,
+        )
+      })
+      await act(async () => {
+        Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Configure Graphs')?.click()
+      })
+      const configIds = () => Array.from(container.querySelectorAll<HTMLElement>('.charts-config-option[data-config-chart-id]'))
+        .map(el => el.dataset.configChartId!)
+      expect(configIds()).toEqual(['load_impact_heatmap'])
+      expect(container.querySelector('.charts-config-option[data-config-chart-id="load_impact_heatmap"]')?.textContent).toContain('Pinned in heatmap view')
+      expect(container.querySelector('.charts-config-option input[type="checkbox"]')?.hasAttribute('disabled')).toBe(true)
+      expect(container.querySelectorAll('.charts-config-drag-handle')).toHaveLength(0)
+
+      // Card context menu on pinned load_impact_heatmap in heatmap mode must omit Hide Graph.
+      const heatmapCard = container.querySelector<HTMLElement>('[data-chart-id="load_impact_heatmap"]')!
+      await act(async () => {
+        heatmapCard.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 140 }))
+      })
+      const heatmapMenuTexts = Array.from(container.querySelectorAll('.chart-context-menu [role="menuitem"]')).map(el => el.textContent?.trim())
+      expect(heatmapMenuTexts.length).toBeGreaterThan(0)
+      expect(heatmapMenuTexts).not.toContain('Hide Graph')
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+
+      await act(async () => {
+        root.render(
+          <TestExecutionCharts
+            runId="run-underload-scope"
+            filteredData={history}
+            expandedChart={null}
+            onExpandedChartChange={vi.fn()}
+            onChartMouseDown={vi.fn()}
+            onChartMouseMove={vi.fn()}
+            onZoom={vi.fn()}
+            onResetZoom={vi.fn()}
+            showRefArea={false}
+            refAreaLeft=""
+            refAreaEnd=""
+            timeRange="all"
+            onTimeRangeChange={vi.fn()}
+            isMultiGroup={false}
+            groupNames={[]}
+            groupColors={['#00a3ff']}
+            enableGraphGroupTabs
+            activeGraphGroupTab="under_load"
+            underLoadDisplayMode="graphs"
+            storageScope="apexload.test.underLoadScope"
+          />,
+        )
+      })
+      expect(configIds()).not.toContain('load_impact_heatmap')
+      expect(configIds().length).toBeGreaterThanOrEqual(2)
+
+      // 3) Imported Dashboards tab scopes Configure Graphs to the selected dashboard's panels.
+      await act(async () => {
+        root.render(
+          <TestExecutionCharts
+            runId="run-imported-scope"
+            filteredData={[]}
+            expandedChart={null}
+            onExpandedChartChange={vi.fn()}
+            onChartMouseDown={vi.fn()}
+            onChartMouseMove={vi.fn()}
+            onZoom={vi.fn()}
+            onResetZoom={vi.fn()}
+            showRefArea={false}
+            refAreaLeft=""
+            refAreaEnd=""
+            timeRange="all"
+            onTimeRangeChange={vi.fn()}
+            isMultiGroup={false}
+            groupNames={[]}
+            groupColors={[]}
+            enableGraphGroupTabs
+            activeGraphGroupTab="imported"
+            importedDashboards={[dashboard('a', 2), dashboard('b', 2)]}
+            storageScope="apexload.test.importedScope"
+          />,
+        )
+      })
+      expect(configIds()).toEqual(['gdash_a_0', 'gdash_a_1'])
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Imported dashboards"] button'))
+          .find(button => button.textContent?.startsWith('Dash B'))!.click()
+      })
+      expect(configIds()).toEqual(['gdash_b_0', 'gdash_b_1'])
+
+      // 4) Passing activeGraphGroupTab="imported" with enableGraphGroupTabs={false} must not show imported tabs or scope Configure Graphs down to imported panels.
+      await act(async () => {
+        root.render(
+          <TestExecutionCharts
+            runId="run-tabs-off-imported"
+            filteredData={history}
+            expandedChart={null}
+            onExpandedChartChange={vi.fn()}
+            onChartMouseDown={vi.fn()}
+            onChartMouseMove={vi.fn()}
+            onZoom={vi.fn()}
+            onResetZoom={vi.fn()}
+            showRefArea={false}
+            refAreaLeft=""
+            refAreaEnd=""
+            timeRange="all"
+            onTimeRangeChange={vi.fn()}
+            isMultiGroup={false}
+            groupNames={[]}
+            groupColors={['#00a3ff']}
+            enableGraphGroupTabs={false}
+            activeGraphGroupTab="imported"
+            importedDashboards={[dashboard('a', 2), dashboard('b', 2)]}
+            storageScope="apexload.test.tabsOffImported"
+          />,
+        )
+      })
+      expect(container.querySelector('[aria-label="Imported dashboards"]')).toBeNull()
+      expect(configIds()).not.toEqual(['gdash_a_0', 'gdash_a_1'])
+      expect(configIds()).not.toEqual(['gdash_b_0', 'gdash_b_1'])
+
+      // Empty state with enableGraphGroupTabs={false} + activeGraphGroupTab="imported" must show 'All graphs are hidden', not imported loading/error copy.
+      await act(async () => {
+        root.render(
+          <TestExecutionCharts
+            runId="run-tabs-off-empty"
+            filteredData={history}
+            expandedChart={null}
+            onExpandedChartChange={vi.fn()}
+            onChartMouseDown={vi.fn()}
+            onChartMouseMove={vi.fn()}
+            onZoom={vi.fn()}
+            onResetZoom={vi.fn()}
+            showRefArea={false}
+            refAreaLeft=""
+            refAreaEnd=""
+            timeRange="all"
+            onTimeRangeChange={vi.fn()}
+            isMultiGroup={false}
+            groupNames={[]}
+            groupColors={['#00a3ff']}
+            enableGraphGroupTabs={false}
+            activeGraphGroupTab="imported"
+            importedDashboards={[dashboard('a', 2)]}
+            importedDashboardsLoading
+            storageScope="apexload.test.tabsOffImported"
+          />,
+        )
+      })
+      for (const box of Array.from(container.querySelectorAll<HTMLInputElement>('.charts-config-option input[type="checkbox"]:checked'))) {
+        await act(async () => {
+          box.click()
+        })
+      }
+      expect(container.querySelector('.charts-empty')?.textContent).toContain('All graphs are hidden')
+      expect(container.querySelector('.charts-empty')?.textContent).not.toContain('Loading imported dashboards')
+
+      // Passing enableGraphGroupTabs={false} + activeGraphGroupTab="under_load" with externalDetailsTarget must show time header, not 'Load: ... VUsers'.
+      const externalDetails = document.createElement('div')
+      document.body.appendChild(externalDetails)
+      try {
+        await act(async () => {
+          root.render(
+            <TestExecutionCharts
+              runId="run-tabs-off-details"
+              filteredData={history}
+              expandedChart={null}
+              onExpandedChartChange={vi.fn()}
+              onChartMouseDown={vi.fn()}
+              onChartMouseMove={vi.fn()}
+              onZoom={vi.fn()}
+              onResetZoom={vi.fn()}
+              showRefArea={false}
+              refAreaLeft=""
+              refAreaEnd=""
+              timeRange="all"
+              onTimeRangeChange={vi.fn()}
+              isMultiGroup={false}
+              groupNames={[]}
+              groupColors={['#00a3ff']}
+              surface="command-center"
+              externalDetailsTarget={externalDetails}
+              enableGraphGroupTabs={false}
+              activeGraphGroupTab="under_load"
+              storageScope="apexload.test.tabsOffDetails"
+            />,
+          )
+        })
+        expect(externalDetails.textContent).not.toContain('Load:')
+        expect(externalDetails.textContent).toContain('10:00:01')
+      } finally {
+        externalDetails.remove()
+      }
+    } finally {
+      for (const token of ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5', '--chart-6', '--phase-dns-alias', '--bg-secondary']) {
+        document.documentElement.style.removeProperty(token)
+      }
+    }
   })
 })
