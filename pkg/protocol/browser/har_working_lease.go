@@ -466,15 +466,28 @@ func (o *harCaptureOwner) startClose() {
 				err = errHAROwnershipUnproven
 			}
 			if err == nil {
-				data, _ := json.Marshal(harOwnershipManifest{Version: 1, Generation: o.generation, State: "writer_joined"})
-				err = writeHARPrivateDurable(o.root, "writer-joined.json", data)
-				if err == nil {
-					err = syncHARRoot(o.root)
-				}
+				err = o.recordWriterJoined()
 			}
 			completed = true
 		}()
 	})
+}
+
+// recordWriterJoined durably records that the writer closed. An owner without
+// a generation has nowhere to record it, so its close stays unproven. This is
+// checked, not left to the close goroutine's recover: on Windows a nil
+// dereference faults on the goroutine's own stack, and a small stack turns
+// that fault into a fatal "exception dispatched below goroutine stack bottom"
+// instead of a recoverable panic.
+func (o *harCaptureOwner) recordWriterJoined() error {
+	if o.root == nil {
+		return errHAROwnershipUnproven
+	}
+	data, _ := json.Marshal(harOwnershipManifest{Version: 1, Generation: o.generation, State: "writer_joined"})
+	if err := writeHARPrivateDurable(o.root, "writer-joined.json", data); err != nil {
+		return err
+	}
+	return syncHARRoot(o.root)
 }
 
 func (o *harCaptureOwner) startDocumentJoin(join func()) {
@@ -635,6 +648,10 @@ func (o *harCaptureOwner) waitFinish(ctx context.Context) (string, error) {
 }
 
 func (o *harCaptureOwner) finalizeJoined(keep bool, redactor protocol.TextRedactor) (err error) {
+	if o.root == nil || o.lease == nil {
+		// No generation to finalize (see recordWriterJoined).
+		return errHAROwnershipUnproven
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeHARCloseWait)
 	defer cancel()
 	n, err := lockHARNamespace(ctx, filepath.Dir(filepath.Dir(filepath.Dir(o.path))))

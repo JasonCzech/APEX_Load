@@ -211,7 +211,7 @@ func (p *peerKeyRingStore) reloadLocked(force bool) (config.PeerKeyRing, error) 
 		if info.Size() == 0 || errors.Is(err, config.ErrPeerKeyRingRevoked) {
 			p.ring = config.PeerKeyRing{}
 			p.hasRing = false
-			p.lastFileInfo = info
+			p.lastFileInfo = recordFileIdentity(info)
 			p.lastModTime = info.ModTime()
 			p.lastSize = info.Size()
 			return config.PeerKeyRing{}, err
@@ -224,7 +224,7 @@ func (p *peerKeyRingStore) reloadLocked(force bool) (config.PeerKeyRing, error) 
 	}
 	p.ring = ring
 	p.hasRing = true
-	p.lastFileInfo = info
+	p.lastFileInfo = recordFileIdentity(info)
 	p.lastModTime = info.ModTime()
 	p.lastSize = info.Size()
 	return p.ring, nil

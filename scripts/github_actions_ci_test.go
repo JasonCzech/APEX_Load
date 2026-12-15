@@ -1204,8 +1204,19 @@ func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			command := regexp.MustCompile(`go test -tags postgres_integration[^\n]+`).FindString(string(data))
-			if !strings.Contains(command, "./pkg/storage ./pkg/api") || !strings.Contains(command, "-timeout=35m") || strings.Contains(command, "-run") || strings.Contains(command, "-skip") {
+			text := string(data)
+			full := func(command string) bool {
+				return strings.Contains(command, "-timeout=35m") && !strings.Contains(command, "-run") && !strings.Contains(command, "-skip")
+			}
+			command := regexp.MustCompile(`go test -tags postgres_integration[^\n]+`).FindString(text)
+			if strings.HasSuffix(path, ".yml") {
+				// CI compiles pkg/api in groups that fit the runner; the runner
+				// script runs every group's tests unless given --run.
+				api := regexp.MustCompile(`scripts/ci/go-test-api\.sh --tags postgres_integration[^\n]*`).FindString(text)
+				if !strings.HasSuffix(strings.TrimSpace(command), "./pkg/storage") || !full(command) || !full(api) || strings.Contains(api, "--lane") {
+					t.Fatalf("PostgreSQL lane must run both full active suites with a deadline: %q and %q", command, api)
+				}
+			} else if !strings.Contains(command, "./pkg/storage ./pkg/api") || !full(command) {
 				t.Fatalf("PostgreSQL lane must run both full active suites with a deadline: %q", command)
 			}
 			if strings.HasSuffix(path, ".yml") {
@@ -1215,8 +1226,9 @@ func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
 					t.Fatal("PostgreSQL job is missing its wall-clock budget")
 				}
 				minutes, _ := strconv.Atoi(limit[1])
-				if minutes < 80 {
-					t.Fatal("job deadline cannot fit two sequential 35-minute suites plus build/setup")
+				// pkg/api's tagged suite now compiles each of its groups in turn.
+				if minutes < 150 {
+					t.Fatal("job deadline cannot fit the storage suite, pkg/api's grouped suite and the soak plus build/setup")
 				}
 			}
 		})

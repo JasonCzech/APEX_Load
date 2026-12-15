@@ -24,7 +24,9 @@ if curl -ksf --max-time 1 "$base_url/api/v1/auth/me" >/dev/null; then
   echo "Entra fixture port is already occupied." >&2
   exit 1
 fi
-go test -c -o "$fixture_dir/api-test" ./pkg/api
+# Compile only the test group that owns the fixture: all of pkg/api's tests
+# at once need more memory than a hosted runner has.
+scripts/ci/go-test-api.sh --binary-for TestEntraBrowserFixture --output "$fixture_dir/api-test"
 APEXLOAD_ENTRA_BROWSER_FIXTURE_ADDR="127.0.0.1:${port}" "$fixture_dir/api-test" -test.run '^TestEntraBrowserFixture$' -test.v >"$fixture_dir/fixture.log" 2>&1 &
 fixture_pid=$!
 ready=false

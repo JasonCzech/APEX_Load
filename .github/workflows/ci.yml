@@ -256,6 +256,9 @@ jobs:
           ref: ${{ inputs.checkout-ref || github.sha }}
           persist-credentials: false
 
+      - name: Expand swap for the pkg/api test compile
+        uses: ./.github/actions/expand-swap
+
       - name: Setup Go from go.mod
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -371,13 +374,16 @@ jobs:
     # pkg/api (about 6,300 tests) and pkg/storage run on the pure-Go SQLite
     # driver, which the race detector slows past any single job: pkg/api alone
     # needs hours under -race. Every other package runs under -race in one
-    # leg; those two run without it in deterministic shards. On pull requests
+    # leg; those two run without it in deterministic shards. pkg/api's lanes
+    # each compile a few of its test compile groups (cmd/apitestshards), since
+    # compiling all of its tests at once needs more memory than the runner has.
+    # On pull requests
     # that pr-scope keeps slim, pure-Go test lanes run locally before push and
     # only the Linux browser/PSS admission lane runs here.
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.pr-scope.outputs.full-ci != 'true' && '[{"lane":"race"}]' || '[{"lane":"race"},{"lane":"api 1 of 3","package":"./pkg/api","shard":0,"shards":3},{"lane":"api 2 of 3","package":"./pkg/api","shard":1,"shards":3},{"lane":"api 3 of 3","package":"./pkg/api","shard":2,"shards":3},{"lane":"storage","package":"./pkg/storage","shard":0,"shards":1}]') }}
+        include: ${{ fromJSON(needs.pr-scope.outputs.full-ci != 'true' && '[{"lane":"race"}]' || '[{"lane":"race"},{"lane":"api 1 of 4","api_lane":"1/4"},{"lane":"api 2 of 4","api_lane":"2/4"},{"lane":"api 3 of 4","api_lane":"3/4"},{"lane":"api 4 of 4","api_lane":"4/4"},{"lane":"storage","package":"./pkg/storage","shard":0,"shards":1}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -385,6 +391,9 @@ jobs:
           ref: ${{ inputs.checkout-ref || github.sha }}
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Expand swap for the pkg/api test compile
+        uses: ./.github/actions/expand-swap
 
       - name: Setup Go from go.mod
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -458,7 +467,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -v -timeout=30m ./pkg/protocol/browser -run 'HAR|TestBrowserMemoryAdmissionActual|TestProcProcessSamplesPreferSmapsRollupPSSOverVmRSS|TestProcProcessSamplesIncludeThisProcess'
-          go test -count=1 -v -timeout=30m ./pkg/api -run 'HAR|BrowserReplay'
+          scripts/ci/go-test-api.sh --run 'HAR|BrowserReplay' -count=1 -v -timeout=30m
 
       # The race detector's larger frames leave some parked stacks at 16 KB,
       # so the 8 KB parked-stack bound is checked in a normal build.
@@ -482,10 +491,17 @@ jobs:
       - name: Run ${{ matrix.lane }} tests
         if: matrix.lane != 'race'
         env:
+          API_LANE: ${{ matrix.api_lane }}
           TEST_PACKAGE: ${{ matrix.package }}
           TEST_SHARD: ${{ matrix.shard }}
           TEST_SHARDS: ${{ matrix.shards }}
-        run: scripts/ci/go-test-shard.sh "${TEST_PACKAGE}" "${TEST_SHARD}" "${TEST_SHARDS}" -shuffle=on -count=1 -timeout=40m
+        run: |
+          set -euo pipefail
+          if [[ -n "${API_LANE}" ]]; then
+            scripts/ci/go-test-api.sh --lane "${API_LANE}" -shuffle=on -count=1 -timeout=40m
+          else
+            scripts/ci/go-test-shard.sh "${TEST_PACKAGE}" "${TEST_SHARD}" "${TEST_SHARDS}" -shuffle=on -count=1 -timeout=40m
+          fi
 
       - name: Coverage ratchet
         if: matrix.lane == 'race' && needs.pr-scope.outputs.full-ci == 'true'
@@ -686,6 +702,9 @@ jobs:
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
 
+      - name: Expand swap for the pkg/api test compile
+        uses: ./.github/actions/expand-swap
+
       - name: Setup Go from go.mod
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -794,10 +813,11 @@ jobs:
     needs: pr-scope
     if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
-    # Full PostgreSQL storage and API suites run sequentially, each with a
-    # 35-minute deadline (the API suite alone takes about 20 minutes here), in
-    # addition to deployment validation and compilation.
-    timeout-minutes: 100
+    # Full PostgreSQL storage and API suites run sequentially, in addition to
+    # deployment validation and compilation. The API suite compiles and runs
+    # each of its test compile groups in turn (scripts/ci/go-test-api.sh),
+    # with a 35-minute deadline per group; the budget is not yet measured.
+    timeout-minutes: 150
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -811,6 +831,9 @@ jobs:
           node-version: 22.23.3
           cache: npm
           cache-dependency-path: deployments/azure/appservice/package-lock.json
+
+      - name: Expand swap for the pkg/api test compile
+        uses: ./.github/actions/expand-swap
 
       - name: Setup Go from go.mod
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -1155,7 +1178,10 @@ jobs:
           postgres_test_port=$(docker port "${postgres_test_container}" 5432/tcp | awk -F: 'NR == 1 { print $NF }')
           test -n "${postgres_test_port}"
           APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
-            go test -tags postgres_integration -p 1 -timeout=35m -count=1 ./pkg/storage ./pkg/api
+            go test -tags postgres_integration -timeout=35m -count=1 ./pkg/storage
+          # pkg/api compiles one test compile group at a time to fit the runner.
+          APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
+            scripts/ci/go-test-api.sh --tags postgres_integration -timeout=35m -count=1
           # The PostgreSQL query-plan guard skips below the M fixture (plans
           # follow table size); the M fixture is set for that test alone.
           APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
@@ -1167,7 +1193,7 @@ jobs:
           # contend with its 15s leases and commit barriers.
           APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
           APEXLOAD_RUN_SCALEOUT_SOAK=1 \
-            go test -tags postgres_integration -timeout=15m -count=1 -run '^TestScaleOutMultiSlotD5SoakPostgres$' ./pkg/api
+            scripts/ci/go-test-api.sh --tags postgres_integration --run '^TestScaleOutMultiSlotD5SoakPostgres$' -timeout=15m -count=1
 
   containers:
     name: Container (${{ matrix.binary }}, ${{ matrix.profile }})

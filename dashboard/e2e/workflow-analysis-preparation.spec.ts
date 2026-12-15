@@ -253,7 +253,7 @@ test('dependency evidence selects the same UTC interval for the monitor overlay'
     expect(query.get('source_id')).toBe('jvm'); expect(query.get('metric')).toBe('jvm.heap.used'); inspected = true
     return route.fulfill({ json: { points: [{ timestamp_utc: '2026-01-01T00:00:09Z', unit: 'bytes', kind: 'gauge', value: 1024, quality: 'valid' }], has_more: false } })
   })
-  await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   const area = page.getByRole('region', { name: 'Run monitor evidence', exact: true })
   await expect(area).toContainText('orders (grpc)')
   await area.getByRole('button', { name: 'Inspect jvm.heap.used', exact: true }).click()
@@ -274,7 +274,7 @@ test('native project panel saves and reopens through the real dashboard API', as
   const scriptId = await seedScript(request, workspace)
   const id = idOf(await json(await request.post('/api/v1/tests', { data: { project_id: workspace.projectId, application_id: workspace.applicationId, release_id: workspace.releaseId, name: 'Native panel run', duration: '1s', groups: [{ name: 'requests', script_id: scriptId, vusers: 1 }] } })))
   trackRun(id)
-  await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`)
+  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
   await page.reload()
   await page.getByText('Create project analytics panel', { exact: true }).click()
   await page.getByLabel('Panel title', { exact: true }).fill('Checkout latency')
@@ -312,7 +312,7 @@ test('filtered archive panels save, reopen, compare, and inspect an exact time b
     expect(params.get('time_to')).toBe(buckets[0].to); expect(params.get('time_to_exclusive')).toBe('true'); inspected = true
     return route.fulfill({ json: { total: 3, transactions: [{ timestamp: buckets[0].from, action_name: 'Checkout', duration_ms: 30, success: true, snapshot: { response_body: '{"kind":"paid"}' } }] } })
   })
-  await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   await page.getByText('Create project analytics panel', { exact: true }).click()
   await page.getByLabel('Panel title', { exact: true }).fill('Filtered checkout')
   await page.getByLabel('Evidence population', { exact: true }).selectOption('action')
@@ -360,7 +360,7 @@ test('grouped archive overlays and filtered live selections save and reopen', as
     expect(url.searchParams.get('phase')).toBe('action'); expect(url.searchParams.get('action_exact')).toBe('Checkout'); expect(url.searchParams.get('time_to_exclusive')).toBe('true')
     return route.fulfill({ json: { transactions: [{ timestamp: start, test_id: id, test_name: 'Grouped evidence', action_name: 'Checkout', duration_ms: 30, success: true, dns_ms: 2, ttfb_ms: 20 }], total: 1 } })
   })
-  await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   await page.getByText('Create project analytics panel', { exact: true }).click()
   await page.getByLabel('Evidence workflow', { exact: true }).selectOption('archive')
   await page.getByLabel('phase filter', { exact: true }).fill('action')
@@ -410,12 +410,15 @@ test('timestamped run annotations save, reopen and retain delete history', async
   await json(await request.post(`/api/v1/tests/${id}/start`))
   await expect.poll(async () => (await json(await request.get(`/api/v1/tests/${id}`))).status, { timeout: 15000 }).toMatch(/COMPLETE|FAILED/)
   await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`); await page.reload()
+  // A finished run opens Run results, whose timeline annotations live in the Review & sign-off drawer (acdae47df).
+  await page.getByRole('button', { name: 'Review & sign-off', exact: true }).click()
   await page.getByText('Run timeline annotations', { exact: true }).click()
   await page.getByLabel('Annotation label', { exact: true }).fill('Deployment')
   await page.getByLabel('Annotation context', { exact: true }).fill('Version 2 at execution commit')
   await page.getByRole('button', { name: 'Add timeline annotation', exact: true }).click()
   await expect(page.getByText('Deployment', { exact: true })).toBeVisible()
-  await page.reload(); await page.getByText('Run timeline annotations', { exact: true }).click()
+  // With a note saved the disclosure opens by itself; clicking its summary would close it.
+  await page.reload(); await page.getByRole('button', { name: 'Review & sign-off', exact: true }).click()
   await expect(page.getByText('Version 2 at execution commit', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Delete annotation Deployment', exact: true }).click()
   await page.getByRole('alertdialog', { name: 'Delete annotation' }).getByRole('button', { name: 'Delete', exact: true }).click()
@@ -437,7 +440,7 @@ test('retained observation rates save and reopen with elapsed-time units', async
  expect(route.request().postDataJSON()).toMatchObject({ population: 'action', metric: 'success_observation_rate', aggregation: 'rate' })
  return route.fulfill({ json: { current: { run_id: id, buckets: [{ from: '2026-10-01T00:00:00Z', to: '2026-10-01T00:00:10Z', offset_seconds: 0, count: 3, value: .2 }], warnings: [], identities: ['Checkout'] }, comparable: false, warnings: [], added: [], removed: [] } })
  })
- await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`); await page.reload()
+ await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
  await page.getByText('Create project analytics panel', { exact: true }).click()
  await page.getByLabel('Panel title', { exact: true }).fill('Successful retained rate')
  await page.getByLabel('Evidence population', { exact: true }).selectOption('action')
@@ -465,7 +468,7 @@ test('messaging management retains exact counts, denied coverage and reload', as
     const cursor = new URL(route.request().url()).searchParams.get('cursor')
     return route.fulfill({ json: { version: 1, records: [record(Boolean(cursor))], has_more: !cursor, ...(!cursor ? { cursor: 'opaque-cursor' } : {}) } })
   })
-  await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   const evidence = page.getByRole('region', { name: 'Messaging management evidence' })
   await expect(evidence).toBeVisible()
   await evidence.getByRole('button', { name: 'Read management evidence' }).click()
@@ -678,9 +681,13 @@ for (const peer of ['missing-capability', 'missing-mapping', 'current', 'legacy-
     } else {
       await associate.click()
       await expect.poll(() => requests).toBe(1)
-      if (peer === 'current') await expect(comparison).toContainText('Associated with run reviewed-run')
+      // The association state is read from the Run ID help tip (841b52bb2), which renders in a portal.
+      await comparison.getByRole('button', { name: 'About run association', exact: true }).click()
+      const association = page.getByRole('tooltip')
+      if (peer === 'current') await expect(association).toContainText('Associated with run reviewed-run')
       else {
-        await expect(comparison).not.toContainText('Associated with run reviewed-run')
+        await expect(association).toContainText('Associate this dataset with a run before comparison.')
+        await expect(association).not.toContainText('Associated with run reviewed-run')
         await expect(comparison.getByRole('alert')).toContainText(peer === 'bad-echo' ? 'did not confirm the mapping-preserving association' : 'method not allowed')
       }
     }

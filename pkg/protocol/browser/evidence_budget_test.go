@@ -514,6 +514,31 @@ func TestHAROwnerHonoursACloseRequestedBeforeBind(t *testing.T) {
 	if !closed.Load() {
 		t.Fatal("the writer bound after the close request was never closed")
 	}
+	owner.mu.Lock()
+	closeErr := owner.closeErr
+	owner.mu.Unlock()
+	if !errors.Is(closeErr, errHAROwnershipUnproven) {
+		t.Fatalf("an owner without a generation closed as proven: %v", closeErr)
+	}
+}
+
+// An owner without a generation reports its writer's close unproven without
+// touching its (nil) generation root. Relying on the close goroutine's recover
+// crashed the Windows test process: there a nil dereference on a small
+// goroutine stack is fatal ("exception dispatched below goroutine stack
+// bottom"), not a recoverable panic.
+func TestHAROwnerWithoutGenerationRecordsNoWriterJoin(t *testing.T) {
+	owner, err := reserveHAROwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.releaseReservation)
+	if err := owner.recordWriterJoined(); !errors.Is(err, errHAROwnershipUnproven) {
+		t.Fatalf("recordWriterJoined without a generation = %v, want errHAROwnershipUnproven", err)
+	}
+	if err := owner.finalizeJoined(false, nil); !errors.Is(err, errHAROwnershipUnproven) {
+		t.Fatalf("finalizeJoined without a generation = %v, want errHAROwnershipUnproven", err)
+	}
 }
 
 func TestHARScratchUnavailableIsNotHeadroom(t *testing.T) {

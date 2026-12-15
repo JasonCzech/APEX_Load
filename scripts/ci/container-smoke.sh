@@ -110,9 +110,12 @@ expected_dashboard_build_time = (
 )
 dashboard_build_time_seen = False
 dashboard_version_seen = False
+# Follow only Vite's emitted names: "<name>-<8-character content hash>.<ext>".
+# Bundled Help articles quote file names in prose (for example the runbook's
+# "--auth-settings ./recovery-auth.json"), which are not assets and would 404.
 # The extension must end the name: ".js" must not match the start of ".json".
 asset_reference = re.compile(
-    rb"(?:/assets/|\./)[A-Za-z0-9_.-]+\.(?:css|gif|jpe?g|js|json|png|svg|webp|woff2?)(?![A-Za-z0-9])"
+    rb"(?:/assets/|\./)[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(?:css|gif|jpe?g|js|json|png|svg|webp|woff2?)(?![A-Za-z0-9])"
 )
 pending = deque(urllib.parse.urljoin(base_url + "/", asset) for asset in sorted(parser.assets))
 visited = set()

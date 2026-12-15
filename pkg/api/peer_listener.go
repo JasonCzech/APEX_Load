@@ -433,7 +433,7 @@ func statPeerFile(path string) (peerFileStamp, error) {
 	if err != nil {
 		return peerFileStamp{}, err
 	}
-	return peerFileStamp{info: info, modTime: info.ModTime(), size: info.Size()}, nil
+	return peerFileStamp{info: recordFileIdentity(info), modTime: info.ModTime(), size: info.Size()}, nil
 }
 
 func (a peerFileStamp) same(b peerFileStamp) bool {

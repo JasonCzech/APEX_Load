@@ -150,8 +150,10 @@ http:
   await controls.getByRole('tab', { name: /^Credentials(,|$)/ }).click()
   await expect(controls.getByRole('button', { name: 'Credentials: 2 not configured', exact: true })).toBeVisible()
   // Each secret is named for what it holds; a new project holds neither name.
-  const names = await controls.getByRole('textbox', { name: /Secret reference name/ }).evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value))
-  expect(names.sort()).toEqual(['PASSWORD', 'USERNAME'])
+  // The review shows each binding's destination read-only until Edit credentials.
+  const destinations = controls.locator('.credential-inline-current code')
+  await expect(destinations).toHaveCount(2)
+  expect((await destinations.allTextContents()).sort()).toEqual(['{{secret.PASSWORD}}', '{{secret.USERNAME}}'])
   const password = 'PASSWORD'
   await controls.getByRole('button', { name: 'Open Secrets', exact: true }).click()
 

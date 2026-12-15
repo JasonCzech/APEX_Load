@@ -87,7 +87,7 @@ func reserveArchiveTransfer(ctx context.Context, limit int64) (*archiveTransferL
 	if err != nil {
 		return nil, err
 	}
-	identity, err := os.Lstat(path)
+	identity, err := lstatIdentity(path)
 	if err != nil {
 		return nil, err
 	}
