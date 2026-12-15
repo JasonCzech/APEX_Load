@@ -3,6 +3,7 @@ import { Area, AreaChart, CartesianGrid, Legend, Line, ReferenceArea, Responsive
 import { TestGroup, TestSummary } from '../types'
 import { LiveControlPreview, VUserGroupAction } from './testExecutionLiveControlModel'
 import { formatTimeLong, isValidDurationInput } from '../utils/timeUtils'
+import { formatDateTime } from '../utils/dateTime'
 import { chartTooltipContentStyle, chartTooltipLabelStyle, preserveChartItemOrder } from './chartTooltipTheme'
 import DurationField from './DurationField'
 import { clampVUsersForRole, maxVUsersForRole } from './observerGroupModel'
@@ -72,6 +73,8 @@ export default function TestExecutionLiveControls({
   })
   const rampInputMissing = vuserRampEnabled && !isValidDurationInput(vuserRampDuration)
   const durationInputInvalid = !isValidDurationInput(durationInput)
+  const hasStopAt = Boolean(test.stop_at)
+  const durationAdjustmentDisabled = test.termination_mode === 'iterations' || hasStopAt
   const runActionsStatus = isPaused ? 'Paused' : isStopping ? 'Stopping' : 'Active'
   const runActionsStatusClass = runActionsStatus.toLowerCase()
 
@@ -203,7 +206,13 @@ export default function TestExecutionLiveControls({
               </div>
 
               <div className="control-group control-group-nested">
-                <h4 className="control-title">{test.termination_mode === 'iterations' ? 'Fixed iteration completion — duration and scaling disabled' : 'Test Duration'}</h4>
+                <h4 className="control-title">
+                  {hasStopAt
+                    ? `Stop time override — vacates by ${formatDateTime(test.stop_at)}`
+                    : test.termination_mode === 'iterations'
+                      ? 'Fixed iteration completion — duration and scaling disabled'
+                      : 'Test duration'}
+                </h4>
                 <div className="duration-control-row">
                   <span className="control-label">Target</span>
                   <DurationField
@@ -212,10 +221,10 @@ export default function TestExecutionLiveControls({
                     showPresets
                     compact
                     className="live-duration-field"
-                    disabled={test.termination_mode === 'iterations'}
+                    disabled={durationAdjustmentDisabled}
                     onChange={onDurationInputChange}
                   />
-                  <button className="btn btn-sm btn-primary" onClick={onAdjustDuration} disabled={test.termination_mode === 'iterations' || durationInputInvalid}>
+                  <button className="btn btn-sm btn-primary" onClick={onAdjustDuration} disabled={durationAdjustmentDisabled || durationInputInvalid}>
                     Apply
                   </button>
                 </div>

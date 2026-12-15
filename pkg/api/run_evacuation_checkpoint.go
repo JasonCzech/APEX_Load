@@ -204,6 +204,8 @@ func (tr *TestRunner) beginRunEvacuationCheckpointFor(ctx context.Context, test 
 	policy := effectiveFailoverPolicy(test.Assignment)
 	expected := test.continuityCheckpoint
 	failovers := append([]RunFailover(nil), test.continuityFailovers...)
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
 	tr.mu.RUnlock()
 	if restart != nil {
 		return tr.beginRunEvacuationRestartCheckpoint(ctx, test, expected, generation, owner, source, token, previous, next, capacity, *restart)
@@ -235,13 +237,18 @@ func (tr *TestRunner) beginRunEvacuationCheckpointFor(ctx context.Context, test 
 			return "", err
 		}
 		prior = runContinuityCheckpoint{
-			Version:               runContinuityCheckpointVersion,
-			ExecutionGeneration:   generation,
-			ExecutionLeaseOwnerID: owner,
-			RunSupervisionToken:   sealed,
-			Shards:                cloneGroupShardMap(previous),
-			Failovers:             failovers,
+			Version:                      runContinuityCheckpointVersion,
+			ExecutionGeneration:          generation,
+			ExecutionLeaseOwnerID:        owner,
+			RunSupervisionToken:          sealed,
+			Shards:                       cloneGroupShardMap(previous),
+			Failovers:                    failovers,
+			StopAtDurationAdjustFallback: beforeFallback,
+			StopAtTriggered:              beforeTriggered,
 		}
+	} else {
+		prior.StopAtDurationAdjustFallback = beforeFallback
+		prior.StopAtTriggered = beforeTriggered
 	}
 	if len(failovers) >= len(prior.Failovers) {
 		prior.Failovers = failovers
@@ -279,6 +286,7 @@ func (tr *TestRunner) beginRunEvacuationCheckpointFor(ctx context.Context, test 
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	unlockCAS := tr.lockContinuityCAS(test.ID)
 	var result storage.TestStatusTransitionResult
 	err = tr.trackDurableWrite(func() error {
 		var e error
@@ -286,17 +294,42 @@ func (tr *TestRunner) beginRunEvacuationCheckpointFor(ctx context.Context, test 
 		return e
 	})
 	if err != nil {
+		unlockCAS()
 		return "", err
 	}
 	if result != storage.TestStatusTransitionUpdated {
+		unlockCAS()
 		return "", fmt.Errorf("evacuation checkpoint write not applied: %s", result)
 	}
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if test.continuityCheckpoint != expected {
+		tr.mu.Unlock()
+		unlockCAS()
 		return "", errors.New("continuity checkpoint changed while preparing evacuation")
 	}
+	liveFallback := test.stopAtDurationAdjustFallback
+	liveTriggered := test.stopAtTriggered
 	setContinuityCheckpointLocked(test, string(encoded))
+	tr.bumpContinuityStateSeqLocked(test)
+	needsResync := false
+	if liveFallback != beforeFallback {
+		test.stopAtDurationAdjustFallback = liveFallback
+		needsResync = true
+	}
+	if liveTriggered != beforeTriggered {
+		test.stopAtTriggered = liveTriggered
+		needsResync = true
+	}
+	if needsResync {
+		test.stopAtContinuityDirty = true
+	}
+	tr.mu.Unlock()
+	unlockCAS()
+	if needsResync {
+		if updated := tr.syncStopAtContinuityState(test); updated != "" {
+			return updated, nil
+		}
+	}
 	return string(encoded), nil
 }
 
@@ -494,6 +527,8 @@ func (tr *TestRunner) advanceRunEvacuationCheckpoint(ctx context.Context, test *
 	}
 	tr.mu.RLock()
 	current := test.continuityCheckpoint
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
 	tr.mu.RUnlock()
 	if current != raw {
 		return "", errors.New("evacuation checkpoint changed before progress write")
@@ -501,6 +536,9 @@ func (tr *TestRunner) advanceRunEvacuationCheckpoint(ctx context.Context, test *
 	if err := update(&guard); err != nil {
 		return "", err
 	}
+	applyStopAtContinuityFlags(&guard.Prior, beforeFallback, beforeTriggered)
+	applyStopAtContinuityFlags(guard.RollForwardCheckpoint, beforeFallback, beforeTriggered)
+	applyStopAtContinuityFlags(guard.RestartCheckpoint, beforeFallback, beforeTriggered)
 	encoded, err := json.Marshal(guard)
 	if err != nil {
 		return "", err
@@ -514,6 +552,7 @@ func (tr *TestRunner) advanceRunEvacuationCheckpoint(ctx context.Context, test *
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	unlockCAS := tr.lockContinuityCAS(test.ID)
 	var result storage.TestStatusTransitionResult
 	err = tr.trackDurableWrite(func() error {
 		var e error
@@ -521,17 +560,42 @@ func (tr *TestRunner) advanceRunEvacuationCheckpoint(ctx context.Context, test *
 		return e
 	})
 	if err != nil {
+		unlockCAS()
 		return "", err
 	}
 	if result != storage.TestStatusTransitionUpdated {
+		unlockCAS()
 		return "", fmt.Errorf("evacuation progress write not applied: %s", result)
 	}
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if test.continuityCheckpoint != raw {
+		tr.mu.Unlock()
+		unlockCAS()
 		return "", errors.New("evacuation checkpoint changed while recording progress")
 	}
+	liveFallback := test.stopAtDurationAdjustFallback
+	liveTriggered := test.stopAtTriggered
 	setContinuityCheckpointLocked(test, string(encoded))
+	tr.bumpContinuityStateSeqLocked(test)
+	needsResync := false
+	if liveFallback != beforeFallback {
+		test.stopAtDurationAdjustFallback = liveFallback
+		needsResync = true
+	}
+	if liveTriggered != beforeTriggered {
+		test.stopAtTriggered = liveTriggered
+		needsResync = true
+	}
+	if needsResync {
+		test.stopAtContinuityDirty = true
+	}
+	tr.mu.Unlock()
+	unlockCAS()
+	if needsResync {
+		if updated := tr.syncStopAtContinuityState(test); updated != "" {
+			return updated, nil
+		}
+	}
 	return string(encoded), nil
 }
 
@@ -596,6 +660,8 @@ func (tr *TestRunner) promoteCommittedRunEvacuationCheckpoint(ctx context.Contex
 	}
 	tr.mu.RLock()
 	current := test.continuityCheckpoint
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
 	tr.mu.RUnlock()
 	if current != raw {
 		return "", errors.New("evacuation checkpoint changed before promotion")
@@ -605,6 +671,7 @@ func (tr *TestRunner) promoteCommittedRunEvacuationCheckpoint(ctx context.Contex
 	prior.CompletedTargets = append([]string(nil), prior.CompletedTargets...)
 	prior.ArchiveTargets = runEvacuationArchiveTargets(guard, prior.ArchiveTargets)
 	prior = withRunEvacuationRestartRecorded(prior, guard)
+	applyStopAtContinuityFlags(&prior, beforeFallback, beforeTriggered)
 	// armed_at stays the predecessor's arm: the promotion is not an
 	// observation of the run (failoverGapStart), and a successor that
 	// promotes and is lost before it adopts must not hide its predecessor's
@@ -619,23 +686,49 @@ func (tr *TestRunner) promoteCommittedRunEvacuationCheckpoint(ctx context.Contex
 	if !ok {
 		return "", errors.New("test store cannot promote evacuation checkpoint")
 	}
+	unlockCAS := tr.lockContinuityCAS(test.ID)
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
 		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), tr.executionLeaseName(), owner)
 		return writeErr
 	}); err != nil {
+		unlockCAS()
 		return "", err
 	}
 	if result != storage.TestStatusTransitionUpdated {
+		unlockCAS()
 		return "", fmt.Errorf("evacuation promotion write not applied: %s", result)
 	}
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if test.continuityCheckpoint != raw {
+		tr.mu.Unlock()
+		unlockCAS()
 		return "", errors.New("evacuation checkpoint changed while promoting")
 	}
+	liveFallback := test.stopAtDurationAdjustFallback
+	liveTriggered := test.stopAtTriggered
 	setContinuityCheckpointLocked(test, string(encoded))
+	tr.bumpContinuityStateSeqLocked(test)
+	needsResync := false
+	if liveFallback != beforeFallback {
+		test.stopAtDurationAdjustFallback = liveFallback
+		needsResync = true
+	}
+	if liveTriggered != beforeTriggered {
+		test.stopAtTriggered = liveTriggered
+		needsResync = true
+	}
+	if needsResync {
+		test.stopAtContinuityDirty = true
+	}
+	tr.mu.Unlock()
+	unlockCAS()
+	if needsResync {
+		if updated := tr.syncStopAtContinuityState(test); updated != "" {
+			return updated, nil
+		}
+	}
 	return string(encoded), nil
 }
 

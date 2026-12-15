@@ -229,9 +229,10 @@ export function formatNextBlockingEvent(preflight?: LaunchPreflightResponse | nu
   return first ? `${formatLaunchTimestamp(first.starts_at)} - ${first.message}` : 'None'
 }
 
-export function formatDatetimeLocalValue(date: Date) {
+export function formatDatetimeLocalValue(date: Date, options?: { seconds?: boolean }) {
   const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const base = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return options?.seconds ? `${base}:${pad(date.getSeconds())}` : base
 }
 
 export function datetimeLocalToISO(value: string) {

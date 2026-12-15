@@ -6426,6 +6426,280 @@ describe('NewTestPage', () => {
     expect(document.activeElement).toBe(aliasInput)
   })
 
+  it('supports stop-at wall-clock deadline override for duration and iteration scenarios, accessible validation, and draft persistence', async () => {
+    const app = { id: 'app-1', name: 'ACC', project_id: 'project-1', created_at: '', updated_at: '' }
+    const release = { id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={app}
+          activeRelease={release}
+          releases={[release]}
+          initialScenarioId="scenario-1"
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn()}
+        />,
+      )
+    })
+    await flushDebouncedPreflight()
+
+    const toggle = container.querySelector<HTMLInputElement>('#new-test-stop-at-toggle')!
+    expect(toggle).toBeTruthy()
+    expect(toggle.checked).toBe(false)
+
+    await act(async () => { toggle.click() })
+    await flushDebouncedPreflight()
+
+    const stopAtInput = container.querySelector<HTMLInputElement>('#new-test-stop-at')!
+    expect(stopAtInput).toBeTruthy()
+    expect(stopAtInput.value).not.toBe('')
+    expect(stopAtInput.hasAttribute('aria-invalid')).toBe(false)
+    expect(stopAtInput.getAttribute('aria-describedby')).toBe('new-test-stop-at-hint')
+    expect(container.querySelector('#new-test-stop-at-hint')?.textContent).toContain('Entire run vacates by')
+
+    // Step 3 Duration card is disabled and shows the stop-at override while enabled.
+    const durationCard = Array.from(container.querySelectorAll<HTMLButtonElement>('.new-test-default-card')).find(btn => btn.textContent?.includes('Duration'))!
+    expect(durationCard.disabled).toBe(true)
+    expect(durationCard.textContent).toContain('Until ')
+    expect(durationCard.textContent).toContain('Run override')
+
+    // Past stop time triggers accessible validation and a focusable launch blocker.
+    await act(async () => {
+      setInputValue(stopAtInput, '2020-01-01T00:00')
+      stopAtInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(stopAtInput.getAttribute('aria-invalid')).toBe('true')
+    expect(stopAtInput.getAttribute('aria-describedby')).toBe('new-test-stop-at-error')
+    expect(container.querySelector('#new-test-stop-at-error')?.textContent).toContain('already passed')
+
+    const startNowBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Start now')!
+    expect(startNowBtn.disabled).toBe(true)
+    const blockerBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.new-test-blocker-link')).find(btn => btn.textContent?.includes('already passed'))!
+    expect(blockerBtn).toBeTruthy()
+    await act(async () => { blockerBtn.click() })
+    expect(document.activeElement).toBe(stopAtInput)
+
+    // Entering a valid future stop time clears the error, updates preflight, saves in draft, and submits stop_at with empty duration.
+    const futureDate = new Date(Date.now() + 45 * 60_000)
+    futureDate.setSeconds(0, 0)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const futureLocal = `${futureDate.getFullYear()}-${pad(futureDate.getMonth() + 1)}-${pad(futureDate.getDate())}T${pad(futureDate.getHours())}:${pad(futureDate.getMinutes())}`
+
+    await act(async () => {
+      setInputValue(stopAtInput, futureLocal)
+      stopAtInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushDebouncedPreflight()
+
+    expect(stopAtInput.hasAttribute('aria-invalid')).toBe(false)
+    expect(startNowBtn.disabled).toBe(false)
+
+    const saveDraftBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Save draft')!
+    await act(async () => { saveDraftBtn.click() })
+    const saved = readNewTestDraft('project-1', 'app-1')
+    expect(saved?.stopAtEnabled).toBe(true)
+    expect(saved?.stopAtLocal).toBe(futureLocal)
+
+    apiMock.createTest.mockClear()
+    await act(async () => { startNowBtn.click() })
+    await flushPromises()
+
+    expect(apiMock.createTest).toHaveBeenCalledTimes(1)
+    expect(apiMock.createTest.mock.calls[0][0]).toMatchObject({
+      duration: '',
+      stop_at: futureDate.toISOString(),
+    })
+
+    // Iteration-based scenarios also support stop_at as a wall-clock time cap.
+    const iterScenarios = await apiMock.listScenarios()
+    iterScenarios.scenarios[0].termination_mode = 'iterations'
+    iterScenarios.scenarios[0].duration = ''
+    apiMock.listScenarios.mockResolvedValue(iterScenarios)
+
+    await act(async () => { root.render(null) })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={app}
+          activeRelease={release}
+          releases={[release]}
+          initialScenarioId="scenario-1"
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn()}
+        />,
+      )
+    })
+    await flushDebouncedPreflight()
+
+    const iterToggle = container.querySelector<HTMLInputElement>('#new-test-stop-at-toggle')!
+    await act(async () => { iterToggle.click() })
+    await flushDebouncedPreflight()
+
+    const completionCard = Array.from(container.querySelectorAll<HTMLButtonElement>('.new-test-default-card')).find(btn => btn.textContent?.includes('Completion'))!
+    expect(completionCard.textContent).toContain('All per-user iterations (until ')
+    expect(container.querySelector('#new-test-stop-at-hint')?.textContent).toContain('Time cap')
+
+    // When stop_at is valid for immediate Start now (+5m) but earlier than the rounded Hold for manual start window (+20m candidate), Hold for manual start is disabled with a clear explanation while Start now stays enabled.
+    const reserveCandidateStart = new Date(Date.now() + 20 * 60_000).toISOString()
+    apiMock.preflightTest.mockResolvedValue({
+      decision: 'start_now',
+      start_now_allowed: true,
+      queue_allowed: false,
+      schedule_allowed: false,
+      candidate_window: {
+        start_at: reserveCandidateStart,
+        end_at: new Date(Date.now() + 50 * 60_000).toISOString(),
+        duration_seconds: 1800,
+      },
+      blocking_conflicts: [],
+      warnings: [],
+    })
+    const future5m = new Date(Date.now() + 5 * 60_000)
+    const shortLocal = `${future5m.getFullYear()}-${pad(future5m.getMonth() + 1)}-${pad(future5m.getDate())}T${pad(future5m.getHours())}:${pad(future5m.getMinutes())}`
+    const iterInput = container.querySelector<HTMLInputElement>('#new-test-stop-at')!
+    await act(async () => {
+      setInputValue(iterInput, shortLocal)
+    })
+    await flushDebouncedPreflight()
+    const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Start now')
+    const holdBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Hold for manual start')
+    expect(startBtn?.disabled).toBe(false)
+    expect(holdBtn?.disabled).toBe(true)
+    expect(holdBtn?.title).toContain('Holding for manual start rounds the launch window up to')
+
+    // Having a future Scheduled start filled in does not block Start now when stop_at is now + 15m; instead Schedule run stays disabled with the scheduled-window reason until stop_at moves past scheduled_start_at.
+    const scheduledInput = container.querySelector<HTMLInputElement>('.new-test-schedule-launch input[type="datetime-local"]')!
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60_000)
+    tomorrow.setSeconds(0, 0)
+    const tomorrowLocal = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T${pad(tomorrow.getHours())}:${pad(tomorrow.getMinutes())}`
+    const future15m = new Date(Date.now() + 15 * 60_000)
+    future15m.setSeconds(0, 0)
+    const future15mLocal = `${future15m.getFullYear()}-${pad(future15m.getMonth() + 1)}-${pad(future15m.getDate())}T${pad(future15m.getHours())}:${pad(future15m.getMinutes())}`
+    await act(async () => {
+      setInputValue(scheduledInput, tomorrowLocal)
+      setInputValue(iterInput, future15mLocal)
+    })
+    await flushDebouncedPreflight()
+    const scheduleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Schedule run')!
+    expect(iterInput.hasAttribute('aria-invalid')).toBe(false)
+    expect(startBtn?.disabled).toBe(false)
+    expect(scheduleBtn.disabled).toBe(true)
+    expect(container.querySelector('#new-test-scheduled-stop-at-error')?.textContent).toContain('Stop time must be after the scheduled start time.')
+
+    apiMock.preflightTest.mockResolvedValue({
+      decision: 'start_now',
+      start_now_allowed: true,
+      queue_allowed: false,
+      schedule_allowed: true,
+      candidate_window: {
+        start_at: tomorrow.toISOString(),
+        end_at: new Date(tomorrow.getTime() + 15 * 60_000).toISOString(),
+        duration_seconds: 900,
+      },
+      blocking_conflicts: [],
+      warnings: [],
+    })
+    const tomorrowPlus15m = new Date(tomorrow.getTime() + 15 * 60_000)
+    const tomorrowPlus15mLocal = `${tomorrowPlus15m.getFullYear()}-${pad(tomorrowPlus15m.getMonth() + 1)}-${pad(tomorrowPlus15m.getDate())}T${pad(tomorrowPlus15m.getHours())}:${pad(tomorrowPlus15m.getMinutes())}`
+    await act(async () => {
+      setInputValue(iterInput, tomorrowPlus15mLocal)
+    })
+    await flushDebouncedPreflight()
+    expect(scheduleBtn.disabled).toBe(false)
+    expect(container.querySelector('#new-test-scheduled-stop-at-error')).toBeNull()
+
+    // Unchecking Stop at a specific time clears draft persistence of stopAtLocal and leaves saved drafts free of stale timestamps.
+    await act(async () => { iterToggle.click() })
+    await flushDebouncedPreflight()
+    const saveDraftAfterUncheck = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Save draft')!
+    await act(async () => { saveDraftAfterUncheck.click() })
+    const savedAfterUncheck = readNewTestDraft('project-1', 'app-1')
+    expect(savedAfterUncheck?.stopAtEnabled).toBeUndefined()
+    expect(savedAfterUncheck?.stopAtLocal).toBeUndefined()
+  })
+
+  it('uses second precision on #new-test-stop-at for sub-minute traffic_profile scenarios', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(2026, 11, 14, 19, 23, 10, 200))
+    onTestFinished(() => { vi.useRealTimers() })
+    const app = { id: 'app-1', name: 'ACC', project_id: 'project-1', created_at: '', updated_at: '' }
+    const release = { id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-submin-profile',
+        name: 'Sub-minute Profile Scenario',
+        termination_mode: 'duration',
+        duration: '30s',
+        scenario_mode: 'vuser_driven',
+        resource_baseline: false,
+        scripts: [{
+          order: 1,
+          script_id: 'script-1',
+          script_name: 'Script 1',
+          name: 'Script 1',
+          protocol: 'http',
+          vusers: 5,
+          ramp_up: '0s',
+          ramp_down: '0s',
+        }],
+        script_count: 1,
+        created_at: '2026-05-12T20:00:00Z',
+        traffic_profile: {
+          version: 1,
+          source: { kind: 'file', file: { filename: 'p.csv', timestamp_column: 'ts', value_columns: ['vusers'] } },
+          value_semantics: 'vusers',
+          runtime_target: 'vusers',
+          interpolation: 'step',
+          source_duration: '30s',
+          target_duration: '30s',
+          refreshed_at: '2026-05-12T20:00:00Z',
+          mappings: [{ series_key: 'vusers', series_name: 'vusers', group_name: 'Script 1', points: [], peak_target: 5 }],
+        },
+      }],
+    })
+    apiMock.preflightTest.mockResolvedValue({
+      decision: 'start_now',
+      start_now_allowed: true,
+      queue_allowed: false,
+      schedule_allowed: true,
+      candidate_window: {
+        start_at: new Date().toISOString(),
+        end_at: new Date(Date.now() + 30_000).toISOString(),
+        duration_seconds: 30,
+      },
+      blocking_conflicts: [],
+      warnings: [],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={app}
+          activeRelease={release}
+          releases={[release]}
+          initialScenarioId="scenario-submin-profile"
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn()}
+        />,
+      )
+    })
+    await flushDebouncedPreflight()
+
+    const toggle = container.querySelector<HTMLInputElement>('#new-test-stop-at-toggle')!
+    await act(async () => {
+      toggle.click()
+    })
+    await flushDebouncedPreflight()
+
+    const input = container.querySelector<HTMLInputElement>('#new-test-stop-at')!
+    expect(input.getAttribute('step')).toBe('1')
+    expect(input.min).toMatch(/T\d{2}:\d{2}:\d{2}$/)
+    expect(input.value).toMatch(/T\d{2}:\d{2}:\d{2}$/)
+    expect(input.hasAttribute('aria-invalid')).toBe(false)
+    expect(container.querySelector('#new-test-stop-at-error')).toBeNull()
+  })
+
 })
 
 async function selectLaunchRelease() {

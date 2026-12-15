@@ -366,6 +366,12 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           <span>Current load</span>
           <strong>{manifest.current_configuration.total_vusers || 0} VUsers / {manifest.current_configuration.duration || 'Not set'}</strong>
         </div>
+        {manifest.identity.stop_at && (
+          <div>
+            <span>Stop time</span>
+            <strong>{formatDate(manifest.identity.stop_at)}</strong>
+          </div>
+        )}
         <div>
           <span>Scripts</span>
           <strong>{manifest.scripts?.length || 0}</strong>
@@ -420,6 +426,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
                 ['Release', manifest.identity.release_id],
                 ['Scenario', renderScenarioLink(manifest.identity.scenario_id, manifest.identity.project_id)],
                 ['Created', formatDate(manifest.identity.created_at)],
+                ...(manifest.identity.stop_at ? [['Stop time', formatDate(manifest.identity.stop_at)] as DefinitionEntry] : []),
               ])}</div>
               <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [
                 script.group_name,
@@ -443,6 +450,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           ['Project', manifest.identity.project_id],
           ['Folder', manifest.identity.folder_id],
           ['Created', formatDate(manifest.identity.created_at)],
+          ...(manifest.identity.stop_at ? [['Stop time', formatDate(manifest.identity.stop_at)] as DefinitionEntry] : []),
           ['Started', formatDate(manifest.identity.started_at)],
           ['Ended', formatDate(manifest.identity.ended_at)],
           ['Created by', manifest.identity.created_by_display_name || manifest.identity.created_by_subject],

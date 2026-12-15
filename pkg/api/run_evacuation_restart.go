@@ -462,11 +462,14 @@ func (tr *TestRunner) beginRunEvacuationRestartCheckpoint(ctx context.Context, t
 	failovers := append([]RunFailover(nil), test.continuityFailovers...)
 	completedTargets, archiveTargets := runtimeRetiredTargetsLocked(test)
 	pinnedSecrets := test.pinnedSecrets.snapshot()
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
 	tr.mu.RUnlock()
 	prior, err := tr.sealRunContinuityCheckpoint(ctx, test.ID, generation, owner, token, previous, failovers, completedTargets, archiveTargets, pinnedSecrets, *intent.RestartCheckpoint)
 	if err != nil {
 		return "", err
 	}
+	applyStopAtContinuityFlags(&prior, beforeFallback, beforeTriggered)
 	now := time.Now().UTC()
 	guard := runEvacuationCheckpoint{
 		Version:               runEvacuationRestartCheckpointVersion,
@@ -492,8 +495,14 @@ func (tr *TestRunner) beginRunEvacuationRestartCheckpoint(ctx context.Context, t
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := tr.swapRunContinuityCheckpoint(test, expected, string(encoded), owner); err != nil {
+	if err := tr.swapRunContinuityCheckpointWithFlagSnapshot(test, expected, string(encoded), owner, true, beforeFallback, beforeTriggered); err != nil {
 		return "", err
+	}
+	tr.mu.RLock()
+	current := test.continuityCheckpoint
+	tr.mu.RUnlock()
+	if current != "" {
+		return current, nil
 	}
 	return string(encoded), nil
 }
@@ -710,6 +719,8 @@ func (tr *TestRunner) finishStoppedRunEvacuationRestartWithoutSurvivor(ctx conte
 	failovers := append([]RunFailover(nil), test.continuityFailovers...)
 	completedTargets, archiveTargets := runtimeRetiredTargetsLocked(test)
 	pinnedSecrets := test.pinnedSecrets.snapshot()
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
 	tr.mu.RUnlock()
 	if !current {
 		return false, nil
@@ -741,11 +752,12 @@ func (tr *TestRunner) finishStoppedRunEvacuationRestartWithoutSurvivor(ctx conte
 		if err != nil {
 			return true, mayHaveApplied(err)
 		}
+		applyStopAtContinuityFlags(&plain, beforeFallback, beforeTriggered)
 		encoded, err := json.Marshal(plain)
 		if err != nil {
 			return true, mayHaveApplied(err)
 		}
-		if err := tr.swapRunContinuityCheckpoint(test, raw, string(encoded), owner); err != nil {
+		if err := tr.swapRunContinuityCheckpointWithFlagSnapshot(test, raw, string(encoded), owner, true, beforeFallback, beforeTriggered); err != nil {
 			return true, mayHaveApplied(err)
 		}
 	default:

@@ -211,6 +211,43 @@ describe('testExecutionLiveControlModel', () => {
       { second: 451, total: 0, group0: 0 },
     ])
   })
+
+  it('caps remainingSeconds by stop_at load cutoff even while PAUSED', () => {
+    const pausedStopAtTest = {
+      id: 'paused-stop-at',
+      name: 'Paused Stop At',
+      status: 'PAUSED',
+      total_vusers: 4,
+      duration: '10m',
+      created_at: '2026-05-12T20:00:00Z',
+      started_at: '2026-05-12T20:00:00Z',
+      paused_at: '2026-05-12T20:02:00Z',
+      stop_at: '2026-05-12T20:15:30Z',
+      resource_baseline: true,
+      groups: [
+        { name: 'Checkout', script_id: 's1', script_name: 'Checkout', protocol: 'http', vusers: 4, ramp_down: '30s' },
+      ],
+    } as TestSummary
+    // loadCutoff = 20:15:30 - (5m postBaseline + 30s ramp_down) = 20:10:00.
+    // Paused active elapsed is 2m -> durationRemaining is 8m (480s).
+    // At 20:07:00, stop_at load cutoff is 3m (180s) away < 480s -> capped to 180s.
+    const atEarlyPause = buildLiveControlPreview({
+      test: pausedStopAtTest,
+      durationInput: '10m',
+      vuserTargets: {},
+      nowMs: Date.parse('2026-05-12T20:07:00Z'),
+    })
+    expect(atEarlyPause.remainingSeconds).toBe(180)
+
+    // 90s later while still PAUSED, durationRemaining is still 480s, but stop_at cutoff drops to 90s.
+    const atLaterPause = buildLiveControlPreview({
+      test: pausedStopAtTest,
+      durationInput: '10m',
+      vuserTargets: {},
+      nowMs: Date.parse('2026-05-12T20:08:30Z'),
+    })
+    expect(atLaterPause.remainingSeconds).toBe(90)
+  })
 })
 
 function buildRunningTest(): TestSummary {

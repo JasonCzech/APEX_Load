@@ -31,7 +31,8 @@ import { useProject } from '../hooks/useProject'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { formatUpTo } from '../utils/numberFormat'
-import { formatTimeCompact, isValidDurationInput, isValidNonNegativeDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
+import { formatDateTime } from '../utils/dateTime'
+import { formatTimeCompact, formatTimeLong, isValidDurationInput, isValidNonNegativeDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
 import { listAllCapacityTimeslots } from './schedulingCatalogModel'
 import { SortIndicator } from './SortIndicator'
 import {
@@ -43,6 +44,7 @@ import {
   formatLaunchConflicts,
   startNowBlocker,
   formatLaunchDecision,
+  formatLaunchTimestamp,
   formatLaunchWindow,
   formatNextBlockingEvent,
   formatReservationWindow,
@@ -51,6 +53,7 @@ import {
   formatScheduleToken,
   formatScheduleWindow,
   formatTimeslotLabel,
+  ceilDateToReservationIncrement,
   reservationStartISO,
   scheduleStatusTone,
 } from './newTestScheduleFormat'
@@ -82,6 +85,7 @@ import {
   buildRunLoadProfilePreview,
   buildRuntimeSettingsForRun,
   cloneRuntimeSettingsForRun,
+  computeStopAtRunTiming,
   continueOnErrorInheritLabel,
   snapshotOnErrorInheritLabel,
   emptyGroupEditDraft,
@@ -112,6 +116,7 @@ import {
   setRuntimeLogLevel,
   stagedGroupPeakVUsers,
   stampClearedRuntimeSections,
+  suggestInitialStopAtLocal,
   type GroupEditDraft,
   type GroupRunOverride,
   type GroupRuntimePathEdit,
@@ -191,7 +196,7 @@ interface Props {
 }
 
 // The fields the launch blockers link to.
-type LaunchField = 'application' | 'release' | 'scenario' | 'monitoring' | 'run-inputs'
+type LaunchField = 'application' | 'release' | 'scenario' | 'monitoring' | 'run-inputs' | 'stop-at'
 
 const EMPTY_DATA_BINDINGS: ScenarioDataPoolBinding[] = []
 const EMPTY_ACCESS_RESOURCES: DashboardAuthEffectiveAccessResource[] = []
@@ -995,6 +1000,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const newReleaseInputRef = useRef<HTMLInputElement | null>(null)
   const monitoringRef = useRef<HTMLDetailsElement | null>(null)
   const inputsDetailsRef = useRef<HTMLDetailsElement | null>(null)
+  const stopAtInputRef = useRef<HTMLInputElement | null>(null)
   const [monitoringOpen, setMonitoringOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const creatingRef = useRef(false)
@@ -1042,6 +1048,13 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [scheduledPreflightLoading, setScheduledPreflightLoading] = useState(false)
   const [scheduledStartLocal, setScheduledStartLocal] = useState(initialPrefillStartLocal || '')
   const scheduledStartBaselineRef = useRef(initialPrefillStartLocal || '')
+  const [stopAtEnabled, setStopAtEnabled] = useState(false)
+  const [stopAtLocal, setStopAtLocal] = useState('')
+  const [stopAtTouched, setStopAtTouched] = useState(false)
+  const stopAtEnabledRef = useRef(stopAtEnabled)
+  const stopAtLocalRef = useRef(stopAtLocal)
+  stopAtEnabledRef.current = stopAtEnabled
+  stopAtLocalRef.current = stopAtLocal
   const [effectiveAccessRetryNonce, setEffectiveAccessRetryNonce] = useState(0)
   const [generatorInventory, setGeneratorInventory] = useState<SystemInventoryGenerator[]>([])
   const [generatorInventoryLoading, setGeneratorInventoryLoading] = useState(false)
@@ -1106,6 +1119,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setTimeslotState({ projectID: activeProjectID, timeslots: [] })
     setScenarioId('')
     setSelectedTimeslotId('')
+    setStopAtEnabled(false)
+    setStopAtLocal('')
+    setStopAtTouched(false)
     setFetchedAuthAccessResources([])
     setFetchedEffectiveAccessLoaded(false)
     setFetchedEffectiveAccessError('')
@@ -1474,15 +1490,81 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const effectiveRunDuration = useMemo(() => getEffectiveRunDuration(scenario, runDefaultOverrides), [scenario, runDefaultOverrides])
   const effectiveResourceBaseline = useMemo(() => getEffectiveResourceBaseline(scenario, runDefaultOverrides), [scenario, runDefaultOverrides])
   const effectiveScenarioGroups = useMemo(() => buildEffectiveScenarioGroups(scenario, groupRunOverrides), [groupRunOverrides, scenario])
+  const immediateStopAtTiming = useMemo(
+    () => computeStopAtRunTiming({
+      stopAtLocal,
+      referenceNowMs: scheduleClock.getTime(),
+      scheduledStartLocal: '',
+      terminationMode: scenario?.termination_mode,
+      groups: effectiveScenarioGroups,
+      startDelay: scenario?.start_delay,
+      resourceBaseline: effectiveResourceBaseline,
+      trafficProfile: scenario?.traffic_profile,
+    }),
+    [effectiveResourceBaseline, effectiveScenarioGroups, scenario?.start_delay, scenario?.termination_mode, scenario?.traffic_profile, scheduleClock, stopAtLocal],
+  )
+  const hasScheduledStartDraft = Boolean(scheduledStartLocal.trim())
+  const scheduledStopAtTiming = useMemo(
+    () => (hasScheduledStartDraft
+      ? computeStopAtRunTiming({
+          stopAtLocal,
+          referenceNowMs: scheduleClock.getTime(),
+          scheduledStartLocal,
+          terminationMode: scenario?.termination_mode,
+          groups: effectiveScenarioGroups,
+          startDelay: scenario?.start_delay,
+          resourceBaseline: effectiveResourceBaseline,
+          trafficProfile: scenario?.traffic_profile,
+        })
+      : null),
+    [effectiveResourceBaseline, effectiveScenarioGroups, hasScheduledStartDraft, scenario?.start_delay, scenario?.termination_mode, scenario?.traffic_profile, scheduleClock, scheduledStartLocal, stopAtLocal],
+  )
+  const displayStopAtTiming = !immediateStopAtTiming.valid && scheduledStopAtTiming?.valid
+    ? scheduledStopAtTiming
+    : immediateStopAtTiming
+  const stopAtReserveBlockReason = useMemo(() => {
+    if (!stopAtEnabled || !immediateStopAtTiming.valid) return ''
+    const preflightReserveMs = Date.parse(reservationStartISO(immediatePreflight))
+    const clockReserveMs = ceilDateToReservationIncrement(scheduleClock).getTime()
+    const reserveISO = new Date(
+      Number.isFinite(preflightReserveMs) ? Math.max(preflightReserveMs, clockReserveMs) : clockReserveMs,
+    ).toISOString()
+    const reserveTiming = computeStopAtRunTiming({
+      stopAtLocal,
+      referenceNowMs: scheduleClock.getTime(),
+      anchorStartISO: reserveISO,
+      terminationMode: scenario?.termination_mode,
+      groups: effectiveScenarioGroups,
+      startDelay: scenario?.start_delay,
+      resourceBaseline: effectiveResourceBaseline,
+      trafficProfile: scenario?.traffic_profile,
+    })
+    if (reserveTiming.valid) return ''
+    return `Holding for manual start rounds the launch window up to ${formatLaunchTimestamp(reserveISO)}, which does not leave valid run time before the selected stop time.`
+  }, [effectiveResourceBaseline, effectiveScenarioGroups, immediatePreflight, immediateStopAtTiming.valid, scenario?.start_delay, scenario?.termination_mode, scenario?.traffic_profile, scheduleClock, stopAtEnabled, stopAtLocal])
+  const parsedStopAtISO = stopAtEnabled
+    ? (immediateStopAtTiming.stopAtISO || scheduledStopAtTiming?.stopAtISO || '')
+    : ''
+  const stopAtFormatted = useMemo(
+    () => (parsedStopAtISO ? formatLaunchTimestamp(parsedStopAtISO) : ''),
+    [parsedStopAtISO],
+  )
+  const stopAtSummaryLabel = stopAtEnabled ? (stopAtFormatted || 'selected stop time') : ''
+  const previewRunDuration = stopAtEnabled
+    ? (scenario?.termination_mode === 'iterations' ? '' : (displayStopAtTiming.valid ? displayStopAtTiming.activeDurationStr : ''))
+    : effectiveRunDuration
   // The effective run (saved scenario with this run's overrides) is only
   // displayed; the launch request still sends just the overrides.
   const runLoadProfilePreview = useMemo(
     () => scenario
-      ? scenarioLoadPreview(scenarioDraftFromStoredScenario({ ...scenario, scripts: effectiveScenarioGroups, duration: effectiveRunDuration, resource_baseline: effectiveResourceBaseline }))
+      ? scenarioLoadPreview(scenarioDraftFromStoredScenario({ ...scenario, scripts: effectiveScenarioGroups, duration: previewRunDuration, resource_baseline: effectiveResourceBaseline }))
       : buildRunLoadProfilePreview([], '', undefined, false),
-    [effectiveResourceBaseline, effectiveRunDuration, effectiveScenarioGroups, scenario],
+    [effectiveResourceBaseline, effectiveScenarioGroups, previewRunDuration, scenario],
   )
-  const runDefaultCards = useMemo(() => buildRunDefaultCards(scenario, runDefaultOverrides), [scenario, runDefaultOverrides])
+  const runDefaultCards = useMemo(
+    () => buildRunDefaultCards(scenario, runDefaultOverrides, stopAtSummaryLabel ? { stopAtSummary: stopAtSummaryLabel } : undefined),
+    [runDefaultOverrides, scenario, stopAtSummaryLabel],
+  )
   const globalRunDefaultCards = useMemo(
     () => runDefaultCards.filter(card => GLOBAL_RUN_DEFAULT_KEYS.has(card.key)),
     [runDefaultCards],
@@ -1901,11 +1983,33 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           ? `${capacityAdvisory.bottleneck}, ${capacityAdvisory.headroom_pct}% headroom`
           : estimateUnavailable ? 'Estimate unavailable' : 'Pending estimate'
 
+    const durationSummaryValue = stopAtEnabled
+      ? (hasScheduledStartDraft && immediateStopAtTiming.valid && scheduledStopAtTiming?.valid
+          ? (scenario?.termination_mode === 'iterations'
+              ? `Up to ${formatTimeLong(immediateStopAtTiming.activeSeconds)} if started now (${formatTimeLong(scheduledStopAtTiming.activeSeconds)} scheduled)`
+              : `${formatTimeLong(immediateStopAtTiming.activeSeconds)} active load if started now (${formatTimeLong(scheduledStopAtTiming.activeSeconds)} scheduled)`)
+          : immediateStopAtTiming.valid
+            ? (scenario?.termination_mode === 'iterations'
+                ? `Up to ${formatTimeLong(immediateStopAtTiming.activeSeconds)} active load (iteration cap)`
+                : `${formatTimeLong(immediateStopAtTiming.activeSeconds)} active load`)
+            : scheduledStopAtTiming?.valid
+              ? (scenario?.termination_mode === 'iterations'
+                  ? `Up to ${formatTimeLong(scheduledStopAtTiming.activeSeconds)} active load (scheduled)`
+                  : `${formatTimeLong(scheduledStopAtTiming.activeSeconds)} active load (scheduled)`)
+              : 'Stop time needs review')
+      : (effectiveRunDuration || 'Not set')
+    const stopAtHasValidWindow = immediateStopAtTiming.valid || Boolean(scheduledStopAtTiming?.valid)
+
     return [
       { label: 'Run name', value: runName.trim() || scenario?.name || 'Unnamed' },
       { label: 'Scenario', value: scenario?.name || 'None selected' },
       { label: 'Release', value: release?.name || 'None selected' },
-      { label: 'Duration', value: effectiveRunDuration || 'Not set' },
+      { label: 'Duration', value: durationSummaryValue, tone: stopAtEnabled && !stopAtHasValidWindow ? 'warning' : 'normal' },
+      ...(stopAtEnabled ? [{
+        label: 'Stop time',
+        value: parsedStopAtISO ? formatDateTime(parsedStopAtISO) : 'Not set',
+        tone: stopAtHasValidWindow ? 'normal' : 'warning',
+      }] : []),
       { label: 'Total VUsers', value: String(totalVUsers) },
       { label: 'Script groups', value: scenario ? formatCount(effectiveScenarioGroups.length, 'group') : '0 groups' },
       { label: 'Protocols', value: protocols.length ? protocols.join(', ') : 'None' },
@@ -1920,7 +2024,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Conflicts', value: formatLaunchConflicts(immediatePreflight), tone: launchConflict ? 'warning' : 'normal' },
       { label: 'Next Blocking Event', value: formatNextBlockingEvent(immediatePreflight), tone: launchBlocked ? 'warning' : 'normal' },
     ]
-  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, estimateValidationRejected, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
+  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, estimateValidationRejected, groupRunOverrides, hasScheduledStartDraft, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, immediateStopAtTiming.activeSeconds, immediateStopAtTiming.valid, parsedStopAtISO, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, scheduledStopAtTiming?.activeSeconds, scheduledStopAtTiming?.valid, stopAtEnabled, totalVUsers])
   const readiness = useMemo(() => {
     const checks: Array<{ label: string; ready: boolean; field: LaunchField }> = [
       { label: activeApplication ? `Application: ${activeApplication.name}` : 'Select an application', ready: !!activeApplication, field: 'application' },
@@ -1949,6 +2053,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     || Boolean(runInputsDirty && runInputsCheck.error)
   const hasRunDataBindingError = dataBindingErrors(activeRunBindings).length > 0
   const hasRunInputProblem = hasRunInputsErrorIssue || hasRunDataBindingError
+  const stopAtFieldError = stopAtEnabled && !immediateStopAtTiming.valid && !scheduledStopAtTiming?.valid
+    ? immediateStopAtTiming.error
+    : ''
+  const stopAtImmediateOnlyBlocker = stopAtEnabled && !immediateStopAtTiming.valid && Boolean(scheduledStopAtTiming?.valid)
+    ? `Start now: ${immediateStopAtTiming.error}`
+    : ''
+  const stopAtScheduleError = stopAtEnabled && hasScheduledStartDraft && !scheduledStopAtTiming?.valid
+    ? (scheduledStopAtTiming?.error || '')
+    : ''
+  const stopAtShowFieldError = Boolean(stopAtFieldError && (stopAtTouched || stopAtLocal.trim() !== ''))
   // The first reasons a launch is unavailable, shown beside the disabled
   // launch buttons instead of leaving them silently greyed out. One the user
   // can fix on this page links to its field.
@@ -1957,6 +2071,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     ...(scenario?.archived_at ? [{ label: 'This scenario is archived' }] : []),
     ...(archivedDependencies.length ? [{ label: 'A script in this scenario is archived' }] : []),
     ...(!canManageTests ? [{ label: 'Your role cannot start runs in this project' }] : []),
+    ...(stopAtFieldError ? [{ label: stopAtFieldError, field: 'stop-at' as const }] : []),
+    ...(stopAtImmediateOnlyBlocker ? [{ label: stopAtImmediateOnlyBlocker, field: 'stop-at' as const }] : []),
     ...(runSetupValidationError ? [{ label: runSetupValidationError }] : []),
     ...(monitorRuleValidationError ? [{ label: 'Fix the metric SLAs', field: 'monitoring' as const }] : []),
     ...(elasticMonitorConflict ? [{ label: 'Resolve the Elastic capture conflict', field: 'monitoring' as const }] : []),
@@ -2016,23 +2132,35 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       }
       return
     }
+    if (field === 'stop-at') {
+      setStopAtTouched(true)
+      stopAtInputRef.current?.scrollIntoView?.({ block: 'nearest' })
+      stopAtInputRef.current?.focus()
+      return
+    }
     const target = field === 'application' ? applicationSelectRef.current : showNewRelease ? newReleaseInputRef.current : releaseSelectRef.current
     target?.focus()
   }
-  const canLaunch = !elasticMonitorConflict && !monitorRuleValidationError && !scenario?.archived_at && archivedDependencies.length === 0 && readiness.every(item => item.ready) && !creating && canManageTests && !runSetupValidationError && !captureNeedsReview && !traceContextNeedsReview && !analysisPolicyProblem && !hasRunInputProblem
+  const canLaunchBase = !elasticMonitorConflict && !monitorRuleValidationError && !scenario?.archived_at && archivedDependencies.length === 0 && readiness.every(item => item.ready) && !creating && canManageTests && !runSetupValidationError && !captureNeedsReview && !traceContextNeedsReview && !analysisPolicyProblem && !hasRunInputProblem
+  const immediateStopAtValid = !stopAtEnabled || immediateStopAtTiming.valid
+  const scheduledStopAtValid = !stopAtEnabled || Boolean(scheduledStopAtTiming?.valid)
+  const canLaunchImmediate = canLaunchBase && immediateStopAtValid
+  const canLaunchScheduled = canLaunchBase && scheduledStopAtValid
   const buildCurrentRunCreatePayload = useCallback((
     currentRunDefaults: RunDefaultOverrides,
     currentGroupOverrides: Record<string, GroupRunOverride>,
     currentRunDataPools: ScenarioDataPoolBinding[],
   ) => {
     if (!scenario || !activeApplication) return null
+    if (stopAtEnabled && !parsedStopAtISO) return null
     const runtimeSettings = buildRuntimeSettingsForRun(scenario, currentRunDefaults)
     const groupPayloads = buildGroupsForRunPayload(scenario, currentGroupOverrides)
     const runBindingsPayload = runDataBindingsPayload(currentRunDataPools)
-    const duration = getEffectiveRunDuration(scenario, currentRunDefaults)
+    const duration = stopAtEnabled ? '' : getEffectiveRunDuration(scenario, currentRunDefaults)
     return {
       name: runName.trim() || scenario.name,
       duration,
+      ...(stopAtEnabled && parsedStopAtISO ? { stop_at: parsedStopAtISO } : {}),
       termination_mode: scenario.termination_mode,
       application_id: activeApplication.id,
       release_id: releaseId || undefined,
@@ -2051,7 +2179,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       // A whole-layer replacement: a field left undefined is absent from the request, which clears it for this run.
       ...(metricSlaDraft !== undefined ? { goal_config: { ...scenario.goal_config, metric_slas: normalizeMetricSlaConfig(metricSlaDraft.metric_slas), monitor_rules: metricSlaDraft.monitor_rules?.length ? metricSlaDraft.monitor_rules : undefined } } : {}),
     }
-  }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, releaseId, runName, scenario, traceContext, analysisPolicySelections])
+  }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, parsedStopAtISO, releaseId, runName, scenario, stopAtEnabled, traceContext, analysisPolicySelections])
   const runCreatePayload = useMemo(
     () => buildCurrentRunCreatePayload(runDefaultOverrides, groupRunOverrides, runDataPools),
     [buildCurrentRunCreatePayload, groupRunOverrides, runDataPools, runDefaultOverrides],
@@ -2095,8 +2223,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   }, [editingScheduleId, releaseId, replaceScheduleDraft, scenario, scheduleDefaults])
 
   useEffect(() => {
-    if (!runCreatePayload || !canManageTests) {
+    if (!runCreatePayload || !canManageTests || !immediateStopAtValid) {
       setDraftEstimate(null)
+      setEstimateLoading(false)
       return
     }
     let cancelled = false
@@ -2118,10 +2247,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       }
     }, 400)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [api, canManageTests, runCreatePayload, inventoryRefresh])
+  }, [api, canManageTests, immediateStopAtValid, runCreatePayload, inventoryRefresh])
 
   useEffect(() => {
-    if (!runCreatePayload || !canManageTests) {
+    if (!runCreatePayload || !canManageTests || !immediateStopAtValid) {
       setImmediatePreflightError('')
       setImmediatePreflightValidationRejected(false)
       setImmediatePreflight(null)
@@ -2153,10 +2282,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       }
     }, 400)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [api, canManageTests, runCreatePayload, inventoryRefresh])
+  }, [api, canManageTests, immediateStopAtValid, runCreatePayload, inventoryRefresh])
 
   useEffect(() => {
-    if (!runCreatePayload || !scheduledStartISO || !canManageTests) {
+    if (!runCreatePayload || !scheduledStartISO || !canManageTests || !scheduledStopAtValid) {
       setScheduledPreflight(null)
       setScheduledPreflightLoading(false)
       return
@@ -2174,7 +2303,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       }
     }, 400)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [api, canManageTests, runCreatePayload, scheduledStartISO])
+  }, [api, canManageTests, runCreatePayload, scheduledStartISO, scheduledStopAtValid])
 
   const step1Complete = Boolean(scenario && scenario.scripts.length > 0)
   const step2Complete = Boolean(activeApplication && release && runName.trim())
@@ -2259,6 +2388,21 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (captureNeedsReview) { setError('Review the unavailable capture connection, retry, or explicitly turn capture off before launching.'); return false }
     if (traceContextNeedsReview) { setError('Fix the trace context origins, or turn trace context off, before launching.'); return false }
     if (analysisPolicyProblem) { setError(analysisPolicyProblem); return false }
+    if (intent === 'schedule') {
+      if (!scheduledStartISO) {
+        setError('Choose a scheduled start time before scheduling a run.')
+        return false
+      }
+      if (stopAtEnabled && !scheduledStopAtTiming?.valid) {
+        setStopAtTouched(true)
+        setError(scheduledStopAtTiming?.error || 'Choose a valid stop time.')
+        return false
+      }
+    } else if (stopAtEnabled && !immediateStopAtTiming.valid) {
+      setStopAtTouched(true)
+      setError(immediateStopAtTiming.error)
+      return false
+    }
     if (hasRunInputProblem) {
       setError(
         (!runInputsCheck.error && runInputsCheck.data?.issues?.find(issue => issue.severity === 'error')?.message)
@@ -2289,6 +2433,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     }
     if (intent === 'schedule' && !scheduledStartISO) {
       setError('Choose a scheduled start time before scheduling a run.')
+      return false
+    }
+    if (intent === 'reserve' && stopAtReserveBlockReason) {
+      setStopAtTouched(true)
+      setError(stopAtReserveBlockReason)
       return false
     }
     creatingRef.current = true
@@ -2543,6 +2692,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setMonitorEditorRevision(value => value + 1)
     scheduledStartBaselineRef.current = ''
     setScheduledStartLocal('')
+    stopAtEnabledRef.current = false
+    stopAtLocalRef.current = ''
+    setStopAtEnabled(false)
+    setStopAtLocal('')
+    setStopAtTouched(false)
   }, [defaultReleaseId, scenario?.name])
 
   const resetScheduleSetup = useCallback(() => {
@@ -2574,6 +2728,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     || analysisPolicySelections !== undefined
     || metricSlaDraft !== undefined
     || scheduledStartLocal !== scheduledStartBaselineRef.current
+    || stopAtEnabled
     || newReleaseName.trim()
     || pendingDefaultDirty
     || pendingGroupDirty
@@ -2585,6 +2740,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       runName, releaseId, runDefaultOverrides: runDefaultOverridesRef.current,
       groupRunOverrides: groupRunOverridesRef.current,
       ...(runDataPoolsRef.current.length > 0 ? { runDataPools: runDataPoolsRef.current } : {}),
+      ...(stopAtEnabledRef.current ? { stopAtEnabled: true } : {}),
+      ...(stopAtEnabledRef.current && stopAtLocalRef.current ? { stopAtLocal: stopAtLocalRef.current } : {}),
       scheduledStartLocal, selectedTimeslotId, elkConnectionId, dynatraceConnectionId, monitorBindings, traceContext, analysisPolicySelections, metricSlaDraft, newReleaseName, showNewRelease,
       scheduleDraft, editingScheduleId,
     })
@@ -3451,6 +3608,13 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     releaseChosenRef.current = true
     setReleaseId(restoreDraft.releaseId)
     setScheduledStartLocal(restoreDraft.scheduledStartLocal)
+    const restoredStopAtEnabled = Boolean(restoreDraft.stopAtEnabled)
+    const restoredStopAtLocal = restoreDraft.stopAtLocal || ''
+    stopAtEnabledRef.current = restoredStopAtEnabled
+    stopAtLocalRef.current = restoredStopAtLocal
+    setStopAtEnabled(restoredStopAtEnabled)
+    setStopAtLocal(restoredStopAtLocal)
+    setStopAtTouched(false)
     setSelectedTimeslotId(restoreDraft.selectedTimeslotId)
     setELKConnectionId(restoreDraft.elkConnectionId || '')
 	setDynatraceConnectionId(restoreDraft.dynatraceConnectionId || '')
@@ -3477,12 +3641,97 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // quiet): nothing flashes or is re-announced for a run that could start
   // before, and another scenario's reason is never shown for this one.
   const lastStartBlockerRef = useRef<{ scenarioId: string; blocker: ReturnType<typeof startNowBlocker> }>({ scenarioId: '', blocker: null })
-  if (!immediatePreflightLoading) lastStartBlockerRef.current = { scenarioId, blocker: startNowBlocker(immediatePreflight, { queueAvailable: canLaunch && !queueRecovery }) }
+  if (!immediatePreflightLoading) lastStartBlockerRef.current = { scenarioId, blocker: startNowBlocker(immediatePreflight, { queueAvailable: canLaunchImmediate && !queueRecovery }) }
   const startBlocker = lastStartBlockerRef.current.scenarioId === scenarioId ? lastStartBlockerRef.current.blocker : null
   const launchDescribedBy = [launchBlockers.length && !creating ? 'new-test-launch-blockers' : '', startBlocker ? 'new-test-start-blocker' : ''].filter(Boolean).join(' ') || undefined
+  const scheduleDescribedBy = [(!canLaunchBase || Boolean(stopAtFieldError)) && !creating ? 'new-test-launch-blockers' : '', stopAtScheduleError && !scheduledStartInPast ? 'new-test-scheduled-stop-at-error' : ''].filter(Boolean).join(' ') || undefined
   const scheduleAllowed = Boolean(scheduledStartISO && scheduledPreflight?.schedule_allowed)
   const scheduleBlocked = Boolean(scheduledStartISO && scheduledPreflight && !scheduledPreflight.schedule_allowed)
   const scheduleMin = formatDatetimeLocalValue(scheduleClock)
+  const stopAtProfileSeconds = scenario?.termination_mode !== 'iterations'
+    ? parseDurationToSeconds(scenario?.traffic_profile?.target_duration)
+    : 0
+  const stopAtNeedsSeconds = Boolean(
+    (stopAtProfileSeconds > 0 && stopAtProfileSeconds < 60)
+    || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(stopAtLocal),
+  )
+  const stopAtMin = useMemo(
+    () => (stopAtNeedsSeconds
+      ? formatDatetimeLocalValue(new Date(scheduleClock.getTime() + 1_000), { seconds: true })
+      : formatDatetimeLocalValue(new Date(scheduleClock.getTime() + 60_000))),
+    [scheduleClock, stopAtNeedsSeconds],
+  )
+  const displayedRunDurationSummary = stopAtEnabled
+    ? (stopAtFormatted ? `Until ${stopAtFormatted}` : 'Stop time pending')
+    : effectiveRunDuration
+  const stopAtPhaseBreakdown = useMemo(() => {
+    if (!stopAtEnabled || !displayStopAtTiming.valid) return ''
+    const stopLabel = formatLaunchTimestamp(displayStopAtTiming.stopAtISO)
+    if (scenario?.termination_mode === 'iterations') {
+      if (displayStopAtTiming.postOverheadSeconds > 0 || displayStopAtTiming.preOverheadSeconds > 0) {
+        const base = `Caps active execution at ${formatTimeLong(displayStopAtTiming.activeSeconds)} (load ends by ${formatLaunchTimestamp(displayStopAtTiming.loadCutoffISO)}) so ramp-down${displayStopAtTiming.postBaselineSeconds > 0 ? ' and post-baseline' : ''} vacate by ${stopLabel} if iterations are still running.`
+        if (hasScheduledStartDraft && immediateStopAtTiming.valid && scheduledStopAtTiming?.valid) {
+          return `${base} (From scheduled start: ${formatTimeLong(scheduledStopAtTiming.activeSeconds)} active window.)`
+        }
+        return !immediateStopAtTiming.valid && scheduledStopAtTiming?.valid ? `From scheduled start — ${base}` : base
+      }
+      const base = `Time cap: stops remaining iterations at ${stopLabel} (${formatTimeLong(displayStopAtTiming.activeSeconds)} window) if not already complete.`
+      if (hasScheduledStartDraft && immediateStopAtTiming.valid && scheduledStopAtTiming?.valid) {
+        return `${base} (From scheduled start: ${formatTimeLong(scheduledStopAtTiming.activeSeconds)} window.)`
+      }
+      return !immediateStopAtTiming.valid && scheduledStopAtTiming?.valid ? `From scheduled start — ${base}` : base
+    }
+    const parts = [`Active load: ${formatTimeLong(displayStopAtTiming.activeSeconds)}`]
+    if (displayStopAtTiming.preOverheadSeconds > 0) parts.push(`pre-load delay/baseline: ${formatTimeLong(displayStopAtTiming.preOverheadSeconds)}`)
+    if (displayStopAtTiming.maxRampDownSeconds > 0) parts.push(`ramp-down: ${formatTimeLong(displayStopAtTiming.maxRampDownSeconds)}`)
+    if (displayStopAtTiming.postBaselineSeconds > 0) parts.push(`post-baseline: ${formatTimeLong(displayStopAtTiming.postBaselineSeconds)}`)
+    const base = `${parts.join(' · ')}. Entire run vacates by ${stopLabel}.`
+    if (hasScheduledStartDraft && immediateStopAtTiming.valid && scheduledStopAtTiming?.valid) {
+      return `${base} (From scheduled start: ${formatTimeLong(scheduledStopAtTiming.activeSeconds)} active load.)`
+    }
+    return !immediateStopAtTiming.valid && scheduledStopAtTiming?.valid ? `From scheduled start — ${base}` : base
+  }, [displayStopAtTiming, hasScheduledStartDraft, immediateStopAtTiming.valid, scenario?.termination_mode, scheduledStopAtTiming?.activeSeconds, scheduledStopAtTiming?.valid, stopAtEnabled])
+  const toggleStopAt = (enabled: boolean) => {
+    const now = new Date()
+    setScheduleClock(now)
+    stopAtEnabledRef.current = enabled
+    setStopAtEnabled(enabled)
+    setError('')
+    if (!enabled) {
+      setStopAtTouched(false)
+      return
+    }
+    if (editingDefaultKey === 'duration') {
+      setEditingDefaultKey(null)
+    }
+    const currentValid = stopAtLocalRef.current
+      ? computeStopAtRunTiming({
+          stopAtLocal: stopAtLocalRef.current,
+          referenceNowMs: now.getTime(),
+          scheduledStartLocal,
+          terminationMode: scenario?.termination_mode,
+          groups: effectiveScenarioGroups,
+          startDelay: scenario?.start_delay,
+          resourceBaseline: effectiveResourceBaseline,
+          trafficProfile: scenario?.traffic_profile,
+        }).valid
+      : false
+    if (!currentValid) {
+      const suggested = suggestInitialStopAtLocal({
+        referenceNowMs: now.getTime(),
+        scheduledStartLocal,
+        terminationMode: scenario?.termination_mode,
+        effectiveDuration: effectiveRunDuration,
+        groups: effectiveScenarioGroups,
+        startDelay: scenario?.start_delay,
+        resourceBaseline: effectiveResourceBaseline,
+        trafficProfile: scenario?.traffic_profile,
+      })
+      stopAtLocalRef.current = suggested
+      setStopAtLocal(suggested)
+      setStopAtTouched(false)
+    }
+  }
   const newTestViewControls = useMemo(() => (
     <PageViewToggle
       value={pageMode}
@@ -4305,7 +4554,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         key={card.key}
                         type="button"
                         className={`new-test-default-card ${card.isOverridden ? 'overridden' : ''}`}
-                        disabled={scenario.termination_mode === 'iterations' && card.key === 'duration'}
+                        disabled={(scenario.termination_mode === 'iterations' || stopAtEnabled) && card.key === 'duration'}
+                        title={stopAtEnabled && card.key === 'duration' ? 'Controlled by Stop at a specific time in Run timing' : undefined}
                         onClick={() => openRunDefaultEditor(card.key)}
                       >
                         <span>{card.label}</span>
@@ -4439,20 +4689,66 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             ]} />
             <h2>Run timing</h2>
             <p>Start now, hold for a manual start, or schedule once. For repetition, use Schedules.</p>
-            {scenario && <p><strong>{scenarioIdentity(scenario)}</strong> · {totalVUsers} VUsers · {effectiveRunDuration} · {release?.name || 'No release selected'}</p>}
+            {scenario && <p><strong>{scenarioIdentity(scenario)}</strong> · {totalVUsers} VUsers · {displayedRunDurationSummary} · {release?.name || 'No release selected'}</p>}
               <div className="new-test-launch-actions">
+              <div className="new-test-stop-at-override">
+                <label className="new-test-stop-at-toggle" htmlFor="new-test-stop-at-toggle">
+                  <input
+                    id="new-test-stop-at-toggle"
+                    type="checkbox"
+                    checked={stopAtEnabled}
+                    disabled={!canManageTests || creating}
+                    onChange={event => toggleStopAt(event.target.checked)}
+                  />
+                  <span>Stop at a specific time</span>
+                </label>
+                {stopAtEnabled && (
+                  <div className="new-test-stop-at-field">
+                    <label htmlFor="new-test-stop-at">
+                      <span>Stop time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</span>
+                    </label>
+                    <input
+                      ref={stopAtInputRef}
+                      id="new-test-stop-at"
+                      name="stop_at"
+                      className="settings-input"
+                      type="datetime-local"
+                      step={stopAtNeedsSeconds ? 1 : undefined}
+                      min={stopAtMin}
+                      value={stopAtLocal}
+                      disabled={!canManageTests || creating}
+                      onChange={event => {
+                        const nextValue = event.target.value
+                        setScheduleClock(new Date())
+                        stopAtLocalRef.current = nextValue
+                        setStopAtLocal(nextValue)
+                        setError('')
+                      }}
+                      onBlur={() => setStopAtTouched(true)}
+                      aria-invalid={stopAtShowFieldError || undefined}
+                      aria-describedby={stopAtShowFieldError ? 'new-test-stop-at-error' : stopAtPhaseBreakdown ? 'new-test-stop-at-hint' : undefined}
+                    />
+                    {stopAtPhaseBreakdown && !stopAtShowFieldError && (
+                      <p id="new-test-stop-at-hint" className="new-test-stop-at-hint">{stopAtPhaseBreakdown}</p>
+                    )}
+                    {stopAtShowFieldError && (
+                      <div id="new-test-stop-at-error" className="new-test-launch-feedback warning" role="alert">{stopAtFieldError}</div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {immediatePreflightLoading && !immediatePreflight && (
                 <button className="btn btn-secondary" disabled>Checking Window</button>
               )}
               {showStartNow && (
                 <>
-                  <button className="btn btn-primary" onClick={() => createRun('start')} disabled={!canLaunch || immediatePreflightLoading || !startNowAllowed} aria-describedby={launchDescribedBy}>Start now</button>
-                  <button className="btn btn-secondary" onClick={() => createRun('reserve')} disabled={!canLaunch || immediatePreflightLoading || !startNowAllowed} aria-describedby={launchDescribedBy} title="Holds a launch window for this run to be started manually later. This is not a capacity timeslot reservation.">Hold for manual start</button>
+                  <button className="btn btn-primary" onClick={() => createRun('start')} disabled={!canLaunchImmediate || immediatePreflightLoading || !startNowAllowed} aria-describedby={launchDescribedBy}>Start now</button>
+                  <button className="btn btn-secondary" onClick={() => createRun('reserve')} disabled={!canLaunchImmediate || immediatePreflightLoading || !startNowAllowed || Boolean(stopAtReserveBlockReason)} aria-describedby={launchDescribedBy} title={stopAtReserveBlockReason || 'Holds a launch window for this run to be started manually later. This is not a capacity timeslot reservation.'}>Hold for manual start</button>
                 </>
               )}
               {showQueueRun && (
-                <button className="btn btn-secondary" onClick={() => createRun('queue')} disabled={!canLaunch || immediatePreflightLoading || Boolean(queueRecovery)} aria-describedby={launchDescribedBy}>Create queued run</button>
+                <button className="btn btn-secondary" onClick={() => createRun('queue')} disabled={!canLaunchImmediate || immediatePreflightLoading || Boolean(queueRecovery)} aria-describedby={launchDescribedBy}>Create queued run</button>
               )}
               {launchBlockers.length > 0 && !creating && (
                 <div id="new-test-launch-blockers" className="new-test-launch-feedback warning" role="status">
@@ -4483,9 +4779,12 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     aria-describedby={scheduledStartInPast ? 'new-test-scheduled-start-error' : undefined}
                   />
                 </label>
-                <button className="btn btn-secondary" onClick={() => createRun('schedule')} disabled={!canLaunch || scheduledPreflightLoading || !scheduleAllowed} aria-describedby={launchBlockers.length && !creating ? 'new-test-launch-blockers' : undefined}>Schedule run</button>
+                <button className="btn btn-secondary" onClick={() => createRun('schedule')} disabled={!canLaunchScheduled || scheduledPreflightLoading || !scheduleAllowed} aria-describedby={scheduleDescribedBy}>Schedule run</button>
                 {scheduledStartInPast && (
                   <div id="new-test-scheduled-start-error" className="new-test-launch-feedback warning" role="alert">That time has already passed. Choose a start time in the future.</div>
+                )}
+                {stopAtScheduleError && !scheduledStartInPast && (
+                  <div id="new-test-scheduled-stop-at-error" className="new-test-launch-feedback warning" role="status">{stopAtScheduleError}</div>
                 )}
                 {scheduledStartLocal && scheduledPreflightLoading && (
                   <div className="new-test-launch-feedback" role="status">Checking scheduled window</div>

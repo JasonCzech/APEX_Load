@@ -16,6 +16,7 @@ import (
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/api/testexec"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"google.golang.org/grpc/codes"
@@ -555,12 +556,27 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 					archives[target] = client
 				}
 				if candidate.stopping {
-					// Every reachable generator serves the final archive; any that
-					// never saw the stop was adopted above and is stopped now.
-					tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
-						tr.finishStoppingRunAdoption(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, candidate.adoptedSources(), problems)
-					})
-					return
+					tr.mu.RLock()
+					testErr := candidate.test.Error
+					stopAtTrig := candidate.test.stopAtTriggered
+					stoppedBy := candidate.test.StoppedBySubject
+					autoTrigger := candidate.test.autoStopTrigger
+					tr.mu.RUnlock()
+					stopAtOutcomeStatus, stopAtOutcomeMsg := stoppingRunAdoptionOutcome(testErr)
+					isCleanStopAtDrain := len(problems) == 0 &&
+						(stopAtTrig || candidate.checkpoint.StopAtTriggered) &&
+						strings.TrimSpace(stoppedBy) == "" &&
+						autoTrigger == nil &&
+						stopAtOutcomeStatus == "ABORTED" &&
+						stopAtOutcomeMsg == ""
+					if !isCleanStopAtDrain {
+						// Every reachable generator serves the final archive; any that
+						// never saw the stop was adopted above and is stopped now.
+						tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
+							tr.finishStoppingRunAdoption(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, candidate.adoptedSources(), problems)
+						})
+						return
+					}
 				}
 				tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
 					var restoredStandbys []string
@@ -2387,6 +2403,11 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 		return
 	}
 	if len(resume.adopted) == 0 {
+		tr.mu.Lock()
+		if tr.tests[test.ID] == test && strings.TrimSpace(test.StoppedBySubject) == "" && strings.TrimSpace(test.Error) == "" && test.autoStopTrigger == nil {
+			test.remoteWorkloadCompleted = true
+		}
+		tr.mu.Unlock()
 		// Every generator finished its share during the gap: finalize from the
 		// retained generator archives.
 		b.completeDistributedTestRun(tr, test, "COMPLETE", "")
@@ -2459,10 +2480,42 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteMetricsBatchesByTarget = make(map[string]generatorrpc.MetricsBatch)
 	installAdoptedRunTotalsLocked(test, runTotals)
 	stopping := test.Status == "STOPPING"
+	stopAtTriggeredAtResume := test.stopAtTriggered
+	test.remoteFinalizing = false
+	test.remoteStopFinalizerRunning = false
 	if !stopping {
-		test.remoteFinalizing = false
-		test.remoteStopFinalizerRunning = false
 		test.remoteWorkloadCompleted = false
+	}
+	var (
+		resyncStopAtDur     time.Duration
+		resyncStopAtReadyAt time.Time
+		persistAdoptedFB    bool
+	)
+	if !stopping && test.StopAt != nil && !test.StopAt.IsZero() && dsl.CanonicalTerminationMode(test.TerminationMode) != dsl.TerminationIterations {
+		if test.stopAtDurationAdjustFallback || stopAtHasFixedDurationGroup(test) {
+			if !test.stopAtDurationAdjustFallback {
+				tr.markStopAtDurationAdjustFallbackLocked(test)
+				persistAdoptedFB = true
+			}
+		} else {
+			loadCutoff, hasCutoff := testStopAtLoadCutoff(test)
+			preBaseline, _ := testexec.ResourceBaselineWindows(test.ResourceBaseline)
+			preBaseline += testexec.StartDelayWindow(test.StartDelay)
+			readyAt := time.Now().UTC()
+			if test.StartedAt != nil && !test.StartedAt.IsZero() {
+				candidateReady := atMicrosecond(test.StartedAt.UTC()).Add(preBaseline).Add(250 * time.Millisecond)
+				if candidateReady.After(readyAt) {
+					readyAt = candidateReady
+				}
+			}
+			if hasCutoff && !readyAt.Before(loadCutoff) {
+				tr.markStopAtDurationAdjustFallbackLocked(test)
+				persistAdoptedFB = true
+			} else if test.Duration > 0 {
+				resyncStopAtDur = test.Duration
+				resyncStopAtReadyAt = readyAt
+			}
+		}
 	}
 	test.remoteLifecycleCtx = lifecycleCtx
 	test.remoteLifecycleCancel = lifecycleCancel
@@ -2484,6 +2537,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteActivationPending = false
 	test.stageScheduleResume = !stopping
 	test.remoteControlGeneration++
+	syncGen := test.executionGeneration
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
 
@@ -2500,7 +2554,28 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	for _, target := range metricsTargets {
 		go b.consumeMetrics(lifecycleCtx, tr, test, target, streams[target])
 	}
-	if !stopping {
+	if persistAdoptedFB {
+		tr.syncStopAtContinuityState(test)
+	}
+	if resyncStopAtDur > 0 {
+		go func(readyAt time.Time, gen uint64) {
+			if !waitForWallClockDeadline(lifecycleCtx, readyAt) {
+				return
+			}
+			tr.syncInitialStopAtDuration(lifecycleCtx, test, gen, true, func(dur time.Duration) error {
+				return b.AdjustDuration(tr, test, dur)
+			})
+		}(resyncStopAtReadyAt, syncGen)
+	}
+	if stopping && stopAtTriggeredAtResume {
+		go func() {
+			if stopErr := b.stopTestContext(lifecycleCtx, tr, test, true); stopErr != nil {
+				slog.Warn("adopted clean stop_at teardown dispatch failed; enqueueing teardown retry", "test_id", test.ID, "error", stopErr)
+				tr.enqueueStopTeardownRetry(test.ID, false)
+			}
+		}()
+	} else if !stopping {
+		tr.armStopAtSupervisor(executionCtx, test)
 		go b.observeGeneratorClocks(lifecycleCtx, tr, test)
 		preBaseline, _ := testexec.ResourceBaselineWindows(test.ResourceBaseline)
 		preBaseline += testexec.StartDelayWindow(test.StartDelay)

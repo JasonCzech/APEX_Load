@@ -68,3 +68,17 @@ it('preserves the captured load in Results while explicitly identifying historic
   expect(host.textContent).toContain('do not indicate currently running VUsers')
   act(() => root.unmount())
 })
+
+it('displays stop_at in the Run state fact grid when present', () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const test = {
+    status: 'RUNNING',
+    total_vusers: 25,
+    stop_at: '2026-09-27T12:30:00Z',
+    groups: [],
+  } as unknown as TestSummary
+  act(() => root.render(<TestExecutionRunState test={test} groupMetrics={[]} remainingSeconds={300} />))
+  expect(host.textContent).toContain('Stop time')
+  act(() => root.unmount())
+})

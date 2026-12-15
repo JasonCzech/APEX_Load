@@ -1149,7 +1149,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		if isTerminalTestStatus(managedTest.Status) {
 			trimTerminalManagedTestRuntime(managedTest)
 		}
-		if leaderAtStart && !scope.readRefresh && sameExecutionEpoch() && !pendingStopProof {
+		if leaderAtStart && !scope.readRefresh && sameExecutionEpoch() && !pendingStopProof && !decision.evacuationInFlight {
 			if err := tr.reconcileStoredActiveTestFrom(managedTest, prefetch); err != nil {
 				return nil, fmt.Errorf("reconcile stored active test %s: %w", managedTest.ID, err)
 			}
@@ -1171,160 +1171,211 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				managedTest.Archive = archive
 			}
 		}
-		tr.mu.Lock()
-		// Re-check liveness under the write lock: startManagedTestRun may have begun
-		// a run for this ID in the window since the RLock above. Overwriting it with
-		// the DB-hydrated copy (cancel == nil) would detach the running goroutine's
-		// cancel func, so a later Stop/Abort could never stop the run.
-		if !sameExecutionEpoch() {
-			tr.mu.Unlock()
+		var (
+			epochLost                bool
+			deferRecord              bool
+			inPlaceTerminalInWindow  bool
+			insertedTerminalInWindow bool
+		)
+		func() {
+			// Acquire per-run continuityCAS before tr.mu so reload cannot race
+			// past an in-flight off-lock checkpoint CAS.
+			unlockCAS := tr.lockContinuityCAS(record.ID)
+			defer unlockCAS()
+			tr.mu.Lock()
+			defer tr.mu.Unlock()
+			// Re-check liveness under the write lock: startManagedTestRun may have begun
+			// a run for this ID in the window since the RLock above. Overwriting it with
+			// the DB-hydrated copy (cancel == nil) would detach the running goroutine's
+			// cancel func, so a later Stop/Abort could never stop the run.
+			if !sameExecutionEpoch() {
+				epochLost = true
+				return
+			}
+			current, currentOK := tr.tests[record.ID]
+			if scope.readRefresh && leaderAtStart && recordExclusivelyOwnedBySlot(record, ownSlot) && currentOK && managedTestExclusivelyOwnedBySlot(current, ownSlot) {
+				return
+			}
+			if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" ||
+				runAdoptionPassInFlightLocked(current) || staleOrInFlightGrantRead(current, record, scope)) {
+				// A Phase A pass owns the object, or the row predates a newer term
+				// recorded on it: read it again later, never apply or replace now.
+				deferRecord = true
+				return
+			}
+			if currentOK && current != nil && sameStoredTestIncarnation(current, record) && isTerminalTestStatus(current.Status) && !isTerminalTestStatus(managedTest.Status) {
+				return
+			}
+			priorEpochPassiveFence := currentOK && sameStoredTestIdentity(current, record) && passiveExecutionFenceReleasable(current) && current.executionFence != "" && current.executionFence != executionFenceAtStart
+			lostTermFence := currentOK && sameStoredTestIdentity(current, record) && lostTermExecutionFence(current, executionFenceAtStart)
+			pendingStopProof = currentOK && sameStoredTestIdentity(current, record) && tr.pendingStopProofHandleForExecutionEpoch(current, executionFenceAtStart)
+			evacActive := currentOK && sameStoredTestIdentity(current, record) && sameEpochEvacuationInFlightLocked(current, tr.durableExecutionFence, executionFenceAtStart)
+			if currentOK && sameStoredTestIdentity(current, record) &&
+				((current.cancel == nil && current.executionCtx == nil) || pendingStopProof || evacActive) && !priorEpochPassiveFence && !lostTermFence {
+				oldRefKey := current.RefKey
+				// A stop-proof worker or active evacuation owns this same-term runtime
+				// even after local renewal cancels. ListTests may have read the row
+				// before STOPPING, force-stop proofs, or stop_at continuity flags were
+				// persisted; preserve that newer local safety state while refreshing
+				// the durable row's other fields on the same object.
+				status, stopReason, checkpoint := current.Status, current.Error, current.continuityCheckpoint
+				stopAtFallback, stopAtTriggered := current.stopAtDurationAdjustFallback, current.stopAtTriggered
+				stopAtDirty, continuitySeq := current.stopAtContinuityDirty, current.continuityStateSeq
+				sameEpochOwner := leaderAtStart && (!tr.durableExecutionFence || (executionFenceAtStart != "" && current.executionFence == executionFenceAtStart))
+				newerLocalContinuity := false
+				if !isTerminalTestStatus(managedTest.Status) && sameEpochOwner {
+					newerLocalContinuity = stopAtDirty || (scope.hasGrantStateReadSeq && scope.grantStateReadSeq < continuitySeq)
+					if !newerLocalContinuity && !scope.hasGrantStateReadSeq && checkpoint != "" && managedTest.continuityCheckpoint != "" {
+						if stamped, changed, ok := stampStopAtFlagsOnCheckpointJSON(managedTest.continuityCheckpoint, stopAtFallback, stopAtTriggered); ok && changed && stamped == checkpoint {
+							newerLocalContinuity = true
+						}
+					}
+				}
+				// An interrupted-evacuation hold may also have written STOPPING in
+				// this term after ListTests read the row RUNNING or PAUSED under the
+				// same journal. Keep that newer hold: STOPPING never returns to
+				// running. A STOPPING that was never written in this term, such as
+				// an uncertain evacuation whose save failed, follows the row.
+				heldEvacuation := status == "STOPPING" && strings.HasPrefix(stopReason, uncertainEvacuationReasonPrefix) &&
+					executionFenceAtStart != "" && current.evacuationHoldOwner == executionFenceAtStart &&
+					(managedTest.Status == "RUNNING" || managedTest.Status == "PAUSED") &&
+					checkpoint == managedTest.continuityCheckpoint && interruptedRunEvacuation(checkpoint)
+				// So may an interrupted-run hold of a run this term failed to adopt
+				// (holdInterruptedDistributedRun), which this term's fence wrote.
+				heldInterrupted := status == "STOPPING" && hasInterruptedDistributedStopReason(stopReason) &&
+					executionFenceAtStart != "" && current.executionFence == executionFenceAtStart &&
+					!hasInterruptedDistributedStopReason(managedTest.Error) && runAdoptionStatus(managedTest.Status)
+				prevOwnerSlot := managedTestEffectiveOwnerSlot(current)
+				prevStatus := current.Status
+				prevSlot := current.executionSlot
+				prevDurGen := current.durableExecutionGeneration
+				prevPS := managedTestEffectivePlacementState(current)
+				prevGrantID := current.grantID
+				applyStoredManagedTestSnapshot(current, managedTest)
+				tr.bumpGrantStateSeqIfGenerationTrackedLocked(current, prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID)
+				if managedTestEffectiveOwnerSlot(current) != prevOwnerSlot {
+					ownerSlotChanged = true
+				}
+				if (pendingStopProof || heldEvacuation || heldInterrupted) && !isTerminalTestStatus(managedTest.Status) {
+					current.Status, current.Error = status, stopReason
+					setContinuityCheckpointLocked(current, checkpoint)
+					current.stopAtDurationAdjustFallback, current.stopAtTriggered = stopAtFallback, stopAtTriggered
+					current.stopAtContinuityDirty, current.continuityStateSeq = stopAtDirty, max(current.continuityStateSeq, continuitySeq)
+				} else if (evacActive || newerLocalContinuity) && !isTerminalTestStatus(managedTest.Status) {
+					setContinuityCheckpointLocked(current, checkpoint)
+					current.stopAtDurationAdjustFallback, current.stopAtTriggered = stopAtFallback, stopAtTriggered
+					current.stopAtContinuityDirty, current.continuityStateSeq = stopAtDirty, max(current.continuityStateSeq, continuitySeq)
+				} else if continuitySeq > current.continuityStateSeq {
+					current.continuityStateSeq = continuitySeq
+				}
+				if (!reuseReplicaState || retryHydration) && !isTerminalTestStatus(managedTest.Status) {
+					if managedTest.runtimeHydrationError == "" {
+						current.Groups = managedTest.Groups
+						current.groupSpecs = managedTest.groupSpecs
+						current.runtimeHydrationError = ""
+						current.runtimeSnapshotRepairRequired = managedTest.runtimeSnapshotRepairRequired
+					} else if !reuseReplicaState {
+						current.Groups = managedTest.Groups
+						current.groupSpecs = nil
+						current.runtimeHydrationError = managedTest.runtimeHydrationError
+						current.runtimeSnapshotRepairRequired = managedTest.runtimeSnapshotRepairRequired
+					}
+					if current.StartAuthorization == nil || current.StartAuthorization.ScriptShakeoutPass == nil {
+						current.validatedScriptShakeoutPass = ""
+						current.validatedScriptShakeoutTerm = executionLeaseTerm{}
+					}
+					current.pinnedSecrets.invalidate(false)
+				}
+				if isTerminalTestStatus(current.Status) {
+					// A replica that held the run active (a follower, or a
+					// follower now promoted) serves the summary the finishing
+					// controller stored, not the window it last saw.
+					if !isTerminalTestStatus(status) {
+						applyStoredTerminalRunSummary(current, terminalSummary)
+						current.storedTerminalSummary = ""
+						if managedTest.Archive != nil {
+							current.Archive = managedTest.Archive
+							if tr.archives == nil {
+								tr.archives = make(map[string]*storage.RunArchiveRecord)
+							}
+							tr.archives[record.ID] = managedTest.Archive
+						}
+						tr.forgetRunSnapshotWriteStateLocked(record.ID)
+						tr.archiveReadCaches().forgetRunArchiveCache(record.ID)
+						deleteGroupMetricsHistoryCache(record.ID)
+						if tr.storedHistoryCache != nil {
+							tr.storedHistoryCache.deleteTest(record.ID)
+						}
+					}
+					compactTerminalManagedTestLocked(current)
+				}
+				if oldRefKey != current.RefKey {
+					tr.removeRefKeyLocked(oldRefKey)
+				}
+				tr.observeAndIndexRefKeyLocked(current.RefKey, current.ID)
+				inPlaceTerminalInWindow = isTerminalTestStatus(current.Status) && managedTestEffectivePlacementState(current) == "in_window"
+				return
+			}
+			prevOwnerSlot := -1
+			prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID := "", -1, uint64(0), "", ""
+			if currentOK && current != nil {
+				prevStatus = current.Status
+				prevSlot = current.executionSlot
+				prevDurGen = current.durableExecutionGeneration
+				prevPS = managedTestEffectivePlacementState(current)
+				prevGrantID = current.grantID
+				preserveLastGrantIDLocked(managedTest, current, record)
+				if sameStoredTestIdentity(current, record) && !priorEpochPassiveFence && !lostTermFence && !isTerminalTestStatus(managedTest.Status) {
+					sameEpochOwner := leaderAtStart && (!tr.durableExecutionFence || (executionFenceAtStart != "" && current.executionFence == executionFenceAtStart))
+					newerLocalContinuity := sameEpochOwner && (current.stopAtContinuityDirty || (scope.hasGrantStateReadSeq && scope.grantStateReadSeq < current.continuityStateSeq))
+					if !newerLocalContinuity && !scope.hasGrantStateReadSeq && sameEpochOwner && current.continuityCheckpoint != "" && managedTest.continuityCheckpoint != "" {
+						if stamped, changed, ok := stampStopAtFlagsOnCheckpointJSON(managedTest.continuityCheckpoint, current.stopAtDurationAdjustFallback, current.stopAtTriggered); ok && changed && stamped == current.continuityCheckpoint {
+							newerLocalContinuity = true
+						}
+					}
+					if newerLocalContinuity {
+						setContinuityCheckpointLocked(managedTest, current.continuityCheckpoint)
+						managedTest.stopAtDurationAdjustFallback = current.stopAtDurationAdjustFallback
+						managedTest.stopAtTriggered = current.stopAtTriggered
+						managedTest.stopAtContinuityDirty = current.stopAtContinuityDirty
+						managedTest.continuityStateSeq = max(managedTest.continuityStateSeq, current.continuityStateSeq)
+					} else if current.continuityStateSeq > managedTest.continuityStateSeq {
+						managedTest.continuityStateSeq = current.continuityStateSeq
+					}
+				}
+				prevOwnerSlot = managedTestEffectiveOwnerSlot(current)
+				tr.removeRefKeyLocked(current.RefKey)
+				tr.forgetRunSnapshotWriteStateLocked(record.ID)
+				tr.archiveReadCaches().forgetRunArchiveCache(record.ID)
+				deleteGroupMetricsHistoryCache(record.ID)
+				if tr.storedHistoryCache != nil {
+					tr.storedHistoryCache.deleteTest(record.ID)
+				}
+			} else {
+				managedTest.lastGrantID = strings.TrimSpace(managedTest.grantID)
+				recordPreWindowGrantIDLocked(managedTest, managedTest.grantID)
+			}
+			tr.bumpGrantStateSeqIfGenerationTrackedLocked(managedTest, prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID)
+			tr.tests[record.ID] = managedTest
+			if managedTest.Archive != nil {
+				tr.archives[record.ID] = managedTest.Archive
+			} else {
+				delete(tr.archives, record.ID)
+			}
+			tr.observeAndIndexRefKeyLocked(managedTest.RefKey, managedTest.ID)
+			if managedTestEffectiveOwnerSlot(managedTest) != prevOwnerSlot {
+				ownerSlotChanged = true
+			}
+			insertedTerminalInWindow = isTerminalTestStatus(managedTest.Status) && managedTestEffectivePlacementState(managedTest) == "in_window"
+		}()
+		if epochLost {
 			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
-		current, currentOK := tr.tests[record.ID]
-		if scope.readRefresh && leaderAtStart && recordExclusivelyOwnedBySlot(record, ownSlot) && currentOK && managedTestExclusivelyOwnedBySlot(current, ownSlot) {
-			tr.mu.Unlock()
-			continue
-		}
-		if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" ||
-			runAdoptionPassInFlightLocked(current) || staleOrInFlightGrantRead(current, record, scope)) {
-			// A Phase A pass owns the object, or the row predates a newer term
-			// recorded on it: read it again later, never apply or replace now.
-			tr.mu.Unlock()
+		if deferRecord {
 			deferred = append(deferred, record.ID)
 			continue
 		}
-		if currentOK && current != nil && sameStoredTestIncarnation(current, record) && isTerminalTestStatus(current.Status) && !isTerminalTestStatus(managedTest.Status) {
-			tr.mu.Unlock()
-			continue
-		}
-		priorEpochPassiveFence := currentOK && sameStoredTestIdentity(current, record) && passiveExecutionFenceReleasable(current) && current.executionFence != "" && current.executionFence != executionFenceAtStart
-		lostTermFence := currentOK && sameStoredTestIdentity(current, record) && lostTermExecutionFence(current, executionFenceAtStart)
-		pendingStopProof = currentOK && sameStoredTestIdentity(current, record) && tr.pendingStopProofHandleForExecutionEpoch(current, executionFenceAtStart)
-		if currentOK && sameStoredTestIdentity(current, record) &&
-			((current.cancel == nil && current.executionCtx == nil) || pendingStopProof) && !priorEpochPassiveFence && !lostTermFence {
-			oldRefKey := current.RefKey
-			// A stop-proof worker owns this same-term runtime even after it
-			// cancels local renewal. ListTests may have read the row before
-			// the worker persisted STOPPING or a per-target force-stop proof;
-			// preserve that newer local safety state while refreshing the
-			// durable row's other fields on the same object.
-			status, stopReason, checkpoint := current.Status, current.Error, current.continuityCheckpoint
-			// An interrupted-evacuation hold may also have written STOPPING in
-			// this term after ListTests read the row RUNNING or PAUSED under the
-			// same journal. Keep that newer hold: STOPPING never returns to
-			// running. A STOPPING that was never written in this term, such as
-			// an uncertain evacuation whose save failed, follows the row.
-			heldEvacuation := status == "STOPPING" && strings.HasPrefix(stopReason, uncertainEvacuationReasonPrefix) &&
-				executionFenceAtStart != "" && current.evacuationHoldOwner == executionFenceAtStart &&
-				(managedTest.Status == "RUNNING" || managedTest.Status == "PAUSED") &&
-				checkpoint == managedTest.continuityCheckpoint && interruptedRunEvacuation(checkpoint)
-			// So may an interrupted-run hold of a run this term failed to adopt
-			// (holdInterruptedDistributedRun), which this term's fence wrote.
-			heldInterrupted := status == "STOPPING" && hasInterruptedDistributedStopReason(stopReason) &&
-				executionFenceAtStart != "" && current.executionFence == executionFenceAtStart &&
-				!hasInterruptedDistributedStopReason(managedTest.Error) && runAdoptionStatus(managedTest.Status)
-			prevOwnerSlot := managedTestEffectiveOwnerSlot(current)
-			prevStatus := current.Status
-			prevSlot := current.executionSlot
-			prevDurGen := current.durableExecutionGeneration
-			prevPS := managedTestEffectivePlacementState(current)
-			prevGrantID := current.grantID
-			applyStoredManagedTestSnapshot(current, managedTest)
-			tr.bumpGrantStateSeqIfGenerationTrackedLocked(current, prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID)
-			if managedTestEffectiveOwnerSlot(current) != prevOwnerSlot {
-				ownerSlotChanged = true
-			}
-			if (pendingStopProof || heldEvacuation || heldInterrupted) && !isTerminalTestStatus(managedTest.Status) {
-				current.Status, current.Error = status, stopReason
-				setContinuityCheckpointLocked(current, checkpoint)
-			}
-			if (!reuseReplicaState || retryHydration) && !isTerminalTestStatus(managedTest.Status) {
-				if managedTest.runtimeHydrationError == "" {
-					current.Groups = managedTest.Groups
-					current.groupSpecs = managedTest.groupSpecs
-					current.runtimeHydrationError = ""
-					current.runtimeSnapshotRepairRequired = managedTest.runtimeSnapshotRepairRequired
-				} else if !reuseReplicaState {
-					current.Groups = managedTest.Groups
-					current.groupSpecs = nil
-					current.runtimeHydrationError = managedTest.runtimeHydrationError
-					current.runtimeSnapshotRepairRequired = managedTest.runtimeSnapshotRepairRequired
-				}
-				if current.StartAuthorization == nil || current.StartAuthorization.ScriptShakeoutPass == nil {
-					current.validatedScriptShakeoutPass = ""
-					current.validatedScriptShakeoutTerm = executionLeaseTerm{}
-				}
-				current.pinnedSecrets.invalidate(false)
-			}
-			if isTerminalTestStatus(current.Status) {
-				// A replica that held the run active (a follower, or a
-				// follower now promoted) serves the summary the finishing
-				// controller stored, not the window it last saw.
-				if !isTerminalTestStatus(status) {
-					applyStoredTerminalRunSummary(current, terminalSummary)
-					current.storedTerminalSummary = ""
-					if managedTest.Archive != nil {
-						current.Archive = managedTest.Archive
-						if tr.archives == nil {
-							tr.archives = make(map[string]*storage.RunArchiveRecord)
-						}
-						tr.archives[record.ID] = managedTest.Archive
-					}
-					tr.forgetRunSnapshotWriteStateLocked(record.ID)
-					tr.archiveReadCaches().forgetRunArchiveCache(record.ID)
-					deleteGroupMetricsHistoryCache(record.ID)
-					if tr.storedHistoryCache != nil {
-						tr.storedHistoryCache.deleteTest(record.ID)
-					}
-				}
-				compactTerminalManagedTestLocked(current)
-			}
-			if oldRefKey != current.RefKey {
-				tr.removeRefKeyLocked(oldRefKey)
-			}
-			tr.observeAndIndexRefKeyLocked(current.RefKey, current.ID)
-			inPlaceTerminalInWindow := isTerminalTestStatus(current.Status) && managedTestEffectivePlacementState(current) == "in_window"
-			tr.mu.Unlock()
-			if inPlaceTerminalInWindow {
-				tr.closeTerminalArchivePlacementWindowIfResolved(record.ID)
-			}
-			continue
-		}
-		prevOwnerSlot := -1
-		prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID := "", -1, uint64(0), "", ""
-		if currentOK && current != nil {
-			prevStatus = current.Status
-			prevSlot = current.executionSlot
-			prevDurGen = current.durableExecutionGeneration
-			prevPS = managedTestEffectivePlacementState(current)
-			prevGrantID = current.grantID
-			preserveLastGrantIDLocked(managedTest, current, record)
-			prevOwnerSlot = managedTestEffectiveOwnerSlot(current)
-			tr.removeRefKeyLocked(current.RefKey)
-			tr.forgetRunSnapshotWriteStateLocked(record.ID)
-			tr.archiveReadCaches().forgetRunArchiveCache(record.ID)
-			deleteGroupMetricsHistoryCache(record.ID)
-			if tr.storedHistoryCache != nil {
-				tr.storedHistoryCache.deleteTest(record.ID)
-			}
-		} else {
-			managedTest.lastGrantID = strings.TrimSpace(managedTest.grantID)
-			recordPreWindowGrantIDLocked(managedTest, managedTest.grantID)
-		}
-		tr.bumpGrantStateSeqIfGenerationTrackedLocked(managedTest, prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID)
-		tr.tests[record.ID] = managedTest
-		if managedTest.Archive != nil {
-			tr.archives[record.ID] = managedTest.Archive
-		} else {
-			delete(tr.archives, record.ID)
-		}
-		tr.observeAndIndexRefKeyLocked(managedTest.RefKey, managedTest.ID)
-		if managedTestEffectiveOwnerSlot(managedTest) != prevOwnerSlot {
-			ownerSlotChanged = true
-		}
-		insertedTerminalInWindow := isTerminalTestStatus(managedTest.Status) && managedTestEffectivePlacementState(managedTest) == "in_window"
-		tr.mu.Unlock()
-		if insertedTerminalInWindow {
+		if inPlaceTerminalInWindow || insertedTerminalInWindow {
 			tr.closeTerminalArchivePlacementWindowIfResolved(record.ID)
 		}
 	}
@@ -1338,6 +1389,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			continue
 		}
 		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) ||
+			sameEpochEvacuationInFlightLocked(current, tr.durableExecutionFence, executionFenceAtStart) ||
 			(current != nil && current.passiveOperationToken != "") ||
 			runAdoptionPassInFlightLocked(current) {
 			// A run gone from the snapshot that still runs here, or that a
@@ -1367,6 +1419,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			continue
 		}
 		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) ||
+			sameEpochEvacuationInFlightLocked(current, tr.durableExecutionFence, executionFenceAtStart) ||
 			(current != nil && current.passiveOperationToken != "") ||
 			runAdoptionPassInFlightLocked(current) {
 			tr.mu.Unlock()
@@ -1397,6 +1450,7 @@ type storedTestReloadDecision struct {
 	// liveLocally and passiveOperationInFlight leave the in-memory copy alone.
 	liveLocally, passiveOperationInFlight bool
 	pendingStopProof                      bool
+	evacuationInFlight                    bool
 	// reuseReplicaState keeps the copy's loaded history and archive; any other
 	// row is hydrated from the store.
 	reuseReplicaState bool
@@ -1415,7 +1469,8 @@ func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.Te
 	liveLocally := ok && liveTestRuntimeForExecutionEpoch(existing, tr.durableExecutionFence, executionFence)
 	sameIdentity := ok && sameStoredTestIdentity(existing, record)
 	pendingStopProof := sameIdentity && tr.pendingStopProofHandleForExecutionEpoch(existing, executionFence)
-	staleRuntimeHandle := sameIdentity && !liveLocally && !pendingStopProof && (existing.cancel != nil || existing.executionCtx != nil)
+	evacuationInFlight := sameIdentity && sameEpochEvacuationInFlightLocked(existing, tr.durableExecutionFence, executionFence)
+	staleRuntimeHandle := sameIdentity && !liveLocally && !pendingStopProof && !evacuationInFlight && (existing.cancel != nil || existing.executionCtx != nil)
 	// A run a Phase A pass is adopting, and a row older than the term recorded
 	// on the object, are left alone like a passive operation's run: neither
 	// hydrated nor reconciled, and read again by a later refresh.
@@ -1430,6 +1485,7 @@ func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.Te
 		liveLocally:              liveLocally,
 		passiveOperationInFlight: passiveOperationInFlight,
 		pendingStopProof:         pendingStopProof,
+		evacuationInFlight:       evacuationInFlight,
 		reuseReplicaState:        reuseReplicaState,
 		retryHydration:           reuseReplicaState && (existing.runtimeHydrationError != "" || existing.runtimeSnapshotRepairRequired),
 		newlyTerminal:            newlyTerminal,
@@ -1467,6 +1523,13 @@ func (tr *TestRunner) reloadHydrationCandidatesWithScope(records []*storage.Test
 
 func liveTestRuntimeForExecutionEpoch(test *ManagedTest, requireFence bool, executionFence string) bool {
 	if test == nil || test.cancel == nil || test.executionCtx == nil || test.executionCtx.Err() != nil {
+		return false
+	}
+	return !requireFence || (executionFence != "" && test.executionFence == executionFence)
+}
+
+func sameEpochEvacuationInFlightLocked(test *ManagedTest, requireFence bool, executionFence string) bool {
+	if test == nil || test.evacuationActive <= 0 {
 		return false
 	}
 	return !requireFence || (executionFence != "" && test.executionFence == executionFence)
@@ -1902,6 +1965,7 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.DurationStr = stored.DurationStr
 	current.CreatedAt = stored.CreatedAt
 	current.ScheduledStartAt = cloneTimePtr(stored.ScheduledStartAt)
+	current.StopAt = cloneTimePtr(stored.StopAt)
 	current.StartedAt = cloneTimePtr(stored.StartedAt)
 	current.TimeslotID = cloneStringPtr(stored.TimeslotID)
 	current.PendingSince = cloneTimePtr(stored.PendingSince)
@@ -2287,6 +2351,7 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		DurationStr:              persistedDurationString(record.Duration, record.TerminationMode),
 		CreatedAt:                record.StartTime,
 		ScheduledStartAt:         cloneTimePtr(record.ScheduledStartAt),
+		StopAt:                   cloneTimePtr(record.StopAt),
 		StartedAt:                cloneTimePtr(record.StartedAt),
 		TimeslotID:               cloneStringPtr(record.TimeslotID),
 		PendingSince:             record.PendingSince,
@@ -3413,6 +3478,7 @@ func buildManagedTestRecord(test *ManagedTest) *storage.TestRecord {
 		Duration:                       int64(test.Duration),
 		StartTime:                      test.CreatedAt,
 		ScheduledStartAt:               cloneTimePtr(test.ScheduledStartAt),
+		StopAt:                         cloneTimePtr(test.StopAt),
 		StartedAt:                      cloneTimePtr(test.StartedAt),
 		TimeslotID:                     cloneStringPtr(test.TimeslotID),
 		PendingSince:                   test.PendingSince,

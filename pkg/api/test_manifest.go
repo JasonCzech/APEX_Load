@@ -90,6 +90,7 @@ type TestRunManifestIdentity struct {
 	FolderID             *string    `json:"folder_id,omitempty"`
 	CreatedAt            time.Time  `json:"created_at,omitempty"`
 	ScheduledStartAt     *time.Time `json:"scheduled_start_at,omitempty"`
+	StopAt               *time.Time `json:"stop_at,omitempty"`
 	StartedAt            *time.Time `json:"started_at,omitempty"`
 	EndedAt              *time.Time `json:"ended_at,omitempty"`
 	CreatedBySubject     string     `json:"created_by_subject,omitempty"`
@@ -502,6 +503,7 @@ func manifestIdentityFromTest(test *ManagedTest, completedAt time.Time) TestRunM
 		FolderID:             test.FolderID,
 		CreatedAt:            test.CreatedAt,
 		ScheduledStartAt:     cloneTimePtr(test.ScheduledStartAt),
+		StopAt:               cloneTimePtr(test.StopAt),
 		StartedAt:            cloneTimePtr(test.StartedAt),
 		EndedAt:              cloneTimePtr(test.EndedAt),
 		CreatedBySubject:     test.CreatedBySubject,

@@ -491,6 +491,19 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 			capacityJournal.preImages = append(capacityJournal.preImages, standby)
 		}
 	}
+	tr.mu.Lock()
+	test.evacuationActive++
+	tr.mu.Unlock()
+	tr.lockContinuityCAS(test.ID)()
+	defer func() {
+		tr.mu.Lock()
+		test.evacuationActive--
+		idle := test.evacuationActive == 0
+		tr.mu.Unlock()
+		if idle {
+			tr.syncStopAtContinuityState(test)
+		}
+	}()
 	evacuationGuard, guardErr := tr.beginRunEvacuationCheckpointFor(executionCtx, test, executionGeneration, executionLeaseOwnerID, target, runSupervisionToken, shardsByGroup, nextByGroup, capacityJournal, restart)
 	if guardErr != nil {
 		closeDialedClients()

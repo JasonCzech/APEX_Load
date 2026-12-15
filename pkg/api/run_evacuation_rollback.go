@@ -132,29 +132,69 @@ func (tr *TestRunner) persistRunEvacuationRollbackIntent(test *ManagedTest, raw 
 }
 
 func (tr *TestRunner) swapRunContinuityCheckpoint(test *ManagedTest, expected, next, owner string) error {
+	var (
+		hasBefore       bool
+		beforeFallback  bool
+		beforeTriggered bool
+	)
+	tr.mu.RLock()
+	if test != nil {
+		hasBefore = true
+		beforeFallback = test.stopAtDurationAdjustFallback
+		beforeTriggered = test.stopAtTriggered
+	}
+	tr.mu.RUnlock()
+	return tr.swapRunContinuityCheckpointWithFlagSnapshot(test, expected, next, owner, hasBefore, beforeFallback, beforeTriggered)
+}
+
+func (tr *TestRunner) swapRunContinuityCheckpointWithFlagSnapshot(test *ManagedTest, expected, next, owner string, hasBefore, beforeFallback, beforeTriggered bool) error {
 	store, ok := tr.testStore.(interface {
 		CompareAndSwapTestContinuityCheckpointIfLeaseHeld(string, string, string, string, string) (storage.TestStatusTransitionResult, error)
 	})
 	if !ok {
 		return errors.New("test store cannot persist the evacuation rollback")
 	}
+	unlockCAS := tr.lockContinuityCAS(test.ID)
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
 		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, next, tr.executionLeaseName(), owner)
 		return writeErr
 	}); err != nil {
+		unlockCAS()
 		return err
 	}
 	if result != storage.TestStatusTransitionUpdated {
+		unlockCAS()
 		return fmt.Errorf("evacuation rollback write not applied: %s", result)
 	}
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if test.continuityCheckpoint != expected {
+		tr.mu.Unlock()
+		unlockCAS()
 		return errors.New("continuity checkpoint changed during the evacuation rollback")
 	}
+	liveFallback := test.stopAtDurationAdjustFallback
+	liveTriggered := test.stopAtTriggered
 	setContinuityCheckpointLocked(test, next)
+	tr.bumpContinuityStateSeqLocked(test)
+	needsResync := false
+	if hasBefore && liveFallback != beforeFallback {
+		test.stopAtDurationAdjustFallback = liveFallback
+		needsResync = true
+	}
+	if hasBefore && liveTriggered != beforeTriggered {
+		test.stopAtTriggered = liveTriggered
+		needsResync = true
+	}
+	if needsResync {
+		test.stopAtContinuityDirty = true
+	}
+	tr.mu.Unlock()
+	unlockCAS()
+	if needsResync {
+		tr.syncStopAtContinuityState(test)
+	}
 	return nil
 }
 
@@ -959,16 +999,21 @@ func (tr *TestRunner) restoreRunEvacuationPriorCheckpoint(test *ManagedTest, raw
 		(guard.Phase != runEvacuationPhasePrepared && guard.Phase != runEvacuationPhaseStaged) || guard.TestID != test.ID || guard.Generation != generation || guard.OwnerID != owner {
 		return
 	}
+	tr.mu.RLock()
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
+	tr.mu.RUnlock()
 	// A journal begun without an armed checkpoint restores that absence.
 	restored := ""
 	if !guard.Prior.ArmedAt.IsZero() {
+		applyStopAtContinuityFlags(&guard.Prior, beforeFallback, beforeTriggered)
 		encoded, err := json.Marshal(guard.Prior)
 		if err != nil {
 			return
 		}
 		restored = string(encoded)
 	}
-	if err := tr.swapRunContinuityCheckpoint(test, raw, restored, owner); err != nil {
+	if err := tr.swapRunContinuityCheckpointWithFlagSnapshot(test, raw, restored, owner, true, beforeFallback, beforeTriggered); err != nil {
 		slog.Warn("evacuation journal remains after a clean rollback; a successor may roll the run back to the journal's topology", "test_id", test.ID, "error", err)
 	}
 }
@@ -984,14 +1029,27 @@ func (tr *TestRunner) markRunEvacuationCheckpointAbandoned(test *ManagedTest, ra
 		(guard.Phase != runEvacuationPhasePrepared && guard.Phase != runEvacuationPhaseStaged) || guard.TestID != test.ID || guard.Generation != generation || guard.OwnerID != owner || !guard.AbandonedAt.IsZero() {
 		return raw
 	}
+	tr.mu.RLock()
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
+	tr.mu.RUnlock()
 	guard.AbandonedAt = time.Now().UTC()
+	applyStopAtContinuityFlags(&guard.Prior, beforeFallback, beforeTriggered)
+	applyStopAtContinuityFlags(guard.RollForwardCheckpoint, beforeFallback, beforeTriggered)
+	applyStopAtContinuityFlags(guard.RestartCheckpoint, beforeFallback, beforeTriggered)
 	encoded, err := json.Marshal(guard)
 	if err != nil {
 		return raw
 	}
-	if err := tr.swapRunContinuityCheckpoint(test, raw, string(encoded), owner); err != nil {
+	if err := tr.swapRunContinuityCheckpointWithFlagSnapshot(test, raw, string(encoded), owner, true, beforeFallback, beforeTriggered); err != nil {
 		slog.Warn("could not mark an evacuation journal abandoned; a successor may roll the run back to its topology", "test_id", test.ID, "error", err)
 		return raw
+	}
+	tr.mu.RLock()
+	current := test.continuityCheckpoint
+	tr.mu.RUnlock()
+	if current != "" {
+		return current
 	}
 	return string(encoded)
 }

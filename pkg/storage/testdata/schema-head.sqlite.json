@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 120,
-  "fingerprint": "a2359dd733f4c2b8c28d9809508eb9081273055ac8f2471fcceabf78d9ed99bb",
+  "version": 121,
+  "fingerprint": "3296b149dbbd0c48801f8a6bd2150c916091ce7db9941c30ffecf1ff243281cb",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -4660,6 +4660,7 @@
         {"name":"started_by_display_name","type":"TEXT"},
         {"name":"started_by_subject","type":"TEXT"},
         {"name":"status","type":"TEXT"},
+        {"name":"stop_at","type":"DATETIME"},
         {"name":"stopped_by_display_name","type":"TEXT"},
         {"name":"stopped_by_subject","type":"TEXT"},
         {"name":"telemetry_acceptance_policy_id","type":"TEXT"},

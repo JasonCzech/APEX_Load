@@ -143,15 +143,28 @@ func launchCapacityAt(event launchCapacityEvent, sample time.Time) (int, int) {
 
 func launchGroupCapacities(test *ManagedTest, start, now time.Time) []launchGroupCapacity {
 	if test != nil && test.TerminationMode == "iterations" {
+		endAt := time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+		if test.StopAt != nil && !test.StopAt.IsZero() {
+			stopAt := atMicrosecond(test.StopAt.UTC())
+			if stopAt.After(start) {
+				endAt = stopAt
+			} else {
+				endAt = start.Add(time.Second)
+			}
+		}
 		groups := make([]launchGroupCapacity, 0, len(test.Groups))
 		for _, g := range test.Groups {
-			groups = append(groups, launchGroupCapacity{StartAt: start, EndAt: time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC), VUsers: g.VUsers})
+			groups = append(groups, launchGroupCapacity{StartAt: start, EndAt: endAt, VUsers: g.VUsers})
 		}
 		return groups
 	}
 
 	if test == nil {
 		return nil
+	}
+	var stopCap time.Time
+	if test.StopAt != nil && !test.StopAt.IsZero() {
+		stopCap = atMicrosecond(test.StopAt.UTC())
 	}
 	pause := test.CumulativePause
 	if test.PausedAt != nil && !test.PausedAt.IsZero() {
@@ -175,6 +188,13 @@ func launchGroupCapacities(test *ManagedTest, start, now time.Time) []launchGrou
 			StartAt: start.Add(offset + groupOffset).UTC(),
 			EndAt:   start.Add(offset + endOffset).UTC(),
 			VUsers:  reserved,
+		}
+		if !stopCap.IsZero() && capacity.EndAt.After(stopCap) {
+			if stopCap.After(capacity.StartAt) {
+				capacity.EndAt = stopCap
+			} else {
+				continue
+			}
 		}
 		if ramp, ok := test.VUserRamps[group.Name]; ok && ramp.StartVUsers > ramp.TargetVUsers {
 			rampDuration := time.Duration(ramp.RampDurationSeconds) * time.Second
@@ -507,6 +527,7 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 	}
 
 	createReq := req.CreateTestRequest
+	createReq.buildReferenceAt = now
 	if scheduledRequested {
 		createReq.ScheduledStartAt = cloneTimePtr(req.ScheduledStartAt)
 	}
@@ -1032,6 +1053,17 @@ func launchWindowForTest(test *ManagedTest, start time.Time) LaunchWindow {
 
 func launchWindowForTestAt(test *ManagedTest, start time.Time, now time.Time) LaunchWindow {
 	start = start.UTC()
+	if test != nil && test.StopAt != nil && !test.StopAt.IsZero() {
+		end := atMicrosecond(test.StopAt.UTC())
+		if !end.After(start) {
+			end = start.Add(time.Second)
+		}
+		return LaunchWindow{
+			StartAt:         start,
+			EndAt:           end,
+			DurationSeconds: max(1, int(math.Ceil(end.Sub(start).Seconds()))),
+		}
+	}
 	if test != nil && test.TerminationMode == "iterations" {
 		return LaunchWindow{OpenEnded: true, StartAt: start, EndAt: time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)}
 	}

@@ -301,10 +301,16 @@ func (tr *TestRunner) persistRunAdoptionIntent(test *ManagedTest, expected strin
 	if !ok {
 		return fmt.Errorf("test store cannot persist atomic adoption intent")
 	}
+	tr.mu.RLock()
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
+	tr.mu.RUnlock()
+	applyStopAtContinuityFlags(&checkpoint, beforeFallback, beforeTriggered)
 	encoded, err := json.Marshal(checkpoint)
 	if err != nil {
 		return err
 	}
+	unlockCAS := tr.lockContinuityCAS(test.ID)
 	var result storage.TestStatusTransitionResult
 	err = tr.trackDurableWrite(func() error {
 		var writeErr error
@@ -312,17 +318,40 @@ func (tr *TestRunner) persistRunAdoptionIntent(test *ManagedTest, expected strin
 		return writeErr
 	})
 	if err != nil {
+		unlockCAS()
 		return err
 	}
 	if result != storage.TestStatusTransitionUpdated {
+		unlockCAS()
 		return fmt.Errorf("adoption intent write not applied: %s", result)
 	}
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if test.continuityCheckpoint != expected {
+		tr.mu.Unlock()
+		unlockCAS()
 		return fmt.Errorf("adoption checkpoint changed during intent persistence")
 	}
+	liveFallback := test.stopAtDurationAdjustFallback
+	liveTriggered := test.stopAtTriggered
 	setContinuityCheckpointLocked(test, string(encoded))
+	tr.bumpContinuityStateSeqLocked(test)
+	needsResync := false
+	if liveFallback != beforeFallback {
+		test.stopAtDurationAdjustFallback = liveFallback
+		needsResync = true
+	}
+	if liveTriggered != beforeTriggered {
+		test.stopAtTriggered = liveTriggered
+		needsResync = true
+	}
+	if needsResync {
+		test.stopAtContinuityDirty = true
+	}
+	tr.mu.Unlock()
+	unlockCAS()
+	if needsResync {
+		tr.syncStopAtContinuityState(test)
+	}
 	return nil
 }
 
@@ -337,6 +366,8 @@ func (tr *TestRunner) persistRunAdoptionStoppedTarget(test *ManagedTest, target 
 	tr.mu.RLock()
 	current := tr.tests[test.ID] == test && test.Status == "STOPPING"
 	raw := test.continuityCheckpoint
+	beforeFallback := test.stopAtDurationAdjustFallback
+	beforeTriggered := test.stopAtTriggered
 	tr.mu.RUnlock()
 	if !current {
 		return errNotExecutionLeader
@@ -366,6 +397,7 @@ func (tr *TestRunner) persistRunAdoptionStoppedTarget(test *ManagedTest, target 
 	}
 	checkpoint.StoppedTargets = append(checkpoint.StoppedTargets, target)
 	slices.Sort(checkpoint.StoppedTargets)
+	applyStopAtContinuityFlags(&checkpoint, beforeFallback, beforeTriggered)
 	encoded, err := json.Marshal(checkpoint)
 	if err != nil {
 		return err
@@ -376,22 +408,46 @@ func (tr *TestRunner) persistRunAdoptionStoppedTarget(test *ManagedTest, target 
 	if !ok {
 		return errors.New("test store cannot persist force-stop proof")
 	}
+	unlockCAS := tr.lockContinuityCAS(test.ID)
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
 		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), tr.executionLeaseName(), owner)
 		return writeErr
 	}); err != nil {
+		unlockCAS()
 		return err
 	}
 	if result != storage.TestStatusTransitionUpdated {
+		unlockCAS()
 		return fmt.Errorf("force-stop proof write not applied: %s", result)
 	}
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if tr.tests[test.ID] != test || test.continuityCheckpoint != raw || test.Status != "STOPPING" {
+		tr.mu.Unlock()
+		unlockCAS()
 		return errors.New("adoption checkpoint changed while recording force-stop proof")
 	}
+	liveFallback := test.stopAtDurationAdjustFallback
+	liveTriggered := test.stopAtTriggered
 	setContinuityCheckpointLocked(test, string(encoded))
+	tr.bumpContinuityStateSeqLocked(test)
+	needsResync := false
+	if liveFallback != beforeFallback {
+		test.stopAtDurationAdjustFallback = liveFallback
+		needsResync = true
+	}
+	if liveTriggered != beforeTriggered {
+		test.stopAtTriggered = liveTriggered
+		needsResync = true
+	}
+	if needsResync {
+		test.stopAtContinuityDirty = true
+	}
+	tr.mu.Unlock()
+	unlockCAS()
+	if needsResync {
+		tr.syncStopAtContinuityState(test)
+	}
 	return nil
 }

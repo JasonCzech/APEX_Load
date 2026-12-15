@@ -6754,6 +6754,7 @@ export interface operations {
                 "started_at"?: (string) | null;
                 "started_by_display_name"?: string;
                 "started_by_subject"?: string;
+                "stop_at"?: (string) | null;
                 "stopped_by_display_name"?: string;
                 "stopped_by_subject"?: string;
                 "telemetry_acceptance_policy"?: ({
@@ -6972,6 +6973,7 @@ export interface operations {
                 "started_at"?: (string) | null;
                 "started_by_display_name"?: string;
                 "started_by_subject"?: string;
+                "stop_at"?: (string) | null;
                 "stopped_by_display_name"?: string;
                 "stopped_by_subject"?: string;
                 "telemetry_acceptance_policy"?: ({
@@ -47852,6 +47854,7 @@ export interface operations {
             "override_script_shakeout_failure"?: boolean;
             "preparation_id"?: string;
           }) | null;
+          "stop_at"?: (string) | null;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
           "termination_mode"?: string;
@@ -48441,6 +48444,7 @@ export interface operations {
             "script_id"?: string;
             "script_shakeout"?: boolean;
             "start_delay"?: string;
+            "stop_at"?: (string) | null;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
             "termination_mode"?: string;
@@ -51367,6 +51371,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -58724,6 +58729,7 @@ export interface operations {
           "script_id"?: string;
           "script_shakeout"?: boolean;
           "start_delay"?: string;
+          "stop_at"?: (string) | null;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
           "termination_mode"?: string;
@@ -65994,6 +66000,7 @@ export interface operations {
             "started_by_display_name"?: string;
             "started_by_subject"?: string;
             "status": string;
+            "stop_at"?: (string) | null;
             "stopped_by_display_name"?: string;
             "stopped_by_subject"?: string;
             "telemetry_acceptance_policy_id"?: string;
@@ -75411,6 +75418,7 @@ export interface operations {
           "script_id"?: string;
           "script_shakeout"?: boolean;
           "start_delay"?: string;
+          "stop_at"?: (string) | null;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
           "termination_mode"?: string;
@@ -97959,6 +97967,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -100881,6 +100890,7 @@ export interface operations {
               "started_at"?: (string) | null;
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy"?: ({
@@ -102201,6 +102211,7 @@ export interface operations {
               "started_at"?: (string) | null;
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy"?: ({
@@ -108747,6 +108758,7 @@ export interface operations {
                 "started_at"?: (string) | null;
                 "started_by_display_name"?: string;
                 "started_by_subject"?: string;
+                "stop_at"?: (string) | null;
                 "stopped_by_display_name"?: string;
                 "stopped_by_subject"?: string;
                 "telemetry_acceptance_policy"?: ({
@@ -109357,6 +109369,7 @@ export interface operations {
                 "started_at"?: (string) | null;
                 "started_by_display_name"?: string;
                 "started_by_subject"?: string;
+                "stop_at"?: (string) | null;
                 "stopped_by_display_name"?: string;
                 "stopped_by_subject"?: string;
                 "telemetry_acceptance_policy"?: ({
@@ -126458,6 +126471,7 @@ export interface operations {
             "started_by_display_name"?: string;
             "started_by_subject"?: string;
             "status": string;
+            "stop_at"?: (string) | null;
             "stopped_by_display_name"?: string;
             "stopped_by_subject"?: string;
             "telemetry_acceptance_policy_id"?: string;
@@ -129762,6 +129776,7 @@ export interface operations {
               "started_at"?: (string) | null;
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
             };
@@ -136474,6 +136489,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -139222,6 +139238,7 @@ export interface operations {
                   "started_by_display_name"?: string;
                   "started_by_subject"?: string;
                   "status": string;
+                  "stop_at"?: (string) | null;
                   "stopped_by_display_name"?: string;
                   "stopped_by_subject"?: string;
                   "telemetry_acceptance_policy_id"?: string;
@@ -159935,6 +159952,7 @@ export interface operations {
             "started_by_display_name"?: string;
             "started_by_subject"?: string;
             "status": string;
+            "stop_at"?: (string) | null;
             "stopped_by_display_name"?: string;
             "stopped_by_subject"?: string;
             "telemetry_acceptance_policy_id"?: string;
@@ -161034,6 +161052,7 @@ export interface operations {
           "script_id"?: string;
           "script_shakeout"?: boolean;
           "start_delay"?: string;
+          "stop_at"?: (string) | null;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
           "termination_mode"?: string;
@@ -179012,6 +179031,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -181987,6 +182007,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -184962,6 +184983,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -187937,6 +187959,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -190912,6 +190935,7 @@ export interface operations {
               "started_by_display_name"?: string;
               "started_by_subject"?: string;
               "status": string;
+              "stop_at"?: (string) | null;
               "stopped_by_display_name"?: string;
               "stopped_by_subject"?: string;
               "telemetry_acceptance_policy_id"?: string;
@@ -201386,6 +201410,7 @@ export interface operations {
             "started_by_display_name"?: string;
             "started_by_subject"?: string;
             "status": string;
+            "stop_at"?: (string) | null;
             "stopped_by_display_name"?: string;
             "stopped_by_subject"?: string;
             "telemetry_acceptance_policy_id"?: string;
@@ -243189,6 +243214,7 @@ export interface operations {
             "started_by_display_name"?: string;
             "started_by_subject"?: string;
             "status": string;
+            "stop_at"?: (string) | null;
             "stopped_by_display_name"?: string;
             "stopped_by_subject"?: string;
             "telemetry_acceptance_policy_id"?: string;

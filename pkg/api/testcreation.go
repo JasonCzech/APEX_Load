@@ -355,6 +355,7 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		DurationStr:                  test.DurationStr,
 		CreatedAt:                    test.CreatedAt,
 		ScheduledStartAt:             cloneTimePtr(test.ScheduledStartAt),
+		StopAt:                       cloneTimePtr(test.StopAt),
 		TimeslotID:                   cloneStringPtr(test.TimeslotID),
 		PendingSince:                 cloneTimePtr(test.PendingSince),
 		StartedAt:                    cloneTimePtr(test.StartedAt),
@@ -432,6 +433,7 @@ type managedTestBuildTestFence struct {
 	Duration              int64                        `json:"duration"`
 	CreatedAt             managedTestBuildTimeFence    `json:"created_at"`
 	ScheduledStartAt      managedTestBuildTimeFence    `json:"scheduled_start_at"`
+	StopAt                managedTestBuildTimeFence    `json:"stop_at"`
 	PendingSince          managedTestBuildTimeFence    `json:"pending_since"`
 	StartedAt             managedTestBuildTimeFence    `json:"started_at"`
 	PausedAt              managedTestBuildTimeFence    `json:"paused_at"`
@@ -495,6 +497,7 @@ func managedTestBuildTestFingerprint(test *ManagedTest) managedTestBuildTestFenc
 		Duration:              int64(test.Duration),
 		CreatedAt:             managedTestBuildTimeFingerprint(&test.CreatedAt),
 		ScheduledStartAt:      managedTestBuildTimeFingerprint(test.ScheduledStartAt),
+		StopAt:                managedTestBuildTimeFingerprint(test.StopAt),
 		PendingSince:          managedTestBuildTimeFingerprint(test.PendingSince),
 		StartedAt:             managedTestBuildTimeFingerprint(test.StartedAt),
 		PausedAt:              managedTestBuildTimeFingerprint(test.PausedAt),
@@ -1028,6 +1031,7 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 		status = "SCHEDULED"
 	}
 	req.deferRunRefKey = true
+	req.buildReferenceAt = now
 	test, buildSnapshot, buildRevision, err := tr.buildManagedTestFromSnapshot(req, id, status)
 	if err != nil {
 		return nil, err
@@ -1464,7 +1468,13 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		}
 		// Scenario data bindings are retired: a run's bindings come from its
 		// scripts, its plan entry and its own request, never the scenario.
-		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
+		var fallbackScenarioDuration string
+		if req.ScenarioID != "" {
+			if scen := tr.scenarios[req.ScenarioID]; scen != nil {
+				fallbackScenarioDuration = scen.Duration
+			}
+		}
+		req = createTestRequestFromScenarioRevisionWithDurationFallback(req, nil, revisionSource, fallbackScenarioDuration)
 		if req.runtimeSecretReconcileErr != nil {
 			return nil, req.runtimeSecretReconcileErr
 		}
@@ -1552,12 +1562,31 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	}
 	req.Assignment = resolvedAssignment
 
-	dur, err := parseTerminationDuration(req.Duration, req.TerminationMode)
-	if err != nil {
-		return nil, fmt.Errorf("invalid duration: %w", err)
+	buildNow := req.buildReferenceAt
+	if buildNow.IsZero() {
+		buildNow = time.Now()
 	}
-	if dur <= 0 && req.TerminationMode != dsl.TerminationIterations {
-		return nil, fmt.Errorf("duration must be greater than zero")
+	buildNow = atMicrosecond(buildNow.UTC())
+	stopAtAnchorStart := buildNow
+	if req.StopAt != nil {
+		normalizedStopAt := atMicrosecond(req.StopAt.UTC())
+		req.StopAt = &normalizedStopAt
+		if req.ScheduledStartAt != nil && !req.ScheduledStartAt.IsZero() && (status == "DRAFT" || status == "RESERVED" || status == "SCHEDULED" || req.ScheduledStartAt.After(buildNow)) {
+			stopAtAnchorStart = atMicrosecond(req.ScheduledStartAt.UTC())
+		}
+	}
+
+	var dur time.Duration
+	if req.StopAt == nil {
+		dur, err = parseTerminationDuration(req.Duration, req.TerminationMode)
+		if err != nil {
+			return nil, fmt.Errorf("invalid duration: %w", err)
+		}
+		if dur <= 0 && req.TerminationMode != dsl.TerminationIterations {
+			return nil, fmt.Errorf("duration must be greater than zero")
+		}
+	} else if dsl.CanonicalTerminationMode(req.TerminationMode) != dsl.TerminationDuration && dsl.CanonicalTerminationMode(req.TerminationMode) != dsl.TerminationIterations {
+		return nil, fmt.Errorf("invalid duration: termination_mode must be duration or iterations")
 	}
 
 	scenarioMode, err := validateScenarioRequestWithRevisionSource(req, revisionSource)
@@ -1572,7 +1601,24 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err != nil {
 		return nil, err
 	}
-	if err := validateTrafficProfile(req.TrafficProfile, groups, req.Duration, scenarioMode, req.GoalConfig); err != nil {
+	if req.StopAt != nil {
+		activeDur, _, stopErr := resolveCreateStopAtActiveDuration(*req.StopAt, stopAtAnchorStart, req.TerminationMode, req.StartDelay, req.ResourceBaseline, groups, req.TrafficProfile)
+		if stopErr != nil {
+			return nil, stopErr
+		}
+		if dsl.CanonicalTerminationMode(req.TerminationMode) == dsl.TerminationIterations {
+			dur = 0
+			req.Duration = ""
+		} else {
+			dur = activeDur
+			req.Duration = activeDur.String()
+		}
+	}
+	trafficProfileValidationDuration := req.Duration
+	if req.StopAt != nil && req.TrafficProfile != nil && strings.TrimSpace(req.TrafficProfile.TargetDuration) != "" {
+		trafficProfileValidationDuration = req.TrafficProfile.TargetDuration
+	}
+	if err := validateTrafficProfile(req.TrafficProfile, groups, trafficProfileValidationDuration, scenarioMode, req.GoalConfig); err != nil {
 		return nil, err
 	}
 	// The live tables the groups' scripts declare join the run's bindings
@@ -1818,7 +1864,11 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		capacityVUsers = totalVUsers
 	}
 	capacityVUsers = saturatingAddNonNegative(capacityVUsers, recoverySpareVUsers(&ManagedTest{Assignment: req.Assignment}))
-	if err := enforceTestQuotaWithProjectQuota(projectQuota, capacityVUsers, dur, status); err != nil {
+	quotaDuration := dur
+	if req.StopAt != nil && dsl.CanonicalTerminationMode(req.TerminationMode) == dsl.TerminationIterations {
+		quotaDuration = req.StopAt.Sub(stopAtAnchorStart)
+	}
+	if err := enforceTestQuotaWithProjectQuota(projectQuota, capacityVUsers, quotaDuration, status); err != nil {
 		return nil, err
 	}
 	totalVUsers = applyTrafficProfileInitialTargets(req.TrafficProfile, testGroups, engineGroups)
@@ -1894,6 +1944,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		CreatedBySubject:             creationActor.Subject,
 		CreatedByDisplayName:         creationActor.DisplayName,
 		ScheduledStartAt:             cloneTimePtr(req.ScheduledStartAt),
+		StopAt:                       cloneTimePtr(req.StopAt),
 		placementState:               "unbound",
 		groupSpecs:                   engineGroups,
 		pinnedSecrets:                &runPinnedSecretState{},
@@ -2404,15 +2455,33 @@ func createTestRequestFromScenario(req CreateTestRequest, scenario *StoredScenar
 	return createTestRequestFromScenarioRevision(req, scenario, nil)
 }
 
-// createTestRequestFromScenarioRevision derives a create request from either a
-// stored scenario or an immutable queued-run snapshot. A revision source takes
-// precedence for every value that was already materialized on that run,
-// especially masked runtime credentials; the live scenario remains a fallback
-// only for ordinary scenario creates.
 func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *StoredScenario, revisionSource *ManagedTest) CreateTestRequest {
+	return createTestRequestFromScenarioRevisionWithDurationFallback(req, scenario, revisionSource, "")
+}
+
+// createTestRequestFromScenarioRevisionWithDurationFallback derives a create
+// request from either a stored scenario or an immutable queued-run snapshot. A
+// revision source takes precedence for every value that was already
+// materialized on that run, especially masked runtime credentials; the live
+// scenario remains a fallback only for ordinary scenario creates.
+func createTestRequestFromScenarioRevisionWithDurationFallback(req CreateTestRequest, scenario *StoredScenario, revisionSource *ManagedTest, fallbackScenarioDuration string) CreateTestRequest {
 	if revisionSource != nil {
 		req.Name = firstNonEmpty(req.Name, revisionSource.Name)
 		req.TerminationMode = firstNonEmpty(req.TerminationMode, revisionSource.TerminationMode)
+		// Like scheduled_start_at, stop_at is a one-time wall-clock deadline for
+		// that specific execution and must not be silently inherited onto revised
+		// copies (where a past deadline or an iterations revision would fail).
+		if strings.TrimSpace(req.Duration) == "" && req.StopAt == nil && revisionSource.StopAt != nil {
+			if revisionSource.TrafficProfile != nil && strings.TrimSpace(revisionSource.TrafficProfile.TargetDuration) != "" {
+				req.Duration = revisionSource.TrafficProfile.TargetDuration
+			} else if dsl.CanonicalTerminationMode(req.TerminationMode) != dsl.TerminationIterations {
+				if scenDur := strings.TrimSpace(fallbackScenarioDuration); scenDur != "" {
+					req.Duration = scenDur
+				} else if scenario != nil && strings.TrimSpace(scenario.Duration) != "" {
+					req.Duration = scenario.Duration
+				}
+			}
+		}
 		req.Duration = firstNonEmpty(req.Duration, revisionSource.DurationStr)
 		req.ScenarioMode = firstNonEmpty(req.ScenarioMode, revisionSource.ScenarioMode)
 		if !req.scriptShakeoutProvided && !req.ScriptShakeout {

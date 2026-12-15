@@ -229,7 +229,7 @@ func scanProjectRow(row scriptRowScanner) (*Project, error) {
 var testRowColumnNames = []string{
 	"id", "ref_key", "materialization_key", "name", "status", "application_id", "release_id", "scenario_id", "project_id", "folder_id",
 	"scenario_mode", "termination_mode", "shakeout_enabled", "resource_baseline_enabled", "start_delay", "assignment_json",
-	"total_vusers", "duration_ns", "start_time", "scheduled_start_at", "started_at", "pending_since", "paused_at", "cumulative_pause_ns",
+	"total_vusers", "duration_ns", "start_time", "scheduled_start_at", "stop_at", "started_at", "pending_since", "paused_at", "cumulative_pause_ns",
 	"capacity_window_start_at", "capacity_window_end_at", "baseline_pinned", "baseline_pinned_at", "end_time", "error",
 	"created_by_subject", "created_by_display_name", "started_by_subject", "started_by_display_name", "stopped_by_subject", "stopped_by_display_name",
 	"groups_json", "data_pools_json", "runtime_settings_json", "goal_config_json", "traffic_profile_json", "elk_capture_json",

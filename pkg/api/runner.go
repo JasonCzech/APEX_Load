@@ -696,6 +696,10 @@ type TestRunner struct {
 	phaseLogs sync.Map
 	// businessKeys caches each project's business-key digester.
 	businessKeys sync.Map
+	// continuityCASMu and continuityCASGates serialize per-run off-lock continuity
+	// checkpoint CAS + in-memory application outside tr.mu.
+	continuityCASMu    sync.Mutex
+	continuityCASGates map[string]*archiveCommitGate
 }
 
 type archiveCommitGate struct {
@@ -703,28 +707,72 @@ type archiveCommitGate struct {
 	refs int
 }
 
-func (tr *TestRunner) lockArchiveCommitFence(testID string) func() {
-	tr.archiveCommitMu.Lock()
-	if tr.archiveCommitGates == nil {
-		tr.archiveCommitGates = make(map[string]*archiveCommitGate)
+func lockRefCountedGate(mu *sync.Mutex, gates *map[string]*archiveCommitGate, key string) func() {
+	mu.Lock()
+	if *gates == nil {
+		*gates = make(map[string]*archiveCommitGate)
 	}
-	gate := tr.archiveCommitGates[testID]
+	gate := (*gates)[key]
 	if gate == nil {
 		gate = &archiveCommitGate{}
-		tr.archiveCommitGates[testID] = gate
+		(*gates)[key] = gate
 	}
 	gate.refs++
-	tr.archiveCommitMu.Unlock()
+	mu.Unlock()
 
 	gate.mu.Lock()
 	return func() {
 		gate.mu.Unlock()
-		tr.archiveCommitMu.Lock()
+		mu.Lock()
 		gate.refs--
-		if gate.refs == 0 && tr.archiveCommitGates[testID] == gate {
-			delete(tr.archiveCommitGates, testID)
+		if gate.refs == 0 && (*gates)[key] == gate {
+			delete(*gates, key)
 		}
-		tr.archiveCommitMu.Unlock()
+		mu.Unlock()
+	}
+}
+
+func (tr *TestRunner) lockArchiveCommitFence(testID string) func() {
+	return lockRefCountedGate(&tr.archiveCommitMu, &tr.archiveCommitGates, testID)
+}
+
+func (tr *TestRunner) lockContinuityCAS(testID string) func() {
+	if tr == nil {
+		return func() {}
+	}
+	return lockRefCountedGate(&tr.continuityCASMu, &tr.continuityCASGates, testID)
+}
+
+func (tr *TestRunner) bumpContinuityStateSeqLocked(test *ManagedTest) {
+	if tr == nil || test == nil {
+		return
+	}
+	test.continuityStateSeq = tr.grantStateSeq.Add(1)
+}
+
+func (tr *TestRunner) setStopAtTriggeredLocked(test *ManagedTest, triggered bool) {
+	if test == nil || test.stopAtTriggered == triggered {
+		return
+	}
+	test.stopAtTriggered = triggered
+	if tr != nil {
+		tr.bumpContinuityStateSeqLocked(test)
+		if tr.durableExecutionFence && tr.leadership != nil && strings.TrimSpace(test.continuityCheckpoint) != "" {
+			test.stopAtContinuityDirty = true
+		}
+	}
+}
+
+func (tr *TestRunner) markStopAtDurationAdjustFallbackLocked(test *ManagedTest) {
+	if test == nil || test.stopAtDurationAdjustFallback {
+		return
+	}
+	test.stopAtDurationAdjustFallback = true
+	if tr != nil {
+		tr.bumpContinuityStateSeqLocked(test)
+		if tr.durableExecutionFence && tr.leadership != nil && strings.TrimSpace(test.continuityCheckpoint) != "" {
+			test.stopAtContinuityDirty = true
+		}
 	}
 }
 
@@ -808,22 +856,29 @@ type ManagedTest struct {
 	elkArtifacts                      *runArtifacts
 	DynatraceCapture                  *DynatraceCaptureConfig `json:"dynatrace_capture,omitempty"`
 	dynatraceArtifacts                *runArtifacts
-	clockObservations                 *clockObservationLog                     // measured source clocks; created on first observation
-	telemetrySources                  *telemetrySourceLedger                   // source-epoch publication coverage; created on first publication
-	telemetryStages                   *telemetryStageRecorder                  // per-stage latency distributions; created on first sample
-	telemetryResourceSamples          []TelemetryResourceSample                // bounded controller/generator resource samples (TEL-B1)
-	telemetryResourceSamplesTruncated bool                                     // true when older telemetry resource samples were evicted
-	historyTrimmed                    int64                                    // history points dropped by the in-memory bounds
-	clockCalibrations                 *clockCalibrations                       // current generator clock offsets; created on first probe
-	browserClockTracker               *browserClockTracker                     // controller-bracketed generator monotonic readings for distributed browser proof
-	liveBrowserIntelligence           *liveBrowserIntelligenceState            // non-verdict live browser intelligence state while active/finalizing
-	provisionalBrowserIntelligence    *ProvisionalBrowserIntelligenceSnapshot  // latest provisional browser intelligence snapshot
-	TotalVUsers                       int                                      `json:"total_vusers"`
-	GeneratorShards                   []GeneratorShardSummary                  `json:"generator_shards,omitempty"`
-	Duration                          time.Duration                            `json:"duration_ns"`
-	DurationStr                       string                                   `json:"duration"`
-	CreatedAt                         time.Time                                `json:"created_at"`
-	ScheduledStartAt                  *time.Time                               `json:"scheduled_start_at,omitempty"`
+	clockObservations                 *clockObservationLog                    // measured source clocks; created on first observation
+	telemetrySources                  *telemetrySourceLedger                  // source-epoch publication coverage; created on first publication
+	telemetryStages                   *telemetryStageRecorder                 // per-stage latency distributions; created on first sample
+	telemetryResourceSamples          []TelemetryResourceSample               // bounded controller/generator resource samples (TEL-B1)
+	telemetryResourceSamplesTruncated bool                                    // true when older telemetry resource samples were evicted
+	historyTrimmed                    int64                                   // history points dropped by the in-memory bounds
+	clockCalibrations                 *clockCalibrations                      // current generator clock offsets; created on first probe
+	browserClockTracker               *browserClockTracker                    // controller-bracketed generator monotonic readings for distributed browser proof
+	liveBrowserIntelligence           *liveBrowserIntelligenceState           // non-verdict live browser intelligence state while active/finalizing
+	provisionalBrowserIntelligence    *ProvisionalBrowserIntelligenceSnapshot // latest provisional browser intelligence snapshot
+	TotalVUsers                       int                                     `json:"total_vusers"`
+	GeneratorShards                   []GeneratorShardSummary                 `json:"generator_shards,omitempty"`
+	Duration                          time.Duration                           `json:"duration_ns"`
+	DurationStr                       string                                  `json:"duration"`
+	CreatedAt                         time.Time                               `json:"created_at"`
+	ScheduledStartAt                  *time.Time                              `json:"scheduled_start_at,omitempty"`
+	StopAt                            *time.Time                              `json:"stop_at,omitempty"`
+	stopAtMinAnchorAt                 time.Time
+	stopAtDurationAdjustFallback      bool
+	stopAtTriggered                   bool
+	stopAtContinuityDirty             bool
+	continuityStateSeq                uint64
+	evacuationActive                  int
 	TimeslotID                        *string                                  `json:"timeslot_id,omitempty"`
 	PendingSince                      *time.Time                               `json:"pending_since,omitempty"`
 	priorPendingSince                 *time.Time                               `json:"-"`
@@ -3287,6 +3342,9 @@ type CreateTestRequest struct {
 	ProjectID            string     `json:"project_id,omitempty"`
 	FolderID             *string    `json:"folder_id,omitempty"`
 	ScheduledStartAt     *time.Time `json:"scheduled_start_at,omitempty"`
+	// StopAt sets an optional wall-clock deadline by which active load, ramp-down,
+	// and any post-run resource baseline window must vacate.
+	StopAt *time.Time `json:"stop_at,omitempty"`
 	// TimeslotID, when set, binds the run to an approved capacity timeslot as part
 	// of creation; if the timeslot can't be bound the create fails (strict).
 	TimeslotID       *string                      `json:"timeslot_id,omitempty"`
@@ -3374,6 +3432,7 @@ type CreateTestRequest struct {
 	projectQuotaEvidence     projectQuotaEvidence
 	releaseContextEvidence   createTestReleaseEvidence
 	deferRunRefKey           bool
+	buildReferenceAt         time.Time
 }
 
 type CreateScenarioRequest struct {

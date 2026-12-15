@@ -1283,10 +1283,27 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		adoptionGrace = tr.runAdoptionGrace(test)
 	}
 	test.executionGeneration = executionGeneration
+	tr.setStopAtTriggeredLocked(test, false)
+	test.stopAtDurationAdjustFallback = false
+	test.stopAtContinuityDirty = false
 	if b.requireRunSupervision {
 		test.remoteRunSupervisionToken = runSupervisionToken
 	}
 	clearDistributedRunSecretSnapshotsLocked(test)
+	if test.StopAt != nil && !test.StopAt.IsZero() {
+		if snap, stopErr := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC())); stopErr != nil {
+			tr.mu.Unlock()
+			tr.failTestBeforeRunAndLog(test, stopErr.Error())
+			return
+		} else if snap.applied && test.Duration != snap.duration {
+			if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
+				restoreManagedTestDurationSnapshotLocked(test, snap)
+				tr.mu.Unlock()
+				tr.failTestBeforeRunAndLog(test, fmt.Sprintf("persist stop_at duration before provenance capture: %v", saveErr))
+				return
+			}
+		}
+	}
 	tr.mu.Unlock()
 
 	// Capture and persist the immutable configuration before any generator work
@@ -1575,6 +1592,22 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		return
 	}
 	configurePodLoads(podSettings, loadByTarget)
+	tr.mu.Lock()
+	if test.StopAt != nil && !test.StopAt.IsZero() {
+		if snap, stopErr := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC())); stopErr != nil {
+			tr.mu.Unlock()
+			failStartup(stopErr.Error())
+			return
+		} else if snap.applied && test.Duration != snap.duration {
+			if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
+				restoreManagedTestDurationSnapshotLocked(test, snap)
+				tr.mu.Unlock()
+				failStartup(fmt.Sprintf("persist stop_at duration before assignment: %v", saveErr))
+				return
+			}
+		}
+	}
+	tr.mu.Unlock()
 	reservationGroups, err := runtimeReservationGroups(test, podSettings.CapacityPlanning.PodReservationsEnabled)
 	if err != nil {
 		cleanup(false)
@@ -2069,6 +2102,15 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 		return
 	}
+	tr.mu.RLock()
+	commitStopAtErr := stopAtStartWindowError(test, commitStartAt)
+	tr.mu.RUnlock()
+	if commitStopAtErr != nil {
+		if terminalErr := b.failClosedDistributedCommit(tr, test, commitStopAtErr.Error()); terminalErr != nil {
+			slog.Error("distributed stop_at expiry teardown remains retryable", "test_id", test.ID, "error", terminalErr)
+		}
+		return
+	}
 	if err := b.commitDistributedWork(executionCtx, test.ID, executionGeneration, commitStartAt, assignedClients, runSupervisionToken[:]); err != nil {
 		message := fmt.Sprintf("commit distributed work: %v", err)
 		if terminalErr := b.failClosedDistributedCommit(tr, test, message); terminalErr != nil {
@@ -2078,6 +2120,47 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	}
 	test.harvestClientBrowserClockBrackets(assignedClients)
 	activate()
+	tr.mu.Lock()
+	var (
+		asyncDistributedStopAtDur     time.Duration
+		asyncDistributedStopAtReadyAt time.Time
+	)
+	if test.StopAt != nil && !test.StopAt.IsZero() && dsl.CanonicalTerminationMode(test.TerminationMode) != dsl.TerminationIterations {
+		if snap, stopErr := recomputeManagedTestDurationForStopAtLocked(test, commitStartAt); stopErr != nil {
+			tr.markStopAtDurationAdjustFallbackLocked(test)
+		} else if snap.applied && test.Duration != snap.duration {
+			if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
+				restoreManagedTestDurationSnapshotLocked(test, snap)
+				tr.markStopAtDurationAdjustFallbackLocked(test)
+				slog.Warn("persist committed stop_at duration failed; falling back to deadline cutoff", "test_id", test.ID, "error", saveErr)
+			} else {
+				loadCutoff, hasCutoff := testStopAtLoadCutoff(test)
+				readyAt := commitStartAt.Add(preBaseline).Add(250 * time.Millisecond)
+				if sourcePlan != nil || stopAtHasFixedDurationGroup(test) || (hasCutoff && !readyAt.Before(loadCutoff)) {
+					tr.markStopAtDurationAdjustFallbackLocked(test)
+				} else {
+					asyncDistributedStopAtDur = test.Duration
+					asyncDistributedStopAtReadyAt = readyAt
+				}
+			}
+		}
+	}
+	fallbackImmediately := test.stopAtDurationAdjustFallback
+	syncGen := test.executionGeneration
+	tr.mu.Unlock()
+	if fallbackImmediately {
+		tr.syncStopAtContinuityState(test)
+	}
+	if asyncDistributedStopAtDur > 0 {
+		go func(readyAt time.Time, gen uint64) {
+			if !waitForWallClockDeadline(remoteLifecycleCtx, readyAt) {
+				return
+			}
+			tr.syncInitialStopAtDuration(remoteLifecycleCtx, test, gen, true, func(dur time.Duration) error {
+				return b.AdjustDuration(tr, test, dur)
+			})
+		}(asyncDistributedStopAtReadyAt, syncGen)
+	}
 	tr.retainRunRendezvousUntil(remoteLifecycleCtx, test.ID, rendezvousTerm)
 	rendezvousTransferred = true
 	go b.observeGeneratorClocks(remoteLifecycleCtx, tr, test)
@@ -2674,6 +2757,7 @@ func (b *distributedExecutionBackend) stopTestContext(parent context.Context, tr
 	}
 	tr.mu.RLock()
 	clientsByTarget, single, remoteTarget := cloneClientMap(test.remoteClientsByTarget), test.remoteClient, test.remoteTarget
+	remoteStates := cloneStringMap(test.remoteTargetStates)
 	status := test.Status
 	executionGeneration := test.executionGeneration
 	executionCtx := test.executionCtx
@@ -2710,6 +2794,7 @@ func (b *distributedExecutionBackend) stopTestContext(parent context.Context, tr
 				}
 				tr.mu.RLock()
 				clientsByTarget = cloneClientMap(test.remoteClientsByTarget)
+				remoteStates = cloneStringMap(test.remoteTargetStates)
 				single = test.remoteClient
 				remoteTarget = strings.TrimSpace(test.remoteTarget)
 				executionGeneration = test.executionGeneration
@@ -2736,7 +2821,14 @@ func (b *distributedExecutionBackend) stopTestContext(parent context.Context, tr
 			}
 		}
 	}
-	targets := orderedGeneratorTargets(clients, b.configuredTargets())
+	activeClients := make(map[string]generatorClient, len(clients))
+	for target, client := range clients {
+		if remoteTargetStateDone(remoteStates[target]) {
+			continue
+		}
+		activeClients[target] = client
+	}
+	targets := orderedGeneratorTargets(activeClients, b.configuredTargets())
 	type stopResult struct {
 		target    string
 		attempted bool
@@ -3240,6 +3332,9 @@ func (b *distributedExecutionBackend) AdjustDuration(tr *TestRunner, test *Manag
 		return err
 	}
 	targets := orderedGeneratorTargets(clients, b.configuredTargets())
+	tr.mu.RLock()
+	targets = activePauseTargetsLocked(test, targets)
+	tr.mu.RUnlock()
 	attempted := make([]string, 0, len(targets))
 	for _, target := range targets {
 		attempted = append(attempted, target)

@@ -109,7 +109,7 @@ func (s *Server) activitySnapshot(kind, id string) (activitySnapshot, bool) {
 	for key, value := range fields {
 		if kind == "test" {
 			switch key {
-			case "name", "project_id", "folder_id", "application_id", "release_id", "scenario_id", "status", "groups", "duration", "runtime_settings", "goal_config", "data_pools", "scenario_mode", "termination_mode", "shakeout_enabled", "resource_baseline_enabled", "start_delay", "scheduled_start_at", "baseline_pinned", "baseline_pinned_at", "elk_capture", "dynatrace_capture":
+			case "name", "project_id", "folder_id", "application_id", "release_id", "scenario_id", "status", "groups", "duration", "runtime_settings", "goal_config", "data_pools", "scenario_mode", "termination_mode", "shakeout_enabled", "resource_baseline_enabled", "start_delay", "scheduled_start_at", "stop_at", "baseline_pinned", "baseline_pinned_at", "elk_capture", "dynatrace_capture":
 			default:
 				continue
 			}

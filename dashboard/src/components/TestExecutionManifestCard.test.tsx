@@ -283,6 +283,13 @@ describe('TestExecutionManifestCard', () => {
     expect(onReload).toHaveBeenCalledOnce()
   })
 
+  it.each([false, true])('renders stop_at in Run identity when set (compact: %s)', async compact => {
+    const manifest = makeManifest()
+    manifest.identity.stop_at = '2026-06-07T14:30:00Z'
+    await renderCard(manifest, { compact })
+    expect(container.textContent).toContain('Stop time')
+  })
+
   async function renderCard(
     manifest: TestRunManifest | null,
     options: { error?: string; loading?: boolean; compact?: boolean; onReload?: () => Promise<void> } = {},

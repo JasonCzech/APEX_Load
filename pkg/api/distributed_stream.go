@@ -633,6 +633,16 @@ func (b *distributedExecutionBackend) startDistributedStopFinalizer(tr *TestRunn
 	}
 	test.remoteStopFinalizerRunning = true
 	lifecycleCtx := test.remoteLifecycleCtx
+	var stopAtExtraGrace time.Duration
+	if test.stopAtTriggered {
+		_, postOverhead := stopAtOverheadWindows(test.StartDelay, test.ResourceBaseline, test.Groups)
+		stopAtExtraGrace = postOverhead
+		if test.StopAt != nil && !test.StopAt.IsZero() {
+			if untilStop := time.Until(atMicrosecond(test.StopAt.UTC())); untilStop > stopAtExtraGrace {
+				stopAtExtraGrace = untilStop
+			}
+		}
+	}
 	tr.mu.Unlock()
 	if lifecycleCtx == nil {
 		lifecycleCtx = context.Background()
@@ -641,6 +651,7 @@ func (b *distributedExecutionBackend) startDistributedStopFinalizer(tr *TestRunn
 	if grace <= 0 {
 		grace = max(2*b.timeout, 5*time.Second)
 	}
+	grace += stopAtExtraGrace
 	go func() {
 		timer := time.NewTimer(grace)
 		defer timer.Stop()
@@ -666,8 +677,29 @@ func (b *distributedExecutionBackend) startDistributedStopFinalizer(tr *TestRunn
 			}
 
 			clients, err := b.resolveClientsLocked(tr, test)
+			allAlreadyCompletedStopAt := false
 			if err == nil {
-				err = b.forceStopDistributedTargets(lifecycleCtx, test.ID, executionGeneration, clients, runSupervisionTokenForTest(tr, test))
+				activeClients := make(map[string]generatorClient, len(clients))
+				allCompleted := len(clients) > 0
+				tr.mu.RLock()
+				for target, client := range clients {
+					state := test.remoteTargetStates[target]
+					if remoteTargetStateDone(state) {
+						if !strings.EqualFold(state, "COMPLETE") && !strings.EqualFold(state, "completed") && !remoteTargetStateIntentionallyRemoved(state) {
+							allCompleted = false
+						}
+						continue
+					}
+					allCompleted = false
+					activeClients[target] = client
+				}
+				allAlreadyCompletedStopAt = allCompleted && test.stopAtTriggered && test.StoppedBySubject == "" && test.autoStopTrigger == nil
+				tr.mu.RUnlock()
+				if len(clients) > 0 && len(activeClients) == 0 {
+					err = nil
+				} else {
+					err = b.forceStopDistributedTargets(lifecycleCtx, test.ID, executionGeneration, activeClients, runSupervisionTokenForTest(tr, test))
+				}
 			}
 			if err == nil {
 				tr.mu.Lock()
@@ -675,9 +707,14 @@ func (b *distributedExecutionBackend) startDistributedStopFinalizer(tr *TestRunn
 					tr.mu.Unlock()
 					return
 				}
+				finalStatus := "ABORTED"
+				if allAlreadyCompletedStopAt {
+					finalStatus = "COMPLETE"
+					test.remoteWorkloadCompleted = true
+				}
 				test.remoteFinalizing = true
 				tr.mu.Unlock()
-				b.completeDistributedTestRun(tr, test, "ABORTED", "")
+				b.completeDistributedTestRun(tr, test, finalStatus, "")
 				return
 			}
 			slog.Warn("forced distributed stop retry failed", "test_id", test.ID, "error", err)
@@ -2336,16 +2373,18 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 			test.remoteTargetStates[target] = "COMPLETE"
 			allComplete := true
 			for remoteTarget := range test.remoteClientsByTarget {
-				if test.remoteTargetStates[remoteTarget] != "COMPLETE" {
+				state := test.remoteTargetStates[remoteTarget]
+				if !strings.EqualFold(state, "COMPLETE") && !strings.EqualFold(state, "completed") && !remoteTargetStateIntentionallyRemoved(state) {
 					allComplete = false
 					break
 				}
 			}
 			if len(test.remoteClientsByTarget) == 0 {
-				allComplete = test.remoteTargetStates[target] == "COMPLETE"
+				state := test.remoteTargetStates[target]
+				allComplete = strings.EqualFold(state, "COMPLETE") || strings.EqualFold(state, "completed")
 			}
 			if allComplete {
-				if test.Status == "STOPPING" {
+				if test.Status == "STOPPING" && (!test.stopAtTriggered || test.StoppedBySubject != "" || test.autoStopTrigger != nil) {
 					finalStatus = "ABORTED"
 				} else {
 					finalStatus = "COMPLETE"

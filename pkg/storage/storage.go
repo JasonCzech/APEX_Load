@@ -1499,6 +1499,7 @@ type TestRecord struct {
 	Duration             int64      `json:"duration_ns"`
 	StartTime            time.Time  `json:"start_time"`
 	ScheduledStartAt     *time.Time `json:"scheduled_start_at,omitempty"`
+	StopAt               *time.Time `json:"stop_at,omitempty"`
 	StartedAt            *time.Time `json:"started_at,omitempty"`
 	PendingSince         *time.Time `json:"pending_since,omitempty"`
 	PausedAt             *time.Time `json:"paused_at,omitempty"`

@@ -307,6 +307,7 @@ type RunArchiveProvenance struct {
 	RequestedAt               time.Time                           `json:"requested_at,omitempty"`
 	StartedAt                 *time.Time                          `json:"started_at,omitempty"`
 	ScheduledStartAt          *time.Time                          `json:"scheduled_start_at,omitempty"`
+	StopAt                    *time.Time                          `json:"stop_at,omitempty"`
 	ScenarioMode              string                              `json:"scenario_mode,omitempty"`
 	ScriptShakeout            bool                                `json:"script_shakeout,omitempty"`
 	ResourceBaseline          bool                                `json:"resource_baseline,omitempty"`

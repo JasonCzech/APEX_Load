@@ -43,11 +43,13 @@ type runContinuityCheckpoint struct {
 	// RunSupervisionToken is the generator deadman token, wrapped by the
 	// controller key wrapper and bound (AAD) to this run and generation. The
 	// generator stores only its hash; presenting it proves run lineage.
-	RunSupervisionToken    keywrap.WrappedKey                 `json:"run_supervision_token"`
-	PinnedSecretCiphertext string                             `json:"pinned_secret_ciphertext,omitempty"`
-	PinnedSecretKey        *keywrap.WrappedKey                `json:"pinned_secret_key,omitempty"`
-	Shards                 map[string][]GeneratorShardSummary `json:"shards"`
-	CompletedTargets       []string                           `json:"completed_targets,omitempty"`
+	RunSupervisionToken          keywrap.WrappedKey                 `json:"run_supervision_token"`
+	PinnedSecretCiphertext       string                             `json:"pinned_secret_ciphertext,omitempty"`
+	PinnedSecretKey              *keywrap.WrappedKey                `json:"pinned_secret_key,omitempty"`
+	Shards                       map[string][]GeneratorShardSummary `json:"shards"`
+	CompletedTargets             []string                           `json:"completed_targets,omitempty"`
+	StopAtDurationAdjustFallback bool                               `json:"stop_at_duration_adjust_fallback,omitempty"`
+	StopAtTriggered              bool                               `json:"stop_at_triggered,omitempty"`
 	// StoppedTargets are successor-confirmed force-stop ACKs or retained
 	// terminal outcomes, durably recorded per target during failed adoption
 	// cleanup. They are proof only for a STOPPING run; an ordinary RUNNING
@@ -123,12 +125,28 @@ func setContinuityCheckpointLocked(test *ManagedTest, raw string) {
 	checkpoint, present, err := decodeRunContinuityCheckpoint(raw)
 	if err != nil || !present {
 		var guard runEvacuationCheckpoint
-		if json.Unmarshal([]byte(raw), &guard) == nil && (guard.Version == 2 || supportedRunEvacuationCheckpointVersion(guard.Version)) && len(guard.Prior.Failovers) >= len(test.continuityFailovers) {
-			test.continuityFailovers = append([]RunFailover(nil), guard.Prior.Failovers...)
+		if json.Unmarshal([]byte(raw), &guard) == nil && guard.Source != "" && (guard.Version == 2 || supportedRunEvacuationCheckpointVersion(guard.Version)) {
+			if len(guard.Prior.Failovers) >= len(test.continuityFailovers) {
+				test.continuityFailovers = append([]RunFailover(nil), guard.Prior.Failovers...)
+			}
+			active := &guard.Prior
+			if guard.RestartCheckpoint != nil {
+				active = guard.RestartCheckpoint
+			} else if guard.RollForwardCheckpoint != nil {
+				active = guard.RollForwardCheckpoint
+			}
+			test.stopAtDurationAdjustFallback = active.StopAtDurationAdjustFallback
+			test.stopAtTriggered = active.StopAtTriggered
+			test.stopAtContinuityDirty = false
+		} else if strings.TrimSpace(raw) == "" {
+			test.stopAtContinuityDirty = false
 		}
 		return
 	}
 	test.continuityArmedGeneration = checkpoint.ExecutionGeneration
+	test.stopAtDurationAdjustFallback = checkpoint.StopAtDurationAdjustFallback
+	test.stopAtTriggered = checkpoint.StopAtTriggered
+	test.stopAtContinuityDirty = false
 	if len(checkpoint.Failovers) >= len(test.continuityFailovers) {
 		test.continuityFailovers = append([]RunFailover(nil), checkpoint.Failovers...)
 	}
@@ -260,6 +278,8 @@ func (tr *TestRunner) writeRunContinuity(ctx context.Context, test *ManagedTest,
 	expected := test.continuityCheckpoint
 	failovers := append([]RunFailover(nil), test.continuityFailovers...)
 	completedTargets, archiveTargets := runtimeRetiredTargetsLocked(test)
+	stopAtFallback := test.stopAtDurationAdjustFallback
+	stopAtTriggered := test.stopAtTriggered
 	pinnedSecrets := test.pinnedSecrets.snapshot()
 	tr.mu.RUnlock()
 	if policy != failoverPolicyContinue {
@@ -310,6 +330,8 @@ func (tr *TestRunner) writeRunContinuity(ctx context.Context, test *ManagedTest,
 	if err != nil {
 		return err
 	}
+	checkpoint.StopAtDurationAdjustFallback = stopAtFallback
+	checkpoint.StopAtTriggered = stopAtTriggered
 	encoded, err := json.Marshal(checkpoint)
 	if err != nil {
 		return fmt.Errorf("encode checkpoint: %w", err)
@@ -317,24 +339,47 @@ func (tr *TestRunner) writeRunContinuity(ctx context.Context, test *ManagedTest,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	unlockCAS := tr.lockContinuityCAS(testID)
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
 		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(testID, expected, string(encoded), tr.executionLeaseName(), leaseOwnerID)
 		return writeErr
 	}); err != nil {
+		unlockCAS()
 		return fmt.Errorf("persist checkpoint: %w", err)
 	}
 	if result != storage.TestStatusTransitionUpdated {
+		unlockCAS()
 		return fmt.Errorf("checkpoint write was not applied: %s", result)
 	}
 	tr.mu.Lock()
 	if test.continuityCheckpoint != expected {
 		tr.mu.Unlock()
+		unlockCAS()
 		return errors.New("checkpoint changed during persistence")
 	}
+	liveFallback := test.stopAtDurationAdjustFallback
+	liveTriggered := test.stopAtTriggered
 	setContinuityCheckpointLocked(test, string(encoded))
+	tr.bumpContinuityStateSeqLocked(test)
+	needsResync := false
+	if liveFallback != stopAtFallback {
+		test.stopAtDurationAdjustFallback = liveFallback
+		needsResync = true
+	}
+	if liveTriggered != stopAtTriggered {
+		test.stopAtTriggered = liveTriggered
+		needsResync = true
+	}
+	if needsResync {
+		test.stopAtContinuityDirty = true
+	}
 	tr.mu.Unlock()
+	unlockCAS()
+	if needsResync {
+		tr.syncStopAtContinuityState(test)
+	}
 	slog.Info("run continuity armed", "test_id", testID, "execution_generation", generation, "adoption_implemented", runAdoptionImplemented)
 	return nil
 }
@@ -376,17 +421,19 @@ func (tr *TestRunner) sealRunContinuityCheckpoint(ctx context.Context, testID st
 		}
 	}
 	checkpoint := runContinuityCheckpoint{
-		Version:                runContinuityCheckpointVersion,
-		ExecutionGeneration:    generation,
-		ExecutionLeaseOwnerID:  leaseOwnerID,
-		RunSupervisionToken:    sealed,
-		PinnedSecretCiphertext: pinnedCiphertext,
-		PinnedSecretKey:        pinnedKey,
-		Shards:                 make(map[string][]GeneratorShardSummary, len(shards)),
-		ArmedAt:                time.Now().UTC(),
-		Failovers:              failovers,
-		CompletedTargets:       completedTargets,
-		ArchiveTargets:         archiveTargets,
+		Version:                      runContinuityCheckpointVersion,
+		ExecutionGeneration:          generation,
+		ExecutionLeaseOwnerID:        leaseOwnerID,
+		RunSupervisionToken:          sealed,
+		PinnedSecretCiphertext:       pinnedCiphertext,
+		PinnedSecretKey:              pinnedKey,
+		Shards:                       make(map[string][]GeneratorShardSummary, len(shards)),
+		ArmedAt:                      time.Now().UTC(),
+		Failovers:                    failovers,
+		CompletedTargets:             completedTargets,
+		ArchiveTargets:               archiveTargets,
+		StopAtDurationAdjustFallback: previous.StopAtDurationAdjustFallback,
+		StopAtTriggered:              previous.StopAtTriggered,
 	}
 	for group, groupShards := range shards {
 		checkpoint.Shards[group] = cloneGeneratorShardSummaries(groupShards)
