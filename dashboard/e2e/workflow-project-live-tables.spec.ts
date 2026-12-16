@@ -208,7 +208,7 @@ test('a project-only run keeps attachment provenance and links to its table afte
   const run = idOf(await json(await request.post('/api/v1/tests', { data: { project_id: workspace.projectId, application_id: workspace.applicationId, release_id: workspace.releaseId, name: 'Project table provenance', duration: '2m', groups: [{ name: 'Worker', script_id: script, vusers: 1 }], data_pools: [{ alias: 'work', access_mode: 'live', scope: 'project', project_table_id: table.id, selection_strategy: 'manual' }] } })))
   trackRun(run)
   await json(await request.post(`/api/v1/tests/${run}/start`))
-  await page.goto(`/#/test/${run}?tab=overview&${scopeQuery(workspace)}`)
+  await page.goto(`/#/command-center/${run}?tab=live-tables&${scopeQuery(workspace)}`)
   await page.reload()
   const panel = page.getByRole('region', { name: 'Live data tables', exact: true })
   const refs = panel.getByRole('region', { name: 'Project table references' })

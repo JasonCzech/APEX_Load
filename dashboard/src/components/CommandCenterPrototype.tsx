@@ -1,17 +1,18 @@
 import SeriesChartExport from "./SeriesChartExport"
 import { useLiveObservation } from '../hooks/useLiveObservation'
+import { type LiveObservationState } from '../utils/liveObservation'
 import { generatorResourceColumns } from './generatorResourceColumns'
 import { filterAndSortRows } from './commandCenterTableSort'
 import CommandCenterBrowserGroups from './CommandCenterBrowserGroups'
 import CommandCenterLiveTables from './CommandCenterLiveTables'
-import LiveObservationNotice from './LiveObservationNotice'
 import ResourceSnapshotList from './ResourceSnapshotList'
+import DialogLayer from './ux/DialogLayer'
 import TabList from './ux/TabList'
 import { dashboardZoom, placeAtPoint } from './ux/floatingPlacement'
 import { handleTabKey } from './tabKeyboard'
-import { createContext, Fragment, lazy, Suspense, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
-import type { CommandCenterRouteView } from '../appRouting'
-import { createPortal } from 'react-dom'
+import { createContext, Fragment, lazy, Suspense, useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import type { CommandCenterRouteTab, CommandCenterRouteView } from '../appRouting'
+import { ProjectContext } from '../hooks/projectContext'
 
 import PageViewToggle from './PageViewToggle'
 import LazyLoadBoundary from './LazyLoadBoundary'
@@ -25,11 +26,11 @@ import { useOptionalApi } from '../hooks/useApi'
 import type { RcaAnalysisResponse } from '../types/rca'
 import { normalizeRcaAssessment, rcaSummaryLine } from './rca/rcaModel'
 import { rcaSummaryWithResponse } from './rca/useRootCauseSummary'
-import { formatRunClock, isValidDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
+import { formatRunClock, parseDurationToSeconds } from '../utils/timeUtils'
 import { runActiveSeconds } from './runReport/executionPresentation'
 import { isCompletedTestStatus, isLiveTestStatus, isPendingTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { useRunActionConfirmation } from './useRunActionConfirmation'
-import type { BrowserReplaySnapshot, CapacityAdvisory, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, ScriptShakeoutReport, TestGroup, TestGroupRuntimeSettingsUpdateResult, TestStatus, TestSummary, TransactionEvent, TransactionResponseTimeSLAResult, TxMetrics, VUserRampStatus } from '../types'
+import type { BrowserReplaySnapshot, CapacityAdvisory, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, ScriptShakeoutReport, TelemetryDiagnosticEntry, TestGroup, TestGroupRuntimeSettingsUpdateResult, TestNote, TestRunManifest, TestStatus, TestSummary, TransactionEvent, TransactionResponseTimeSLAResult, TxMetrics } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import TestExecutionCharts, { type GraphCursorState, type GraphGroupTabId, type UnderLoadDisplayMode } from './TestExecutionCharts'
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
@@ -55,13 +56,21 @@ import TestNotesDialog from './TestNotesDialog'
 import RunInputsDialog from './RunInputsDialog'
 import GroupRuntimeSettingsDialog from './GroupRuntimeSettingsDialog'
 import RuntimeAdjustmentDialog from './RuntimeAdjustmentDialog'
+import { CommandGroupActionsMenu, type GroupActionsMenuRequest, type GroupSettingsDialogKind } from './CommandGroupActionsMenu'
+import RunEventStreamPanel from './RunEventStreamPanel'
+import {
+  advanceRunEventStreamAccumulator,
+  appendOptimisticRunChange,
+  buildRunEventStream,
+  createEmptyRunEventStreamAccumulator,
+  type RunEventStreamAccumulator,
+  type RunEventStreamSnapshot,
+} from './runEventStreamModel'
 import { queuedRunRevisionScope, useQueuedRunRevision } from './useQueuedRunRevision'
 import { runtimeAdjustmentTargets } from './runtimeAdjustmentModel'
-import ThresholdAlertStrip from './ThresholdAlertStrip'
 import type { ThresholdAlertEntry } from '../thresholdAlerts'
 import { liveEvidenceCacheKey } from './commandCenterEvidenceModel'
 import { listAllCommandCenterActiveRuns } from './commandCenterRunDiscovery'
-import { clampVUsersForRole, maxVUsersForRole } from './observerGroupModel'
 import {
   buildGroupRunRows,
   buildTransactionRunRows,
@@ -72,7 +81,7 @@ import {
   type GroupRunRow,
   type TransactionRunRow,
 } from './commandCenterScenarioRows'
-import { buildRunLoadPlan, loadChangeImpact, observedVUsersSince, planAfterPauses, runLoadStatus } from './commandCenterLoadModel'
+import { buildRunLoadPlan, observedVUsersSince, planAfterPauses, runLoadStatus } from './commandCenterLoadModel'
 import LoadPlanChart from './LoadPlanChart'
 import { LOAD_PLAN_COLORS } from './loadPlanSteps'
 import type { CommandCenterPrototypeFixtures } from './commandCenterPrototypeFixtures'
@@ -96,15 +105,17 @@ import {
   writeStoredCommandCenterRightRailCollapsed,
   writeStoredCommandCenterRightRailTab,
 } from './commandCenterRightRailState'
+import { useClientRenderReporter } from './clientRenderReporter'
 
 const TestExecutionScenarioEditor = lazy(() => import('./TestExecutionScenarioEditor'))
 const MetricSlaLiveStatus = lazy(() => import('./MetricSlaLiveStatus'))
+const CommandCenterLiveDiagnostics = lazy(() => import('./CommandCenterLiveDiagnostics'))
 
 type VariantId = 'ops' | 'grafana'
-type CommandTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure' | 'metric_slas'
+type CommandTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure' | 'metric_slas' | 'diagnostics'
 type SortDirection = 'asc' | 'desc'
 type TargetTransitionMode = 'immediate' | 'gradual'
-export type GroupSettingsDialogKind = 'runtime-settings' | 'parameters'
+export type { GroupSettingsDialogKind }
 
 export function historicalGroupSummaryQuery(groups: string[]) {
   return {
@@ -119,6 +130,8 @@ interface CommandCenterPrototypeProps {
   /** Analysis view held in the route (`?view=`); absent is the operations view. */
   routeView?: CommandCenterRouteView
   onRouteViewChange?: (view: CommandCenterRouteView | undefined) => void
+  routeTab?: CommandCenterRouteTab
+  onRouteTabChange?: (tab: CommandCenterRouteTab | undefined) => void
   history?: MetricsHistoryPoint[]
   statusOverride?: string
   initialTest?: TestSummary
@@ -136,9 +149,10 @@ interface CommandCenterPrototypeProps {
   runViewMemory?: Map<string, Map<string, unknown>>
   overviewActions?: Pick<CommandCenterOverviewProps, 'onNewTest' | 'newTestDisabledReason' | 'onBrowseScenarios' | 'releases' | 'onSelectRelease' | 'onOpenRepository'>
   // Live global SLA threshold breaches for this run (Settings → Thresholds),
-  // rendered as a compact strip above the cockpit views.
+  // rendered inside the Run event stream card and shelf Alerts popover.
   thresholdAlerts?: ThresholdAlertEntry[]
   onAcknowledgeThresholdAlert?: (key: string) => void
+  telemetryDiagnostics?: TelemetryDiagnosticEntry[]
   onOpenExecution?: (testId: string, focusTarget?: 'live-tables') => void
   onEditScript?: (scriptId: string, projectId?: string) => void
   onOpenScenario?: (scenarioId: string, projectId?: string) => void
@@ -159,6 +173,7 @@ export interface ErrorPattern {
   count: number
   rate: number
   firstSeen: string
+  firstSeenIso?: string
   latestSeen: string
   severity: 'warning' | 'danger'
   sample: string
@@ -243,38 +258,10 @@ function formatPercent(value: number) {
 }
 
 
-function clampTarget(value: number, role?: TestGroup['role']) {
-  return clampVUsersForRole(value, role)
-}
-
-function clampTpsTarget(value: number) {
-  if (!Number.isFinite(value)) return 0
-  return Math.max(0, Math.min(100000, Math.round(value * 10) / 10))
-}
-
-// A group target change ready to send: the clamped target, and its ramp when gradual.
-interface TargetChange {
-  targetMode: CommandGroup['targetMode']
-  target: number
-  rampDuration: string
-  useGradualVuserChange: boolean
-}
-
-function formatTargetValue(value: number, mode: CommandGroup['targetMode']) {
-  return mode === 'tps'
-    ? `${formatNumber(value, 1)} TPS`
-    : `${formatNumber(value)} VUsers`
-}
-
 function metricTone(value: number, warning: number, danger: number) {
   if (value >= danger) return 'danger'
   if (value >= warning) return 'warning'
   return 'healthy'
-}
-
-function clampPercent(value: number) {
-  if (!Number.isFinite(value)) return 0
-  return Math.max(0, Math.min(100, value))
 }
 
 function coerceTestStatus(status: string | undefined, fallback: TestStatus = 'RUNNING'): TestStatus {
@@ -483,15 +470,6 @@ function rateWindowPhrase(basis: CommandMetricBasis) {
   return basis.rateWindow === RECENT_AVERAGE_LABEL ? `averaged over the last ${RECENT_AVERAGE_WINDOW}` : 'the last sample\'s'
 }
 
-// Column headers in the narrow group grids: the name, then what it covers.
-function RateColumnHeader({ basis }: { basis: CommandMetricBasis }) {
-  return <>{throughputLabel(basis.throughputPopulation)} <small>({basis.rateWindow})</small></>
-}
-
-function ErrorRateColumnHeader({ basis }: { basis: CommandMetricBasis }) {
-  return <>Error rate <small>({basis.population === 'requests' ? 'requests' : 'transactions'}, {errorRateBasisLabel(basis.errorBasis)})</small></>
-}
-
 function lowerFirst(value: string) {
   return value.charAt(0).toLowerCase() + value.slice(1)
 }
@@ -589,6 +567,7 @@ function buildLiveErrorPatterns(metrics?: LiveMetrics): ErrorPattern[] {
       count: pattern.count,
       rate,
       firstSeen: formatTimeValue(pattern.first_seen),
+      firstSeenIso: pattern.first_seen,
       latestSeen: formatTimeValue(pattern.latest_seen),
       severity: rate >= 50 || pattern.status_code && pattern.status_code >= 500 ? 'danger' : 'warning',
       sample: pattern.sample || 'No sample captured yet.',
@@ -623,11 +602,41 @@ function buildGroupsWithTargets(prototypeGroups: CommandGroup[], targets: Record
   })
 }
 
-// Keep the expiry timer inside this small notice rather than re-rendering every
-// graph in Command Center when the network has stopped providing new samples.
-function CommandLoadObservation({ test }: { test: TestSummary }) {
+// Keep the expiry timer inside this small inline badge rather than re-rendering
+// every graph in Command Center when the network stops providing new samples.
+function CommandShelfObservationBadge({
+  test,
+  onStateChange,
+}: {
+  test: TestSummary
+  onStateChange?: (state: LiveObservationState) => void
+}) {
   const state = useLiveObservation(test.status, test.live_metrics)
-  return <LiveObservationNotice state={state} />
+  const prevStateRef = useRef<LiveObservationState>(state)
+  useEffect(() => {
+    if (prevStateRef.current !== state) {
+      prevStateRef.current = state
+      onStateChange?.(state)
+    }
+  }, [onStateChange, state])
+  if (state === 'current') return null
+  return (
+    <span
+      className={`command-shelf-status-pill ${state === 'stale' ? 'warning' : 'info'}`}
+      role="status"
+      aria-label="Load observation status"
+      title={
+        state === 'historical'
+          ? 'Run ended. Values describe the last available sample.'
+          : state === 'stale'
+            ? 'Telemetry is stale or incomplete. Values are the last observations.'
+            : 'Awaiting telemetry. No current load observation is available.'
+      }
+    >
+      {state === 'historical' ? 'Last sample' : state === 'stale' ? 'Telemetry stale' : 'Awaiting telemetry'}
+      {state === 'stale' && <span className="sr-only"> — Values below are the last observations; current load and recovery are unconfirmed.</span>}
+    </span>
+  )
 }
 
 export default function CommandCenterPrototype({
@@ -635,6 +644,8 @@ export default function CommandCenterPrototype({
   currentHash: currentHashProp,
   routeView,
   onRouteViewChange,
+  routeTab,
+  onRouteTabChange,
   history = [],
   statusOverride,
   initialTest,
@@ -651,6 +662,7 @@ export default function CommandCenterPrototype({
   overviewActions,
   thresholdAlerts = [],
   onAcknowledgeThresholdAlert,
+  telemetryDiagnostics = [],
   onOpenExecution,
   onEditScript,
   onOpenScenario,
@@ -752,7 +764,38 @@ export default function CommandCenterPrototype({
   const [rightRailCollapsed, setRightRailCollapsed] = useState<boolean>(readStoredCommandCenterRightRailCollapsed)
   const [activeRailTab, setActiveRailTab] = useState<CommandCenterRightRailTab>(readStoredCommandCenterRightRailTab)
   const [graphWallGroupVisibility, setGraphWallGroupVisibility] = useState<Record<string, boolean>>({})
-  const [activeTableTab, setActiveTableTab] = useState<CommandTableTab>('groups')
+  const [activeTableTab, setActiveTableTab] = useState<CommandTableTab>(() =>
+    routeTab === 'groups' || routeTab === 'transactions' || routeTab === 'errors' || routeTab === 'infrastructure' || routeTab === 'metric_slas' || routeTab === 'diagnostics'
+      ? routeTab
+      : 'groups',
+  )
+  const prevRouteTabRef = useRef(routeTab)
+  const appliedRouteTabRef = useRef(routeTab)
+  const wasActiveForTabRef = useRef(active)
+  useEffect(() => {
+    const reactivated = active && !wasActiveForTabRef.current
+    wasActiveForTabRef.current = active
+    const prevRouteTab = prevRouteTabRef.current
+    prevRouteTabRef.current = routeTab
+    if (!active) return
+    if (reactivated && routeTab === undefined && appliedRouteTabRef.current) {
+      if (testIdProp) onRouteTabChange?.(appliedRouteTabRef.current)
+      return
+    }
+    if (routeTab === prevRouteTab) return
+    appliedRouteTabRef.current = routeTab
+    if (routeTab === 'groups' || routeTab === 'transactions' || routeTab === 'errors' || routeTab === 'infrastructure' || routeTab === 'metric_slas' || routeTab === 'diagnostics') {
+      setActiveTableTab(routeTab)
+    } else {
+      setActiveTableTab('groups')
+    }
+  }, [active, onRouteTabChange, routeTab, testIdProp])
+  const handleTableTabChange = useCallback((nextTab: CommandTableTab) => {
+    const nextRouteTab = nextTab === 'groups' ? undefined : nextTab
+    appliedRouteTabRef.current = nextRouteTab
+    setActiveTableTab(nextTab)
+    onRouteTabChange?.(nextRouteTab)
+  }, [onRouteTabChange])
   const [selectedEvidenceId, setSelectedEvidenceId] = useState('')
   const [liveEvidenceByRunSignature, setLiveEvidenceByRunSignature] = useState<Record<string, LiveErrorEvidence[]>>({})
   const [evidenceLoadingKey, setEvidenceLoadingKey] = useState('')
@@ -775,13 +818,22 @@ export default function CommandCenterPrototype({
   const scopedLiveSequenceRef = useRef({ started: 0, shown: 0 })
   const [showNotes, setShowNotes] = useState(false)
   const [showRuntimeAdjustment, setShowRuntimeAdjustment] = useState(false)
+  const [observationState, setObservationState] = useState<LiveObservationState>('current')
+  const [runManifest, setRunManifest] = useState<TestRunManifest | null>(null)
+  const [runNotes, setRunNotes] = useState<TestNote[]>([])
+  const [runContextRefreshNonce, setRunContextRefreshNonce] = useState(0)
   const [startCapacityConflict, setStartCapacityConflict] = useState<{ advisory?: CapacityAdvisory; message: string } | null>(null)
   const [startShakeoutConflict, setStartShakeoutConflict] = useState<ScriptShakeoutReport | null>(null)
   const [shakeoutBannerDismissed, setShakeoutBannerDismissed] = useState(false)
   const [startPending, setStartPending] = useState(false)
   const startInFlightRef = useRef(false)
   const { pendingAction, pendingDetail, confirmRunAction, onConfirmRunAction, onCancelRunAction } = useRunActionConfirmation()
-  const [groupSettingsDialog, setGroupSettingsDialog] = useState<{ group: string; kind: GroupSettingsDialogKind; plannedOwner?: { scope: string; token: { generation: number } } } | null>(null)
+  const [groupSettingsDialog, setGroupSettingsDialog] = useState<{
+    group: string
+    kind: GroupSettingsDialogKind
+    plannedOwner?: { scope: string; token: { generation: number } }
+    resumeRuntimeAdjustment?: boolean
+  } | null>(null)
   const archiveCheckGenerationRef = useRef(0)
   const archiveCheckInFlightRef = useRef(false)
   const activeArchiveCheckTestIdRef = useRef(testId)
@@ -802,6 +854,9 @@ export default function CommandCenterPrototype({
     startInFlightRef.current = false
     setGroupSettingsDialog(null)
     setShowRuntimeAdjustment(false)
+    setObservationState('current')
+    setRunManifest(null)
+    setRunNotes([])
     setLiveEvidenceByRunSignature({})
     setSelectedEvidenceId('')
     setEvidenceLoadingKey('')
@@ -812,6 +867,11 @@ export default function CommandCenterPrototype({
     setActiveGraphCursor(null)
     setHeldGraphCursor(null)
     pendingZoomSpanRef.current = {}
+    setState(previous => ({
+      ...previous,
+      targetTransitionMode: 'immediate',
+      targetRampDuration: '2m',
+    }))
   }, [testId, onCancelRunAction])
   const syncedTargetsRef = useRef<Record<string, number>>({})
   const syncedTargetTestIdRef = useRef<string | null>(null)
@@ -1095,6 +1155,33 @@ export default function CommandCenterPrototype({
     },
     [displayTest.id, testId, thresholdAlerts],
   )
+  const scopedTelemetryDiagnostics = useMemo(
+    () => {
+      const activeTestId = displayTest.id || testId
+      if (!activeTestId) return []
+      return telemetryDiagnostics.filter(entry => entry.test_id === activeTestId)
+    },
+    [displayTest.id, telemetryDiagnostics, testId],
+  )
+  const polledRunContextTestId = !prototypeMode && liveMode && (!initialTest || initialTest.id !== testId) ? testId : undefined
+  useEffect(() => {
+    if (!polledRunContextTestId) return undefined
+    let cancelled = false
+    const loadContext = () => {
+      void api.getTestManifest(polledRunContextTestId)
+        .then(next => { if (!cancelled) setRunManifest(next) })
+        .catch(() => undefined)
+      void api.listTestNotes(polledRunContextTestId)
+        .then(res => { if (!cancelled) setRunNotes(res.notes || []) })
+        .catch(() => undefined)
+    }
+    loadContext()
+    const timer = window.setInterval(loadContext, 10_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [api, polledRunContextTestId, runContextRefreshNonce])
 
   useEffect(() => {
     if (!liveMode) return
@@ -1116,10 +1203,22 @@ export default function CommandCenterPrototype({
   }, [displayTest, liveMode, viewMemory])
 
   const runStatus = liveMode || hasLiveRoute || emptyMode ? displayTest.status : state.runStatus
+  useEffect(() => {
+    if (runStatus !== 'RUNNING') {
+      setShowRuntimeAdjustment(false)
+      setGroupSettingsDialog(current => (current?.resumeRuntimeAdjustment ? { ...current, resumeRuntimeAdjustment: undefined } : current))
+    }
+  }, [runStatus])
   // One poller for the run's metric SLAs, shared by whichever view shows them, so switching views
   // (or the first request sample arriving) never restarts it or blanks the table.
   const metricSlaRunId = emptyMode ? undefined : testId
   const metricSlaStatus = useMetricSlaLiveStatus(metricSlaRunId, metricSlaRunId ? runStatus : undefined)
+  const judgedSlas = useMemo(() => judgedMetricSlas(metricSlaStatus), [metricSlaStatus])
+  const projectContext = useContext(ProjectContext)
+  const clientRenderEvidenceOptIn = Boolean(
+    projectContext?.projects.find(project => project.id === (displayTest.project_id || projectId))?.settings?.telemetry?.client_render_evidence,
+  )
+  useClientRenderReporter(testId || '', Boolean(active && liveMode && testId && clientRenderEvidenceOptIn), displayTest.live_metrics)
   useEffect(() => {
     if (!['QUEUED', 'PENDING', 'RESERVED', 'SHAKEOUT', 'SHAKEOUT_REVIEW'].includes(runStatus)) {
       setStartCapacityConflict(null)
@@ -1265,7 +1364,7 @@ export default function CommandCenterPrototype({
   const sentRequests = metricPopulation === 'requests'
   const noRequestSamples = liveMode && (!displayTest.live_metrics || (displayTest.live_metrics.total_transactions === 0 && !sentRequests)) && archiveSummaryHistory.length === 0 && !localMetricsHistory.some(point => (point.tps ?? 0) > 0 || (point.requestRate ?? 0) > 0 || (point.avgMs ?? 0) > 0 || (point.errorPct ?? 0) > 0)
   const totalCurrent = groups.reduce((sum, group) => sum + group.current, 0)
-  const totalTarget = groups.reduce((sum, group) => sum + group.target, 0)
+  const totalTarget = groups.reduce((sum, group) => sum + group.targetVusers, 0)
   const targetMode = groups[0]?.targetMode ?? 'vusers'
   const recentRunRate = throughputPopulation === 'requests' ? recentAverages.requestRate : recentAverages.tps
   // A goal run's summary is the engine's goal window: its TPS and the gap the
@@ -1471,6 +1570,62 @@ export default function CommandCenterPrototype({
     testId,
     variant,
   ])
+  const [eventStreamAcc, setEventStreamAcc] = useState<RunEventStreamAccumulator>(
+    () => (viewMemory.values.get('runEventStreamState') as RunEventStreamAccumulator | undefined)
+      ?? createEmptyRunEventStreamAccumulator(testId || ''),
+  )
+  useEffect(() => {
+    const saved = viewMemory.values.get('runEventStreamState') as RunEventStreamAccumulator | undefined
+    setEventStreamAcc(saved && saved.testId === (testId || '') ? saved : createEmptyRunEventStreamAccumulator(testId || ''))
+  }, [testId, viewMemory])
+
+  useEffect(() => {
+    if (!liveMode && !prototypeMode) return
+    setEventStreamAcc(prev => {
+      const next = advanceRunEventStreamAccumulator(prev, {
+        test: displayTest,
+        runStatus,
+        groups,
+        metrics: displayTest.live_metrics,
+        errorPatterns,
+        metricSlaStatus,
+        liveStreamState,
+        observationState,
+      })
+      if (next !== prev) {
+        viewMemory.values.set('runEventStreamState', next)
+      }
+      return next
+    })
+  }, [displayTest, errorPatterns, groups, liveMode, liveStreamState, metricSlaStatus, observationState, prototypeMode, runStatus, viewMemory])
+
+  const eventStream = useMemo(
+    () => buildRunEventStream({
+      accumulator: eventStreamAcc,
+      test: displayTest,
+      thresholdAlerts: scopedThresholdAlerts,
+      telemetryDiagnostics: scopedTelemetryDiagnostics,
+      manifest: runManifest,
+      notes: runNotes,
+    }),
+    [displayTest, eventStreamAcc, runManifest, runNotes, scopedTelemetryDiagnostics, scopedThresholdAlerts],
+  )
+
+  const recordOptimisticChange = useCallback((title: string, detail?: string) => {
+    setEventStreamAcc(prev => {
+      const next = appendOptimisticRunChange(prev, displayTest, title, detail)
+      viewMemory.values.set('runEventStreamState', next)
+      return next
+    })
+  }, [displayTest, viewMemory])
+
+  const acknowledgeAllThresholdAlerts = useCallback(() => {
+    if (!onAcknowledgeThresholdAlert) return
+    for (const alert of eventStream.pinnedAlerts) {
+      onAcknowledgeThresholdAlert(alert.key)
+    }
+  }, [eventStream.pinnedAlerts, onAcknowledgeThresholdAlert])
+
   const feedback = loadError
     || prototypeFixturesError
     || (hasLiveRoute && !activeLiveTest ? 'Loading live run data for the command center…' : '')
@@ -1482,29 +1637,45 @@ export default function CommandCenterPrototype({
     setState(prev => ({ ...prev, runStatus, feedback }))
   }
 
-  const openGroupSettings = useCallback((group: string, kind: GroupSettingsDialogKind) => {
-    setGroupSettingsDialog({ group, kind })
+  const openGroupSettings = useCallback((
+    group: string,
+    kind: GroupSettingsDialogKind,
+    options?: { fromRuntimeAdjustment?: boolean },
+  ) => {
+    setGroupSettingsDialog({
+      group,
+      kind,
+      ...(options?.fromRuntimeAdjustment ? { resumeRuntimeAdjustment: true } : {}),
+    })
   }, [])
 
   const handleGroupRuntimeSettingsSaved = useCallback((result: TestGroupRuntimeSettingsUpdateResult) => {
     setGroupSettingsDialog(null)
+    if (!result.no_changes) {
+      recordOptimisticChange(`Runtime settings updated for ${result.group}`, result.fields.join(', '))
+      setRunContextRefreshNonce(n => n + 1)
+    }
     setState(prev => ({
       ...prev,
       feedback: result.no_changes
         ? `Runtime settings for ${result.group} are unchanged.`
         : `Runtime settings saved to this run for ${result.group} (${result.fields.join(', ')}). The change is recorded in the run's change history.`,
     }))
-  }, [])
+  }, [recordOptimisticChange])
 
   const handleRunInputsSaved = useCallback((summary: { groups: string[]; changed: string[] }) => {
     setGroupSettingsDialog(null)
+    if (summary.changed.length > 0) {
+      recordOptimisticChange(`Inputs updated for ${summary.groups.join(', ')}`, summary.changed.join(', '))
+      setRunContextRefreshNonce(n => n + 1)
+    }
     setState(prev => ({
       ...prev,
       feedback: summary.changed.length === 0
         ? 'Run inputs are unchanged.'
         : `Parameters saved to this run for ${summary.groups.join(', ')} (${summary.changed.join(', ')}). The change is recorded in the run's change history.`,
     }))
-  }, [])
+  }, [recordOptimisticChange])
 
   const updateLiveStatus = useCallback((status: TestStatus, feedbackMessage: string) => {
     if (currentRunRef.current !== testId) return
@@ -1587,10 +1758,12 @@ export default function CommandCenterPrototype({
       try {
         if (runStatus === 'PAUSED') {
           await api.resumeTest(testId)
+          recordOptimisticChange('Run resumed', 'Soft pause gate released between actions')
           updateLiveStatus('RUNNING', 'Run resumed. Soft pause gate released between actions.')
           return
         }
         await api.pauseTest(testId)
+        recordOptimisticChange('Run paused', 'VUsers held at next action boundary')
         updateLiveStatus('PAUSED', 'Run paused at the next action boundary.')
       } catch (error: unknown) {
         if (currentRunRef.current !== testId) return
@@ -1600,9 +1773,11 @@ export default function CommandCenterPrototype({
     }
 
     if (runStatus === 'PAUSED') {
+      recordOptimisticChange('Run resumed', 'Soft pause gate released between actions')
       setRunStatus('RUNNING', 'Run resumed. Soft pause gate released between actions.')
       return
     }
+    recordOptimisticChange('Run paused', 'VUsers held at next action boundary')
     setRunStatus('PAUSED', 'Run paused at the next action boundary.')
   }
 
@@ -1610,6 +1785,7 @@ export default function CommandCenterPrototype({
     if (liveMode && testId) {
       try {
         await api.stopTest(testId)
+        recordOptimisticChange('Graceful stop requested')
         updateLiveStatus('STOPPING', 'Graceful stop requested. VUsers will finish the current action.')
       } catch (error: unknown) {
         if (currentRunRef.current !== testId) return
@@ -1617,6 +1793,7 @@ export default function CommandCenterPrototype({
       }
       return
     }
+    recordOptimisticChange('Graceful stop requested')
     setRunStatus('STOPPING', 'Graceful stop requested. VUsers will finish the current action.')
   }
 
@@ -1627,6 +1804,7 @@ export default function CommandCenterPrototype({
         const nextStatus = runStatus === 'RUNNING' || runStatus === 'PAUSED' || runStatus === 'STOPPING'
           ? 'STOPPING'
           : 'ABORTED'
+        recordOptimisticChange('Abort requested')
         updateLiveStatus(nextStatus, nextStatus === 'STOPPING'
           ? 'Abort requested. Waiting for generator teardown and finalization.'
           : 'Abort requested. Pre-start run cancelled.')
@@ -1636,131 +1814,23 @@ export default function CommandCenterPrototype({
       }
       return
     }
+    recordOptimisticChange('Abort requested')
     setRunStatus('ABORTED', 'Abort requested. Prototype run state moved to aborted.')
   }
 
-  const changeTarget = (groupName: string, value: number) => {
-    const targetMode = isGoalOrientedRun(displayTest) ? 'tps' : 'vusers'
-    const role = displayTest.groups.find(group => group.name === groupName)?.role
-    const target = targetMode === 'tps' ? clampTpsTarget(value) : clampTarget(value, role)
-    viewMemory.values.set('targetDrafts', { ...(viewMemory.values.get('targetDrafts') as Record<string, number> || {}), [groupName]: target })
+  const handleAdjustmentDraftChange = useCallback((draft: {
+    targets: Record<string, number>
+    transition: TargetTransitionMode
+    rampDuration: string
+  }) => {
+    viewMemory.values.set('targetDrafts', draft.targets)
     setState(prev => ({
       ...prev,
-      vuserTargets: { ...prev.vuserTargets, [groupName]: target },
-      feedback: `${groupName} target staged at ${formatTargetValue(target, targetMode)}.`,
+      vuserTargets: draft.targets,
+      targetTransitionMode: draft.transition,
+      targetRampDuration: draft.rampDuration,
     }))
-  }
-
-  const changeTargetTransitionMode = (value: TargetTransitionMode) => {
-    setState(prev => ({
-      ...prev,
-      targetTransitionMode: value,
-      feedback: value === 'gradual'
-        ? `Group load changes will ramp over ${prev.targetRampDuration.trim() || '2m'}.`
-        : 'Group load changes will apply immediately.',
-    }))
-  }
-
-  const changeTargetRampDuration = (value: string) => {
-    setState(prev => ({
-      ...prev,
-      targetRampDuration: value,
-      feedback: isValidDurationInput(value)
-        ? `Group load ramp duration set to ${value}.`
-        : 'Enter a valid ramp duration before applying gradual load changes.',
-    }))
-  }
-
-  // The change a group's Apply asks for, clamped and checked, or why it cannot be made.
-  const planTargetChange = (groupName: string, value: number): TargetChange | { error: string } => {
-    const targetMode: CommandGroup['targetMode'] = isGoalOrientedRun(displayTest) ? 'tps' : 'vusers'
-    const role = displayTest.groups.find(group => group.name === groupName)?.role
-    const target = targetMode === 'tps' ? clampTpsTarget(value) : clampTarget(value, role)
-    if (targetMode === 'tps' && target <= 0) return { error: `${groupName} target TPS must be greater than zero.` }
-    const rampDuration = state.targetRampDuration.trim()
-    const useGradualVuserChange = targetMode === 'vusers' && state.targetTransitionMode === 'gradual'
-    if (useGradualVuserChange && !isValidDurationInput(rampDuration)) return { error: 'Enter a valid ramp duration before applying gradual load changes.' }
-    return { targetMode, target, rampDuration, useGradualVuserChange }
-  }
-
-  // A change to a running test's load is confirmed like Pause and Stop, with
-  // what it does to the run. A run that has not started takes plan edits as is.
-  const requestApplyTarget = (groupName: string, value: number) => {
-    const plan = planTargetChange(groupName, value)
-    if ('error' in plan) {
-      setState(prev => ({ ...prev, feedback: plan.error }))
-      return
-    }
-    if (!liveMode || !testId || runStatus === 'QUEUED' || runStatus === 'RESERVED' || runStatus === 'SCHEDULED') {
-      void applyTarget(groupName, plan)
-      return
-    }
-    confirmRunAction('apply-target', () => applyTarget(groupName, plan), loadChangeImpact(groups, groupName, plan.target, plan.useGradualVuserChange ? plan.rampDuration : ''))()
-  }
-
-  const applyTarget = async (groupName: string, { targetMode, target, rampDuration, useGradualVuserChange }: TargetChange) => {
-    if (liveMode && testId) {
-      try {
-        if (targetMode === 'tps') {
-          const update = await api.updateGoalTarget(testId, groupName, target)
-          const drafts = { ...(viewMemory.values.get('targetDrafts') as Record<string, number> || {}) }
-          delete drafts[groupName]
-          viewMemory.values.set('targetDrafts', drafts)
-          if (currentRunRef.current !== testId) return
-          setLiveTest(prev => prev ? withLiveGoalTargets({
-            ...prev,
-            goal_targets: update.goal_targets,
-            goal_config: {
-              ...(prev.goal_config || {}),
-              target_average_tps: update.target_average_tps,
-            },
-          }, { [groupName]: target }) : prev)
-          setState(prev => ({
-            ...prev,
-            vuserTargets: { ...prev.vuserTargets, [groupName]: target },
-            feedback: `${groupName} TPS target applied at ${formatNumber(target, 1)}. Aggregate goal is ${formatNumber(update.target_average_tps, 1)} TPS.`,
-          }))
-          return
-        }
-        const scaleOptions = useGradualVuserChange
-          ? { action: 'run' as const, ramp_duration: rampDuration }
-          : { action: 'run' as const }
-        await api.scaleVUsers(testId, groupName, target, scaleOptions)
-        const drafts = { ...(viewMemory.values.get('targetDrafts') as Record<string, number> || {}) }
-        delete drafts[groupName]
-        viewMemory.values.set('targetDrafts', drafts)
-        if (currentRunRef.current !== testId) return
-        setState(prev => ({
-          ...prev,
-          vuserTargets: { ...prev.vuserTargets, [groupName]: target },
-          feedback: useGradualVuserChange
-            ? `Ramping ${groupName} to ${target.toLocaleString()} VUsers over ${rampDuration}.`
-            : `${groupName} VUser target applied at ${target.toLocaleString()}.`,
-        }))
-      } catch (error: unknown) {
-        if (currentRunRef.current !== testId) return
-        // The controller rejected the change: drop the staged value so the
-        // hero, row and chart show the committed target again, and say so.
-        const drafts = { ...(viewMemory.values.get('targetDrafts') as Record<string, number> || {}) }
-        delete drafts[groupName]
-        viewMemory.values.set('targetDrafts', drafts)
-        const reason = getErrorMessage(error, targetMode === 'tps' ? 'Unable to update goal target' : 'Unable to scale VUsers')
-        setState(prev => {
-          const vuserTargets = { ...prev.vuserTargets }
-          delete vuserTargets[groupName]
-          return { ...prev, vuserTargets, feedback: `Not applied: ${groupName} keeps its current ${targetMode === 'tps' ? 'TPS target' : 'VUser target'}. ${reason}` }
-        })
-      }
-      return
-    }
-    setState(prev => ({
-      ...prev,
-      vuserTargets: { ...prev.vuserTargets, [groupName]: target },
-      feedback: useGradualVuserChange
-        ? `${groupName} target staged at ${formatTargetValue(target, targetMode)} over ${rampDuration}.`
-        : `${groupName} target staged at ${formatTargetValue(target, targetMode)}.`,
-    }))
-  }
+  }, [viewMemory])
 
   const toggleRightRailCollapsed = useCallback(() => {
     setRightRailCollapsed(prev => {
@@ -1841,7 +1911,7 @@ export default function CommandCenterPrototype({
 
   const selectError = (errorId: string) => {
     const error = errorPatterns.find(pattern => pattern.id === errorId)
-    setActiveTableTab('errors')
+    handleTableTabChange('errors')
     setSelectedEvidenceId('')
     if (variant === 'ops' && activeRailTab === 'help') {
       selectRailTab('details')
@@ -1884,6 +1954,19 @@ export default function CommandCenterPrototype({
   }
 
   const currentHash = currentHashProp ?? (typeof window !== 'undefined' ? window.location.hash : '')
+  const adjustRunSupported = (liveMode || prototypeMode) && !historicalRun && !(hasLiveRoute && !liveMode)
+  const adjustRunDisabledReason = !adjustRunSupported
+    ? undefined
+    : runControlsReadOnlyReason
+      ? runControlsReadOnlyReason
+      : displayTest.termination_mode === 'iterations'
+        ? 'Iteration-based runs end when their iterations complete.'
+        : runStatus === 'PAUSED'
+          ? 'Resume the run to adjust load or duration.'
+          : runStatus !== 'RUNNING'
+            ? 'Wait for the run to enter RUNNING to adjust load or duration.'
+            : undefined
+  const canAdjustRunNow = adjustRunSupported && !adjustRunDisabledReason
 
   return (
     <CommandViewMemoryContext.Provider key={viewMemory.testId} value={viewMemory.values}>
@@ -1929,15 +2012,8 @@ export default function CommandCenterPrototype({
         {typeof displayTest.execution_slot === 'number' && <span className="pill-badge">{`Slot ${displayTest.execution_slot}${displayTest.owner_controller_id ? ` · ${displayTest.owner_controller_id}` : ''}`}</span>}
         {discoveryError && <span role="alert">Run list is stale. <button type="button" className="btn btn-secondary" onClick={() => setDiscoveryRetry(value => value + 1)}>Retry active runs</button></span>}
       </nav>}
-      {liveMode && <CommandLoadObservation test={displayTest} />}
-      {(displayTest.script_sourced_redaction_dropped_groups?.length ?? 0) > 0 && (
-        <p className="command-stream-note" role="status" data-testid="command-redaction-dropped">
-          Run-evidence redaction of script values was not applied for {displayTest.script_sourced_redaction_dropped_groups!.map(group => `"${group}"`).join(', ')}: the script&apos;s credential values exceed the redaction matcher limit, so they may appear in logs, snapshots and reports. Secret-store values remain redacted.
-        </p>
-      )}
-      {liveMode && displayTest.live_metrics?.goal_status?.live_table_note && <p className="command-stream-note">{displayTest.live_metrics.goal_status.live_table_note}</p>}
-      {liveMode && liveStreamState !== 'connected' && <p className="command-stream-note" role="status">Live stream: {liveStreamState}. Run status is polled separately; live values may be stale until the stream reconnects.</p>}
       <RunControlShelf
+        active={active}
         test={displayTest}
         status={runStatus}
         remainingSeconds={remainingSeconds}
@@ -1959,6 +2035,15 @@ export default function CommandCenterPrototype({
         responseAvgMs={displayTest.live_metrics?.avg_response_ms}
         responseP95Ms={displayTest.live_metrics?.p95_ms}
         feedback={feedback}
+        liveStreamState={liveMode ? liveStreamState : undefined}
+        onObservationStateChange={liveMode ? setObservationState : undefined}
+        eventStream={eventStream}
+        activeAlertCount={scopedThresholdAlerts.filter(alert => alert.active).length}
+        onAcknowledgeAlert={onAcknowledgeThresholdAlert}
+        onAcknowledgeAllAlerts={acknowledgeAllThresholdAlerts}
+        onInspectError={(errorId) => { if (variant !== 'ops') changeVariant('ops'); selectError(errorId) }}
+        onViewInfrastructure={() => { if (variant !== 'ops') changeVariant('ops'); handleTableTabChange('infrastructure') }}
+        onViewMetricSlas={() => { if (variant !== 'ops') changeVariant('ops'); handleTableTabChange('metric_slas') }}
         historicalRun={historicalRun || (hasLiveRoute && !liveMode)}
         onStart={confirmRunAction('start', () => startRun())}
         onContinueShakeout={liveMode && !historicalRun ? () => { void startRun({ overrideShakeout: true }) } : undefined}
@@ -1969,8 +2054,9 @@ export default function CommandCenterPrototype({
         onOpenExecution={testId && onOpenExecution ? () => onOpenExecution(testId) : undefined}
         onOpenScenario={displayTest.scenario_id && onOpenScenario ? () => onOpenScenario(displayTest.scenario_id!, displayTest.project_id || projectId) : undefined}
         onOpenTestNotes={testId ? () => setShowNotes(true) : undefined}
-        onChangeDuration={liveMode && displayTest.termination_mode !== 'iterations' && runStatus === 'RUNNING' ? () => setShowRuntimeAdjustment(true) : undefined}
-        changeDurationDisabled={showRuntimeAdjustment || pendingAction !== null}
+        onChangeDuration={adjustRunSupported ? () => setShowRuntimeAdjustment(true) : undefined}
+        changeDurationDisabled={showRuntimeAdjustment || pendingAction !== null || Boolean(adjustRunDisabledReason)}
+        adjustRunDisabledReason={adjustRunDisabledReason}
         startPending={startPending}
         readOnlyReason={runControlsReadOnlyReason}
         onCreateQueuedCopy={queuedRevisionScope ? () => { void queuedRevision.open() } : undefined}
@@ -1997,14 +2083,14 @@ export default function CommandCenterPrototype({
         </section>
       )}
       {queuedRevision.error && <div className="settings-inline-error" role="alert">{queuedRevision.error}</div>}
-      {queuedRevision.snapshot && (
+      {active && queuedRevision.snapshot && (
         <LazyLoadBoundary dialog title="The queued-run scenario editor could not be loaded." onDismiss={queuedRevision.close}>
           <Suspense fallback={<LoadingState what="queued-run editor" className="" />}>
             <TestExecutionScenarioEditor key={queuedRevision.incarnation} open test={queuedRevision.snapshot} onClose={queuedRevision.close} onSelectTest={queuedRevision.created} />
           </Suspense>
         </LazyLoadBoundary>
       )}
-      {pendingAction && (
+      {active && pendingAction && (
         <ConfirmRunActionModal
           action={pendingAction}
           runName={displayTest.name}
@@ -2014,67 +2100,103 @@ export default function CommandCenterPrototype({
           onCancel={onCancelRunAction}
         />
       )}
-      {showNotes && testId && (
+      {active && showNotes && testId && (
         <TestNotesDialog
           testId={testId}
           testName={displayTest.name}
-          onClose={() => setShowNotes(false)}
+          onClose={() => {
+            setShowNotes(false)
+            setRunContextRefreshNonce(n => n + 1)
+          }}
         />
       )}
-      {showRuntimeAdjustment && testId && liveMode && runStatus === 'RUNNING' && (
+      {active && showRuntimeAdjustment && !visibleGroupSettingsDialog?.resumeRuntimeAdjustment && (liveMode || prototypeMode) && runStatus === 'RUNNING' && (
         <RuntimeAdjustmentDialog
+          key={displayTest.id}
           test={displayTest}
+          liveGroups={groups}
+          rateColumnLabel={rateHeader(metricBasis)}
+          errorColumnLabel={errorRateHeader(metricBasis)}
+          guardrailNote={targetMode === 'tps' ? runVuserGuardrail(groups[0]) : undefined}
+          initialStagedTargets={state.vuserTargets}
+          initialTransition={state.targetTransitionMode}
+          initialRampDuration={state.targetRampDuration}
+          prototypeMode={prototypeMode}
+          onDraftStateChange={handleAdjustmentDraftChange}
+          onOpenGroupSettings={liveMode && testId ? (group, kind) => openGroupSettings(group, kind, { fromRuntimeAdjustment: true }) : undefined}
+          onEditScript={onEditScript ? (scriptId) => onEditScript(scriptId, displayTest.project_id || projectId) : undefined}
           returnFocusSelector='[data-command-action="change-duration"]'
           onClose={() => setShowRuntimeAdjustment(false)}
-          onApplied={(result) => {
-            setLiveTest(current => {
-              if (!current) return current
-              const goalTargets = { ...current.goal_targets }
-              for (const adjusted of result.groups) {
-                if (adjusted.target_tps !== undefined) {
-                  goalTargets[adjusted.name] = { group: adjusted.name, target_tps: adjusted.target_tps }
+          onApplied={(result, appliedTransition) => {
+            if (liveMode) {
+              setLiveTest(current => {
+                if (!current) return current
+                const goalTargets = { ...current.goal_targets }
+                for (const adjusted of result.groups) {
+                  if (adjusted.target_tps !== undefined) {
+                    goalTargets[adjusted.name] = { group: adjusted.name, target_tps: adjusted.target_tps }
+                  }
                 }
-              }
-              const groups = current.groups.map(group => {
-                const adjusted = result.groups.find(candidate => candidate.name === group.name)
-                return adjusted ? {
-                  ...group,
-                  target_duration: adjusted.target_duration,
-                  effective_end_at: adjusted.effective_end_at,
-                  runtime_state: adjusted.runtime_state,
-                  vusers: adjusted.target_vusers,
-                } : group
+                const nextVuserRamps = { ...current.vuser_ramps }
+                for (const adjusted of result.groups) {
+                  if (appliedTransition === 'immediate' || adjusted.runtime_state !== 'ramping') {
+                    delete nextVuserRamps[adjusted.name]
+                  } else if (nextVuserRamps[adjusted.name]) {
+                    nextVuserRamps[adjusted.name] = {
+                      ...nextVuserRamps[adjusted.name],
+                      target_vusers: adjusted.target_vusers,
+                    }
+                  }
+                }
+                const updatedGroups = current.groups.map(group => {
+                  const adjusted = result.groups.find(candidate => candidate.name === group.name)
+                  return adjusted ? {
+                    ...group,
+                    target_duration: adjusted.target_duration,
+                    effective_end_at: adjusted.effective_end_at,
+                    runtime_state: adjusted.runtime_state,
+                    vusers: adjusted.target_vusers,
+                  } : group
+                })
+                const adjustedTps = Object.fromEntries(result.groups.flatMap(adjusted => adjusted.target_tps !== undefined ? [[adjusted.name, adjusted.target_tps]] : []))
+                return withLiveGoalTargets({
+                  ...current,
+                  duration: result.impact.scenario_duration,
+                  total_vusers: updatedGroups.reduce((total, group) => total + group.vusers, 0),
+                  groups: updatedGroups,
+                  vuser_ramps: Object.keys(nextVuserRamps).length > 0 ? nextVuserRamps : undefined,
+                  goal_targets: Object.keys(goalTargets).length > 0 ? goalTargets : current.goal_targets,
+                  goal_config: current.goal_config && Object.keys(goalTargets).length > 0 ? {
+                    ...current.goal_config,
+                    target_average_tps: Object.values(goalTargets).reduce((total, target) => total + target.target_tps, 0),
+                  } : current.goal_config,
+                }, adjustedTps)
               })
-              const adjustedTps = Object.fromEntries(result.groups.flatMap(adjusted => adjusted.target_tps !== undefined ? [[adjusted.name, adjusted.target_tps]] : []))
-              return withLiveGoalTargets({
-                ...current,
-                duration: result.impact.scenario_duration,
-                total_vusers: groups.reduce((total, group) => total + group.vusers, 0),
-                groups,
-                goal_targets: Object.keys(goalTargets).length > 0 ? goalTargets : current.goal_targets,
-                goal_config: current.goal_config && Object.keys(goalTargets).length > 0 ? {
-                  ...current.goal_config,
-                  target_average_tps: Object.values(goalTargets).reduce((total, target) => total + target.target_tps, 0),
-                } : current.goal_config,
-              }, adjustedTps)
-            })
+            }
+            const nextTargets = runtimeAdjustmentTargets(result.groups)
+            viewMemory.values.set('targetDrafts', nextTargets)
+            recordOptimisticChange(
+              `Adjusted run to ${result.impact.scenario_duration}`,
+              `Peak ${result.impact.peak_vusers.toLocaleString()} VUsers · ${result.groups.map(g => `${g.name}: ${g.target_tps !== undefined ? `${g.target_tps} TPS` : `${g.target_vusers} VU`}`).join(', ')}`,
+            )
+            setRunContextRefreshNonce(n => n + 1)
             setState(previous => ({
               ...previous,
               vuserTargets: {
                 ...previous.vuserTargets,
-                ...runtimeAdjustmentTargets(result.groups),
+                ...nextTargets,
               },
               feedback: `Runtime adjusted to ${result.impact.scenario_duration}; peak load ${result.impact.peak_vusers.toLocaleString()} VUsers.`,
             }))
           }}
         />
       )}
-      {visibleGroupSettingsDialog && testId && liveMode && visibleGroupSettingsDialog.kind === 'runtime-settings' && (
+      {active && visibleGroupSettingsDialog && testId && liveMode && visibleGroupSettingsDialog.kind === 'runtime-settings' && (
         <GroupRuntimeSettingsDialog
           key={visibleGroupSettingsDialog.plannedOwner ? `${visibleGroupSettingsDialog.plannedOwner.scope}:${visibleGroupSettingsDialog.plannedOwner.token.generation}` : undefined}
           testId={testId}
           groupName={visibleGroupSettingsDialog.group}
-          returnFocusSelector={groupActionsSelector(visibleGroupSettingsDialog.group)}
+          returnFocusSelector={visibleGroupSettingsDialog.resumeRuntimeAdjustment ? undefined : groupActionsSelector(visibleGroupSettingsDialog.group)}
           onClose={() => {
             const owner = visibleGroupSettingsDialog.plannedOwner
             if (owner && (plannedSettingsScopeRef.current !== owner.scope || plannedSettingsTokenRef.current !== owner.token)) return
@@ -2087,12 +2209,12 @@ export default function CommandCenterPrototype({
           }}
         />
       )}
-      {visibleGroupSettingsDialog && testId && liveMode && visibleGroupSettingsDialog.kind === 'parameters' && (
+      {active && visibleGroupSettingsDialog && testId && liveMode && visibleGroupSettingsDialog.kind === 'parameters' && (
         <RunInputsDialog
           testId={testId}
           focusGroup={visibleGroupSettingsDialog.group}
           canManage={canManageTests}
-          returnFocusSelector={groupActionsSelector(visibleGroupSettingsDialog.group)}
+          returnFocusSelector={visibleGroupSettingsDialog.resumeRuntimeAdjustment ? undefined : groupActionsSelector(visibleGroupSettingsDialog.group)}
           onClose={() => setGroupSettingsDialog(null)}
           onSaved={handleRunInputsSaved}
         />
@@ -2111,14 +2233,18 @@ export default function CommandCenterPrototype({
           onOpenRootCause={testId && onOpenRootCause ? () => onOpenRootCause(testId) : undefined}
         />
       )}
-      <ThresholdAlertStrip alerts={scopedThresholdAlerts} onAcknowledge={onAcknowledgeThresholdAlert} />
-      {liveMode && testId && displayTest.data_pools?.some(binding => binding.access_mode === 'live') && (
+      {liveMode && testId && (
+        routeTab === 'live-tables'
+        || displayTest.data_pools?.some(binding => binding.access_mode === 'live')
+        || displayTest.groups?.some(g => (g.declared_live_tables?.length ?? 0) > 0)
+      ) && (
         <CommandCenterLiveTables
           testId={testId}
           projectId={displayTest.project_id || projectId}
           returnTo={currentHash}
           runStatus={runStatus}
-          onOpen={onOpenExecution ? () => onOpenExecution(testId, 'live-tables') : undefined}
+          allowInlineExpand
+          defaultExpanded={routeTab === 'live-tables'}
         />
       )}
       {liveMode && browserGroups.length > 0 && (
@@ -2135,9 +2261,28 @@ export default function CommandCenterPrototype({
 
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <section className="command-panel" aria-label="No request samples"><h3>No request samples</h3><p>Response times, throughput and error rates are unavailable until requests are captured. Load values describe VUser allocation; they do not establish workload execution.</p><LoadModelPanel runId={testId} groups={groups} test={displayTest} runStatus={runStatus} history={liveMode ? localMetricsHistory : []} /></section>}
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <NoRequestSamplesMetricSlas status={metricSlaStatus} />}
+      {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && (
+        <NoRequestSamplesDiagnostics
+          testId={testId}
+          test={displayTest}
+          projectId={displayTest.project_id || projectId}
+          metrics={displayTest.live_metrics}
+          history={chartData}
+          runFinished={historicalRun}
+          canManageTests={canManageTests}
+          judgedMetricSlas={judgedSlas}
+          defaultOpen={routeTab === 'diagnostics' || activeTableTab === 'diagnostics'}
+        />
+      )}
       {(!noRequestSamples || runStatus === 'RESERVED' || runStatus === 'QUEUED') && (variant === 'ops' || runStatus === 'RESERVED' || runStatus === 'QUEUED') && (
         <OpsCockpitView
+          active={active}
           runId={testId}
+          projectId={displayTest.project_id || projectId}
+          runFinished={historicalRun}
+          canManageTests={canManageTests}
+          judgedMetricSlas={judgedSlas}
+          routeTab={routeTab}
           variant={variant}
           onVariantChange={changeVariant}
           groups={groups}
@@ -2151,18 +2296,16 @@ export default function CommandCenterPrototype({
           selectedEvidenceId={selectedEvidenceId}
           onEvidenceSelect={setSelectedEvidenceId}
           activeTableTab={activeTableTab}
-          onTableTabChange={setActiveTableTab}
+          onTableTabChange={handleTableTabChange}
           evidenceLoading={Boolean(selectedError && evidenceLoadingKey === selectedEvidenceCacheKey)}
           evidenceError={evidenceError}
           runStatus={runStatus}
           metricSlaStatus={metricSlaStatus}
-          readOnly={historicalRun || displayTest.termination_mode === 'iterations' || Boolean(runControlsReadOnlyReason)}
-          targetTransitionMode={state.targetTransitionMode}
-          targetRampDuration={state.targetRampDuration}
-          onTargetTransitionModeChange={changeTargetTransitionMode}
-          onTargetRampDurationChange={changeTargetRampDuration}
-          onTargetChange={changeTarget}
-          onApplyTarget={requestApplyTarget}
+          eventStream={eventStream}
+          onAcknowledgeAlert={onAcknowledgeThresholdAlert}
+          onAcknowledgeAllAlerts={acknowledgeAllThresholdAlerts}
+          onOpenAdjustRun={canAdjustRunNow ? () => setShowRuntimeAdjustment(true) : undefined}
+          onOpenTestNotes={testId ? () => setShowNotes(true) : undefined}
           onErrorSelect={selectError}
           onOpenGroupSettings={liveMode && testId ? openGroupSettings : undefined}
           onEditScript={onEditScript ? (scriptId) => onEditScript(scriptId, displayTest.project_id || projectId) : undefined}
@@ -2225,8 +2368,6 @@ export default function CommandCenterPrototype({
           metricSlaStatus={metricSlaStatus}
           totalDurationSeconds={totalDurationSeconds}
           remainingSeconds={remainingSeconds}
-          onTargetChange={changeTarget}
-          onApplyTarget={requestApplyTarget}
           onErrorSelect={selectError}
         />
       )}
@@ -2273,6 +2414,15 @@ interface RunControlShelfProps {
   responseAvgMs?: number
   responseP95Ms?: number
   feedback: string
+  liveStreamState?: 'connected' | 'connecting' | 'disconnected'
+  onObservationStateChange?: (state: LiveObservationState) => void
+  eventStream: RunEventStreamSnapshot
+  activeAlertCount: number
+  onAcknowledgeAlert?: (key: string) => void
+  onAcknowledgeAllAlerts?: () => void
+  onInspectError?: (errorId: string) => void
+  onViewInfrastructure?: () => void
+  onViewMetricSlas?: () => void
   historicalRun?: boolean
   onStart: () => void
   onContinueShakeout?: () => void
@@ -2284,11 +2434,13 @@ interface RunControlShelfProps {
   onOpenTestNotes?: () => void
   onChangeDuration?: () => void
   changeDurationDisabled?: boolean
+  adjustRunDisabledReason?: string
   startPending?: boolean
   /** Why this role cannot control the run; the controls stay visible but disabled. */
   readOnlyReason?: string
   onCreateQueuedCopy?: () => void
   queuedCopyLoading?: boolean
+  active?: boolean
 }
 
 function RunControlShelf({
@@ -2308,6 +2460,15 @@ function RunControlShelf({
   responseAvgMs,
   responseP95Ms,
   feedback,
+  liveStreamState,
+  onObservationStateChange,
+  eventStream,
+  activeAlertCount,
+  onAcknowledgeAlert,
+  onAcknowledgeAllAlerts,
+  onInspectError,
+  onViewInfrastructure,
+  onViewMetricSlas,
   historicalRun = false,
   onStart,
   onContinueShakeout,
@@ -2319,15 +2480,23 @@ function RunControlShelf({
   onOpenTestNotes,
   onChangeDuration,
   changeDurationDisabled = false,
+  adjustRunDisabledReason,
   startPending = false,
   readOnlyReason,
   onCreateQueuedCopy,
   queuedCopyLoading = false,
   noRequestSamples = false,
   goalGapPct,
+  active = true,
 }: RunControlShelfProps) {
   const readOnly = Boolean(readOnlyReason)
   const readOnlyNoteId = readOnly ? `command-controls-readonly-${test.id}` : undefined
+  const adjustDisabledNoteId = useId()
+  const [alertsOpen, setAlertsOpen] = useState(false)
+  const [alertsPos, setAlertsPos] = useState<{ left: number; top: number } | null>(null)
+  const alertsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const compactAlertsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const alertsPopoverRef = useRef<HTMLDivElement | null>(null)
   const terminal = status === 'ABORTED' || status === 'STOPPING' || status === 'COMPLETE' || status === 'FAILED'
   // Abort must stay available during STOPPING so a wedged graceful stop can still be escalated.
   const fullyTerminal = status === 'ABORTED' || status === 'COMPLETE' || status === 'FAILED'
@@ -2355,6 +2524,100 @@ function RunControlShelf({
   const loadLabel = canStart ? 'Planned load' : goalRun ? 'Active VUsers' : 'Observed / target load'
   const clockLabel = test.termination_mode === 'iterations' ? 'Elapsed' : 'Elapsed · remaining'
   const { shelfRef, stuck } = useStuckShelf()
+  const unackCount = eventStream.unacknowledgedAlertCount
+  const showAlertsPill = activeAlertCount > 0 || eventStream.items.length > 0
+
+  useEffect(() => {
+    setAlertsOpen(false)
+  }, [test.id])
+
+  useEffect(() => {
+    if (!active || !showAlertsPill) {
+      setAlertsOpen(false)
+    }
+  }, [active, showAlertsPill])
+
+  useLayoutEffect(() => {
+    if (!active || !alertsOpen) {
+      setAlertsPos(null)
+      return undefined
+    }
+    const updatePosition = () => {
+      const anchor = stuck ? compactAlertsBtnRef.current : alertsBtnRef.current
+      const rect = anchor?.getBoundingClientRect()
+      const zoom = dashboardZoom()
+      const popRect = alertsPopoverRef.current?.getBoundingClientRect()
+      const maxViewportWidth = Math.max(200, window.innerWidth - 24 * zoom)
+      const physicalWidth = popRect?.width || Math.min(520 * zoom, maxViewportWidth)
+      const physicalHeight = popRect?.height || Math.min(window.innerHeight * 0.76, 620 * zoom)
+      const placed = placeAtPoint(
+        { x: rect ? rect.right - physicalWidth : 24 * zoom, y: rect ? rect.bottom + 6 * zoom : 80 * zoom },
+        { width: physicalWidth, height: physicalHeight },
+      )
+      setAlertsPos({ left: placed.left / zoom, top: placed.top / zoom })
+    }
+    updatePosition()
+    const handleScroll = (event: Event) => {
+      const target = event.target
+      if (target instanceof Node && alertsPopoverRef.current?.contains(target)) return
+      updatePosition()
+    }
+    const resizeObserver = typeof ResizeObserver === 'undefined' || !alertsPopoverRef.current
+      ? null
+      : new ResizeObserver(updatePosition)
+    if (resizeObserver && alertsPopoverRef.current) {
+      resizeObserver.observe(alertsPopoverRef.current)
+    }
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updatePosition)
+    if (rootStyleObserver) {
+      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    }
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', handleScroll, true)
+    return () => {
+      resizeObserver?.disconnect()
+      rootStyleObserver?.disconnect()
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', handleScroll, true)
+    }
+  }, [active, alertsOpen, stuck, eventStream.pinnedAlerts.length, eventStream.items.length])
+
+  useEffect(() => {
+    if (!active || !alertsOpen) return undefined
+    if (alertsPopoverRef.current && !alertsPopoverRef.current.contains(document.activeElement)) {
+      alertsPopoverRef.current.focus()
+    }
+    const handleOutside = (event: MouseEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (alertsPopoverRef.current?.contains(target)) return
+      if (alertsBtnRef.current?.contains(target) || compactAlertsBtnRef.current?.contains(target)) return
+      setAlertsOpen(false)
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (document.querySelector('[aria-modal="true"]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        setAlertsOpen(false)
+        const anchor = stuck ? compactAlertsBtnRef.current : alertsBtnRef.current
+        anchor?.focus()
+      }
+    }
+    window.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleKey, true)
+    return () => {
+      window.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleKey, true)
+    }
+  }, [active, alertsOpen, stuck])
+
+  const redactionDropped = test.script_sourced_redaction_dropped_groups || []
+  const liveTableNote = test.live_metrics?.goal_status?.live_table_note
+
   return (
     <section ref={shelfRef} className={`command-control-shelf${stuck ? ' compact' : ''}`} aria-label="Command center run controls">
       <div className="command-run-identity">
@@ -2381,6 +2644,17 @@ function RunControlShelf({
         <span title="Transaction response (latest avg · P95)"><strong>P95</strong> {canStart || noRequestSamples ? 'No samples' : formatOptionalMs(responseP95Ms)}</span>
         <span title={clockLabel}><strong>Time</strong> {clockValue}</span>
         <span title={errorLabel} className={errorPct && errorPct > 0 ? 'danger' : undefined}><strong>Errors</strong> {errorValue}</span>
+        {showAlertsPill && (
+          <button
+            ref={compactAlertsBtnRef}
+            type="button"
+            className={`btn btn-sm command-shelf-alerts-btn${unackCount > 0 ? ' has-unack' : ''}`}
+            aria-expanded={alertsOpen}
+            onClick={() => setAlertsOpen(prev => !prev)}
+          >
+            {unackCount > 0 ? `Alerts (${unackCount})` : `Events (${eventStream.items.length})`}
+          </button>
+        )}
       </div> : (
         <div className="command-run-stats" aria-label="Run summary">
           <MetricPill label={loadLabel} value={loadValue} tone="info" />
@@ -2416,7 +2690,15 @@ function RunControlShelf({
           </button>
         )}
         {onChangeDuration && (
-          <button type="button" className="btn btn-sm btn-primary" data-command-action="change-duration" onClick={onChangeDuration} disabled={changeDurationDisabled || readOnly} aria-describedby={readOnlyNoteId}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-command-action="change-duration"
+            onClick={onChangeDuration}
+            disabled={changeDurationDisabled || readOnly}
+            title={adjustRunDisabledReason}
+            aria-describedby={adjustRunDisabledReason ? adjustDisabledNoteId : readOnlyNoteId}
+          >
             Adjust run
           </button>
         )}
@@ -2451,8 +2733,69 @@ function RunControlShelf({
         )}
       </div>
 
+      {adjustRunDisabledReason && !readOnly && (
+        <span className="sr-only" id={adjustDisabledNoteId}>{adjustRunDisabledReason}</span>
+      )}
       {readOnlyReason && !historicalRun && <p className="command-control-readonly" id={readOnlyNoteId}>{readOnlyReason}</p>}
-      <p className="command-control-feedback" role="status">{feedback}</p>
+      <div className="command-control-feedback">
+        <span className="command-control-feedback-text" role="status">{feedback}</span>
+        <span className="command-control-status-pills">
+          {liveStreamState && liveStreamState !== 'connected' && (
+            <span className="command-shelf-status-pill warning" title="Run status is polled separately; live values may be stale until the stream reconnects.">
+              Live stream: {liveStreamState}
+            </span>
+          )}
+          {onObservationStateChange && (
+            <CommandShelfObservationBadge test={test} onStateChange={onObservationStateChange} />
+          )}
+          {liveTableNote && (
+            <span className="command-shelf-status-pill info" title={liveTableNote}>
+              Live table scaling note
+            </span>
+          )}
+          {showAlertsPill && (
+            <button
+              ref={alertsBtnRef}
+              type="button"
+              className={`btn btn-sm command-shelf-alerts-btn${unackCount > 0 ? ' has-unack' : ''}`}
+              aria-expanded={alertsOpen}
+              onClick={() => setAlertsOpen(prev => !prev)}
+            >
+              {unackCount > 0 ? `Alerts (${unackCount} unacknowledged)` : activeAlertCount > 0 ? `Alerts (${activeAlertCount})` : `Events (${eventStream.items.length})`}
+            </button>
+          )}
+        </span>
+      </div>
+      {redactionDropped.length > 0 && (
+        <p className="command-redaction-dropped-note" role="status" data-testid="command-redaction-dropped">
+          Run-evidence redaction of script values was not applied for {redactionDropped.map(group => `"${group}"`).join(', ')}. Secret-store values remain redacted.
+        </p>
+      )}
+      {active && alertsOpen && (
+        <DialogLayer className="command-alerts-popover-layer">
+          <div
+            ref={alertsPopoverRef}
+            className="command-alerts-popover"
+            role="dialog"
+            tabIndex={-1}
+            aria-label="Run alerts and events"
+            style={alertsPos ? { left: alertsPos.left, top: alertsPos.top } : undefined}
+          >
+            <RunEventStreamPanel
+              runId={test.id}
+              stream={eventStream}
+              compact
+              onAcknowledgeAlert={onAcknowledgeAlert}
+              onAcknowledgeAllAlerts={onAcknowledgeAllAlerts}
+              onInspectError={errorId => { setAlertsOpen(false); onInspectError?.(errorId) }}
+              onViewInfrastructure={() => { setAlertsOpen(false); onViewInfrastructure?.() }}
+              onViewMetricSlas={() => { setAlertsOpen(false); onViewMetricSlas?.() }}
+              onOpenAdjustRun={onChangeDuration && !changeDurationDisabled && !readOnly ? () => { setAlertsOpen(false); onChangeDuration() } : undefined}
+              onOpenTestNotes={onOpenTestNotes ? () => { setAlertsOpen(false); onOpenTestNotes() } : undefined}
+            />
+          </div>
+        </DialogLayer>
+      )}
     </section>
   )
 }
@@ -2645,13 +2988,17 @@ interface CommonViewProps {
   runStatus: TestStatus
   totalDurationSeconds: number
   remainingSeconds: number
-  onTargetChange: (groupName: string, value: number) => void
-  onApplyTarget: (groupName: string, value: number) => void
   onErrorSelect: (errorId: string) => void
 }
 
 interface OpsCockpitViewProps {
+  active?: boolean
   runId?: string
+  projectId?: string
+  runFinished: boolean
+  canManageTests: boolean
+  judgedMetricSlas: ReturnType<typeof judgedMetricSlas>
+  routeTab?: CommandCenterRouteTab
   variant: VariantId
   onVariantChange: (variant: VariantId) => void
   groups: CommandGroup[]
@@ -2672,13 +3019,11 @@ interface OpsCockpitViewProps {
   runStatus: TestStatus
   /** The run's metric SLA status, polled once by the page. */
   metricSlaStatus: MetricSlaLiveStatusState
-  readOnly?: boolean
-  targetTransitionMode: TargetTransitionMode
-  targetRampDuration: string
-  onTargetTransitionModeChange: (value: TargetTransitionMode) => void
-  onTargetRampDurationChange: (value: string) => void
-  onTargetChange: (groupName: string, value: number) => void
-  onApplyTarget: (groupName: string, value: number) => void
+  eventStream: RunEventStreamSnapshot
+  onAcknowledgeAlert?: (key: string) => void
+  onAcknowledgeAllAlerts?: () => void
+  onOpenAdjustRun?: () => void
+  onOpenTestNotes?: () => void
   onErrorSelect: (errorId: string) => void
   onOpenGroupSettings?: (groupName: string, kind: GroupSettingsDialogKind) => void
   onEditScript?: (scriptId: string) => void
@@ -2722,7 +3067,13 @@ interface GrafanaWallViewProps extends CommonViewProps {
 }
 
 function OpsCockpitView({
+  active = true,
   runId,
+  projectId,
+  runFinished,
+  canManageTests,
+  judgedMetricSlas: judgedSlas,
+  routeTab,
   variant,
   onVariantChange,
   groups,
@@ -2741,13 +3092,11 @@ function OpsCockpitView({
   evidenceError,
   runStatus,
   metricSlaStatus,
-  readOnly = false,
-  targetTransitionMode,
-  targetRampDuration,
-  onTargetTransitionModeChange,
-  onTargetRampDurationChange,
-  onTargetChange,
-  onApplyTarget,
+  eventStream,
+  onAcknowledgeAlert,
+  onAcknowledgeAllAlerts,
+  onOpenAdjustRun,
+  onOpenTestNotes,
   onErrorSelect,
   onOpenGroupSettings,
   onEditScript,
@@ -2775,6 +3124,19 @@ function OpsCockpitView({
           </ul>
         )}
         <LoadModelPanel runId={runId} groups={groups} test={test} runStatus={runStatus} history={metricsHistory ?? []} />
+        {routeTab === 'diagnostics' && (
+          <NoRequestSamplesDiagnostics
+            testId={runId}
+            test={test}
+            projectId={projectId}
+            metrics={metrics}
+            history={metricsHistory ?? []}
+            runFinished={runFinished}
+            canManageTests={canManageTests}
+            judgedMetricSlas={judgedSlas}
+            defaultOpen
+          />
+        )}
       </section>
     )
   }
@@ -2787,19 +3149,16 @@ function OpsCockpitView({
           </div>
         )}
         <div className="command-load-model-row">
-          <GroupLoadTable
-            groups={groups}
-            onTargetChange={onTargetChange}
-            onApplyTarget={onApplyTarget}
-            compact={false}
-            paired
-            readOnly={readOnly}
-            targetTransitionMode={targetTransitionMode}
-            targetRampDuration={targetRampDuration}
-            onTargetTransitionModeChange={onTargetTransitionModeChange}
-            onTargetRampDurationChange={onTargetRampDurationChange}
-            onOpenGroupSettings={onOpenGroupSettings}
-            onEditScript={onEditScript}
+          <RunEventStreamPanel
+            runId={runId}
+            stream={eventStream}
+            onAcknowledgeAlert={onAcknowledgeAlert}
+            onAcknowledgeAllAlerts={onAcknowledgeAllAlerts}
+            onInspectError={onErrorSelect}
+            onViewInfrastructure={() => onTableTabChange('infrastructure')}
+            onViewMetricSlas={() => onTableTabChange('metric_slas')}
+            onOpenAdjustRun={onOpenAdjustRun}
+            onOpenTestNotes={onOpenTestNotes}
           />
           <LoadModelPanel
             runId={runId}
@@ -2810,6 +3169,14 @@ function OpsCockpitView({
           />
         </div>
         <CommandRunTables
+          active={active}
+          testId={runId}
+          test={test}
+          projectId={projectId}
+          history={metricsHistory ?? []}
+          runFinished={runFinished}
+          canManageTests={canManageTests}
+          judgedMetricSlas={judgedSlas}
           groups={groups}
           metrics={metrics}
           patterns={errorPatterns}
@@ -2820,6 +3187,9 @@ function OpsCockpitView({
           activeTab={activeTableTab}
           onTabChange={onTableTabChange}
           onErrorSelect={onErrorSelect}
+          onOpenGroupSettings={onOpenGroupSettings}
+          onEditScript={onEditScript}
+          onOpenAdjustRun={onOpenAdjustRun}
           evidenceLoading={evidenceLoading}
           evidenceError={evidenceError}
           metricSlaStatus={metricSlaStatus}
@@ -3103,6 +3473,7 @@ const COMMAND_TABLE_TABS: Array<{ id: CommandTableTab; label: string }> = [
   { id: 'transactions', label: 'Transactions' },
   { id: 'errors', label: 'Error details' },
   { id: 'infrastructure', label: 'Infrastructure' },
+  { id: 'diagnostics', label: 'Diagnostics' },
 ]
 const METRIC_SLA_TABLE_TAB: { id: CommandTableTab; label: string } = { id: 'metric_slas', label: 'Metric SLAs' }
 const DEFAULT_COMMAND_TABLE_SORTS: Record<CommandTableTab, CommandSortState> = {
@@ -3111,6 +3482,7 @@ const DEFAULT_COMMAND_TABLE_SORTS: Record<CommandTableTab, CommandSortState> = {
   errors: { key: 'count', direction: 'desc' },
   infrastructure: { key: 'type', direction: 'asc' },
   metric_slas: { key: 'result', direction: 'asc' },
+  diagnostics: { key: 'name', direction: 'asc' },
 }
 
 
@@ -3144,6 +3516,13 @@ interface InfrastructureRow {
 }
 
 interface CommandRunTablesProps {
+  testId?: string
+  test: TestSummary
+  projectId?: string
+  history: MetricsHistoryPoint[]
+  runFinished: boolean
+  canManageTests: boolean
+  judgedMetricSlas: ReturnType<typeof judgedMetricSlas>
   groups: CommandGroup[]
   metrics?: LiveMetrics
   patterns: ErrorPattern[]
@@ -3154,13 +3533,25 @@ interface CommandRunTablesProps {
   activeTab: CommandTableTab
   onTabChange: (tab: CommandTableTab) => void
   onErrorSelect: (errorId: string) => void
+  onOpenGroupSettings?: (groupName: string, kind: GroupSettingsDialogKind) => void
+  onEditScript?: (scriptId: string) => void
+  onOpenAdjustRun?: () => void
   evidenceLoading: boolean
   evidenceError: string
   /** The run's metric SLA status; its tab shows only when the run has metric SLAs. */
   metricSlaStatus?: MetricSlaLiveStatusState
+  active?: boolean
 }
 
 function CommandRunTables({
+  active = true,
+  testId,
+  test,
+  projectId,
+  history,
+  runFinished,
+  canManageTests,
+  judgedMetricSlas: judgedSlas,
   groups,
   metrics,
   patterns,
@@ -3171,6 +3562,9 @@ function CommandRunTables({
   activeTab: requestedTab,
   onTabChange,
   onErrorSelect,
+  onOpenGroupSettings,
+  onEditScript,
+  onOpenAdjustRun,
   evidenceLoading,
   evidenceError,
   metricSlaStatus,
@@ -3178,8 +3572,10 @@ function CommandRunTables({
   const showMetricSlas = hasMetricSlaStatus(metricSlaStatus)
   // The Metric SLAs tab exists only for a run that has them; a selection kept from another run falls back.
   const activeTab: CommandTableTab = requestedTab === 'metric_slas' && !showMetricSlas ? 'groups' : requestedTab
-  const tableTabs = showMetricSlas ? [...COMMAND_TABLE_TABS, METRIC_SLA_TABLE_TAB] : COMMAND_TABLE_TABS
-  const [filters, setFilters] = useCommandViewState<Record<CommandTableTab, string>>('tableFilters', { groups: '', transactions: '', errors: '', infrastructure: '', metric_slas: '' })
+  const tableTabs = showMetricSlas
+    ? [...COMMAND_TABLE_TABS.slice(0, 4), METRIC_SLA_TABLE_TAB, COMMAND_TABLE_TABS[4]]
+    : COMMAND_TABLE_TABS
+  const [filters, setFilters] = useCommandViewState<Record<CommandTableTab, string>>('tableFilters', { groups: '', transactions: '', errors: '', infrastructure: '', metric_slas: '', diagnostics: '' })
   // View state kept from before a tab existed has no entry for it.
   const filter = filters[activeTab] ?? ''
   const setFilter = (value: string) => setFilters(previous => ({ ...previous, [activeTab]: value }))
@@ -3271,7 +3667,7 @@ function CommandRunTables({
             </button>
           ))}
         </TabList>
-        {activeTab !== 'metric_slas' && <label className="command-table-filter">
+        {activeTab !== 'metric_slas' && activeTab !== 'diagnostics' && <label className="command-table-filter">
           <span>Filter</span>
           <input
             type="search" autoComplete="off"
@@ -3286,7 +3682,19 @@ function CommandRunTables({
       <div className="command-table-surface">
         <p className="sr-only" role="status">{sortAnnouncement}</p>
         {activeTab === 'groups' && (
-          <GroupRunTable rows={filteredGroupRows} hasBrowserGroups={groupRows.some(row => isBrowserGroup(row))} sort={activeSort} onSort={updateSort} emptyMessage={filter.trim() ? 'No groups match the current filter.' : 'No groups in this run.'} />
+          <GroupRunTable
+            active={active}
+            runId={testId}
+            rows={filteredGroupRows}
+            rawGroups={groups}
+            hasBrowserGroups={groupRows.some(row => isBrowserGroup(row))}
+            sort={activeSort}
+            onSort={updateSort}
+            onOpenGroupSettings={onOpenGroupSettings}
+            onEditScript={onEditScript}
+            onOpenAdjustRun={onOpenAdjustRun}
+            emptyMessage={filter.trim() ? 'No groups match the current filter.' : 'No groups in this run.'}
+          />
         )}
         {activeTab === 'transactions' && (
           <TransactionRunTable rows={filteredTransactionRows} allRows={transactionRows} groupRows={groupRows} filtered={Boolean(filter.trim())} sort={activeSort} onSort={updateSort} emptyMessage={filter.trim() ? 'No transactions match the current filter.' : 'No transactions have completed yet.'} />
@@ -3315,7 +3723,83 @@ function CommandRunTables({
             <CommandCenterMetricSlaTable status={metricSlaStatus} />
           </div>
         )}
+        {activeTab === 'diagnostics' && (
+          <div className="command-diagnostics-panel" role="tabpanel" aria-label="Diagnostics" tabIndex={0}>
+            <LazyLoadBoundary title="Live diagnostics could not be loaded.">
+              <Suspense fallback={<LoadingState what="live diagnostics" inline />}>
+                <CommandCenterLiveDiagnostics
+                  testId={testId}
+                  test={test}
+                  projectId={projectId}
+                  metrics={metrics}
+                  history={history}
+                  runFinished={runFinished}
+                  canManageTests={canManageTests}
+                  judgedMetricSlas={judgedSlas}
+                />
+              </Suspense>
+            </LazyLoadBoundary>
+          </div>
+        )}
       </div>
+    </section>
+  )
+}
+
+function NoRequestSamplesDiagnostics({
+  testId,
+  test,
+  projectId,
+  metrics,
+  history,
+  runFinished,
+  canManageTests,
+  judgedMetricSlas: judgedSlas,
+  defaultOpen = false,
+}: {
+  testId?: string
+  test: TestSummary
+  projectId?: string
+  metrics?: LiveMetrics
+  history: MetricsHistoryPoint[]
+  runFinished: boolean
+  canManageTests: boolean
+  judgedMetricSlas: ReturnType<typeof judgedMetricSlas>
+  defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  useEffect(() => {
+    if (defaultOpen) setOpen(true)
+  }, [defaultOpen])
+  return (
+    <section className="command-panel" aria-label="Live diagnostics">
+      <div className="command-panel-header">
+        <h3>Protocol, telemetry &amp; monitor diagnostics</h3>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          aria-expanded={open}
+          onClick={() => setOpen(prev => !prev)}
+        >
+          {open ? 'Hide diagnostics' : 'Open diagnostics'}
+        </button>
+      </div>
+      {open && (
+        <LazyLoadBoundary title="Live diagnostics could not be loaded.">
+          <Suspense fallback={<LoadingState what="live diagnostics" inline />}>
+            <CommandCenterLiveDiagnostics
+              testId={testId}
+              test={test}
+              projectId={projectId}
+              metrics={metrics}
+              history={history}
+              runFinished={runFinished}
+              canManageTests={canManageTests}
+              judgedMetricSlas={judgedSlas}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
     </section>
   )
 }
@@ -3395,6 +3879,7 @@ function MetricColumnsTable<Row extends { id: string }>({
   essentialColumns,
   memoryKey,
   rows,
+  rowProps,
   sections,
   sectionsOpen = false,
   sort,
@@ -3407,6 +3892,7 @@ function MetricColumnsTable<Row extends { id: string }>({
   essentialColumns: number[]
   memoryKey: string
   rows: Row[]
+  rowProps?: (row: Row) => HTMLAttributes<HTMLTableRowElement> | undefined
   /** Rows nested under heading rows (a group and its transactions); replaces rows. */
   sections?: MetricTableSection<Row>[]
   /** Every section shows its rows, as while a filter is applied. */
@@ -3465,7 +3951,7 @@ function MetricColumnsTable<Row extends { id: string }>({
               </Fragment>
             )
           }) : rows.map(row => (
-            <tr key={row.id}>
+            <tr key={row.id} {...rowProps?.(row)}>
               {columns.map((column, index) => (
                 <td key={column.sortKey} hidden={!visible.includes(index)} className={cellClass(column, row)}>{column.render(row)}</td>
               ))}
@@ -3480,11 +3966,104 @@ function MetricColumnsTable<Row extends { id: string }>({
 
 // hasBrowserGroups is the run's, not the filtered rows': filtering never
 // changes the table's columns.
-function GroupRunTable({ rows, hasBrowserGroups, sort, onSort, emptyMessage }: { rows: GroupRunRow[]; hasBrowserGroups: boolean; sort: CommandSortState; onSort: (key: string, label?: string) => void; emptyMessage: string }) {
+function GroupRunTable({
+  active = true,
+  runId,
+  rows,
+  rawGroups,
+  hasBrowserGroups,
+  sort,
+  onSort,
+  onOpenGroupSettings,
+  onEditScript,
+  onOpenAdjustRun,
+  emptyMessage,
+}: {
+  active?: boolean
+  runId?: string
+  rows: GroupRunRow[]
+  rawGroups: CommandGroup[]
+  hasBrowserGroups: boolean
+  sort: CommandSortState
+  onSort: (key: string, label?: string) => void
+  onOpenGroupSettings?: (groupName: string, kind: GroupSettingsDialogKind) => void
+  onEditScript?: (scriptId: string) => void
+  onOpenAdjustRun?: () => void
+  emptyMessage: string
+}) {
   const basis = useContext(CommandMetricBasisContext)
   const countBasis = errorRateBasisLabel(basis.errorBasis)
+  const [groupMenu, setGroupMenu] = useState<GroupActionsMenuRequest | null>(null)
+  const closeGroupMenu = useCallback(() => setGroupMenu(null), [])
+  useEffect(() => {
+    setGroupMenu(null)
+  }, [active, runId])
+  const rawGroupByName = useMemo(() => new Map(rawGroups.map(group => [group.name, group])), [rawGroups])
+  const isGoalRun = rawGroups[0]?.targetMode === 'tps'
+  const hasRowActions = Boolean(onOpenGroupSettings || onEditScript || onOpenAdjustRun)
+
+  const openMenuForGroup = (groupName: string, x: number, y: number, anchor: HTMLElement | null) => {
+    if (!active || !hasRowActions) return
+    const rawGroup = rawGroupByName.get(groupName)
+    setGroupMenu({
+      group: groupName,
+      scriptId: rawGroup?.scriptId,
+      x,
+      y,
+      anchor,
+    })
+  }
+
   const columns: MetricColumn<GroupRunRow>[] = [
-    { label: 'Group', sortKey: 'name', render: row => <strong>{row.name}</strong> },
+    {
+      label: 'Group',
+      sortKey: 'name',
+      render: row => {
+        const rawGroup = rawGroupByName.get(row.name)
+        const rampNote = rawGroup?.activeVuserRamp ? `ramp → ${formatNumber(rawGroup.activeVuserRamp.target_vusers)} VU` : ''
+        const profileNote = isGoalRun && rawGroup?.profile
+          ? `point ${rawGroup.profile.point}/${rawGroup.profile.points}${rawGroup.profile.next ? `, next ${formatNumber(rawGroup.profile.next.target, 1)} TPS in ${formatRunClock(rawGroup.profile.next.inSeconds)}` : ''}`
+          : ''
+        const suggestedNote = isGoalRun && rawGroup?.suggestedVusers !== undefined ? `suggested ${formatNumber(rawGroup.suggestedVusers)} VU` : ''
+        const subtext = [rampNote, profileNote, suggestedNote].filter(Boolean).join(' · ')
+        const canOpenGroupMenu = Boolean(onOpenGroupSettings || (onEditScript && rawGroup?.scriptId) || onOpenAdjustRun)
+        return canOpenGroupMenu ? (
+          <div className="command-group-table-identity">
+            <button
+              type="button"
+              className="command-group-name"
+              aria-label={`${row.name} group actions`}
+              aria-haspopup="menu"
+              onKeyDown={(event) => {
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                  event.preventDefault()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  openMenuForGroup(row.name, rect.left + 16, rect.bottom + 4, event.currentTarget)
+                }
+              }}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                openMenuForGroup(row.name, rect.left + 16, rect.bottom + 4, event.currentTarget)
+              }}
+            >
+              {rawGroup?.color && <i style={{ background: rawGroup.color }} />}
+              <span>
+                <strong>{row.name} <span aria-hidden="true">⌄</span></strong>
+                {subtext && <small>{subtext}</small>}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <span className="command-group-name">
+            {rawGroup?.color && <i style={{ background: rawGroup.color }} />}
+            <span>
+              <strong>{row.name}</strong>
+              {subtext && <small>{subtext}</small>}
+            </span>
+          </span>
+        )
+      },
+    },
     { label: 'Protocol', sortKey: 'protocol', render: row => row.protocol },
     { label: 'Current VUsers', sortKey: 'currentVusers', align: 'right', render: row => formatOptionalNumber(row.currentVusers) },
     { label: 'Target VUsers', sortKey: 'targetVusers', align: 'right', render: row => formatOptionalNumber(row.targetVusers) },
@@ -3502,21 +4081,56 @@ function GroupRunTable({ rows, hasBrowserGroups, sort, onSort, emptyMessage }: {
     // Browser groups' journeys, only in a run that has them.
     ...(hasBrowserGroups ? [{ label: `Journeys/min (${JOURNEY_RATE_WINDOW})`, sortKey: 'journeysPerMin', align: 'right' as const, render: (row: GroupRunRow) => formatOptionalNumber(row.journeysPerMin, 1) }] : []),
   ]
+  const guardrailNote = isGoalRun ? runVuserGuardrail(rawGroups[0]) : undefined
+  const essentialColumns = isGoalRun
+    ? (hasBrowserGroups ? [0, 2, 4, 5, 6, 9, 13, 15] : [0, 2, 4, 5, 6, 9, 13])
+    : (hasBrowserGroups ? [0, 2, 3, 4, 9, 13, 15] : [0, 2, 3, 4, 9, 13])
+  const memoryKey = isGoalRun
+    ? (hasBrowserGroups ? 'groupColumnsGoalBrowser' : 'groupColumnsGoal')
+    : (hasBrowserGroups ? 'groupColumnsBrowser' : 'groupColumns')
   return (
-    <MetricColumnsTable
-      // A run with browser groups shows their journeys by default: the table
-      // starts afresh, with its own remembered columns, once they appear.
-      key={hasBrowserGroups ? 'browser' : 'plain'}
-      label="Groups"
-      caption={`Throughput is ${rateWindowPhrase(basis)}; attempts, failures and error rates are ${countBasis}. Response times are the last sample's, for transactions.${hasBrowserGroups ? " Journeys/min count each browser group's iterations, passed or failed." : ''}`}
-      columns={columns}
-      essentialColumns={hasBrowserGroups ? [0, 2, 3, 4, 9, 13, 15] : [0, 2, 3, 4, 9, 13]}
-      memoryKey={hasBrowserGroups ? 'groupColumnsBrowser' : 'groupColumns'}
-      rows={rows}
-      sort={sort}
-      onSort={onSort}
-      emptyMessage={emptyMessage}
-    />
+    <>
+      <MetricColumnsTable
+        // A run with browser groups or goal targets starts with its tailored default columns.
+        key={`${isGoalRun ? 'goal' : 'vusers'}-${hasBrowserGroups ? 'browser' : 'plain'}`}
+        label="Groups"
+        caption={`Throughput is ${rateWindowPhrase(basis)}; attempts, failures and error rates are ${countBasis}. Response times are the last sample's, for transactions.${hasBrowserGroups ? " Journeys/min count each browser group's iterations, passed or failed." : ''}${guardrailNote ? ` ${guardrailNote}` : ''}`}
+        columns={columns}
+        essentialColumns={essentialColumns}
+        memoryKey={memoryKey}
+        rows={rows}
+        rowProps={hasRowActions ? (row) => {
+          const rawGroup = rawGroupByName.get(row.name)
+          const rowHasActions = Boolean(onOpenGroupSettings || (onEditScript && rawGroup?.scriptId) || onOpenAdjustRun)
+          if (!rowHasActions) return undefined
+          return {
+            tabIndex: 0,
+            onContextMenu: (event) => {
+              event.preventDefault()
+              openMenuForGroup(row.name, event.clientX, event.clientY, event.currentTarget.querySelector<HTMLElement>('.command-group-name') || event.currentTarget)
+            },
+            onKeyDown: (event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                event.preventDefault()
+                const rect = event.currentTarget.getBoundingClientRect()
+                openMenuForGroup(row.name, rect.left + 16, rect.bottom + 4, event.currentTarget)
+              }
+            },
+          }
+        } : undefined}
+        sort={sort}
+        onSort={onSort}
+        emptyMessage={emptyMessage}
+      />
+      {active && <CommandGroupActionsMenu
+        request={groupMenu}
+        onClose={closeGroupMenu}
+        onOpenGroupSettings={onOpenGroupSettings}
+        onEditScript={onEditScript}
+        onAdjustRun={onOpenAdjustRun}
+      />}
+    </>
   )
 }
 
@@ -4727,437 +5341,6 @@ function LoadModelPanel({
       </div>}
     </section>
   )
-}
-
-function GroupLoadTable({
-  groups,
-  compact,
-  paired = false,
-  readOnly = false,
-  targetTransitionMode,
-  targetRampDuration,
-  onTargetTransitionModeChange,
-  onTargetRampDurationChange,
-  onTargetChange,
-  onApplyTarget,
-  onOpenGroupSettings,
-  onEditScript,
-}: {
-  groups: CommandGroup[]
-  compact: boolean
-  paired?: boolean
-  readOnly?: boolean
-  targetTransitionMode: TargetTransitionMode
-  targetRampDuration: string
-  onTargetTransitionModeChange: (value: TargetTransitionMode) => void
-  onTargetRampDurationChange: (value: string) => void
-  onTargetChange: (groupName: string, value: number) => void
-  onApplyTarget: (groupName: string, value: number) => void
-  onOpenGroupSettings?: (groupName: string, kind: GroupSettingsDialogKind) => void
-  onEditScript?: (scriptId: string) => void
-}) {
-  const basis = useContext(CommandMetricBasisContext)
-  const [groupMenu, setGroupMenu] = useState<{ group: string; x: number; y: number } | null>(null)
-  const [groupMenuPos, setGroupMenuPos] = useState<{ left: number; top: number } | null>(null)
-  const groupMenuRef = useRef<HTMLDivElement | null>(null)
-  const firstMenuItemRef = useRef<HTMLButtonElement | null>(null)
-  const groupMenuAnchorRef = useRef<HTMLElement | null>(null)
-
-  useLayoutEffect(() => {
-    if (!groupMenu) {
-      setGroupMenuPos(null)
-      return
-    }
-    const updatePosition = () => {
-      const rect = groupMenuRef.current?.getBoundingClientRect()
-      const placed = placeAtPoint(
-        { x: groupMenu.x, y: groupMenu.y },
-        { width: rect?.width || 0, height: rect?.height || 0 },
-      )
-      const zoom = dashboardZoom()
-      const next = { left: placed.left / zoom, top: placed.top / zoom }
-      setGroupMenuPos(current => (current && current.left === next.left && current.top === next.top ? current : next))
-    }
-    updatePosition()
-    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
-      ? null
-      : new MutationObserver(updatePosition)
-    if (rootStyleObserver) {
-      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
-    }
-    return () => rootStyleObserver?.disconnect()
-  }, [groupMenu])
-
-  useEffect(() => {
-    if (!groupMenu) return undefined
-    firstMenuItemRef.current?.focus()
-    const dismissOnOutsidePress = (event: MouseEvent) => {
-      if (groupMenuRef.current && event.target instanceof Node && !groupMenuRef.current.contains(event.target)) {
-        setGroupMenu(null)
-      }
-    }
-    const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setGroupMenu(null)
-        // Escape is a keyboard dismissal: return focus to the row that opened
-        // the menu (outside clicks intentionally keep the clicked target).
-        if (groupMenuAnchorRef.current?.isConnected) groupMenuAnchorRef.current.focus()
-      }
-    }
-    const dismissOnViewportChange = (event?: Event) => {
-      if (event?.type === 'scroll' && event.target instanceof Node && groupMenuRef.current?.contains(event.target)) return
-      setGroupMenu(null)
-    }
-    window.addEventListener('mousedown', dismissOnOutsidePress)
-    window.addEventListener('keydown', dismissOnEscape)
-    window.addEventListener('resize', dismissOnViewportChange)
-    // Capture-phase so scrolls inside nested containers also dismiss the
-    // fixed-position menu before it drifts off its row.
-    window.addEventListener('scroll', dismissOnViewportChange, true)
-    return () => {
-      window.removeEventListener('mousedown', dismissOnOutsidePress)
-      window.removeEventListener('keydown', dismissOnEscape)
-      window.removeEventListener('resize', dismissOnViewportChange)
-      window.removeEventListener('scroll', dismissOnViewportChange, true)
-    }
-  }, [groupMenu])
-
-  const openGroupMenu = (groupName: string, x: number, y: number, anchor: HTMLElement | null) => {
-    if (!onOpenGroupSettings) return
-    groupMenuAnchorRef.current = anchor
-    setGroupMenu({ group: groupName, x, y })
-  }
-
-  const selectGroupMenuItem = (kind: GroupSettingsDialogKind) => {
-    const groupName = groupMenu?.group
-    setGroupMenu(null)
-    if (groupName) onOpenGroupSettings?.(groupName, kind)
-  }
-
-  const handleGroupMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const items = Array.from(groupMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? [])
-    if (items.length === 0) return
-    const currentIndex = items.findIndex(item => item === document.activeElement)
-    let nextIndex = -1
-    if (event.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length
-    else if (event.key === 'ArrowUp') nextIndex = currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length
-    else if (event.key === 'Home') nextIndex = 0
-    else if (event.key === 'End') nextIndex = items.length - 1
-    else if (event.key === 'Tab') {
-      setGroupMenu(null)
-      return
-    }
-    if (nextIndex >= 0) {
-      event.preventDefault()
-      items[nextIndex].focus()
-    }
-  }
-
-  const targetMode = groups[0]?.targetMode ?? 'vusers'
-  const targetHeader = targetMode === 'tps' ? 'Target TPS' : 'Target'
-  const showTransitionControls = !readOnly && targetMode === 'vusers' && groups.length > 0
-  const rampDurationValid = isValidDurationInput(targetRampDuration)
-  const sharedVuserSliderMax = targetMode === 'vusers'
-    ? Math.max(1, Math.ceil(maxVisibleVuserLoad(groups) * 1.5))
-    : 1
-  return (
-    <section className={`command-panel command-group-panel ${compact ? 'compact' : ''} ${paired ? 'paired' : ''}`} aria-label="Group load and health">
-      <div className="command-panel-header">
-        <div>
-          <h3>Group Load</h3>
-          <p>{targetMode === 'tps' ? 'Goal targets, current VUsers, suggested load, throughput, ART, P95 and error rate by group.' : 'Current load, staged target, throughput, ART, P95 and error rate by group.'}</p>
-          {targetMode === 'tps' && runVuserGuardrail(groups[0]) && <p className="command-group-guardrail">{runVuserGuardrail(groups[0])}</p>}
-        </div>
-        {showTransitionControls && (
-          <div className="command-group-transition-controls" aria-label="Group load transition controls">
-            <div className="command-segmented-control" role="group" aria-label="Load transition mode">
-              <button
-                type="button"
-                className={targetTransitionMode === 'immediate' ? 'active' : ''}
-                aria-pressed={targetTransitionMode === 'immediate'}
-                onClick={() => onTargetTransitionModeChange('immediate')}
-              >
-                Immediate
-              </button>
-              <button
-                type="button"
-                className={targetTransitionMode === 'gradual' ? 'active' : ''}
-                aria-pressed={targetTransitionMode === 'gradual'}
-                onClick={() => onTargetTransitionModeChange('gradual')}
-              >
-                Gradual
-              </button>
-            </div>
-            <label className={`command-ramp-duration-control ${targetTransitionMode === 'gradual' && !rampDurationValid ? 'invalid' : ''}`}>
-              <span>Ramp</span>
-              <input
-                type="text"
-                value={targetRampDuration}
-                disabled={targetTransitionMode !== 'gradual'}
-                aria-invalid={targetTransitionMode === 'gradual' && !rampDurationValid}
-                aria-label="Group load ramp duration"
-                onChange={(event) => onTargetRampDurationChange(event.target.value)}
-              />
-            </label>
-          </div>
-        )}
-      </div>
-      <div className="command-group-table" role="table">
-        <div className="command-group-row header" role="row">
-          <span role="columnheader">Group</span>
-          <span role="columnheader">Current VUsers</span>
-          <span role="columnheader">{targetHeader}</span>
-          <span role="columnheader"><RateColumnHeader basis={basis} /></span>
-          <span role="columnheader">ART · P95</span>
-          <span role="columnheader"><ErrorRateColumnHeader basis={basis} /></span>
-        </div>
-        {groups.map(group => {
-          const isGoalTarget = group.targetMode === 'tps'
-          // A goal-oriented run's rate is TPS, the unit of its targets.
-          const indicatorCurrent = isGoalTarget ? group.rate : group.current
-          const committedTarget = isGoalTarget ? group.committedTargetTps ?? group.targetTps ?? group.target : group.targetVusers
-          const sliderMax = isGoalTarget
-            ? Math.max(100, Math.ceil(Math.max(group.target, indicatorCurrent, committedTarget) * 2))
-            : Math.min(maxVUsersForRole(group.role), sharedVuserSliderMax)
-          const sliderMin = isGoalTarget ? 0.1 : 0
-          const applyDisabled = (isGoalTarget && group.target <= 0) || (!isGoalTarget && targetTransitionMode === 'gradual' && !rampDurationValid)
-          const suggested = isGoalTarget && group.suggestedVusers !== undefined ? `suggested ${formatNumber(group.suggestedVusers)} VU` : ''
-          const profileText = group.profile
-            ? `profile point ${group.profile.point} of ${group.profile.points}${group.profile.next ? `, next ${formatNumber(group.profile.next.target, 1)} TPS in ${formatRunClock(group.profile.next.inSeconds)}` : ', last point'}`
-            : ''
-          const goalContext = [group.protocol, profileText, suggested].filter(Boolean).join(' / ')
-          const gapText = isGoalTarget ? formatGapToTarget(group.throughputGapPct) ?? '' : ''
-          return (
-            <div
-              key={group.key}
-              className={`command-group-row ${isGoalTarget ? 'goal-target' : ''}`}
-              role="row"
-              tabIndex={onOpenGroupSettings ? 0 : undefined}
-              onContextMenu={onOpenGroupSettings ? (event) => {
-                event.preventDefault()
-                openGroupMenu(group.name, event.clientX, event.clientY, event.currentTarget.querySelector<HTMLElement>('.command-group-name'))
-              } : undefined}
-              onKeyDown={onOpenGroupSettings ? (event) => {
-                if (event.target !== event.currentTarget) return
-                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                  event.preventDefault()
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  openGroupMenu(group.name, rect.left + 16, rect.bottom + 4, event.currentTarget)
-                }
-              } : undefined}
-            >
-              <span role="cell" className="command-group-name-cell">
-                {onOpenGroupSettings ? (
-                  <button
-                    type="button"
-                    className="command-group-name"
-                    aria-label={`${group.name} group actions`}
-                    aria-haspopup="menu"
-                    onKeyDown={(event) => {
-                      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                        event.preventDefault()
-                        const rect = event.currentTarget.getBoundingClientRect()
-                        openGroupMenu(group.name, rect.left + 16, rect.bottom + 4, event.currentTarget)
-                      }
-                    }}
-                    onClick={(event) => {
-                      const rect = event.currentTarget.getBoundingClientRect()
-                      openGroupMenu(group.name, rect.left + 16, rect.bottom + 4, event.currentTarget)
-                    }}
-                  >
-                    <i style={{ background: group.color }} />
-                    <span>
-                      <strong>{group.name} <span aria-hidden="true">⌄</span></strong>
-                      <small>{goalContext || group.protocol}</small>
-                    </span>
-                  </button>
-                ) : (
-                  <span className="command-group-name">
-                    <i style={{ background: group.color }} />
-                    <span>
-                      <strong>{group.name}</strong>
-                      <small>{goalContext || group.protocol}</small>
-                    </span>
-                  </span>
-                )}
-              </span>
-              <span role="cell" data-label="Current VUsers">{formatNumber(group.current)}</span>
-              <span role="cell" className="command-target-cell" data-label={isGoalTarget ? "Target TPS" : "Target VUsers"}>
-                {readOnly ? (
-                  <span className="command-target-readout">
-                    <strong>{formatTargetValue(group.target, group.targetMode)}</strong>
-                    <small>read only</small>
-                  </span>
-                ) : (
-                  <>
-                    <input
-                      type="number"
-                      min={sliderMin}
-                      max={isGoalTarget ? 100000 : maxVUsersForRole(group.role)}
-                      step={isGoalTarget ? 0.1 : 1}
-                      aria-label={`${group.name} target ${isGoalTarget ? 'TPS' : 'VUsers'}`}
-                      value={group.target}
-                      onChange={(event) => onTargetChange(group.name, Number(event.target.value))}
-                    />
-                    <div className="command-target-slider-stack">
-                      <input
-                        type="range"
-                        min={sliderMin}
-                        max={sliderMax}
-                        step={isGoalTarget ? 0.1 : 1}
-                        aria-label={`${group.name} target ${isGoalTarget ? 'TPS' : 'VUser'} slider`}
-                        value={group.target}
-                        onChange={(event) => onTargetChange(group.name, Number(event.target.value))}
-                      />
-                      <CommandTargetIndicator
-                        mode={group.targetMode}
-                        min={sliderMin}
-                        max={sliderMax}
-                        currentValue={indicatorCurrent}
-                        targetValue={group.target}
-                        committedValue={committedTarget}
-                        activeRamp={group.activeVuserRamp}
-                      />
-                    </div>
-                    <button type="button" className="btn btn-sm btn-primary" disabled={applyDisabled} aria-label={`Apply ${group.name} target`} onClick={() => onApplyTarget(group.name, group.target)}>
-                      Apply
-                    </button>
-                  </>
-                )}
-              </span>
-              <span role="cell" data-label={rateHeader(basis)} className={group.throughputTargetMissed ? 'warning' : undefined}>
-                <span className="command-tps-stack">
-                  <strong>{formatNumber(group.rate, 1)}</strong>
-                  {group.journeysPerMin !== undefined && isBrowserGroup(group) && <small>{formatNumber(group.journeysPerMin, 1)} journeys/min</small>}
-                  {isGoalTarget && <small>{group.goalWindowTargetTps !== undefined ? `10 s target ${formatNumber(group.goalWindowTargetTps, 1)}` : `target ${formatNumber(committedTarget, 1)}`} TPS{gapText ? ` / ${gapText}` : ''}</small>}
-                </span>
-              </span>
-              <span role="cell" data-label="ART · P95">{formatOptionalMs(group.art)} · {formatOptionalMs(group.p95)}</span>
-              <span role="cell" data-label={errorRateHeader(basis)} className={group.attempts > 0 ? metricTone(group.errorPct, 0.75, 1.5) : undefined}>{group.attempts > 0 ? formatPercent(group.errorPct) : MISSING_VALUE}</span>
-            </div>
-          )
-        })}
-      </div>
-      {groupMenu && onOpenGroupSettings && (() => {
-        const menuGroup = groups.find(item => item.name === groupMenu.group)
-        const zoom = dashboardZoom()
-        const initialPlaced = groupMenuPos ?? (() => {
-          const placed = placeAtPoint({ x: groupMenu.x, y: groupMenu.y }, { width: 0, height: 0 })
-          return { left: placed.left / zoom, top: placed.top / zoom }
-        })()
-        return createPortal(
-          <div
-            ref={groupMenuRef}
-            className="action-parameter-menu command-group-context-menu"
-            role="menu"
-            tabIndex={-1}
-            aria-label={`${groupMenu.group} group actions`}
-            style={{ left: initialPlaced.left, top: initialPlaced.top }}
-            onKeyDown={handleGroupMenuKeyDown}
-          >
-            <header className="panel-title" aria-hidden="true">{groupMenu.group}</header>
-            <button
-              ref={firstMenuItemRef}
-              type="button"
-              className="btn btn-ghost"
-              role="menuitem"
-              onClick={() => selectGroupMenuItem('runtime-settings')}
-            >
-              Runtime settings
-            </button>
-            <button type="button" className="btn btn-ghost" role="menuitem" onClick={() => selectGroupMenuItem('parameters')}>
-              Inputs
-            </button>
-            {menuGroup?.scriptId && onEditScript && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                role="menuitem"
-                onClick={() => {
-                  const scriptId = menuGroup.scriptId!
-                  setGroupMenu(null)
-                  onEditScript(scriptId)
-                }}
-              >
-                Open script
-              </button>
-            )}
-          </div>,
-          document.body,
-        )
-      })()}
-    </section>
-  )
-}
-
-function CommandTargetIndicator({
-  mode,
-  min,
-  max,
-  currentValue,
-  targetValue,
-  committedValue,
-  activeRamp,
-}: {
-  mode: CommandGroup['targetMode']
-  min: number
-  max: number
-  currentValue: number
-  targetValue: number
-  committedValue: number
-  activeRamp?: VUserRampStatus
-}) {
-  const currentPct = loadIndicatorPercent(currentValue, min, max)
-  const targetPct = loadIndicatorPercent(targetValue, min, max)
-  const leftPct = Math.min(currentPct, targetPct)
-  const widthPct = Math.abs(targetPct - currentPct)
-  const showCommittedTarget = mode === 'vusers' && committedValue !== targetValue
-  return (
-    <div
-      className="command-target-indicator"
-      aria-label={`Current ${formatTargetValue(currentValue, mode)}, target ${formatTargetValue(targetValue, mode)}`}
-      data-current-load={currentValue}
-      data-target-load={targetValue}
-      data-committed-load={committedValue}
-      data-scale-min={min}
-      data-scale-max={max}
-    >
-      <div className="command-target-rail" aria-hidden="true">
-        <span className="command-target-segment" style={{ left: `${leftPct}%`, width: `${widthPct}%` }} />
-        <span className="command-target-marker current" style={{ left: `${currentPct}%` }} />
-        <span className="command-target-marker target" style={{ left: `${targetPct}%` }} />
-      </div>
-      <div className="command-target-legend">
-        <span>Current <strong>{formatTargetValue(currentValue, mode)}</strong></span>
-        <span>Target <strong>{formatTargetValue(targetValue, mode)}</strong></span>
-        {activeRamp && (
-          <span>Ramp <strong>{formatTargetValue(activeRamp.target_vusers, 'vusers')}</strong></span>
-        )}
-        {!activeRamp && showCommittedTarget && (
-          <span>Committed <strong>{formatTargetValue(committedValue, mode)}</strong></span>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function loadIndicatorPercent(value: number, min: number, max: number) {
-  if (max <= min) return 0
-  return clampPercent((value - min) / (max - min) * 100)
-}
-
-function maxVisibleVuserLoad(groups: CommandGroup[]) {
-  return groups.reduce((maxValue, group) => Math.max(
-    maxValue,
-    finiteLoadValue(group.current),
-    finiteLoadValue(group.target),
-    finiteLoadValue(group.targetVusers),
-    finiteLoadValue(group.activeVuserRamp?.target_vusers),
-  ), 0)
-}
-
-function finiteLoadValue(value: unknown) {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 }
 
 function ErrorDrilldown({

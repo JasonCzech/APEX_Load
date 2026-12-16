@@ -206,7 +206,7 @@ test('live run counts keep values private until preview and clear them after dis
    constructor(url: string | URL, protocols?: string | string[]) { super(url, protocols); sockets.push(this) }
   }
  })
- await page.goto(`/#/test/${id}?tab=overview&${scopeQuery(workspace)}`)
+ await page.goto(`/#/command-center/${id}?tab=live-tables&${scopeQuery(workspace)}`)
  // Local-auth login loads the project list before this API-seeded workspace exists.
  await page.reload()
  const panel = page.getByRole('region', { name: 'Live data tables', exact: true })

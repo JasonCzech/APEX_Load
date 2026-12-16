@@ -17,12 +17,16 @@ export interface ThresholdAlertEntry {
   gapPct?: number
   /** The window a goal run's throughput was judged over, e.g. "10 s avg". */
   window?: string
-  action?: 'stop_requested'
+  action?: 'stop_requested' | 'advisory'
+  explanation?: string
   transaction?: string
   dependencyType?: string
   dependencyTarget?: string
   firstSeenAt: string
   lastSeenAt: string
+  resolvedAt?: string
+  peakValue: number
+  occurrences: number
   acknowledged: boolean
   active: boolean
 }
@@ -36,7 +40,14 @@ export const MAX_THRESHOLD_ALERTS = 50
 
 const THRESHOLD_ALERT_METRIC_LABELS: Record<string, string> = {
   p99_ms: 'P99 latency',
+  p95_ms: 'P95 latency',
+  p90_ms: 'P90 latency',
+  p50_ms: 'P50 latency',
+  avg_response_ms: 'Avg response',
+  tps: 'TPS',
+  active_vusers: 'Active VUsers',
   error_pct: 'Error rate',
+  error_pattern: 'Repeated error pattern',
   throughput_gap_pct: 'Throughput below target',
   throughput_over_pct: 'Throughput above target',
   avg_server_processing_ms: 'Avg server processing',
@@ -46,6 +57,11 @@ const THRESHOLD_ALERT_METRIC_LABELS: Record<string, string> = {
 const PHASE_ALERT_LABELS: Record<string, string> = { dns: 'DNS', connect: 'Connect', tls: 'TLS', server: 'Server', download: 'Download' }
 
 export function thresholdAlertMetricLabel(metric: string): string {
+  if (metric.startsWith('anomaly/')) {
+    const inner = metric.slice('anomaly/'.length)
+    const innerLabel = THRESHOLD_ALERT_METRIC_LABELS[inner] ?? inner.replace(/_/g, ' ')
+    return `Statistical anomaly · ${innerLabel}`
+  }
   const known = THRESHOLD_ALERT_METRIC_LABELS[metric]
   if (known) return known
   // Phase latency rules: phase_<phase>_p<percentile>_ms, e.g. "Connect P95 latency".
@@ -76,6 +92,11 @@ export function thresholdAlertFromMessage(msg: WSMessage): ThresholdAlertEntry |
 
   const transaction = asNonEmptyString(raw.transaction)
   const timestamp = asNonEmptyString(raw.timestamp) || new Date().toISOString()
+  const action = raw.action === 'stop_requested'
+    ? 'stop_requested'
+    : raw.action === 'advisory'
+      ? 'advisory'
+      : undefined
   return {
     key: `${testId}:${metric}:${transaction ?? ''}`,
     testId,
@@ -86,26 +107,45 @@ export function thresholdAlertFromMessage(msg: WSMessage): ThresholdAlertEntry |
     targetTps: asFiniteNumber(raw.target_tps),
     gapPct: asFiniteNumber(raw.gap_pct),
     window: asNonEmptyString(raw.window),
-    action: raw.action === 'stop_requested' ? 'stop_requested' : undefined,
+    action,
+    explanation: asNonEmptyString(raw.explanation),
     transaction,
     dependencyType: asNonEmptyString(raw.dependency_type),
     dependencyTarget: asNonEmptyString(raw.dependency_target),
     firstSeenAt: timestamp,
     lastSeenAt: timestamp,
+    peakValue: value,
+    occurrences: 1,
     acknowledged: false,
     active: true,
   }
 }
 
+function worstThresholdValue(metric: string, currentWorst: number, incoming: number): number {
+  return metric === 'throughput_gap_pct'
+    ? Math.min(currentWorst, incoming)
+    : Math.max(currentWorst, incoming)
+}
+
 export function upsertThresholdAlert(previous: ThresholdAlertEntry[], next: ThresholdAlertEntry): ThresholdAlertEntry[] {
   const existing = previous.find(entry => entry.key === next.key)
+  const existingPeak = existing?.peakValue ?? existing?.value ?? next.value
+  const peakValue = existing ? worstThresholdValue(next.metric, existingPeak, next.value) : next.peakValue
   const merged: ThresholdAlertEntry = existing?.active
     ? {
       ...next,
       firstSeenAt: existing.firstSeenAt,
+      resolvedAt: undefined,
+      peakValue,
+      occurrences: existing.occurrences ?? 1,
       acknowledged: existing.acknowledged,
     }
-    : next
+    : {
+      ...next,
+      resolvedAt: undefined,
+      peakValue,
+      occurrences: existing ? (existing.occurrences ?? 1) + 1 : next.occurrences,
+    }
   const entries = [merged, ...previous.filter(entry => entry.key !== next.key)]
   if (entries.length <= MAX_THRESHOLD_ALERTS) return entries
   // Evict the stalest entry by lastSeenAt (numeric compare; ties fall back to
@@ -141,7 +181,7 @@ export function resolveThresholdAlertsBefore(
     const lastSeen = Date.parse(entry.lastSeenAt)
     if (Number.isNaN(lastSeen) || lastSeen >= cutoff) return entry
     changed = true
-    return { ...entry, active: false }
+    return { ...entry, active: false, resolvedAt: cutoffTimestamp }
   })
   return changed ? next : previous
 }
@@ -154,7 +194,7 @@ export function resolveThresholdAlertsForTest(
   const next = previous.map(entry => {
     if (entry.testId !== testId || !entry.active) return entry
     changed = true
-    return { ...entry, active: false }
+    return { ...entry, active: false, resolvedAt: entry.lastSeenAt || new Date().toISOString() }
   })
   return changed ? next : previous
 }
@@ -221,6 +261,9 @@ function formatThresholdAlertNumber(value: number): string {
 }
 
 export function formatThresholdAlertSummary(entry: ThresholdAlertEntry): string {
+  if (entry.action === 'advisory' && entry.explanation) {
+    return `${thresholdAlertMetricLabel(entry.metric)}: ${entry.explanation}`
+  }
   if (entry.metric === 'throughput_gap_pct' || entry.metric === 'throughput_over_pct') {
     const over = entry.metric === 'throughput_over_pct'
     const targetTps = entry.targetTps ?? entry.threshold

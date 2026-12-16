@@ -31,7 +31,7 @@ test('telemetry policy remains immutable in live, archive and manifest views aft
     expect(evidence.policy.budgets.find(budget => budget.stage === 'sample_age')).toMatchObject({ limit_ms: 17, enabled: true })
     const current = await json(await request.get('/api/v1/system/settings')) as unknown as DashboardSystemSettings
     await writeSettings(request, { ...current, general: { ...current.general, metrics_interval_seconds: 1 }, thresholds: { ...current.thresholds, max_telemetry_sample_age_ms: 999 } })
-    await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
+    await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
     await page.reload()
     const live = page.getByRole('region', { name: 'Telemetry budget policy', exact: true })
     await expect(live).toContainText(evidence.policy.hash)
@@ -106,7 +106,7 @@ test('telemetry manifest shows legacy absence and refuses malformed policy witho
     } }
     await route.fulfill({ response, json: record })
   })
-  await page.goto(`/#/test/${id}?tab=configuration&${scopeQuery(workspace)}`)
+  await page.goto(`/#/test/${id}?tab=datasources&${scopeQuery(workspace)}`)
   await page.reload()
   const policy = page.getByRole('region', { name: 'Telemetry budget policy', exact: true })
   await expect(policy).toContainText('No immutable policy receipt')

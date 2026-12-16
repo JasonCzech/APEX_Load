@@ -219,5 +219,48 @@ describe('thresholdAlerts', () => {
 
     const perTransaction = thresholdAlertFromMessage(breachMessage({ metric: 'avg_server_processing_ms', value: 420, threshold: 350, transaction: 'checkout_submit' }))
     expect(perTransaction && formatThresholdAlertSummary(perTransaction)).toBe('Avg server processing 420 ms exceeded threshold 350 ms for transaction checkout_submit')
+
+    const anomaly = thresholdAlertFromMessage(breachMessage({
+      metric: 'anomaly/p95_ms',
+      value: 3.45,
+      threshold: 3,
+      action: 'advisory',
+      explanation: 'p95_ms differs from 12 comparable buckets by 3.45 standard deviations; association only',
+    }))
+    expect(anomaly?.action).toBe('advisory')
+    expect(thresholdAlertMetricLabel('anomaly/p95_ms')).toBe('Statistical anomaly · P95 latency')
+    expect(anomaly && formatThresholdAlertSummary(anomaly)).toBe('Statistical anomaly · P95 latency: p95_ms differs from 12 comparable buckets by 3.45 standard deviations; association only')
+  })
+
+  it('tracks peakValue, resolvedAt, and flap occurrences across resolutions and re-breaches', () => {
+    const first = thresholdAlertFromMessage(breachMessage({ value: 1830, timestamp: '2026-07-30T12:00:00Z' }))!
+    const second = thresholdAlertFromMessage(breachMessage({ value: 2450, timestamp: '2026-07-30T12:00:02Z' }))!
+    const third = thresholdAlertFromMessage(breachMessage({ value: 1900, timestamp: '2026-07-30T12:00:04Z' }))!
+
+    let entries = upsertThresholdAlert([], first)
+    entries = upsertThresholdAlert(entries, second)
+    entries = upsertThresholdAlert(entries, third)
+    expect(entries[0]).toEqual(expect.objectContaining({ value: 1900, peakValue: 2450, occurrences: 1 }))
+
+    entries = resolveThresholdAlertsBefore(entries, 'test-1', '2026-07-30T12:00:10Z')
+    expect(entries[0]).toEqual(expect.objectContaining({ active: false, resolvedAt: '2026-07-30T12:00:10Z', peakValue: 2450 }))
+
+    const rebreach = thresholdAlertFromMessage(breachMessage({ value: 2100, timestamp: '2026-07-30T12:00:15Z' }))!
+    entries = upsertThresholdAlert(entries, rebreach)
+    expect(entries[0]).toEqual(expect.objectContaining({
+      active: true,
+      resolvedAt: undefined,
+      occurrences: 2,
+      peakValue: 2450,
+    }))
+
+    // Under-target throughput tracks the lowest TPS as the worst peakValue.
+    const tpsLow = thresholdAlertFromMessage(breachMessage({ metric: 'throughput_gap_pct', value: 140, threshold: 200, target_tps: 200 }))!
+    const tpsLower = thresholdAlertFromMessage(breachMessage({ metric: 'throughput_gap_pct', value: 95, threshold: 200, target_tps: 200, timestamp: '2026-07-30T12:00:03Z' }))!
+    const tpsRecovering = thresholdAlertFromMessage(breachMessage({ metric: 'throughput_gap_pct', value: 175, threshold: 200, target_tps: 200, timestamp: '2026-07-30T12:00:06Z' }))!
+    let tpsEntries = upsertThresholdAlert([], tpsLow)
+    tpsEntries = upsertThresholdAlert(tpsEntries, tpsLower)
+    tpsEntries = upsertThresholdAlert(tpsEntries, tpsRecovering)
+    expect(tpsEntries[0].peakValue).toBe(95)
   })
 })
