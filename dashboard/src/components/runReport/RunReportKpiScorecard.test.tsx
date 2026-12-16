@@ -3,7 +3,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import type { RunArchiveReport } from '../../types'
 import RunReportKpiScorecard from './RunReportKpiScorecard'
 import { buildReportKpis } from './runReportModel'

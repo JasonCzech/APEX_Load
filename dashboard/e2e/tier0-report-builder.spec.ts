@@ -89,7 +89,7 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   const builder = page.getByRole('dialog', { name: 'Report builder' })
   await expect(builder).toBeVisible({ timeout: 30_000 })
   await expect(builder.getByLabel('Report draft name')).toHaveValue('Zoomed performance review')
-  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(1)
+  await expect(builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem')).toHaveCount(1)
 
   // Customize the report header label ("Performance Engineering" -> "Platform Engineering").
   await builder.getByLabel('Report header label').fill('Platform Engineering')
@@ -100,13 +100,13 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   const picker = builder.getByTestId('report-block-picker')
   await expect(picker).toBeVisible()
   await picker.getByRole('tab', { name: 'Sections', exact: true }).click()
-  await picker.getByLabel('Search report blocks').fill('Acceptance')
-  await picker.getByRole('button', { name: 'Add Acceptance assessment to report', exact: true }).click()
-  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(2)
-  await builder.getByRole('button', { name: 'Remove Acceptance assessment', exact: true }).click()
-  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(1)
-  await picker.getByRole('button', { name: 'Add Acceptance assessment to report', exact: true }).click()
-  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(2)
+  await picker.getByLabel('Search report blocks').fill('Recommendations')
+  await picker.getByRole('button', { name: 'Add Recommendations to report', exact: true }).click()
+  await expect(builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem')).toHaveCount(2)
+  await builder.getByRole('button', { name: 'Remove Recommendations', exact: true }).click()
+  await expect(builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem')).toHaveCount(1)
+  await picker.getByRole('button', { name: 'Add Recommendations to report', exact: true }).click()
+  await expect(builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem')).toHaveCount(2)
 
   const composed = page.waitForResponse(response => response.url().includes(`/tests/${run.testId}/report/compose`) && response.request().method() === 'POST')
   await builder.getByRole('button', { name: 'Preview', exact: true }).click()
@@ -121,7 +121,7 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
     note: 'Throughput tracked VUsers over the opening two-second window.',
     view: { graphs: ['vusers', 'throughput'], window: { mode: 'absolute', from_ms: 0, to_ms: 2000 } },
   })
-  expect(posted.definition.blocks[1]).toMatchObject({ block: 'section.verdict' })
+  expect(posted.definition.blocks[1]).toMatchObject({ block: 'section.recommendations' })
   expect(posted.snapshots[0].figures).toHaveLength(2)
   expect(posted.snapshots[0].tables?.map(table => table.figure_id)).toEqual(['vusers', 'throughput'])
 
@@ -133,14 +133,15 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   expect(html).toMatch(scope)
   expect(html).toContain('APEX Load · Platform Engineering')
   expect(html).not.toContain('APEX Load · Performance Engineering')
+  expect(html).toContain('Recommendations')
   expect(html).toContain('Opening two-second ramp')
   expect(html).toContain('Throughput tracked VUsers over the opening two-second window.')
   // One captured figure per visible lane, embedded as the server's re-encoded PNGs, with its table directly below it.
   expect(html.match(/<img data-chart-id="captured-\d+-\d+"/g) ?? []).toHaveLength(2)
   const fig1Pos = html.indexOf('data-chart-id="captured-1-1"')
-  const table1Pos = html.indexOf('VUsers data summary')
+  const table1Pos = html.indexOf('Window summary', fig1Pos)
   const fig2Pos = html.indexOf('data-chart-id="captured-1-2"')
-  const table2Pos = html.indexOf('Throughput data summary')
+  const table2Pos = html.indexOf('Window summary', fig2Pos)
   expect(fig1Pos).toBeGreaterThan(-1)
   expect(table1Pos).toBeGreaterThan(fig1Pos)
   expect(fig2Pos).toBeGreaterThan(table1Pos)

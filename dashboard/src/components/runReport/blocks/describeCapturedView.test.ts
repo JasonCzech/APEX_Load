@@ -319,6 +319,7 @@ describe('describeCapturedView', () => {
       expectedZoomed: false,
       expectedPairs: [
         ['Population', 'Transactions'],
+        ['Time window', 'Whole run'],
         ['Breakdown', 'By group'],
       ],
     },
@@ -330,6 +331,7 @@ describe('describeCapturedView', () => {
       expectedZoomed: false,
       expectedPairs: [
         ['Population', 'Requests / actions'],
+        ['Time window', 'Whole run'],
         ['Breakdown', 'By transaction'],
       ],
     },

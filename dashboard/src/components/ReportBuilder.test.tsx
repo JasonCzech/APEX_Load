@@ -534,7 +534,7 @@ describe('ReportBuilder', () => {
     await preview()
     expect(lastCompose().body.definition.blocks.map(item => ({ block: item.block, view: item.view }))).toEqual([
       { block: 'card.kpi_scorecard', view: { mode: 'group' } },
-      { block: 'section.verdict', view: undefined },
+      { block: 'section.official_outcome', view: undefined },
       { block: 'card.sla_scoreboard', view: { filter: 'fail', sort: { dir: 'asc', key: 'p95' } } },
     ])
   })

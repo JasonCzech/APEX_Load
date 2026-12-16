@@ -122,7 +122,7 @@ export default function ReportBlockPicker({ blocks, blockLimit, disabled, getCon
               const count = counts.get(entry.id) ?? 0
               const noData = unavailableIds.has(entry.id)
               return (
-                <li key={entry.id} className="rb-block-picker-item">
+                <li key={entry.id} className="rb-block-picker-item" data-block-id={entry.id}>
                   <div className="rb-block-picker-info">
                     <strong>{entry.label}</strong>
                     <small>

@@ -45,14 +45,11 @@ describe('timelineSummaryModel', () => {
     })
   })
 
-  it('uses per-entity transaction zero-fill when perEntity is true and drops series with no samples', () => {
+  it('uses per-entity transaction zero-fill when perEntity is true and drops unmeasured series', () => {
     const keyA = transactionChartSeriesKey('Checkout', 'tps')
-    const keyMissing = transactionChartSeriesKey('Empty', 'tps')
+    const keyEmpty = transactionChartSeriesKey('Empty', 'tps')
     const rows = computeLaneSummaryRows(
-      [
-        { key: keyA, name: 'Checkout · Throughput', color: '#0f766e' },
-        { key: keyMissing, name: 'Empty · Throughput', color: '#b45309' },
-      ],
+      [{ key: keyA, name: 'Checkout · Throughput', color: '#0f766e' }],
       true,
       [
         point(1, { transactionBreakdown: 1, [keyA]: 6 }),
@@ -62,6 +59,14 @@ describe('timelineSummaryModel', () => {
     )
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ min: 0, mean: 3, max: 6, samples: 3 })
+
+    // Without measured points (or when transactionBreakdown is unset and series absent), the empty row is omitted.
+    const omitted = computeLaneSummaryRows(
+      [{ key: keyEmpty, name: 'Empty · Avg response time', color: '#b45309' }],
+      true,
+      [point(1, { transactionBreakdown: 0 })],
+    )
+    expect(omitted).toEqual([])
   })
 
   it('formats small decimals with up to two places and values >= 100 rounded', () => {

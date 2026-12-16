@@ -63,7 +63,7 @@ describe('KPI scorecard block', () => {
     const ctx = context({ report })
 
     const groupSnap = await snapshotKpiScorecard(ctx, { mode: 'group' })
-    expect(groupSnap.scope).toBe('Transactions · whole run · Group breakdown')
+    expect(groupSnap.scope).toBe('Transactions · whole run · by group')
     expect(groupSnap.tables?.[0]).toMatchObject({
       caption: 'KPI scorecard breakdown by group',
       columns: expect.arrayContaining([{ label: 'Group' }, { label: 'Peak VUsers', numeric: true }]),
@@ -73,7 +73,7 @@ describe('KPI scorecard block', () => {
     expect(firstGroupRow?.[firstGroupRow.length - 1]).toBe('25')
 
     const txSnap = await snapshotKpiScorecard(ctx, { mode: 'transaction' })
-    expect(txSnap.scope).toBe('Transactions · whole run · Transaction breakdown')
+    expect(txSnap.scope).toBe('Transactions · whole run · by transaction')
     expect(txSnap.tables?.[0].caption).toBe('KPI scorecard breakdown by transaction')
     expect(txSnap.tables?.[0].rows[0][0]).toBe('PlaceOrder')
 

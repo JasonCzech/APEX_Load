@@ -92,7 +92,7 @@ const sampleReport = {
       origin: 'auto_request',
     },
   },
-  by_action: {
+  by_request: {
     'POST /checkout': {
       transactions: 180,
       errors: 0,
