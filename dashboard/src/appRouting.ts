@@ -21,7 +21,7 @@ export type AppView = AppWorkspaceScope & (
   | { page: 'settings' | 'access' | 'repository'; setting?: string; returnTo?: string; resourceId?: string; accessView?: AccessView }
   | { page: 'monitoring'; category?: MonitoringCategoryID; returnTo?: string }
   | { page: 'docs'; guidePage?: ApiGuideContentPageID; guideArticle?: string; guideSection?: string }
-  | { page: 'command-center'; testId?: string; ccView?: CommandCenterRouteView }
+  | { page: 'command-center'; testId?: string; ccView?: CommandCenterRouteView; ccTab?: CommandCenterRouteTab }
   // reportViewQuery is the report's view state (timeline graphs, transaction
   // scope, zoom window, scoreboard sort and filter, load-stage view) as a query
   // of REPORT_VIEW_QUERY_KEYS; runReport/reportViewState gives it its types.
@@ -89,7 +89,31 @@ const SCENARIO_VIEWS = ['library', 'builder', 'inspect', 'plans'] as const
 const SCENARIO_STEPS: readonly ScenarioWizardStep[] = ['scripts', 'source', 'run', 'data', 'review']
 export type ScenarioRunTab = 'runtime' | 'parameters' | 'monitoring' | 'infrastructure'
 const SCENARIO_RUN_TABS: readonly ScenarioRunTab[] = ['runtime', 'parameters', 'monitoring', 'infrastructure']
-const TEST_WORKSPACE_TABS = ['overview', 'diagnostics', 'configuration', 'infrastructure', 'control', 'graphs', 'archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const
+const TEST_WORKSPACE_TABS = ['scenario', 'scripts', 'inputs', 'infrastructure', 'datasources', 'overview', 'diagnostics', 'configuration', 'control', 'graphs', 'archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const
+export const ADVANCED_RUN_DETAILS_TABS = ['scenario', 'scripts', 'inputs', 'infrastructure', 'datasources'] as const
+export type AdvancedRunDetailsTabID = typeof ADVANCED_RUN_DETAILS_TABS[number]
+
+/** Map canonical and legacy `#/test/{id}?tab=` values to the 5 setup-only Advanced run details tabs. */
+export function normalizeAdvancedRunDetailsTab(tab?: string | null): AdvancedRunDetailsTabID {
+  switch (tab) {
+    case 'scripts':
+      return 'scripts'
+    case 'inputs':
+      return 'inputs'
+    case 'infrastructure':
+      return 'infrastructure'
+    case 'datasources':
+    case 'diagnostics':
+    case 'graphs':
+      return 'datasources'
+    case 'scenario':
+    case 'overview':
+    case 'control':
+    case 'configuration':
+    default:
+      return 'scenario'
+  }
+}
 const MONITORING_CATEGORIES = ['overview', 'telemetry', 'alerts'] as const
 // Activity filters and page travel in the URL so a reload or link keeps them.
 // Content inside a report section that an old archive-tab link pointed at;
@@ -114,6 +138,8 @@ const isReportFocus = (value: unknown): value is ReportFocus => ownKey(REPORT_FO
 // shared link reopens the same view (operations is the default).
 export type CommandCenterRouteView = 'analysis' | 'wall'
 const COMMAND_CENTER_ROUTE_VIEWS: readonly CommandCenterRouteView[] = ['analysis', 'wall']
+export type CommandCenterRouteTab = 'groups' | 'transactions' | 'errors' | 'infrastructure' | 'metric_slas' | 'diagnostics' | 'live-tables'
+const COMMAND_CENTER_ROUTE_TABS: readonly CommandCenterRouteTab[] = ['groups', 'transactions', 'errors', 'infrastructure', 'metric_slas', 'diagnostics', 'live-tables']
 
 export const ACTIVITY_QUERY_KEYS = ['q', 'actor', 'type', 'action', 'after', 'before', 'page'] as const
 export const RESULTS_QUERY_KEYS = ['q', 'from', 'to', 'releaseFilter', 'status', 'archive', 'baseline', 'source', 'view', 'sort', 'dir', 'inspect', 'compare'] as const
@@ -328,10 +354,12 @@ export function parseAppViewFromHash(hash: string): AppView {
   if (page === 'command-center') {
     const testId = segments[1] || params.get('testId') || undefined
     const ccView = COMMAND_CENTER_ROUTE_VIEWS.find(value => value === params.get('view'))
+    const ccTab = COMMAND_CENTER_ROUTE_TABS.find(value => value === params.get('tab'))
     return {
       page: 'command-center',
       ...(testId ? { testId } : {}),
       ...(ccView ? { ccView } : {}),
+      ...(ccTab ? { ccTab } : {}),
       ...workspaceScope,
     }
   }
@@ -631,6 +659,7 @@ export function viewToLocationHash(view: AppView): string {
   if (view.page === 'command-center') {
     const params = new URLSearchParams()
     if (view.ccView) params.set('view', view.ccView)
+    if (view.ccTab) params.set('tab', view.ccTab)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     const path = view.testId ? `#/command-center/${encodeURIComponent(view.testId)}` : '#/command-center'
@@ -1043,6 +1072,7 @@ export function terminalRunReportView(view: AppView, status: string, enabled: bo
   // A run's overview (and Command Center) hands over to the report's Verdict;
   // its configuration and control tabs to Setup & evidence.
   const sections: Partial<Record<TestWorkspaceTabID, ReportSection>> = {
+    scenario: 'setup', scripts: 'setup', inputs: 'setup', datasources: 'infrastructure',
     overview: 'verdict', configuration: 'setup', infrastructure: 'infrastructure', control: 'setup', graphs: 'performance', diagnostics: 'time',
     archive: 'setup', 'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'time',
   }

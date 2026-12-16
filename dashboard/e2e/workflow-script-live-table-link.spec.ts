@@ -78,7 +78,7 @@ test('a script links a live table, Debug replays a sampled copy and a run provis
   expect(run.groups[0].declared_live_tables).toEqual([expect.objectContaining({ alias: 'orders', scope: 'run', pool_id: pool })])
   expect(run.data_pools).toEqual([expect.objectContaining({ alias: 'orders', access_mode: 'live', pool_id: pool })])
   await json(await request.post(`/api/v1/tests/${runId}/start`))
-  await page.goto(`/#/test/${runId}?tab=overview&${scopeQuery(workspace)}`)
+  await page.goto(`/#/command-center/${runId}?tab=live-tables&${scopeQuery(workspace)}`)
   await page.reload()
   const panel = page.getByRole('region', { name: 'Live data tables', exact: true })
   await expect(panel.getByRole('heading', { name: 'orders', exact: true })).toBeVisible({ timeout: 30_000 })

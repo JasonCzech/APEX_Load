@@ -1100,6 +1100,7 @@ export interface RunArchiveManifest {
   status?: string
   error?: string
   provenance?: RunArchiveProvenance
+  initial_provenance?: RunArchiveProvenance
   transactions_file: string
   transactions_parquet_file?: string
   resource_samples_file: string

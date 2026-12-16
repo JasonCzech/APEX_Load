@@ -28,7 +28,7 @@ test('an opted-in project collects visible render evidence as an advisory stage'
   expect((project.settings as { telemetry?: { client_render_evidence?: boolean } }).telemetry?.client_render_evidence).toBe(true)
 
   const reported = page.waitForResponse(response => response.url().includes(`/api/v1/tests/${id}/telemetry/client-render`) && response.request().method() === 'POST', { timeout: 60_000 })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
   await page.reload()
   const response = await reported
   expect(response.status()).toBe(202)

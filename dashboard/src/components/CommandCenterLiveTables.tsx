@@ -1,7 +1,12 @@
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+
 import { liveTableStateLabel, useLiveTablesSnapshot } from '../hooks/useLiveTablesSnapshot'
 import type { TestStatus } from '../types'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
 import LoadingState from './ux/LoadingState'
+
+const LiveTablesPanel = lazy(() => import('./LiveTablesPanel'))
 
 function projectTableHref(testId: string, tableId: string, projectId?: string, returnTo?: string): string {
   const [rawBase = '', rawQuery = ''] = (returnTo || '').split('?')
@@ -13,18 +18,54 @@ function projectTableHref(testId: string, tableId: string, projectId?: string, r
 }
 
 /**
- * The run's live tables at a glance, so a consumer group idling on an empty
- * queue reads as that rather than as a slow target. Row values stay on the
- * run page.
+ * The run's live tables at a glance, with optional inline row inspection and
+ * reconciliation inside Command Center.
  */
-export default function CommandCenterLiveTables({ testId, projectId, returnTo, runStatus, onOpen }: { testId: string; projectId?: string; returnTo?: string; runStatus?: TestStatus; onOpen?: () => void }) {
+export default function CommandCenterLiveTables({
+  testId,
+  projectId,
+  returnTo,
+  runStatus,
+  onOpen,
+  allowInlineExpand = false,
+  defaultExpanded = false,
+}: {
+  testId: string
+  projectId?: string
+  returnTo?: string
+  runStatus?: TestStatus
+  onOpen?: () => void
+  allowInlineExpand?: boolean
+  defaultExpanded?: boolean
+}) {
   const { current, error } = useLiveTablesSnapshot(testId)
+  const [expanded, setExpanded] = useState(Boolean(defaultExpanded))
+  const prevTestIdRef = useRef(testId)
+  useEffect(() => {
+    if (prevTestIdRef.current !== testId) {
+      prevTestIdRef.current = testId
+      setExpanded(Boolean(defaultExpanded))
+      return
+    }
+    if (defaultExpanded) setExpanded(true)
+  }, [defaultExpanded, testId])
+
   const started = Boolean(runStatus && !['QUEUED', 'PENDING', 'RESERVED', 'SCHEDULED'].includes(runStatus))
   return (
     <section className="command-panel command-live-tables" aria-label="Live tables">
       <div className="command-panel-header">
         <h3>Live tables</h3>
         {onOpen && <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>Open live tables</button>}
+        {!onOpen && allowInlineExpand && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(prev => !prev)}
+          >
+            {expanded ? 'Hide live table inspector' : 'Inspect live tables'}
+          </button>
+        )}
       </div>
       {error && <p role="alert">{error}</p>}
       {!current && !error && <LoadingState what="live tables" inline />}
@@ -51,6 +92,13 @@ export default function CommandCenterLiveTables({ testId, projectId, returnTo, r
             </li>
           ))}
         </ul>
+      )}
+      {!onOpen && allowInlineExpand && expanded && (
+        <LazyLoadBoundary title="Live tables could not be loaded.">
+          <Suspense fallback={<LoadingState what="live tables" inline />}>
+            <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={projectId} returnTo={returnTo} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </section>
   )

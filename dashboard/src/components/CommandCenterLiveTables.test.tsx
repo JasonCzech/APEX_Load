@@ -32,3 +32,35 @@ it('shows each table empty or active, its leases, waits and unknown outcomes, wi
   await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Open live tables')!.click())
   expect(onOpen).toHaveBeenCalledOnce()
 })
+
+it('expands LiveTablesPanel inline when allowInlineExpand is enabled without onOpen', async () => {
+  request.mockResolvedValue({
+    tables: [{ id: 't1', alias: 'orders', profile: 'native_queue', durability: 'memory', state: 'running', counts: { available: 5, leased: 1 } }],
+    project_tables: [],
+  })
+  await act(async () => root.render(<CommandCenterLiveTables testId="run" allowInlineExpand />))
+  const toggle = [...container.querySelectorAll('button')].find(button => button.textContent === 'Inspect live tables')
+  expect(toggle).toBeTruthy()
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => toggle!.click())
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+  expect(toggle?.textContent).toBe('Hide live table inspector')
+  expect(container.querySelector('[aria-label="Live data tables"]')).not.toBeNull()
+})
+
+it('preserves open inline inspector on route-tab change for the same run and resets on run switch', async () => {
+  request.mockResolvedValue({
+    tables: [{ id: 't1', alias: 'orders', profile: 'native_queue', durability: 'memory', state: 'running', counts: { available: 5, leased: 1 } }],
+    project_tables: [],
+  })
+  await act(async () => root.render(<CommandCenterLiveTables testId="run-1" allowInlineExpand defaultExpanded />))
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(container.querySelector('[aria-label="Live data tables"]')).not.toBeNull()
+
+  await act(async () => root.render(<CommandCenterLiveTables testId="run-1" allowInlineExpand defaultExpanded={false} />))
+  expect(container.querySelector('[aria-label="Live data tables"]')).not.toBeNull()
+
+  await act(async () => root.render(<CommandCenterLiveTables testId="run-2" allowInlineExpand defaultExpanded={false} />))
+  expect(container.querySelector('[aria-label="Live data tables"]')).toBeNull()
+})

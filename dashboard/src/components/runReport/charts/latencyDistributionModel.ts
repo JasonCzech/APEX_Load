@@ -1,4 +1,6 @@
+import type { GoalConfig, RunArchiveSLARow, TransactionResponseTimeSLAResult } from '../../../types'
 import type { ArchiveLatencyDistribution, LatencyDistributionItemMeta, LatencyHeatmap, LatencyHistogram, LatencyPercentilePoint } from '../../../types/latencyDistribution'
+import { isTransactionSlaDisabledInGroups, resolveTransactionSlaAgreement, type TransactionSlaPolicyMap } from '../../testExecutionChartModel'
 import { shortAutomaticName } from '../transactionCollapseModel'
 import { round } from './chartGeometry'
 
@@ -565,5 +567,244 @@ export function coverageText(data: Pick<ArchiveLatencyDistribution, 'count' | 'e
   const pct = typeof data.coverage_pct === 'number' ? data.coverage_pct : (data.count / expected) * 100
   const shown = pct >= 99.5 ? '>99' : Math.floor(pct).toLocaleString()
   return `Covers ${shown}% of the run's ${expected.toLocaleString()} samples: the archive did not keep distribution evidence for every interval, so these percentiles can differ from the SLA scoreboard, which counts every sample.`
+}
+
+export interface LatencyDistributionSlaInput {
+  selectedNames?: readonly string[]
+  allNames?: readonly string[]
+  groupsOf?: (name: string) => readonly string[]
+  activeGroups?: readonly string[]
+  isAutoRequest?: (name: string) => boolean
+  slaPoliciesByGroup?: TransactionSlaPolicyMap
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
+  slaRows?: Record<string, RunArchiveSLARow> | null
+  goalConfig?: GoalConfig | null
+  population?: string
+}
+
+function finitePositiveMs(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+function findSlaRowForName(slaRows: Record<string, RunArchiveSLARow> | null | undefined, name: string): RunArchiveSLARow | undefined {
+  if (!slaRows) return undefined
+  if (slaRows[name]) return slaRows[name]
+  const normalized = name.trim().toLowerCase()
+  if (!normalized) return undefined
+  for (const [key, row] of Object.entries(slaRows)) {
+    if (key.trim().toLowerCase() === normalized || row.name.trim().toLowerCase() === normalized) {
+      return row
+    }
+  }
+  return undefined
+}
+
+export function resolveScopedGroupsForItem(
+  itemGroups: readonly string[] | undefined,
+  activeGroups: readonly string[] | undefined,
+): { groups?: string[]; requireAllGroupsCovered: boolean } {
+  const item = (itemGroups ?? []).map(g => g.trim()).filter(Boolean)
+  const active = (activeGroups ?? []).map(g => g.trim()).filter(Boolean)
+  if (item.length > 0 && active.length > 0) {
+    const activeSet = new Set(active.map(g => g.toLowerCase()))
+    const intersection = item.filter(g => activeSet.has(g.toLowerCase()))
+    return {
+      groups: intersection.length > 0 ? intersection : item,
+      requireAllGroupsCovered: true,
+    }
+  }
+  if (item.length > 0) return { groups: item, requireAllGroupsCovered: true }
+  if (active.length > 0) return { groups: active, requireAllGroupsCovered: false }
+  return { groups: undefined, requireAllGroupsCovered: false }
+}
+
+export function resolveAllowedGroupsForItem(
+  itemGroups: readonly string[] | undefined,
+  activeGroups: readonly string[] | undefined,
+): string[] | undefined {
+  return resolveScopedGroupsForItem(itemGroups, activeGroups).groups
+}
+
+function hasMatchingGroupPolicy(
+  policiesByGroup: TransactionSlaPolicyMap | undefined,
+  allowedGroups: readonly string[] | undefined,
+): boolean {
+  if (!policiesByGroup) return false
+  const allowedSet = allowedGroups && allowedGroups.length > 0
+    ? new Set(allowedGroups.map(g => g.trim().toLowerCase()).filter(Boolean))
+    : undefined
+  for (const [groupName, policy] of Object.entries(policiesByGroup)) {
+    if (!policy) continue
+    if (allowedSet && !allowedSet.has(groupName.trim().toLowerCase())) continue
+    return true
+  }
+  return false
+}
+
+/**
+ * Resolves the effective SLA threshold (in ms) for one item, matching the SLA Scoreboard's
+ * precedence: response-time SLA (per-transaction / group / scenario) before global `sla_ms` / `p95_latency_ms`.
+ */
+export function resolveLatencyDistributionItemSlaMs(name: string, input: LatencyDistributionSlaInput): number | undefined {
+  const row = findSlaRowForName(input.slaRows, name)
+  const isAutoRequest = input.isAutoRequest?.(name) === true
+  if (input.population !== 'action' && !isAutoRequest) {
+    const { groups: allowedGroups, requireAllGroupsCovered } = resolveScopedGroupsForItem(input.groupsOf?.(name), input.activeGroups)
+    const agreement = resolveTransactionSlaAgreement(name, input.slaPoliciesByGroup, input.slaResults, allowedGroups, { requireAllGroupsCovered })
+    if (agreement.status === 'agreed') return agreement.thresholdMs
+    if (agreement.status === 'conflict') return undefined
+    if (finitePositiveMs(row?.response_time_sla_ms)) return row!.response_time_sla_ms
+    const hasScopedPolicy = hasMatchingGroupPolicy(input.slaPoliciesByGroup, allowedGroups)
+    if (
+      !hasScopedPolicy
+      && !isTransactionSlaDisabledInGroups(name, input.slaPoliciesByGroup, allowedGroups)
+      && finitePositiveMs(input.goalConfig?.transaction_response_time_sla_ms)
+    ) {
+      return input.goalConfig!.transaction_response_time_sla_ms
+    }
+  }
+  if (row) {
+    return row.has_sla && finitePositiveMs(row.sla_ms) ? row.sla_ms : undefined
+  }
+  return finitePositiveMs(input.goalConfig?.p95_latency_ms) ? input.goalConfig!.p95_latency_ms : undefined
+}
+
+function collectAgreedMs(values: ReadonlyArray<number | undefined>): number | undefined {
+  if (values.length === 0) return undefined
+  const first = values[0]
+  if (!finitePositiveMs(first)) return undefined
+  return values.every(value => finitePositiveMs(value) && Math.abs(value - first) < 1e-6) ? first : undefined
+}
+
+/**
+ * Returns true when 2+ SLA slots carry at least one positive finite limit and
+ * do not all share the same numeric threshold.
+ */
+export function hasMixedSlaTargets(values: ReadonlyArray<number | undefined>): boolean {
+  if (values.length < 2) return false
+  const normalized = values.map(value => (finitePositiveMs(value) ? value : undefined))
+  if (!normalized.some(value => value !== undefined)) return false
+  const first = normalized[0]
+  return !(first !== undefined && normalized.every(value => value !== undefined && Math.abs(value - first) < 1e-6))
+}
+
+/**
+ * Resolves the single SLA limit and whether it came from `response_time_sla` vs
+ * global `p95_latency_ms` for the active scope.
+ */
+export function resolveLatencyDistributionScopeSla(input: LatencyDistributionSlaInput): {
+  thresholdMs?: number
+  source?: 'response_time_sla' | 'p95_latency_ms'
+} {
+  const resolveItemWithOrigin = (name: string): { thresholdMs?: number; source?: 'response_time_sla' | 'p95_latency_ms' } => {
+    const row = findSlaRowForName(input.slaRows, name)
+    const isAutoRequest = input.isAutoRequest?.(name) === true
+    if (input.population !== 'action' && !isAutoRequest) {
+      const { groups: allowedGroups, requireAllGroupsCovered } = resolveScopedGroupsForItem(input.groupsOf?.(name), input.activeGroups)
+      const agreement = resolveTransactionSlaAgreement(name, input.slaPoliciesByGroup, input.slaResults, allowedGroups, { requireAllGroupsCovered })
+      if (agreement.status === 'agreed') return { thresholdMs: agreement.thresholdMs, source: 'response_time_sla' }
+      if (agreement.status === 'conflict') return {}
+      if (finitePositiveMs(row?.response_time_sla_ms)) return { thresholdMs: row!.response_time_sla_ms, source: 'response_time_sla' }
+      const hasScopedPolicy = hasMatchingGroupPolicy(input.slaPoliciesByGroup, allowedGroups)
+      if (
+        !hasScopedPolicy
+        && !isTransactionSlaDisabledInGroups(name, input.slaPoliciesByGroup, allowedGroups)
+        && finitePositiveMs(input.goalConfig?.transaction_response_time_sla_ms)
+      ) {
+        return { thresholdMs: input.goalConfig!.transaction_response_time_sla_ms, source: 'response_time_sla' }
+      }
+    }
+    if (row) {
+      return row.has_sla && finitePositiveMs(row.sla_ms)
+        ? { thresholdMs: row.sla_ms, source: 'p95_latency_ms' }
+        : {}
+    }
+    return finitePositiveMs(input.goalConfig?.p95_latency_ms)
+      ? { thresholdMs: input.goalConfig!.p95_latency_ms, source: 'p95_latency_ms' }
+      : {}
+  }
+
+  const selected = (input.selectedNames ?? []).filter(Boolean)
+  const allNames = (input.allNames ?? []).filter(Boolean)
+  let scopeNames: string[] = []
+  if (selected.length > 0) {
+    scopeNames = selected
+  } else if (allNames.length > 0) {
+    scopeNames = allNames
+  } else if (input.population !== 'action' && input.slaRows && Object.keys(input.slaRows).length > 0) {
+    const entries = Object.values(input.slaRows)
+    const observed = entries.filter(row => row.result_kind !== 'not_observed' && row.volume > 0)
+    scopeNames = (observed.length > 0 ? observed : entries).map(row => row.name).filter(Boolean)
+  }
+
+  if (scopeNames.length > 0) {
+    const resolved = scopeNames.map(resolveItemWithOrigin)
+    const agreed = collectAgreedMs(resolved.map(r => r.thresholdMs))
+    if (agreed === undefined) return {}
+    const anyRt = resolved.some(r => r.source === 'response_time_sla')
+    return {
+      thresholdMs: agreed,
+      source: anyRt ? 'response_time_sla' : 'p95_latency_ms',
+    }
+  }
+
+  const globalP95 = finitePositiveMs(input.goalConfig?.p95_latency_ms) ? input.goalConfig!.p95_latency_ms : undefined
+  if (input.population !== 'action') {
+    const activeSet = input.activeGroups && input.activeGroups.length > 0
+      ? new Set(input.activeGroups.map(g => g.trim().toLowerCase()).filter(Boolean))
+      : undefined
+    const policyThresholds: number[] = []
+    let sawGroupWithoutPolicy = false
+    let sawAnyActiveScopePolicy = false
+    if (input.slaPoliciesByGroup) {
+      for (const [groupName, policy] of Object.entries(input.slaPoliciesByGroup)) {
+        if (activeSet && !activeSet.has(groupName.trim().toLowerCase())) continue
+        if (!policy) {
+          sawGroupWithoutPolicy = true
+          continue
+        }
+        sawAnyActiveScopePolicy = true
+        let groupHasThreshold = false
+        if (finitePositiveMs(policy.default_threshold_ms)) {
+          policyThresholds.push(policy.default_threshold_ms)
+          groupHasThreshold = true
+        }
+        for (const entry of Object.values(policy.transactions ?? {})) {
+          if (!entry.disabled && finitePositiveMs(entry.threshold_ms)) {
+            policyThresholds.push(entry.threshold_ms)
+            groupHasThreshold = true
+          }
+        }
+        if (!groupHasThreshold) sawGroupWithoutPolicy = true
+      }
+    }
+    const resultThresholds = (input.slaResults ?? [])
+      .filter(res => !activeSet || !res.group?.trim() || activeSet.has(res.group.trim().toLowerCase()))
+      .map(res => res.threshold_ms)
+      .filter(finitePositiveMs)
+    const candidates = policyThresholds.length > 0 ? policyThresholds : resultThresholds
+    if (candidates.length > 0) {
+      const agreed = collectAgreedMs(candidates)
+      if (agreed === undefined) return {}
+      if (sawGroupWithoutPolicy && globalP95 !== undefined && Math.abs(agreed - globalP95) >= 1e-6) {
+        return {}
+      }
+      return { thresholdMs: agreed, source: 'response_time_sla' }
+    }
+    if (!sawAnyActiveScopePolicy && finitePositiveMs(input.goalConfig?.transaction_response_time_sla_ms)) {
+      return { thresholdMs: input.goalConfig!.transaction_response_time_sla_ms, source: 'response_time_sla' }
+    }
+  }
+
+  return globalP95 !== undefined ? { thresholdMs: globalP95, source: 'p95_latency_ms' } : {}
+}
+
+/**
+ * Resolves the single SLA limit for the Latency Distribution card's active scope
+ * (selected transactions, all observed transactions, or scenario/global defaults).
+ * Returns `undefined` when items in scope have different or mixed SLAs so no misleading line is drawn.
+ */
+export function resolveLatencyDistributionScopeSlaMs(input: LatencyDistributionSlaInput): number | undefined {
+  return resolveLatencyDistributionScopeSla(input).thresholdMs
 }
 

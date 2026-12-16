@@ -139,7 +139,7 @@ test('Prometheus live and archived evidence preserve delayed collection, freshne
     await page.route(`**/api/v1/tests/${run.testId}/monitors`, route => route.fulfill({ json: [{ id: `${run.testId}:prom-target`, source: { id: 'prom-target', name: 'Checkout CPU', pack: 'prometheus-query', prometheus: selection }, state: 'reconciling', next_sequence: 2, drain_deadline: new Date(Date.now() + 300000).toISOString(), coverage: { cpu: { status: 'partial', freshness: 'unknown', expected_points: 4, points: 2, warnings: ['upstream partial response'] } } }] }))
     await page.route(`**/api/v1/tests/${run.testId}/monitor-evidence?*`, route => route.fulfill({ json: { evidence: [evidence], has_more: false } }))
     await page.route(`**/api/v1/tests/${run.testId}/monitor-series?*`, route => route.fulfill({ json: { points, has_more: false } }))
-    await page.goto(`/#/test/${run.testId}?tab=diagnostics`)
+    await page.goto(`/#/command-center/${run.testId}?tab=diagnostics`)
     const monitor = page.getByRole('region', { name: 'Run monitor evidence', exact: true })
     await expect(monitor).toContainText('collecting delayed Prometheus data')
     await expect(monitor).toContainText('source freshness unknown')

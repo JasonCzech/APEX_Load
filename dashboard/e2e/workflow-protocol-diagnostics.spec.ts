@@ -38,7 +38,7 @@ test('gRPC diagnostics distinguishes unavailable and measured-zero responses in 
       } },
     } } })
   })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
   // Login bootstraps the project catalog before API fixture creation. Reload
   // so the authenticated route guard observes the newly authorized workspace.
   await page.reload()
@@ -72,7 +72,7 @@ test('WebSocket diagnostics preserves unavailable ping RTT and matched zero RTT'
     const response = await route.fetch(); const record = await response.json()
     await route.fulfill({ response, json: { ...record, status: 'RUNNING', live_metrics: { total_transactions: 1, total_errors: 0, active_vusers: 1, transactions: { socket: { name: 'Socket messages', count: 1, errors: 0, avg_ms: 10, dependency_type: 'websocket', server_telemetry: { samples: 1, websocket: { samples: 1, handshake_ms: empty, reconnect_ms: empty, send_ms: empty, receive_ms: { ...empty, count: 1, sum: 12, max: 12 }, write_wait_ms: empty, ping_rtt_ms: { ...empty, count: matched ? 1 : 0 }, text_receive_ms: empty, binary_receive_ms: empty, reconnects: 0, messages_sent: 0, messages_received: 1, bytes_sent: 0, bytes_received: 8, max_pending_writes: 0, normal_closes: 0, abnormal_closes: 0, timeouts: 0, cancellations: 0 } } } } } } })
   })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   const panel = page.getByRole('region', { name: 'WebSocket diagnostics', exact: true })
   await expect(panel).toContainText('Receive wait: 12.0 ms mean (1 measured)')
   await expect(panel).toContainText('Matched ping RTT: unavailable mean (0 measured)')
@@ -99,7 +99,7 @@ test('messaging diagnostics preserves observed zero, missing acknowledgement and
     const record = await response.json()
     await route.fulfill({ response, json: { ...record, status: 'RUNNING', live_metrics: { total_transactions: 2, total_errors: 0, active_vusers: 1, messaging: { receive: messaging }, transactions: {} } } })
   })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
   await page.reload()
   await page.getByText('Messaging partition and subscription diagnostics', { exact: true }).click()
   const evidence = page.getByRole('region', { name: 'Messaging evidence receive' })
@@ -138,7 +138,7 @@ test('Event Hubs progress preserves exact cursors and unavailable lag during idl
       }] },
     } } })
   })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   const summary = page.getByText('Event Hubs processor progress', { exact: true })
   await expect(summary).toBeVisible(); await summary.click()
   const panel = summary.locator('..')

@@ -78,13 +78,23 @@ describe('CommandCenterPrototype goal window', () => {
       root.render(<CommandCenterPrototype testId="live-goal-window" initialTest={liveTest} history={[]} />)
     })
 
-    const goalRow = container.querySelector('.command-group-row.goal-target')!
-    expect(goalRow.querySelector('.command-tps-stack strong')?.textContent).toBe('9.5')
-    expect(goalRow.querySelector('.command-tps-stack small')?.textContent).toBe('10 s target 10.0 TPS / 5.0% under')
+    const groupRow = Array.from(container.querySelectorAll<HTMLTableRowElement>('tbody tr'))
+      .find(row => row.textContent?.includes('Store_Browse'))
+    expect(groupRow?.textContent).toContain('9.5')
+    expect(groupRow?.textContent).toContain('10.0')
+    expect(groupRow?.textContent).toContain('5.0% under')
+
     const throughputPill = Array.from(container.querySelectorAll<HTMLElement>('.command-metric-pill'))
       .find(metric => metric.querySelector('span')?.textContent?.endsWith('/ target'))
     expect(throughputPill?.querySelector('span')?.textContent).toBe('TPS (10 s avg) / target')
     expect(throughputPill?.querySelector('strong')?.textContent).toBe('9.5 of 10.0 · 5.0% under')
+
+    const adjustBtn = container.querySelector<HTMLButtonElement>('[data-command-action="change-duration"]')
+    expect(adjustBtn).not.toBeNull()
+    await act(async () => { adjustBtn!.click() })
+    const adjustDialog = document.querySelector('.runtime-adjustment-dialog')
+    expect(adjustDialog?.querySelector('.command-tps-stack strong')?.textContent).toBe('9.5')
+    expect(adjustDialog?.querySelector('.command-tps-stack small')?.textContent).toBe('10 s target 10.0 TPS / 5.0% under')
   })
 
 })

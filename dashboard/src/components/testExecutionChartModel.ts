@@ -2,10 +2,13 @@ import { type ComponentProps } from 'react'
 import { LineChart, YAxis } from 'recharts'
 
 import type {
+  GoalConfig,
   ImportedDashboardPanelKind,
   ImportedDashboardResult,
   MetricsHistoryPoint,
   PrometheusGraph,
+  RunArchiveManifest,
+  TestGroup,
   TransactionResponseTimeSLAResult,
 } from '../types'
 import type { ResolvedTransactionSLAPolicy } from '../types/scripts'
@@ -2115,6 +2118,81 @@ export function formatGraphOverlayMetricValue(value: unknown): string | number {
 
 export type TransactionSlaPolicyMap = Readonly<Record<string, ResolvedTransactionSLAPolicy | null | undefined>>
 
+function finitePositiveNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+/**
+ * Selects provenance goal_config and groups atomically, matching Go's
+ * transactionResponseTimeSLAConfig (pkg/api/archive_transaction_response_time_sla.go).
+ */
+export function resolveArchiveProvenanceConfig(
+  manifest?: RunArchiveManifest | null,
+  fallbackGroups?: ReadonlyArray<TestGroup>,
+): { goalConfig?: GoalConfig; groups?: ReadonlyArray<TestGroup> } {
+  if (manifest?.provenance?.goal_config != null || Boolean(manifest?.provenance?.groups?.length)) {
+    return {
+      goalConfig: manifest!.provenance?.goal_config,
+      groups: manifest!.provenance?.groups,
+    }
+  }
+  if (manifest?.initial_provenance?.goal_config != null || Boolean(manifest?.initial_provenance?.groups?.length)) {
+    return {
+      goalConfig: manifest!.initial_provenance?.goal_config,
+      groups: manifest!.initial_provenance?.groups,
+    }
+  }
+  return {
+    goalConfig: undefined,
+    groups: fallbackGroups,
+  }
+}
+
+/**
+ * Builds the effective per-group transaction SLA policy map, mirroring the backend's
+ * archive_transaction_response_time_sla.go: uses `resolved_transaction_sla` when non-null,
+ * else synthesizes a blanket default from `group.transaction_response_time_sla_ms` or
+ * `goalConfig.transaction_response_time_sla_ms`.
+ */
+export function buildEffectiveSlaPoliciesByGroup(
+  groups?: ReadonlyArray<Pick<TestGroup, 'name' | 'transaction_response_time_sla_ms' | 'resolved_transaction_sla'>>,
+  goalConfig?: Pick<GoalConfig, 'transaction_response_time_sla_ms'> | null,
+): TransactionSlaPolicyMap {
+  if (!groups?.length) return {}
+  const scenarioDefaultMs = finitePositiveNumber(goalConfig?.transaction_response_time_sla_ms)
+    ? goalConfig!.transaction_response_time_sla_ms
+    : undefined
+  const out: Record<string, ResolvedTransactionSLAPolicy | null> = {}
+  for (const group of groups) {
+    const groupName = group.name?.trim()
+    if (!groupName) continue
+    if (group.resolved_transaction_sla != null) {
+      out[groupName] = group.resolved_transaction_sla
+      continue
+    }
+    if (finitePositiveNumber(group.transaction_response_time_sla_ms)) {
+      out[groupName] = {
+        default_threshold_ms: group.transaction_response_time_sla_ms,
+        default_required_met_pct: 95,
+        default_threshold_source: 'group_default',
+        default_required_met_pct_source: 'builtin',
+      }
+      continue
+    }
+    if (scenarioDefaultMs !== undefined) {
+      out[groupName] = {
+        default_threshold_ms: scenarioDefaultMs,
+        default_required_met_pct: 95,
+        default_threshold_source: 'scenario_default',
+        default_required_met_pct_source: 'builtin',
+      }
+      continue
+    }
+    out[groupName] = null
+  }
+  return out
+}
+
 export function formatTransactionSlaSourceLabel(source?: string): string | undefined {
   if (!source) return undefined
   switch (source) {
@@ -2196,53 +2274,157 @@ function lookupPolicyTarget(policy: ResolvedTransactionSLAPolicy, txName: string
   )
 }
 
-function resolveAgreedTransactionTarget(
+export type TransactionSlaAgreement =
+  | {
+      status: 'agreed'
+      thresholdMs: number
+      requiredMetPct: number
+      thresholdSourceLabel?: string
+    }
+  | { status: 'conflict' }
+  | { status: 'none' }
+
+function normalizeAllowedGroupSet(allowedGroups?: ReadonlyArray<string>): Set<string> | undefined {
+  if (!allowedGroups || allowedGroups.length === 0) return undefined
+  const normalized = allowedGroups.map(group => group.trim().toLowerCase()).filter(Boolean)
+  return normalized.length > 0 ? new Set(normalized) : undefined
+}
+
+function summarizeAgreedCandidates(candidates: ReadonlyArray<AgreedTransactionTarget>): TransactionSlaAgreement {
+  if (candidates.length === 0) return { status: 'none' }
+  const first = candidates[0]
+  if (!candidates.every(c => Math.abs(c.thresholdMs - first.thresholdMs) < 1e-6)) {
+    return { status: 'conflict' }
+  }
+  const agreesPct = candidates.every(c => Math.abs(c.requiredMetPct - first.requiredMetPct) < 1e-6)
+  const sourceLabels = Array.from(new Set(candidates.map(c => c.thresholdSourceLabel).filter((v): v is string => Boolean(v))))
+  return {
+    status: 'agreed',
+    thresholdMs: first.thresholdMs,
+    requiredMetPct: agreesPct ? first.requiredMetPct : 0,
+    ...(sourceLabels.length === 1 ? { thresholdSourceLabel: sourceLabels[0] } : {}),
+  }
+}
+
+/**
+ * Resolves the transaction response-time SLA agreement for `txName` across the relevant groups.
+ * Prefers evaluated `slaResults` (already scoped to groups that executed the transaction),
+ * then falls back to `policiesByGroup` filtered by `allowedGroups` when provided.
+ */
+export function resolveTransactionSlaAgreement(
   txName: string,
   policiesByGroup?: TransactionSlaPolicyMap,
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
-): AgreedTransactionTarget | undefined {
+  allowedGroups?: ReadonlyArray<string>,
+  options?: { requireAllGroupsCovered?: boolean },
+): TransactionSlaAgreement {
   const normalizedTx = txName.trim().toLowerCase()
-  if (!normalizedTx) return undefined
+  if (!normalizedTx) return { status: 'none' }
+  const allowedGroupSet = normalizeAllowedGroupSet(allowedGroups)
+  const checkUncoveredGroups = Boolean(options?.requireAllGroupsCovered && allowedGroupSet)
 
-  const candidates: AgreedTransactionTarget[] = []
-  if (policiesByGroup) {
-    for (const policy of Object.values(policiesByGroup)) {
-      if (!policy) continue
-      const resolved = lookupPolicyTarget(policy, txName)
-      if (!resolved.disabled && typeof resolved.thresholdMs === 'number' && resolved.thresholdMs > 0) {
-        candidates.push({
-          thresholdMs: resolved.thresholdMs,
-          requiredMetPct:
-            typeof resolved.requiredMetPct === 'number' && Number.isFinite(resolved.requiredMetPct) && resolved.requiredMetPct > 0
-              ? resolved.requiredMetPct
-              : (policy.default_required_met_pct || 95),
-          thresholdSourceLabel: formatTransactionSlaSourceLabel(resolved.thresholdSource),
-        })
-      }
-    }
-  }
-  if (candidates.length === 0 && slaResults) {
+  const resultCandidates: AgreedTransactionTarget[] = []
+  if (slaResults) {
     for (const result of slaResults) {
       if (result.transaction.trim().toLowerCase() !== normalizedTx) continue
-      if (result.threshold_ms > 0) {
-        candidates.push({
+      const resultGroup = result.group?.trim().toLowerCase()
+      if (allowedGroupSet && resultGroup && !allowedGroupSet.has(resultGroup)) continue
+      if (finitePositiveNumber(result.threshold_ms)) {
+        resultCandidates.push({
           thresholdMs: result.threshold_ms,
-          requiredMetPct: result.required_met_pct > 0 ? result.required_met_pct : 95,
+          requiredMetPct: finitePositiveNumber(result.required_met_pct) ? result.required_met_pct : 95,
           thresholdSourceLabel: formatTransactionSlaSourceLabel(result.threshold_source),
         })
       }
     }
   }
-  if (candidates.length === 0) return undefined
-  const first = candidates[0]
-  const agreesThreshold = candidates.every(c => Math.abs(c.thresholdMs - first.thresholdMs) < 1e-6)
-  if (!agreesThreshold) return undefined
-  const agreesPct = candidates.every(c => Math.abs(c.requiredMetPct - first.requiredMetPct) < 1e-6)
-  const sourceLabels = Array.from(new Set(candidates.map(c => c.thresholdSourceLabel).filter((v): v is string => Boolean(v))))
+  if (resultCandidates.length > 0) {
+    const resultSummary = summarizeAgreedCandidates(resultCandidates)
+    if (resultSummary.status === 'agreed' && checkUncoveredGroups && allowedGroupSet && policiesByGroup) {
+      const resultGroupSet = new Set(
+        slaResults!
+          .filter(r => r.transaction.trim().toLowerCase() === normalizedTx && finitePositiveNumber(r.threshold_ms) && r.group?.trim())
+          .map(r => r.group!.trim().toLowerCase()),
+      )
+      for (const [groupName, policy] of Object.entries(policiesByGroup)) {
+        const groupLower = groupName.trim().toLowerCase()
+        if (!allowedGroupSet.has(groupLower) || resultGroupSet.has(groupLower)) continue
+        if (!policy) return { status: 'conflict' }
+        const resolved = lookupPolicyTarget(policy, txName)
+        if (resolved.disabled || !finitePositiveNumber(resolved.thresholdMs)) {
+          return { status: 'conflict' }
+        }
+      }
+    }
+    return resultSummary
+  }
+
+  const policyCandidates: AgreedTransactionTarget[] = []
+  let hasUncoveredAllowedGroup = false
+  if (policiesByGroup) {
+    for (const [groupName, policy] of Object.entries(policiesByGroup)) {
+      if (allowedGroupSet && !allowedGroupSet.has(groupName.trim().toLowerCase())) continue
+      if (!policy) {
+        if (checkUncoveredGroups) hasUncoveredAllowedGroup = true
+        continue
+      }
+      const resolved = lookupPolicyTarget(policy, txName)
+      if (!resolved.disabled && finitePositiveNumber(resolved.thresholdMs)) {
+        policyCandidates.push({
+          thresholdMs: resolved.thresholdMs,
+          requiredMetPct:
+            finitePositiveNumber(resolved.requiredMetPct)
+              ? resolved.requiredMetPct
+              : (policy.default_required_met_pct || 95),
+          thresholdSourceLabel: formatTransactionSlaSourceLabel(resolved.thresholdSource),
+        })
+      } else if (checkUncoveredGroups) {
+        hasUncoveredAllowedGroup = true
+      }
+    }
+  }
+  const policySummary = summarizeAgreedCandidates(policyCandidates)
+  if (policySummary.status === 'agreed' && hasUncoveredAllowedGroup) {
+    return { status: 'conflict' }
+  }
+  return policySummary
+}
+
+/**
+ * Returns true when every matching policy in `policiesByGroup` (scoped to `allowedGroups` if set)
+ * explicitly sets `disabled: true` for `txName`.
+ */
+export function isTransactionSlaDisabledInGroups(
+  txName: string,
+  policiesByGroup?: TransactionSlaPolicyMap,
+  allowedGroups?: ReadonlyArray<string>,
+): boolean {
+  if (!policiesByGroup) return false
+  const allowedGroupSet = normalizeAllowedGroupSet(allowedGroups)
+  let matchedPolicyCount = 0
+  let disabledCount = 0
+  for (const [groupName, policy] of Object.entries(policiesByGroup)) {
+    if (!policy) continue
+    if (allowedGroupSet && !allowedGroupSet.has(groupName.trim().toLowerCase())) continue
+    matchedPolicyCount += 1
+    if (lookupPolicyTarget(policy, txName).disabled) disabledCount += 1
+  }
+  return matchedPolicyCount > 0 && disabledCount === matchedPolicyCount
+}
+
+function resolveAgreedTransactionTarget(
+  txName: string,
+  policiesByGroup?: TransactionSlaPolicyMap,
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+  allowedGroups?: ReadonlyArray<string>,
+  options?: { requireAllGroupsCovered?: boolean },
+): AgreedTransactionTarget | undefined {
+  const agreement = resolveTransactionSlaAgreement(txName, policiesByGroup, slaResults, allowedGroups, options)
+  if (agreement.status !== 'agreed') return undefined
   return {
-    thresholdMs: first.thresholdMs,
-    requiredMetPct: agreesPct ? first.requiredMetPct : 0,
-    thresholdSourceLabel: sourceLabels.length === 1 ? sourceLabels[0] : undefined,
+    thresholdMs: agreement.thresholdMs,
+    requiredMetPct: agreement.requiredMetPct,
+    thresholdSourceLabel: agreement.thresholdSourceLabel,
   }
 }
 
@@ -2250,8 +2432,10 @@ export function resolveTransactionSlaTooltipSummary(
   txName: string,
   policiesByGroup?: TransactionSlaPolicyMap,
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+  allowedGroups?: ReadonlyArray<string>,
+  options?: { requireAllGroupsCovered?: boolean },
 ): { thresholdMs: number; sourceLabel?: string } | undefined {
-  const agreed = resolveAgreedTransactionTarget(txName, policiesByGroup, slaResults)
+  const agreed = resolveAgreedTransactionTarget(txName, policiesByGroup, slaResults, allowedGroups, options)
   if (!agreed) return undefined
   return {
     thresholdMs: agreed.thresholdMs,
@@ -2267,10 +2451,12 @@ export function resolveSharedSlaBreachBudgetPct(
   shownTransactionNames: ReadonlyArray<string>,
   policiesByGroup?: TransactionSlaPolicyMap,
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+  allowedGroups?: ReadonlyArray<string>,
 ): { requiredMetPct: number; maxMissPct: number } | undefined {
   const pctValues: number[] = []
   const seenKeys = new Set<string>()
   const names = shownTransactionNames.map(n => n.trim()).filter(Boolean)
+  const allowedGroupSet = normalizeAllowedGroupSet(allowedGroups)
 
   for (const txName of names) {
     const normalized = txName.toLowerCase()
@@ -2278,8 +2464,9 @@ export function resolveSharedSlaBreachBudgetPct(
     seenKeys.add(normalized)
     let foundFromPolicy = false
     if (policiesByGroup) {
-      for (const policy of Object.values(policiesByGroup)) {
+      for (const [groupName, policy] of Object.entries(policiesByGroup)) {
         if (!policy) continue
+        if (allowedGroupSet && !allowedGroupSet.has(groupName.trim().toLowerCase())) continue
         const resolved = lookupPolicyTarget(policy, txName)
         if (!resolved.disabled && typeof resolved.thresholdMs === 'number' && resolved.thresholdMs > 0) {
           foundFromPolicy = true
@@ -2293,6 +2480,8 @@ export function resolveSharedSlaBreachBudgetPct(
     }
     if (!foundFromPolicy && slaResults) {
       for (const result of slaResults) {
+        const resultGroup = result.group?.trim().toLowerCase()
+        if (allowedGroupSet && resultGroup && !allowedGroupSet.has(resultGroup)) continue
         if (result.transaction.trim().toLowerCase() === normalized && result.threshold_ms > 0) {
           pctValues.push(result.required_met_pct > 0 ? result.required_met_pct : 95)
         }
@@ -2303,8 +2492,9 @@ export function resolveSharedSlaBreachBudgetPct(
   // Fallback when fleet-only line is shown before per-transaction keys arrive.
   if (pctValues.length === 0) {
     if (policiesByGroup) {
-      for (const policy of Object.values(policiesByGroup)) {
+      for (const [groupName, policy] of Object.entries(policiesByGroup)) {
         if (!policy) continue
+        if (allowedGroupSet && !allowedGroupSet.has(groupName.trim().toLowerCase())) continue
         if (typeof policy.default_threshold_ms === 'number' && policy.default_threshold_ms > 0) {
           pctValues.push(policy.default_required_met_pct || 95)
         }
@@ -2321,6 +2511,8 @@ export function resolveSharedSlaBreachBudgetPct(
     }
     if (pctValues.length === 0 && slaResults) {
       for (const result of slaResults) {
+        const resultGroup = result.group?.trim().toLowerCase()
+        if (allowedGroupSet && resultGroup && !allowedGroupSet.has(resultGroup)) continue
         if (result.threshold_ms > 0) {
           pctValues.push(result.required_met_pct > 0 ? result.required_met_pct : 95)
         }

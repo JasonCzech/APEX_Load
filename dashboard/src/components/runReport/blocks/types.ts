@@ -154,6 +154,8 @@ export interface BlockFilters {
   allGroups: readonly string[]
   /** The scenario groups running these items (resolveSelectionGroups), for a selection other than the rail's. */
   groupsOf: (names: readonly string[]) => readonly string[]
+  /** True when an item represents an auto-captured request (skipped by response-time SLAs). */
+  isAutoRequest?: (name: string) => boolean
   /** The rail's name for an item. */
   displayName: (name: string) => string
   vusersMin?: number
@@ -192,6 +194,8 @@ export interface BlockContext extends VerdictPerformanceBlockContext, TimeErrors
   sustainedBreachWindows?: readonly TimelineBreachWindow<number>[]
   /** The recorded history before the population is applied (load impact, planned and observed load, root cause). */
   recordedHistory?: MetricsHistoryPoint[]
+  /** Server report for the active window prior to rail transaction subset stripping (allows block views to resolve items outside the rail). */
+  unfilteredReport?: RunArchiveReport | null
   report: RunArchiveReport | null
   /** The merged summary and resource history the timeline draws. */
   history: MetricsHistoryPoint[]

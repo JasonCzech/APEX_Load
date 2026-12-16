@@ -108,7 +108,7 @@ test('live browser legacy summary refuses unavailable values and distinguishes e
     const browser = state === 'missing' ? { samples: 1 } : state === 'invalid' ? { ...explicitZeroSummary, avg_lcp_ms: -1, avg_inp_ms: null } : { ...explicitZeroSummary, samples: state === 'empty' ? 0 : 1 }
     await route.fulfill({ response, json: { ...record, status: 'RUNNING', live_metrics: { total_transactions: 1, total_errors: 0, active_vusers: 1, transactions: {}, browser, browser_by_device: { unavailable: { samples: 1 }, malformed: null, primitive: 5, complete_zero: explicitZeroSummary } } } })
   })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
   await page.reload()
   const assessment = page.getByRole('region', { name: 'Browser legacy summary assessment', exact: true })
   await expect(assessment).toBeVisible()
@@ -369,7 +369,7 @@ test('live document populations preserve overlapping provisional history, actual
       browser_documents: missingPeer ? { version: 2, metrics: null, incomplete: true, dropped_observations: 0 }
         : { version: 2, metrics: [documentTuple], incomplete: false, dropped_observations: 0 } } } })
   })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`)
   await page.reload()
   const panel = page.getByRole('region', { name: 'Browser document evidence', exact: true })
   await expect(panel).toBeVisible()

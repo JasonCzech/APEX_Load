@@ -65,7 +65,7 @@ function runningTest(): TestSummary {
 describe('CommandCenterPrototype metric SLAs tab', () => {
   let container: HTMLDivElement
   let root: Root
-  const lastTab = () => { const all = tabs(); return all[all.length - 1] as HTMLButtonElement }
+  const metricSlasTab = () => tabs().find(tab => tab.textContent === 'Metric SLAs') as HTMLButtonElement | undefined
   const tabs = () => Array.from(container.querySelectorAll('[role="tablist"][aria-label="OPS data tables"] [role="tab"]'))
   const render = () => act(async () => {
     root.render(<CommandCenterPrototype testId="live-slas" initialTest={runningTest()} history={[]} />)
@@ -91,18 +91,18 @@ describe('CommandCenterPrototype metric SLAs tab', () => {
 
   it('has no Metric SLAs tab for a run without metric SLAs', async () => {
     await render()
-    expect(tabs().map(tab => tab.textContent)).toEqual(['Groups', 'Transactions', 'Error details', 'Infrastructure'])
+    expect(tabs().map(tab => tab.textContent)).toEqual(['Groups', 'Transactions', 'Error details', 'Infrastructure', 'Diagnostics'])
     expect(liveStatus.calls[liveStatus.calls.length - 1]).toEqual(['live-slas', 'RUNNING'])
   })
 
   it('adds the tab for a run with metric SLAs and shows the provisional table in it', async () => {
     liveStatus.value = WITH_SLAS
     await render()
-    expect(tabs().map(tab => tab.textContent)).toEqual(['Groups', 'Transactions', 'Error details', 'Infrastructure', 'Metric SLAs'])
-    await act(async () => { lastTab().click() })
+    expect(tabs().map(tab => tab.textContent)).toEqual(['Groups', 'Transactions', 'Error details', 'Infrastructure', 'Metric SLAs', 'Diagnostics'])
+    await act(async () => { metricSlasTab()!.click() })
     // The table is a lazy chunk.
     await act(async () => { await vi.dynamicImportSettled() })
-    expect(lastTab().getAttribute('aria-selected')).toBe('true')
+    expect(metricSlasTab()!.getAttribute('aria-selected')).toBe('true')
     const surface = container.querySelector('.command-table-surface')!
     // The tab's content is a tab panel named like the other tables' panels.
     const panel = surface.querySelector('[role="tabpanel"][aria-label="Metric SLAs"]')
@@ -160,11 +160,11 @@ describe('CommandCenterPrototype metric SLAs tab', () => {
   it('falls back to Groups when the selected run no longer has metric SLAs', async () => {
     liveStatus.value = WITH_SLAS
     await render()
-    await act(async () => { lastTab().click() })
+    await act(async () => { metricSlasTab()!.click() })
     await act(async () => { await vi.dynamicImportSettled() })
     liveStatus.value = EMPTY
     await render()
-    expect(tabs().map(tab => tab.textContent)).toEqual(['Groups', 'Transactions', 'Error details', 'Infrastructure'])
+    expect(tabs().map(tab => tab.textContent)).toEqual(['Groups', 'Transactions', 'Error details', 'Infrastructure', 'Diagnostics'])
     expect(tabs()[0].getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('.command-table-filter')).not.toBeNull()
   })

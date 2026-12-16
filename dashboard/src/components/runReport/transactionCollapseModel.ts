@@ -113,18 +113,34 @@ export function collapseTransactions(report: RunArchiveReport | null | undefined
       if (request && request !== transaction.name && senders.get(request) === 1) wrapped.set(transaction.name, request)
     }
   }
+  const lookupCI = <T>(record: Record<string, T> | null | undefined, name: string): T | undefined => {
+    if (!record || !name) return undefined
+    if (Object.prototype.hasOwnProperty.call(record, name)) return record[name]
+    const lower = name.trim().toLowerCase()
+    if (!lower) return undefined
+    for (const [key, value] of Object.entries(record)) {
+      if (key.trim().toLowerCase() === lower) return value
+    }
+    return undefined
+  }
+  const wrappedLower = new Map<string, string>()
+  for (const [txName, requestName] of wrapped.entries()) {
+    wrappedLower.set(txName.trim().toLowerCase(), requestName)
+  }
   const rows: CollapsedTransactionRow[] = []
   const nestedNames = new Set<string>()
+  const nestedNamesLower = new Set<string>()
   for (const [name, stats] of Object.entries(byTransaction)) {
     if (originOf(stats) !== 'script') continue
-    const request = wrapped.get(name)
-    const requestStats = request !== undefined ? byTransaction[request] ?? report?.by_request?.[request] : undefined
+    const request = wrapped.get(name) ?? wrappedLower.get(name.trim().toLowerCase())
+    const requestStats = request !== undefined ? lookupCI(byTransaction, request) ?? lookupCI(report?.by_request, request) : undefined
     // Nested only when the request's own count is its transaction's (one
     // request per instance, sent nowhere else), and its own SLA result is not
     // a failure or near miss: those stay in view under Other requests.
-    const requestKind = request !== undefined ? report?.sla_rows?.[request]?.result_kind : undefined
+    const requestKind = request !== undefined ? lookupCI(report?.sla_rows, request)?.result_kind : undefined
     if (request !== undefined && requestStats && requestKind !== 'fail' && requestKind !== 'warn' && nestedCountsMatch(stats.transactions, requestStats.transactions)) {
       nestedNames.add(request)
+      nestedNamesLower.add(request.trim().toLowerCase())
       rows.push({ name, stats, origin: 'script', nested: { name: request, stats: requestStats } })
     } else {
       rows.push({ name, stats, origin: 'script' })
@@ -137,7 +153,7 @@ export function collapseTransactions(report: RunArchiveReport | null | undefined
   const other: CollapsedTransactionRow[] = []
   for (const [name, stats] of Object.entries(byTransaction)) {
     if (originOf(stats) !== 'auto_request') continue
-    if (nestedNames.has(name)) hiddenAutomatic.push(name)
+    if (nestedNames.has(name) || nestedNamesLower.has(name.trim().toLowerCase())) hiddenAutomatic.push(name)
     else other.push({ name, stats, origin: 'auto_request' })
   }
   return { rows, hiddenAutomatic, other, basis }

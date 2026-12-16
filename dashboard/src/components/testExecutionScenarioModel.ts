@@ -65,6 +65,7 @@ export interface QueuedScenarioPreview extends RunLoadProfilePreview {
 export interface QueuedScenarioRow {
   group: ScenarioGroup
   detail?: ScenarioScriptDetail
+  libraryDetail?: ScenarioScriptDetail
   actionCount: number | null
   initCount: number | null
   teardownCount: number | null
@@ -144,6 +145,7 @@ export function buildQueuedScenarioRows(
     return {
       group,
       detail,
+      libraryDetail: library,
       actionCount: library ? library.script?.actions?.length ?? 0 : null,
       initCount: library ? library.script?.init?.length ?? 0 : null,
       teardownCount: library ? library.script?.teardown?.length ?? 0 : null,

@@ -59,12 +59,12 @@ test('[U12] the run view renders live metrics for an executing run', async ({ pa
 
   const run = await seedLiveRun({ label: 'tier0-live-view', readyTimeoutMs: READY_TIMEOUT_MS })
 
-  await page.goto(`/#/test/${run.testId}?tab=diagnostics`)
+  await page.goto(`/#/command-center/${run.testId}?view=wall`)
 
   // Assert on the run's own identity rather than on chrome: a shell that mounts
   // while the run's data call fails would satisfy a chrome-only assertion.
   await expect(
-    page.getByRole('heading', { level: 1, name: 'tier0-live-view-run', exact: true }),
+    page.getByRole('region', { name: 'Command center run controls' }).getByText('tier0-live-view-run', { exact: true }),
     'the run view must identify the run it was opened for',
   ).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('[data-chart-id="latency"]')).toBeVisible({ timeout: 30_000 })
@@ -86,9 +86,9 @@ test('live run with per-transaction SLA shows SLA misses chart and live complian
     },
   })
 
-  await page.goto(`/#/test/${run.testId}?tab=overview`)
+  await page.goto(`/#/command-center/${run.testId}?tab=diagnostics`)
   await expect(
-    page.getByRole('heading', { level: 1, name: 'tier0-live-sla-view-run', exact: true }),
+    page.getByRole('region', { name: 'Command center run controls' }).getByText('tier0-live-sla-view-run', { exact: true }),
   ).toBeVisible({ timeout: 30_000 })
   const complianceRegion = page.getByRole('region', { name: 'Transaction SLA compliance', exact: true })
   await expect(complianceRegion).toBeVisible({ timeout: 30_000 })
@@ -96,7 +96,7 @@ test('live run with per-transaction SLA shows SLA misses chart and live complian
   await expect(complianceRegion).toContainText('500 ms')
   await expect(complianceRegion).toContainText('Script SLA')
 
-  await page.getByRole('tab', { name: /^Diagnostics/ }).click()
+  await page.getByRole('button', { name: 'Graph Wall', exact: true }).click()
   const slaChart = page.locator('[data-chart-id="sla_misses"]')
   await expect(slaChart).toBeVisible({ timeout: 30_000 })
   await expect(slaChart).toContainText('SLA misses (%)')
@@ -128,9 +128,9 @@ test('live run with a metric SLA shows its provisional status, its chart limit a
     },
   })
 
-  await page.goto(`/#/test/${run.testId}?tab=overview`)
+  await page.goto(`/#/command-center/${run.testId}?tab=metric_slas`)
   await expect(
-    page.getByRole('heading', { level: 1, name: 'tier0-live-metric-sla-run', exact: true }),
+    page.getByRole('region', { name: 'Command center run controls' }).getByText('tier0-live-metric-sla-run', { exact: true }),
   ).toBeVisible({ timeout: 30_000 })
   const heading = page.getByRole('heading', { name: /Metric SLAs so far/ }).first()
   await expect(heading, 'a run with a frozen metric SLA shows the live table').toBeVisible({ timeout: 60_000 })
@@ -142,12 +142,13 @@ test('live run with a metric SLA shows its provisional status, its chart limit a
   await expect(table, 'the SLA is judged on live probes').toContainText('Within limit so far', { timeout: 90_000 })
   await expect(page.getByText(/Provisional: judged on the data collected so far/).first()).toBeVisible()
 
-  await page.getByRole('tab', { name: /^Diagnostics/ }).click()
+  await page.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+  await page.getByRole('tab', { name: /^Infrastructure/ }).click()
   const routeLatency = page.locator('[data-chart-id="network_latency"]')
   await expect(routeLatency).toBeVisible({ timeout: 30_000 })
   await expect(routeLatency, 'the limit is drawn on the Route Latency chart').toContainText('SLA ≤ 5,000 ms', { timeout: 30_000 })
 
-  await page.goto(`/#/command-center/${run.testId}`)
+  await page.getByRole('button', { name: 'OPS View', exact: true }).click()
   const tables = page.getByRole('region', { name: 'Command center run tables', exact: true })
   await tables.getByRole('tab', { name: 'Metric SLAs', exact: true }).click({ timeout: 60_000 })
   await expect(tables.getByRole('heading', { name: /Metric SLAs so far/ })).toBeVisible({ timeout: 30_000 })

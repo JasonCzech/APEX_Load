@@ -100,4 +100,48 @@ describe('SLA scoreboard block', () => {
     expect(slaScoreboardBlock.fromDefinitionView({ sort: { key: 'bogus', dir: 'asc' }, filter: 'warn' })).toEqual({ result: 'warn' })
     expect(slaScoreboardBlock.toDefinitionView({})).toBeUndefined()
   })
+
+  it('matches actionsStats and auto-request origin case-insensitively in buildScoreboardItems', () => {
+    const rawAuto = 'Checkout_GET_https_example.com_Services_auto'
+    const items = buildScoreboardItems({
+      population: 'transaction',
+      rows: [
+        rows[0],
+        { ...rows[1], name: rawAuto },
+      ],
+      actionsStats: {
+        checkout: { transactions: 100, errors: 7, error_pct: 7, avg_response_ms: 412, min_response_ms: 50, max_response_ms: 900, origin: 'script' } as never,
+        'checkout_get_https_example.com_services_auto': { transactions: 25, errors: 0, error_pct: 0, avg_response_ms: 19, min_response_ms: 5, max_response_ms: 40, origin: 'automatic_request' } as never,
+      },
+      responseTimeSlaResults: [
+        { group: 'Buyers', transaction: 'Checkout', threshold_ms: 950, required_met_pct: 95, met_pct: 80, status: 'fail', threshold_source: 'script' } as never,
+      ],
+    })
+    const checkout = items.find(item => item.name === 'Checkout')
+    const autoItem = items.find(item => item.name === rawAuto)
+    expect(checkout?.avg_ms).toBe(412)
+    expect(checkout?.errors).toBe(7)
+    expect(checkout?.response_time_sla_ms).toBe(950)
+    expect(autoItem?.avg_ms).toBe(19)
+    expect(autoItem?.display_name).toBeTruthy()
+    expect(autoItem?.display_name).not.toBe(rawAuto)
+
+    // Collapsed mode hides and nests a 1-to-1 wrapped request even when sla_rows and collapsing casing differ.
+    const collapsedItems = buildScoreboardItems({
+      population: 'transaction',
+      rows: [
+        { ...rows[0], name: 'Checkout' },
+        { ...rows[1], name: rawAuto },
+      ],
+      collapse: {
+        basis: 'anatomy',
+        rows: [{ name: 'checkout', origin: 'script', stats: {} as never, nested: { name: rawAuto.toLowerCase(), stats: {} as never } }],
+        hiddenAutomatic: [rawAuto.toLowerCase()],
+        other: [],
+      },
+    })
+    expect(collapsedItems.map(item => item.name)).toEqual(['Checkout'])
+    expect(collapsedItems[0].nested?.name).toBe(rawAuto.toLowerCase())
+    expect(collapsedItems[0].nestedRow?.name).toBe(rawAuto)
+  })
 })

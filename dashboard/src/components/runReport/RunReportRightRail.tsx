@@ -42,6 +42,7 @@ import {
   formatNumber,
   formatPct,
 } from './runReportModel'
+import { lookupCaseInsensitive } from './runReportScopeModel'
 import { ANATOMY_PHASE_LABELS, formatAnatomyMs, formatCount } from './timeAnatomyModel'
 
 export type RunReportInspectorSelection =
@@ -287,11 +288,14 @@ export default function RunReportRightRail({
     }
 
     if (selection.kind === 'transaction') {
-      const slaRow = slaRows.find(item => item.name === selection.name)
+      const targetNameLower = selection.name.trim().toLowerCase()
+      const targetGroupLower = selection.group?.trim().toLowerCase()
+      const slaRow = slaRows.find(item => item.name === selection.name || item.name.trim().toLowerCase() === targetNameLower)
       const rtSla = responseTimeSlaRows.find(
-        item => item.transaction === selection.name && (!selection.group || item.group === selection.group),
+        item => (item.transaction === selection.name || item.transaction.trim().toLowerCase() === targetNameLower)
+          && (!targetGroupLower || item.group.trim().toLowerCase() === targetGroupLower),
       )
-      const stats = actionsStats?.[selection.name]
+      const stats = lookupCaseInsensitive(actionsStats, selection.name)
       const targetMs = rtSla?.threshold_ms ?? slaRow?.response_time_sla_ms ?? (slaRow?.has_sla ? slaRow.sla_ms : undefined)
       const requiredPct = rtSla?.required_met_pct ?? slaRow?.response_time_sla_required_met_pct
       const sourceLabel = formatTransactionSlaSourceLabel(rtSla?.threshold_source ?? slaRow?.response_time_sla_threshold_source)
