@@ -1,4 +1,5 @@
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { goalCalibrationEnabled, withGoalCalibration } from './goalCalibrationModel'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { describeMetricSla, metricSlaOverrideChoice, metricSlaScenarioSummary } from './metricSlaModel'
 import LazyLoadBoundary from './LazyLoadBoundary'
@@ -7124,6 +7125,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 										</div>
 									)}
 									<div className="stepped-ramp-equation" aria-live="polite"><strong>{activeGoalDrivenDefinition.art ? `${activeGoalDrivenDefinition.target_tps} TPS × ${(activeGoalDrivenDefinition.art.art_ms / 1000).toLocaleString()}s = ${goalDrivenEstimatedVUsers[activeGroupIndex]} seed VUsers` : 'Seed sizing unavailable — set ART'}</strong><span>{goalSizingIncomplete ? 'Complete response-time inputs for every group to estimate total seed VUsers.' : `${totalGoalDrivenEstimatedVUsers} total estimated seed VUsers · planning metadata, not a promised runtime curve`}</span></div>
+									<label className="stepped-ramp-toggle" data-scenario-field="run.goal_calibration"><input type="checkbox" checked={goalCalibrationEnabled(form.goal_config)} onChange={event => { const enabled = event.target.checked; setForm(previous => ({ ...previous, goal_config: withGoalCalibration(previous.goal_config, enabled) })) }} /><span><strong>Calibrate scripts before load starts</strong><small>Sends real traffic to the system under test before the load clock starts: each group&apos;s script runs about a minute (up to 90 seconds for a slow script) at roughly 5%, then 18%, of its peak target (at most 25 VUsers, held by the throughput cap). The measured cycle becomes the group&apos;s pacing where pacing is unset. Controller-run tests only.</small></span></label>
 								</div>
 							</section>
 							<section className="stepped-ramp-section" data-tab="advanced" aria-labelledby="goal-guardrails-title" data-scenario-field="run.goal_guardrails">

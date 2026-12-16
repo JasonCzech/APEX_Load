@@ -1,0 +1,14 @@
+.goal-calibration-receipt {
+  margin-top: 1.25rem;
+}
+
+.goal-calibration-receipt h3 {
+  margin: 0 0 0.35rem;
+}
+
+.goal-calibration-receipt-note {
+  display: block;
+  margin-top: 0.2rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}

@@ -333,6 +333,7 @@ export function buildGoalConfigPayload(scenarioMode: ScenarioMode, goalConfig: G
     ...(hasValue(goalConfig.llm_slo_e2e_ms) ? { llm_slo_e2e_ms: goalConfig.llm_slo_e2e_ms } : {}),
     ...(goalConfig.transaction_rules !== undefined ? { transaction_rules: structuredClone(goalConfig.transaction_rules) } : {}),
     ...(goalConfig.early_stop !== undefined ? { early_stop: structuredClone(goalConfig.early_stop) } : {}),
+    ...(scenarioMode === 'goal_oriented' && goalConfig.calibration !== undefined ? { calibration: structuredClone(goalConfig.calibration) } : {}),
     ...(goalConfig.workload_shape_config !== undefined ? { workload_shape_config: structuredClone(goalConfig.workload_shape_config) } : {}),
     ...(goalConfig.stop_on_sla_breach !== undefined ? { stop_on_sla_breach: goalConfig.stop_on_sla_breach } : {}),
     ...(goalConfig.stop_on_max_errors !== undefined ? { stop_on_max_errors: goalConfig.stop_on_max_errors } : {}),
