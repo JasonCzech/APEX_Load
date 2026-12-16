@@ -1117,7 +1117,7 @@ func (s *Server) reportAutoConfluenceDestinations(projectID string) ([]*storage.
 	}
 	out := connections[:0:0]
 	for _, c := range connections {
-		if c != nil && c.Enabled && c.AutoPublish {
+		if c != nil && c.Enabled && c.AutoPublish && s.confluenceConnectionGovernanceError(c) == nil {
 			out = append(out, c)
 		}
 	}

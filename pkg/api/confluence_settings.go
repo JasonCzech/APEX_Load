@@ -492,11 +492,20 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 	}
 	allowLoopbackHostForTest := allowLoopbackForTest && isLoopbackHost
 
-	var prefixes []netip.Prefix
-	for _, raw := range append(append([]string(nil), cfg.ApprovedPrivateCIDRs...), c.ApprovedCIDRs...) {
+	var globalPrefixes, connPrefixes []netip.Prefix
+	for _, raw := range cfg.ApprovedPrivateCIDRs {
 		if prefix, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil {
 			if norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix); ok {
-				prefixes = append(prefixes, norm)
+				globalPrefixes = append(globalPrefixes, norm)
+			}
+		}
+	}
+	if deployment == storage.ConfluenceDeploymentDataCenter {
+		for _, raw := range c.ApprovedCIDRs {
+			if prefix, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil {
+				if norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix); ok {
+					connPrefixes = append(connPrefixes, norm)
+				}
 			}
 		}
 	}
@@ -508,7 +517,7 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		if err := validateOutboundURLAllowingHosts(c.SiteURL+"/wiki/api/v2/pages", allowedHostnames); err != nil && !allowLoopbackHostForTest {
 			return nil, errors.New("Confluence site URL is not permitted")
 		}
-	} else if !allowLoopbackHostForTest && len(cfg.AllowedHosts) > 0 && !hostAllowlisted && len(c.ApprovedCIDRs) == 0 {
+	} else if !allowLoopbackHostForTest && len(cfg.AllowedHosts) > 0 && !hostAllowlisted {
 		return nil, errors.New("Confluence Data Center host is not in the system administrator allowlist")
 	}
 
@@ -563,7 +572,17 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 				return nil, errors.New("Confluence destination host could not be resolved")
 			}
 			for _, ip := range resolved {
-				if !confluenceAllowedAddr(ip, deployment, hostAllowlisted, prefixes, allowLoopbackForTest) {
+				if len(connPrefixes) > 0 {
+					if !confluenceAllowedAddr(ip, deployment, hostAllowlisted, connPrefixes, allowLoopbackForTest) {
+						return nil, errors.New("Confluence destination is outside approved network policy")
+					}
+					unmapped := ip.Unmap()
+					if !unmapped.IsLoopback() && !slices.ContainsFunc(connPrefixes, func(p netip.Prefix) bool { return p.Contains(unmapped) }) {
+						return nil, errors.New("Confluence destination is outside approved network policy")
+					}
+					continue
+				}
+				if !confluenceAllowedAddr(ip, deployment, hostAllowlisted, globalPrefixes, allowLoopbackForTest) {
 					return nil, errors.New("Confluence destination is outside approved network policy")
 				}
 			}

@@ -1090,3 +1090,200 @@ func TestConfluenceRound2SecurityRedirectCloudURLAndGovernance(t *testing.T) {
 		t.Fatalf("expected completed publication row preserved after governance denial, got %+v (err=%v)", afterPub, err)
 	}
 }
+
+func TestConfluenceRound3QueueAbandonmentCIDRPinningSpaceCaseAndTestGate(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	enableTrustedHeaderAuth(t, server)
+	comparisonArchiveFixture(t, server, store, "r3-run", 100, 100)
+	server.runner.projectSecretStore = &devSecretStore{value: "pat-r3"}
+
+	sendAs := func(method, path, role string, body any, headers ...[2]string) *httptest.ResponseRecorder {
+		req := scopedLibraryRequest(t, method, path, body)
+		req.Header.Set("X-Auth-Request-User", "user-"+role)
+		req.Header.Set("X-APEXLoad-Roles", role)
+		req.Header.Set("X-APEXLoad-Project-Roles", storage.DefaultProjectID+"="+role)
+		for _, h := range headers {
+			req.Header.Set(h[0], h[1])
+		}
+		rec := httptest.NewRecorder()
+		server.mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Space key exact-case validation (personal space) and non-page type rejection in checkConfluenceDestinationPageDetails.
+	var pageType, pageSpaceKey string
+	dcProbeSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/confluence/rest/api/content/100") {
+			p := confluenceDCContent{ID: "100", Type: pageType, Title: "Parent"}
+			p.Space.Key = pageSpaceKey
+			p.Version.Number = 1
+			writeJSON(w, http.StatusOK, p)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/confluence/rest/api/serverInfo" {
+			writeJSON(w, http.StatusOK, map[string]any{"version": "8.5.26"})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer dcProbeSrv.Close()
+	server.confluenceTestAllowLoopbackTLS = true
+
+	personalConn := &storage.ConfluenceConnection{
+		ID: "r3-personal", ProjectID: storage.DefaultProjectID, Name: "Personal", Enabled: true,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: dcProbeSrv.URL + "/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "~jsmith", ParentPageID: "100",
+		CAPEM: tlsServerCertPEM(t, dcProbeSrv),
+	}
+	client, err := server.confluenceHTTPClient(personalConn)
+	if err != nil {
+		t.Fatalf("confluenceHTTPClient: %v", err)
+	}
+	pageType, pageSpaceKey = "page", "~JSmith"
+	if _, err := checkConfluenceDestinationPageDetails(t.Context(), client, personalConn, "tok"); err == nil {
+		t.Fatal("expected case mismatch ~JSmith != ~jsmith to fail parent check")
+	}
+	pageType, pageSpaceKey = "comment", "~jsmith"
+	if _, err := checkConfluenceDestinationPageDetails(t.Context(), client, personalConn, "tok"); err == nil {
+		t.Fatal("expected non-page content type comment to fail parent check")
+	}
+	pageType, pageSpaceKey = "page", "~jsmith"
+	if msg, err := checkConfluenceDestinationPageDetails(t.Context(), client, personalConn, "tok"); err != nil || !strings.Contains(msg, "~jsmith") {
+		t.Fatalf("expected matching personal page to verify, got msg=%q err=%v", msg, err)
+	}
+
+	// 2. AllowedHosts revocation blocks even CIDR-pinned connections, and CIDR-pinned connections reject public IPs when dialing.
+	get1 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	var sysDoc map[string]any
+	_ = json.Unmarshal(get1.Body.Bytes(), &sysDoc)
+	sysDoc["confluence"] = map[string]any{
+		"enabled":                true,
+		"allow_data_center":      true,
+		"allow_cloud":            true,
+		"allowed_hosts":          []string{"other.azure.internal"},
+		"approved_private_cidrs": []string{"10.99.0.0/16"},
+	}
+	if put := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc, [2]string{"If-Match", get1.Header().Get("ETag")}); put.Code != http.StatusOK {
+		t.Fatalf("update settings: %d %s", put.Code, put.Body.String())
+	}
+	revokedPinned := &storage.ConfluenceConnection{
+		ID: "r3-revoked-pinned", ProjectID: storage.DefaultProjectID, Name: "Revoked Pinned", Enabled: true, AutoPublish: true,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: "https://revoked.azure.internal/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "perf", ParentPageID: "100",
+		TokenSecretName: "pat-r3", ApprovedCIDRs: []string{"10.20.1.0/24"},
+	}
+	if err := store.CreateConfluenceConnection(revokedPinned); err != nil {
+		t.Fatal(err)
+	}
+	server.confluenceTestAllowLoopbackTLS = false
+	if _, err := server.confluenceHTTPClient(revokedPinned); err == nil || !strings.Contains(err.Error(), "allowlist") {
+		t.Fatalf("expected revoked host with ApprovedCIDRs to be blocked by AllowedHosts, got %v", err)
+	}
+
+	// Clear AllowedHosts to verify dial-time CIDR pinning rejects public IPs outside ApprovedCIDRs.
+	get2 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	var sysDoc2 map[string]any
+	_ = json.Unmarshal(get2.Body.Bytes(), &sysDoc2)
+	sysDoc2["confluence"] = map[string]any{
+		"enabled":                true,
+		"allow_data_center":      true,
+		"allow_cloud":            true,
+		"allowed_hosts":          []string{},
+		"approved_private_cidrs": []string{"10.99.0.0/16"},
+	}
+	if put := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc2, [2]string{"If-Match", get2.Header().Get("ETag")}); put.Code != http.StatusOK {
+		t.Fatalf("clear allowed_hosts: %d %s", put.Code, put.Body.String())
+	}
+	ipLiteralPinned := &storage.ConfluenceConnection{
+		ID: "r3-ip-pinned", ProjectID: storage.DefaultProjectID, Name: "Public IP Check", Enabled: true, AutoPublish: false,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: "https://wiki.azure.internal/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF", ParentPageID: "100",
+		TokenSecretName: "pat-r3", ApprovedCIDRs: []string{"10.20.1.0/24"},
+	}
+	if err := store.CreateConfluenceConnection(ipLiteralPinned); err != nil {
+		t.Fatal(err)
+	}
+	pinnedClient, err := server.confluenceHTTPClient(ipLiteralPinned)
+	if err != nil {
+		t.Fatalf("confluenceHTTPClient(pinned): %v", err)
+	}
+	// Dialing a public IP when pinned to 10.20.1.0/24 must fail dial-time network policy check without dialing network.
+	tr := pinnedClient.Transport.(*http.Transport)
+	publicPinned := *ipLiteralPinned
+	publicPinned.SiteURL = "https://93.184.216.34/confluence"
+	publicClient, err := server.confluenceHTTPClient(&publicPinned)
+	if err != nil {
+		t.Fatalf("confluenceHTTPClient(publicPinned): %v", err)
+	}
+	if _, err := publicClient.Transport.(*http.Transport).DialContext(t.Context(), "tcp", "93.184.216.34:443"); err == nil || !strings.Contains(err.Error(), "approved network policy") {
+		t.Fatalf("expected CIDR-pinned connection to reject public IP outside c.ApprovedCIDRs, got %v", err)
+	}
+	_ = tr
+
+	// 3. handleTestConfluenceConnection returns 403 without overwriting health when disabled draft is tested by Project Admin or when DC governance is disabled.
+	disabledDraft := &storage.ConfluenceConnection{
+		ID: "r3-disabled-draft", ProjectID: storage.DefaultProjectID, Name: "Disabled Draft", Enabled: false,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: "https://wiki.azure.internal/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF", ParentPageID: "100",
+		TokenSecretName: "pat-r3", CAPEM: tlsServerCertPEM(t, dcProbeSrv), LastCheckStatus: "",
+	}
+	// Seed strict AllowedHosts so disabledDraft is unallowlisted for Project Admin.
+	get3 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	var sysDoc3 map[string]any
+	_ = json.Unmarshal(get3.Body.Bytes(), &sysDoc3)
+	sysDoc3["confluence"] = map[string]any{
+		"enabled":           true,
+		"allow_data_center": true,
+		"allow_cloud":       true,
+		"allowed_hosts":     []string{"approved-only.internal"},
+	}
+	if put := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc3, [2]string{"If-Match", get3.Header().Get("ETag")}); put.Code != http.StatusOK {
+		t.Fatalf("seed allowed_hosts: %d %s", put.Code, put.Body.String())
+	}
+	if err := store.CreateConfluenceConnection(disabledDraft); err != nil {
+		t.Fatal(err)
+	}
+	testDenied := sendAs(http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+disabledDraft.ID+"/test", RoleProjectAdmin, nil)
+	if testDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Project Admin tests disabled draft with custom CAPEM/unallowlisted host, got %d %s", testDenied.Code, testDenied.Body.String())
+	}
+
+	// Disable Data Center governance -> both test endpoint and auto-retry abandon immediately without starving queue.
+	comparisonArchiveFixture(t, server, store, "r3-queued", 100, 100)
+	get4 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	var sysDoc4 map[string]any
+	_ = json.Unmarshal(get4.Body.Bytes(), &sysDoc4)
+	sysDoc4["confluence"] = map[string]any{
+		"enabled":           true,
+		"allow_data_center": false,
+		"allow_cloud":       true,
+	}
+	if put := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc4, [2]string{"If-Match", get4.Header().Get("ETag")}); put.Code != http.StatusOK {
+		t.Fatalf("disable data center: %d %s", put.Code, put.Body.String())
+	}
+	govTestDenied := sendAs(http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+revokedPinned.ID+"/test", RoleProjectAdmin, nil)
+	if govTestDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when testing DC connection while DC governance disabled, got %d %s", govTestDenied.Code, govTestDenied.Body.String())
+	}
+	if afterConn, err := store.GetConfluenceConnection(revokedPinned.ID); err != nil || afterConn.LastCheckStatus != "" {
+		t.Fatalf("expected health status untouched on 403 test rejection, got %+v (err=%v)", afterConn, err)
+	}
+	if dests, err := server.reportAutoConfluenceDestinations(storage.DefaultProjectID); err != nil || len(dests) != 0 {
+		t.Fatalf("expected reportAutoConfluenceDestinations to omit governance-disabled DC connection, got %+v (err=%v)", dests, err)
+	}
+	if err := server.retryConfluencePublications(t.Context()); err != nil {
+		t.Fatalf("retryConfluencePublications: %v", err)
+	}
+	pending, err := store.ListPendingConfluencePublications(20)
+	if err != nil {
+		t.Fatalf("ListPendingConfluencePublications: %v", err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("expected governance-disabled queued publication to be abandoned cleanly, remaining pending=%+v", pending)
+	}
+	abandoned, err := store.GetConfluencePublication("r3-queued", revokedPinned.ID)
+	if err != nil || abandoned.Status != "failed" || abandoned.Attempts != 3 || !strings.Contains(abandoned.Error, "disabled") {
+		t.Fatalf("expected abandoned publication failed at attempts=3 with governance reason, got %+v (err=%v)", abandoned, err)
+	}
+}

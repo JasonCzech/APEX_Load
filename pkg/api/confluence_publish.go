@@ -550,6 +550,12 @@ func (s *Server) retryConfluencePublications(ctx context.Context) error {
 			}
 			continue
 		}
+		if govErr := s.confluenceConnectionGovernanceError(connection); govErr != nil {
+			if err := store.AbandonConfluencePublication(item.TestID, item.ConnectionID, govErr.Error()); err != nil {
+				return fmt.Errorf("abandon Confluence publication for run %s: %w", item.TestID, err)
+			}
+			continue
+		}
 		// A deleted or disabled destination fails visibly and stops retrying after
 		// the bounded attempt count; it never changes the recorded run outcome.
 		timeout := confluencePublishTotalTimeout(s.effectiveConfluenceSettings())

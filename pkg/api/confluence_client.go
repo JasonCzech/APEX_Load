@@ -306,13 +306,21 @@ func checkConfluenceDestinationPage(ctx context.Context, client *http.Client, c 
 	return err
 }
 
+func confluenceEffectiveSpaceKey(c *storage.ConfluenceConnection) string {
+	if c == nil {
+		return ""
+	}
+	return storage.CanonicalConfluenceSpaceKey(c.SpaceKey)
+}
+
 func checkConfluenceDestinationPageDetails(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token string) (string, error) {
 	if c.DeploymentType == storage.ConfluenceDeploymentDataCenter {
 		var page confluenceDCContent
 		if err := confluenceRequest(ctx, client, c, token, http.MethodGet, "/content/"+url.PathEscape(c.ParentPageID)+"?expand=space,version", nil, &page); err != nil {
 			return "", err
 		}
-		if page.ID != c.ParentPageID || !strings.EqualFold(page.Space.Key, c.SpaceKey) {
+		expectedSpace := confluenceEffectiveSpaceKey(c)
+		if (page.Type != "" && !strings.EqualFold(page.Type, "page")) || page.ID != c.ParentPageID || page.Space.Key != expectedSpace {
 			return "", errors.New("parent page does not belong to the configured space")
 		}
 		var info struct {
@@ -346,9 +354,10 @@ func confluenceDCImmediateParentID(page confluenceDCContent) string {
 func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, title string) (*confluencePage, error) {
 	trimmedTitle := strings.TrimSpace(title)
 	if c.DeploymentType == storage.ConfluenceDeploymentDataCenter {
+		expectedSpace := confluenceEffectiveSpaceKey(c)
 		query := url.Values{
 			"type":     {"page"},
-			"spaceKey": {c.SpaceKey},
+			"spaceKey": {expectedSpace},
 			"title":    {title},
 			"expand":   {"ancestors,space,version"},
 			"limit":    {"25"},
@@ -364,7 +373,7 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 		}
 		var differentParent bool
 		for _, item := range result.Results {
-			if strings.TrimSpace(item.Title) == trimmedTitle && strings.EqualFold(item.Space.Key, c.SpaceKey) {
+			if strings.TrimSpace(item.Title) == trimmedTitle && item.Space.Key == expectedSpace {
 				if confluenceDCImmediateParentID(item) == c.ParentPageID {
 					if strings.TrimSpace(item.Links.Base) == "" {
 						item.Links.Base = result.Links.Base
@@ -382,7 +391,7 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 			}
 		}
 		if differentParent {
-			return nil, fmt.Errorf("a Confluence page titled %q already exists in space %s under a different parent page", title, c.SpaceKey)
+			return nil, fmt.Errorf("a Confluence page titled %q already exists in space %s under a different parent page", title, expectedSpace)
 		}
 		return nil, nil
 	}
@@ -548,6 +557,7 @@ func publishConfluencePageContentCloud(ctx context.Context, client *http.Client,
 }
 
 func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string, attachments []confluenceAttachment, maxAttachmentMB int, allowHTMLAttachments bool) (string, string, error) {
+	expectedSpace := confluenceEffectiveSpaceKey(c)
 	var existing *confluenceDCContent
 	if pageID != "" {
 		existing = &confluenceDCContent{ID: pageID}
@@ -557,7 +567,7 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 			} else {
 				return "", "", err
 			}
-		} else if existing.Title != title || !strings.EqualFold(existing.Space.Key, c.SpaceKey) || confluenceDCImmediateParentID(*existing) != c.ParentPageID {
+		} else if existing.Title != title || existing.Space.Key != expectedSpace || (existing.Type != "" && !strings.EqualFold(existing.Type, "page")) || confluenceDCImmediateParentID(*existing) != c.ParentPageID {
 			existing = nil
 		}
 	}
@@ -583,7 +593,7 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 			"id":        targetID,
 			"type":      "page",
 			"title":     targetTitle,
-			"space":     map[string]any{"key": c.SpaceKey},
+			"space":     map[string]any{"key": expectedSpace},
 			"ancestors": []map[string]any{{"id": c.ParentPageID}},
 			"version":   map[string]any{"number": baseVersion + 1, "minorEdit": false},
 			"body": map[string]any{
@@ -610,7 +620,7 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 		payload := map[string]any{
 			"type":      "page",
 			"title":     title,
-			"space":     map[string]any{"key": c.SpaceKey},
+			"space":     map[string]any{"key": expectedSpace},
 			"ancestors": []map[string]any{{"id": c.ParentPageID}},
 			"body": map[string]any{
 				"storage": map[string]any{"value": initialValue, "representation": "storage"},

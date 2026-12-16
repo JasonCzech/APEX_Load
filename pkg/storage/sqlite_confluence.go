@@ -170,7 +170,7 @@ func (s *SQLiteStore) ListConfluencePublications(testID string) ([]*ConfluencePu
 }
 
 // ClaimConfluencePublication is an atomic claim across controllers. A stale
-// claim becomes eligible after five minutes. Automatic claims never republish
+// claim becomes eligible after ten minutes. Automatic claims never republish
 // a completed page and stop after three failures. The seed row and the claim
 // commit together: a claim that fails never leaves a queued row behind for
 // the pending-publication scan to pick up.

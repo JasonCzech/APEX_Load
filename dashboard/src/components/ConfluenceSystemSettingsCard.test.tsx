@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ConfluenceSystemSettingsCard from './ConfluenceSystemSettingsCard'
+import { DEFAULT_SETTINGS, validateSettingsDetailed } from './settingsPageModel'
+import type { DashboardSystemSettings } from '../types'
 import type { DashboardConfluenceSystemSettings } from '../types/settings'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -136,5 +138,32 @@ describe('ConfluenceSystemSettingsCard', () => {
     )
     expect(hostsArea.value).toBe('confluence.azure.contoso.com')
     expect(container.textContent).toContain('Invalid CIDR')
+  })
+
+  it('accepts host:port allowlist entries and rejects malformed host:port or IP entries in validateSettingsDetailed', () => {
+    const withHosts = (allowed_hosts: string[]): DashboardSystemSettings => ({
+      ...DEFAULT_SETTINGS,
+      confluence: {
+        ...baseSettings(),
+        allowed_hosts,
+      },
+    })
+
+    const validErrors = validateSettingsDetailed(withHosts(['wiki.azure.internal', 'confluence.corp.internal:8443']))
+      .filter(issue => issue.field === 'confluence.allowed_hosts')
+    expect(validErrors).toHaveLength(0)
+
+    for (const badHost of [
+      'confluence.corp.internal:0',
+      'confluence.corp.internal:70000',
+      'confluence.corp.internal:08443',
+      'https://confluence.corp.internal:8443',
+      '10.20.1.5:8443',
+      '[fd00::1]:8443',
+    ]) {
+      const errs = validateSettingsDetailed(withHosts([badHost]))
+        .filter(issue => issue.field === 'confluence.allowed_hosts')
+      expect(errs, `expected ${badHost} to fail allowed_hosts validation`).toHaveLength(1)
+    }
   })
 })

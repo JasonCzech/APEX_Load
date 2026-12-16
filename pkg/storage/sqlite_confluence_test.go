@@ -393,4 +393,32 @@ func TestConfluenceDataCenterValidationAndRoundTrip(t *testing.T) {
 	if cloudCleanup.CAPEM != "" || len(cloudCleanup.ApprovedCIDRs) != 0 {
 		t.Fatalf("expected Cloud validation to clear CAPEM and ApprovedCIDRs: %+v", cloudCleanup)
 	}
+
+	// Lowercase global space keys uppercase cleanly while personal (~) spaces preserve case.
+	globalLower := ConfluenceConnection{
+		ID: "dc-lower-space", ProjectID: "project-a", Name: "Lower Space", Enabled: false,
+		DeploymentType: ConfluenceDeploymentDataCenter, SiteURL: "https://wiki.azure.corp.internal/confluence",
+		AuthMode: ConfluenceAuthBearerPAT, SpaceKey: " perf ", ParentPageID: "100",
+	}
+	if err := globalLower.Validate(); err != nil {
+		t.Fatalf("Validate lowercase global space: %v", err)
+	}
+	if globalLower.SpaceKey != "PERF" {
+		t.Fatalf("expected uppercase global SpaceKey PERF, got %q", globalLower.SpaceKey)
+	}
+	globalUpper := globalLower
+	globalUpper.SpaceKey = "PERF"
+	if globalLower.ComputeTargetFingerprint() != globalUpper.ComputeTargetFingerprint() {
+		t.Fatalf("expected identical fingerprint for canonicalized space keys")
+	}
+
+	personalSpace := globalLower
+	personalSpace.ID = "dc-personal-space"
+	personalSpace.SpaceKey = " ~jSmith "
+	if err := personalSpace.Validate(); err != nil {
+		t.Fatalf("Validate personal space: %v", err)
+	}
+	if personalSpace.SpaceKey != "~jSmith" {
+		t.Fatalf("expected personal space ~jSmith to preserve case, got %q", personalSpace.SpaceKey)
+	}
 }

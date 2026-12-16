@@ -214,7 +214,7 @@ export default function ConfluenceSystemSettingsCard({
             id={domId('ca-cert-pem')}
             placeholder="-----BEGIN CERTIFICATE-----"
             value={value.ca_cert_pem || ''}
-            onChange={event => update({ ca_cert_pem: event.target.value, clear_ca_cert_pem: false })}
+            onChange={event => update({ ca_cert_pem: event.target.value, clear_ca_cert_pem: undefined })}
           />
         </label>
 
@@ -224,7 +224,7 @@ export default function ConfluenceSystemSettingsCard({
               id={domId('clear-ca-pem')}
               type="checkbox"
               checked={Boolean(value.clear_ca_cert_pem)}
-              onChange={event => update({ clear_ca_cert_pem: event.target.checked, ...(event.target.checked ? { ca_cert_pem: '' } : {}) })}
+              onChange={event => update({ clear_ca_cert_pem: event.target.checked || undefined, ...(event.target.checked ? { ca_cert_pem: '' } : {}) })}
             />
             <span>Clear saved inline Root CA bundle</span>
           </label>

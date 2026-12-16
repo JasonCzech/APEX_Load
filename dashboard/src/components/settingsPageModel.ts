@@ -1002,15 +1002,24 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
       }
     }
     const invalidHost = (conf.allowed_hosts || []).find(entry => {
-      const host = entry.trim().toLowerCase()
-      if (!host) return false
-      if (/[*/:@\s\\?]/.test(host) || host.startsWith('.') || host.endsWith('.') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+      const raw = entry.trim().toLowerCase()
+      if (!raw) return false
+      let host = raw
+      const portMatch = /^([^:]+):(\d+)$/.exec(raw)
+      if (portMatch) {
+        const port = Number(portMatch[2])
+        if (!Number.isInteger(port) || port < 1 || port > 65535 || portMatch[2].startsWith('0')) {
+          return true
+        }
+        host = portMatch[1]
+      }
+      if (/[*/:@\s\\?[\]]/.test(host) || host.startsWith('.') || host.endsWith('.') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
         return true
       }
       return false
     })
     if (invalidHost) {
-      push('integrations', 'confluence', 'confluence.allowed_hosts', `Allowed host "${invalidHost}" must be a plain hostname without scheme, port, wildcard, or IP literal.`)
+      push('integrations', 'confluence', 'confluence.allowed_hosts', `Allowed host "${invalidHost}" must be a plain hostname (or host:port) without scheme, wildcard, or IP literal.`)
     }
     const isPrivateOrCGNATCIDR = (raw: string): boolean => {
       const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(raw)

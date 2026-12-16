@@ -542,6 +542,16 @@ func (s *Server) handleTestConfluenceConnection(w http.ResponseWriter, r *http.R
 		writeError(w, 409, "Confluence connection is incomplete: "+err.Error())
 		return
 	}
+	if !c.Enabled {
+		if denied := s.confluenceTrustDenial(r, &candidate, c); denied != "" {
+			writeError(w, http.StatusForbidden, denied)
+			return
+		}
+	}
+	if govErr := s.confluenceConnectionGovernanceError(&candidate); govErr != nil {
+		writeError(w, http.StatusForbidden, govErr.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	detail, err := s.verifyConfluenceDestination(ctx, c)

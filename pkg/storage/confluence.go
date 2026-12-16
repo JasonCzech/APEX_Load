@@ -242,6 +242,17 @@ func normalizeConfluenceApprovedCIDRs(cidrs []string) ([]string, error) {
 // ComputeTargetFingerprint hashes the immutable destination coordinates of a
 // Confluence connection so in-place migration (for example Data Center -> Cloud)
 // cleanly detaches from stale page IDs on republish.
+// CanonicalConfluenceSpaceKey normalizes global Confluence Data Center space
+// keys to uppercase while preserving exact username casing on personal spaces
+// (which start with "~").
+func CanonicalConfluenceSpaceKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" && !strings.HasPrefix(trimmed, "~") {
+		return strings.ToUpper(trimmed)
+	}
+	return trimmed
+}
+
 func (c *ConfluenceConnection) ComputeTargetFingerprint() string {
 	if c == nil || c.SiteURL == "" || c.ParentPageID == "" {
 		return ""
@@ -264,7 +275,7 @@ func (c *ConfluenceConnection) ComputeTargetFingerprint() string {
 		if c.SpaceKey == "" {
 			return ""
 		}
-		spaceCoord = strings.ToUpper(c.SpaceKey)
+		spaceCoord = CanonicalConfluenceSpaceKey(c.SpaceKey)
 	}
 	raw := strings.Join([]string{
 		deployment,
@@ -322,6 +333,7 @@ func (c *ConfluenceConnection) Validate() error {
 		}
 		c.SpaceID = ""
 		c.Email = ""
+		c.SpaceKey = CanonicalConfluenceSpaceKey(c.SpaceKey)
 		if c.AuthMode == ConfluenceAuthBearerPAT {
 			c.Username = ""
 		}
