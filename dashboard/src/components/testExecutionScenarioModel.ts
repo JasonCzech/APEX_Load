@@ -103,9 +103,9 @@ export function buildQueuedScenarioPreview(test: TestSummary | null | undefined,
       duration,
       test?.start_delay,
       Boolean(test?.resource_baseline),
-      // A run summary carries no traffic profile; its groups are drawn from
-      // their configured ramps and stages.
-      undefined,
+      // A traffic-profile run's summary carries its profile: drawn from it,
+      // the preview shows the planned TPS steps rather than configured ramps.
+      test?.traffic_profile,
       test?.scenario_mode,
       test?.goal_config?.target_average_tps,
     )

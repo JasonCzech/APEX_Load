@@ -1893,6 +1893,10 @@ export interface IntervalSummaryRecord {
   test_name: string
   active_vusers: number
   tps: number
+  /** Goal run: the targets in force for the interval, summed over its goal-managed groups. */
+  target_tps?: number
+  /** Goal run: attempted (passed + failed) transactions/s, when the interval recorded failures. */
+  attempted_tps?: number
   avg_response_ms: number
   error_pct: number
   total_transactions: number
@@ -2223,7 +2227,26 @@ export interface RunArchiveOverview {
     within_windows: number
     over_windows: number
     under_windows: number
+    /** Counts failed transactions too; present only when the run recorded failures. */
+    attempted_average_tps?: number
+    /** How far the furthest window went over, and fell under, its target (percent of target). */
+    peak_overshoot_pct?: number
+    worst_shortfall_pct?: number
+    /** Each group that carried its own target, judged the same way. */
+    by_group?: Record<string, RunArchiveGroupGoalAttainment>
   }
+}
+
+export interface RunArchiveGroupGoalAttainment {
+  target_average_tps: number
+  achieved_average_tps: number
+  attempted_average_tps?: number
+  windows: number
+  within_windows: number
+  over_windows: number
+  under_windows: number
+  peak_overshoot_pct?: number
+  worst_shortfall_pct?: number
 }
 
 export interface RunArchiveThroughputAttainment {
@@ -3201,6 +3224,8 @@ export interface LiveMetrics {
   active_vusers: number
   tps: number
   target_tps?: number
+  /** Goal run: attempted (passed + failed) transactions/s; present only when the sample recorded failures. */
+  attempted_tps?: number
   throughput_gap_pct?: number
   throughput_target_missed?: boolean
   /** Goal run: TPS over the goal window (10 s), the figure its gap is judged on. */
@@ -3780,6 +3805,8 @@ export interface GroupLiveMetrics {
   run_request_error_pct?: number
   tps: number
   target_tps?: number
+  /** Goal run: attempted (passed + failed) transactions/s, the rate the throughput cap holds to the target; present only when the sample recorded failures. */
+  attempted_tps?: number
   throughput_gap_pct?: number
   throughput_target_missed?: boolean
   /** Goal run: TPS over the goal window (10 s), the figure its gap is judged on. */
@@ -3934,6 +3961,8 @@ export interface MetricsHistoryPoint {
   /** 1 when the interval's script-only throughput is unknown: its transaction names overflowed the per-window cap. */
   countBasisUnsplit?: number
   targetTps?: number
+  /** Goal run: attempted (passed + failed) transactions/s, when the point recorded failures. */
+  attemptedTps?: number
   /** Response times and percentiles: null when the interval measured no response (a gap, never 0 ms). */
   avgMs: number | null
   /** Errors over attempts; null when the interval had no attempts. */

@@ -237,6 +237,9 @@ func (run *vuserRun) runIteration() bool {
 	if !run.claimIteration() {
 		return false
 	}
+	// However the admitted iteration ends, the throughput cap stops counting
+	// it in flight.
+	defer run.vu.ThroughputCap.IterationDone()
 	ready, skipped := run.prepareIteration()
 	if skipped {
 		run.iteration++
@@ -372,6 +375,7 @@ func (run *vuserRun) claimIteration() bool {
 		return false
 	}
 	if run.iterationBoundaryCtx.Err() != nil || run.iterCtx.Err() != nil {
+		run.vu.ThroughputCap.IterationDone()
 		run.releasePreIterationReservations()
 		return false
 	}

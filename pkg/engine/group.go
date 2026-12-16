@@ -85,12 +85,16 @@ type GroupConfig struct {
 	LogHandler          slog.Handler          `json:"-"`
 	debugHARCapture     *protocol.ReplayHARCapture
 
-	// ThroughputCapTPS, when ThroughputCapEnabled, holds the group's passed
-	// transactions to this rate from the first iteration on. Goal-driven
+	// ThroughputCapTPS, when ThroughputCapEnabled, holds the group's attempted
+	// (passed and failed) transactions to this rate from the first iteration on. Goal-driven
 	// and traffic-profile runs set it from the group's starting TPS target and
 	// move it with SetGroupThroughputCap; zero suspends the group.
 	ThroughputCapTPS     float64
 	ThroughputCapEnabled bool
+	// ThroughputCapInitialCost is the transactions per iteration the cap
+	// assumes until the group's iterations show it (a calibrated figure).
+	// Zero uses EstimateScriptTransactionsPerIteration.
+	ThroughputCapInitialCost float64
 
 	// JavaBroker selects an operator-approved dedicated execution-pod backend.
 	// Nil preserves the existing local dedicated runtime. Scripts cannot set it.
@@ -666,9 +670,14 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 	for i := range mge.groups {
 		name := mge.groups[i].Name
 		throughputCap := newGroupThroughputCap(
-			func() int64 { return mge.metrics.GroupPassedTransactions(name) },
+			func() int64 { return mge.metrics.GroupAttemptedTransactions(name) },
 			func() int64 { return mge.metrics.GroupCompletedIterations(name) },
 		)
+		initialCost := mge.groups[i].ThroughputCapInitialCost
+		if !(initialCost > 0) {
+			initialCost = EstimateScriptTransactionsPerIteration(mge.groups[i].Script)
+		}
+		throughputCap.SetInitialCost(initialCost)
 		if cfg.StartPaused {
 			throughputCap.SetPaused(true)
 		}
@@ -3172,7 +3181,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 	return true, nil
 }
 
-// SetGroupThroughputCap holds a group's passed transactions to tps, or
+// SetGroupThroughputCap holds a group's attempted transactions to tps, or
 // removes the cap when enabled is false. Zero suspends the group's
 // iterations. VUsers already waiting for a start slot re-admit at the new
 // rate at once.

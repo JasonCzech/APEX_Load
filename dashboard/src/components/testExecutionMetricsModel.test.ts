@@ -994,6 +994,25 @@ describe('missing values are gaps, not zeros', () => {
     expect(point.errorPct).toBeNull()
   })
 
+  it('keeps a goal run\'s target and attempted rates so the Target TPS line survives archiving', () => {
+    const [point] = mapArchiveSummarySamples([summary({
+      target_tps: 100,
+      attempted_tps: 120,
+      groups: {
+        A: { name: 'A', vusers: 2, transactions: 4, errors: 2, tps: 4, target_tps: 60, attempted_tps: 6 },
+        B: { name: 'B', vusers: 2, transactions: 4, errors: 0, tps: 4, target_tps: 40 },
+      },
+    })])
+    expect(point.targetTps).toBe(100)
+    expect(point.attemptedTps).toBe(120)
+    expect(point.A_targetTps).toBe(60)
+    expect(point.A_attemptedTps).toBe(6)
+    expect(point.B_attemptedTps).toBeUndefined()
+    const [plain] = mapArchiveSummarySamples([summary()])
+    expect(plain.targetTps).toBeUndefined()
+    expect(plain.attemptedTps).toBeUndefined()
+  })
+
   it('keeps a present zero where the interval measured responses', () => {
     const [point] = mapArchiveSummarySamples([summary({ error_pct: 0, sample_window_seconds: 1.5 })])
     expect(point.errorPct).toBe(0)

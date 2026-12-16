@@ -388,9 +388,12 @@ func reportLatencyPopulationLabel(report *RunArchiveReport, token string) string
 // reportSeriesSectionView is what one of the sections renders, in every
 // format: an intro, the window, notes, charts, one table, or an absence.
 type reportSeriesSectionView struct {
-	Title   string
-	Intro   string
-	Window  string
+	Title  string
+	Intro  string
+	Window string
+	// Summary are the section's headline sentences, printed as body text
+	// before the notes (goal attainment's figures).
+	Summary []string
 	Notes   []string
 	Absent  string
 	Charts  []reportDocumentChartSpec
@@ -404,7 +407,7 @@ type reportSeriesSectionView struct {
 func (view reportSeriesSectionView) ChartsSVG() []template.HTML {
 	out := make([]template.HTML, 0, len(view.Charts))
 	for _, spec := range view.Charts {
-		svg := svgLineChartWithBands(spec.Title, spec.Unit, spec.StartLabel, spec.EndLabel, spec.Series, spec.Bands)
+		svg := svgLineChartWithRanges(spec.Title, spec.Unit, spec.StartLabel, spec.EndLabel, spec.Series, spec.Bands, spec.Ranges)
 		if svg == "" {
 			continue
 		}
@@ -416,6 +419,7 @@ func (view reportSeriesSectionView) ChartsSVG() []template.HTML {
 var reportSeriesSectionTemplate = template.Must(template.New("series").Parse(`<h2>{{.Title}}</h2>
 {{with .Intro}}<p class="section-copy">{{.}}</p>{{end}}
 <p class="muted">{{.Window}}</p>
+{{range .Summary}}<p>{{.}}</p>{{end}}
 {{range .Notes}}<p class="muted">{{.}}</p>{{end}}
 {{if .Absent}}<p class="muted">{{.Absent}}</p>{{else}}{{with .ChartsSVG}}<div class="charts">{{range .}}{{.}}{{end}}</div>{{end}}
 {{if .Rows}}<table>
@@ -444,6 +448,7 @@ func reportSeriesSection(id string, build func(*runArchiveHTMLReportData) report
 				*lines = append(*lines, view.Intro)
 			}
 			*lines = append(*lines, view.Window)
+			*lines = append(*lines, view.Summary...)
 			*lines = append(*lines, view.Notes...)
 			if view.Absent != "" {
 				*lines = append(*lines, view.Absent, "")
@@ -555,6 +560,8 @@ func reportSeriesSectionChartSpecs(id string, report *RunArchiveReport, plan *re
 		return buildInfrastructureTimelineView(d).Charts
 	case reportSectionLatencyDistribution:
 		return buildLatencyDistributionView(d).Charts
+	case reportSectionGoalAttainment:
+		return buildGoalAttainmentView(d).Charts
 	}
 	return nil
 }
@@ -573,6 +580,8 @@ func reportSeriesSectionViewFor(id string, data *runArchiveHTMLReportData, plan 
 		build = buildLoadImpactView
 	case reportSectionLatencyDistribution:
 		build = buildLatencyDistributionView
+	case reportSectionGoalAttainment:
+		build = buildGoalAttainmentView
 	default:
 		return reportSeriesSectionView{}, false
 	}

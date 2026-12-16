@@ -577,6 +577,7 @@ type IntervalSummaryRecord struct {
 	ActiveVUsers           int64                                 `json:"active_vusers"`
 	TPS                    float64                               `json:"tps"`
 	TargetTPS              float64                               `json:"target_tps,omitempty"`
+	AttemptedTPS           float64                               `json:"attempted_tps,omitempty"` // goal run: passed + failed, when the interval recorded failures
 	ThroughputGapPct       float64                               `json:"throughput_gap_pct,omitempty"`
 	ThroughputTargetMissed bool                                  `json:"throughput_target_missed,omitempty"`
 	AvgResponseMs          float64                               `json:"avg_response_ms"`
@@ -1121,6 +1122,7 @@ type RunArchiveSummaryPoint struct {
 	ActiveVUsers           int64                                        `json:"active_vusers"`
 	TPS                    float64                                      `json:"tps"`
 	TargetTPS              float64                                      `json:"target_tps,omitempty"`
+	AttemptedTPS           float64                                      `json:"attempted_tps,omitempty"` // goal run: passed + failed, when the interval recorded failures
 	ThroughputGapPct       float64                                      `json:"throughput_gap_pct,omitempty"`
 	ThroughputTargetMissed bool                                         `json:"throughput_target_missed,omitempty"`
 	ErrorPct               float64                                      `json:"error_pct"`
@@ -1253,6 +1255,30 @@ type RunArchiveGoalAttainment struct {
 	WithinWindows      int64   `json:"within_windows"`
 	OverWindows        int64   `json:"over_windows"`
 	UnderWindows       int64   `json:"under_windows"`
+	// AttemptedAverageTPS counts failed transactions too; set only when the
+	// run recorded failures, where it differs from AchievedAverageTPS.
+	AttemptedAverageTPS float64 `json:"attempted_average_tps,omitempty"`
+	// PeakOvershootPct is the furthest a window went over its target, and
+	// WorstShortfallPct the furthest one fell under it, in percent of the
+	// target; zero when no window did.
+	PeakOvershootPct  float64 `json:"peak_overshoot_pct,omitempty"`
+	WorstShortfallPct float64 `json:"worst_shortfall_pct,omitempty"`
+	// ByGroup judges each group that carried its own target, by name.
+	ByGroup map[string]RunArchiveGroupGoalAttainment `json:"by_group,omitempty"`
+}
+
+// RunArchiveGroupGoalAttainment is one group's share of a goal run's
+// attainment, judged over the same windows and tolerance as the run.
+type RunArchiveGroupGoalAttainment struct {
+	TargetAverageTPS    float64 `json:"target_average_tps"`
+	AchievedAverageTPS  float64 `json:"achieved_average_tps"`
+	AttemptedAverageTPS float64 `json:"attempted_average_tps,omitempty"`
+	Windows             int64   `json:"windows"`
+	WithinWindows       int64   `json:"within_windows"`
+	OverWindows         int64   `json:"over_windows"`
+	UnderWindows        int64   `json:"under_windows"`
+	PeakOvershootPct    float64 `json:"peak_overshoot_pct,omitempty"`
+	WorstShortfallPct   float64 `json:"worst_shortfall_pct,omitempty"`
 }
 
 type RunArchiveLoadModelGoals struct {

@@ -2890,3 +2890,15 @@ button.command-group-name:focus-visible {
     writing-mode: horizontal-tb;
   }
 }
+
+.command-goal-load-panel {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.command-goal-load-switch {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}

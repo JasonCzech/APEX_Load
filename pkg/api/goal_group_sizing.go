@@ -1,0 +1,396 @@
+package api
+
+import (
+	"math"
+	"sort"
+	"time"
+)
+
+// Per-group goal sizing.
+//
+// The aggregate goal controller steps the run's total VUsers by 5–25 % once a
+// goal window, which takes minutes to climb from a handful of VUsers to the
+// hundreds a target can need, and splits the total by target share alone, so
+// a slow group gets as many VUsers per TPS as a fast one. Sizing each group by
+// Little's Law instead — the VUsers a group needs are its target over what one
+// of its VUsers delivers — reaches the target in one or two steps. The
+// throughput cap holds each group to its target, so the reserve sized above
+// the target never becomes overshoot: it is what absorbs a rise in response
+// time without waiting for the next step.
+//
+// What one VUser delivers is measured over the goal window as the group's
+// attempted (passed and failed) transaction rate over its active VUsers. A
+// VUser that waits on the cap delivers less than it could, so the measure
+// errs low and the sizing high, which the cap makes harmless. Attempted
+// rather than passed transactions are compared with the target so a target
+// that starts failing is not met with more VUsers: the cap would not let them
+// send more anyway.
+//
+// A group the cap itself holds back — a seed that over-estimates the script
+// while it fades, or the correction after a burst — reads as short too, and is
+// scaled up although more VUsers would not help. The cap still holds its
+// throughput, so the cost is idle VUsers (and room under max_vusers), not
+// overshoot; the seed fades within a few iterations.
+
+const (
+	// goalScaleUpCadence is how soon after a scale the controller may scale a
+	// group up again. Shorter than the goal window: the per-VUser rate is
+	// measured as means over the window, so it stays consistent across a
+	// scale, and a shortfall from a latency rise is answered in seconds.
+	goalScaleUpCadence = 3 * time.Second
+	// goalWarmReserve is the share of VUsers sized above a group's target.
+	goalWarmReserve = 0.12
+	// goalShortfallTolerance is how far below its target a group's window
+	// may deliver before it is scaled up, as the run's goal alert uses.
+	goalShortfallTolerance = goalGapAlertPct / 100
+	// goalMinSizingSamples is the samples a group's window needs before its
+	// per-VUser rate is trusted.
+	goalMinSizingSamples = 3
+	// goalMaxScaleUpStep bounds one scale-up of a group to the larger of
+	// doubling it and this many more VUsers, so a rate measured while new
+	// VUsers were still starting cannot size a group many times over.
+	goalMaxScaleUpStep = 50
+)
+
+// goalGroupWindowStats is one group's settled goal window: means over the
+// latest samples of the window in which the group had the same target and
+// (within goalSettledVUsersTolerance) the same active VUsers.
+//
+// Only a settled window shows what the group's VUsers deliver. Samples from
+// before a target change were held to another target; samples taken while
+// VUsers were starting, or before a pre-warm added VUsers that idled on the
+// cap, count VUsers that were not yet delivering. Mixing them in reads the
+// group as slower than it is, and sizing on that over-scales it.
+type goalGroupWindowStats struct {
+	samples   int
+	target    float64
+	passed    float64
+	attempted float64
+	vusers    float64
+	// unknown is set when no sample of the window has an attempted rate.
+	unknown bool
+}
+
+// goalSettledVUsersTolerance is how far a sample's active VUsers may differ
+// from the latest sample's for the group to count as settled, at least one
+// VUser: a fleet's active count moves by a VUser or two as generators
+// report.
+const goalSettledVUsersTolerance = 0.02
+
+func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindowStats {
+	var stats goalGroupWindowStats
+	ordered := append([]goalThroughputSample(nil), samples...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].at.After(ordered[j].at) })
+	settledTarget, settledVUsers, started := 0.0, 0.0, false
+	known := 0
+	for _, sample := range ordered {
+		target, ok := sample.groupTargets[name]
+		if !ok {
+			break
+		}
+		vusers, reported := sample.groupVUsers[name]
+		if !reported {
+			break
+		}
+		if !started {
+			settledTarget, settledVUsers, started = target, vusers, true
+		} else if math.Abs(target-settledTarget) > 1e-9 ||
+			math.Abs(vusers-settledVUsers) > math.Max(1, math.Floor(settledVUsers*goalSettledVUsersTolerance)) {
+			break
+		}
+		stats.samples++
+		stats.target += target
+		stats.passed += sample.groups[name]
+		stats.vusers += vusers
+		if sample.groupAttemptsUnknown[name] {
+			continue
+		}
+		known++
+		stats.attempted += sample.groupAttempted[name]
+	}
+	if stats.samples > 0 {
+		n := float64(stats.samples)
+		stats.target /= n
+		stats.passed /= n
+		stats.vusers /= n
+		stats.unknown = known == 0
+		if known > 0 {
+			stats.attempted /= float64(known)
+		}
+	}
+	return stats
+}
+
+// perVUserTPS is the window's attempted TPS per active VUser, zero when the
+// window does not show it.
+func (stats goalGroupWindowStats) perVUserTPS() float64 {
+	if stats.unknown || stats.samples < goalMinSizingSamples || stats.vusers <= 0 || stats.attempted <= 0 {
+		return 0
+	}
+	rate := stats.attempted / stats.vusers
+	if math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return 0
+	}
+	return rate
+}
+
+// recordGoalGroupRates keeps each group's per-VUser rate as of the window
+// that ends at sample. A window short of its target shows what the group's
+// VUsers can do, and replaces the rate. A window at its target shows only a
+// lower bound — the cap held the VUsers back, more so after a pre-warm added
+// VUsers ahead of a step — so it replaces the rate only when it is the first
+// or a higher one. A window that does not show a rate keeps the last.
+func recordGoalGroupRates(state *goalControllerState, sample goalThroughputSample) {
+	if state == nil || sample.at.IsZero() {
+		return
+	}
+	samples := goalWindowSamples(state, sample)
+	for name := range sample.groupTargets {
+		stats := goalGroupWindow(samples, name)
+		rate := stats.perVUserTPS()
+		if rate <= 0 {
+			continue
+		}
+		stored := state.groupRates[name]
+		short := stats.attempted < stats.target*(1-goalShortfallTolerance)
+		if !short && stored > 0 && rate <= stored {
+			continue
+		}
+		if state.groupRates == nil {
+			state.groupRates = make(map[string]float64)
+		}
+		state.groupRates[name] = rate
+	}
+}
+
+// goalVUsersForTPS is the VUsers a group needs to attempt targetTPS when
+// each VUser attempts perVUserTPS, with the warm reserve.
+func goalVUsersForTPS(targetTPS, perVUserTPS float64) int {
+	if targetTPS <= 0 || perVUserTPS <= 0 || math.IsNaN(targetTPS) || math.IsInf(targetTPS, 0) {
+		return 0
+	}
+	// The epsilon keeps float noise (25 × 1.12 = 28.000000000000004) from
+	// adding a VUser.
+	need := math.Ceil(targetTPS/perVUserTPS*(1+goalWarmReserve) - 1e-9)
+	if need >= float64(MaxEngineVUsersForGoalSizing) || math.IsNaN(need) {
+		return MaxEngineVUsersForGoalSizing
+	}
+	return max(1, int(need))
+}
+
+// MaxEngineVUsersForGoalSizing bounds a sized group before the run's own
+// VUser bounds and admission apply, so a vanishing measured rate cannot
+// overflow the conversion.
+const MaxEngineVUsersForGoalSizing = 1_000_000
+
+// goalGroupScalePlan is the per-group scale-up the controller proposes.
+type goalGroupScalePlan struct {
+	// targets are the groups to scale up and their new VUsers; increase is
+	// the VUsers they add.
+	targets  map[string]int
+	increase int
+	// sized is set when at least one group's window showed its per-VUser rate
+	// (or it was woken from zero): the plan then speaks for the run, and the
+	// aggregate controller's coarser scale-up is not applied beside it —
+	// unless unsized is set: a group is short but its window has not
+	// settled long enough to size it, and only the aggregate can help it.
+	sized   bool
+	unsized bool
+	// unreported is set when a group with VUsers is missing from the latest
+	// sample. It is not known to be short, so it keeps the aggregate scale-up
+	// beside a sized plan but not beside a holding one: a failing system is
+	// not given more VUsers on a group's silence.
+	unreported bool
+	// targetTPS is the target each planned group was sized for; a plan whose
+	// group's target has since moved is stale and is not applied.
+	targetTPS map[string]float64
+	// holding is set when a group is short of its passed target while its
+	// attempts meet it, or while it records only failures: the target system
+	// is failing and more VUsers would not deliver more.
+	holding bool
+}
+
+// planGoalGroupScaleUp sizes each goal-managed load group that is short of
+// its target. It never scales a group down: an over-delivering group is held
+// to its target by its throughput cap, and surplus VUsers are left to the
+// aggregate controller's slower path.
+func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) goalGroupScalePlan {
+	var plan goalGroupScalePlan
+	if test == nil || live == nil || test.GoalConfig == nil || test.GoalConfig.TargetAverageTPS == nil {
+		return plan
+	}
+	state := test.goalControl
+	if state != nil && state.lastScaleAt != nil && now.Sub(*state.lastScaleAt) < goalScaleUpCadence {
+		return plan
+	}
+	targets := currentGoalTargetStatuses(test, now)
+	if len(targets) == 0 {
+		return plan
+	}
+	samples := goalWindowSamples(state, goalThroughputSampleOf(test, live, targets))
+	for _, group := range test.Groups {
+		target, ok := targets[group.Name]
+		if !ok || target.TargetTPS <= 0 || group.Role == GroupRoleObserver {
+			continue
+		}
+		current := groupCurrentVUsers(group)
+		stats := goalGroupWindow(samples, group.Name)
+		if current > 0 && stats.samples == 0 {
+			// Not in the latest sample: nothing to judge it on, so it must not
+			// count as on target and hold back the aggregate scale-up.
+			plan.unreported = true
+			continue
+		}
+		if current > 0 && stats.unknown {
+			plan.holding = true
+			continue
+		}
+		floor := stats.target * (1 - goalShortfallTolerance)
+		if current > 0 && stats.attempted >= floor {
+			if stats.samples >= goalMinSizingSamples {
+				plan.sized = true
+			}
+			if stats.passed < floor {
+				plan.holding = true
+			}
+			continue
+		}
+		desired := 0
+		if rate := stats.perVUserTPS(); rate > 0 {
+			plan.sized = true
+			desired = goalVUsersForTPS(target.TargetTPS, rate)
+		} else if current > 0 {
+			// No rate to size on: the window has not settled, or no
+			// transaction completed in it. The latter cannot tell a hung
+			// target system from iterations slower than the window, so it is
+			// left to the aggregate controller as before; a hang that ends in
+			// timeouts records errors and holds the group then.
+			plan.unsized = true
+		} else if current == 0 {
+			plan.sized = true
+			// A suspended group woken by a target: start from the rate it had,
+			// or a single VUser.
+			desired = max(1, goalVUsersForTPS(target.TargetTPS, goalRememberedRate(state, group.Name)))
+		}
+		desired = boundGoalScaleUpStep(current, desired)
+		if desired > current {
+			if plan.targets == nil {
+				plan.targets = make(map[string]int)
+				plan.targetTPS = make(map[string]float64)
+			}
+			plan.targets[group.Name] = desired
+			plan.targetTPS[group.Name] = target.TargetTPS
+		}
+	}
+	plan.targets = fitGoalGroupTargetsToMaxVUsers(test, plan.targets)
+	for _, group := range test.Groups {
+		if target, ok := plan.targets[group.Name]; ok {
+			plan.increase += target - groupCurrentVUsers(group)
+		}
+	}
+	return plan
+}
+
+// boundGoalScaleUpStep holds one scale-up of a group to the larger of
+// doubling it and goalMaxScaleUpStep more VUsers (goalMaxScaleUpStep from
+// zero), so a rate measured low cannot size a group many times over at once.
+func boundGoalScaleUpStep(current, desired int) int {
+	if current > 0 {
+		return min(desired, max(2*current, current+goalMaxScaleUpStep))
+	}
+	return min(desired, goalMaxScaleUpStep)
+}
+
+func goalRememberedRate(state *goalControllerState, group string) float64 {
+	if state == nil {
+		return 0
+	}
+	return state.groupRates[group]
+}
+
+// fitGoalGroupTargetsToMaxVUsers shares the room under the run's max_vusers
+// among the proposed increases in proportion to them.
+func fitGoalGroupTargetsToMaxVUsers(test *ManagedTest, targets map[string]int) map[string]int {
+	if len(targets) == 0 || test.GoalConfig == nil || test.GoalConfig.MaxVUsers == nil {
+		return targets
+	}
+	currentTotal, increase := 0, 0
+	current := make(map[string]int, len(targets))
+	for _, group := range test.Groups {
+		vusers := groupCurrentVUsers(group)
+		currentTotal += vusers
+		if target, ok := targets[group.Name]; ok {
+			current[group.Name] = vusers
+			increase += target - vusers
+		}
+	}
+	room := *test.GoalConfig.MaxVUsers - currentTotal
+	if increase <= room {
+		return targets
+	}
+	if room <= 0 {
+		return nil
+	}
+	names := make([]string, 0, len(targets))
+	for name := range targets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	fitted := make(map[string]int, len(targets))
+	given := 0
+	for _, name := range names {
+		share := (targets[name] - current[name]) * room / increase
+		fitted[name] = current[name] + share
+		given += share
+	}
+	// The rounding remainder goes to the groups in name order.
+	for _, name := range names {
+		if given >= room {
+			break
+		}
+		if fitted[name] < targets[name] {
+			fitted[name]++
+			given++
+		}
+	}
+	for name, target := range fitted {
+		if target <= current[name] {
+			delete(fitted, name)
+		}
+	}
+	return fitted
+}
+
+// applyGoalGroupScalePlan lets a per-group scale-up replace the aggregate
+// controller's: it reaches the target in one step, and a group that is
+// short only because its target system fails is not scaled at all. A short
+// group is scaled up even when the aggregate would scale the run down (an
+// over-delivering run total can hide one starved group); otherwise the
+// aggregate scale-down stands. The aggregate scale-up that only lifts the
+// run to min_vusers is kept.
+func applyGoalGroupScalePlan(update *goalControllerUpdate, plan goalGroupScalePlan, currentTotalVUsers int, minVUsers *int) {
+	if update == nil {
+		return
+	}
+	if len(plan.targets) > 0 {
+		update.ShouldScale = true
+		update.GroupTargets = plan.targets
+		update.GroupTargetTPS = plan.targetTPS
+		update.ScaleDirection = "up"
+		update.ScaleReason = "below_target_tps"
+		update.TargetTotal = currentTotalVUsers + plan.increase
+		if update.Status != nil {
+			update.Status.SuggestedTotalVUsers = update.TargetTotal
+		}
+		return
+	}
+	belowMinimum := minVUsers != nil && currentTotalVUsers < *minVUsers
+	suppress := (plan.holding && !plan.unsized) || (plan.sized && !plan.unsized && !plan.unreported)
+	if suppress && !belowMinimum && update.ShouldScale && update.ScaleDirection == "up" {
+		update.ShouldScale = false
+		update.TargetTotal = currentTotalVUsers
+		if update.Status != nil {
+			update.Status.SuggestedTotalVUsers = currentTotalVUsers
+		}
+	}
+}

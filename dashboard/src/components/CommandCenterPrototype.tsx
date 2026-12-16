@@ -96,6 +96,8 @@ import './TestExecution.css'
 import './CommandCenterPrototype.css'
 import { MISSING_VALUE } from './runReport/reportPresentation'
 import { formatGapToTarget, isOffTarget, profilePosition, throughputGapToTarget } from './goalThroughputModel'
+import GoalTargetComparisonChart from './GoalTargetComparisonChart'
+import { hasGoalTarget, LIVE_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
 import LoadingState from './ux/LoadingState'
 import CommandCenterRightRail, { type CommandCenterRightRailTab } from './CommandCenterRightRail'
 import { isDistinctChartZoomSpan, type ChartZoomSpanState } from './commandCenterRightRailState'
@@ -3160,7 +3162,7 @@ function OpsCockpitView({
             onOpenAdjustRun={onOpenAdjustRun}
             onOpenTestNotes={onOpenTestNotes}
           />
-          <LoadModelPanel
+          <GoalAwareLoadPanel
             runId={runId}
             groups={groups}
             test={test}
@@ -5261,6 +5263,43 @@ function useRunLoadModel(test: TestSummary, groups: CommandGroup[], runStatus: T
     chartPlan,
     chartGroups,
   }
+}
+
+/**
+ * A goal or traffic-profile run is steered on throughput, not VUsers: its
+ * load panel leads with target vs. achieved TPS, and the VUser plan stays one
+ * switch away. Other runs keep the VUser load model.
+ */
+function GoalAwareLoadPanel(props: Parameters<typeof LoadModelPanel>[0]) {
+  const goalRun = props.test.scenario_mode === 'goal_oriented'
+  const measured = goalRun && hasGoalTarget(props.history)
+  const [view, setView] = useState<'throughput' | 'vusers'>('throughput')
+  const startedAtMs = props.test.started_at ? Date.parse(props.test.started_at) : Number.NaN
+  const showThroughput = measured && view === 'throughput'
+  // One wrapper whether or not a target has been measured yet, so the VUser
+  // plan keeps its place (and its state) when the first target arrives.
+  return (
+    <div className="command-goal-load-panel">
+      {measured && (
+        <div className="command-goal-load-switch" role="group" aria-label="Load panel view">
+          <button type="button" className={`btn btn-sm ${view === 'throughput' ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={view === 'throughput'} onClick={() => setView('throughput')}>Target vs. achieved</button>
+          <button type="button" className={`btn btn-sm ${view === 'vusers' ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={view === 'vusers'} onClick={() => setView('vusers')}>VUser plan</button>
+        </div>
+      )}
+      {showThroughput && (
+        <section className="command-panel command-goal-comparison-panel" aria-label="Target vs. achieved throughput">
+          <div className="command-panel-header">
+            <div>
+              <h3>Target vs. achieved throughput</h3>
+              <p>Within ±{LIVE_GOAL_TOLERANCE_PCT}% counts as on target, judged as the run is steered.</p>
+            </div>
+          </div>
+          <GoalTargetComparisonChart history={props.history} tolerancePct={LIVE_GOAL_TOLERANCE_PCT} surface="command-center" height={240} originMs={Number.isFinite(startedAtMs) ? startedAtMs : undefined} />
+        </section>
+      )}
+      <div hidden={showThroughput}><LoadModelPanel {...props} /></div>
+    </div>
+  )
 }
 
 function LoadModelPanel({

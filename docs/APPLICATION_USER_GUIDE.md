@@ -1556,9 +1556,13 @@ rather than shown as run to date, and the page counts that run in
 transactions.
 A goal-oriented run — Goal-Driven or Traffic Profile — holds each group to its TPS
 target in both directions. The goal controller adds VUsers when a group falls short,
-and the engine spaces each group's iterations so its passed transactions do not run
-past the target, which VUser counts alone cannot do once one VUser is faster than the
-target. A traffic profile starts at its first point, so the seed VUsers wait rather
+and the engine spaces each group's iterations so its attempted transactions — passed
+and failed — do not run past the target, which VUser counts alone cannot do once one
+VUser is faster than the target. Counting failures means a target that starts failing
+is never offered more than the requested rate; the controller holds its VUsers rather
+than adding more, and the run still judges attainment on passed transactions, so a run
+with errors reads as under target while its attempted TPS (reported by the API as
+`attempted_tps` when there are failures) is on it. A traffic profile starts at its first point, so the seed VUsers wait rather
 than run flat out. The run is judged over the last 10 s: it warns when it is 5% or
 more over or under its target, Command Center shows each group's target, its gap
 ("4.0% under", "12.0% over") and, for a traffic profile, its point in the profile

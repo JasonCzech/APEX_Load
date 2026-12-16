@@ -108,7 +108,7 @@ var reportServerOnlySections = []string{
 	"baseline_comparison", "release_trend",
 	"telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "controller_failover",
 	"audit_identity", "authorization", "governance", "provenance", "evidence_tiers", "artifact_integrity", "report_authorship",
-	reportSectionInsights, reportSectionScalability, reportSectionTargets,
+	reportSectionInsights, reportSectionScalability, reportSectionTargets, reportSectionGoalAttainment,
 }
 
 // reportCardBlocks are the dashboard cards a definition can place, with the
@@ -159,6 +159,7 @@ func reportCardBlocks() []reportBlockSpec {
 		card("planned_observed_load", "Planned and observed load", sections("test_setup"), nil, all),
 		card("setup", "Test setup", sections("test_setup"), nil, tabular),
 		card("load_impact", "Load impact", sections(reportSectionLoadImpact), []string{reportViewWindow}, all),
+		card("goal_attainment", "Target vs. achieved throughput", sections(reportSectionGoalAttainment), []string{reportViewWindow}, all),
 		card("exemplars", "Trace exemplars", nil, []string{reportViewFilter, reportViewTransactions}, tabular),
 		card("iteration_replay", "Iteration replay", nil, nil, all),
 		card("sla_margin", "SLA margin", sections("sla_detail"), []string{reportViewTransactions, reportViewSort}, all),

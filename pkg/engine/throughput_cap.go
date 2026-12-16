@@ -7,8 +7,12 @@ import (
 	"time"
 )
 
-// GroupThroughputCap holds a group's passed transactions — the population
-// live TPS counts — to a target rate by spacing the start of its iterations.
+// GroupThroughputCap holds a group's attempted business transactions (passed
+// and failed) to a target rate by spacing the start of its iterations.
+// Counting failures too means a system under test that starts failing is never
+// offered more than the target: were only passed transactions counted, each
+// failure would read as a shortfall and the cap would admit more iterations to
+// make it up.
 // Goal-driven and traffic-profile runs set it from the group's current TPS
 // target. The goal controller still scales VUsers so there is enough capacity
 // to reach the target; the cap stops any surplus from overshooting it. A VUser
@@ -39,14 +43,59 @@ type GroupThroughputCap struct {
 	// The accounting segment began at segmentStart with anchorAttempts
 	// counted. expectedBase is what the target allowed before anchor, at the
 	// rates then in force; tps × active time since anchor is added to it.
-	// "Attempts" here are the counted transactions: passed ones, as live TPS
-	// counts them.
+	// "Attempts" here are the counted transactions: passed and failed.
 	segmentStart   time.Time
 	anchor         time.Time
 	anchorAttempts int64
 	expectedBase   float64
 	pausedAt       time.Time
+
+	// initialCost is the expected transactions per iteration before the
+	// group's own iterations have shown it (zero when unknown): a calibrated
+	// figure or a static estimate from the script.
+	initialCost float64
+	// slotCost is the cost per iteration the queued slots were spaced at;
+	// when the estimate falls well below it the queue is re-spaced.
+	slotCost float64
+	// inFlight counts the iterations admitted and not yet ended (see
+	// IterationDone), so the transactions still in flight can be told from
+	// under-delivery. Admissions while the cap is disabled count too, so
+	// enabling it mid-run starts from the true figure.
+	inFlight int64
 }
+
+// throughputCapSeedIterations is how many completed iterations the observed
+// cost per iteration is blended with the initial cost over. The first ratios
+// are noisy (transactions of running iterations are already counted, and one
+// early failure can change the ratio a lot), so the seed fades out instead of
+// being dropped at the first completion.
+const throughputCapSeedIterations = 3
+
+// throughputCapCreditHorizon bounds the credit a group may hold for having
+// delivered less than its target, beyond the transactions still in flight
+// (an admitted iteration records its transactions only as they finish, so a
+// group running at its target always trails the allowance by those; that
+// credit is kept whole). Credit beyond it is past under-delivery (too few VUsers while the
+// controller scaled up), and holding it would hide a later excess — from a
+// cost per iteration estimated too low — from the correction for as long as
+// the credit lasted.
+const throughputCapCreditHorizon = 3 * time.Second
+
+// throughputCapRespaceRatio is how far the cost per iteration must fall below
+// the one the queued slots were spaced at before they are re-spaced. A seed
+// that over-estimated the script would otherwise leave every waiting VUser
+// holding a slot spaced for the wrong cost, far in the future.
+const throughputCapRespaceRatio = 0.75
+
+// throughputCapMaxSeedSpacing bounds the slot spacing an unconfirmed seed may
+// impose. The seed is there to stop a burst of a costly script's first
+// iterations; a seed that over-estimates a script must not instead stall the
+// group for minutes before its first iteration shows the real cost. The trade:
+// below seed/2 TPS a correct seed is cut short too, and the first slots open
+// faster than the script's cost allows; the excess correction then holds the
+// cold-start overshoot to about one iteration plus the slack as its
+// transactions land.
+const throughputCapMaxSeedSpacing = 2 * time.Second
 
 // newGroupThroughputCap creates a disabled cap reading a group's run counters.
 func newGroupThroughputCap(attempts, iterations func() int64) *GroupThroughputCap {
@@ -104,6 +153,24 @@ func (c *GroupThroughputCap) Set(tps float64, enabled bool) {
 	c.signalLocked()
 }
 
+// SetInitialCost sets the expected transactions per iteration used before the
+// group's own iterations have shown it, so a script that records several
+// transactions per iteration does not start at a multiple of its target. A
+// cost that is not positive and finite clears it.
+func (c *GroupThroughputCap) SetInitialCost(cost float64) {
+	if c == nil {
+		return
+	}
+	if !(cost > 0) || math.IsInf(cost, 0) {
+		cost = 0
+	} else {
+		cost = math.Min(math.Max(cost, 0.05), 10000)
+	}
+	c.mu.Lock()
+	c.initialCost = cost
+	c.mu.Unlock()
+}
+
 // Target returns the cap's rate and whether it is enabled.
 func (c *GroupThroughputCap) Target() (float64, bool) {
 	if c == nil {
@@ -156,6 +223,7 @@ func (c *GroupThroughputCap) Admit(ctx context.Context) bool {
 	for {
 		c.mu.Lock()
 		if !c.enabled {
+			c.inFlight++
 			c.mu.Unlock()
 			return true
 		}
@@ -177,16 +245,35 @@ func (c *GroupThroughputCap) Admit(ctx context.Context) bool {
 			c.resetAccountingLocked(now)
 		}
 		c.correctLocked(now)
+		cost := c.costLocked()
+		if c.slotCost > 0 && cost < c.slotCost*throughputCapRespaceRatio && c.nextSlot.After(now) {
+			// The queue was spaced for a costlier iteration than the group
+			// turned out to run: release it, as a target change does, so the
+			// waiting VUsers take slots at the cost now known.
+			limit := now.Add(throughputCapSpacing(cost, c.tps))
+			if c.nextSlot.After(limit) {
+				c.nextSlot = limit
+			}
+			c.slotCost = cost
+			c.signalLocked()
+			c.mu.Unlock()
+			continue
+		}
+		c.slotCost = cost
 		slot := c.nextSlot
 		if slot.Before(now) {
 			slot = now
 		}
-		c.nextSlot = slot.Add(throughputCapSpacing(c.costLocked(), c.tps))
+		c.nextSlot = slot.Add(throughputCapSpacing(cost, c.tps))
 		c.mu.Unlock()
 
 		wait := slot.Sub(now)
 		if wait <= 0 {
-			return ctx.Err() == nil
+			if ctx.Err() != nil {
+				return false
+			}
+			c.countAdmitted()
+			return true
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -213,6 +300,7 @@ func (c *GroupThroughputCap) Admit(ctx context.Context) bool {
 			if retry {
 				continue
 			}
+			c.countAdmitted()
 			return true
 		}
 	}
@@ -271,6 +359,7 @@ func (c *GroupThroughputCap) correctLocked(now time.Time) {
 	if c.anchor.IsZero() || c.tps <= 0 {
 		return
 	}
+	c.limitCreditLocked(now)
 	if excess := c.excessLocked(now); excess > 0 {
 		earliest := now.Add(throughputCapSpacing(excess, c.tps))
 		if c.nextSlot.Before(earliest) {
@@ -278,10 +367,30 @@ func (c *GroupThroughputCap) correctLocked(now time.Time) {
 		}
 	}
 	// Restart the segment every minute so an early burst is not held against
-	// the rest of a long run, and a long under-delivery (too few VUsers) does
-	// not bank credit that would hide a later excess from this check.
+	// the rest of a long run. (Credit for under-delivery is bounded separately,
+	// by limitCreditLocked.)
 	if now.Sub(c.segmentStart) > time.Minute {
 		c.resetAccountingLocked(now)
+	}
+}
+
+// limitCreditLocked forgives under-delivery beyond throughputCapCreditHorizon
+// at the current rate: the allowance is lowered so it leads the recorded
+// attempts by at most that much. An excess is never forgiven.
+func (c *GroupThroughputCap) limitCreditLocked(now time.Time) {
+	if c.anchor.IsZero() || c.tps <= 0 {
+		return
+	}
+	elapsed := now.Sub(c.anchor)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	actual := float64(c.readAttempts() - c.anchorAttempts)
+	expected := c.expectedBase + c.tps*elapsed.Seconds()
+	cost := c.costLocked()
+	ceiling := actual + cost + c.inFlightLocked()*cost + c.tps*throughputCapCreditHorizon.Seconds()
+	if expected > ceiling {
+		c.expectedBase -= expected - ceiling
 	}
 }
 
@@ -301,22 +410,64 @@ func (c *GroupThroughputCap) excessLocked(now time.Time) float64 {
 	return actual - expected - slack
 }
 
-// costLocked is the expected transaction attempts per iteration: the group's
-// observed ratio once an iteration has completed, else one. Transactions of
-// iterations still running are already counted, so the early ratio leans
-// high, which errs toward under-delivery that the controller's VUser scaling
-// makes up, never toward overshoot.
+// costLocked is the expected transaction attempts per iteration. Until the
+// group has recorded an iteration's transactions it is the initial cost
+// bounded by throughputCapMaxSeedSpacing (or one with no initial cost), never
+// below one. After that it is the group's observed ratio, blended with the
+// bounded initial cost over the first throughputCapSeedIterations
+// iterations, so a seed that is wrong either way gives way within a few
+// completions (an over-estimate re-spaces the queue as it falls; see Admit).
+// Transactions of iterations still running are already counted, so the
+// observed ratio leans high, which errs toward under-delivery that the
+// controller's VUser scaling makes up. A seed that under-estimates the script
+// (cut short by throughputCapMaxSeedSpacing, or a loop the estimate counts
+// once) errs toward overshoot until the observed ratio takes over; the excess
+// correction holds that to about one iteration plus the slack.
 func (c *GroupThroughputCap) costLocked() float64 {
 	iterations := int64(0)
 	if c.iterations != nil {
 		iterations = c.iterations()
 	}
 	attempts := c.readAttempts()
-	if iterations < 1 || attempts <= 0 {
-		return 1
+	seed := c.initialCost
+	if seed > 0 && c.tps > 0 {
+		seed = math.Min(seed, math.Max(1, c.tps*throughputCapMaxSeedSpacing.Seconds()))
 	}
-	cost := float64(attempts) / float64(iterations)
-	return math.Min(math.Max(cost, 0.05), 10000)
+	if iterations < 1 || attempts <= 0 {
+		return math.Max(seed, 1)
+	}
+	cost := math.Min(math.Max(float64(attempts)/float64(iterations), 0.05), 10000)
+	if seed > 0 && iterations < throughputCapSeedIterations {
+		weight := float64(iterations) / throughputCapSeedIterations
+		cost = weight*cost + (1-weight)*seed
+	}
+	return cost
+}
+
+// countAdmitted records an admitted iteration.
+func (c *GroupThroughputCap) countAdmitted() {
+	c.mu.Lock()
+	c.inFlight++
+	c.mu.Unlock()
+}
+
+// IterationDone records that an iteration Admit admitted has ended, however
+// it ended (completed, skipped, failed or stopped). Every true Admit must be
+// matched by one call.
+func (c *GroupThroughputCap) IterationDone() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.inFlight > 0 {
+		c.inFlight--
+	}
+	c.mu.Unlock()
+}
+
+// inFlightLocked is the iterations admitted and not yet ended.
+func (c *GroupThroughputCap) inFlightLocked() float64 {
+	return float64(c.inFlight)
 }
 
 func (c *GroupThroughputCap) readAttempts() int64 {

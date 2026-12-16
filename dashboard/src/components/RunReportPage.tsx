@@ -85,6 +85,9 @@ import { insightsNotEvaluated, rankFindings, type FindingJump } from './runRepor
 import SlaMarginChart from './runReport/charts/SlaMarginChart'
 import { slaMarginRows } from './runReport/charts/slaMarginModel'
 import RunShapeStrip from './runReport/charts/RunShapeStrip'
+import GoalTargetComparisonChart from './GoalTargetComparisonChart'
+import GoalAttainmentGroupTable from './GoalAttainmentGroupTable'
+import { REPORT_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
 import ScalabilityCurve from './runReport/charts/ScalabilityCurve'
 import { reportScalability } from './runReport/charts/scalabilityCurveModel'
 import TimeAnatomyStack from './runReport/charts/TimeAnatomyStack'
@@ -791,6 +794,12 @@ export default function RunReportPage({
     () => populationTimelineHistory(markLostIntervals(archiveSummaryHistory, archiveSummarySampled), timelineBasis, scriptTransactionNames),
     [archiveSummaryHistory, archiveSummarySampled, scriptTransactionNames, timelineBasis],
   )
+
+  // The goal chart judges what the archive judged: the raw interval
+  // summaries, whose tps is passed business transactions. The timeline's
+  // history is rebased to the selected population and joined with resource
+  // samples, which would disagree with the attainment figures beside it.
+  const goalComparisonHistory = archiveSummaryHistory
 
   const baseTimelineHistory = useMemo(() => {
     // Lost intervals are marked before the resource samples join, so the
@@ -1959,6 +1968,8 @@ export default function RunReportPage({
     'card.timeline': timelineHistory.length === 0,
     'card.sla_margin': slaMarginEmpty,
     'card.run_shape': runShapeEmpty,
+    // A goal or traffic-profile run judged against its TPS target.
+    'card.goal_attainment': !report?.overview?.goal_attainment,
     'card.findings': !findings,
     'card.scalability': !scalability?.points?.length,
     'card.load_impact': loadImpactEmpty,
@@ -2055,8 +2066,8 @@ export default function RunReportPage({
   // "Exactly what I see": the section's registered cards with their live views.
   // Read when the builder opens, so a zoom still on its way to the address is included.
   const liveCards: Partial<Record<ReportArea, CardBlockId[]>> = {
-    Verdict: ['card.sla_margin', 'card.run_shape', 'card.findings', 'card.group_breakdown'],
-    Performance: ['card.kpi_scorecard', 'card.timeline', 'card.latency_distribution', 'card.sla_scoreboard', 'card.scalability', 'card.load_impact', ...(hasBrowserEvidence ? [] : ['card.journey_risk' as const]), 'card.llm'],
+    Verdict: ['card.sla_margin', 'card.run_shape', 'card.goal_attainment', 'card.findings', 'card.group_breakdown'],
+    Performance: ['card.kpi_scorecard', 'card.goal_attainment', 'card.timeline', 'card.latency_distribution', 'card.sla_scoreboard', 'card.scalability', 'card.load_impact', ...(hasBrowserEvidence ? [] : ['card.journey_risk' as const]), 'card.llm'],
     Time: ['card.anatomy_stack', 'card.time_anatomy', 'card.connection', 'card.payload', 'card.root_cause', 'card.phases_timeline', 'card.iteration_replay', 'card.network_phases', 'card.exemplar_scatter', 'card.exemplars'],
     Errors: errorsSection === 'none' ? ['card.errors_state'] : ['card.errors_timeline', 'card.error_patterns', 'card.soap_breakdown'],
     Infrastructure: ['card.resource_peaks', 'card.infrastructure_timeline', 'card.system_under_test', 'card.imported_dashboards'],
@@ -2467,6 +2478,11 @@ export default function RunReportPage({
                         sustainedWindows={sustainedBreachBands}
                       />)}
                     </div>
+                    {report.overview?.goal_attainment && (
+                      <div data-help-topic="goal-attainment">
+                        {frameCard('card.goal_attainment', <GoalTargetComparisonChart history={goalComparisonHistory} archived={report.overview.goal_attainment} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} surface="run-report" compact height={200} />)}
+                      </div>
+                    )}
                   </div>
                 )}
                 <ReleaseReadinessSummary report={report} />
@@ -2560,6 +2576,16 @@ export default function RunReportPage({
                     onModeChange={mode => { latencyModeRef.current = mode }}
                   />)}
                 </div>}
+                {report?.overview?.goal_attainment && (
+                  <div data-help-topic="goal-attainment">
+                    {frameCard('card.goal_attainment', (
+                      <>
+                        <GoalTargetComparisonChart history={goalComparisonHistory} archived={report.overview.goal_attainment} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} surface="run-report" />
+                        <GoalAttainmentGroupTable groups={report.overview.goal_attainment.by_group} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} />
+                      </>
+                    ))}
+                  </div>
+                )}
                 <div data-timeline="performance">
                   <TimelineHeatmapCard
                     tab={timelineTab}
