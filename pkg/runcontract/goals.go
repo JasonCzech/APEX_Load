@@ -54,6 +54,10 @@ type GoalConfig struct {
 	// WorkloadShapeConfig retains authoring intent that cannot be reconstructed
 	// losslessly from derived stage rows (for example an uneven final step).
 	WorkloadShapeConfig *WorkloadShapeConfig `json:"workload_shape_config,omitempty"`
+	// Calibration is a goal run's load calibration: whether to probe the
+	// groups' scripts before load starts, and what the last probe measured.
+	// It lives in goal_config_json, so it round-trips without a migration.
+	Calibration *GoalCalibrationConfig `json:"calibration,omitempty"`
 	// TransactionRules are terminal-only SLA rules evaluated from the complete
 	// archive. They do not participate in live stop-on-breach decisions.
 	TransactionRules []TransactionSLARule `json:"transaction_rules,omitempty"`
@@ -155,4 +159,82 @@ type TransactionSLARule struct {
 	// p90, p95, p99) take a phase; with no such sample the rule is not
 	// evaluated rather than passed or failed.
 	Phase string `json:"phase,omitempty"`
+}
+
+// GoalCalibrationMode says when a goal run calibrates its groups before load.
+type GoalCalibrationMode string
+
+const (
+	// GoalCalibrationAuto calibrates a group whose script has no receipt, or
+	// changed since its receipt. It is the default.
+	GoalCalibrationAuto GoalCalibrationMode = "auto"
+	// GoalCalibrationAlways calibrates every group before every run.
+	GoalCalibrationAlways GoalCalibrationMode = "always"
+	// GoalCalibrationDisabled never calibrates.
+	GoalCalibrationDisabled GoalCalibrationMode = "disabled"
+)
+
+// GoalCalibrationConfig is a goal run's calibration intent and receipts.
+type GoalCalibrationConfig struct {
+	// PreRunMode is when to calibrate; empty means auto.
+	PreRunMode GoalCalibrationMode `json:"pre_run_mode,omitempty"`
+	// ApplyCyclePacing applies the calibrated cycle as random_interval pacing
+	// to groups whose pacing the author left unset; nil means true. Pacing an
+	// author set is never replaced.
+	ApplyCyclePacing *bool `json:"apply_cycle_pacing,omitempty"`
+	// Groups are the receipts by group name.
+	Groups map[string]GoalGroupCalibration `json:"groups,omitempty"`
+}
+
+// GoalGroupCalibration is one group's calibration receipt: what the probe
+// measured, and the cycle and VUsers derived from it.
+type GoalGroupCalibration struct {
+	Group string `json:"group"`
+	// ScriptFingerprint identifies the script the receipt measured; a
+	// different script needs a new probe.
+	ScriptFingerprint string `json:"script_fingerprint,omitempty"`
+	// PeakTPS and MaxVUsers are what the cycle was fitted to: the group's
+	// peak target and its share of the run's VUser limit (0: none). A run
+	// with others refits.
+	PeakTPS   float64 `json:"peak_tps,omitempty"`
+	MaxVUsers int     `json:"max_vusers,omitempty"`
+	// TransactionsPerIter is the attempted business transactions an
+	// iteration recorded (the throughput cap's cost per iteration).
+	TransactionsPerIter float64 `json:"transactions_per_iter"`
+	// Step 1: one VUser, unpaced and unloaded: its iteration time and the
+	// mean transaction response time.
+	Step1TPS    float64 `json:"step1_tps"`
+	Step1IterMs float64 `json:"step1_iter_ms"`
+	Step1ARTMs  float64 `json:"step1_art_ms"`
+	// Step 2: a capped micro-ramp at a fraction of the peak target.
+	Step2TPS    float64 `json:"step2_tps,omitempty"`
+	Step2IterMs float64 `json:"step2_iter_ms,omitempty"`
+	Step2ARTMs  float64 `json:"step2_art_ms,omitempty"`
+	// LatencySlopeMsPerTPS is how fast the iteration slowed with load.
+	LatencySlopeMsPerTPS float64 `json:"latency_slope_ms_per_tps,omitempty"`
+	// ProjectedPeakIterMs is the iteration time projected at the peak target.
+	ProjectedPeakIterMs float64 `json:"projected_peak_iter_ms"`
+	// CalibratedCycleMs is the iteration cycle the pacing holds each VUser
+	// to; BaselineThinkCushionMs is its idle time at low load.
+	CalibratedCycleMs      int     `json:"calibrated_cycle_ms"`
+	BaselineThinkCushionMs float64 `json:"baseline_think_cushion_ms"`
+	// RecommendedPeakVUsers carries the cycle at the peak target, with the
+	// controller's warm reserve.
+	RecommendedPeakVUsers int `json:"recommended_peak_vusers"`
+	// CapacityLimited is set when max_vusers forced a cycle shorter than the
+	// projected iteration time: the pacing cannot absorb rising latency.
+	CapacityLimited bool `json:"capacity_limited,omitempty"`
+	// PacingApplied is set when the run applied pacing, AppliedCycleMs is
+	// the cycle it applied (shorter than CalibratedCycleMs when the starting
+	// VUsers could not hold the starting target at it) and PacingNote says
+	// why it was shortened. PacingSkippedReason says why no pacing was
+	// applied. These describe one run; the fitted figures above do not change.
+	PacingApplied       bool   `json:"pacing_applied,omitempty"`
+	AppliedCycleMs      int    `json:"applied_cycle_ms,omitempty"`
+	PacingNote          string `json:"pacing_note,omitempty"`
+	PacingSkippedReason string `json:"pacing_skipped_reason,omitempty"`
+	// Deferred is set when the group was not probed, with the reason.
+	Deferred       bool   `json:"deferred,omitempty"`
+	DeferredReason string `json:"deferred_reason,omitempty"`
+	CalibratedAt   string `json:"calibrated_at,omitempty"`
 }

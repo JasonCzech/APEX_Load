@@ -9212,6 +9212,7 @@ export interface operations {
             }>;
             "duration"?: string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window"?: string;
                 "enabled"?: boolean;
@@ -24220,6 +24221,7 @@ export interface operations {
               "created_at": string;
               "duration": string;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -28758,6 +28760,7 @@ export interface operations {
                 }>;
                 "duration": string;
                 "goal_config"?: ({
+                  "calibration"?: (Record<string, unknown>) | null;
                   "early_stop"?: (Record<string, unknown>) | null;
                   "llm_slo_e2e_ms"?: (number) | null;
                   "llm_slo_tpot_ms"?: (number) | null;
@@ -28879,6 +28882,7 @@ export interface operations {
             "created_at": string;
             "duration": string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -30333,6 +30337,7 @@ export interface operations {
                 }>;
                 "duration": string;
                 "goal_config"?: ({
+                  "calibration"?: (Record<string, unknown>) | null;
                   "early_stop"?: (Record<string, unknown>) | null;
                   "llm_slo_e2e_ms"?: (number) | null;
                   "llm_slo_tpot_ms"?: (number) | null;
@@ -30454,6 +30459,7 @@ export interface operations {
             "created_at": string;
             "duration": string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -47335,6 +47341,7 @@ export interface operations {
           }) | null;
           "folder_id"?: (string) | null;
           "goal_config"?: ({
+            "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
               "breach_window"?: string;
               "enabled"?: boolean;
@@ -47933,6 +47940,7 @@ export interface operations {
             }) | null;
             "folder_id"?: (string) | null;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window"?: string;
                 "enabled"?: boolean;
@@ -49015,6 +49023,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -52251,6 +52260,7 @@ export interface operations {
           }>;
           "duration": string;
           "goal_config"?: ({
+            "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
               "breach_window"?: string;
               "enabled"?: boolean;
@@ -53541,6 +53551,7 @@ export interface operations {
                 }>;
                 "duration": string;
                 "goal_config"?: ({
+                  "calibration"?: (Record<string, unknown>) | null;
                   "early_stop"?: (Record<string, unknown>) | null;
                   "llm_slo_e2e_ms"?: (number) | null;
                   "llm_slo_tpot_ms"?: (number) | null;
@@ -53662,6 +53673,7 @@ export interface operations {
             "created_at": string;
             "duration": string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -57664,6 +57676,7 @@ export interface operations {
           }) | null;
           "folder_id"?: (string) | null;
           "goal_config"?: ({
+            "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
               "breach_window"?: string;
               "enabled"?: boolean;
@@ -59950,6 +59963,7 @@ export interface operations {
               "vusers": number;
             }>;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -69028,6 +69042,7 @@ export interface operations {
             }>;
             "duration"?: string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window"?: string;
                 "enabled"?: boolean;
@@ -69925,6 +69940,7 @@ export interface operations {
               }>;
               "duration": string;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -70726,6 +70742,7 @@ export interface operations {
             }>;
             "duration"?: string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window"?: string;
                 "enabled"?: boolean;
@@ -71623,6 +71640,7 @@ export interface operations {
               }>;
               "duration": string;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -74357,6 +74375,7 @@ export interface operations {
           }) | null;
           "folder_id"?: (string) | null;
           "goal_config"?: ({
+            "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
               "breach_window"?: string;
               "enabled"?: boolean;
@@ -95622,6 +95641,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -100155,6 +100175,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -101476,6 +101497,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -108548,6 +108570,7 @@ export interface operations {
                   "vusers": number;
                 }>;
                 "goal_config"?: ({
+                  "calibration"?: (Record<string, unknown>) | null;
                   "early_stop"?: (Record<string, unknown>) | null;
                   "llm_slo_e2e_ms"?: (number) | null;
                   "llm_slo_tpot_ms"?: (number) | null;
@@ -109159,6 +109182,7 @@ export interface operations {
                   "vusers": number;
                 }>;
                 "goal_config"?: ({
+                  "calibration"?: (Record<string, unknown>) | null;
                   "early_stop"?: (Record<string, unknown>) | null;
                   "llm_slo_e2e_ms"?: (number) | null;
                   "llm_slo_tpot_ms"?: (number) | null;
@@ -112427,6 +112451,7 @@ export interface operations {
                 }>;
                 "duration": string;
                 "goal_config"?: ({
+                  "calibration"?: (Record<string, unknown>) | null;
                   "early_stop"?: (Record<string, unknown>) | null;
                   "llm_slo_e2e_ms"?: (number) | null;
                   "llm_slo_tpot_ms"?: (number) | null;
@@ -112548,6 +112573,7 @@ export interface operations {
             "created_at": string;
             "duration": string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -113890,6 +113916,7 @@ export interface operations {
               }>;
               "duration": string;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -120432,6 +120459,7 @@ export interface operations {
               "vusers": number;
             }>;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -129131,6 +129159,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -129866,6 +129895,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -134151,6 +134181,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -153920,6 +153951,7 @@ export interface operations {
               "vusers": number;
             }>;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -160565,6 +160597,7 @@ export interface operations {
           }) | null;
           "folder_id"?: (string) | null;
           "goal_config"?: ({
+            "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
               "breach_window"?: string;
               "enabled"?: boolean;
@@ -176700,6 +176733,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -179679,6 +179713,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -182658,6 +182693,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -185637,6 +185673,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -188616,6 +188653,7 @@ export interface operations {
                 "vusers": number;
               }>;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -195397,6 +195435,7 @@ export interface operations {
               "vusers": number;
             }>;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -208947,6 +208986,7 @@ export interface operations {
               "created_at": string;
               "duration": string;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -214767,6 +214807,7 @@ export interface operations {
               }>;
               "duration": string;
               "goal_config"?: ({
+                "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
                   "breach_window": string;
                   "enabled": boolean;
@@ -237205,6 +237246,7 @@ export interface operations {
               "vusers": number;
             }>;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -249019,6 +249061,7 @@ export interface operations {
           }>;
           "duration": string;
           "goal_config"?: ({
+            "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
               "breach_window"?: string;
               "enabled"?: boolean;
@@ -250307,6 +250350,7 @@ export interface operations {
                 }>;
                 "duration": string;
                 "goal_config"?: ({
+                  "calibration"?: (Record<string, unknown>) | null;
                   "early_stop"?: (Record<string, unknown>) | null;
                   "llm_slo_e2e_ms"?: (number) | null;
                   "llm_slo_tpot_ms"?: (number) | null;
@@ -250428,6 +250472,7 @@ export interface operations {
             "created_at": string;
             "duration": string;
             "goal_config"?: ({
+              "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
                 "breach_window": string;
                 "enabled": boolean;
@@ -261925,6 +261970,7 @@ export interface operations {
           }>;
           "duration"?: string;
           "goal_config"?: ({
+            "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
               "breach_window"?: string;
               "enabled"?: boolean;

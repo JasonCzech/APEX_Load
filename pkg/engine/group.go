@@ -3996,6 +3996,12 @@ func (mge *MultiGroupEngine) HardStopRequested() bool {
 	return mge.hardStopRequested
 }
 
+// GroupWindowResponseTimes is the group's attempted transactions and mean
+// response time in each retained interval, oldest first.
+func (mge *MultiGroupEngine) GroupWindowResponseTimes(group string) ([]int64, []time.Duration) {
+	return mge.metrics.GroupWindowResponseTimes(group)
+}
+
 func (mge *MultiGroupEngine) LatestSnapshot() (MetricsSnapshot, bool) {
 	return mge.metrics.LatestSnapshot()
 }
@@ -4024,4 +4030,10 @@ func (mge *MultiGroupEngine) CompletedIterations() int64 { return mge.metrics.Co
 
 func (mge *MultiGroupEngine) GroupCompletedIterations(group string) int64 {
 	return mge.metrics.GroupCompletedIterations(group)
+}
+
+// GroupAttemptedTransactions is the group's business transactions attempted
+// so far, passed and failed.
+func (mge *MultiGroupEngine) GroupAttemptedTransactions(group string) int64 {
+	return mge.metrics.GroupAttemptedTransactions(group)
 }

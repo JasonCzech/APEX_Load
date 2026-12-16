@@ -25141,6 +25141,11 @@ paths:
                     goal_config:
                       type: object
                       properties:
+                        calibration:
+                          type: object
+                          description: 'Go type: GoalCalibrationConfig'
+                          additionalProperties: true
+                          nullable: true
                         early_stop:
                           type: object
                           properties:
@@ -112105,6 +112110,11 @@ paths:
                 goal_config:
                   type: object
                   properties:
+                    calibration:
+                      type: object
+                      description: 'Go type: GoalCalibrationConfig'
+                      additionalProperties: true
+                      nullable: true
                     early_stop:
                       type: object
                       properties:
@@ -113739,6 +113749,11 @@ paths:
                     goal_config:
                       type: object
                       properties:
+                        calibration:
+                          type: object
+                          description: 'Go type: GoalCalibrationConfig'
+                          additionalProperties: true
+                          nullable: true
                         early_stop:
                           type: object
                           properties:
@@ -116828,6 +116843,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -126175,6 +126195,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -135517,6 +135542,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -144871,6 +144901,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -154225,6 +154260,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -163579,6 +163619,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -172933,6 +172978,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -204973,6 +205023,11 @@ paths:
                 goal_config:
                   type: object
                   properties:
+                    calibration:
+                      type: object
+                      description: 'Go type: GoalCalibrationConfig'
+                      additionalProperties: true
+                      nullable: true
                     early_stop:
                       type: object
                       properties:
@@ -208373,6 +208428,11 @@ paths:
                               goal_config:
                                 type: object
                                 properties:
+                                  calibration:
+                                    type: object
+                                    description: 'Go type: GoalCalibrationConfig'
+                                    additionalProperties: true
+                                    nullable: true
                                   early_stop:
                                     type: object
                                     additionalProperties: true
@@ -208800,6 +208860,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -212922,6 +212987,11 @@ paths:
                               goal_config:
                                 type: object
                                 properties:
+                                  calibration:
+                                    type: object
+                                    description: 'Go type: GoalCalibrationConfig'
+                                    additionalProperties: true
+                                    nullable: true
                                   early_stop:
                                     type: object
                                     additionalProperties: true
@@ -213349,6 +213419,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -217055,6 +217130,11 @@ paths:
                           goal_config:
                             type: object
                             properties:
+                              calibration:
+                                type: object
+                                description: 'Go type: GoalCalibrationConfig'
+                                additionalProperties: true
+                                nullable: true
                               early_stop:
                                 type: object
                                 properties:
@@ -218879,6 +218959,11 @@ paths:
                 goal_config:
                   type: object
                   properties:
+                    calibration:
+                      type: object
+                      description: 'Go type: GoalCalibrationConfig'
+                      additionalProperties: true
+                      nullable: true
                     early_stop:
                       type: object
                       properties:
@@ -222278,6 +222363,11 @@ paths:
                           goal_config:
                             type: object
                             properties:
+                              calibration:
+                                type: object
+                                description: 'Go type: GoalCalibrationConfig'
+                                additionalProperties: true
+                                nullable: true
                               early_stop:
                                 type: object
                                 additionalProperties: true
@@ -222705,6 +222795,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -226702,6 +226797,11 @@ paths:
                           goal_config:
                             type: object
                             properties:
+                              calibration:
+                                type: object
+                                description: 'Go type: GoalCalibrationConfig'
+                                additionalProperties: true
+                                nullable: true
                               early_stop:
                                 type: object
                                 additionalProperties: true
@@ -227129,6 +227229,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -231997,6 +232102,11 @@ paths:
                           goal_config:
                             type: object
                             properties:
+                              calibration:
+                                type: object
+                                description: 'Go type: GoalCalibrationConfig'
+                                additionalProperties: true
+                                nullable: true
                               early_stop:
                                 type: object
                                 additionalProperties: true
@@ -232424,6 +232534,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -236526,6 +236641,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -240786,6 +240906,11 @@ paths:
                     goal_config:
                       type: object
                       properties:
+                        calibration:
+                          type: object
+                          description: 'Go type: GoalCalibrationConfig'
+                          additionalProperties: true
+                          nullable: true
                         early_stop:
                           type: object
                           properties:
@@ -243263,6 +243388,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -246714,6 +246844,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -249001,6 +249136,11 @@ paths:
                     goal_config:
                       type: object
                       properties:
+                        calibration:
+                          type: object
+                          description: 'Go type: GoalCalibrationConfig'
+                          additionalProperties: true
+                          nullable: true
                         early_stop:
                           type: object
                           properties:
@@ -251478,6 +251618,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -253663,6 +253808,11 @@ paths:
                 goal_config:
                   type: object
                   properties:
+                    calibration:
+                      type: object
+                      description: 'Go type: GoalCalibrationConfig'
+                      additionalProperties: true
+                      nullable: true
                     early_stop:
                       type: object
                       properties:
@@ -407300,6 +407450,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -481603,6 +481758,11 @@ paths:
                 goal_config:
                   type: object
                   properties:
+                    calibration:
+                      type: object
+                      description: 'Go type: GoalCalibrationConfig'
+                      additionalProperties: true
+                      nullable: true
                     early_stop:
                       type: object
                       properties:
@@ -488376,6 +488536,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -512506,6 +512671,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -540051,6 +540221,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -544000,6 +544175,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -568046,6 +568226,11 @@ paths:
                           goal_config:
                             type: object
                             properties:
+                              calibration:
+                                type: object
+                                description: 'Go type: GoalCalibrationConfig'
+                                additionalProperties: true
+                                nullable: true
                               early_stop:
                                 type: object
                                 additionalProperties: true
@@ -570005,6 +570190,11 @@ paths:
                           goal_config:
                             type: object
                             properties:
+                              calibration:
+                                type: object
+                                description: 'Go type: GoalCalibrationConfig'
+                                additionalProperties: true
+                                nullable: true
                               early_stop:
                                 type: object
                                 additionalProperties: true
@@ -598099,6 +598289,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -622068,6 +622263,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -655417,6 +655617,11 @@ paths:
                   goal_config:
                     type: object
                     properties:
+                      calibration:
+                        type: object
+                        description: 'Go type: GoalCalibrationConfig'
+                        additionalProperties: true
+                        nullable: true
                       early_stop:
                         type: object
                         properties:
@@ -676502,6 +676707,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -678635,6 +678845,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -709648,6 +709863,11 @@ paths:
                 goal_config:
                   type: object
                   properties:
+                    calibration:
+                      type: object
+                      description: 'Go type: GoalCalibrationConfig'
+                      additionalProperties: true
+                      nullable: true
                     early_stop:
                       type: object
                       properties:
@@ -715960,6 +716180,11 @@ paths:
                       goal_config:
                         type: object
                         properties:
+                          calibration:
+                            type: object
+                            description: 'Go type: GoalCalibrationConfig'
+                            additionalProperties: true
+                            nullable: true
                           early_stop:
                             type: object
                             properties:
@@ -724140,6 +724365,11 @@ paths:
                 goal_config:
                   type: object
                   properties:
+                    calibration:
+                      type: object
+                      description: 'Go type: GoalCalibrationConfig'
+                      additionalProperties: true
+                      nullable: true
                     early_stop:
                       type: object
                       properties:

@@ -777,6 +777,7 @@ export function scenarioFormStateFromStoredScenario(
       ...scenario.goal_config,
       transaction_rules: scenario.goal_config.transaction_rules?.map(rule => ({ ...rule })),
 		early_stop: scenario.goal_config.early_stop ? { ...scenario.goal_config.early_stop } : undefined,
+		calibration: scenario.goal_config.calibration ? structuredClone(scenario.goal_config.calibration) : undefined,
 		workload_shape_config: scenario.goal_config.workload_shape_config
 			? structuredClone(scenario.goal_config.workload_shape_config)
 			: undefined,

@@ -1573,6 +1573,38 @@ and the next change, and states the VUser guardrail once for the whole run. The
 run report's scorecard then shows the throughput delivered against its target and how
 many 10-second windows were within ±10%, over or under it.
 
+**Calibrate scripts before load starts** (step 2 of the goal worksheet) probes each
+group before the load clock starts. This sends real traffic to the system under
+test: the group's script runs for about 20 seconds at roughly 5% of its peak target
+(one or two VUsers; up to a minute for a script with long iterations), then about
+30 seconds at roughly 18% (at most 25 VUsers), always held to that rate by the
+throughput cap. Groups are probed one after another, so the run stays
+INITIALIZING for about a minute per group before the load clock starts. From the two steps the controller
+measures the transactions one iteration records, the iteration time unloaded and how
+fast it slows with load, and projects the iteration time at the peak. It then:
+
+- seeds the throughput cap with the measured transactions per iteration, so the
+  first iterations are spaced correctly;
+- applies a calibrated cycle (at least 1.25× the projected peak iteration time and
+  2.5× the unloaded one) as `random_interval` pacing, ±10%, to groups whose pacing
+  you left unset. Pacing you set yourself is never replaced. When a group's starting
+  VUsers cannot hold its starting target at that cycle, the cycle is shortened until
+  they can (the controller adds VUsers as the target rises); a group that would be
+  left with less than a quarter of an iteration idle runs unpaced. **Max VUsers** bounds the whole
+  run, so each group's cycle is fitted to its share of it, by peak target; when the
+  share cannot carry the cycle, the cycle is shortened to fit and the receipt says
+  pacing can no longer absorb rising latency.
+
+A group that cannot be probed runs as it would without calibration: open workloads,
+scripts with rendezvous points or live tables, scripts that fail (the receipt keeps
+the error, with secrets removed), and scripts that record no business transaction.
+Calibration is off unless you turn it on; it runs only for tests the controller runs
+itself, not on distributed generators. A later run of the same scenario reuses a
+group's receipt, while the controller still holds the earlier run, if the script,
+the group's peak target and its share of **Max VUsers** are unchanged. The run
+report's **Groups and configuration** card lists each group's receipt under **Goal
+calibration**.
+
 When a goal run's consumers find a live table empty, more VUsers cannot raise its
 throughput. If every iteration draws from the table (next, pop or lease), the
 controller holds its scale-up and Command Center says so under the run's figures. If

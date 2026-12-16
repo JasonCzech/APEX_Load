@@ -89,6 +89,7 @@ export interface GoalConfig {
     error_rate_pct: number
     breach_window: string
   }
+  calibration?: GoalCalibrationConfig
   workload_shape_config?: {
     stepped_ramp?: SteppedRampConfig
     closed_vuser?: ClosedVUserConfig
@@ -186,4 +187,39 @@ export interface GoalTargetStatus {
   group: string
   target_tps: number
   updated_at?: string
+}
+
+/** A goal run's load calibration: whether to probe before load, and receipts. */
+export interface GoalCalibrationConfig {
+  pre_run_mode?: 'auto' | 'always' | 'disabled'
+  apply_cycle_pacing?: boolean
+  groups?: Record<string, GoalGroupCalibration>
+}
+
+/** One group's calibration receipt. */
+export interface GoalGroupCalibration {
+  group: string
+  script_fingerprint?: string
+  transactions_per_iter: number
+  step1_tps: number
+  step1_iter_ms: number
+  step1_art_ms: number
+  step2_tps?: number
+  step2_iter_ms?: number
+  step2_art_ms?: number
+  latency_slope_ms_per_tps?: number
+  projected_peak_iter_ms: number
+  calibrated_cycle_ms: number
+  baseline_think_cushion_ms: number
+  recommended_peak_vusers: number
+  capacity_limited?: boolean
+  peak_tps?: number
+  max_vusers?: number
+  pacing_applied?: boolean
+  applied_cycle_ms?: number
+  pacing_note?: string
+  pacing_skipped_reason?: string
+  deferred?: boolean
+  deferred_reason?: string
+  calibrated_at?: string
 }
