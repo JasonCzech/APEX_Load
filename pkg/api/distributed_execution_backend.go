@@ -1304,7 +1304,23 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			}
 		}
 	}
+	calibrationParent := test.executionCtx
 	tr.mu.Unlock()
+	if calibrationParent == nil {
+		calibrationParent = context.Background()
+	}
+
+	// Goal calibration probes each group from the controller before anything
+	// is staged, so the receipts, paced scripts and per-iteration costs are
+	// in the captured configuration and every shard's assignment. It runs
+	// under the execution lease: a stop or a lost leadership interrupts it.
+	calibrationCtx, releaseCalibration := tr.executionOperationContext(calibrationParent)
+	calibrationErr := tr.runPreRunGoalCalibration(calibrationCtx, test)
+	releaseCalibration()
+	if calibrationErr != nil {
+		tr.failTestBeforeRunAndLog(test, fmt.Sprintf("goal calibration: %v", calibrationErr))
+		return
+	}
 
 	// Capture and persist the immutable configuration before any generator work
 	// is staged. The stored snapshot survives controller restart/failover and is
@@ -1915,6 +1931,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 				JointEvidenceProjection:           runJointProjection(test),
 				ThroughputCapEnabled:              throughputCapSet,
 				ThroughputCapTPS:                  throughputCapTPS,
+				ThroughputCapInitialCost:          group.throughputCapInitialCost,
 				RequireTestExecutionLease:         requireTestExecutionLease,
 				GroupName:                         group.Name,
 				ParameterPopulation:               uint32(allocationByGroup[group.Name].Population),

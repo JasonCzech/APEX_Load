@@ -61,6 +61,9 @@ type Assignment struct {
 	CorrelationTestName   string
 	ThroughputCapEnabled  bool    // send only to FeatureThroughputCapV1 peers
 	ThroughputCapTPS      float64 // this shard's share of the group's goal TPS
+	// ThroughputCapInitialCost is the group's calibrated transactions per
+	// iteration (0: none); sent with ThroughputCapEnabled.
+	ThroughputCapInitialCost float64
 	// JointEvidenceProjection is the run's frozen joint evidence v4
 	// projection; send only to FeatureJointEvidenceV4 peers.
 	JointEvidenceProjection      *engine.JointProjection
@@ -2275,6 +2278,7 @@ func toProtoAssignment(assignment Assignment) *pb.WorkAssignment {
 		CorrelationTestName:               assignment.CorrelationTestName,
 		ThroughputCapEnabled:              assignment.ThroughputCapEnabled,
 		ThroughputCapTps:                  assignment.ThroughputCapTPS,
+		ThroughputCapInitialCost:          throughputCapInitialCostForWire(assignment),
 		RequireTestExecutionLease:         assignment.RequireTestExecutionLease,
 		AdoptionGrace:                     preciseDurationProto(assignment.AdoptionGrace, 0),
 		GroupName:                         assignment.GroupName,

@@ -1383,6 +1383,7 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/debug/sessions",
 		"/api/v1/scripts/replay/sessions",
 		"/api/v1/scripts/{id}/browser-replay/sessions",
+		"/api/v1/scripts/{id}/calibrate-goal",
 		"/api/v1/scripts/{id}/debug/concurrency/preflight",
 		"/api/v1/scripts/{id}/debug/sessions",
 		"/api/v1/scripts/{id}/replay/sessions":
@@ -1402,6 +1403,7 @@ func isLongForwardedSyncRoute(path string) bool {
 		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) ||
 		routePathTemplateMatches("/api/v1/scripts/authoring/sessions/{id}", path) ||
 		routePathTemplateMatches("/api/v1/scripts/{id}/browser-replay/sessions", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/calibrate-goal", path) ||
 		routePathTemplateMatches("/api/v1/scripts/{id}/debug/concurrency/preflight", path) ||
 		routePathTemplateMatches("/api/v1/scripts/{id}/debug/sessions", path) ||
 		routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) ||
@@ -1450,10 +1452,12 @@ func isLongForwardedSyncRouteForMethod(method, path string) bool {
 			path == "/api/v1/scripts/debug/sessions" ||
 			path == "/api/v1/scripts/replay/sessions" ||
 			path == "/api/v1/scripts/{id}/browser-replay/sessions" ||
+			path == "/api/v1/scripts/{id}/calibrate-goal" ||
 			path == "/api/v1/scripts/{id}/debug/concurrency/preflight" ||
 			path == "/api/v1/scripts/{id}/debug/sessions" ||
 			path == "/api/v1/scripts/{id}/replay/sessions" ||
 			routePathTemplateMatches("/api/v1/scripts/{id}/browser-replay/sessions", path) ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/calibrate-goal", path) ||
 			routePathTemplateMatches("/api/v1/scripts/{id}/debug/concurrency/preflight", path) ||
 			routePathTemplateMatches("/api/v1/scripts/{id}/debug/sessions", path) ||
 			routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) ||

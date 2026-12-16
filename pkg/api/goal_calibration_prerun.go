@@ -67,6 +67,14 @@ type goalCalibrationJob struct {
 	stored    *runcontract.GoalGroupCalibration
 	resolver  engine.SecretResolver
 	maxVUsers int
+	// libraryFingerprint is the library script's fingerprint, which a
+	// receipt measured from the goal worksheet carries.
+	libraryFingerprint string
+	// worksheetScript and the scope below are checked for the secret binding
+	// the probe used, after tr.mu is released (the check reads the store).
+	worksheetScript   *dsl.Script
+	secretProjectID   string
+	secretApplication string
 }
 
 // runPreRunGoalCalibration calibrates a goal run's groups before its engine is
@@ -106,6 +114,15 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 			resolver = overlayRuntimeSecretResolver(copied, resolver)
 		}
 		job := goalCalibrationJob{index: index, group: spec, peakTPS: peak, resolver: resolver}
+		// A worksheet receipt measured a saved library script; it fits a run
+		// only when that is the script the run compiled and the run changes
+		// nothing about it.
+		if script := goalCalibrationWorksheetScriptLocked(test, index); script != nil {
+			job.worksheetScript = script
+			job.libraryFingerprint = goalCalibrationScriptFingerprint(script)
+			job.secretProjectID = projectID
+			job.secretApplication = runSecretApplicationID(test)
+		}
 		if stored, ok := config.Groups[spec.Name]; ok {
 			job.stored = &stored
 		}
@@ -126,7 +143,7 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 	// to the latest one from an earlier run of the same scenario.
 	for index := range jobs {
 		job := &jobs[index]
-		if goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers) {
+		if goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers, job.libraryFingerprint) {
 			continue
 		}
 		if earlier, ok := tr.earlierGoalCalibrationLocked(test, job.group.Name); ok {
@@ -138,25 +155,54 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 	if len(jobs) == 0 {
 		return nil
 	}
+	// The worksheet probed with the script's own secret binding; a run that
+	// resolves secrets from another project or application may reach other
+	// hosts, so its group is probed again.
+	for index := range jobs {
+		job := &jobs[index]
+		if job.worksheetScript == nil {
+			continue
+		}
+		binding := tr.secretBindingForScript(job.worksheetScript)
+		if binding.Refused || binding.Err != nil || normalizeProjectID(binding.ProjectID) != normalizeProjectID(job.secretProjectID) ||
+			strings.TrimSpace(binding.ApplicationID) != job.secretApplication {
+			job.libraryFingerprint = ""
+		}
+	}
 
 	receipts := make(map[string]runcontract.GoalGroupCalibration, len(jobs))
-	for _, job := range jobs {
+	for position, job := range jobs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if config.PreRunMode != runcontract.GoalCalibrationAlways && goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers) {
+		progress := goalCalibrationProgress{Group: job.group.Name, Index: position + 1, Groups: len(jobs)}
+		if config.PreRunMode != runcontract.GoalCalibrationAlways && goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers, job.libraryFingerprint) {
 			receipts[job.group.Name] = *job.stored
+			progress.State = "reused"
+			tr.broadcastGoalCalibrationProgress(test, progress)
 			continue
 		}
 		group := job.group
 		group.SecretResolver = engine.CacheSecretResolverForRun(job.resolver)
-		receipt, err := calibrateGoalGroup(ctx, group, testID, job.peakTPS, job.maxVUsers, time.Now)
+		receipt, err := calibrateGoalGroup(ctx, group, testID, job.peakTPS, job.maxVUsers, time.Now, func(step int, tps float64, vusers int, length time.Duration) {
+			stepProgress := progress
+			stepProgress.State = "probing"
+			stepProgress.Step = step
+			stepProgress.StepTPS = tps
+			stepProgress.StepVUsers = vusers
+			stepProgress.StepSeconds = int(length.Round(time.Second) / time.Second)
+			tr.broadcastGoalCalibrationProgress(test, stepProgress)
+		})
 		if err != nil {
 			return err
 		}
+		progress.State = "calibrated"
 		if receipt.Deferred {
+			progress.State = "deferred"
+			progress.Detail = receipt.DeferredReason
 			slog.Warn("goal calibration deferred a group", "test", testID, "group", job.group.Name, "reason", receipt.DeferredReason)
 		}
+		tr.broadcastGoalCalibrationProgress(test, progress)
 		receipts[job.group.Name] = receipt
 	}
 
@@ -180,6 +226,12 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		if !receipt.Deferred {
 			spec.ThroughputCapInitialCost = receipt.TransactionsPerIter
 			applyGoalCalibrationPacing(spec, &receipt, applyPacing, initialCaps[spec.Name])
+			// A distributed run stages each group's script and cap from
+			// test.Groups: give it the same paced script and cost.
+			if index < len(test.Groups) && test.Groups[index].Name == spec.Name {
+				test.Groups[index].script = spec.Script
+				test.Groups[index].throughputCapInitialCost = spec.ThroughputCapInitialCost
+			}
 		}
 		receipts[spec.Name] = receipt
 	}
@@ -261,9 +313,17 @@ func goalCalibrationStartCycleMs(receipt runcontract.GoalGroupCalibration, vuser
 }
 
 // goalCalibrationReceiptReusable reports whether a stored receipt still fits
-// a group: the same script, peak target (within 1 %) and VUser share.
-func goalCalibrationReceiptReusable(stored *runcontract.GoalGroupCalibration, script *dsl.Script, peakTPS float64, maxVUsers int) bool {
-	if stored == nil || stored.Deferred || stored.ScriptFingerprint == "" || stored.ScriptFingerprint != goalCalibrationScriptFingerprint(script) {
+// a group: the same script (the run's copy, or the library version a
+// worksheet receipt measured), peak target (within 1 %) and VUser share.
+func goalCalibrationReceiptReusable(stored *runcontract.GoalGroupCalibration, script *dsl.Script, peakTPS float64, maxVUsers int, libraryFingerprints ...string) bool {
+	if stored == nil || stored.Deferred || stored.ScriptFingerprint == "" {
+		return false
+	}
+	sameScript := stored.ScriptFingerprint == goalCalibrationScriptFingerprint(script)
+	for _, fingerprint := range libraryFingerprints {
+		sameScript = sameScript || (fingerprint != "" && stored.ScriptFingerprint == fingerprint)
+	}
+	if !sameScript {
 		return false
 	}
 	if !(stored.PeakTPS > 0) || math.Abs(stored.PeakTPS-peakTPS) > 0.01*peakTPS || stored.MaxVUsers != maxVUsers {
@@ -300,4 +360,56 @@ func (tr *TestRunner) earlierGoalCalibrationLocked(test *ManagedTest, group stri
 		}
 	}
 	return found, ok
+}
+
+// goalCalibrationProgress is one goal_calibration_progress message: which of
+// the run's groups is being calibrated and, while probing, which step at
+// what rate and for how long.
+type goalCalibrationProgress struct {
+	Group       string  `json:"group"`
+	Index       int     `json:"index"`
+	Groups      int     `json:"groups"`
+	State       string  `json:"state"` // probing, reused, calibrated, deferred
+	Step        int     `json:"step,omitempty"`
+	StepTPS     float64 `json:"step_tps,omitempty"`
+	StepVUsers  int     `json:"step_vusers,omitempty"`
+	StepSeconds int     `json:"step_seconds,omitempty"`
+	Detail      string  `json:"detail,omitempty"`
+}
+
+// broadcastGoalCalibrationProgress tells the run's viewers how pre-run
+// calibration is going while the run is INITIALIZING.
+func (tr *TestRunner) broadcastGoalCalibrationProgress(test *ManagedTest, progress goalCalibrationProgress) {
+	if tr == nil || tr.hub == nil || test == nil {
+		return
+	}
+	tr.mu.RLock()
+	testID, projectID, testName := test.ID, normalizeProjectID(test.ProjectID), test.Name
+	tr.mu.RUnlock()
+	tr.hub.BroadcastScopedJSON(testID, projectID, map[string]any{
+		"type":       "goal_calibration_progress",
+		"test_id":    testID,
+		"project_id": projectID,
+		"test_name":  testName,
+		"timestamp":  time.Now().UTC(),
+		"data":       progress,
+	})
+}
+
+// goalCalibrationWorksheetScriptLocked is the script a worksheet receipt
+// must have measured to fit a run's group, or nil when none can: the
+// authored script the run compiled for the group (a revision runs its
+// snapshot, not the current library copy), used as saved. The run must set
+// no runtime settings, parameter overrides, run-time secrets or data-pool
+// bindings for the group. Caller holds tr.mu.
+func goalCalibrationWorksheetScriptLocked(test *ManagedTest, index int) *dsl.Script {
+	if test.RuntimeSettings != nil || index >= len(test.Groups) {
+		return nil
+	}
+	group := test.Groups[index]
+	if group.baseScript == nil || group.RuntimeSettings != nil || len(group.ParameterOverrides) > 0 || len(group.runtimeSecretValues) > 0 ||
+		len(group.sharedDataSources) > 0 || len(group.ReplacedScriptSources) > 0 {
+		return nil
+	}
+	return group.baseScript
 }

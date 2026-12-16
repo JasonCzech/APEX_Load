@@ -1088,8 +1088,13 @@ type WorkAssignment struct {
 	// Separate receipt/proof sidecars; omitted requests preserve legacy output.
 	// Version 1 requires capability negotiation, staging and exact acknowledgement.
 	BrowserDocumentProofVersion uint32 `protobuf:"varint,54,opt,name=browser_document_proof_version,json=browserDocumentProofVersion,proto3" json:"browser_document_proof_version,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Measured transactions per iteration from goal calibration, so the
+	// throughput cap spaces the shard's first iterations by them. Send only to
+	// throughput_cap_v1 peers with throughput_cap_enabled; zero or omission
+	// assumes one transaction per iteration.
+	ThroughputCapInitialCost float64 `protobuf:"fixed64,55,opt,name=throughput_cap_initial_cost,json=throughputCapInitialCost,proto3" json:"throughput_cap_initial_cost,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *WorkAssignment) Reset() {
@@ -1496,6 +1501,13 @@ func (x *WorkAssignment) GetBrowserAuthoredDefinition() *BrowserAuthoredDefiniti
 func (x *WorkAssignment) GetBrowserDocumentProofVersion() uint32 {
 	if x != nil {
 		return x.BrowserDocumentProofVersion
+	}
+	return 0
+}
+
+func (x *WorkAssignment) GetThroughputCapInitialCost() float64 {
+	if x != nil {
+		return x.ThroughputCapInitialCost
 	}
 	return 0
 }
@@ -10875,7 +10887,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0fsource_group_id\x18\x02 \x01(\tR\rsourceGroupId\x12\x1f\n" +
 	"\vscript_hash\x18\x03 \x01(\tR\n" +
 	"scriptHash\x12\x16\n" +
-	"\x06vusers\x18\x04 \x01(\x05R\x06vusers\"\xa3\x18\n" +
+	"\x06vusers\x18\x04 \x01(\x05R\x06vusers\"\xe2\x18\n" +
 	"\x0eWorkAssignment\x12\x17\n" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x12\x1d\n" +
 	"\n" +
@@ -10937,7 +10949,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x12throughput_cap_tps\x183 \x01(\x01R\x10throughputCapTps\x12O\n" +
 	"$browser_interaction_evidence_version\x184 \x01(\rR!browserInteractionEvidenceVersion\x12f\n" +
 	"\x1bbrowser_authored_definition\x185 \x01(\v2&.apexload.v1.BrowserAuthoredDefinitionR\x19browserAuthoredDefinition\x12C\n" +
-	"\x1ebrowser_document_proof_version\x186 \x01(\rR\x1bbrowserDocumentProofVersion\x1a>\n" +
+	"\x1ebrowser_document_proof_version\x186 \x01(\rR\x1bbrowserDocumentProofVersion\x12=\n" +
+	"\x1bthroughput_cap_initial_cost\x187 \x01(\x01R\x18throughputCapInitialCost\x1a>\n" +
 	"\x10EnvironmentEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +

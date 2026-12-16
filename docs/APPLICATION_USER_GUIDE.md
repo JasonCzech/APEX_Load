@@ -1576,7 +1576,8 @@ test: the group's script runs for about 20 seconds at roughly 5% of its peak tar
 (one or two VUsers; up to a minute for a script with long iterations), then about
 30 seconds at roughly 18% (at most 25 VUsers), always held to that rate by the
 throughput cap. Groups are probed one after another, so the run stays
-INITIALIZING for about a minute per group before the load clock starts. From the two steps the controller
+INITIALIZING for about a minute per group before the load clock starts; Command
+Center's status line shows which group and step is running. From the two steps the controller
 measures the transactions one iteration records, the iteration time unloaded and how
 fast it slows with load, and projects the iteration time at the peak. It then:
 
@@ -1595,12 +1596,27 @@ fast it slows with load, and projects the iteration time at the peak. It then:
 A group that cannot be probed runs as it would without calibration: open workloads,
 scripts with rendezvous points or live tables, scripts that fail (the receipt keeps
 the error, with secrets removed), and scripts that record no business transaction.
-Calibration is off unless you turn it on; it runs only for tests the controller runs
-itself, not on distributed generators. A later run of the same scenario reuses a
-group's receipt, while the controller still holds the earlier run, if the script,
-the group's peak target and its share of **Max VUsers** are unchanged. The run
-report's **Groups and configuration** card lists each group's receipt under **Goal
-calibration**.
+Calibration is off unless you turn it on. The probes always run on the controller,
+also for distributed runs, whose generators then receive each group's calibrated
+pacing and transactions per iteration; when the controller's network path to the
+system under test differs from the generators', the measured iteration times may
+too. A later run of the same scenario reuses a group's receipt, while the
+controller still holds the earlier run, if the script, the group's peak target and
+its share of **Max VUsers** are unchanged. The run report's **Groups and
+configuration** card lists each group's receipt under **Goal calibration**.
+
+**Auto-calibrate scripts now**, under the toggle, measures each group's saved script
+from the worksheet instead, with shorter steps (about 4 and 5 seconds a group). It
+first lists the hosts the probes would contact and asks you to confirm before any
+traffic is sent. If the script is saved again before you confirm, the probe is
+refused and you plan it again, so traffic goes only to the hosts you saw. A script
+whose hosts are known only while it runs, and Browser and Java VUser scripts, are
+calibrated only when a run starts. The receipts are saved with the scenario and
+turn calibration on, so its runs reuse them and start without probing while the
+library script, the peak target and the **Max VUsers** share are unchanged, and the
+run sets no runtime settings or parameter overrides for that group. In **Always**
+mode every run probes again. The controller runs at most two such probes at a
+time.
 
 When a goal run's consumers find a live table empty, more VUsers cannot raise its
 throughput. If every iteration draws from the table (next, pop or lease), the

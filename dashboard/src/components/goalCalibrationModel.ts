@@ -1,4 +1,4 @@
-import type { GoalCalibrationConfig, GoalConfig, GoalGroupCalibration } from '../types/goals'
+import type { GoalCalibrationConfig, GoalCalibrationProgress, GoalConfig, GoalGroupCalibration } from '../types/goals'
 
 /** Whether a goal config asks for calibration before load. */
 export function goalCalibrationEnabled(goalConfig?: GoalConfig): boolean {
@@ -67,4 +67,72 @@ export function goalCalibrationRows(goalConfig?: GoalConfig): GoalCalibrationRow
         ].filter(Boolean).join(' ') || undefined,
       }
     })
+}
+
+const GOAL_CALIBRATION_PROGRESS_STATES = new Set(['probing', 'reused', 'calibrated', 'deferred'])
+
+/** The calibration progress a WebSocket message carries, if it is one. */
+export function goalCalibrationProgressFromMessage(message: { type: string; data?: unknown }): GoalCalibrationProgress | undefined {
+  if (message.type !== 'goal_calibration_progress' || !message.data || typeof message.data !== 'object') return undefined
+  const data = message.data as Partial<GoalCalibrationProgress>
+  if (typeof data.group !== 'string' || typeof data.index !== 'number' || typeof data.groups !== 'number') return undefined
+  if (typeof data.state !== 'string' || !GOAL_CALIBRATION_PROGRESS_STATES.has(data.state)) return undefined
+  return data as GoalCalibrationProgress
+}
+
+/** One line for the Command Center status while a run calibrates. */
+export function goalCalibrationProgressLabel(progress: GoalCalibrationProgress): string {
+  const which = progress.groups > 1 ? ` (group ${progress.index} of ${progress.groups})` : ''
+  switch (progress.state) {
+    case 'probing': {
+      const rate = progress.step_tps ? ` at ${progress.step_tps.toFixed(1)} TPS` : ''
+      const vusers = progress.step_vusers ? ` with ${progress.step_vusers} VUser${progress.step_vusers === 1 ? '' : 's'}` : ''
+      const length = progress.step_seconds ? ` for about ${progress.step_seconds} s` : ''
+      return `Calibrating ${progress.group}${which}: step ${progress.step ?? 1} of 2${rate}${vusers}${length}. Load starts when calibration finishes.`
+    }
+    case 'reused':
+      return `Calibration: reusing ${progress.group}'s earlier receipt${which}.`
+    case 'deferred':
+      return `Calibration skipped ${progress.group}${which}${progress.detail ? `: ${progress.detail}` : ''}. It runs uncalibrated.`
+    default:
+      return `Calibrated ${progress.group}${which}.`
+  }
+}
+
+/**
+ * Each group's share of the run's VUser limit, by peak target, as the
+ * controller splits it (undefined: no limit).
+ */
+export function goalCalibrationProbeShares(peaks: number[], maxVUsers?: number): Array<number | undefined> {
+  const total = peaks.reduce((sum, peak) => sum + (peak > 0 ? peak : 0), 0)
+  if (!maxVUsers || maxVUsers <= 0 || total <= 0) return peaks.map(() => undefined)
+  return peaks.map(peak => Math.max(1, Math.floor(maxVUsers * (peak > 0 ? peak : 0) / total)))
+}
+
+/**
+ * The goal config with a group's receipt stored, so the scenario's runs can
+ * reuse it. Calibrating from the worksheet turns calibration on (auto, which
+ * reuses the receipt) unless it was turned off.
+ */
+export function withGoalCalibrationReceipt(goalConfig: GoalConfig | undefined, group: string, receipt: GoalGroupCalibration): GoalConfig {
+  const current = goalConfig?.calibration
+  return {
+    ...goalConfig,
+    calibration: {
+      ...current,
+      pre_run_mode: current?.pre_run_mode ?? 'auto',
+      groups: { ...current?.groups, [group]: receipt },
+    },
+  }
+}
+
+// goalCalibrationGroupName is the name a run gives a group, which keys its
+// calibration receipt: the group's own name, else its script's name, with
+// "(#n)" when the scenario has more than one group (group_inputs.go,
+// effectiveGroupName).
+export function goalCalibrationGroupName(explicit: string | undefined, scriptName: string | undefined, index: number, total: number): string {
+  const name = (explicit || '').trim()
+  if (name) return name
+  const base = scriptName || ''
+  return total > 1 ? `${base} (#${index + 1})` : base
 }
