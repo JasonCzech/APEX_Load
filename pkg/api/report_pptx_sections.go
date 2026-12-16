@@ -70,7 +70,7 @@ var pptxItemHeaders = map[string]string{
 	"sla": "Transaction", "sla_detail": "Transaction", "metric_populations": "Population", "telemetry_stage": "Stage",
 	"telemetry_loss": "Counter", "telemetry_validity_finding": "Check", "actions": "Action", "errors": "Error",
 	"resources": "Resource", "network_phases": "Phase", "generator_manifest": "Generator",
-	"summary_timeline": "Time",
+	"summary_timeline":    "Time",
 	"kpi_breakdown_group": "Group", "kpi_breakdown_transaction": "Transaction",
 }
 
