@@ -102,7 +102,7 @@ describe('section timeline blocks', () => {
     expect(snapshot.figures?.map(figure => figure.id)).toEqual(['errors', 'errorTypes'])
     expect(snapshot.figures?.every(figure => figure.alt.length > 0)).toBe(true)
     expect(snapshot.scope).toBe('Window 0:00:01–0:00:05 from run start')
-    expect(snapshot.tables?.[0].caption).toBe('Window summary')
+    expect(snapshot.tables?.[0].caption).toBe('Error rate (%) — Window summary')
   })
 
   it('keeps the infrastructure lanes a reader chose, and the phases block the transaction scope', async () => {

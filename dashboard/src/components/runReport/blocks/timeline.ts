@@ -89,7 +89,7 @@ function windowPoints(history: readonly MetricsHistoryPoint[], view: ReportViewS
 /**
  * Min, mean and max of each drawn series over the window, over the intervals
  * that measured it: an interval with no value (null: nothing measured, or a
- * lost interval) is not a 0, and Samples counts only the measured ones. The
+ * lost interval) is not a 0, and Data points counts only the measured ones. The
  * series are the lines the lane draws: one per item or group in the page's
  * filter, the view's selected transactions, or the whole run's.
  */
@@ -107,7 +107,7 @@ export function timelineSummaryTable(lanes: readonly TimelineGraph[], view: Repo
   if (!rows.length) return undefined
   return {
     caption: 'Window summary',
-    columns: [{ label: 'Graph' }, { label: 'Series' }, { label: 'Min', numeric: true }, { label: 'Mean', numeric: true }, { label: 'Max', numeric: true }, { label: 'Samples', numeric: true }],
+    columns: [{ label: 'Graph' }, { label: 'Series' }, { label: 'Min', numeric: true }, { label: 'Mean', numeric: true }, { label: 'Max', numeric: true }, { label: 'Data points', numeric: true }],
     rows,
   }
 }
@@ -134,7 +134,7 @@ export function timelineLaneTables(lanes: readonly TimelineGraph[], view: Report
         { label: lane.unit ? `Min (${lane.unit})` : 'Min', numeric: true },
         { label: lane.unit ? `Mean (${lane.unit})` : 'Mean', numeric: true },
         { label: lane.unit ? `Max (${lane.unit})` : 'Max', numeric: true },
-        { label: 'Samples', numeric: true },
+        { label: 'Data points', numeric: true },
       ],
       rows,
     })

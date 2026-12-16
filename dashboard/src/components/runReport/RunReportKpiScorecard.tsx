@@ -102,7 +102,7 @@ export default function RunReportKpiScorecard({
       {tiles}
       {breakdown && (
         breakdown.rows.length > 0 ? (
-          <div className="run-report-table-wrap run-report-kpi-breakdown-wrap" tabIndex={0}>
+          <div className="run-report-table-wrap run-report-kpi-breakdown-wrap" tabIndex={0} role="region" aria-label={`KPI scorecard breakdown by ${breakdown.entityLabel.toLowerCase()}, scrollable`}>
             <table
               data-table-pagination="off"
               className="run-report-table run-report-kpi-breakdown-table"

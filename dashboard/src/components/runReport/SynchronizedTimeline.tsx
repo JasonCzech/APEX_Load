@@ -566,7 +566,7 @@ const LaneChart = memo(function LaneChart({
             </div>
             {unsplitNote && <p className="run-report-muted run-report-timeline-note" data-testid="timeline-unsplit-note">{UNSPLIT_INTERVALS_NOTE}</p>}
             {!hideDataTable && summaryRows.length > 0 && (
-              <div className="run-report-table-wrap run-report-timeline-table-wrap" tabIndex={0}>
+              <div className="run-report-table-wrap run-report-timeline-table-wrap" tabIndex={0} role="region" aria-label={`${lane.title} data table, scrollable`}>
                 <table
                   data-table-pagination="off"
                   className="run-report-table run-report-timeline-data-table"
@@ -578,7 +578,7 @@ const LaneChart = memo(function LaneChart({
                       <th scope="col" className="num">{lane.unit ? `Min (${lane.unit})` : 'Min'}</th>
                       <th scope="col" className="num">{lane.unit ? `Mean (${lane.unit})` : 'Mean'}</th>
                       <th scope="col" className="num">{lane.unit ? `Max (${lane.unit})` : 'Max'}</th>
-                      <th scope="col" className="num">Samples</th>
+                      <th scope="col" className="num">Data points</th>
                     </tr>
                   </thead>
                   <tbody>
