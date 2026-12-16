@@ -1,7 +1,8 @@
 import type { RunArchiveActionStats, RunArchiveSLARow, TransactionResponseTimeSLAResult } from '../../types'
 import type { MetricPopulation } from './reportPresentation'
 import { slaRowStatusKind, slaRowStatusLabel, slaStatusLabel, type SlaStatusKind } from './metricVocabulary'
-import type { ReportScoreboardResult, ReportScoreboardSort, ReportScoreboardSortKey } from './reportViewState'
+import type { ReportScoreboardSort, ReportScoreboardSortKey, ReportScoreboardResult } from './reportViewState'
+import { lookupCaseInsensitive } from './runReportScopeModel'
 import { shortAutomaticName, type TransactionCollapse } from './transactionCollapseModel'
 import type { ScoreboardGroup } from './charts/scoreboardGroupsModel'
 
@@ -108,10 +109,11 @@ export interface ScoreboardRowsInput {
 function responseTimeResultsByName(results: TransactionResponseTimeSLAResult[] | undefined): Map<string, TransactionResponseTimeSLAResult> {
   const map = new Map<string, TransactionResponseTimeSLAResult>()
   for (const item of results ?? []) {
-    if (!item.transaction) continue
-    const existing = map.get(item.transaction)
+    const key = item.transaction?.trim().toLowerCase()
+    if (!key) continue
+    const existing = map.get(key)
     if (!existing || item.status === 'fail' || (existing.status !== 'fail' && item.missed_pct > existing.missed_pct)) {
-      map.set(item.transaction, item)
+      map.set(key, item)
     }
   }
   return map
@@ -152,7 +154,7 @@ export function buildScoreboardItems(input: ScoreboardRowsInput): ScoreboardItem
   let combined: ScoreboardItem[]
   if (rows.length === 0 && population === 'transaction' && (responseTimeSlaResults?.length ?? 0) > 0) {
     combined = (responseTimeSlaResults ?? []).map(rt => {
-      const stats = actionsStats?.[rt.transaction]
+      const stats = lookupCaseInsensitive(actionsStats, rt.transaction)
       const status: SlaStatusKind = rt.status === 'fail' ? 'fail' : rt.status === 'not_observed' ? 'not_observed' : rt.status === 'pass' ? 'pass' : 'no_sla'
       return {
         name: rt.transaction || 'No named transaction observed',
@@ -183,8 +185,8 @@ export function buildScoreboardItems(input: ScoreboardRowsInput): ScoreboardItem
     })
   } else {
     combined = rows.map(row => {
-      const stats = actionsStats?.[row.name]
-      const rt = rtByName.get(row.name)
+      const stats = lookupCaseInsensitive(actionsStats, row.name)
+      const rt = rtByName.get(row.name.trim().toLowerCase())
       return {
         ...row,
         status: slaRowStatusKind(row),
@@ -200,21 +202,33 @@ export function buildScoreboardItems(input: ScoreboardRowsInput): ScoreboardItem
   }
   if (!collapsing) {
     // Every recorded row: automatic names read as their method and path tail.
-    return combined.map(row => actionsStats?.[row.name]?.origin === 'auto_request' ? { ...row, display_name: shortAutomaticName(row.name) } : row)
+    return combined.map(row => {
+      const stats = lookupCaseInsensitive(actionsStats, row.name)
+      return stats?.origin === 'auto_request' || stats?.origin === 'automatic_request'
+        ? { ...row, display_name: shortAutomaticName(row.name) }
+        : row
+    })
   }
   // One row per script transaction, its one request beneath it; every other
   // automatic row (with its own SLA result) under the trailing "Other requests".
   const hidden = new Set(collapsing.hiddenAutomatic)
+  const hiddenLower = new Set(collapsing.hiddenAutomatic.map(name => name.trim().toLowerCase()))
   const other = new Set(collapsing.other.map(row => row.name))
+  const otherLower = new Set(collapsing.other.map(row => row.name.trim().toLowerCase()))
   const nestedFor = new Map(collapsing.rows.map(row => [row.name, row.nested] as const))
+  const nestedForLower = new Map(collapsing.rows.map(row => [row.name.trim().toLowerCase(), row.nested] as const))
   const byName = new Map(combined.map(row => [row.name, row] as const))
+  const byNameLower = new Map(combined.map(row => [row.name.trim().toLowerCase(), row] as const))
   return combined
-    .filter(row => !hidden.has(row.name))
+    .filter(row => !hidden.has(row.name) && !hiddenLower.has(row.name.trim().toLowerCase()))
     .map(row => {
-      if (other.has(row.name)) return { ...row, other: true, display_name: shortAutomaticName(row.name) }
-      const nested = nestedFor.get(row.name)
+      const rowLower = row.name.trim().toLowerCase()
+      if (other.has(row.name) || otherLower.has(rowLower)) return { ...row, other: true, display_name: shortAutomaticName(row.name) }
+      const nested = nestedFor.get(row.name) ?? nestedForLower.get(rowLower)
       // The nested request keeps its own SLA result, when it has one.
-      return nested ? { ...row, nested, nestedRow: byName.get(nested.name) } : row
+      return nested
+        ? { ...row, nested, nestedRow: byName.get(nested.name) ?? byNameLower.get(nested.name.trim().toLowerCase()) }
+        : row
     })
 }
 

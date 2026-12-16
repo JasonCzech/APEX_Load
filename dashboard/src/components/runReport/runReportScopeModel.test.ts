@@ -423,5 +423,101 @@ describe('runReportScopeModel', () => {
     const scopedMixed = scopeReportToSelectedItems(withAutoRequest, ['InquireCollectionData', 'AutoHTTP'], 'transaction')
     expect(scopedMixed?.metric_populations?.transaction.transactions).toBe(1300)
     expect(scopedMixed?.metric_populations?.transaction.script_only?.transactions).toBe(900)
+
+    // Case-insensitive matching across by_transaction, sla_rows, group_breakdown, time_anatomy, error_patterns, and RT SLA results.
+    const mixedCaseReport: RunArchiveReport = {
+      ...report,
+      by_transaction: {
+        checkout: {
+          transactions: 120,
+          errors: 3,
+          error_pct: 2.5,
+          avg_response_ms: 210,
+          min_response_ms: 40,
+          max_response_ms: 600,
+          p95_ms: 350,
+          percentile_quality: 'exact',
+        },
+      },
+      sla_rows: {
+        Checkout: {
+          name: 'Checkout',
+          volume: 120,
+          p95_ms: 350,
+          sla_ms: 500,
+          has_sla: true,
+          error_pct: 2.5,
+          result_kind: 'pass',
+          result: 'Pass',
+        },
+      },
+      group_breakdown: {
+        transaction: {
+          Buyers: {
+            items: {
+              checkout: {
+                transactions: 120,
+                errors: 3,
+                error_pct: 2.5,
+                avg_response_ms: 210,
+                min_response_ms: 40,
+                max_response_ms: 600,
+              },
+            },
+            totals: {
+              transactions: 120,
+              errors: 3,
+              error_pct: 2.5,
+              avg_response_ms: 210,
+              min_response_ms: 40,
+              max_response_ms: 600,
+            },
+          },
+        },
+      },
+      time_anatomy: {
+        ...report.time_anatomy,
+        transactions: [
+          {
+            name: 'checkout',
+            count: 120,
+            avg_ms: 210,
+            p95_ms: 350,
+            error_count: 3,
+          },
+        ],
+      } as unknown as RunArchiveReport['time_anatomy'],
+      error_patterns: [
+        { signature: 'http_502', count: 3, sample: 'Bad Gateway', first_seen: '', latest_seen: '', actions: ['checkout'] },
+      ],
+      transaction_response_time_sla_results: [
+        {
+          group: 'Buyers',
+          transaction: 'Checkout',
+          threshold_ms: 500,
+          required_met_pct: 95,
+          total_count: 120,
+          eligible_success_count: 117,
+          excluded_error_count: 3,
+          missed_count: 0,
+          missed_pct: 0,
+          met_pct: 100,
+          status: 'pass' as const,
+          threshold_source: 'script',
+        },
+      ],
+    } as RunArchiveReport
+
+    const mixedCatalog = buildFilterCatalogItems(mixedCaseReport, 'transaction', [])
+    expect(mixedCatalog.find(item => item.name === 'checkout')?.slaStatus).toBe('pass')
+    expect(resolveSelectionGroups(mixedCatalog, ['Checkout']).groups).toEqual(['Buyers'])
+
+    const scopedMixedCase = scopeReportToSelectedItems(mixedCaseReport, ['Checkout'], 'transaction')
+    expect(Object.keys(scopedMixedCase?.by_transaction || {})).toEqual(['checkout'])
+    expect(Object.keys(scopedMixedCase?.sla_rows || {})).toEqual(['Checkout'])
+    expect(Object.keys(scopedMixedCase?.group_breakdown?.transaction?.Buyers?.items || {})).toEqual(['checkout'])
+    expect(scopedMixedCase?.time_anatomy?.transactions?.map(tx => tx.name)).toEqual(['checkout'])
+    expect(scopedMixedCase?.error_patterns).toHaveLength(1)
+    expect(scopedMixedCase?.transaction_response_time_sla_results).toHaveLength(1)
   })
 })

@@ -40,7 +40,14 @@ vi.mock('recharts', () => {
       <path data-testid="mock-line" data-key={dataKey || ''} data-dash={strokeDasharray || ''} data-connect-nulls={String(Boolean(connectNulls))} data-dot={String(Boolean(dot))} />
     ),
     ReferenceArea: ({ x1, x2 }: { x1?: string; x2?: string }) => <path data-testid="mock-reference-area" data-x1={x1 || ''} data-x2={x2 || ''} />,
-    ReferenceLine: ({ x, y }: { x?: string | number; y?: number }) => <path data-testid="mock-reference-line" data-x={String(x ?? '')} data-y={String(y ?? '')} />,
+    ReferenceLine: ({ x, y, label }: { x?: string | number; y?: number; label?: { value?: string | number } | string }) => (
+      <path
+        data-testid="mock-reference-line"
+        data-x={String(x ?? '')}
+        data-y={String(y ?? '')}
+        data-label={typeof label === 'object' && label ? String(label.value ?? '') : typeof label === 'string' ? label : ''}
+      />
+    ),
     ResponsiveContainer: ({ children }: { children?: ReactNode }) => <div data-testid="mock-responsive">{children}</div>,
     // The tooltip labels the probed x value; the axis labels the ends of its domain.
     Tooltip: ({ labelFormatter, formatter }: { labelFormatter?: (value: unknown) => unknown; formatter?: (value: unknown, name: unknown) => unknown[] }) => (
@@ -1167,6 +1174,348 @@ describe('SynchronizedTimeline', () => {
       })
       expect(container.querySelector('[data-lane="vusers"] [data-testid="mock-area"]')?.getAttribute('data-key')).toBe('vusers')
       expect(Array.from(container.querySelectorAll('[data-lane="throughput"] [data-testid="mock-line"]')).map(el => el.getAttribute('data-key'))).toEqual(['tps'])
+    })
+
+    it('scopes multi-group SLA defaults to active groups on single-transaction lanes and aligns whole-run uniform RT SLA', async () => {
+      const multiGroupData: MetricsHistoryPoint[] = [
+        {
+          ...samplePoint('00', 220, 0),
+          'BrowseGroup_p95': 210,
+          'CheckoutGroup_p95': 240,
+          [transactionChartSeriesKey('BrowseTx', 'avgMs')]: 180,
+          [transactionChartSeriesKey('CheckoutTx', 'avgMs')]: 200,
+        },
+        {
+          ...samplePoint('01', 260, 0),
+          'BrowseGroup_p95': 250,
+          'CheckoutGroup_p95': 270,
+          [transactionChartSeriesKey('BrowseTx', 'avgMs')]: 220,
+          [transactionChartSeriesKey('CheckoutTx', 'avgMs')]: 240,
+        },
+      ]
+
+      // Single-tx in BrowseGroup must resolve 1,000 ms (not conflict with CheckoutGroup's 3,000 ms).
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiGroupData}
+            hideWindowControls
+            filterTransactions={['BrowseTx']}
+            filterGroups={['BrowseGroup']}
+            filterIsSubset
+            goalConfig={{ p95_latency_ms: 800, max_error_pct: 5 }}
+            slaPoliciesByGroup={{
+              BrowseGroup: { default_threshold_ms: 1000, default_required_met_pct: 95 },
+              CheckoutGroup: { default_threshold_ms: 3000, default_required_met_pct: 95 },
+            }}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="1000"]')).not.toBeNull()
+
+      // Whole-run scope with uniform 2,000 ms RT SLA overrides global goalConfig.p95_latency_ms (800 ms).
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiGroupData}
+            hideWindowControls
+            filterTransactions={['BrowseTx', 'CheckoutTx']}
+            filterGroups={['BrowseGroup', 'CheckoutGroup']}
+            filterIsSubset={false}
+            goalConfig={{ p95_latency_ms: 800, max_error_pct: 5 }}
+            slaPoliciesByGroup={{
+              BrowseGroup: { default_threshold_ms: 2000, default_required_met_pct: 95 },
+              CheckoutGroup: { default_threshold_ms: 2000, default_required_met_pct: 95 },
+            }}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')).not.toBeNull()
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="800"]')).toBeNull()
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')?.getAttribute('data-label')).toBe('SLA ≤ 2,000 ms')
+    })
+
+    it('uses uncapped filterTransactions for whole-run SLA, respects countBasis=requests and auto-requests, and intersects multi-group policies', async () => {
+      // 13 transactions: first 12 at 800 ms, 13th at 3000 ms -> chart caps series at 12, but whole-run SLA sees Tx13 conflict.
+      const manyNames = Array.from({ length: 13 }, (_, idx) => `Tx_${idx + 1}`)
+      const uncappedData: MetricsHistoryPoint[] = [
+        {
+          ...samplePoint('00', 220, 0),
+          ...Object.fromEntries(manyNames.map(name => [transactionChartSeriesKey(name, 'avgMs'), 200])),
+        },
+        {
+          ...samplePoint('01', 260, 0),
+          ...Object.fromEntries(manyNames.map(name => [transactionChartSeriesKey(name, 'avgMs'), 240])),
+        },
+      ]
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={uncappedData}
+            hideWindowControls
+            filterTransactions={manyNames}
+            filterGroups={['GroupA']}
+            filterIsSubset={false}
+            goalConfig={{ p95_latency_ms: 800, max_error_pct: 5 }}
+            slaResults={[
+              ...manyNames.slice(0, 12).map(name => ({
+                group: 'GroupA',
+                transaction: name,
+                threshold_ms: 800,
+                required_met_pct: 95,
+                total_count: 100,
+                eligible_success_count: 100,
+                excluded_error_count: 0,
+                missed_count: 0,
+                missed_pct: 0,
+                met_pct: 100,
+                status: 'pass' as const,
+                threshold_source: 'script',
+              })),
+              {
+                group: 'GroupA',
+                transaction: 'Tx_13',
+                threshold_ms: 3000,
+                required_met_pct: 95,
+                total_count: 100,
+                eligible_success_count: 100,
+                excluded_error_count: 0,
+                missed_count: 0,
+                missed_pct: 0,
+                met_pct: 100,
+                status: 'pass' as const,
+                threshold_source: 'script',
+              },
+            ]}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="800"]')).toBeNull()
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="3000"]')).toBeNull()
+
+      // countBasis="requests": uses global P95 SLA ('P95 SLA') instead of RT SLA on whole run, and omits single-request RT SLA.
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={uncappedData}
+            hideWindowControls
+            countBasis="requests"
+            filterTransactions={['Tx_1', 'Tx_2']}
+            filterGroups={['GroupA']}
+            filterIsSubset={false}
+            goalConfig={{ p95_latency_ms: 600, max_error_pct: 5 }}
+            slaPoliciesByGroup={{ GroupA: { default_threshold_ms: 2000, default_required_met_pct: 95 } }}
+          />,
+        )
+      })
+      const reqLine = container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="600"]')
+      expect(reqLine).not.toBeNull()
+      expect(reqLine?.getAttribute('data-label')).toBe('P95 SLA')
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')).toBeNull()
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={uncappedData}
+            hideWindowControls
+            countBasis="requests"
+            filterTransactions={['Tx_1']}
+            filterGroups={['GroupA']}
+            filterIsSubset
+            goalConfig={{ p95_latency_ms: 600, max_error_pct: 5 }}
+            slaPoliciesByGroup={{ GroupA: { default_threshold_ms: 2000, default_required_met_pct: 95 } }}
+          />,
+        )
+      })
+      expect(container.querySelectorAll('[data-lane="latency"] [data-testid="mock-reference-line"]')).toHaveLength(0)
+
+      // countBasis="recorded" + slaIsAutoRequest: auto-request item skips RT SLA on single-select and suppresses mixed whole-run SLA.
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={uncappedData}
+            hideWindowControls
+            countBasis="recorded"
+            filterTransactions={['Tx_13']}
+            filterGroups={['GroupA']}
+            filterIsSubset
+            slaIsAutoRequest={name => name === 'Tx_13'}
+            goalConfig={{ p95_latency_ms: 600, max_error_pct: 5 }}
+            slaPoliciesByGroup={{ GroupA: { default_threshold_ms: 2000, default_required_met_pct: 95 } }}
+          />,
+        )
+      })
+      expect(container.querySelectorAll('[data-lane="latency"] [data-testid="mock-reference-line"]')).toHaveLength(0)
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={uncappedData}
+            hideWindowControls
+            countBasis="recorded"
+            filterTransactions={['Tx_1', 'Tx_13']}
+            filterGroups={['GroupA']}
+            filterIsSubset={false}
+            slaIsAutoRequest={name => name === 'Tx_13'}
+            goalConfig={{ p95_latency_ms: 600, max_error_pct: 5 }}
+            slaPoliciesByGroup={{ GroupA: { default_threshold_ms: 2000, default_required_met_pct: 95 } }}
+          />,
+        )
+      })
+      expect(container.querySelectorAll('[data-lane="latency"] [data-testid="mock-reference-line"]')).toHaveLength(0)
+
+      // Partial-policy multi-group with slaGroupsOf: GroupA=2000ms, GroupB=null.
+      const partialPolicies = {
+        GroupA: { default_threshold_ms: 2000, default_required_met_pct: 95 },
+        GroupB: null,
+      }
+      const groupsOf = (name: string) => (name === 'Tx_2' ? ['GroupA', 'GroupB'] : ['GroupA'])
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={uncappedData}
+            hideWindowControls
+            filterTransactions={['Tx_1']}
+            filterGroups={['GroupA', 'GroupB']}
+            filterIsSubset
+            slaGroupsOf={groupsOf}
+            goalConfig={{ p95_latency_ms: 600, max_error_pct: 5 }}
+            slaPoliciesByGroup={partialPolicies}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')).not.toBeNull()
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={uncappedData}
+            hideWindowControls
+            filterTransactions={['Tx_2']}
+            filterGroups={['GroupA', 'GroupB']}
+            filterIsSubset
+            slaGroupsOf={groupsOf}
+            goalConfig={{ p95_latency_ms: 600, max_error_pct: 5 }}
+            slaPoliciesByGroup={partialPolicies}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')).toBeNull()
+
+      // Multi-group per-transaction script SLAs without slaGroupsOf / by_group:
+      // unrelated groups not owning Checkout must NOT trigger false uncovered-group conflicts.
+      const perTxPolicies = {
+        Orders: {
+          default_required_met_pct: 95,
+          transactions: { Checkout: { name: 'Checkout', threshold_ms: 2000, required_met_pct: 95, threshold_source: 'script' } },
+        },
+        Accounts: {
+          default_required_met_pct: 95,
+          transactions: { Login: { name: 'Login', threshold_ms: 2000, required_met_pct: 95, threshold_source: 'script' } },
+        },
+      }
+      const multiGroupTxData: MetricsHistoryPoint[] = [
+        {
+          ...samplePoint('00', 220, 0),
+          [transactionChartSeriesKey('Checkout', 'avgMs')]: 180,
+          [transactionChartSeriesKey('Login', 'avgMs')]: 200,
+        },
+        {
+          ...samplePoint('01', 260, 0),
+          [transactionChartSeriesKey('Checkout', 'avgMs')]: 220,
+          [transactionChartSeriesKey('Login', 'avgMs')]: 240,
+        },
+      ]
+      // Case A: policies only (no slaResults), whole-run scope + single-select Checkout without slaGroupsOf.
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiGroupTxData}
+            hideWindowControls
+            filterTransactions={['Checkout', 'Login']}
+            filterGroups={['Orders', 'Accounts']}
+            filterIsSubset={false}
+            goalConfig={{ p95_latency_ms: 800, max_error_pct: 5 }}
+            slaPoliciesByGroup={perTxPolicies}
+          />,
+        )
+      })
+      const wholePerTxLine = container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')
+      expect(wholePerTxLine).not.toBeNull()
+      expect(wholePerTxLine?.getAttribute('data-label')).toBe('SLA ≤ 2,000 ms')
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiGroupTxData}
+            hideWindowControls
+            filterTransactions={['Checkout']}
+            filterGroups={['Orders', 'Accounts']}
+            filterIsSubset
+            goalConfig={{ p95_latency_ms: 800, max_error_pct: 5 }}
+            slaPoliciesByGroup={perTxPolicies}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')).not.toBeNull()
+
+      // Case B: with slaResults populated per group, still draws 2000 without slaGroupsOf.
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiGroupTxData}
+            hideWindowControls
+            filterTransactions={['Checkout', 'Login']}
+            filterGroups={['Orders', 'Accounts']}
+            filterIsSubset={false}
+            goalConfig={{ p95_latency_ms: 800, max_error_pct: 5 }}
+            slaPoliciesByGroup={perTxPolicies}
+            slaResults={[
+              {
+                group: 'Orders',
+                transaction: 'Checkout',
+                threshold_ms: 2000,
+                required_met_pct: 95,
+                total_count: 100,
+                eligible_success_count: 100,
+                excluded_error_count: 0,
+                missed_count: 0,
+                missed_pct: 0,
+                met_pct: 100,
+                status: 'pass',
+                threshold_source: 'script',
+              },
+              {
+                group: 'Accounts',
+                transaction: 'Login',
+                threshold_ms: 2000,
+                required_met_pct: 95,
+                total_count: 100,
+                eligible_success_count: 100,
+                excluded_error_count: 0,
+                missed_count: 0,
+                missed_pct: 0,
+                met_pct: 100,
+                status: 'pass',
+                threshold_source: 'script',
+              },
+            ]}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="2000"]')).not.toBeNull()
     })
   })
 

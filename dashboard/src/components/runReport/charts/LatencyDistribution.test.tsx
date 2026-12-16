@@ -1045,4 +1045,102 @@ describe('LatencyDistribution', () => {
     expect(heatmapSvg).toContain('stroke-width="4"')
     expect(heatmapSvg).toMatch(/class="rr-latency-p95-halo"[^>]*fill="none"/)
   })
+
+  it('shows mixed-SLA note when scope has disagreeing SLAs and updates SLA line across single and multi-series legend selections', async () => {
+    mocks.get.mockResolvedValue(distribution({
+      count: 600,
+      histogram: {
+        edges_ms: EDGES,
+        counts: [60, 180, 240, 90, 30],
+        series: [
+          { name: 'Tx_A', group: 'Core', count: 200, counts: [20, 60, 100, 20, 0], p50_ms: 320, p95_ms: 680, p99_ms: 780 },
+          { name: 'Tx_B', group: 'Core', count: 200, counts: [20, 80, 80, 20, 0], p50_ms: 300, p95_ms: 710, p99_ms: 790 },
+          { name: 'Tx_C', group: 'Special', count: 200, counts: [20, 40, 60, 50, 30], p50_ms: 520, p95_ms: 2100, p99_ms: 2800 },
+        ],
+      },
+    }))
+
+    const itemsMeta = [
+      { name: 'Tx_A', displayName: 'Tx_A', groups: ['Core'], color: 'var(--chart-1)', slaMs: 800 },
+      { name: 'Tx_B', displayName: 'Tx_B', groups: ['Core'], color: 'var(--chart-2)', slaMs: 800 },
+      { name: 'Tx_C', displayName: 'Tx_C', groups: ['Special'], color: 'var(--chart-3)', slaMs: 3000 },
+    ]
+
+    const container = await mount(
+      <LatencyDistribution
+        testId="run-mixed"
+        population="transaction"
+        itemsMeta={itemsMeta}
+        runStartMs={RUN_START_MS}
+      />,
+    )
+
+    expect(container.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+    expect(container.querySelector('.rr-latency-limit')).toBeNull()
+
+    await click(buttonByText(container, 'Percentile curve')!)
+    expect(container.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+    await click(buttonByText(container, 'Over time')!)
+    expect(container.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+    await click(buttonByText(container, 'Histogram')!)
+
+    // Selecting Tx_C alone resolves to SLA 3,000 ms and clears mixed-SLA note.
+    await click(container.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_C"]')!)
+    expect(container.querySelector('[aria-label="Marks"]')?.textContent).toContain('SLA limit 3,000 ms')
+    expect(container.querySelector('[data-testid="latency-mixed-sla-note"]')).toBeNull()
+
+    // Deselect Tx_C and select two 800 ms series: agrees on SLA 800 ms.
+    await click(container.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_C"]')!)
+    await click(container.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_A"]')!)
+    await click(container.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_B"]')!)
+    expect(container.querySelector('[aria-label="Marks"]')?.textContent).toContain('SLA limit 800 ms')
+    expect(container.querySelector('[data-testid="latency-mixed-sla-note"]')).toBeNull()
+
+    // Add Tx_C (3,000 ms) into the selection: conflicting SLAs restore mixed-SLA note and drop the line.
+    await click(container.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_C"]')!)
+    expect(container.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+    expect(container.querySelector('.rr-latency-limit')).toBeNull()
+
+    // Mixed SLA hidden inside __other__ tail items must still surface the mixed-SLA note when unselected, selecting __other__ alone, or Tx_A + __other__.
+    mocks.get.mockResolvedValue(distribution({
+      count: 600,
+      histogram: {
+        edges_ms: EDGES,
+        counts: [60, 180, 240, 90, 30],
+        series: [
+          { name: 'Tx_A', group: 'Core', count: 200, counts: [20, 60, 100, 20, 0] },
+          { name: 'Tx_B', group: 'Core', count: 200, counts: [20, 80, 80, 20, 0] },
+          { name: '__other__', is_other: true, count: 200, counts: [20, 40, 60, 50, 30] },
+        ],
+      },
+    }))
+    const tailMixedMeta = [
+      { name: 'Tx_A', displayName: 'Tx_A', color: 'var(--chart-1)', slaMs: 800 },
+      { name: 'Tx_B', displayName: 'Tx_B', color: 'var(--chart-2)', slaMs: 800 },
+      { name: 'TailMixedA', displayName: 'TailMixedA', color: 'var(--chart-3)', slaMs: 800 },
+      { name: 'TailMixedB', displayName: 'TailMixedB', color: 'var(--chart-4)', slaMs: 3000 },
+    ]
+    const otherMixedContainer = await mount(
+      <LatencyDistribution testId="run-other-mixed" population="transaction" itemsMeta={tailMixedMeta} />,
+    )
+    expect(otherMixedContainer.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+    await click(otherMixedContainer.querySelector<HTMLButtonElement>('button[data-hist-series="__other__"]')!)
+    expect(otherMixedContainer.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+    await click(otherMixedContainer.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_A"]')!)
+    expect(otherMixedContainer.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+
+    // Uniform tail item in __other__ (same 800 ms) preserves SLA limit 800 ms when Tx_A + __other__ are selected.
+    const uniformTailMeta = [
+      { name: 'Tx_A', displayName: 'Tx_A', color: 'var(--chart-1)', slaMs: 800 },
+      { name: 'Tx_B', displayName: 'Tx_B', color: 'var(--chart-2)', slaMs: 800 },
+      { name: 'TailSame', displayName: 'TailSame', color: 'var(--chart-3)', slaMs: 800 },
+    ]
+    const otherUniformContainer = await mount(
+      <LatencyDistribution testId="run-other-uniform" population="transaction" slaMs={800} itemsMeta={uniformTailMeta} />,
+    )
+    await click(otherUniformContainer.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_A"]')!)
+    await click(otherUniformContainer.querySelector<HTMLButtonElement>('button[data-hist-series="__other__"]')!)
+    expect(otherUniformContainer.querySelector('[aria-label="Marks"]')?.textContent).toContain('SLA limit 800 ms')
+    expect(otherUniformContainer.querySelector('[data-testid="latency-mixed-sla-note"]')).toBeNull()
+  })
 })

@@ -1,8 +1,20 @@
+import type { RunArchiveActionStats, RunArchiveReport } from '../../../types'
 import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery, LatencyDistributionItemMeta } from '../../../types/latencyDistribution'
-import { resolveTransactionSlaTooltipSummary } from '../../testExecutionChartModel'
+import { buildEffectiveSlaPoliciesByGroup, resolveArchiveProvenanceConfig } from '../../testExecutionChartModel'
 import type { LatencyDistributionView } from '../charts/LatencyDistribution'
-import { coverageText, heatmapColumns, LATENCY_MARKED_PERCENTILES, latencyViews, percentileAt } from '../charts/latencyDistributionModel'
+import {
+  coverageText,
+  hasMixedSlaTargets,
+  heatmapColumns,
+  LATENCY_MARKED_PERCENTILES,
+  latencyViews,
+  percentileAt,
+  resolveLatencyDistributionItemSlaMs,
+  resolveLatencyDistributionScopeSlaMs,
+  type LatencyDistributionSlaInput,
+} from '../charts/latencyDistributionModel'
 import { formatElapsed, formatMetric } from '../metricVocabulary'
+import { lookupCaseInsensitive } from '../runReportScopeModel'
 import { groupsFor, listNames, scopeOrigin, vusersPhrase, windowLead } from './filterScope'
 import type { FigureLegendItem } from './captureFigure'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
@@ -90,6 +102,66 @@ export interface LatencyDistributionScope {
  * (eventWindow: ms from the run start as RFC 3339), and the Filters rail's
  * VUsers range and groups.
  */
+export function isAutoRequestFromReport(
+  report: Pick<RunArchiveReport, 'by_transaction' | 'by_request'> | null | undefined,
+  actionsStats: Record<string, RunArchiveActionStats> | undefined,
+  name: string,
+): boolean {
+  const stats = lookupCaseInsensitive(report?.by_transaction, name) ?? lookupCaseInsensitive(actionsStats, name)
+  if (stats?.origin === 'auto_request' || stats?.origin === 'automatic_request') return true
+  if (stats?.origin) return false
+  return Boolean(lookupCaseInsensitive(report?.by_request, name))
+}
+
+/** Resolved SLA source inputs shared across Report Builder blocks (card + timeline stage). */
+export function resolveBlockSlaSources(ctx: BlockContext, isItemScoped: boolean) {
+  const filters = ctx.filters
+  const sourceReport = ctx.unfilteredReport ?? ctx.report
+  const hasExplicitScopedSla = ctx.unfilteredReport === undefined && ctx.slaResults !== undefined
+  const isSourceIntervalScoped = Boolean(sourceReport?.interval_scope || (ctx.unfilteredReport === undefined && isItemScoped))
+  const effectiveSlaResults = hasExplicitScopedSla
+    ? ctx.slaResults
+    : isSourceIntervalScoped
+      ? sourceReport?.transaction_response_time_sla_results
+      : sourceReport?.transaction_response_time_sla_results?.length
+        ? sourceReport.transaction_response_time_sla_results
+        : sourceReport?.manifest?.transaction_response_time_sla_results
+  const { goalConfig: provenanceGoalConfig, groups: provenanceGroups } = resolveArchiveProvenanceConfig(
+    sourceReport?.manifest,
+    ctx.test?.groups,
+  )
+  const effectiveGoalConfig = ctx.goalConfig ?? provenanceGoalConfig
+  const effectivePolicies = ctx.slaPoliciesByGroup ?? buildEffectiveSlaPoliciesByGroup(provenanceGroups, effectiveGoalConfig)
+  const isAutoRequest = (name: string) =>
+    Boolean(filters?.isAutoRequest?.(name)) || isAutoRequestFromReport(sourceReport, ctx.scoreboard.actionsStats, name)
+  return {
+    sourceReport,
+    effectiveGoalConfig,
+    effectivePolicies,
+    effectiveSlaResults,
+    isAutoRequest,
+    slaRows: sourceReport?.sla_rows,
+  }
+}
+
+function buildBlockSlaInput(ctx: BlockContext, tx: readonly string[]): LatencyDistributionSlaInput {
+  const filters = ctx.filters
+  const activeGroups = groupsFor(filters, tx)
+  const sources = resolveBlockSlaSources(ctx, tx.length > 0)
+  return {
+    selectedNames: tx,
+    allNames: filters?.all,
+    groupsOf: filters ? name => filters.groupsOf([name]) : undefined,
+    activeGroups,
+    isAutoRequest: sources.isAutoRequest,
+    slaPoliciesByGroup: sources.effectivePolicies,
+    slaResults: sources.effectiveSlaResults,
+    slaRows: sources.slaRows,
+    goalConfig: sources.effectiveGoalConfig,
+    population: ctx.distributionPopulation ?? ctx.population,
+  }
+}
+
 export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistributionBlockView): LatencyDistributionScope {
   const window = resolveWindow(view, ctx.history, ctx.startedAt)
   const notes = [...window.notes]
@@ -102,7 +174,7 @@ export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistrib
   const all = ctx.population === 'action' ? 'All requests' : 'All transactions'
   const item = tx.length === 1 ? (filters?.displayName(tx[0]) || tx[0]) : tx.length > 1 ? `${tx.length.toLocaleString('en-US')} selected items` : all
   const vusers = vusersPhrase(filters?.vusersMin, filters?.vusersMax)
-  const itemSla = tx.length === 1 ? resolveTransactionSlaTooltipSummary(tx[0], ctx.slaPoliciesByGroup, ctx.slaResults)?.thresholdMs : undefined
+  const slaInput = buildBlockSlaInput(ctx, tx)
   return {
     population: ctx.distributionPopulation ?? ctx.population,
     name: tx.length === 1 ? tx[0] : undefined,
@@ -112,8 +184,8 @@ export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistrib
     vusersMin: filters?.vusersMin,
     vusersMax: filters?.vusersMax,
     vuserGroups: groups.length ? groups : undefined,
-    slaMs: itemSla ?? ctx.goalConfig?.p95_latency_ms,
-    itemsMeta: latencyItemsMeta(ctx, tx),
+    slaMs: resolveLatencyDistributionScopeSlaMs(slaInput),
+    itemsMeta: latencyItemsMeta(ctx, tx, slaInput),
     subject: `Latency distribution for: ${item}${vusers ? ` · ${vusers}` : ''}${tx.length > 1 ? ` (${listNames(tx, filters)})` : ''}`,
     windowLabel: window.label,
     notes,
@@ -126,12 +198,17 @@ export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistrib
  * item's groups, the timeline's colour slot by position, and the item's own
  * SLA. With no items the rail's whole list, as the page with nothing selected.
  */
-export function latencyItemsMeta(ctx: BlockContext, tx: readonly string[]): LatencyDistributionItemMeta[] | undefined {
+export function latencyItemsMeta(
+  ctx: BlockContext,
+  tx: readonly string[],
+  precomputedInput?: LatencyDistributionSlaInput,
+): LatencyDistributionItemMeta[] | undefined {
   const filters = ctx.filters
   if (!filters) return undefined
   const names = tx.length ? tx : filters.all
+  const slaInput = precomputedInput ?? buildBlockSlaInput(ctx, tx)
   return names.map((name, index) => {
-    const itemSla = resolveTransactionSlaTooltipSummary(name, ctx.slaPoliciesByGroup, ctx.slaResults)?.thresholdMs
+    const itemSla = resolveLatencyDistributionItemSlaMs(name, slaInput)
     const groups = filters.groupsOf([name])
     return {
       name,
@@ -216,6 +293,9 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
 
   const slaMs = scope.slaMs
   const hasLimit = typeof slaMs === 'number' && slaMs > 0
+  if (!hasLimit && scope.itemsMeta && hasMixedSlaTargets(scope.itemsMeta.map(item => item.slaMs))) {
+    notes.push('SLAs vary by transaction in this scope, so no single SLA limit or over-SLA count is shown.')
+  }
   const curve = (data.percentile_curve ?? []).filter(point => Number.isFinite(point.ms) && point.ms >= 0)
   const marks = LATENCY_MARKED_PERCENTILES.flatMap(p => { const value = percentileAt(curve, p); return value === undefined ? [] : [{ p, value }] })
   const sampleText = `${data.count.toLocaleString('en-US')} sample${data.count === 1 ? '' : 's'}`
